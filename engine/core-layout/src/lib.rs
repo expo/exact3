@@ -1176,16 +1176,15 @@ impl LayoutDriver for CoreLayoutDriver {
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
         let was_baseline = meta.style.align == exact_core::style_ir::Align::Baseline;
-        let font_changed = self.uses_measured_leaf(kind)
+        let remeasure = self.uses_measured_leaf(kind)
             && (meta.leaf_stale
                 || font_size(kind, &meta.style) != font_size(kind, style)
-                || (self.typography.is_some()
-                    && meta.style.measurement_typography() != style.measurement_typography()));
-        let text_copy = if font_changed {
-            Some(meta.text.clone())
-        } else {
-            None
-        };
+                || if self.typography.is_some() {
+                    meta.style.measurement_typography() != style.measurement_typography()
+                } else {
+                    matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+                        && meta.style.text_transform() != style.text_transform()
+                });
         self.save_meta(id);
         let (shared, box_style) = self.styled_for(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared;
@@ -1208,13 +1207,8 @@ impl LayoutDriver for CoreLayoutDriver {
                 }
             }
         }
-        if let Some(text) = text_copy {
-            let (leaf, cell) = self.make_leaf(id, kind, style, &text);
-            self.job.txn_set_leaf(key, Some(leaf));
-            let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
-            meta.first_line = Some(cell);
-            meta.leaf_stale = false;
-            self.releafed.push(id);
+        if remeasure {
+            self.refresh_leaf(id, key);
         } else {
             self.sync_inline_style(id, key, kind, style);
         }

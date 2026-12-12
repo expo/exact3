@@ -532,6 +532,15 @@ impl MeasureLeaf for CoreLeaf {
     }
 }
 
+impl super::NodeMeta {
+    fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
+        if self.is_caption {
+            return Ok(None);
+        }
+        self.key.map(Some).ok_or(CoreFault::StaleSlot)
+    }
+}
+
 impl super::CoreLayoutDriver {
     pub(crate) fn keeps_line_lengths(&self, kind: LayoutKind) -> bool {
         !self.is_tier2_text(kind)
@@ -610,6 +619,17 @@ impl super::CoreLayoutDriver {
         (leaf, first_line)
     }
 
+    pub(crate) fn refresh_leaf(&mut self, id: SlotId, key: NodeKey) {
+        self.save_meta(id);
+        let meta = self.nodes.find(&super::slot_key(id)).unwrap();
+        let (leaf, cell) = self.make_leaf(id, meta.kind, &meta.style, &meta.text);
+        self.job.txn_set_leaf(key, Some(leaf));
+        let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
+        meta.first_line = Some(cell);
+        meta.leaf_stale = false;
+        self.releafed.push(id);
+    }
+
     pub(crate) fn clear_text_runs(&mut self, id: SlotId) {
         if self.text_runs.contains_key(&id) {
             if self.txn_active && self.text_runs_before.is_none() {
@@ -653,12 +673,7 @@ impl super::CoreLayoutDriver {
         if self.text_runs.get(&id).map(|r| r.as_ref()) == next.as_deref() {
             return Ok(());
         }
-        let rebuild = if !meta.is_caption {
-            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, meta.style.clone(), meta.text.clone()))
-        } else {
-            None
-        };
+        let key = meta.leaf_key()?;
         if self.txn_active && self.text_runs_before.is_none() {
             self.text_runs_before = Some(self.text_runs.clone());
         }
@@ -670,17 +685,11 @@ impl super::CoreLayoutDriver {
                 self.text_runs.remove(&id);
             }
         }
-        if let Some((key, style, text)) = rebuild {
+        if let Some(key) = key {
             if self.is_tier2_text(kind) {
-                self.sync_inline_text_runs(id, key, kind, &style, &text);
+                self.sync_inline_text_runs(id, key, kind, &meta.style.clone(), &meta.text.clone());
             } else {
-                self.save_meta(id);
-                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-                self.job.txn_set_leaf(key, Some(leaf));
-                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
-                meta.first_line = Some(cell);
-                meta.leaf_stale = false;
-                self.releafed.push(id);
+                self.refresh_leaf(id, key);
             }
         }
         Ok(())
@@ -719,12 +728,7 @@ impl super::CoreLayoutDriver {
         if self.reservations.get(&id).map(|s| s.as_ref()) == reservation {
             return Ok(());
         }
-        let rebuild = if !meta.is_caption {
-            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, meta.style.clone(), meta.text.clone()))
-        } else {
-            None
-        };
+        let key = meta.leaf_key()?;
         if self.txn_active && self.reservations_before.is_none() {
             self.reservations_before = Some(self.reservations.clone());
         }
@@ -736,15 +740,9 @@ impl super::CoreLayoutDriver {
                 self.reservations.remove(&id);
             }
         }
-        if let Some((key, style, text)) = rebuild {
+        if let Some(key) = key {
             if !self.is_tier2_text(kind) {
-                self.save_meta(id);
-                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-                self.job.txn_set_leaf(key, Some(leaf));
-                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
-                meta.first_line = Some(cell);
-                meta.leaf_stale = false;
-                self.releafed.push(id);
+                self.refresh_leaf(id, key);
             }
         }
         Ok(())
@@ -777,12 +775,7 @@ impl super::CoreLayoutDriver {
         if self.intrinsic.get(&id).copied() == size {
             return Ok(());
         }
-        let rebuild = if !meta.is_caption {
-            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, meta.style.clone(), meta.text.clone()))
-        } else {
-            None
-        };
+        let key = meta.leaf_key()?;
         if self.txn_active && self.intrinsic_before.is_none() {
             self.intrinsic_before = Some(self.intrinsic.clone());
         }
@@ -794,18 +787,8 @@ impl super::CoreLayoutDriver {
                 self.intrinsic.remove(&id);
             }
         }
-        if let Some((key, style, text)) = rebuild {
-            if self.is_tier2_text(kind) {
-                self.sync_inline_text_runs(id, key, kind, &style, &text);
-            } else {
-                self.save_meta(id);
-                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-                self.job.txn_set_leaf(key, Some(leaf));
-                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
-                meta.first_line = Some(cell);
-                meta.leaf_stale = false;
-                self.releafed.push(id);
-            }
+        if let Some(key) = key {
+            self.refresh_leaf(id, key);
         }
         Ok(())
     }
@@ -899,14 +882,7 @@ impl super::CoreLayoutDriver {
             if !meta.leaf_stale || meta.is_caption || !self.uses_measured_leaf(meta.kind) {
                 continue;
             }
-            let (kind, style, text) = (meta.kind, meta.style.clone(), meta.text.clone());
-            self.save_meta(slot);
-            let (leaf, cell) = self.make_leaf(slot, kind, &style, &text);
-            self.job.txn_set_leaf(child, Some(leaf));
-            let meta = self.nodes.find_mut(&super::slot_key(slot)).unwrap();
-            meta.first_line = Some(cell);
-            meta.leaf_stale = false;
-            self.releafed.push(slot);
+            self.refresh_leaf(slot, child);
         }
     }
 }
