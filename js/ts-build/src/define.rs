@@ -63,13 +63,9 @@ pub fn define_args(mode: BuildMode, public_env: &PublicEnv) -> Vec<String> {
         BuildMode::Release => "production",
         BuildMode::Development { .. } => "development",
     };
+    let public = public_env.0.iter().map(|(k, v)| (k.as_str(), v.as_str()));
     std::iter::once(("NODE_ENV", mode))
-        .chain(
-            public_env
-                .0
-                .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str())),
-        )
+        .chain(public)
         .map(|(key, value)| {
             let literal = serde_json::to_string(value).expect("strings serialize as JSON literals");
             format!("--define:process.env.{key}={literal}")

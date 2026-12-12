@@ -222,6 +222,26 @@ fn a_row_that_walks_its_own_list_is_named() {
     // Through a `fn` that walks its parameter, as a prefix's length does.
     let through = "type Token = {\n  id: string,\n  text: string,\n}\nfn before(ts: Token[], id: string) -> number = ts.slice(0, max(0, ts.map(t => t.id).indexOf(id))).map(t => t.text).join(\"\").length\ncomponent App:\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view:\n    column:\n      for t in tokens key=t.id:\n        text `${before(tokens, t.id)}`\n";
     assert_eq!(own(through), [11]);
+    // Four calls reach the walk, five do not. Reuse must preserve each site
+    // and argument position even when the deeper call asks first.
+    let chain = r#"type T = { id: string }
+fn w1(xs: T[]) -> number = xs.map(x => x.id).length
+fn w2(xs: T[]) -> number = w1(xs)
+fn w3(xs: T[]) -> number = w2(xs)
+fn w4(xs: T[], ys: T[]) -> number = w3(xs) + ys.length
+fn w5(xs: T[]) -> number = w4(xs, xs)
+component App:
+  state a = [T(id="a")]
+  state b = [T(id="b")]
+  view:
+    column:
+      for t in a key=t.id:
+        text `${w5(a)}`
+        text `${w4(a, b)}`
+        text `${w4(b, a)}`
+        text `${w4(a, b)}`
+"#;
+    assert_eq!(own(chain), [14, 16]);
     // Through a component's prop.
     let prop = "type Token = {\n  id: string,\n  text: string,\n}\nfn before(ts: Token[], id: string) -> number = ts.map(t => t.id).indexOf(id)\ncomponent App:\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view:\n    column:\n      for t in tokens key=t.id:\n        Marked(value=t.text, at=before(tokens, t.id))\ncomponent Marked:\n  props:\n    value: string\n    at: number\n  view:\n    text `${value} ${at}`\n";
     assert_eq!(own(prop).len(), 1, "{prop}");

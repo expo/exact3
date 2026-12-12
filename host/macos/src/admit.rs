@@ -4,6 +4,7 @@
 //! refusals share one single source of truth without spawning `cargo` or `swiftc`.
 
 use crate::{build::select_for_plan, MacosAppConfig};
+pub use exact_apple_tool::admit::format_refusal_guidance;
 use exact_plan::Plan;
 use std::path::Path;
 
@@ -13,29 +14,6 @@ pub struct MacosAdmissionRefusal {
     pub key: Option<String>,
     pub message: String,
     pub guidance: Option<String>,
-}
-
-/// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
-pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
-    if raw.contains("style.backdrop_filter") {
-        return (
-            Some("style.backdrop_filter".into()),
-            Some(
-                "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"
-                    .into(),
-            ),
-        );
-    }
-    if raw.contains("list.window-insets") {
-        return (
-            Some("list.window-insets".into()),
-            Some(
-                "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"
-                    .into(),
-            ),
-        );
-    }
-    (None, None)
 }
 
 /// Checks whether `plan` at `app_dir` is admitted for native macOS without invoking Cargo or Swift.

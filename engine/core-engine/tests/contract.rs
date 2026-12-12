@@ -658,3 +658,39 @@ fn large_seek_clock_advance_is_bounded_and_refuses_invalid_targets() {
     // The next timer remains resumable after the bounded chunk.
     assert_eq!(engine.deadline().unwrap().at_ms, 40_970.);
 }
+
+#[test]
+fn native_button_sizing_follows_the_label_from_open() {
+    let plan = contract::compile(
+        r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    row:
+      button press=save testId="save":
+        text (saved ? "OK" : "Save Changes to Workspace")
+"#,
+    )
+    .unwrap();
+    for enabled in [false, true] {
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.set_native_button_sizing(enabled);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.tables().roots[0];
+        let button = scene.item(root).unwrap().children[0];
+        let before = scene.item(button).unwrap().node.width;
+        engine.post(exact_engine_api::Event::Press { node: button });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        received(&mut engine, &mut scene);
+        let after = scene.item(button).unwrap().node.width;
+        if enabled {
+            assert!(before > 160. && after < before, "{before} -> {after}");
+        } else {
+            assert_eq!((before, after), (64., 64.));
+        }
+    }
+}

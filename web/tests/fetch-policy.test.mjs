@@ -11,22 +11,9 @@ const requestTransportJs = readFileSync(resolve(root, 'web/src/request-transport
 const routeRequestsRs = readFileSync(resolve(root, 'web/src/route_requests.rs'), 'utf8');
 
 function runResourceCarry({ source = resourceJs, fetchImpl, limitOverride } = {}) {
-  const deliveries = [];
-  const code = (limitOverride ? source.replaceAll('67108864', String(limitOverride)) : source)
-    .replace('/*resource.mount*/', '');
-  const rootNode = {
-    children: [],
-    firstElementChild: null,
-    isConnected: true,
-    insertBefore() {},
-    exact: null,
-  };
+  const code = limitOverride ? source.replaceAll('67108864', String(limitOverride)) : source;
+  const rootNode = { isConnected: true };
   const resources = [{
-    enabled: undefined,
-    value: [],
-    pending: false,
-    failed: false,
-    failure: null,
     gate: () => true,
     decode: v => v,
     request: () => ({ method: 'GET', url: 'https://api.example/items', headers: [], body: '' }),
@@ -35,23 +22,13 @@ function runResourceCarry({ source = resourceJs, fetchImpl, limitOverride } = {}
     r: rootNode,
     resources,
     render() {},
-    document: { createElement: () => ({ dataset: {}, getAttribute: () => null, setAttribute() {}, remove() {}, children: [], firstElementChild: null }) },
     crypto,
-    console,
     AbortController,
-    DOMException,
     TextDecoder,
-    Uint8Array,
-    Promise,
-    Error,
     fetch: fetchImpl,
   });
   vm.runInContext(code, context);
-  return {
-    rootNode,
-    resources,
-    deliveries,
-  };
+  return { rootNode, resources, refresh: () => context.ask(0, true) };
 }
 
 function buildTransportFn({ source = requestTransportJs, limitOverride } = {}) {
@@ -91,6 +68,26 @@ function streamingResponse(chunks, status = 200) {
     chunksRead: () => index,
   };
 }
+
+test('resource traces stay bounded without reviving old capabilities', () => {
+  const { rootNode: { exact }, refresh } = runResourceCarry({ fetchImpl: () => new Promise(() => {}) });
+  const [first] = exact.capabilities;
+  const reply = { status: 200, body: '[]' };
+  refresh();
+  const second = exact.capabilities.at(-1);
+  expect(exact.deliver(second, reply)).toBe('Accepted');
+  for (let i = 0; i < 200; i++) {
+    refresh();
+    refresh();
+    expect(exact.deliver(exact.capabilities.at(-1), reply)).toBe('Accepted');
+  }
+  for (const rows of [exact.capabilities, exact.work, exact.deliveries, exact.cancelled]) {
+    expect(rows).toHaveLength(64);
+  }
+  expect(exact.deliver(first, reply)).toBe('Cancelled');
+  expect(exact.deliver(second, reply)).toBe('Consumed');
+  expect(exact.deliver({ ...second }, reply)).toBe('UnknownCapability');
+});
 
 test('resource.js carry sets redirect:error and credentials:omit and enforces streaming body limit', async () => {
   const calls = [];

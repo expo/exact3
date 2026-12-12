@@ -337,13 +337,16 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
     }
     candidates.sort_by_key(|c| (c.0, c.1.start));
     let mut found: Vec<Found> = Vec::new();
+    let mut end = 0;
     for (_, range, kind, href, default) in candidates {
-        if found
-            .iter()
-            .any(|f| f.range.start < range.end && range.start < f.range.end)
+        if range.start < end
+            && found
+                .iter()
+                .any(|f| f.range.start < range.end && range.start < f.range.end)
         {
             continue;
         }
+        end = end.max(range.end);
         found.push(Found {
             range,
             kind,
