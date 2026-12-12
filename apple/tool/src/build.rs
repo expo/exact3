@@ -823,6 +823,7 @@ fn build_at(
         )?;
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         appearance = canvas
+            || (native_views && !plan.hatches.is_empty())
             || dynamic_core
             || colour_scopes
             || hover

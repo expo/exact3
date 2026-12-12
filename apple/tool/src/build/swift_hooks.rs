@@ -1055,9 +1055,9 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) { view.syncNativeViewFace(id, moduleType: exactModule) }\n\
                  @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
                  @MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\
-                 @MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeView(child) }\n\
+                 @MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeChild(child) }\n\
                  @MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
-                 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeView(child) }\n",
+                 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetNativeChild(child) }\n",
             );
         }
         if self.material {

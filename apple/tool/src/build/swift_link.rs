@@ -242,6 +242,7 @@ pub(super) fn compile_and_link(
             (ctx.heading, "HEADING"),
             (ctx.button, "BUTTON"),
             (secrets, "BUNDLED_SECRETS"),
+            (ctx.native_views, "NATIVE_VIEWS"),
             (ctx.native_views && ctx.ibex_carrier, "BUNDLED_SERVICES"),
             (ctx.form_controls, "FORM_CONTROLS"),
             (ctx.select_control, "SELECT_CONTROL"),

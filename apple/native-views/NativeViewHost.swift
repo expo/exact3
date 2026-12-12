@@ -243,6 +243,12 @@ open class ExactModule {
     self.context = context
   }
 
+  /// A declared hatch receives its existing UIKit view and the current data attributes.
+  /// Undo any customization in endHatch before the host recycles the view.
+  open func updateHatch(_ name: String, view: UIView, data: [String: String]) {}
+  open func frameHatch(_ name: String, view: UIView, previous: CGRect) {}
+  open func endHatch(_ name: String, view: UIView) {}
+
   open class var views: [String: ExactNativeFactory] { [:] }
 
   open func call(_ request: [String: Any]) throws -> [String: Any] {
@@ -402,6 +408,29 @@ final class NativeViewHost {
   private let moduleType: ExactModule.Type
   private let context = ExactModuleContext()
   private var module: ExactModule?
+  private var hatches: [ObjectIdentifier: String] = [:]
+
+  func updateHatch(_ name: String, view: UIView, json: String) {
+    let key = ObjectIdentifier(view)
+    if hatches[key] != name { endHatch(view) }
+    guard let data = try? JSONDecoder().decode([String: String].self, from: Data(json.utf8)) else {
+      return
+    }
+    hatches[key] = name
+    ensureModule()?.updateHatch(name, view: view, data: data)
+  }
+
+  func frameHatch(_ view: UIView, previous: CGRect) {
+    if let name = hatches[ObjectIdentifier(view)] {
+      module?.frameHatch(name, view: view, previous: previous)
+    }
+  }
+
+  func endHatch(_ view: UIView) {
+    if let name = hatches.removeValue(forKey: ObjectIdentifier(view)) {
+      module?.endHatch(name, view: view)
+    }
+  }
   private lazy var factories: [String: ExactNativeFactory] = moduleType.views
 
   init(moduleType: ExactModule.Type) {
@@ -447,9 +476,14 @@ final class NativeViewHost {
 
 extension SessionView {
   func syncNativeViewFace(_ id: UInt32, moduleType: ExactModule.Type) {
-    guard let snapshot = snapshot,
-      let container = views[id] as? SceneNativeViewContainer
-    else { return }
+    guard let snapshot, let view = views[id] else { return }
+    let payload = stringBytes {
+      exact_snapshot_side_text(snapshot.raw, SceneTable.nativeviewdata.rawValue, UInt64(id), $0)
+    }
+    guard !payload.isEmpty else {
+      NativeViewHost.attached(to: self)?.endHatch(view)
+      return
+    }
     let host: NativeViewHost
     if let existing = NativeViewHost.attached(to: self) {
       host = existing
@@ -458,10 +492,6 @@ extension SessionView {
       NativeViewHost.attach(created, to: self)
       host = created
     }
-    let payload = stringBytes {
-      exact_snapshot_side_text(snapshot.raw, SceneTable.nativeviewdata.rawValue, UInt64(id), $0)
-    }
-    guard !payload.isEmpty else { return }
     let (tagName, propsJson): (String, String)
     if let sep = payload.firstIndex(of: "\0") {
       tagName = String(payload[..<sep])
@@ -469,6 +499,10 @@ extension SessionView {
     } else {
       tagName = payload
       propsJson = "{}"
+    }
+    guard let container = view as? SceneNativeViewContainer else {
+      host.updateHatch(tagName, view: view, json: propsJson)
+      return
     }
     let label = snapshot.name(id)
     let axLabel = label.isEmpty ? nil : label
@@ -494,16 +528,18 @@ extension SessionView {
     (views[id] as? SceneNativeViewContainer)?.clipCorners(from: layer, hasClipRect: hasClipRect)
   }
 
-  func retireNativeView(_ view: UIView) {
+  func retireNativeChild(_ view: UIView) {
+    NativeViewHost.attached(to: self)?.endHatch(view)
     (view as? SceneNativeViewContainer)?.teardown()
   }
 
-  func resetRecycledNativeView(_ view: UIView) {
+  func resetNativeChild(_ view: UIView) {
+    NativeViewHost.attached(to: self)?.endHatch(view)
     (view as? SceneNativeViewContainer)?.resetRecycledNativeView()
   }
 
   func disposeAllNativeViews() {
-    for view in views.values { (view as? SceneNativeViewContainer)?.teardown() }
+    for view in views.values { retireNativeChild(view) }
     NativeViewHost.detach(from: self)
   }
 }

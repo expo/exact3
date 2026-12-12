@@ -897,8 +897,8 @@ extension SessionView {
     worldFace(id)
     glyphTextFace(id)
     videoFace(self, id)
-    nativeViewFace(self, id)
     materialFace(self, id)
+    nativeViewFace(self, id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
     #endif
@@ -1073,7 +1073,13 @@ extension SessionView {
       }
       if framing {
         worked("framed", id)
+        #if NATIVE_VIEWS
+          let previous = object.frame
+        #endif
         frameView(object, frame)
+        #if NATIVE_VIEWS
+          NativeViewHost.attached(to: self)?.frameHatch(object, previous: previous)
+        #endif
       }
       if object is UIScrollView { locateScrollInset(id, under: target) }
     }

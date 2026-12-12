@@ -67,7 +67,7 @@ pub(crate) fn select(
 ) -> Result<(bool, Vec<PathBuf>), String> {
     let uses_native_views = exact_core_link::plan_uses_native_views(plan);
     let swift_files = discover_swift_sources(app_dir)?;
-    if !uses_native_views {
+    if !uses_native_views && (plan.hatches.is_empty() || swift_files.is_empty()) {
         return Ok((false, Vec::new()));
     }
     if canvas {

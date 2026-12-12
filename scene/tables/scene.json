@@ -2689,7 +2689,13 @@
         ]
       ],
       "rules": {
-        "payload": "tag NUL props_json (LLP 1024)"
+        "payload": "NativeView carries tag NUL props_json (LLP 1024). An ordinary UIKit view carries hatch name NUL dataset_json (LLP 1075.003.000)."
+      },
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
       }
     },
     {
