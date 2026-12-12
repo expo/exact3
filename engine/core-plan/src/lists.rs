@@ -38,6 +38,27 @@ pub fn uses_window(p: &Plan) -> bool {
 fn option(b: &BindingsRow, id: PropId) -> bool {
     b.kind == BindingKind::Prop && b.id == id as u16
 }
+
+#[inline(always)]
+fn window_policy_gap(p: &Plan, b: &BindingsRow) -> Option<&'static str> {
+    let (expected, gap) = if b.kind == BindingKind::Style && b.id == StyleId::Display as u16 {
+        ("block", "list.window-axis")
+    } else if option(b, PropId::ScrollStart) {
+        ("start", "list.window-policy")
+    } else if option(b, PropId::ScrollRestoration)
+        || option(b, PropId::KeepMounted)
+        || option(b, PropId::EstimatedItemWidth)
+    {
+        return Some("list.window-policy");
+    } else {
+        return None;
+    };
+    match crate::code::Scan::default().literal(p.code(b.expr)) {
+        Ok(crate::code::Value::Str(id)) if p.str(id) == expected => None,
+        _ => Some(gap),
+    }
+}
+
 pub(crate) fn owned_option(b: &BindingsRow) -> bool {
     [
         PropId::Virtualized,
@@ -57,10 +78,7 @@ fn bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = BindingsRow> + '_ {
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
     bindings(p, id).any(|b| {
-        if b.kind == BindingKind::Style
-            && b.id == StyleId::Display as u16
-            && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("block"))
-        {
+        if window_policy_gap(p, &b).is_some() {
             return true;
         }
         if b.kind == BindingKind::Style && b.written {
@@ -75,14 +93,7 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
                 return true;
             }
         }
-        [
-            PropId::ScrollStart,
-            PropId::ScrollRestoration,
-            PropId::KeepMounted,
-            PropId::EstimatedItemWidth,
-        ]
-        .iter()
-        .any(|&prop| option(&b, prop))
+        false
     })
 }
 
@@ -422,12 +433,6 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     if !crate::theme::contextual(links) {
         for b in bindings(p, id) {
-            if b.kind == BindingKind::Style
-                && b.id == StyleId::Display as u16
-                && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("block"))
-            {
-                count("list.window-axis".into(), 1);
-            }
             if b.kind == BindingKind::Style && b.written {
                 let style = StyleId::from_bit(u32::from(b.id))
                     .map(|id| id.name())
@@ -441,16 +446,8 @@ pub(super) fn inspect<const SELECT: u32>(
                     count("list.window-insets".into(), 1);
                 }
             }
-            if [
-                PropId::ScrollStart,
-                PropId::ScrollRestoration,
-                PropId::KeepMounted,
-                PropId::EstimatedItemWidth,
-            ]
-            .iter()
-            .any(|&id| option(&b, id))
-            {
-                count("list.window-policy".into(), 1);
+            if let Some(reason) = window_policy_gap(p, &b) {
+                count(reason.into(), 1);
             }
         }
     }

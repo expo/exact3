@@ -101,6 +101,59 @@ fn when_publishes_just_the_selected_arm() {
 }
 
 #[test]
+fn window_start_accepts_only_the_literal_default() {
+    use exact_plan::{BindingKind, BindingsRow};
+    use exact_schema::PropId;
+
+    fn prop(p: &mut Plan, id: PropId) -> &mut BindingsRow {
+        p.bindings
+            .to_mut()
+            .iter_mut()
+            .find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
+            .unwrap()
+    }
+
+    let source = include_str!("fixtures/window-start.contract");
+    let start = r#"scroll-start="start""#;
+    exact_core_link::emit(&compile(source)).unwrap();
+    compile(&source.replace(start, r#"scroll-start="start" display="block""#));
+    let horizontal = source.replace(
+        "estimated-item-height=40",
+        r#"display="flex" flex-direction="row""#,
+    );
+    let gaps = admit(&contract::compile(&horizontal).unwrap())
+        .unwrap()
+        .missing;
+    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    assert!(!gaps.contains_key("list.window-policy"));
+    let refused = |plan: &Plan| {
+        let missing = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
+    };
+    for option in [
+        r#"scroll-start="end""#,
+        r#"scroll-start="start" scroll-restoration="manual""#,
+        r#"scroll-start="start" keep-mounted=[79]"#,
+    ] {
+        refused(&contract::compile(&source.replace(start, option)).unwrap());
+    }
+
+    // Contract checks the start keyword and estimate axis before producing a plan.
+    for value in [r#""block""#, r#"(rows.length > 0 ? "start" : "end")"#] {
+        let mut p =
+            contract::compile(&source.replace(r#"testId="list""#, &format!("testId={value}")))
+                .unwrap();
+        prop(&mut p, PropId::ScrollStart).expr = prop(&mut p, PropId::TestId).expr;
+        refused(&p);
+    }
+    let mut p = contract::compile(source).unwrap();
+    prop(&mut p, PropId::EstimatedItemHeight).id = PropId::EstimatedItemWidth as u16;
+    refused(&p);
+}
+
+#[test]
 fn nested_keyed_arms_share_the_parent_in_document_order() {
     let source = include_str!("fixtures/nested.contract");
     let p = compile(source);
