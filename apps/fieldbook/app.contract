@@ -411,7 +411,7 @@ component Fieldbook:
             color="light-dark(#FFFFFF, #F9FAFC)",
             display="flex", align-items="center", justify-content="center",
             -exact-menu="file", aria-keyshortcuts="Meta+N",
-            aria-label="New Note", testId="new-note-btn"
+            aria-label="New Note", title="Create a note (⌘N)", testId="new-note-btn"
           ):
             FolderIcon(name="plus", size=15)
 
@@ -736,6 +736,7 @@ component Fieldbook:
                 aria-pressed=(previewMode ? "true" : "false"),
                 -exact-menu="view", aria-keyshortcuts="Meta+Shift+P",
                 aria-label="Toggle Preview",
+                title=(previewMode ? "Edit Markdown (⇧⌘P)" : "Preview Markdown (⇧⌘P)"),
                 testId="preview-btn"
               ):
                 FolderIcon(name="eye", size=13)

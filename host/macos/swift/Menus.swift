@@ -105,7 +105,7 @@ struct MacProjectedMenuItem: Equatable {
   let enabled: Bool
   let checked: Bool
   let startsSection: Bool
-  let toolTip: String
+  let toolTip: String?
 }
 
 /// Session-owned menu-bar projection that installs onto `NSApp.mainMenu` strictly when its
@@ -226,7 +226,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         item.tag = Int(entry.nodeId)
         item.isEnabled = entry.enabled
         item.state = entry.checked ? .on : .off
-        if !entry.toolTip.isEmpty { item.toolTip = entry.toolTip }
+        item.toolTip = entry.toolTip
         insert(item)
       }
       if title.isEmpty && index < submenu.numberOfItems { insert(.separator()) }

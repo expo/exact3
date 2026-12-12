@@ -1160,6 +1160,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if let Some(carried) = row.properties.carried() {
+            if let Some(exact_core::scene_delta::columns::Value::Str(help)) =
+                carried.get(PropId::Title as u16)
+            {
+                let help = help.try_string().map_err(fault)?;
+                if !help.is_empty() {
+                    insert(sides, exact_scene::AdvisoryTitle::new(node), help);
+                }
+            }
             let menu_placement = match carried.get(exact_schema::PropId::MenuPlacement as u16) {
                 Some(exact_core::scene_delta::columns::Value::Str(s)) => s.try_string().ok(),
                 _ => None,

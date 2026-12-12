@@ -469,6 +469,7 @@ grow = [
   [254, "Publish AppKit worker frames, ordered input and owned store replies (LLP 1252)."],
   [3, "Pass Ibex and native provider replies to the AppKit engine worker (LLP 1252)."],
   [89, "LLP 1245.000 S3. Share the revision check across scroll queries and account for window padding in the UIKit contribution."],
+  [5, "Read advisory titles from the displayed Apple snapshot (LLP 1253.001)."],
 ]
 
 [[piece]]
@@ -720,6 +721,7 @@ grow = [
   [33, "LLP 1172.002 E3 compare retained child rows without copying their text"],
   [20, "LLP 1245.000 S3. Expose the matching share of window padding for a published scroll port."],
   [1, "Check menu commands for selected, pressed or checked state (LLP 1253.001)."],
+  [8, "Publish advisory text only on nodes with nonempty titles (LLP 1253.001)."],
 ]
 
 [[piece]]
@@ -1847,6 +1849,7 @@ grow = [
   [-26, "Share shortcut decoding and reuse existing AppKit menus (LLP 1253.001)."],
   [105, "LLP 1252 D3. Use native clip limits for primary scrolling under window chrome and preserve scrollbar clearance."],
   [11, "Present named menus and section breaks while keeping text input in the editor (LLP 1253.001)."],
+  [41, "Apply AppKit help to views, segments, toolbars and menus (LLP 1253.001)."],
 ]
 
 [[piece]]

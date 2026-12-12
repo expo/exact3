@@ -49,6 +49,34 @@ pub(crate) fn emit_optional_host_links(selected: &SelectedPlan, swift: &mut Stri
 @inline(__always) func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 "#);
     }
+    if selected.tooltips {
+        swift.push_str(
+            r#"func macHasTitle(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  exact_snapshot_row(snapshot.raw, SceneTable.advisorytitle.rawValue, UInt64(id)) != nil
+}
+func macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String? {
+  let text = stringBytes {
+    exact_snapshot_side_text(snapshot.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0)
+  }
+  return text.isEmpty ? nil : text
+}
+@MainActor func applyMacTitle(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {
+  let help = macAdvisoryTitle(snapshot, id)
+  if view.toolTip != help {
+    view.toolTip = help
+    view.setAccessibilityHelp(help)
+  }
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"@inline(__always) func macHasTitle(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String? { nil }
+@inline(__always) func applyMacTitle(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
+"#,
+        );
+    }
     if selected.tab_strips {
         swift.push_str(&format!(
             "let macSelectedMask: UInt32 = {}\n",
@@ -450,7 +478,8 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
       item = MacProjectedMenuItem(
         menuTitle: destination.title, title: label.isEmpty ? "Command" : label, nodeId: id,
         keyEquivalent: chords.first?.key ?? "", modifiers: chords.first?.modifiers ?? [], enabled: enabled,
-        checked: (menu.flags & 2) != 0, startsSection: destination.startsSection, toolTip: "")
+        checked: (menu.flags & 2) != 0, startsSection: destination.startsSection,
+        toolTip: macAdvisoryTitle(snapshot, id))
     }
     return MacMenuHost.Command(nodeId: id, item: item, chords: enabled ? chords : [])
   }
@@ -676,7 +705,8 @@ func syncAppToolbarChrome(
     let enabled = (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
       && snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
-      symbolName: symbol.isEmpty ? nil : symbol, nodeId: id, enabled: enabled)
+      toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
+      nodeId: id, enabled: enabled)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, trailing: (row.flags & 1) != 0, item: item)
   }
   guard updated || whole || routesChanged else { return }
