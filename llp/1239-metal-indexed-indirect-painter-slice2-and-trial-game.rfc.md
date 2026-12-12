@@ -50,6 +50,7 @@ Per `rules/DEFERRED.md` (owner waiver recorded 2026-12-09) and `LLP 1207` D9, th
   - Deterministic `exact-game-core::Game` neon arena simulation (`pulse`, `spawn`, `toggle_blur`, `reset`, pointer steering).
   - Compute shader `cull_swarm.wgsl` compacting visible drone instances and atomically incrementing 20-byte `DrawIndexedIndirectArgs`, drawn via `Command::DrawIndexedIndirect` (with honest `DrawIndexed` fallback when `INDIRECT_FIRST_INSTANCE` is absent).
   - Same-frame `exact-gpu-painter` Slice 2 overlay drawing analytic vector rings + ship, GPU two-pass Gaussian blurred HUD glass banner, and `EXGL` v3 alpha text + RGBA8 color badge glyphs.
+  - Use `Replay::new_overlay` on web and native. While the painter awaits GPU completion, keep the drone pass and telemetry live and defer shaping and rasterization until a submission slot is available.
   - Full `exact-game-bake` `examples/bake_shaders.rs` baking all 6 shaders for Vulkan and Metal with zero WGSL/naga in `--cfg exact_baked_shaders` release builds.
 
 ## Hardware Qualification Readings (2026-12-09)

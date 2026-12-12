@@ -35,8 +35,8 @@ use exact_gpu_device::{
 };
 use exact_gpu_painter::{
     decode_exgl, encode_exgl_v3, vertex_layout as painter_vertex_layout, Color, CompositeOp,
-    FillRule, LineCap, LineJoin, PaintList, Painter, PainterCommand, Path, Progress, Replay,
-    StrokeStyle, Transform, EXGL_DECO_LINE_THROUGH, EXGL_DECO_UNDERLINE,
+    FillRule, LineCap, LineJoin, PaintList, Painter, PainterCommand, Path, Replay, StrokeStyle,
+    Transform, EXGL_DECO_LINE_THROUGH, EXGL_DECO_UNDERLINE,
 };
 
 #[cfg(not(exact_baked_shaders))]
@@ -340,32 +340,25 @@ impl SwarmOverlay {
             frame,
         )?;
 
-        let mut charged_kib = 0u32;
-        if self.painter.is_some() {
-            let list = self.build_painter_list(&arena, visible, pixels);
-            let mut replay = Replay::new_with_rasterizer(
-                picture,
-                picture_view,
-                pixels[0],
-                pixels[1],
-                &list,
-                &mut self.glyphs,
-            );
-            if let Some(painter) = self.painter.as_mut() {
-                if painter.can_encode() {
-                    match painter.encode_step(generation, &mut replay, frame) {
-                        Ok((Progress::Submitted, _))
-                        | Ok((Progress::Complete, _))
-                        | Ok((Progress::Pending, _)) => {}
-                        Err(e) => {
-                            return Err(Refusal(format!(
-                                "vector-swarm painter encode failed: {e}"
-                            )));
-                        }
-                    }
-                }
-                charged_kib = (painter.charged_bytes() / 1024) as u32;
+        let indirect = self.uses_indirect();
+        let mut charged_kib = 0;
+        if let Some(painter) = &mut self.painter {
+            if painter.can_encode() {
+                let list =
+                    Self::build_painter_list(&mut self.glyphs, indirect, &arena, visible, pixels);
+                let mut replay = Replay::new_overlay(
+                    picture,
+                    picture_view,
+                    pixels[0],
+                    pixels[1],
+                    &list,
+                    &mut self.glyphs,
+                );
+                painter
+                    .encode_step(generation, &mut replay, frame)
+                    .map_err(|e| Refusal(format!("vector-swarm painter encode failed: {e}")))?;
             }
+            charged_kib = (painter.charged_bytes() / 1024) as u32;
         }
 
         let mut tel = self.telemetry.get();
@@ -813,7 +806,8 @@ impl SwarmOverlay {
     }
 
     fn build_painter_list(
-        &mut self,
+        glyphs: &mut OsGlyphEngine,
+        indirect: bool,
         arena: &ArenaState,
         alive: u32,
         pixels: [u32; 2],
@@ -934,7 +928,7 @@ impl SwarmOverlay {
             (18.0f32, 14.0f32, 5.0f32, 12u32, 10u32)
         };
         let headline = format!("⚡ VECTOR SWARM · W{} · SCORE {}", arena.wave, arena.score);
-        let mode_tag = if self.uses_indirect() { "IND" } else { "DIR" };
+        let mode_tag = if indirect { "IND" } else { "DIR" };
         let blur_tag = if arena.blur_enabled { "ON" } else { "OFF" };
         let subline = format!("🛡️ {} · {} DRONES · 🔥 BLUR {}", mode_tag, alive, blur_tag);
         let sub_deco = if arena.blur_enabled {
@@ -942,7 +936,7 @@ impl SwarmOverlay {
         } else {
             EXGL_DECO_LINE_THROUGH
         };
-        let doc = self.glyphs.shape_banner_doc(
+        let doc = glyphs.shape_banner_doc(
             &[
                 (&headline, head_px, true, 0xEAF8_FFFF, EXGL_DECO_UNDERLINE),
                 (&subline, sub_px, false, 0x78E6_FFFF, sub_deco),
