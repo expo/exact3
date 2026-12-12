@@ -75,6 +75,11 @@ fn finite_sheet_stops_publish_in_both_modes() {
                 SHEET.replace("? 200 : 400", "? 240 : 400"),
             ),
             ("limit".into(), sheet_with_alternatives(16)),
+            ("continuous".into(), sheet_with_alternatives(17)),
+            (
+                "computed".into(),
+                SHEET.replace(SHEET_ASSIGNMENT, "sheetPx = height + velocity * 0.15"),
+            ),
             ("imported".into(), imported.clone()),
         ];
         for shell in ["standalone", "scroller", "one-route", "two-routes"] {
@@ -147,7 +152,7 @@ fn sheet_with_rows(shell: &str, size: usize) -> String {
 }
 
 #[test]
-fn finite_sheet_stops_refuse_open_producers_at_the_length_site() {
+fn finite_stops_still_bound_padding() {
     let writer = "value needs finite constant alternatives; assign the result of a pure function with two constant numeric arms";
     let mut cases = [
         "height + velocity * 0.15",
@@ -204,13 +209,15 @@ fn finite_sheet_stops_refuse_open_producers_at_the_length_site() {
     let mut failures = Vec::new();
     for development in [false, true] {
         for (case, source, expected) in &cases {
-            let (app, result) = publish(source, development);
-            let at = source.find(SHEET_NODE).expect("the length site is present");
+            let padding = SHEET_NODE.replace("height=", "padding-top=");
+            let source = source.replace(SHEET_NODE, &padding);
+            let (app, result) = publish(&source, development);
+            let at = source.find(&padding).expect("the length site is present");
             let file = format!(
                 "{}/app.contract",
                 app.path().file_name().unwrap().to_str().unwrap()
             );
-            let range = exact_diag::Range::in_text(file, source, at, at + SHEET_NODE.len());
+            let range = exact_diag::Range::in_text(file, &source, at, at + padding.len());
             let diagnostics = result
                 .findings
                 .iter()

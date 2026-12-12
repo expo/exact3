@@ -10,6 +10,31 @@ use exact_kernel_style::{StyleId, StyleMask};
 use exact_plan::{BindingsId, BindingsRow};
 use std::collections::BTreeMap;
 
+pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
+    use StyleId::*;
+    let id = StyleId::from_bit(b.id.into())?;
+    matches!(
+        id,
+        Left | Right
+            | Top
+            | Bottom
+            | Width
+            | Height
+            | MinWidth
+            | MinHeight
+            | MaxWidth
+            | MaxHeight
+            | FlexBasis
+            | FlexGrow
+            | FlexShrink
+            | Scale
+            | Translate
+            | GridTemplateColumns
+            | GridTemplateRows
+    )
+    .then_some(id)
+}
+
 #[derive(Default)]
 pub(crate) struct Parts {
     pub static_css: Vec<String>,
@@ -65,15 +90,27 @@ impl Site<'_> {
             paint_parts,
         } = parts;
         let site = format!("binding:{}", id.0);
-        if crate::mode::pin(b) {
+        if crate::mode::pin(b)
+            || StyleId::from_bit(b.id.into())
+                .and_then(crate::projection::styles::part)
+                .is_some()
+        {
             return Ok(());
         }
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             return Ok(());
         }
-        if !crate::projection::STYLES
-            .iter()
-            .any(|(s, ..)| *s as u16 == b.id)
+        let translation = matches!(
+            StyleId::from_bit(b.id.into()),
+            Some(StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ)
+        );
+        if translation && !plan.facts.motion.enabled() && b.id != StyleId::Translate as u16 {
+            return Ok(());
+        }
+        if (!translation || plan.facts.motion.enabled())
+            && !crate::projection::STYLES
+                .iter()
+                .any(|(s, ..)| *s as u16 == b.id)
         {
             if plan.facts.motion.enabled() {
                 if let Some(css_expr) =
@@ -122,6 +159,7 @@ impl Site<'_> {
             return link_color_fallback(census, styles, link_ink);
         }
         let mut color_scope = scope.clone();
+        color_scope.numeric_style = numeric(b);
         color_scope.dimension_strings = crate::bindings::length(b);
         color_scope.root_background = root_background && b.id == StyleId::BackgroundColor as u16;
         color_scope.swatch = !document_root && b.id == StyleId::BackgroundColor as u16;
@@ -130,7 +168,7 @@ impl Site<'_> {
                 .length_stops
                 .get()
                 .unwrap_or(&census.length_stops)
-                .for_binding(plan, b.expr)?
+                .for_binding(plan, b.expr, color_scope.numeric_style.is_some())?
         } else {
             None
         };
@@ -149,6 +187,14 @@ impl Site<'_> {
             }
         }
         let mut leaf = |value: &exact_plan::Value| {
+            if b.id == StyleId::Translate as u16 && !plan.facts.motion.enabled() {
+                let pixels = value
+                    .as_str()
+                    .is_some_and(|s| s.split_ascii_whitespace().count() <= 2 && !s.contains('%'));
+                if !pixels {
+                    return Err("translate needs one or two pixel lengths".into());
+                }
+            }
             let (css, themed) = crate::mode::leaf(plan, b, value, tuples, census)?;
             census.root_height |= document_root && css.root_height;
             census.paired_paint |=

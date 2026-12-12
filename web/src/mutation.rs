@@ -1150,6 +1150,9 @@ pub(crate) fn script(
             .iter()
             .filter(|(id, ..)| match id {
                 exact_kernel_style::StyleId::BoxShadow => false,
+                exact_kernel_style::StyleId::BackdropFilter => plan
+                    .view_bindings()
+                    .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == *id as u16),
                 exact_kernel_style::StyleId::Transition => plan.facts.transition_css.get(),
                 _ => true,
             })
