@@ -906,7 +906,6 @@ fn build_at(
             && !alerts
             && !hrefs
             && !gestures
-            && !haptic_commands
             && !video
             && !native_views
             && !select_control
@@ -1258,8 +1257,9 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
+        let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         haptics.link(
-            haptics::action_prefix(haptic_commands, origin.as_ref(), selected_inputs),
+            haptic_commands.then_some(prefix),
             gestures || !app_worlds.is_empty(),
             &mut header,
             &mut registry,

@@ -12,16 +12,17 @@ pub(crate) struct Patterns {
 }
 
 pub(super) fn action_prefix(
-    commands: bool,
     origin: Option<&super::origin::Origin>,
     inputs: Option<super::CapturedInputs>,
-) -> Option<&'static str> {
-    commands.then(|| {
-        origin
-            .map(super::origin::Origin::view_prefix)
-            .or_else(|| inputs.map(super::CapturedInputs::prefix))
-            .unwrap_or("exact_session_")
-    })
+    worker: bool,
+) -> &'static str {
+    if worker {
+        return "exact_worker_";
+    }
+    origin
+        .map(super::origin::Origin::view_prefix)
+        .or_else(|| inputs.map(super::CapturedInputs::prefix))
+        .unwrap_or("exact_session_")
 }
 
 impl Patterns {
@@ -268,6 +269,15 @@ mod tests {
         assert!(!swift.contains("PatternPlayback"));
         assert!(swift.contains("isSupported: Bool { false }"));
         assert_eq!(sources, ["HapticFeedback.swift", "HapticCommands.swift"]);
+        let inputs = Some(super::super::CapturedInputs {
+            clock: false,
+            shown: true,
+        });
+        let worker = Some(action_prefix(None, inputs, true));
+        let (header, swift, _) = link(&empty, worker, false);
+        assert!(header.contains("exact_worker_take_haptics"));
+        assert!(swift.contains("let takeHapticCommands = exact_worker_take_haptics"));
+        assert_eq!(action_prefix(None, inputs, false), "exact_clock_shown_");
         let app = tempfile::tempdir().unwrap();
         fs::create_dir(app.path().join("haptics")).unwrap();
         fs::write(app.path().join("haptics/tap.ahap"), MIXED).unwrap();

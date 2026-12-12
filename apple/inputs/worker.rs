@@ -59,6 +59,7 @@ impl Drop for HostWake {
 /// Metadata published atomically alongside each revision so main never blocks on the worker.
 #[derive(Default)]
 struct PublishedMeta {
+    haptics: Vec<u8>,
     quiet: BTreeMap<u32, (f64, f64)>,
     shown_identity: Option<ShownIdentity>,
     armed_deadline: Option<ArmedDeadline>,
@@ -155,6 +156,28 @@ struct WorkerCore {
 }
 
 impl WorkerCore {
+    fn publish_haptics(&mut self) {
+        let mut cues = Vec::new();
+        self.loaded.engine.take_haptics(|code| cues.push(code));
+        if cues.is_empty() {
+            return;
+        }
+        let mut m = self.meta.0.lock().unwrap();
+        if m.closed {
+            return;
+        }
+        if !m.haptics.is_empty() {
+            m.haptics.extend(cues);
+            return;
+        }
+        m.haptics = cues;
+        let wake = m.wake.clone();
+        drop(m);
+        if let Some(wake) = wake {
+            wake.call();
+        }
+    }
+
     fn refresh_meta(&mut self) {
         let shown = self.loaded.engine.shown_identity();
         let armed = self.loaded.engine.armed_deadline();
@@ -388,6 +411,9 @@ impl Engine for WorkerCore {
     }
 
     fn take_work(&mut self) -> Vec<Work<Self::Capability>> {
+        // The worker polls work on every publication. An accepted turn with
+        // only feedback has no revision or transport work to wake UIKit.
+        self.publish_haptics();
         self.apply_pending_fixtures();
         self.advance_loader_clock();
         let mut out = Vec::new();
@@ -1005,6 +1031,24 @@ pub unsafe extern "C" fn exact_worker_set_wake(
         return;
     }
     (*raw.cast::<WorkerSession>()).set_wake(ctx, wake_fn, drop_fn);
+}
+
+/// # Safety
+/// The worker session is live. The receiver may write to its context and
+/// must not reenter the session.
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_take_haptics(
+    raw: *mut c_void,
+    context: *mut c_void,
+    emit: exact_apple_session::HapticEmit,
+) {
+    let (Some(session), Some(emit)) = (raw.cast::<WorkerSession>().as_ref(), emit) else {
+        return;
+    };
+    let cues = std::mem::take(&mut session.meta.0.lock().unwrap().haptics);
+    for code in cues {
+        emit(context, code);
+    }
 }
 
 #[no_mangle]
