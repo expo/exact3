@@ -14,6 +14,12 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
     (
+        "grid-lines",
+        include_str!("../../../core-plan/tests/fixtures/grid-lines.contract"),
+        "grid-column=(right ? 2 : 1)",
+        "grid-column=(right ? 3 : 1)",
+    ),
+    (
         "viewport-minima",
         "component App\n  view\n    view width=\"100%\" height=\"100%\" min-width=0 min-height=0\n      view position=\"absolute\" right=0 bottom=0 width=20 height=20\n",
         " min-width=0 min-height=0",

@@ -181,6 +181,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");
+    pair!("grid-lines", 0, "style.value-unlinked");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");
     pair!("clips", 0, "layout.clips-unlinked");

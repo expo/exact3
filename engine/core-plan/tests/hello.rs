@@ -647,6 +647,51 @@ fn review_duplicate_computed_placeholder_colours_are_refused() {
 }
 
 #[test]
+fn numeric_grid_lines_admit_literals_and_closed_choices() {
+    use exact_kernel_style::StyleId;
+    use exact_plan::{BindingKind, Value};
+    let source = include_str!("fixtures/grid-lines.contract");
+    let p = compile(source);
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    for (axis, id) in [("column", StyleId::GridColumn), ("row", StyleId::GridRow)] {
+        let binding = p
+            .bindings
+            .iter()
+            .find(|b| b.kind == BindingKind::Style && b.id == id as u16)
+            .unwrap();
+        let parse = |v| exact_core_link::parse_style(&p, &binding, &v);
+        for n in [-10000., -2., -1., 1., 2., 10000.] {
+            let text = parse(Value::str(&n.to_string())).unwrap();
+            assert_eq!(parse(Value::Number(n)), Some(text), "{axis} {n}");
+        }
+        for n in [0., 1.5, -10001., 10001., f64::NAN, f64::INFINITY] {
+            assert!(parse(Value::Number(n)).is_none(), "{axis} {n}");
+        }
+        for value in [r#"(right ? "rail" : "1")"#, "line"] {
+            let invalid = format!(
+                r#"component App:
+  state right = false
+  state line = 1
+  action move:
+    right = !right
+    line = line + 1
+  view:
+    view display="grid":
+      view grid-{axis}={value}
+"#
+            );
+            let missing = admit(&compile(&invalid)).unwrap().missing;
+            assert_eq!(
+                missing.get("style-binding.computed"),
+                Some(&1),
+                "{axis} {value}: {missing:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn review_grid_track_limit_counts_axes_separately() {
     let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;
     for (columns, children, refused) in [
