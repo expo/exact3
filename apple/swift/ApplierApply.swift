@@ -797,7 +797,7 @@ extension SessionView {
           if n.flags & SceneFlag.fieldMultiline != 0, let areaType = textAreaViewType(self) {
             type = areaType
           } else {
-            type = (views[id] as? UITextField).map { Swift.type(of: $0) } ?? UITextField.self
+            type = (views[id] as? UITextField).map { Swift.type(of: $0) } ?? SceneTextField.self
           }
         }
       #endif
