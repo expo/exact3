@@ -105,6 +105,9 @@ fn a_scheme_link_is_an_atom_without_a_face_and_its_syntax_is_not_hidden_inside()
     assert_eq!(styled.atoms[0].href, "T3-Citation://v1/abc");
     assert!(styled.hidden.is_empty(), "{:?}", styled.hidden);
     assert!(styled.links.is_empty());
+    let mixed = style_with("[a](t3-citation:1)[b](url)[c](t3-citation:2)", None, &a);
+    assert_eq!(mixed.links.len(), 1);
+    assert_eq!(mixed.links[0].open, Range::new(18, 19));
     // Without atoms the same link hides its syntax as before.
     assert_eq!(crate::style(s, None).hidden.len(), 2);
     // A face's label wins; an empty one keeps the default.
