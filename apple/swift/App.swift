@@ -436,8 +436,6 @@ final class ScreenController: LaunchScreen {
 @inline(__always)
 private func appSceneDelegate<T: UIResponder>(_ ordinary: T.Type) -> AnyClass { ordinary }
 @inline(__always)
-private func observeLaunchForeground<T: UIViewController>(_: T) {}
-@inline(__always)
 private func ensureSharedExactApp<T: UIResponder>(
   _: T, _ slot: inout UnsafeMutableRawPointer?
 ) -> UnsafeMutableRawPointer? { nil }

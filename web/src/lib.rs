@@ -21,8 +21,8 @@ pub(crate) mod bindings;
 mod build_entry;
 pub(crate) use build_entry::build_for;
 pub use build_entry::{
-    build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
-    build_with_cold_entries, build_with_page_drawer_for_lab,
+    build_dev, build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
+    build_with_cold_entries, build_with_page_drawer_for_lab, DevSession,
 };
 pub mod build_record;
 pub(crate) mod census;
