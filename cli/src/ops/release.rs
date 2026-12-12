@@ -852,7 +852,7 @@ pub fn migrate(request: &Request) -> Outcome {
         );
     }
     let from_exact2 = request.flag("from-exact2");
-    let checklist = vec![
+    let general = [
         "contract: run `contract migrate <file.contract>` to rewrite retired syntax to Contract Slate v1, then `exact fix` for local repairs (`Name(base, k=v)` -> `base with { k: v }`)",
         "data-layer: declare HTTP reads and mutations as Contract `source` blocks (using `{secret:name}` headers), durable local rows as Contract `collection`s, and TypeScript logic as one named export per source in `app.ts` (instead of a single `answer` dispatcher)",
         "persist: declare exact3 persisted slots explicitly (LLP 1209.008 D4)",
@@ -861,6 +861,17 @@ pub fn migrate(request: &Request) -> Outcome {
         "storage.sqlite: link opt-in @exact/migrate-v2 only for migration binaries (0 B in steady-state binaries)",
         "ota: ship store binary embedding trust/ root.1 and retire legacy exact2 update directory after first blessed launch",
     ];
+    let mut checklist: Vec<String> = general.into_iter().map(String::from).collect();
+    if from_exact2 {
+        let project = request.cwd.join(request.target.as_deref().unwrap_or("."));
+        if let Err(error) = migration_sources(&project, &mut checklist) {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CHECK_FINDING,
+                format!("Cannot inspect {}: {error}", project.display()),
+            )]);
+        }
+    }
+    let text = checklist.join("\n");
     Outcome::new(
         json!({
             "from_exact2": from_exact2,
@@ -868,8 +879,32 @@ pub fn migrate(request: &Request) -> Outcome {
             "os_support_policy": BETA_OS_SUPPORT_POLICY,
             "checklist": checklist,
         }),
-        format!("migrate checklist: {} items", checklist.len()),
+        text,
     )
+}
+
+fn migration_sources(project: &Path, checklist: &mut Vec<String>) -> std::io::Result<()> {
+    let policy = contract::WorkspacePolicy::new(project, 16 * 1024 * 1024, usize::MAX)?;
+    let (_, files, truncated) = policy.list_contract_files(None, usize::MAX, 128, usize::MAX)?;
+    for file in files {
+        let (_, _, source) = policy.read_relative_file(&file, policy.max_file_bytes())?;
+        match contract_syntax::migrate::migrate(&source) {
+            Ok(after) if after != source => {
+                checklist.push(format!("{file}: ready for `contract migrate`."))
+            }
+            Err(errors) => checklist.extend(errors.into_iter().map(|error| {
+                format!(
+                    "{file}:{}:{}: {}",
+                    error.span.line, error.span.col, error.message
+                )
+            })),
+            Ok(_) => {}
+        }
+    }
+    if truncated {
+        checklist.push("The directory walk reached its depth limit. Run the checklist in the remaining subdirectory.".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

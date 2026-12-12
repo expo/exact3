@@ -152,14 +152,13 @@ func argument(_ name: String) -> String? {
   else { return nil }
   return CommandLine.arguments[index + 1]
 }
-/// Return the keyboard guide's `minY` in `host`'s coordinates only when the software
-/// keyboard (or input bar) is actually open above the bottom safe-area inset (`P11`).
-/// When dismissed on iOS 15+, `keyboardLayoutGuide.layoutFrame` sits flush with
-/// `safeAreaInsets.bottom` (34pt on home-indicator devices) rather than height 0.
+/// Return the software keyboard's `minY` in `host`'s coordinates only when docked above the
+/// bottom safe-area inset (`P11`). When dismissed on iOS 15+, `keyboardLayoutGuide.layoutFrame`
+/// sits flush with `safeAreaInsets.bottom` (34pt on home-indicator devices) rather than height 0.
 @MainActor
 func openKeyboardMinY(in host: UIView) -> CGFloat? {
   guard #available(iOS 15.0, *) else { return nil }
-  let kb = host.keyboardLayoutGuide.layoutFrame
+  let kb = observedKeyboardOverlap(host) ?? host.keyboardLayoutGuide.layoutFrame
   let safeBottom = max(0, host.safeAreaInsets.bottom)
   let safeMaxY = host.safeAreaLayoutGuide.layoutFrame.maxY
   guard kb.height.isFinite, kb.minY.isFinite, safeMaxY.isFinite,
@@ -196,13 +195,16 @@ final class ScreenController: LaunchScreen {
     view.backgroundColor = .systemBackground
   }
   private func keyboardAdjustedArea(_ base: CGRect) -> CGRect {
-    if let kbMinY = openKeyboardMinY(in: view), kbMinY < base.maxY, kbMinY > base.minY {
+    let kbMinY = openKeyboardMinY(in: view)
+    recordKeyboardLayout(self, base, kbMinY)
+    if let kbMinY, kbMinY < base.maxY, kbMinY > base.minY {
       return CGRect(x: base.minX, y: base.minY, width: base.width, height: kbMinY - base.minY)
     }
     return base
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    prepareKeyboardHost(self)
     let area = keyboardAdjustedArea(view.safeAreaLayoutGuide.layoutFrame)
     guard area.width > 0 && area.height > 0 else { return }
     // Every later layout carries the platform's size, safe area and text size to the sessions.
@@ -450,3 +452,9 @@ private func sceneContentDidLayoutHook<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
 @inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }
+@inline(__always)
+private func prepareKeyboardHost<S: UIViewController>(_: S) {}
+@inline(__always)
+private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}
+@inline(__always)
+private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
