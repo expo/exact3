@@ -127,7 +127,7 @@ refuse lost matches by name, and the ordinary replay names new matches.
   discovered outside these forms can enter the census and receive a refusal.
   [HTML §13.2.7](https://html.spec.whatwg.org/multipage/parsing.html#the-end)
 - **Fonts.** Only the pinned regular Ahem face supplies glyphs or line metrics.
-  Text and line-box struts require the Ahem sheet and a checker called after
+  Text that needs shaping and line-box struts require the Ahem sheet and a checker called after
   `document.fonts.ready`. Once ready, `ch` uses the pinned face’s zero advance
   (1 em) and `ex` its x-height (0.8 em). A font-size declaration reads its
   parent’s metrics. The other allowed family names may appear where no face
@@ -141,6 +141,16 @@ refuse lost matches by name, and the ordinary replay names new matches.
   updates each affected element's text style. It refuses changes that require
   restyling anonymous boxes, generated content or measured leaves, or
   recomputing other declarations fixed in the reading.
+
+  In [normal block flow](https://www.w3.org/TR/CSS22/visuren.html#block-formatting),
+  a leading text block can shift later siblings without changing their sizes.
+  The converter can leave that text unshaped when the root, body and first
+  block are unstyled and horizontal, the block contains only text, and all
+  expectations measure border-box sizes in later sibling subtrees. The body
+  must contain only block-level boxes and collapsible whitespace. Floats,
+  out-of-flow and generated boxes, scripted expectation changes and style
+  changes other than width or height exclude this case. Both browser replays
+  retain the text and check viewport overflow.
 
   Anonymous flex and grid items group contiguous text across comments and elements that generate no box. A box,
   including an out-of-flow box, separates runs. Runs made entirely of document

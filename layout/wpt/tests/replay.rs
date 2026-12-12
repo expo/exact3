@@ -151,6 +151,17 @@ mod seeds {
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
         vec![
             same("control", control.clone(), "pass"),
+            same(
+                "preceding-block-overflow",
+                simple(
+                    "",
+                    &format!(
+                        r#"<p>{}</p><div id="t" data-expected-width="784"></div>"#,
+                        "W".repeat(200)
+                    ),
+                ),
+                "fails",
+            ),
             same("one-call", page("", "", pair, "checkLayout('.t')"), "pass"),
             same(
                 "two-calls",

@@ -82,6 +82,17 @@ pub fn only_atomic_geometry(
     })
 }
 
+/// The DOM is in preorder and `leaf` has no element children. A client
+/// dimension can depend on its snapped origin, unlike a border-box size.
+pub fn only_later_sizes(doc: &Document<'_>, leaf: usize) -> bool {
+    doc.elements.iter().enumerate().all(|(i, node)| {
+        ATTRIBUTES.iter().all(|&(name, metric)| {
+            (i > leaf && matches!(metric, Metric::OffsetSize(_) | Metric::Bounds(_)))
+                || !node.attrs.contains_key(name)
+        })
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct Difference {
     pub element: String,
