@@ -911,6 +911,11 @@ A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()`.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 The baked size is 390 × 844 CSS pixels, from the runner's default viewport.
+A read of `prefersReducedMotion: bool` follows the browser’s
+`(prefers-reduced-motion: reduce)` media query. Contract’s
+`when env.reducedMotion` reads the same preference. Changing it updates
+mounted consumers. A page with no read installs no preference listener.
+
 The baked posture and segment counts are `continuous`, 1 and 1. Browsers
 without posture or segment primitives report those same undivided viewport facts.
 Posture follows the Device Posture API or the `device-posture` media feature.
