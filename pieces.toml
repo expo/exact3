@@ -165,6 +165,11 @@ grow = [
   [4, "Include development CSS names only for owner edges used by the page (LLP 1245.000 S3)."],
   [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
   [24, "Check a compiled editor buffer with the release publisher."],
+  [123, "Link and validate local TypeScript modules for browser app sources (LLP 1172.011)."],
+  [12, "Style the native swatch of an authored color input on Chromium and Firefox."],
+  [82, "Project native range parts and update the fill on input and model writes."],
+  [8, "Expire pending world mounts and commands with their canvas."],
+  [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
 ]
 
 [[piece]]
@@ -201,6 +206,7 @@ grow = [
   [82, "Add per-construct plan-admission diagnostics with source ranges to exact check ios/macos/android in cli/src/ops/check{,_admit}.rs (#408)."],
   [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
   [18, "Report web publication refusals for the selected editor entry."],
+  [36, "Preview parser migrations for project files and print the migration checklist."],
 ]
 
 [[piece]]
@@ -481,6 +487,8 @@ grow = [
   [32, "Track independent residual content and indicator insets while preserving native scroll adjustment (LLP 1245.000 S3)."],
   [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
   [1, "Count image load event scheduling with Swift host observations while keeping image updates in the applier."],
+  [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
+  [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -722,6 +730,7 @@ grow = [
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
   [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
   [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
+  [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
 ]
 
 [[piece]]

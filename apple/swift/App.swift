@@ -359,6 +359,9 @@ final class ScreenController: LaunchScreen {
             if at < 0 { return nil }
           }
           if snapshot.role(id) == .none {
+            if let view = views[id], isNativeViewHook(self, view) {
+              return view
+            }
             #if TEST_IDENTIFIERS
               return identifiedContainer(id, forAutomation: forAutomation, children: { [] })?.first
             #else
@@ -458,3 +461,5 @@ private func prepareKeyboardHost<S: UIViewController>(_: S) {}
 private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}
 @inline(__always)
 private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
+
+@inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }

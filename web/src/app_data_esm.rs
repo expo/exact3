@@ -1,8 +1,8 @@
 //! Plain browser ESM carrier for general `app.ts` modules (`LLP 1208` D1/D5, `P9`).
 //!
 //! Parses `app.ts` with `oxc_parser`, checks static purity and declared exports, strips TypeScript
-//! type syntax to valid browser ESM (zero external `esbuild`/`tsc` dependency), emits a
-//! content-hashed `.mjs` asset, and wires opt-in transactional resource evaluation with 0 B cost
+//! type syntax to valid browser ESM, emits content-addressed modules, and wires
+//! opt-in transactional resource evaluation with 0 B cost
 //! for plans that do not carry an ESM `app.ts` module.
 use crate::{plan::Plan, resource::quote};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
@@ -10,6 +10,7 @@ use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
@@ -55,8 +56,7 @@ pub(crate) struct AppModule {
     pub(crate) asset_path: String,
     /// Declared app-source names backed by `app.ts`.
     pub(crate) exports: BTreeSet<String>,
-    /// Emitted JavaScript bytes for `asset_path`.
-    pub(crate) js_bytes: Vec<u8>,
+    assets: BTreeMap<String, Vec<u8>>,
 }
 
 impl AppModule {
@@ -79,25 +79,130 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.facts.app_module.enabled()
 }
 
-/// Parse, statically admit, and strip TypeScript syntax from `bytes` into plain browser ESM.
-pub(crate) fn prepare(
-    source_bytes: &[u8],
-    required_exports: &[String],
-) -> Result<AppModule, String> {
-    if source_bytes.len() > MAX_ESM_BYTES {
-        return Err(format!("app.ts exceeds {} KiB limit", MAX_ESM_BYTES / 1024));
+pub(super) fn read_module(path: &Path, name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_ESM_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read {name}: {e}"))?;
+    if bytes.len() > MAX_ESM_BYTES {
+        return Err(format!("{name} exceeds {} KiB limit", MAX_ESM_BYTES / 1024));
     }
-    let source =
-        std::str::from_utf8(source_bytes).map_err(|_| "app.ts must be valid UTF-8".to_owned())?;
-    let js = transpile_and_admit(source, required_exports)?;
-    let js_bytes = js.into_bytes();
-    let hash = format!("{:x}", Sha256::digest(&js_bytes));
-    let asset_path = format!("assets/app.{}.mjs", &hash[..12]);
-    Ok(AppModule {
-        asset_path,
-        exports: required_exports.iter().cloned().collect(),
-        js_bytes,
-    })
+    Ok(bytes)
+}
+
+pub(crate) type Inputs = BTreeMap<String, Vec<u8>>;
+
+fn relative_module(root: &Path, parent: &Path, name: &str) -> Result<PathBuf, String> {
+    if !(name.starts_with("./") || name.starts_with("../")) {
+        return Err(format!(
+            "app.ts needs a relative named TypeScript import for {name:?}"
+        ));
+    }
+    let mut path = parent.join(name);
+    if path.extension().is_none() {
+        path.set_extension("ts");
+    }
+    if path.extension().and_then(|v| v.to_str()) != Some("ts") {
+        return Err(format!("expected a .ts module for {name:?}"));
+    }
+    let path = path
+        .canonicalize()
+        .map_err(|_| format!("missing TypeScript module {name:?}"))?;
+    if !path.starts_with(root) || !path.is_file() {
+        return Err(format!(
+            "TypeScript module {name:?} must be a file inside the app directory"
+        ));
+    }
+    Ok(path)
+}
+
+/// Link native ESM imports by module index. Hashing the linked group allows
+/// shared and cyclic imports to retain their ordinary browser module identity.
+pub(crate) fn prepare(
+    root: &Path,
+    entry: &Path,
+    entry_bytes: Vec<u8>,
+    required_exports: &[String],
+) -> Result<(Inputs, AppModule), String> {
+    let mut files = vec![entry.to_owned()];
+    let mut indices = BTreeMap::from([(entry.to_owned(), 0usize)]);
+    let mut entry_bytes = Some(entry_bytes);
+    let mut inputs = Inputs::new();
+    let mut modules = Vec::new();
+    let mut required = vec![(0, required_exports.to_vec())];
+    while modules.len() < files.len() {
+        let file = files[modules.len()].clone();
+        let name = file
+            .strip_prefix(root)
+            .map_err(|_| "module is outside the app")?
+            .to_str()
+            .ok_or("TypeScript module paths must be UTF-8")?
+            .replace('\\', "/");
+        let bytes = match entry_bytes.take() {
+            Some(bytes) => bytes,
+            None => read_module(&file, &name)?,
+        };
+        let source =
+            std::str::from_utf8(&bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        let module = transpile_and_admit(source, |specifier, names| {
+            let path =
+                relative_module(root, file.parent().expect("canonical app file"), specifier)?;
+            let index = *indices.entry(path.clone()).or_insert_with(|| {
+                files.push(path);
+                files.len() - 1
+            });
+            required.push((index, names));
+            Ok(format!("./m{index}.mjs"))
+        })
+        .map_err(|reason| {
+            if modules.is_empty() {
+                reason
+            } else {
+                format!("{name}: {reason}")
+            }
+        })?;
+        inputs.insert(name, bytes);
+        modules.push(module);
+    }
+    let grouped = required.len() > 1;
+    for (index, names) in required {
+        for name in names {
+            if !modules[index].1.contains(&name) {
+                return Err(format!(
+                    "{} does not export `{name}`",
+                    files[index].strip_prefix(root).unwrap().display()
+                ));
+            }
+        }
+    }
+    let mut digest = Sha256::new();
+    for (js, _) in &modules {
+        if grouped {
+            digest.update((js.len() as u64).to_be_bytes());
+        }
+        digest.update(js.as_bytes());
+    }
+    let hash = format!("{:x}", digest.finalize());
+    let path = |index| {
+        if grouped {
+            format!("assets/app.{}/m{index}.mjs", &hash[..12])
+        } else {
+            format!("assets/app.{}.mjs", &hash[..12])
+        }
+    };
+    Ok((
+        inputs,
+        AppModule {
+            asset_path: path(0),
+            exports: required_exports.iter().cloned().collect(),
+            assets: modules
+                .into_iter()
+                .enumerate()
+                .map(|(i, (js, _))| (path(i), js.into_bytes()))
+                .collect(),
+        },
+    ))
 }
 
 fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
@@ -279,7 +384,10 @@ fn check_object_pattern_purity(
     Ok(())
 }
 
-fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<String, String> {
+fn transpile_and_admit(
+    source: &str,
+    mut resolve_import: impl FnMut(&str, Vec<String>) -> Result<String, String>,
+) -> Result<(String, BTreeSet<String>), String> {
     let allocator = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
     if let Some(error) = parsed.diagnostics.first() {
@@ -297,7 +405,35 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
                     let sp = import.span();
                     remove.push((sp.start as usize, sp.end as usize));
                 } else {
-                    return Err("app.ts imports are not admitted in static web ESM".into());
+                    if import.with_clause.is_some() || import.phase.is_some() {
+                        return Err("app.ts requires ordinary named TypeScript imports".into());
+                    }
+                    let mut bindings = Vec::new();
+                    let mut names = Vec::new();
+                    let specs = import
+                        .specifiers
+                        .as_ref()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("app.ts needs a named import")?;
+                    for spec in specs {
+                        let ast::ImportDeclarationSpecifier::ImportSpecifier(spec) = spec else {
+                            return Err("app.ts needs a named import".into());
+                        };
+                        if !spec.import_kind.is_type() {
+                            names.push(spec.imported.name().as_str().to_owned());
+                            bindings
+                                .push(&source[spec.span.start as usize..spec.span.end as usize]);
+                        }
+                    }
+                    let js = if names.is_empty() {
+                        String::new()
+                    } else {
+                        let specifier =
+                            import.source.value.as_str().ok_or("invalid module path")?;
+                        let path = resolve_import(specifier, names)?;
+                        format!("import {{{}}} from {};", bindings.join(","), quote(&path))
+                    };
+                    replace.push((import.span.start as usize, import.span.end as usize, js));
                 }
             }
             ast::Statement::ExportAllDeclaration(_) | ast::Statement::ExportFromDeclaration(_) => {
@@ -369,12 +505,6 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
                     "top-level executable statements are forbidden in pure app.ts modules".into(),
                 );
             }
-        }
-    }
-
-    for name in required_exports {
-        if !exports.contains(name) {
-            return Err(format!("app.ts does not export `{name}`"));
         }
     }
 
@@ -607,7 +737,7 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
     if let Some(error) = check.diagnostics.first() {
         return Err(format!("transpiled app.ts is not valid ESM: {error}"));
     }
-    Ok(js)
+    Ok((js, exports))
 }
 
 fn apply_edits(
@@ -864,10 +994,5 @@ pub(crate) fn admit_resources(plan: &exact_plan::Plan, names: &[String]) -> Resu
 
 /// Build-time helper: collect emitted ESM asset into the publication's `assets` map.
 pub(crate) fn attach_asset(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
-    if enabled(plan) {
-        assets.insert(
-            plan.facts.app_module.asset_path.clone(),
-            plan.facts.app_module.js_bytes.clone(),
-        );
-    }
+    assets.extend(plan.facts.app_module.assets.clone());
 }

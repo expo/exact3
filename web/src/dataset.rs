@@ -152,7 +152,7 @@ fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
     let text = match value.value {
         Some(value) => match format::text(&value) {
             Some(Some(text)) => {
-                crate::projection::props::backdrop_rule(plan, name, &text)?;
+                crate::projection::props::part_rule(plan, name, &text)?;
                 quote(&text)
             }
             Some(None) => return Ok(None),

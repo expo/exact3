@@ -24,7 +24,7 @@ impl Hooks {
             pick(self.text || self.editable, "if(n.composing)return;")
         };
         let click = pick(self.click, "if(n._click)return;");
-        let range = pick(self.range, "if(n.type==='range')n._painted=n.value;");
+        let range = self.range_paint();
         let record = pick(self.range, "n._painted=value;");
         let clear_owed = pick(hold || text_offer || self.editable, "n._owed=false;");
         let invalidate = pick(self.range, "n._painted=undefined;");
