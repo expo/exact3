@@ -197,6 +197,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::ReorderDrop
                 | Carried::MediaTime
                 | Carried::MediaDuration
+                | Carried::ImageError
                 | Carried::MediaError
                 | Carried::MediaFullscreen
                 | Carried::Message => {}
