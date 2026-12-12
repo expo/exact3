@@ -437,9 +437,11 @@ final class WorldGamepads {
               move.unseen ^= bit
             } else if !move.confirmed {
               move.before = (move.before & ~bit) | (captured & bit)
-            } else if stamp.at > move.at, stamp.at < move.first[index, default: .infinity] {
-              // A repeated level implies an intervening change on the
-              // old queue. A nested move can deliver an earlier edge later.
+            } else if move === assignments.last || move.uncertain & bit != 0,
+              stamp.at > move.at, stamp.at < move.first[index, default: .infinity]
+            {
+              // Once the setter finishes, a later callback can settle
+              // an existing wait. It cannot start a new one on this queue.
               move.first[index] = stamp.at
               if down == (move.before & bit != 0) {
                 move.uncertain |= bit

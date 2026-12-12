@@ -848,6 +848,41 @@ struct WorldGamepadsTests {
     precondition(world.taps == (repress ? [true, false, true] : [true, false]))
   }
 
+  @MainActor static func releaseBetweenMoves() {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let idle = DispatchQueue(label: "idle")
+    let middle = DispatchQueue(label: "middle")
+    let active = DispatchQueue(label: "active")
+    let other = DispatchQueue(label: "other")
+    a.handlerQueue = idle
+    b.handlerQueue = other
+    b.extendedGamepad!.buttonA.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    idle.suspend()
+    defer { idle.resume() }
+    middle.suspend()
+    a.handlerQueue = middle
+    b.extendedGamepad!.buttonA.setValue(0)
+    other.sync {}
+    a.extendedGamepad!.buttonA.setValue(1)
+    a.handlerQueue = active
+    a.extendedGamepad!.buttonA.setValue(0)
+    active.sync {}
+    // Only A’s release depends on the press waiting on the middle queue.
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [1: []])
+    middle.resume()
+    middle.sync {}
+    for held: Set<UInt8> in [[0], []] {
+      world.slots = 1
+      input.sample()
+      precondition(world.buttons == [0: held, 1: []])
+    }
+  }
+
   @MainActor static func idleOuterQueue(repress: Bool) {
     let pad = GCController.withExtendedGamepad()
     let idle = DispatchQueue(label: "idle")
@@ -1165,6 +1200,7 @@ struct WorldGamepadsTests {
     nestedReturn(pressOnOriginal: true)
     earlyMarker(repress: true)
     earlyMarker(repress: false)
+    releaseBetweenMoves()
     idleOuterQueue(repress: false)
     idleOuterQueue(repress: true)
     for drainDuringPrior in [false, true] {
