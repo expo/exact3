@@ -111,6 +111,9 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
     }
   }
   if let scrollSurface { return scrollSurface }
+  if inside && !clipped && view.interactions.contains(where: { $0 is UIContextMenuInteraction }) {
+    return view
+  }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
       let host = hover.host, let node = host.snapshot?.node(UInt32(clamping: view.tag))
@@ -153,10 +156,14 @@ extension SessionView {
     }
   #endif
   func packedColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
-    let n = traitCollection.userInterfaceStyle == .dark ? dark : light
-    return UIColor(
-      red: CGFloat(n >> 24 & 255) / 255, green: CGFloat(n >> 16 & 255) / 255,
-      blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
+    #if COLOUR_SCOPES
+      return packedControlColour(light, dark)
+    #else
+      let n = traitCollection.userInterfaceStyle == .dark ? dark : light
+      return UIColor(
+        red: CGFloat(n >> 24 & 255) / 255, green: CGFloat(n >> 16 & 255) / 255,
+        blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
+    #endif
   }
   private func applyNativeCornerClip(_ scroll: SceneScroll, _ layer: CALayer) -> Bool {
     guard layer.mask == nil, layer.cornerRadius > 0 else { return false }
@@ -264,6 +271,17 @@ extension SessionView {
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    #if NAVIGATION && APPEARANCE
+      // Continue the route background under the sheet's bars and safe area
+      if let entry = entryByNode[id], entry.modal_group != 0,
+        let surface = controllers[entry.visit]?.view
+      {
+        let p: ExactScenePaint? = snapshot.row(id, .paint)
+        surface.backgroundColor =
+          p.map { packedColour($0.background_light, $0.background_dark) }
+          ?? .systemBackground
+      }
+    #endif
     let z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
     #if NAVIGATION
       if let navView = navigation[id]?.view, navView.layer.zPosition != z {
@@ -286,11 +304,7 @@ extension SessionView {
           snapshot.row(id, .textcolour).map { (ink: ExactSceneTextColour) in
             let k = (UInt64(ink.light) << 32) | UInt64(ink.dark)
             if let held = inkCache[k] { return held }
-            #if COLOUR_SCOPES
-              let c = packedControlColour(ink.light, ink.dark)
-            #else
-              let c = packedColour(ink.light, ink.dark)
-            #endif
+            let c = packedColour(ink.light, ink.dark)
             if inkCache.count == 64 { inkCache.removeAll(keepingCapacity: true) }
             inkCache[k] = c
             return c
@@ -300,7 +314,7 @@ extension SessionView {
     }
     let clearDirectBackground = {
       if let view = self.views[id], view is SceneBox || view is UILabel {
-        if view.layer.backgroundColor != nil { view.layer.backgroundColor = nil }
+        if view.backgroundColor != nil { view.backgroundColor = nil }
         if view is UILabel {
           if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
           if view.layer.masksToBounds { view.layer.masksToBounds = false }
@@ -322,13 +336,7 @@ extension SessionView {
       boxShadowFaceHook(self, id)
       return
     }
-    let solidDirect: Bool
-    #if COLOUR_SCOPES
-      solidDirect = p.background_light == p.background_dark
-    #else
-      solidDirect = true
-    #endif
-    if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
+    if let view = views[id], view is SceneBox || view is UILabel,
       view.layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
         && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
@@ -340,8 +348,9 @@ extension SessionView {
         paintCache.removeValue(forKey: ObjectIdentifier(layer))
         poolRemovedLayer(layer)
       }
-      let bg = packedColour(p.background_light, p.background_dark).cgColor
-      if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
+      // Keep a simple background on the view so it follows both its traits and its bounds
+      let bg = packedColour(p.background_light, p.background_dark)
+      if view.backgroundColor != bg { view.backgroundColor = bg }
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
       if view.layer.cornerRadius != r { view.layer.cornerRadius = r }
       if r > 0 {
@@ -351,7 +360,6 @@ extension SessionView {
         view.layer.masksToBounds = false
       }
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
-      clipBoxCorners(id, nil)
       boxShadowFaceHook(self, id)
       return
     }

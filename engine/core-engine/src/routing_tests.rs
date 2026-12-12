@@ -585,6 +585,8 @@ component App:
           column navigationKey=`${e.id}` navigationBar="auto":
             header:
               h1 "Home"
+              row role="status":
+                progress
               button press=runAction aria-label="Settings":
                 image "symbol:sf/gear" width=20 height=20
             button press=openDetail testId="open-detail":
@@ -615,9 +617,12 @@ component App:
                 .map(|(row, spec)| (*row, spec.clone()))
         })
         .collect();
-    assert_eq!(home_items.len(), 1, "home header trailing button emitted");
-    assert_eq!(home_items[0].0.flags & 1, 1, "trailing flag set");
-    assert_eq!(home_items[0].1, "0:4:gear8:Settings");
+    assert_eq!(home_items.len(), 2);
+    assert_eq!(home_items[0].0.flags, 0b101, "passive trailing readout");
+    assert_eq!(home_items[0].0.ordinal, 0);
+    assert_eq!(home_items[1].0.ordinal, 1);
+    assert_eq!(home_items[1].0.flags & 1, 1, "trailing flag set");
+    assert_eq!(home_items[1].1, "0:4:gear8:Settings");
 
     // Push Detail route: back button (id="back") is omitted because platform Back stands for it
     // (resolved via ancestor `<main navigationBack="back">`); both trailing buttons ("Restore All"

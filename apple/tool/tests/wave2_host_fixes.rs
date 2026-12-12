@@ -1271,6 +1271,8 @@ final class Snapshot {
   let store = FakeSideStore()
   var raw: UnsafeMutableRawPointer? { Unmanaged.passUnretained(store).toOpaque() }
   var kids: [UInt32: [UInt32]] = [:]
+  var entries: [ExactSceneEntry] = []
+  var all: [UInt32] { Array(kids.keys) + kids.values.flatMap { $0 } + Array(chromes.keys) }
   var chromes: [UInt32: ExactSceneChrome] = [:]
   var chromeItems: [UInt32: ExactSceneChromeItem] = [:]
   var covered: [UInt32: ExactSceneCovered] = [:]
@@ -1339,6 +1341,7 @@ struct ChromeBarItemsMain {
       ExactSceneEntry(visit: 2, node: 20, outlet: 1, column: 0),
     ]
 
+    snap.entries = session.entriesByOutlet[1]!
     // Detail route (node 20) has header (node 21) -> [leading 22, trailing 23 ("Restore"), trailing 24 (gear)]
     let headerView = UIView()
     session.views[21] = headerView
@@ -1406,6 +1409,22 @@ struct ChromeBarItemsMain {
       detailVC.navigationItem.rightBarButtonItems?[1].title == "Restoring",
       "scoped itemRoutes update must update Restore title to Restoring"
     )
+
+    // A passive readout shares the bar with actions and keeps the mounted view
+    let spinner = UIActivityIndicatorView(style: .medium)
+    spinner.startAnimating()
+    session.views[25] = spinner
+    snap.kids[21]?.append(25)
+    snap.chromeItems[25] = ExactSceneChromeItem(node: 25, route: 20, header: 21, ordinal: 2, flags: 5)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 25] = "0:0:7:Loading"
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    let readout = detailVC.navigationItem.rightBarButtonItems?.first
+    check(readout?.customView === spinner && spinner.isAnimating, "expected the mounted indicator")
+    check(readout?.primaryAction == nil && readout?.accessibilityLabel == "Loading", "passive status must keep its name")
+    if #available(iOS 26, *) { check(readout?.hidesSharedBackground == true, "passive status has no glass") }
+    snap.chromeItems.removeValue(forKey: 25)
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    check(detailVC.navigationItem.rightBarButtonItems?.count == 2, "removing status must preserve the actions")
 
     // When bar is hidden (bar == 2), bar button items are cleared and header becomes visible.
     snap.chromes[20] = ExactSceneChrome(node: 20, bar: 2, mode: 1, large: 0, scroll: 0, header: 0)

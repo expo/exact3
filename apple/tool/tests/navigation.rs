@@ -464,7 +464,7 @@ const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "no-sheet-transition",
-        "transitionSheet { host.present(modal, animated: true) }",
+        "performPlatformTransition { host.present(modal, animated: true) }",
         "host.present(modal, animated: false)",
         "the sheet appeared without a UIKit transition",
     ),
@@ -496,7 +496,7 @@ const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "no-sheet-dismissal",
-        "transitionSheet { presenter.dismiss(animated: true) }",
+        "performPlatformTransition { presenter.dismiss(animated: true) }",
         "presenter.dismiss(animated: false)",
         "the sheet disappeared without a UIKit transition",
     ),

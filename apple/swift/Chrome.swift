@@ -10,6 +10,7 @@ private struct ChromeBarItemKey: Equatable {
   let flags: UInt32
   let spec: String
   let testId: String?
+  let readout: UIView?
 }
 
 private struct ChromeBarSignature: Equatable {
@@ -193,7 +194,8 @@ extension SessionView {
       #endif
       return ChromeBarItemKey(
         id: id, flags: row.flags, spec: chromeItemSpec(id),
-        testId: (tid?.isEmpty == false) ? tid : nil)
+        testId: (tid?.isEmpty == false) ? tid : nil,
+        readout: row.flags & 4 != 0 ? views[id] : nil)
     }
     let sig = ChromeBarSignature(
       leading: leadingRows.map { itemKey($0.0, $0.1) },
@@ -208,9 +210,19 @@ extension SessionView {
       }
     }
     cache.setSignature(sig, for: controller)
-    func makeBarItem(_ item: ChromeBarItemKey) -> UIBarButtonItem {
+    func makeBarItem(_ item: ChromeBarItemKey) -> UIBarButtonItem? {
       let id = item.id
       let (title, symbol, label) = decodeChromeItemSpec(item.spec)
+      if item.flags & 4 != 0 {
+        guard let view = item.readout else { return nil }
+        let readout = UIBarButtonItem(customView: view)
+        if #available(iOS 26, *) { readout.hidesSharedBackground = true }
+        if !label.isEmpty { readout.accessibilityLabel = label }
+        readout.accessibilityIdentifier = item.testId
+        cache.itemsByNode[id] = readout
+        cache.routeOfItem[id] = routeNode
+        return readout
+      }
       let image = symbol.isEmpty ? nil : UIImage(systemName: symbol)
       let action = UIAction(title: image == nil ? title : "", image: image) { [weak self] _ in
         guard let self, let snap = self.snapshot, let node = snap.node(id),
@@ -236,95 +248,65 @@ extension SessionView {
     }
     controller.navigationItem.leftItemsSupplementBackButton = !sig.leading.isEmpty
     controller.navigationItem.leftBarButtonItems =
-      sig.leading.isEmpty ? nil : sig.leading.map { makeBarItem($0) }
+      sig.leading.isEmpty ? nil : sig.leading.compactMap { makeBarItem($0) }
     // UIKit places rightBarButtonItems right-to-left (index 0 at the trailing edge),
     // so reverse authored left-to-right trailing order to preserve visual order.
     controller.navigationItem.rightBarButtonItems =
-      sig.trailing.isEmpty ? nil : sig.trailing.reversed().map { makeBarItem($0) }
+      sig.trailing.isEmpty ? nil : sig.trailing.reversed().compactMap { makeBarItem($0) }
+  }
+  private func applyBar(_ nav: UINavigationController, _ colGroup: [ExactSceneEntry], _ s: Snapshot)
+  {
+    nav.navigationBar.prefersLargeTitles = colGroup.contains { chrome($0.node)?.large == 1 }
+    for entry in colGroup {
+      guard let c = controllers[entry.visit] else { continue }
+      worked("chrome", entry.node)
+      let r = chrome(entry.node)
+      applyTitle(to: c, node: entry.node, chrome: r)
+      let zeroIsView = allowZeroScrollSeed()
+      let scroll = r.flatMap {
+        $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
+      }
+      c.setContentScrollView(scroll, for: .top)
+      if r?.mode == 2 {
+        let clear = UINavigationBarAppearance()
+        clear.configureWithTransparentBackground()
+        c.navigationItem.scrollEdgeAppearance = clear
+        c.navigationItem.compactScrollEdgeAppearance = clear
+      } else {
+        c.navigationItem.scrollEdgeAppearance = nil
+        c.navigationItem.compactScrollEdgeAppearance = nil
+      }
+      applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
+    }
+    let hidden =
+      colGroup.last.flatMap { chrome($0.node) }.map { $0.bar == 2 } ?? (colGroup.count <= 1)
+    if nav.isNavigationBarHidden != hidden {
+      nav.setNavigationBarHidden(hidden, animated: false)
+    }
+    nav.view.layoutIfNeeded()
   }
   func applyModalChrome() {
     guard let s = snapshot else { return }
-    for modalGroup in modalEntryGroups() {
-      guard let nav = modals.navigation[modalGroup.group] else { continue }
-      nav.navigationBar.prefersLargeTitles = modalGroup.entries.contains {
-        chrome($0.node)?.large == 1
-      }
-      for entry in modalGroup.entries {
-        guard let c = controllers[entry.visit] else { continue }
-        let r = chrome(entry.node)
-        applyTitle(to: c, node: entry.node, chrome: r)
-        let scroll = r.flatMap { $0.scroll != 0 ? views[$0.scroll] as? UIScrollView : nil }
-        c.setContentScrollView(scroll, for: .top)
-        if r?.mode == 2 {
-          let clear = UINavigationBarAppearance()
-          clear.configureWithTransparentBackground()
-          c.navigationItem.scrollEdgeAppearance = clear
-          c.navigationItem.compactScrollEdgeAppearance = clear
-        } else {
-          c.navigationItem.scrollEdgeAppearance = nil
-          c.navigationItem.compactScrollEdgeAppearance = nil
-        }
-        applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
-      }
-      let hidden =
-        modalGroup.entries.last.flatMap { chrome($0.node) }.map { $0.bar == 2 }
-        ?? (modalGroup.entries.count <= 1)
-      nav.setNavigationBarHidden(hidden, animated: false)
-      nav.view.layoutIfNeeded()
+    for group in modalEntryGroups() {
+      if let nav = modals.navigation[group.group] { applyBar(nav, group.entries, s) }
     }
     scheduleModalBoundsSyncHook(self)
   }
   func applyNavigationChrome(changed: Bool, coverage: Set<UInt32>, itemRoutes: Set<UInt32> = []) {
     guard let s = snapshot else { return }
-    for (outlet, group) in changed ? entryGroups() : [:] {
-      var byColumn: [UInt32: [ExactSceneEntry]] = [:]
-      for entry in group { byColumn[entry.column, default: []].append(entry) }
-      for (col, colGroup) in byColumn {
-        guard let nav = (col == 0 ? navigation[outlet] : splitColumnNav(outlet, col)) else {
-          continue
-        }
-        nav.navigationBar.prefersLargeTitles = colGroup.contains { chrome($0.node)?.large == 1 }
-        for entry in colGroup {
-          guard let c = controllers[entry.visit] else { continue }
-          worked("chrome", entry.node)
-          let r = chrome(entry.node)
-          applyTitle(to: c, node: entry.node, chrome: r)
-          let zeroIsView = allowZeroScrollSeed()
-          let scroll = r.flatMap {
-            $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
-          }
-          c.setContentScrollView(scroll, for: .top)
-          if r?.mode == 2 {
-            let clear = UINavigationBarAppearance()
-            clear.configureWithTransparentBackground()
-            c.navigationItem.scrollEdgeAppearance = clear
-            c.navigationItem.compactScrollEdgeAppearance = clear
-          } else {
-            c.navigationItem.scrollEdgeAppearance = nil
-            c.navigationItem.compactScrollEdgeAppearance = nil
-          }
-          applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
-        }
-        let hidden =
-          colGroup.last.flatMap { chrome($0.node) }.map { $0.bar == 2 } ?? (colGroup.count <= 1)
-        nav.setNavigationBarHidden(hidden, animated: false)
-        nav.view.layoutIfNeeded()
-      }
-    }
     if changed {
+      for (outlet, group) in entryGroups() {
+        for (column, entries) in Dictionary(grouping: group, by: \.column) {
+          if let nav = column == 0 ? navigation[outlet] : splitColumnNav(outlet, column) {
+            applyBar(nav, entries, s)
+          }
+        }
+      }
       applyModalChrome()
     } else if !itemRoutes.isEmpty {
-      for (_, group) in entryGroups() {
-        for entry in group where itemRoutes.contains(entry.node) {
-          guard let c = controllers[entry.visit] else { continue }
-          applyChromeBarItems(c, routeNode: entry.node, chrome: chrome(entry.node), in: s)
-        }
-      }
-      for modalGroup in modalEntryGroups() {
-        for entry in modalGroup.entries where itemRoutes.contains(entry.node) {
-          guard let c = controllers[entry.visit] else { continue }
-          applyChromeBarItems(c, routeNode: entry.node, chrome: chrome(entry.node), in: s)
-        }
+      for entry in s.entries where itemRoutes.contains(entry.node) {
+        guard let c = controllers[entry.visit] else { continue }
+        applyChromeBarItems(c, routeNode: entry.node, chrome: chrome(entry.node), in: s)
       }
     }
     for id in coverage {

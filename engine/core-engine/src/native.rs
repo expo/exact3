@@ -320,21 +320,22 @@ impl Navigation {
                             let Some(nav_node) = self.nodes.get(&item_id) else {
                                 continue;
                             };
-                            if nav_node.facts
-                                & (fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK)
-                                == 0
-                            {
-                                continue;
-                            }
+                            // The schema places passive status readouts alongside actions.
+                            // Keep their subtree even when it has no title or symbol.
+                            let readout = nav_node.facts & fact::STATUS != 0
+                                && !shape.items.contains(&item_id);
                             let (item_title, item_symbol, item_label) =
                                 self.chrome_item_spec(item_id, sides);
-                            if item_title.is_empty()
+                            if !readout
+                                && item_title.is_empty()
                                 && item_symbol.is_empty()
                                 && item_label.is_empty()
                             {
                                 continue;
                             }
-                            let flags = u32::from(trailing) | (u32::from(nav_node.disabled) << 1);
+                            let flags = u32::from(trailing)
+                                | (u32::from(nav_node.disabled) << 1)
+                                | (u32::from(readout) << 2);
                             let spec = encode_chrome_spec(&item_title, &item_symbol, &item_label);
                             insert(
                                 sides,

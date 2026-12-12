@@ -387,7 +387,27 @@ final class GlassHost {
     if row.tinted != 0 && ((row.tint_light & 0xFF) != 0 || (row.tint_dark & 0xFF) != 0) {
       config.baseBackgroundColor = dynamicColor(light: row.tint_light, dark: row.tint_dark)
     }
+    #if APPEARANCE
+      // Preserve an authored disabled appearance without enabling the control
+      if let effect: ExactSceneEffect = session.snapshot?.row(id, .effect),
+        effect.disabled_styled != 0,
+        let node = session.snapshot?.node(id), node.flags & SceneFlag.disabled != 0
+      {
+        if let foreground = config.baseForegroundColor {
+          let title = config.titleTextAttributesTransformer
+          config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
+            incoming in
+            var attributes = title?(incoming) ?? incoming
+            attributes.foregroundColor = foreground
+            return attributes
+          }
+        }
+      }
+    #endif
     button.configuration = config
+    // A newly installed configuration also needs its state-dependent content
+    // when the control state itself did not change.
+    if button.configurationUpdateHandler != nil { button.setNeedsUpdateConfiguration() }
   }
 
   private func buttonConfiguration(for style: UInt32) -> UIButton.Configuration {

@@ -80,9 +80,7 @@ final class SessionView: UIView {
     var windowHost: AnyObject?
     var splitHost: AnyObject?
     var installing = false
-    #if BACK_GUARDS
-      var departingLayers: Set<CALayer> = [], pendingGuardedPops: [UInt32: UIViewController] = [:]
-    #endif
+    var departingLayers: Set<CALayer> = [], pendingPops: [UInt32: UIViewController] = [:]
     #if ROUTED_PAINT
       var navigationAncestors: [UInt32: Set<UInt32>] = [:]
     #endif

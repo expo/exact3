@@ -3,6 +3,10 @@ import UIKit
 final class SceneButton: UIButton {
   weak var host: SessionView?
   var slop = UIEdgeInsets.zero
+  override func tintColorDidChange() {
+    super.tintColorDidChange()
+    if configurationUpdateHandler != nil { setNeedsUpdateConfiguration() }
+  }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
   }

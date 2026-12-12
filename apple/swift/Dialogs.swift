@@ -618,7 +618,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       let target = invoker.flatMap { node in
         host?.snapshot?.node(node).map { (node, $0.generation) }
       }
-      owner.present(controller, animated: false) { [weak self, weak controller, weak owner] in
+      owner.present(controller, animated: true) { [weak self, weak controller, weak owner] in
         guard let self, let controller, self.controllers[id] === controller,
           controller.presentingViewController != nil, !controller.isBeingDismissed
         else { return }
@@ -629,7 +629,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         }
       }
     } else {
-      owner.present(controller, animated: false)
+      owner.present(controller, animated: true)
     }
     if controller.presentingViewController != nil {
       if pending?.1 == id { pendingCascaded = nil }
@@ -667,7 +667,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       controller.viewIfLoaded?.accessibilityViewIsModal == true,
       controller.presentingViewController != nil
     {
-      dismisser.dismiss(animated: false) { [weak self] in
+      dismisser.dismiss(animated: true) { [weak self] in
         let target = invoker.flatMap { (node, generation) -> UIView? in
           guard let host = self?.host, host.snapshot?.node(node)?.generation == generation,
             let view = host.views[node], view.window != nil
@@ -678,7 +678,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         completed?()
       }
     } else {
-      dismisser.dismiss(animated: false, completion: completed)
+      dismisser.dismiss(animated: true, completion: completed)
     }
   }
   func close(_ id: UInt32, timing: AlertClose = .immediate) {

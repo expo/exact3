@@ -4,8 +4,8 @@ extension SessionView {
   func apply(_ revision: Revision) throws {
     let finishFrameBatch = beginFrameBatch(self, revision)
     defer { finishFrameBatch?() }
-    #if NAVIGATION && BACK_GUARDS
-      defer { finishGuardedPops() }
+    #if NAVIGATION
+      defer { finishPops() }
     #endif
     #if IMAGES && DEVELOPMENT
       let imageStart = CACurrentMediaTime()
@@ -219,7 +219,9 @@ extension SessionView {
     #endif
     #if NAV_CHROME
       var removedChromeItemRoutes = Set<UInt32>()
-      for r in revision.removals where r.table == SceneTable.chromeitem.rawValue {
+      // Removing a node also removes its bar item without a separate side-table change
+      for r in revision.removals
+      where r.table == SceneTable.chromeitem.rawValue || r.table == SceneTable.node.rawValue {
         if let oldItem: ExactSceneChromeItem = snapshot.row(
           UInt32(truncatingIfNeeded: r.key), .chromeitem)
         {
@@ -255,7 +257,7 @@ extension SessionView {
     mountedRoots = newRoots
     entryByNode.removeAll(keepingCapacity: true)
     for entry in snapshot.entries where entry.node != 0 { entryByNode[entry.node] = entry }
-    #if NAVIGATION && BACK_GUARDS
+    #if NAVIGATION
       retainDepartingLayers(removedEntries, replacing: whole ? oldEntries : [], with: snapshot)
       defer { departingLayers.removeAll() }
     #endif
@@ -533,8 +535,11 @@ extension SessionView {
           view.isUserInteractionEnabled = interactive
         }
       #endif
-      if let control = view as? UIControl, control.isEnabled != enabled {
-        control.isEnabled = enabled
+      // A covered control cannot take input. Its authored disabled state is
+      // independent of coverage, and UIKit already adjusts the presenting tint.
+      let available = n.flags & SceneFlag.disabled == 0
+      if let control = view as? UIControl, control.isEnabled != available {
+        control.isEnabled = available
       }
       #if FIELD && !HOVER
         if view is UITextField {
@@ -693,7 +698,7 @@ extension SessionView {
     #if SCROLL && VIEWPORT
       scrollInsets.remove(id)
     #endif
-    #if NAVIGATION && BACK_GUARDS
+    #if NAVIGATION
       if let view = views.removeValue(forKey: id) { retireNavigationView(id, view) }
       #if APPEARANCE
         if let layer = layers.removeValue(forKey: id) {
@@ -1042,6 +1047,15 @@ extension SessionView {
     if let object = views[id] {
       #if ALERTS && FIELD
         if adoptedPromptFields.contains(id) { return target }
+      #endif
+      #if NAV_CHROME
+        // Once installed, UIKit lays out this view in the bar. Its descendants
+        // still participate in normal scene updates.
+        if let row: ExactSceneChromeItem = snapshot?.row(id, .chromeitem),
+          row.flags & 4 != 0, object.superview != nil
+        {
+          return target
+        }
       #endif
       if mountTabBarAccessoryHook(self, id, object, frame, framing) { return target }
       if tail && !skipOrder {

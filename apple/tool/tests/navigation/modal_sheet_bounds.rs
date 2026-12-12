@@ -87,6 +87,9 @@ final class SessionView: UIView {
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
   var navigation: [UInt32: UINavigationController] = [:]
+  var departingLayers = Set<CALayer>()
+  var pendingPops: [UInt32: UIViewController] = [:]
+  func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool { false }
   var controllers: [UInt64: UIViewController] = [:]
   let modals = ModalChain()
   var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
@@ -204,6 +207,39 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       visit: 3, node: 30, outlet: 100, order: 1,
       presentation: ScenePresentation.fullscreen.rawValue, route: 3, modal_group: 3, column: 0)
 
+    if shouldRun("stack") {
+      let snap = Snapshot()
+      host.snapshot = snap
+      let detail = ExactSceneEntry(visit: 4, node: 40, outlet: 100, order: 1, route: 4)
+      func install(_ entries: [ExactSceneEntry]) {
+        snap.entries = entries
+        host.entryByNode = Dictionary(uniqueKeysWithValues: entries.map { ($0.node, $0) })
+        do { try host.presentEntries() } catch { check(false, "stack update threw \(error)") }
+      }
+      install([home])
+      if let nav = host.navigation[100] {
+        check(nav.transitionCoordinator == nil, "initial installation must not push")
+        UIView.performWithoutAnimation { install([home, detail]) }
+        check(nav.transitionCoordinator?.isAnimated == true, "UIKit must animate a single push")
+        _ = await waitUntil { nav.transitionCoordinator == nil }
+        let outgoing = nav.topViewController!
+        let label = UILabel()
+        outgoing.view.addSubview(label)
+        snap.entries = [home]
+        host.retainDepartingLayers([detail.visit], replacing: [], with: snap)
+        host.retireNavigationView(41, label)
+        install([home])
+        host.finishPops()
+        host.departingLayers.removeAll()
+        check(nav.transitionCoordinator?.isAnimated == true, "UIKit must animate a single pop")
+        check(label.superview === outgoing.view, "outgoing contents must survive the pop")
+        _ = await waitUntil { nav.transitionCoordinator == nil }
+        check(nav.topViewController === host.controllers[home.visit], "pop must restore home")
+      } else {
+        check(false, "expected the home navigation controller")
+      }
+    }
+
     if shouldRun("present") || shouldRun("detent_layout") {
       let snap = Snapshot()
       snap.all = [100, 10, 20]
@@ -226,7 +262,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(sheetController?.selectedDetentIdentifier == .large, "the first declared detent opens the sheet")
         check(!recorder.calls.isEmpty, "presenting .pageSheet must report modal container bounds")
         if let lastInitial = recorder.calls.last {
-          let expectedInitial = host.entryContent(sheet).size
+          let expectedInitial = vc.view.safeAreaLayoutGuide.layoutFrame.size
           check(
             lastInitial.group == 2
               && abs(CGFloat(lastInitial.width) - expectedInitial.width) < 0.5
@@ -265,7 +301,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             "SceneContent.layoutSubviews resize must propagate updated modal bounds"
           )
           if let resized = recorder.calls.last {
-            let expectedResized = host.entryContent(sheet).size
+            let expectedResized = vc.view.safeAreaLayoutGuide.layoutFrame.size
             check(
               resized.group == 2
                 && abs(CGFloat(resized.width) - expectedResized.width) < 0.5

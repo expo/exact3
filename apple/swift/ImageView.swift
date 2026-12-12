@@ -104,7 +104,7 @@ final class SceneImageView: UIImageView {
     (deferredLazyLoad, deferredLazySize) = (false, nil)
     (source, image, pixels, natural) = ("", nil, .zero, .zero)
   }
-  #if BACK_GUARDS
+  #if NAVIGATION
     func retireImage(keepingDisplay: Bool) {
       if !keepingDisplay {
         cancelImage()

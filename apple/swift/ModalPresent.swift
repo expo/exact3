@@ -12,9 +12,9 @@ import UIKit
 /// tried again, so the wait does not spin the main queue.
 let modalRetryDelay: TimeInterval = 0.05
 
-// Scene application disables incidental view animations. UIKit owns the sheet’s
+// Scene application disables incidental view animations. UIKit owns each
 // transition, including any adaptation for the user’s motion preferences.
-@MainActor private func transitionSheet(_ change: () -> Void) {
+@MainActor func performPlatformTransition(_ change: () -> Void) {
   let enabled = UIView.areAnimationsEnabled
   UIView.setAnimationsEnabled(true)
   defer { UIView.setAnimationsEnabled(enabled) }
@@ -34,7 +34,7 @@ let modalRetryDelay: TimeInterval = 0.05
 ) -> Bool {
   if canPresentModal(from: host), modal.presentingViewController == nil {
     if modal.modalPresentationStyle == .pageSheet {
-      transitionSheet { host.present(modal, animated: true) }
+      performPlatformTransition { host.present(modal, animated: true) }
     } else {
       host.present(modal, animated: false)
     }
@@ -97,7 +97,7 @@ let modalRetryDelay: TimeInterval = 0.05
           frame.isUserInteractionEnabled = false
           nav.view.addSubview(frame)
         }
-        transitionSheet { presenter.dismiss(animated: true) }
+        performPlatformTransition { presenter.dismiss(animated: true) }
       } else {
         nav.setViewControllers([], animated: false)
         nav.presentingViewController?.dismiss(animated: false)

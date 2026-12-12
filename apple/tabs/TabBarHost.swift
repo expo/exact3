@@ -15,8 +15,8 @@ private final class TabBarHostAssocKey {
 ///   right-edge floating vertical tab rail adaptation on unfolded iPhone Duo, and hosts dynamic
 ///   interactive Contract views inside `UITabBarController.bottomAccessory` (`UITabAccessory`).
 /// - On iOS 16–17: uses `UITabBarController.viewControllers` with `UITabBarItem`s.
-/// - Tab selection always returns `false` in `UITabBarControllerDelegate` and dispatches a native
-///   `Press` onto the authored `role="tab"` control so the engine remains the single state owner.
+/// - Let UIKit select an enabled tab in the touch transaction. The authored press
+///   publishes the destination, and syncTabs writes only a different selection.
 /// - Mirrors `testId` onto `UITab.accessibilityIdentifier` / `UITabBarItem.accessibilityIdentifier`
 ///   and exposes the visible `tabBar` in `SessionView.rootAccessibility` (`app.tabBars.buttons[id]`).
 @MainActor
@@ -313,8 +313,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     guard let idx = tabBarController.tabs.firstIndex(where: { $0 === tab }),
       idx < currentItems.count
     else { return false }
-    dispatchTabPress(currentItems[idx])
-    return false
+    return dispatchTabPress(currentItems[idx])
   }
 
   func tabBarController(
@@ -324,17 +323,17 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     guard let idx = slotControllers.firstIndex(where: { $0 === viewController }),
       idx < currentItems.count
     else { return false }
-    dispatchTabPress(currentItems[idx])
-    return false
+    return dispatchTabPress(currentItems[idx])
   }
 
   // MARK: - Private helpers
 
-  private func dispatchTabPress(_ item: ItemSpec) {
+  private func dispatchTabPress(_ item: ItemSpec) -> Bool {
     guard !item.disabled, let session = sessionView, let snapshot = session.snapshot,
       let node = snapshot.node(item.node)
-    else { return }
+    else { return false }
     session.dispatchPress(node.node, generation: node.generation, snapshot: snapshot)
+    return true
   }
 
   private func findTabBar(in snapshot: Snapshot) -> ExactSceneTabBar? {
