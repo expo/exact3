@@ -1,0 +1,16 @@
+// `strip`'s readouts (LLP 1123 C13, C14): the content root clears a side strip; a row in it observes none of it.
+
+test "strip states its expectations"
+  at "/safe-areas/strip"
+  clock settle
+  expect tree has "strip-content-root"
+
+test "strip: the content root clears the band on every side" on ios
+  at "/safe-areas/strip"
+  clock settle
+  expect text "strip-root-top-verdict" == "holds"
+  expect text "strip-root-left-verdict" == "holds"
+  expect text "strip-root-right-verdict" == "holds"
+  expect text "strip-root-bottom-verdict" == "holds"
+  expect text "strip-row-observes-left-verdict" == "holds"
+  expect text "strip-row-observes-right-verdict" == "holds"

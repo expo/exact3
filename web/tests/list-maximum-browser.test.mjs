@@ -117,6 +117,58 @@ async function visit(html, run, answer) {
 }
 
 const read = (page, id) => page.getByTestId(id).textContent();
+test('modal backdrop tint and blur stay behind the dialog across Escape and reopen', async () => {
+  const source = `component App:
+  action show:
+    showModal("library")
+  view:
+    column:
+      button "Open" press=show
+      view backdrop-filter="blur(4px)" testId="preview":
+        text "Preview"
+      dialog id="library":
+        ::backdrop:
+          background-color="#33333380"
+          backdrop-filter="blur(6px)"
+        input aria-label="Search"
+`;
+  const html = publish('backdrop', source, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const open = page.getByRole('button');
+    const dialog = page.getByRole('dialog');
+    await page.getByTestId('preview').evaluate(n => {
+      n.style.backgroundImage = 'repeating-linear-gradient(90deg, black 0 1px, white 1px 3px)';
+      n.animate({ backgroundPositionX: ['0px', '30px'] }, { duration: 1000, iterations: Infinity });
+    });
+    const field = page.getByRole('textbox');
+    expect(await page.getByTestId('preview').evaluate(n => getComputedStyle(n).backdropFilter)).toBe('blur(4px)');
+    for (let i = 0; i < 2; i++) {
+      await open.click();
+      expect(await dialog.evaluate(n => {
+        const part = getComputedStyle(n, '::backdrop');
+        return [n.matches(':modal'), part.backgroundColor, part.backdropFilter,
+          getComputedStyle(n).filter, getComputedStyle(n).backdropFilter];
+      })).toEqual([true, 'rgba(51, 51, 51, 0.5)', 'blur(6px)', 'none', 'none']);
+      await open.evaluate(n => n.focus());
+      expect(await field.evaluate(n => document.activeElement === n)).toBe(true);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      expect(await open.evaluate(n => document.activeElement === n)).toBe(true);
+    }
+  });
+  const invalid = [
+    source.replace('dialog id="library"', 'view id="library"'),
+    source.replace('#33333380', '#333333;opacity:0'),
+    ...['blur(-1px)', 'blur(10000px)', 'url(/filter)'].map(value => source.replace('blur(6px)', value)),
+  ];
+  for (const [i, bad] of invalid.entries()) {
+    const { result } = build('invalid-backdrop-' + i, bad, false);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toContain('::backdrop');
+  }
+});
+
 const comparisons = page => page.evaluate(() => {
   const host = [...document.querySelectorAll('*')].find(node => node.turnWork);
   return host.turnWork.maxima ?? 0;
@@ -471,6 +523,57 @@ function replaceOne(html, anchor, replacement) {
   expect(html.split(anchor)).toHaveLength(2);
   return html.replace(anchor, replacement);
 }
+
+test('control paint follows press, placeholder and keyboard focus', async () => {
+  const html = publish('control-paint', `component App:
+  view:
+    column:
+      button "Save" background-color="#ffffff":
+        :active:
+          background-color="#333333"
+      view tabindex=0 testId="item" background-color="#ffffff":
+        :hover:
+          background-color="#abcdef"
+        :focus-visible:
+          background-color="#123456"
+        text "Item"
+      input aria-label="Field" placeholder="Search" color="#111111":
+        ::placeholder:
+          color="#333333"
+      button "Disabled" disabled=true background-color="#ffffff":
+        :active:
+          background-color="#333333"
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const save = page.getByRole('button', { name: 'Save' });
+    const item = page.getByTestId('item');
+    const field = page.getByRole('textbox');
+    const background = node => node.evaluate(n => getComputedStyle(n).backgroundColor);
+    await save.hover();
+    await page.mouse.down();
+    expect(await background(save)).toBe('rgb(51, 51, 51)');
+    await page.mouse.up();
+    expect(await background(save)).toBe('rgb(255, 255, 255)');
+    const bounds = await item.boundingBox();
+    await item.hover();
+    expect(await background(item)).toBe('rgb(171, 205, 239)');
+    await save.focus();
+    await page.keyboard.press('Tab');
+    expect(await background(item)).toBe('rgb(18, 52, 86)');
+    expect(await item.boundingBox()).toEqual(bounds);
+    await page.keyboard.press('Tab');
+    expect(await background(item)).toBe('rgb(171, 205, 239)');
+    expect(await field.evaluate(n => getComputedStyle(n, '::placeholder').color)).toBe('rgb(51, 51, 51)');
+    await field.fill('Query');
+    expect(await field.evaluate(n => getComputedStyle(n).color)).toBe('rgb(17, 17, 17)');
+    const disabled = page.getByRole('button', { name: 'Disabled' });
+    await disabled.hover();
+    await page.mouse.down();
+    expect(await background(disabled)).toBe('rgb(255, 255, 255)');
+    await page.mouse.up();
+  });
+});
 
 test('the cold scalar carrier admits a fitting list and refuses an oversized write', async () => {
   const out = join(work, 'cold-scalar.html');

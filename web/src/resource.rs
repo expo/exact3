@@ -570,6 +570,9 @@ fn nested(
         } = style_parts;
         live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
         let live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        if census.control_paint.contains_key(&id) {
+            attrs.push(format!("'data-exact-control':'{id}'"));
+        }
         let layout = census
             .layout_defaults
             .mark(tag, heading.is_some(), pressable, declared);

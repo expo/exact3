@@ -1,0 +1,55 @@
+use Box, Chain, Readout, safeOf, insetsSaid, frameOf, ownerRaw, near, sameInsets, topOf, rightOf, bottomOf, leftOf, pt from "./facts.contract"
+
+// The `ignore` screen (LLP 1123 C31, D4, D9): an edge the author handles alone. A strip at the route's top takes the
+// container region's top edge (`-exact-safe-area-ignore: container top`), so it reaches the allocation's top under the
+// bar, and pads its text by the depth it took, `var(--exact-safe-area-inset-top)`; a row takes the sides, and at the
+// bottom one box takes the bottom edge and extends to the allocation's bottom while one with `align bottom` keeps its
+// 44 points and moves there. A probe that takes every edge measures the band, and the native chain gives what UIKit
+// reports for the route's view, so each line compares the kernel's answer with UIKit's. The web has no counterpart
+// for the property (D17): there each box stays where CSS places it and the observations are unavailable.
+
+component IgnoreScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-ignore-probe") as shape Chain
+  resource probe = exactGeometry("sa-ignore-probe") as shape Box
+  resource top = exactGeometry("sa-ignore-top") as shape Box
+  resource topText = exactGeometry("sa-ignore-top-text") as shape Box
+  resource sides = exactGeometry("sa-ignore-sides") as shape Box
+  resource bottom = exactGeometry("sa-ignore-bottom") as shape Box
+  resource aligned = exactGeometry("sa-ignore-aligned") as shape Box
+  derive raw = ownerRaw(chain)
+  derive allocation = frameOf(probe)
+  derive native = match raw { case some(r) => true, case none => false }
+  view
+    column navigationKey=routeKey navigationScroll="sa-ignore-scroll" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-ignore"
+      header
+        text "Ignore" role="heading" aria-level=1
+      // The probe: the whole allocation, observing the band on every edge
+      column id="sa-ignore-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-ignore-probe"
+      // The strips stand on the route's edges, where they take the band; inside the list its inset would take it
+      // exact-accept lower-list-beside-fixed
+      column id="sa-ignore-top" -exact-safe-area-ignore="container top" background-color="-exact-secondary-background" padding-top="calc(var(--exact-safe-area-inset-top) + 8px)" padding-bottom=8 padding-left=16 padding-right=16 testId="sa-ignore-top"
+        text "This strip takes the top edge: its ground reaches under the bar, its text starts below it." id="sa-ignore-top-text" testId="sa-ignore-top-text"
+      scroll id="sa-ignore-scroll" flex=1 min-height=0 testId="sa-ignore-scroll"
+        column padding=16 gap=4
+          text "A box gives one edge to itself with -exact-safe-area-ignore and reads the depth it took with var(--exact-safe-area-inset-<edge>). Each line below reads a box's frame or observation in the route's space and the inset UIKit gives the route's view."
+          Readout(label="UIKit's safe area for this route (top right bottom left)", value=insetsSaid(raw), expected="", ok=true, testId="sa-ignore-raw")
+          Readout(label="The probe observes the band", value=insetsSaid(safeOf(probe)), expected=(native ? "UIKit's" : "unavailable on the web"), ok=(native ? sameInsets(raw, safeOf(probe)) : true), testId="sa-ignore-band")
+          Readout(label="The top strip's top and its observed top", value=`${pt(frameOf(top).y)}, ${pt(topOf(safeOf(top)))}`, expected=(native ? `0 and ${pt(topOf(raw))}` : "unavailable on the web"), ok=(native ? near(frameOf(top).y, 0) and near(topOf(safeOf(top)), topOf(raw)) : true), testId="sa-ignore-top")
+          Readout(label="Its text's top", value=pt(frameOf(topText).y), expected=(native ? `${pt(topOf(raw) + 8)}, below the bar` : ""), ok=(native ? near(frameOf(topText).y, topOf(raw) + 8) : true), testId="sa-ignore-text")
+          Readout(label="The side row's left and width, and its observed sides", value=`${pt(frameOf(sides).x)} ${pt(frameOf(sides).width)}, ${pt(leftOf(safeOf(sides)))} ${pt(rightOf(safeOf(sides)))}`, expected=(native ? `0 ${pt(allocation.width)}, ${pt(leftOf(raw))} ${pt(rightOf(raw))}` : "unavailable on the web"), ok=(native ? near(frameOf(sides).x, 0) and near(frameOf(sides).width, allocation.width) and near(leftOf(safeOf(sides)), leftOf(raw)) and near(rightOf(safeOf(sides)), rightOf(raw)) : true), testId="sa-ignore-sides")
+          Readout(label="The bottom box's bottom and its observed bottom", value=`${pt(frameOf(bottom).y + frameOf(bottom).height)}, ${pt(bottomOf(safeOf(bottom)))}`, expected=(native ? `${pt(allocation.height)} and ${pt(bottomOf(raw))}` : "unavailable on the web"), ok=(native ? near(frameOf(bottom).y + frameOf(bottom).height, allocation.height) and near(bottomOf(safeOf(bottom)), bottomOf(raw)) : true), testId="sa-ignore-bottom")
+          Readout(label="The aligned box's bottom and height", value=`${pt(frameOf(aligned).y + frameOf(aligned).height)} ${pt(frameOf(aligned).height)}`, expected=(native ? `${pt(allocation.height)} 44` : "unavailable on the web"), ok=(native ? near(frameOf(aligned).y + frameOf(aligned).height, allocation.height) and near(frameOf(aligned).height, 44) : true), testId="sa-ignore-aligned")
+      // exact-accept lower-list-beside-fixed
+      row id="sa-ignore-sides" -exact-safe-area-ignore="container left right" background-color="-exact-secondary-background" padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" padding-top=8 padding-bottom=8 testId="sa-ignore-sides"
+        text "This row takes both sides; its text keeps inside them."
+      // exact-accept lower-list-beside-fixed
+      row
+        // The band fills the box's padding first, so its place counts 8 points and its padding reads a depth that
+        // its height does not move: D4's row over the home indicator, which settles at once
+        // exact-accept lower-value-moves-reader
+        column id="sa-ignore-bottom" flex=1 -exact-safe-area-ignore="container bottom" background-color="-exact-tertiary-background" padding-top=8 padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" testId="sa-ignore-bottom"
+          text "This box takes the bottom edge and pads by it."
+        column id="sa-ignore-aligned" align-self="flex-end" width="5.5rem" height=44 -exact-safe-area-ignore="container bottom align bottom" background-color="-exact-tertiary-fill" justify-content="center" align-items="center" testId="sa-ignore-aligned"
+          text "align"
