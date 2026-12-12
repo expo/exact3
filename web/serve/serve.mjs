@@ -205,14 +205,13 @@ export async function servePublication(args = process.argv.slice(2)) {
     console.error(`serve: ${error.message}; rebuild the publication with --json > ${dist}.json`);
     return 2;
   }
-  const loopback = !argv.includes('--lan') && (argv.includes('--loopback') || process.env.EXACT_LOOPBACK === '1');
   const portText = portFlag ?? process.env.PORT ?? null;
   const port = portText === null || portText === '' ? 8765 : Number(portText);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     console.error(`serve: ${portFlag === null ? 'PORT' : '--port'} ${portText} is not a port`);
     return 2;
   }
-  const host = loopback ? '127.0.0.1' : '0.0.0.0';
+  const host = argv.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
   const compression = compressionCache();
   const server = createServer((req, res) => serveStatic(dist, req, res, { host, port }, compression, publication));
   server.on('error', (error) => {
@@ -221,7 +220,7 @@ export async function servePublication(args = process.argv.slice(2)) {
   });
   server.listen(port, host, () => {
     const urls = [`http://127.0.0.1:${server.address().port}/`];
-    if (!loopback) {
+    if (host === '0.0.0.0') {
       const priv = (a) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a);
       urls.push(...Object.values(networkInterfaces()).flat().filter((iface) => iface && !iface['internal'] && iface.family === 'IPv4').map((iface) => iface.address).sort((a, b) => priv(b) - priv(a)).map((addr) => `http://${addr}:${server.address().port}/`));
     }
