@@ -43,6 +43,7 @@ fn self_only_style_change(
         || old_s.min_size != new_s.min_size
         || old_s.max_size != new_s.max_size
         || old_s.margin != new_s.margin
+        || old_s.trimmed_margins != new_s.trimmed_margins
         || old_s.inset != new_s.inset
         || old_s.float != new_s.float
         || old_s.clear != new_s.clear

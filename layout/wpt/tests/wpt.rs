@@ -328,8 +328,8 @@ mod seeds {
                 "property border-width-inline-start",
             ),
             (
-                r#"<div id="t" style="margin-trim:block"></div>"#,
-                "property margin-trim",
+                r#"<div id="t" style="margin-trim:inline"></div>"#,
+                "value margin-trim",
             ),
             (
                 r#"<meta charset="windows-1252"><div id="t" data-expected-height="0">é</div>"#,

@@ -11,13 +11,24 @@ pub fn sides(
     basis: Option<U>,
     calc: &CalcTable,
 ) -> Result<LayoutSides, UnitDiagnostic> {
-    let [top, right, bottom, left] = resolve_signed_edges(&values, basis, calc)?;
-    Ok(LayoutSides {
+    resolve_signed_edges(&values, basis, calc).map(physical_sides)
+}
+#[inline]
+pub(crate) fn block_margins(
+    style: &BoxStyle,
+    basis: Option<U>,
+    calc: &CalcTable,
+) -> Result<LayoutSides, UnitDiagnostic> {
+    resolve_margins(style, basis, calc).map(physical_sides)
+}
+#[inline]
+fn physical_sides([top, right, bottom, left]: [U; 4]) -> LayoutSides {
+    LayoutSides {
         top,
         right,
         bottom,
         left,
-    })
+    }
 }
 pub(crate) fn join(a: MarginStrut, b: MarginStrut) -> MarginStrut {
     MarginStrut {

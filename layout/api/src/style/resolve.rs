@@ -16,7 +16,7 @@ pub fn resolve_stretch(
     let Some(avail) = basis else {
         return Ok(None);
     };
-    let m = resolve_signed_edges(&style.margin, inline_basis, calc)?;
+    let m = resolve_margins(style, inline_basis, calc)?;
     let [a, b] = match style.writing.mode {
         WritingMode::HorizontalTb => {
             if axis == 0 {
@@ -221,6 +221,25 @@ fn resolve_signed_one(
         }
         other => Ok(resolve_length_slow(other, basis, calc)?.unwrap_or(LayoutUnit::ZERO)),
     }
+}
+
+/// Used physical margins. CSS Box 4 §3.3 truncates adjoining margins before
+/// sizing and placement, while leaving their computed values intact.
+#[inline]
+pub fn resolve_margins(
+    style: &BoxStyle,
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
+    let mut margins = resolve_signed_edges(&style.margin, basis, calc)?;
+    if style.trimmed_margins != [false; 4] {
+        for (value, trim) in margins.iter_mut().zip(style.trimmed_margins) {
+            if trim {
+                *value = LayoutUnit::ZERO;
+            }
+        }
+    }
+    Ok(margins)
 }
 
 /// Resolve four signed edge lengths (such as margin, with `auto` mapped to zero) against a shared basis.

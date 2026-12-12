@@ -607,6 +607,17 @@ fn alignment(value: &str, position: &str, keywords: &str) -> bool {
     }
 }
 const DISTRIBUTE: &str = "space-around space-evenly space-between";
+pub fn margin_trim(value: &str) -> Result<Option<exact_layout_block::BlockMarginTrim>, String> {
+    use exact_layout_block::BlockMarginTrim::*;
+    match words(value).as_slice() {
+        ["none"] => Ok(None),
+        ["block-start"] => Ok(Some(Start)),
+        ["block-end"] => Ok(Some(End)),
+        ["block"] | ["block-start", "block-end"] | ["block-end", "block-start"] => Ok(Some(Both)),
+        _ => Err("value margin-trim".into()),
+    }
+}
+
 fn validate(name: &str, value: &str) -> Result<(), String> {
     let words = words(value);
     let valid = match name {
@@ -621,6 +632,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
             }
             true
         }
+        "margin-trim" => margin_trim(value).is_ok(),
         "box-sizing" => one_of(value, "border-box content-box"),
         "direction" => one_of(value, "ltr rtl"),
         "float" => one_of(value, "none left right inline-start inline-end"),
