@@ -13,6 +13,7 @@ pub(crate) const DYNAMIC: Links = Links {
     opcodes: exact_core_eval::supports,
     property_mask: PAINT_ORDER
         | PROPERTY_WORDS
+        | CONDITIONAL_DESCRIPTIONS
         | LISTS
         | UNREAD_ROWS
         | GUARD_CALLS

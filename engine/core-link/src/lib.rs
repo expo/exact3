@@ -95,6 +95,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::TIMERS
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
+        | exact_core_plan::CONDITIONAL_DESCRIPTIONS
         | exact_core_plan::COMPONENTS
         | exact_core_plan::HOST_COMMANDS,
     style_column: None,
@@ -870,6 +871,9 @@ fn emit_for(
     let mut property_mask = 0;
     if exact_core_plan::needs_property_words(p) {
         property_mask |= exact_core_plan::PROPERTY_WORDS;
+        if exact_core_plan::needs_conditional_descriptions(p) {
+            property_mask |= exact_core_plan::CONDITIONAL_DESCRIPTIONS;
+        }
     }
     if admission.used.contains_key("node.List") {
         property_mask |= exact_core_plan::LISTS;

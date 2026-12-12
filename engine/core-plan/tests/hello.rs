@@ -317,6 +317,57 @@ fn indefinite_rows_admit_alignment_with_no_cross_axis_effect() {
 }
 
 #[test]
+fn conditional_description_margins_need_a_fixed_tag_and_known_direction() {
+    let source = r#"component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    view direction="rtl":
+      if shown:
+        dl:
+          dt:
+            text "Day"
+          dd:
+            text "24 h"
+"#;
+    let missing = |source: &str| admit(&compile(source)).unwrap().missing;
+    assert_eq!(missing(source), Default::default());
+    let unknown = source.replace(r#""rtl""#, r#"(shown ? "rtl" : "ltr")"#);
+    assert_eq!(missing(&unknown).get("value.prop.semanticTag.dd"), Some(&1));
+    let local = unknown.replace("dd:", r#"dd direction="ltr":"#);
+    assert_eq!(missing(&local), Default::default());
+    let mut changing =
+        compile(&source.replace(r#"text "Day""#, r#"view testId=(shown ? "dl" : "dd")"#));
+    use exact_kernel_style::PropId;
+    let tag = changing
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::TestId as u16)
+        .unwrap();
+    tag.id = PropId::SemanticTag as u16;
+    for refused in [
+        missing(&source.replace("if shown:", "for item in range(2) key=item:")),
+        missing(&source.replace(
+            r#"view direction="rtl""#,
+            r#"list listStyle="none" height=100"#,
+        )),
+        admit(&Plan::decode(&changing.encode()).unwrap())
+            .unwrap()
+            .missing,
+    ] {
+        for tag in ["dl", "dd"] {
+            assert_eq!(
+                refused.get(&format!("value.prop.semanticTag.{tag}")),
+                Some(&1),
+                "{refused:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn gap_separates_flex_children_only() {
     let source = "component App\n  view\n    view gap=4 height=100\n      view height=10\n      view height=10\n";
     let block = layout(&compile(source));

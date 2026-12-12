@@ -391,6 +391,8 @@ pub const BOUND_STYLE: u32 = 16;
 pub const MOUNTED_STYLE: u32 = 32;
 pub const BORDERS: u32 = 64;
 pub const PROPERTY_WORDS: u32 = 128;
+/// Implied margins on description lists and descriptions mounted by a condition.
+pub const CONDITIONAL_DESCRIPTIONS: u32 = 1 << 31;
 pub const LISTS: u32 = 256;
 /// A list whose plan declares a virtual window.
 pub const WINDOWS: u32 = 1 << 16;
@@ -430,6 +432,7 @@ pub const TABS: u32 = 1 << 13;
 pub const PAINT_ORDER: u32 = 1 << 12;
 const _: () = assert!(
     (UNREAD_ROWS
+        | CONDITIONAL_DESCRIPTIONS
         | GUARD_CALLS
         | NATIVE_BAR
         | TABS
@@ -454,6 +457,7 @@ const _: () = assert!(
         == 0
         && (UNREAD_ROWS | crate::DELIVERED)
             & (GUARD_CALLS
+                | CONDITIONAL_DESCRIPTIONS
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER

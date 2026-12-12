@@ -9,7 +9,10 @@ use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
 /// A site's enclosing node: its parent, else the parent of its arm's region.
 pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
-    let node = p.node(n);
+    enclosing_row(p, &p.node(n))
+}
+
+pub(super) fn enclosing_row(p: &Plan, node: &exact_plan::NodesRow) -> Option<NodesId> {
     if node.parent.is_some() {
         return node.parent;
     }

@@ -70,10 +70,11 @@ pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
-    HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
-    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONDITIONAL_DESCRIPTIONS, CONTROLS, DECODE_COMPONENTS,
+    GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS,
+    LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS,
+    ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS,
+    UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -89,7 +90,7 @@ pub struct Links {
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
     /// table with no unit, has a guard that calls, sets a native bar, or declares a tab: the
     /// bits [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`], [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`],
-    /// [`NATIVE_BAR`] and [`TABS`].
+    /// [`NATIVE_BAR`], [`TABS`] and [`CONDITIONAL_DESCRIPTIONS`].
     pub property_mask: u32,
     pub body: BodyLink,
     /// The opcode names admission accepts: the evaluator's own table where admission is
@@ -180,7 +181,8 @@ impl Links {
                     | PAINT_ORDER
                     | TABS
                     | DECODE_COMPONENTS
-                    | COMPONENTS))
+                    | COMPONENTS
+                    | CONDITIONAL_DESCRIPTIONS))
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
             } else {
@@ -283,6 +285,7 @@ mod tags;
 mod terminal;
 mod translate;
 use rows::{Rows, Sources};
+pub use tags::needs_conditional_descriptions;
 pub use translate::mount_order;
 
 use exact_core::layout_seam::Constraints;
@@ -932,7 +935,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped("layout.covered-header".into(), 1);
         }
         if SELECT & PROPERTY_WORDS != 0 {
-            tags::inspect(p, &n, &mut mapped);
+            tags::inspect::<SELECT>(p, &n, links.property_mask, &mut mapped);
         }
         let key = ordinal("node", catalog::NODES, n.node_type.into());
         let text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
