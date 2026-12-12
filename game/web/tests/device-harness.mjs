@@ -46,9 +46,9 @@ export const element = (tag, parent) => target({ parent, tag, isContentEditable:
  * A device page's host (or with `devices` false a keys page's), built as `game/web/pages.mjs` builds one, with `mutate` applied to its source (a seed). The worker
  * boundary checks that posted messages can be cloned. Cases can connect the compiled worker or use a reply double.
  */
-export async function devicePage({ touch, actions = ['act'], startText = '{}', pointerLock = false, wheel = true, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true } = {}) {
+export async function devicePage({ touch, virtual = false, actions = ['act'], startText = '{}', pointerLock = false, wheel = true, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true } = {}) {
   const built = { './host.mjs': sources.host, './worker.mjs': sources.worker };
-  pageSeams(built, devices ? { name: 'devices', devices, pointerLock, wheel, touch: !!touch, startText } : { name: 'keys', startText: '{}' });
+  pageSeams(built, devices ? { name: 'devices', devices, pointerLock, wheel, touch: virtual, startText } : { name: 'keys', startText: '{}' });
   const win = target(), doc = target({ hidden: false, querySelector: () => null }), sent = [];
   const canvas = element('canvas');
   Object.assign(canvas, { focus() {}, setPointerCapture() {}, dataset: {}, getBoundingClientRect: () => ({ left: 10, top: 20, width: 800, height: 600 }), transferControlToOffscreen: () => ({}) });

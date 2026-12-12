@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { cargoArtifact } from '../../scripts/artifact.mjs';
 import { optimizeWasm, ownCopy } from '../../scripts/optimizer.mjs';
-import { games, readPage } from '../pages.mjs';
+import { deviceFeatures, games, readPage } from '../build.mjs';
 import { compile, gameWorker } from './lifecycle-cases.mjs';
 import { test } from 'bun:test';
 import { devicePage, element, pointer, route } from './device-harness.mjs';
@@ -22,7 +22,7 @@ function finger(page, phase, id, x, y = 120, timeStamp) {
 }
 
 async function contacts(mutate) {
-  const page = await devicePage({ pointerLock: true, touch, mutate, bridge: true, actions: ['act', 'jump'] });
+  const page = await devicePage({ pointerLock: true, virtual: true, touch, mutate, bridge: true, actions: ['act', 'jump'] });
   try {
     const ids = [];
     page.canvas.setPointerCapture = id => ids.push(id);
@@ -43,7 +43,7 @@ async function contacts(mutate) {
 test('a stick, look and buttons capture and end independently', () => contacts());
 
 test('mouse lock leaves mapped touches usable outside the canvas', async () => {
-  const page = await devicePage({ pointerLock: true, touch });
+  const page = await devicePage({ pointerLock: true, virtual: true, touch });
   try {
     page.canvas.dispatch('click', { pointerType: 'mouse' });
     assert.equal(page.doc.pointerLockElement, page.canvas);
@@ -82,21 +82,37 @@ test('Grey Box plays simultaneous contacts through the device worker and release
   const wire = compile(await readFile('game/web/wire.mjs', 'utf8'), { BRIDGE: true }, '({ encode, decode })');
   const refusalSource = await readFile('game/web/refusal.mjs', 'utf8');
   const module = await WebAssembly.compile(await optimizeWasm(await ownCopy(file), false));
+  const game = { description, shapes, wire, refusalSource, module };
+  await play(game);
+  for (const [from, to, reason] of [
+    ["invoke('devices_pointer', ...event[0])", "if (event[0][4] !== 1) invoke('devices_pointer', ...event[0])", /player walked/],
+    ["wasm.stamp?.(pointer, at); invoke('devices_virtual_motion'", "invoke('devices_virtual_motion'", /live placement/],
+    ['wasm.stamp?.(pointer, ordered)', 'wasm.stamp?.(pointer, at)', /delayed final release/],
+    ['if (event.touch && event.world !== world) return;', '', /old world/],
+    ['if (event.world !== world) return;', '', /old world/],
+  ]) await assert.rejects(play(game, source => {
+    assert.equal(source.split(from).length, 2, 'seed has one target');
+    return source.replace(from, to);
+  }), reason);
+}, 600000);
+
+async function play({ description, shapes, wire, refusalSource, module }, mutate = source => source) {
   const wasm = new WebAssembly.Instance(module).exports;
-  assert.equal(typeof wasm.devices_virtual_motion, 'function', 'the page exports virtual motion');
+  const { touch: virtual, pointerLock, wheel } = deviceFeatures(Object.keys(wasm));
+  assert.equal(virtual, true, 'the page exports virtual motion');
+  assert.equal(deviceFeatures(['devices_lock', 'devices_wheel']).touch, false);
   const pointer = wasm.session_new(1, 0n);
   const page = await devicePage({
-    touch, actions: shapes.actions, pointerLock: !!wasm.devices_lock, wheel: !!wasm.devices_wheel,
+    touch, virtual, pointerLock, wheel, actions: shapes.actions,
     bridge: true, devices: description.devices, startText: description.startText,
     connect(built, receive) {
-      const port = gameWorker(built['./worker.mjs'], { receive, refusalSource, sidecars: true, flags: { BRIDGE: true } });
+      const port = gameWorker(mutate(built['./worker.mjs']), { receive, refusalSource, sidecars: true, flags: { BRIDGE: true } });
       Object.assign(port.env, shapes, wire, { bindEncoder: () => ({ wasm, pointer, device: port.device, draw() {} }) });
       return port;
     },
   });
   const { game, canvas } = page;
-  const held = async () => {
-    await game.advance(1);
+  const controls = () => {
     assert.equal(wasm.bridge_holding(pointer), 0);
     const bytes = new Uint8Array(wasm.memory.buffer, wasm.output(pointer), wasm.output_len(pointer));
     const kinds = wire.decode(bytes, { seq: shapes.input }).map(e => e.kind);
@@ -106,11 +122,42 @@ test('Grey Box plays simultaneous contacts through the device worker and release
       look: kinds.find(k => k.name === 'Axis' && k[0] === 'look')?.[1] ?? [0, 0],
     };
   };
+  const held = async () => {
+    await game.advance(1);
+    return controls();
+  };
   try {
     const down = (id, x) => finger(page, 'pointerdown', id, x);
     const move = (id, x, y) => finger(page, 'pointermove', id, x, y);
     const idle = { buttons: [], stick: false, look: [0, 0] };
     const save = await game.save();
+    const walk = async drag => {
+      down(1, 70);
+      if (drag) move(1, 70, 24);
+      await game.advance(6);
+      finger(page, 'pointercancel', 1, 70);
+      return (await game.advance(1)).hash;
+    };
+    const still = await walk(false);
+    await game.load(save);
+    assert.notEqual(await walk(true), still, 'the player walked after the stick moved');
+    await game.load(save);
+    const frame = async now => {
+      const { frames } = page.worker.port;
+      const [id, run] = frames.entries().next().value;
+      frames.delete(id);
+      run(now);
+      return game.state();
+    };
+    await game.clock('live');
+    await frame(100);
+    finger(page, 'pointerdown', 2, 280, 120, 101);
+    finger(page, 'pointermove', 2, 380, 120, 128);
+    assert.equal((await frame(134)).tick, 2);
+    assert.deepEqual(controls(), { ...idle, look: [0.25, 0] }, 'live placement consumes motion in the second tick');
+    await game.clock('held');
+    assert.deepEqual(await held(), idle);
+    await game.load(save);
     await game.clock('live');
     const earlier = performance.now() - 25;
     await game.press('act');
@@ -162,13 +209,17 @@ test('Grey Box plays simultaneous contacts through the device worker and release
     move(2, 330, 80);
     assert.deepEqual(await held(), idle);
     canvas.dispatch('focusin');
+    page.clear();
     down(2, 320);
     down(8, 540);
     move(2, 390, 60);
+    const delayed = page.sent.filter(m => ['Action', 'VirtualMotion'].includes(m.event?.name));
+    assert.equal(delayed.length, 2);
     await game.load(save);
+    for (const message of delayed) page.worker.postMessage({ ...message, id: 0 });
     move(2, 330, 80);
     move(8, 540, 150);
-    assert.deepEqual(await held(), idle);
+    assert.deepEqual(await held(), idle, 'delayed touches belong to the old world');
     down(8, 540);
     assert.deepEqual(await held(), { ...idle, buttons: ['act'] });
     await game.suspend(true);
@@ -179,4 +230,4 @@ test('Grey Box plays simultaneous contacts through the device worker and release
     move(2, 380, 120);
     assert.deepEqual(await held(), { ...idle, look: [0.25, 0] });
   } finally { await game.close(); }
-}, 600000);
+}
