@@ -340,9 +340,19 @@ final class WorldGamepads {
       for (index, element) in pad.buttons.enumerated() {
         guard let button = element else { continue }
         let old = handlers[index]
-        let previous = old?.ownsHandler == true ? old?.previous : button.pressedChangedHandler
+        let owned = old?.ownsHandler == true
+        let previous = owned ? old?.previous : button.pressedChangedHandler
         button.pressedChangedHandler = Self.callback(
           UInt8(index), pad.profile, listeners, previous)
+        if old != nil && !owned {
+          // Existing views may have missed a release while another client
+          // owned the handler. The new view reads its own initial levels.
+          let down = button.isPressed
+          let now = ProcessInfo.processInfo.systemUptime
+          for listener in listeners.dropLast() {
+            listener.inbox?.capture(UInt8(index), down: down, at: now)
+          }
+        }
         // Swift bridges the block to a new closure on read. Check the original
         // Objective-C block so teardown preserves any newer handler.
         let key = #keyPath(GCControllerButtonInput.pressedChangedHandler)

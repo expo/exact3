@@ -202,7 +202,25 @@ struct WorldGamepadsTests {
     }
   }
 
+  @MainActor static func secondListener() {
+    let center = NotificationCenter()
+    let pad = GCController.withExtendedGamepad()
+    let button = pad.extendedGamepad!.rightShoulder
+    button.setValue(1)
+    let first = World()
+    let second = World()
+    let one = connect(first, center, [pad])
+    precondition(first.taps == [true])
+    button.pressedChangedHandler = nil
+    button.setValue(0)
+    let two = connect(second, center, [pad])
+    one.sample()
+    two.sample()
+    precondition(first.taps == [true, false] && second.taps.isEmpty)
+  }
+
   @MainActor static func main() {
+    secondListener()
     handoff()
     capturedBeforeDeparture()
     reactivation()
