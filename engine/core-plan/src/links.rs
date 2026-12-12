@@ -391,8 +391,6 @@ pub const BOUND_STYLE: u32 = 16;
 pub const MOUNTED_STYLE: u32 = 32;
 pub const BORDERS: u32 = 64;
 pub const PROPERTY_WORDS: u32 = 128;
-/// Implied margins on description lists and descriptions mounted by a condition.
-pub const CONDITIONAL_DESCRIPTIONS: u32 = 1 << 31;
 pub const LISTS: u32 = 256;
 /// A list whose plan declares a virtual window.
 pub const WINDOWS: u32 = 1 << 16;
@@ -413,6 +411,8 @@ pub const CONTROLS: u32 = 1 << 21;
 pub const HOST_COMMANDS: u32 = 1 << 22;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
+/// Implied margins on description lists and descriptions mounted by the region renderer.
+pub const CONDITIONAL_DESCRIPTIONS: u32 = 1 << 31;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.

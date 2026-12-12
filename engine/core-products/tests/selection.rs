@@ -233,12 +233,15 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("words", PROPERTY_WORDS, "property-words.unlinked");
     pair!("lists", LISTS, "node.List");
     pair!("routes", TABS, "routes.unlinked");
-    assert_eq!(bits, u32::from(u8::MAX) | LISTS | TABS);
     pair!(
         "descriptions",
         exact_core_plan::CONDITIONAL_DESCRIPTIONS,
         "value.prop.semanticTag.dl",
         "value.prop.semanticTag.dd"
+    );
+    assert_eq!(
+        bits,
+        u32::from(u8::MAX) | LISTS | TABS | exact_core_plan::CONDITIONAL_DESCRIPTIONS
     );
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
