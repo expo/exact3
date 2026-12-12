@@ -70,6 +70,52 @@ fn compile(source: &str) -> Plan {
     Plan::decode(&contract::compile(source).unwrap().encode()).unwrap()
 }
 
+#[test]
+fn plain_text_accepts_only_inert_selection_and_outline_literals() {
+    for (name, key) in [
+        ("outline-style", "outline_style"),
+        ("user-select", "user_select"),
+    ] {
+        let plan = |node: &str, value: &str| {
+            compile(&format!(
+                "component App:\n  view:\n    {node} {name}=\"{value}\"\n"
+            ))
+        };
+        let label = plan("text \"Hello\"", "none");
+        assert_eq!(admit(&label).unwrap().missing, Default::default(), "{name}");
+        exact_core_link::admit_ios(&label, false).unwrap();
+        for node in [
+            "input aria-label=\"Name\"",
+            "text \"Hello\" tabindex=0",
+            "text \"Hello\" autofocus=true",
+        ] {
+            let missing = admit(&plan(node, "none")).unwrap().missing;
+            assert_eq!(missing.get(&format!("value.style.{key}")), Some(&1));
+        }
+    }
+    let dynamic = compile(
+        r#"component App:
+  state on = true
+  view:
+    text "Hello" user-select=(on ? "none" : "text")
+"#,
+    );
+    assert_eq!(
+        admit(&dynamic)
+            .unwrap()
+            .missing
+            .get("value.style.user_select"),
+        Some(&1)
+    );
+    for value in ["text", "all"] {
+        let label = compile(&format!(
+            "component App:\n  view:\n    text \"Hello\" user-select=\"{value}\"\n"
+        ));
+        let missing = admit(&label).unwrap().missing;
+        assert_eq!(missing.get("value.style.user_select"), Some(&1));
+    }
+}
+
 fn layout(plan: &Plan) -> Vec<exact_core::layout_seam::Rect> {
     let session = boot(
         plan,
