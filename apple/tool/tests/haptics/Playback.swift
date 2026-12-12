@@ -115,7 +115,11 @@ private struct Playback {
     await expectFallback(owner)
     precondition(resumed.played == [data])
     resumed.refusePlay = true
-    await expectFallback(owner, cue)
+    order.removeAll()
+    owner.play(cue) { order.append("bound") }
+    owner.play(nil) { order.append("unbound") }
+    await expectFallback(owner)
+    precondition(order == ["bound", "unbound"])
     owner.play(cue) { fatalError("play failure poisoned the next cue") }
     await expectFallback(owner)
     precondition(recovered.played == [data])

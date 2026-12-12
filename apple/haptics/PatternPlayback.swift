@@ -102,16 +102,22 @@ final class PatternPlayback {
     worker?.stop()
   }
 
-  func play(_ resource: String, fallback: @escaping @MainActor () -> Void) {
+  func play(_ resource: String?, fallback: @escaping @MainActor () -> Void) {
     // Match the world FIFO. A slow start must not build up seconds of delayed cues.
     guard let worker, pending < 32 else { return fallback() }
+    // A UIKit cue behind a pattern must wait for that pattern's possible fallback.
+    if resource == nil && pending == 0 { return fallback() }
     pending += 1
     worker.queue.async { [worker, weak self, weak current] in
       let played: Bool
-      do {
-        played = try worker.play(resource) { current != nil }
-      } catch {
-        NSLog("Exact could not play %@: %@", resource, error.localizedDescription)
+      if let resource {
+        do {
+          played = try worker.play(resource) { current != nil }
+        } catch {
+          NSLog("Exact could not play %@: %@", resource, error.localizedDescription)
+          played = false
+        }
+      } else {
         played = false
       }
       DispatchQueue.main.async { [weak self, weak current] in

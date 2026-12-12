@@ -179,7 +179,7 @@ impl Patterns {
             .unwrap();
         }
         if self.cues.len() + 1 < exact_plan::HAPTIC_KINDS.len() {
-            swift.push_str("    default: fallback()\n");
+            swift.push_str("    default: player.play(nil, fallback: fallback)\n");
         }
         swift.push_str("    }\n  }\n}\n");
     }
@@ -321,6 +321,7 @@ mod tests {
         let (header, swift, sources) = link(&config, None, true);
         assert!(header.is_empty());
         assert!(swift.contains("PatternPlayback(includesAudio: true)"));
+        assert!(swift.contains("default: player.play(nil, fallback: fallback)"));
         assert!(swift.contains("isSupported: Bool { player.isSupported }"));
         assert!(swift.contains(r#"case .impact, .impactMedium: player.play("haptics/tap.ahap""#));
         assert_eq!(sources, ["HapticFeedback.swift", "PatternPlayback.swift"]);
