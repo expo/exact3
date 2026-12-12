@@ -1208,6 +1208,32 @@ mod tests {
     use exact_kernel_style::PropId;
 
     #[test]
+    fn clock_dependencies_follow_the_complete_page_key() {
+        for (next, gate) in [
+            ("some(page)", "time.seed > 0"),
+            ("some(time.seed.toString())", "true"),
+        ] {
+            let source = format!(
+                r#"type Time = {{ epochAtZero: number, seed: number, utcOffset: number }}
+component App:
+  resource time = exactTime() as shape Time
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => {next}
+    limit 3
+    when {gate}
+    as shape string
+  resource label = describe(hasMore(feed)) as shape string
+  view:
+    text label
+"#
+            );
+            let plan = crate::compile(&source).unwrap();
+            assert_eq!(resources_reading_clock(&plan, &[]), [false, true, true]);
+        }
+    }
+
+    #[test]
     fn page_demand_ends_the_clock_dependent_statement() {
         let source = r#"type Time = { epochAtZero: number, seed: number, utcOffset: number }
 component App:
