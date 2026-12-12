@@ -13,6 +13,7 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
         .map(|row| row.1)
 }
 
+use crate::code::{Scan, Value as Literal};
 use crate::vocab::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 mod margin;
@@ -53,8 +54,8 @@ fn window_policy_gap(p: &Plan, b: &BindingsRow) -> Option<&'static str> {
     } else {
         return None;
     };
-    match crate::code::Scan::default().literal(p.code(b.expr)) {
-        Ok(crate::code::Value::Str(id)) if p.str(id) == expected => None,
+    match Scan::default().literal(p.code(b.expr)) {
+        Ok(Literal::Str(id)) if p.str(id) == expected => None,
         _ => Some(gap),
     }
 }
@@ -77,7 +78,6 @@ fn bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = BindingsRow> + '_ {
 // Keep the inset test inside the selected list paths in release products.
 #[inline(always)]
 fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
-    use crate::code::{Scan, Value as Literal};
     use StyleId::{ColumnGap, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, RowGap};
     if b.kind != BindingKind::Style || !b.written {
         return false;
@@ -128,39 +128,57 @@ pub(crate) struct Options {
     pub follow_end: bool,
 }
 
+fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &'static str> {
+    let Some(id) = crate::direct(p.code(expr), exact_plan::Opcode::LoadDerive) else {
+        return Ok(expr);
+    };
+    let row = p.derives.get(id as usize).ok_or("list.estimate")?;
+    // A component argument can override the body of an at-read derive.
+    if row.unsettled || p.type_(row.ty).kind != exact_plan::TypeKind::Number {
+        return Err("list.estimate");
+    }
+    Ok(row.body)
+}
+
 impl Options {
     pub fn read(p: &Plan, id: NodesId) -> Result<Self, &'static str> {
+        use PropId::{EstimatedItemHeight, InitialItemCount, ReachMargin, ScrollFollowEnd};
+
         let mut estimate = 32.0;
         let mut initial = None;
         let mut margin = Margin::default();
         let mut follow_end = false;
-        for b in bindings(p, id) {
-            let value = || crate::literal_value(p, &b);
-            if option(&b, PropId::EstimatedItemHeight) {
-                estimate = value()
-                    .and_then(|v| v.as_number())
-                    .filter(|n| n.is_finite() && *n > 0.0)
-                    .ok_or("list.estimate")?;
-                let units = estimate * 64.;
-                if !crate::vocab::f64_fract_is_zero(units) || units > f64::from(i32::MAX) {
-                    return Err("list.estimate-precision");
+        for b in bindings(p, id).filter(|b| b.kind == BindingKind::Prop) {
+            let Some(prop) = PropId::from_wire(b.id) else {
+                continue;
+            };
+            let expr = match prop {
+                EstimatedItemHeight => estimate_expr(p, b.expr)?,
+                InitialItemCount | ReachMargin | ScrollFollowEnd => b.expr,
+                _ => continue,
+            };
+            match (prop, Scan::default().literal(p.code(expr))) {
+                (EstimatedItemHeight, Ok(Literal::Number(n))) if n.is_finite() && n > 0.0 => {
+                    let units = n * 64.;
+                    if !crate::vocab::f64_fract_is_zero(units) || units > f64::from(i32::MAX) {
+                        return Err("list.estimate-precision");
+                    }
+                    estimate = n;
                 }
-            } else if option(&b, PropId::InitialItemCount) {
-                initial = Some(
-                    value()
-                        .and_then(|v| v.as_number())
-                        .filter(|n| crate::vocab::f64_fract_is_zero(*n) && (1.0..=64.0).contains(n))
-                        .ok_or("list.initial-count")? as usize,
-                );
-            } else if option(&b, PropId::ReachMargin) {
-                margin = value()
-                    .and_then(|v| Margin::parse(v.as_str()?))
-                    .ok_or("list.reach-margin")?;
-            } else if option(&b, PropId::ScrollFollowEnd) {
-                follow_end = match value() {
-                    Some(Value::Bool(flag)) => flag,
-                    _ => return Err("list.follow-end"),
-                };
+                (EstimatedItemHeight, _) => return Err("list.estimate"),
+                (InitialItemCount, Ok(Literal::Number(n)))
+                    if crate::vocab::f64_fract_is_zero(n) && (1.0..=64.0).contains(&n) =>
+                {
+                    initial = Some(n as usize);
+                }
+                (InitialItemCount, _) => return Err("list.initial-count"),
+                (ReachMargin, Ok(Literal::Str(s))) => {
+                    margin = Margin::parse(p.str(s)).ok_or("list.reach-margin")?;
+                }
+                (ReachMargin, _) => return Err("list.reach-margin"),
+                (ScrollFollowEnd, Ok(Literal::Bool(flag))) => follow_end = flag,
+                (ScrollFollowEnd, _) => return Err("list.follow-end"),
+                _ => continue,
             }
         }
         Ok(Self {
