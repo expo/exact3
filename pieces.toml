@@ -407,6 +407,7 @@ grow = [
   [16, "Order button edges before physical departures and reconcile button levels only on activation or overflow (LLP 1226.002 D3)."],
   [3, "Capture gamepad buttons while a view waits for focus (LLP 1226.002 D3)."],
   [40, "Capture button callbacks on the controller queue for the views subscribed to each event (LLP 1226.002 D3)."],
+  [15, "Merge pending Apple gamepad transitions before offering them to a partially full host queue (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

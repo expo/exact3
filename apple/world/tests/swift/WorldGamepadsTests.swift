@@ -7,6 +7,7 @@ private final class World: WorldGamepadHost {
   var ready = false
   var checks = 0
   var full = false
+  var slots = Int.max
   var refuseFocus = false
   var focused = false
   var buttons: [UInt32: Set<UInt8>] = [:]
@@ -41,7 +42,8 @@ private func world(_ handle: OpaquePointer) -> World {
 ) -> Bool {
   let w = world(handle)
   w.calls += 1
-  if w.full { return false }
+  if w.full || w.slots == 0 { return false }
+  w.slots -= 1
   if button == 5 {
     w.taps.append(down)
     w.stamps.append(time)
@@ -145,7 +147,34 @@ struct WorldGamepadsTests {
     return input
   }
 
+  @MainActor static func handoff() {
+    let center = NotificationCenter()
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let queue = DispatchQueue(label: "handoff")
+    a.handlerQueue = queue
+    b.handlerQueue = queue
+    let south = a.extendedGamepad!.buttonA
+    south.setValue(1)
+    let world = World()
+    let input = connect(world, center, [a, b])
+    precondition(world.buttons == [0: [0]])
+    b.extendedGamepad!.buttonA.setValue(1)
+    queue.sync {}
+    south.setValue(0)
+    queue.sync {}
+    // The earlier press must use the only slot. A release first would
+    // let the action go up for one tick and turn a handoff into a jump.
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [0: [0], 1: [0]])
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [0: [], 1: [0]])
+  }
+
   @MainActor static func main() {
+    handoff()
     capturedBeforeDeparture()
     reactivation()
     let center = NotificationCenter()

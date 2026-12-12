@@ -92,17 +92,7 @@ final class WorldGamepads {
     guard let host, let handle = host.handle else { return }
     defer { withExtendedLifetime(host) {} }
     if needsFocus { needsFocus = !exact_world_set_focus(handle, true) }
-    let now = ProcessInfo.processInfo.systemUptime
-    // Retain a refused leave until the mount has room. A reconnect gets a
-    // fresh id so that retry can never release the replacement's controls.
-    pads.removeAll { pad in
-      guard !needsFocus else { return false }
-      guard pad.controller != nil else {
-        return pad.flushButtons(handle) && exact_world_gamepad_left(handle, pad.id, pad.leftAt)
-      }
-      pad.sendChanges(handle, now)
-      return false
-    }
+    if !needsFocus { submit(handle) }
     // A visible world can still tick after losing key-window focus. Keep
     // retrying departures there, and defer retries while the world sleeps.
     if !running || (pads.isEmpty && !needsFocus) {
@@ -117,6 +107,43 @@ final class WorldGamepads {
     }
   }
 
+  // Rust can only order events that fit in the same tick. Offer earlier
+  // transitions first even when the mount will admit just one more event.
+  private func submit(_ handle: OpaquePointer) {
+    let now = ProcessInfo.processInfo.systemUptime
+    var changes: [(pad: Pad, edge: Edge)] = []
+    for pad in pads {
+      if pad.controller != nil && pad.inbox.needsLevels() { pad.readButtons(now) }
+      let captured = pad.inbox.snapshot
+      for edge in captured { changes.append((pad, edge)) }
+      if pad.controller == nil {
+        let at = max(pad.leftAt, captured.last?.at ?? 0)
+        changes.append((pad, .init(at: at, kind: .left)))
+      }
+    }
+    changes.sort { $0.edge.at < $1.edge.at }
+    for (pad, edge) in changes {
+      switch edge.kind {
+      case .button(let index, let down):
+        guard exact_world_gamepad_button(handle, pad.id, index, down, edge.at) else { return }
+        pad.inbox.consume()
+      case .left:
+        guard exact_world_gamepad_left(handle, pad.id, edge.at) else { return }
+        pads.removeAll { $0 === pad }
+      }
+    }
+    for pad in pads { pad.sendAxes(handle, now) }
+  }
+
+  private struct Edge {
+    enum Kind {
+      case button(UInt8, Bool)
+      case left
+    }
+    let at: TimeInterval
+    let kind: Kind
+  }
+
   // A profile can call its handler on a private queue. Capture the transition
   // there, before a main-thread disconnect can retire the subscription.
   private final class Buttons: @unchecked Sendable {
@@ -124,7 +151,7 @@ final class WorldGamepads {
     private let lock = NSLock()
     private var accepting = true
     private var held: UInt32 = 0
-    private var pending: [(UInt8, Bool, TimeInterval)] = []
+    private var pending: [Edge] = []
     private var overflow = false
 
     func capture(_ index: UInt8, down: Bool, at: TimeInterval) {
@@ -136,7 +163,10 @@ final class WorldGamepads {
           return
         }
         held ^= bit
-        pending.append((index, down, at))
+        // The merge consumes a prefix of each queue, even when a profile
+        // reports an older timestamp after a resampled level.
+        let time = max(at, pending.last?.at ?? activated)
+        pending.append(Edge(at: time, kind: .button(index, down)))
       }
     }
 
@@ -155,7 +185,7 @@ final class WorldGamepads {
       }
     }
 
-    var first: (UInt8, Bool, TimeInterval)? { lock.withLock { pending.first } }
+    var snapshot: [Edge] { lock.withLock { pending } }
 
     func consume() {
       lock.withLock { _ = pending.removeFirst() }
@@ -188,7 +218,7 @@ final class WorldGamepads {
       readButtons(inbox.activated)
     }
 
-    private func readButtons(_ at: TimeInterval) {
+    func readButtons(_ at: TimeInterval) {
       for (i, input) in buttons.enumerated() {
         inbox.capture(UInt8(i), down: input?.isPressed == true, at: at)
       }
@@ -204,25 +234,10 @@ final class WorldGamepads {
       edges = nil
     }
 
-    func flushButtons(_ handle: OpaquePointer) -> Bool {
-      while let (index, down, time) = inbox.first {
-        guard exact_world_gamepad_button(handle, id, index, down, time) else { return false }
-        inbox.consume()
-      }
-      return true
-    }
-
-    func sendChanges(_ handle: OpaquePointer, _ now: TimeInterval) {
+    func sendAxes(_ handle: OpaquePointer, _ now: TimeInterval) {
       let stamp = profile.lastEventTimestamp
       let activated = inbox.activated
       let at = sampled == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
-      guard flushButtons(handle) else { return }
-      // Read levels only on activation or overflow. Between those points
-      // callbacks own every edge, including ones still on the device queue.
-      if inbox.needsLevels() {
-        readButtons(at)
-        guard flushButtons(handle) else { return }
-      }
       guard stamp == 0 || stamp != sampled else { return }
       // The C boundary takes standard stick coordinates, with down positive.
       let values = [
