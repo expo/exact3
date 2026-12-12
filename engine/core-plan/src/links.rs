@@ -415,6 +415,8 @@ pub const ROOT_FONT: u32 = 1 << 30;
 pub const LITERAL_COLOURS: u32 = 1 << 23;
 /// A native button inherits a direction and its only caption declares centre alignment.
 pub const CENTERED_CAPTION: u32 = 1 << 28;
+/// Measure hidden labels and project their frames as inert boxes.
+pub const HIDDEN_TEXT: u32 = 1 << 31;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -455,6 +457,7 @@ const _: () = assert!(
         | CONTROLS
         | ROOT_FONT
         | HOST_COMMANDS
+        | HIDDEN_TEXT
         | CENTERED_CAPTION
         | LITERAL_COLOURS)
         & (CARRIED
@@ -482,6 +485,7 @@ const _: () = assert!(
                 | COMPONENTS
                 | ROOT_FONT
                 | CONTROLS
+                | HIDDEN_TEXT
                 | CENTERED_CAPTION
                 | HOST_COMMANDS
                 | LITERAL_COLOURS)

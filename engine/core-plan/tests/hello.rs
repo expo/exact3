@@ -29,6 +29,9 @@ fn real_hello_publishes_its_text_twice() {
     assert_eq!(first(1), first(2));
 }
 
+#[path = "hello/visibility.rs"]
+mod visibility;
+
 #[test]
 fn compiled_layout_reaches_the_scene_with_asymmetric_padding() {
     use exact_core::layout_seam::Constraints;
