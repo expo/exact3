@@ -916,7 +916,7 @@ fn large_seek_clock_advance_is_bounded_and_refuses_invalid_targets() {
 }
 
 #[cfg(feature = "development")]
-fn reindexed_grid(plan: &Plan) -> Vec<u8> {
+fn reindexed_grid(plan: &Plan) -> Plan {
     let mut edited = plan.clone();
     let id = |s| plan.strings.iter().position(|word| word == s).unwrap();
     let (a, b) = (id("40px 120px"), id("100px 60px"));
@@ -932,13 +932,13 @@ fn reindexed_grid(plan: &Plan) -> Vec<u8> {
         }
     }
     assert_eq!(edited.structure(), plan.structure());
-    edited.encode()
+    edited
 }
 
 #[test]
 #[cfg(feature = "development")]
 fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
-    let plan = contract::compile(r#"component App:
+    let mut plan = contract::compile(r#"component App:
   state shown = true
   state mode = "off"
   action move(next: string):
@@ -951,13 +951,26 @@ fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
           view height=20
       button "Move" press=move("40px 120px")
       text mode
+      view height="17px"
 "#).unwrap();
+    let height = plan.strings.iter().position(|s| s == "17px").unwrap();
+    plan.strings.set(height, "box.height");
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let token = builder.theme_token("box.height", "", "17px", 1, &[]);
+    let plan = builder.finish().unwrap();
+    let mut edited = reindexed_grid(&plan);
+    edited
+        .strings
+        .set(plan.theme[token.0 as usize].value.0 as usize, "29px");
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     let ack = received(&mut engine, &mut scene);
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
-    engine.replace_design_plan(&reindexed_grid(&plan)).unwrap();
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let marker = root.children[3];
+    assert_eq!(scene.item(marker).unwrap().node.height, 17.);
+    engine.replace_design_plan(&edited.encode()).unwrap();
     let ack = received(&mut engine, &mut scene);
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
     let root = scene.item(scene.tables().roots[0]).unwrap();
@@ -971,6 +984,7 @@ fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
     let root = scene.item(scene.tables().roots[0]).unwrap();
     let grid = scene.item(root.children[0]).unwrap();
+    assert_eq!(scene.item(marker).unwrap().node.height, 29.);
     assert_eq!(scene.item(grid.children[0]).unwrap().node.width, 40.);
     assert_eq!(scene.row::<Text>(root.children[2]).unwrap().1, "40px 120px");
 }
@@ -981,7 +995,7 @@ fn grid_column_choices_reflow_each_grid_on_a_press() {
     let source = include_str!("../../core-plan/tests/fixtures/grid-columns.contract");
     let plan = contract::compile(source).unwrap();
     #[cfg(feature = "development")]
-    let replacement = reindexed_grid(&plan);
+    let replacement = reindexed_grid(&plan).encode();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
