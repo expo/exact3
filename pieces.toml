@@ -172,6 +172,8 @@ grow = [
   [82, "Project native range parts and update the fill on input and model writes."],
   [8, "Expire pending world mounts and commands with their canvas."],
   [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
+  [44, "Settle keyed TypeScript resources with the same member lifetime as declared HTTP sources."],
+  [54, "Drive mounted web frame tasks from a shared display callback and cancel retired registrations."],
 ]
 
 [[piece]]
@@ -209,6 +211,7 @@ grow = [
   [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
   [18, "Report web publication refusals for the selected editor entry."],
   [36, "Preview parser migrations for project files and print the migration checklist."],
+  [12, "Report standalone iOS collection selection failures at their declarations."],
 ]
 
 [[piece]]
@@ -453,6 +456,9 @@ grow = [
   [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
   [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
   [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
+  [21, "Animate one visible push through UIKit and observe the transition before Back (LLP 1172.007 E7)."],
+  [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
+  [16, "Share standalone collection selection with the iOS source check."],
 ]
 
 [[piece]]
@@ -689,6 +695,7 @@ grow = [
   [-7, "Share active head and tail failure lookup between verification and reporting (LLP 1262)."],
   [25, "Read a page count from the staged lengths without copying committed pages (LLP 1262)."],
   [48, "Reserve the remaining page nodes and string bytes during HTTP projection and refuse oversized replies before continuation (LLP 1262)."],
+  [-11, "Check all product selection bits for overlap, including root font sizing and pagination (LLP 1262)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
   [12, "Retain computed safe-area styles on static descendants mounted between keyed regions (LLP 1245.000 S4)."],
   [139, "Apply per-route content bounds transactionally with split and modal sizing and measure local safe areas (LLP 1245.000 S3)."],
@@ -699,12 +706,15 @@ grow = [
   [15, "Read a settled numeric literal derive for a virtual list row estimate and share literal decoding across window options (LLP 1190)."],
   [104, "Prove the literal display choices of a conditional slot assignment and select the proof in products that use it (LLP 1190)."],
   [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
+  [154, "Link both grid templates, share display checks at mount, preserve bindings across token edits and bound automatic rows by the fewest columns (LLP 1190 C7)."],
   [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
   [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
   [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
   [35, "Select literal user-select and outline-style suppression only on plain text and keep both rows out of unused products."],
   [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
+  [217, "Select setRootFontSize for plans that use it and commit the app's preference with layout and inherited scene fonts."],
+  [-11, "Lower keyboard overlap directly and remove the local edge rewrite in the Core linker."],
 ]
 
 [[piece]]
@@ -1230,6 +1240,7 @@ interface = "game/session/src/lib.rs"
 ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
+  [164, "Run the elapsed-level timer through capped frames, suspension, restore and replay."],
 ]
 
 [[piece]]
@@ -1505,8 +1516,10 @@ grow = [
   [45, "Read candidate document order and prepare instance retirements before commit."],
   [48, "Share mounted owner bounds with the transactional layout driver (LLP 1245.000 S3)."],
   [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
+  [-4, "Ask for the grid node’s column count without retaining a single template ID on each box (LLP 1190 C7)."],
   [5, "Record session placement alongside the raw keyboard height in the layout environment (LLP 1245.000 S3)."],
   [1, "Report the text child that needs the button caption alignment check (LLP 1190)."],
+  [10, "Reuse body font subscriptions for root-relative lengths under fixed-size parents."],
 ]
 
 [[piece]]

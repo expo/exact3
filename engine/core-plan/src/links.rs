@@ -423,10 +423,12 @@ pub const COMPONENTS: u32 = 1 << 20;
 pub const CONTROLS: u32 = 1 << 21;
 /// Opt-in host command draining (`setScheme`, `focus`, `blur`) so `apps/hello` pays `+0 B` (`LLP 1258.001` D3).
 pub const HOST_COMMANDS: u32 = 1 << 22;
+/// A session that can override the host's root font size.
+pub const ROOT_FONT: u32 = 1 << 30;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
 /// A product with cursor resources and tail status readers (LLP 1262).
-pub const PAGINATED: u32 = 1 << 30;
+pub const PAGINATED: u32 = 1 << 31;
 /// A native button inherits a direction and its only caption declares centre alignment.
 pub const CENTERED_CAPTION: u32 = 1 << 28;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
@@ -452,52 +454,43 @@ pub const TABS: u32 = 1 << 13;
 pub const PAINT_ORDER: u32 = 1 << 12;
 /// Absolute children of a full viewport root with zero minimum dimensions.
 pub const VIEWPORT_MINIMA: u32 = 1 << 29;
-const _: () = assert!(
-    (UNREAD_ROWS
-        | GUARD_CALLS
-        | DISPLAY_TOGGLE
-        | OPTIONAL_DISPLAY
-        | NATIVE_BAR
-        | TABS
-        | PAINT_ORDER
-        | VIEWPORT_MINIMA
-        | WINDOWS
-        | IMAGES
-        | TIMERS
-        | DECODE_COMPONENTS
-        | COMPONENTS
-        | CONTROLS
-        | HOST_COMMANDS
-        | CENTERED_CAPTION
-        | LITERAL_COLOURS
-        | PAGINATED)
-        & (CARRIED
-            | SCHEDULED
-            | STATEFUL
-            | STYLED
-            | BOUND_STYLE
-            | MOUNTED_STYLE
-            | BORDERS
-            | PROPERTY_WORDS
-            | LISTS)
-        == 0
-        && (UNREAD_ROWS | crate::DELIVERED)
-            & (GUARD_CALLS
-                | DISPLAY_TOGGLE
-                | OPTIONAL_DISPLAY
-                | NATIVE_BAR
-                | TABS
-                | PAINT_ORDER
-                | VIEWPORT_MINIMA
-                | WINDOWS
-                | IMAGES
-                | TIMERS
-                | DECODE_COMPONENTS
-                | COMPONENTS
-                | CONTROLS
-                | CENTERED_CAPTION
-                | HOST_COMMANDS
-                | LITERAL_COLOURS
-                | PAGINATED)
-            == 0
-);
+
+const _: () = {
+    let flags = [
+        CARRIED,
+        SCHEDULED,
+        STATEFUL,
+        STYLED,
+        BOUND_STYLE,
+        MOUNTED_STYLE,
+        BORDERS,
+        PROPERTY_WORDS,
+        LISTS,
+        crate::DELIVERED,
+        PAINT_ORDER,
+        TABS,
+        NATIVE_BAR,
+        GUARD_CALLS,
+        WINDOWS,
+        IMAGES,
+        TIMERS,
+        DECODE_COMPONENTS,
+        COMPONENTS,
+        CONTROLS,
+        HOST_COMMANDS,
+        LITERAL_COLOURS,
+        DISPLAY_TOGGLE,
+        OPTIONAL_DISPLAY,
+        CENTERED_CAPTION,
+        VIEWPORT_MINIMA,
+        ROOT_FONT,
+        PAGINATED,
+    ];
+    let mut used = UNREAD_ROWS;
+    let mut i = 0;
+    while i < flags.len() {
+        assert!(used & flags[i] == 0, "product selection bits overlap");
+        used |= flags[i];
+        i += 1;
+    }
+};

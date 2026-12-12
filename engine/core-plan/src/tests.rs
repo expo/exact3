@@ -36,7 +36,7 @@ pub(crate) const DYNAMIC: Links = Links {
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(NAMED_STYLES),
         metric: Some(dynamic_style::metric),
-        baked: Some(baked::prepare_guarded),
+        baked: Some(baked::prepare_with::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>),
         paint: Some(const { &paint::dynamic_bound_with::<{ UNREAD_ROWS | GUARD_CALLS }>() }),
         parse: dynamic_style::parse,
         bind: Some(bind_painted_style),

@@ -12,7 +12,8 @@ use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
 use exact_core_plan::{
-    grid_literal, grid_literals, paint, style_operand, theme_fixed_literal, THEME,
+    grid_column_count, grid_guard_in_scope, grid_template_id, grid_templates, paint,
+    root_font_command_required, style_operand, theme_fixed_literal, THEME,
 };
 mod fonts;
 mod grid;
@@ -102,6 +103,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::DECODE_COMPONENTS
         | exact_core_plan::PAGINATED
         | exact_core_plan::COMPONENTS
+        | exact_core_plan::ROOT_FONT
         | exact_core_plan::HOST_COMMANDS,
     style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
@@ -115,7 +117,7 @@ pub const DYNAMIC: Links = Links {
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(exact_core_plan::NAMED_STYLES),
         metric: Some(style::metric),
-        baked: Some(exact_core_plan::baked::prepare_guarded),
+        baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
         paint: Some(&BOUND_PAINT),
         parse: style::parse,
         bind: Some(exact_core_plan::bind_painted_style),
@@ -168,7 +170,7 @@ const DYNAMIC_LITERAL_COLOURS: Links = Links {
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(exact_core_plan::NAMED_STYLES),
         metric: Some(style::metric_literal_colours),
-        baked: Some(exact_core_plan::baked::prepare_guarded),
+        baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
         paint: Some(&BOUND_PAINT),
         parse: style::parse_literal_colours,
         bind: Some(exact_core_plan::bind_painted_style),
@@ -223,7 +225,7 @@ pub const fn dynamic(column: StyleColumn) -> Links {
             insets: Some(exact_core::layout_seam::enable_insets),
             named: Some(exact_core_plan::NAMED_STYLES),
             metric: Some(style::metric),
-            baked: Some(exact_core_plan::baked::prepare_guarded),
+            baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
             paint: Some(&BOUND_PAINT),
             parse: parse_in::<COLUMN>,
             bind: Some(exact_core_plan::bind_painted_style),
@@ -259,7 +261,7 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
             insets: Some(exact_core::layout_seam::enable_insets),
             named: Some(exact_core_plan::NAMED_STYLES),
             metric: Some(style::metric),
-            baked: Some(exact_core_plan::baked::prepare_guarded),
+            baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
             paint: Some(&IMAGE_PAINT),
             parse: parse_in::<COLUMN>,
             bind: Some(exact_core_plan::bind_painted_style),
@@ -297,7 +299,7 @@ const TERMINAL_STYLES: StyleUnit = StyleUnit {
     insets: Some(exact_core::layout_seam::enable_insets),
     named: Some(exact_core_plan::NAMED_STYLES),
     metric: Some(style::metric),
-    baked: Some(exact_core_plan::baked::prepare_guarded),
+    baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
     paint: Some(&BOUND_PAINT),
     parse: parse_in::<5>,
     bind: Some(exact_core_plan::bind_painted_style),
@@ -937,6 +939,9 @@ fn emit_for(
     if plan_uses_host_commands(p) {
         property_mask |= exact_core_plan::HOST_COMMANDS;
     }
+    if exact_core_plan::sets_root_font(&admission.used) {
+        property_mask |= exact_core_plan::ROOT_FONT;
+    }
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"
@@ -1002,12 +1007,12 @@ fn style_entries(
     let mut metrics = BTreeSet::new();
     let mut styled = false;
     let mut borders = false;
-    let mut computed = false;
+    let (grid_choices, mut baked) = exact_core_plan::grid_style_links(p);
+    let mut computed = grid_choices;
     let mut open_scalar = false;
     let mut paints = false;
     let mut bound_paint = false;
     let mut open_paint = false;
-    let mut baked = false;
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
     // A product whose plan has a guard that calls reads each binding's alternatives, and
@@ -1020,11 +1025,12 @@ fn style_entries(
                 && b.id == exact_kernel_style::PropId::FontShorthand as u16;
             continue;
         }
-        if let Some((_, word)) = exact_core_plan::grid_literal(p, &b) {
-            let tracks = grid::tracks(word)?;
-            templates.insert(format!("{word:?} => Some(&{tracks:?}),"));
-            arms.insert(format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_literal(p, b).map(|(id, _)| Set(GridColumns(id))),", b.id, b.written));
-            baked = true;
+        if b.id == exact_kernel_style::StyleId::GridTemplateColumns as u16 {
+            for (_, word) in exact_core_plan::grid_templates::<true>(p, &b) {
+                let tracks = grid::tracks(word)?;
+                templates.insert(format!("{word:?} => Some(&{tracks:?}),"));
+                arms.insert(format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_template_id::<{grid_choices}>(p, b, {word:?}).map(|id| Set(GridColumns(id))),", b.id, b.written));
+            }
             styled = true;
             continue;
         }
@@ -1351,11 +1357,19 @@ fn style_entries(
         }
         out.push_str("        _ => None, } })");
     }
-    out.push_str(match (baked, guarded) {
-        (true, true) => ", baked: Some(exact_core_plan::baked::prepare_guarded)",
-        (true, false) => ", baked: Some(exact_core_plan::baked::prepare)",
-        (false, _) => ", baked: None",
-    });
+    if !baked {
+        out.push_str(", baked: None");
+    } else if selected_display {
+        write!(
+            out,
+            ", baked: Some(exact_core_plan::baked::prepare_with::<{choices}>)"
+        )
+        .unwrap();
+    } else if guarded {
+        out.push_str(", baked: Some(exact_core_plan::baked::prepare_guarded)");
+    } else {
+        out.push_str(", baked: Some(exact_core_plan::baked::prepare)");
+    }
     let paint_guards = if guarded && bound_paint {
         exact_core_plan::GUARD_CALLS
     } else {
@@ -1381,6 +1395,11 @@ fn style_entries(
     if templates.is_empty() {
         out.push_str("None");
     } else {
+        let guard = if grid_choices {
+            "Some(exact_core_plan::grid_guard_in_scope)"
+        } else {
+            "None"
+        };
         let install = if terminal_surface {
             "exact_core_layout::terminal::install_grid_templates"
         } else {
@@ -1392,7 +1411,7 @@ fn style_entries(
         }
         write!(
             out,
-            "_ => None, }} }}; exact_core_plan::GridLink {{ columns: |word| TRACKS(word).map(|t| t.len()), configure: |p, driver| {{ let rows = exact_core_plan::grid_literals(p).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
+            "_ => None, }} }}; exact_core_plan::GridLink {{ guard_in_scope: {guard}, columns: |p, b| exact_core_plan::grid_column_count::<{grid_choices}>(p, b, |word| TRACKS(word).map(|t| t.len())), configure: |p, driver| {{ let rows = p.bindings.iter().flat_map(|b| exact_core_plan::grid_templates::<{grid_choices}>(p, &b)).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
         )
         .unwrap();
     }

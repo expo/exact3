@@ -274,7 +274,7 @@ extension SessionView {
     adoptRecycledViews(recycled)
     let pairedChildSet = recycledPairedChildren(recycle, snapshot)
     #if NAVIGATION
-      if navChanged { try presentEntries() }
+      if navChanged { try presentEntries(animatePush: prevAnim) }
       #if BACK_GUARDS && RESIDENT
         if usesBackGuards { applyBackGuards(revision.entries) }
       #elseif BACK_GUARDS

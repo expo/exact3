@@ -1322,6 +1322,47 @@ impl Plan {
         self.views.iter().find(|v| self.str(v.tag) == tag)
     }
 
+    /// Apply the values of a structurally equivalent design without renumbering
+    /// strings used by retained bytecode or by other tables.
+    pub fn with_design<'a>(&self, next: &'a Plan) -> Option<Cow<'a, Plan>> {
+        let (structure, mut values) = self.structure_parts();
+        if structure != next.structure() {
+            return None;
+        }
+        if self.code == next.code
+            && self
+                .strings
+                .iter()
+                .enumerate()
+                .all(|(i, text)| values[i] || next.strings.get(i) == Some(text))
+        {
+            return Some(Cow::Borrowed(next));
+        }
+        // A token may share a string with an instruction or another token.
+        // Only the slots omitted from the structure are free to overwrite.
+        let mut assigned = BTreeMap::new();
+        let mut live = self.clone();
+        let mut replace = |id: &mut StrId, source| {
+            let i = id.0 as usize;
+            if core::mem::take(&mut values[i]) {
+                live.strings.set(i, next.str(source));
+            } else if let Some(previous) = assigned.get(&source) {
+                *id = *previous;
+            } else if &live.strings[i] != next.str(source) {
+                *id = StrId(live.strings.len() as u32);
+                live.strings.push(next.str(source));
+            }
+            assigned.insert(source, *id);
+        };
+        for (row, new) in live.theme.iter_mut().zip(&next.theme) {
+            replace(&mut row.value, new.value);
+        }
+        for (row, new) in live.theme_slices.iter_mut().zip(&next.theme_slices) {
+            replace(&mut row.value, new.value);
+        }
+        Some(Cow::Owned(live))
+    }
+
     fn intern(&mut self, text: &str) -> StrId {
         let found = self.strings.iter().position(|s| s == text);
         match found {

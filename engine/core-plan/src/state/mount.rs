@@ -53,7 +53,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
             } else {
                 None
             },
-            links.styles.and_then(|s| s.named),
+            root_font::readers::<SELECT>(links, used),
         ),
         styles: None,
         state: MountedState::default(),
@@ -1055,7 +1055,14 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     if DATA && SELECT & delivered::DELIVERED != 0 {
         delivered::named(&mut state, p, links.property_mask);
     }
-    session.state = MountedState(Some(Box::new(state)));
+    session.state = if const { SELECT & crate::ROOT_FONT != 0 } {
+        let forward = links.property_mask & crate::CONTROLS != 0;
+        let font = crate::sets_root_font(used)
+            .then(|| root_font::RootFont::new(p, order, core.body_font(), forward));
+        MountedState(Some(Box::new((state, font))))
+    } else {
+        MountedState(Some(Box::new(state)))
+    };
     session.mounted = mounted;
     session.journal = once(journal);
     Ok(session)

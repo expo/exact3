@@ -191,10 +191,8 @@ fn set(
         }
     }
     if id == K::GridTemplateColumns {
-        let (offset, word) = super::grid_literal(plan, binding)?;
-        if value.as_str()? != word {
-            return None;
-        }
+        let word = value.as_str()?;
+        let offset = super::grid_template_id::<true>(plan, binding, word)?;
         super::grid::tracks(word)?;
         return Some(Declaration::Set(StyleValue::GridColumns(offset)));
     }
@@ -351,6 +349,12 @@ fn set(
         };
     }
     if let Some(p) = box_property {
+        // The math evaluator still reads rem at 16 points.
+        if exact_kernel_style::style::env::root_font_readers(&patch).has(id)
+            && super::root_font_command_required(plan)
+        {
+            return None;
+        }
         return box_values::lower(p, id, &patch, value).map(Declaration::Set);
     }
     let typed = match id {
