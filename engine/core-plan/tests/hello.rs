@@ -317,6 +317,35 @@ fn indefinite_rows_admit_alignment_with_no_cross_axis_effect() {
 }
 
 #[test]
+fn display_includes_requires_supported_values_on_both_branches() {
+    let source = r#"component App:
+  state tags = ["work"]
+  state mode = "none"
+  action setMode(value: string):
+    mode = value
+  view:
+    view display=(tags.includes("work") ? "flex" : "none")
+"#;
+    for candidate in [
+        source.replace("flex", "grid"),
+        source.replace(r#": "none""#, ": mode"),
+    ] {
+        let missing = admit(&compile(&candidate)).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    }
+    let plan = compile(source);
+    assert_eq!(admit(&plan).unwrap().missing, Default::default());
+    assert_eq!(
+        exact_core_plan::guard_calls(&plan),
+        exact_core_plan::GUARD_CALLS
+    );
+}
+
+#[test]
 fn gap_separates_flex_children_only() {
     let source = "component App\n  view\n    view gap=4 height=100\n      view height=10\n      view height=10\n";
     let block = layout(&compile(source));
@@ -325,6 +354,42 @@ fn gap_separates_flex_children_only() {
         "view display=\"flex\" flex-direction=\"column\" gap",
     )));
     assert_eq!((block[2].y, flex[2].y), (10 * 64, 14 * 64));
+}
+
+#[test]
+fn display_empty_guards_require_closed_keywords() {
+    let source = r#"component App:
+  state query = " "
+  action edit(value: string):
+    query = value
+  view:
+    view display=(query.trim().isEmpty() ? "flex" : "none")
+"#;
+    for seed in [
+        source.replace(r#""none""#, r#""grid""#),
+        source.replace(r#""none""#, "query"),
+        source.replace(r#""none""#, "query.trim()"),
+        source.replace("isEmpty()", r#"endsWith("x")"#),
+    ] {
+        let gaps = admit(&compile(&seed)).unwrap().missing;
+        assert_eq!(
+            gaps.get("style-binding.computed"),
+            Some(&1),
+            "{seed}: {gaps:?}"
+        );
+    }
+    for guard in [
+        r#"query.trim() == """#,
+        "query.isEmpty()",
+        "query.trim().isEmpty()",
+    ] {
+        let plan = compile(&source.replace("query.trim().isEmpty()", guard));
+        assert_eq!(admit(&plan).unwrap().missing, Default::default(), "{guard}");
+        assert_eq!(
+            exact_core_plan::guard_calls(&plan),
+            exact_core_plan::GUARD_CALLS
+        );
+    }
 }
 
 #[test]
@@ -603,6 +668,54 @@ fn styled_head_does_not_count_as_a_grid_child() {
     let plan = Plan::decode(&plan.encode()).unwrap();
     let missing = admit(&plan).unwrap().missing;
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn route_text_colour_has_two_closed_alternatives() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{guard_calls, Links, StyleColumn, StyleUnit, GUARD_CALLS};
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            bind: Some(exact_core_plan::bind_guarded_style),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = r##"routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  view:
+    text "Title" color=(top(nav).name == "home" ? "#111" : "#222")
+"##;
+    let missing = |plan: &Plan| {
+        CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(plan)
+            .unwrap()
+            .missing
+    };
+    let plan = compile(source);
+    assert_eq!(missing(&plan), Default::default());
+    assert_eq!(guard_calls(&plan), GUARD_CALLS);
+    for seed in [
+        source.replace(r##""#222""##, "top(nav).name"),
+        source.replace(
+            r#"top(nav).name == "home""#,
+            r#"top(nav).name.endsWith("e")"#,
+        ),
+    ] {
+        let plan = compile(&seed);
+        assert_eq!(guard_calls(&plan), 0, "{seed}");
+        assert_eq!(
+            missing(&plan).get("style-binding.computed"),
+            Some(&1),
+            "{seed}"
+        );
+    }
 }
 
 #[test]

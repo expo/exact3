@@ -59,6 +59,69 @@ fn drain_scene(engine: &mut impl Engine, snapshot: &mut Snapshot) {
 }
 
 #[test]
+fn route_text_colour_tracks_the_selected_tab() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/route-colour.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/route-colour.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/route-colour.plan"
+    )))
+    .unwrap();
+
+    fn find(engine: &mut impl Engine, id: &str) -> Node {
+        let Answered::Node(Some(node)) =
+            engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("missing {id}");
+        };
+        node
+    }
+
+    fn check(mut engine: impl Engine) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let home = (0x111111ff, 0xeeeeeeff);
+        let cart = (0x222222ff, 0xddddddff);
+        for (press, expected) in [(None, home), (Some("cart"), cart), (Some("home"), home)] {
+            if let Some(id) = press {
+                let node = find(&mut engine, id);
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            drain_scene(&mut engine, &mut scene);
+            let node = find(&mut engine, "name");
+            let (colour, _) = scene.row::<exact_scene::TextColour>(node).unwrap();
+            assert_eq!((colour.light, colour.dark), expected);
+        }
+    }
+
+    check(CoreEngine::new(&plan, 7, measured()).unwrap());
+    check(
+        CoreEngine::<
+            { WITH.data.is_some() },
+            { edits(&WITH) },
+            { routes(&WITH) },
+            { WITH.selection() },
+        >::product(&plan, 7, measured(), WITH)
+        .unwrap(),
+    );
+    assert_eq!(
+        WITH.selection() ^ WITHOUT.selection(),
+        exact_core_plan::GUARD_CALLS
+    );
+    let missing = WITHOUT
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITHOUT.data.is_some() }, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
     let mut bits = 0u32;
@@ -176,6 +239,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("grid-lines", 0, "style.value-unlinked");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");
+    pair!("display-includes", 0, "evaluator.body-unlinked");
     pair!("clips", 0, "layout.clips-unlinked");
     pair!("theme", 0, "theme.unlinked");
     pair!("regions", 0, "regions.unlinked");
@@ -187,10 +251,91 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("baked", 0, "style-literal.unlinked");
     pair!("bound-paint", 0, "paint.binding-unlinked");
     pair!("bound-box", 0, "style.binding-unlinked");
+    pair!("display-empty", 0, "evaluator.body-unlinked");
     pair!("bound-value", 0, "style.value-unlinked");
     pair!("metric", 0, "style.metric-unlinked");
     pair!("edge-binding", 0, "style.border-binding-unlinked");
     pair!("fixed-paint", 0, "paint.unlinked");
     pair!("named", 0, "style.named-unlinked");
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn prefix_row_background_moves_between_retained_rows() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/prefix-rows.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/prefix-rows.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/prefix-rows.plan"
+    )))
+    .unwrap();
+
+    fn check(mut engine: impl Engine) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(&mut engine, &mut scene);
+        let root = scene.tables().roots[0];
+        let &[button, first, second] = scene.item(root).unwrap().children.as_slice() else {
+            panic!("expected the button and both search results");
+        };
+        let rows = [first, second];
+        let generations = rows.map(|id| scene.item(id).unwrap().node.generation);
+        let normal = (0xffffffff, 0x222222ff);
+        let hit = (0xffcc88ff, 0x443311ff);
+        for (turn, expected) in [[normal, normal], [hit, normal], [normal, hit]]
+            .into_iter()
+            .enumerate()
+        {
+            if turn != 0 {
+                assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                drain_scene(&mut engine, &mut scene);
+            }
+            assert_eq!(scene.item(root).unwrap().children, [button, first, second]);
+            assert_eq!(
+                rows.map(|id| scene.item(id).unwrap().node.generation),
+                generations
+            );
+            for (node, pair) in rows.into_iter().zip(expected) {
+                let (paint, _) = scene.row::<exact_scene::Paint>(node).unwrap();
+                assert_eq!((paint.background_light, paint.background_dark), pair);
+            }
+        }
+    }
+
+    check(CoreEngine::new(&plan, 7, measured()).unwrap());
+    check(
+        CoreEngine::<
+            { WITH.data.is_some() },
+            { edits(&WITH) },
+            { routes(&WITH) },
+            { WITH.selection() },
+        >::product(&plan, 7, measured(), WITH)
+        .unwrap(),
+    );
+    assert_eq!(
+        WITH.selection() ^ WITHOUT.selection(),
+        exact_core_plan::GUARD_CALLS
+    );
+    let missing = WITHOUT
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITHOUT.data.is_some() }, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    for key in ["style-binding.computed", "regions.style-binding.computed"] {
+        assert_eq!(missing.get(key), Some(&1), "{missing:?}");
+    }
+    let foreign = Links {
+        body: WITHOUT.body,
+        ..WITH
+    }
+    .in_column(StyleColumn::Web)
+    .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() }>(&plan)
+    .unwrap()
+    .missing;
+    assert_eq!(
+        foreign.get("evaluator.body-unlinked"),
+        Some(&1),
+        "{foreign:?}"
+    );
 }

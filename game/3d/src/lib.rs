@@ -38,6 +38,10 @@ pub use sockets::{list as socket_list, AtJoint};
 mod cascade;
 pub use animate::{animation_list, Animate, AnimationState};
 pub use cascade::{shadow_receiver_wgsl, SHADOW_PASSES};
+mod finishes;
+pub use finishes::FINISHES;
+mod bounce;
+pub use bounce::{list as bounce_list, BouncePatch, DiffuseBounce};
 mod cloud_shadow;
 pub use cloud_shadow::{cloud_shadow_list, CloudShadow, SceneLighting, CLOUD_SHADOW_WGSL};
 mod clusters;
@@ -289,11 +293,15 @@ impl Material {
 
 /// Parameters one solid draws with in place of its material's: a team's colour.
 /// Each that is `None` is the material's.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, exact_game_core::Data)]
 pub struct Override {
     pub base: Option<[f32; 4]>,
     pub metallic: Option<f32>,
     pub roughness: Option<f32>,
+    pub clearcoat: Option<f32>,
+    pub translucency: Option<f32>,
+    pub pattern_scale: Option<f32>,
+    pub pattern_strength: Option<f32>,
     pub emissive: Option<[f32; 3]>,
 }
 

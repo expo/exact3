@@ -125,6 +125,78 @@ function settled(page, id, value) {
   return fixtureReady(page, id, `document.querySelector('[data-testid=${id}]')?.textContent===${JSON.stringify(value)}`);
 }
 
+test('keyboard records work on capture without commands and preserve scalar keyup', async () => {
+  const html = publish('key-capture', `component App:
+  state down = ""
+  state up = ""
+  action record(key: string, e: KeyboardEvent):
+    down = e.code
+  action release(key: string):
+    up = key
+  view:
+    column keycapture=record:
+      input aria-label="Field" keyup=release
+      text down testId="down"
+      text up testId="up"
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    await page.getByRole('textbox').press('a');
+    expect(await read(page, 'down')).toBe('KeyA');
+    expect(await read(page, 'up')).toBe('a');
+  });
+});
+
+test('keyboard records preserve native defaults except for handled shortcuts', async () => {
+  const html = publish('shortcuts', `component App:
+  state last = ""
+  state count = 0
+  action shortcut(key: string, e: KeyboardEvent):
+    if !e.isComposing:
+      last = key + e.key + e.code
+      if e.ctrlKey || e.metaKey:
+        preventDefault()
+        stopPropagation()
+        if e.shiftKey:
+          count = count + 10
+      elif e.repeat && e.altKey:
+        count = count + 1
+  action click:
+    count = count + 1
+  view:
+    column:
+      view tabindex=0 keydown=shortcut testId="canvas":
+        text "Canvas"
+      input aria-label="Edit"
+      button "Apply" press=click
+      text last testId="last"
+      text count.toString() testId="count"
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const canvas = page.getByTestId('canvas');
+    const key = options => canvas.evaluate((node, options) => {
+      let heard = false;
+      const listen = () => { heard = true; };
+      document.addEventListener('keydown', listen);
+      const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options });
+      node.dispatchEvent(e);
+      document.removeEventListener('keydown', listen);
+      return [e.defaultPrevented, heard];
+    }, options);
+    expect(await key({ key: 'z', code: 'KeyZ', ctrlKey: true, shiftKey: true })).toEqual([true, false]);
+    expect(await read(page, 'last')).toBe('zzKeyZ');
+    expect(await key({ key: 'Enter', isComposing: true, metaKey: true })).toEqual([false, true]);
+    expect(await read(page, 'last')).toBe('zzKeyZ');
+    expect(await key({ key: 'ArrowRight', repeat: true, altKey: true })).toEqual([false, true]);
+    expect(await read(page, 'count')).toBe('11');
+    await page.getByRole('textbox').press('z');
+    expect(await page.getByRole('textbox').inputValue()).toBe('z');
+    await page.getByRole('button').press('Space');
+    expect(await read(page, 'count')).toBe('12');
+  });
+});
+
 test('numeric styles reject unknown units and keep the last valid width', async () => {
   const source = `component App:
   state size = 100
@@ -246,6 +318,45 @@ component App:
 
 const rowsOnly = readFileSync(new URL('./fixtures/list-maximum-reply.contract', import.meta.url), 'utf8');
 
+test('element geometry resolves the pressed row without a resize handler', async () => {
+  const html = publish('geometry-rows', `component App:
+  state width = 0
+  action read:
+    width = frame("pane").width
+  view:
+    column:
+      text width.toString() testId="width"
+      for item, i in range(2) key=i:
+        column id="pane" width=(i == 0 ? 80 : 160):
+          button "Read" press=read
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    await page.getByText('Read').last().click();
+    expect(await read(page, 'width')).toBe('160');
+    await page.getByText('Read').first().click();
+    expect(await read(page, 'width')).toBe('80');
+  });
+});
+
+test('element geometry tracks border boxes, transformed frames and natural height', async () => {
+  const html = publish('geometry', readFileSync(new URL('./fixtures/geometry.contract', import.meta.url), 'utf8'), false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    await settled(page, 'size', '120x40');
+    await page.getByText('Read').click();
+    expect(await read(page, 'bounds')).toBe('60/80');
+    await page.getByText('Grow').click();
+    await settled(page, 'size', '240x40');
+    await page.getByText('Read').click();
+    expect(await read(page, 'bounds')).toBe('120/96');
+    expect(await page.locator('#pane').evaluate(n => n.offsetHeight)).toBe(40);
+    await page.getByText('Hide').click();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await read(page, 'samples')).toBe('2');
+  });
+});
+
 test('scroll commands see newly mounted cards and leave visible cards in place', async () => {
   const html = publish('reveal', `component App:
   state count = 3
@@ -312,6 +423,47 @@ test('scroll offsets apply after resizing and preserve user movement on unchange
     expect(await offsets()).toEqual([67, 50]);
     await page.getByText('Reset').click();
     expect(await offsets()).toEqual([67, 0]);
+  });
+});
+
+test('captured pointers stay on the pressed row and finish once', async () => {
+  const html = publish('pointer-rows', readFileSync(new URL('./fixtures/pointer-rows.contract', import.meta.url), 'utf8'), false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const row = page.getByRole('button').last();
+    const node = await row.elementHandle();
+    const { x, y } = await row.boundingBox();
+    const border = await row.evaluate(n => n.clientLeft);
+    await page.mouse.move(x + border + 10, y + 20);
+    expect(await read(page, 'sample')).toBe('mouse/0/10');
+    await page.mouse.down();
+    await page.keyboard.down('Shift');
+    await page.mouse.move(x + border + 130, y + 20);
+    await page.keyboard.up('Shift');
+    await node.evaluate(n => n.dispatchEvent(new PointerEvent('pointermove', { pointerId: 23 })));
+    expect(await read(page, 'sample')).toBe('mouse/1/130/shift');
+    await page.mouse.move(x + 10, y + 20);
+    await page.mouse.up();
+    expect(await read(page, 'counts')).toBe('1/1/0');
+    await row.click();
+    expect(await read(page, 'counts')).toBe('2/2/1');
+    await page.mouse.down();
+    await node.evaluate(n => n.releasePointerCapture(1));
+    await page.mouse.move(x + 18, y + 20);
+    await page.mouse.up();
+    expect(await read(page, 'counts')).toBe('3/3/1');
+    await row.press('Space');
+    expect(await read(page, 'counts')).toBe('3/3/2');
+    await page.mouse.down();
+    await node.evaluate(n => n.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 })));
+    await page.mouse.up();
+    expect(await read(page, 'counts')).toBe('4/4/2');
+    await page.mouse.down();
+    await page.getByText('Remove').evaluate(n => n.click());
+    await page.mouse.up();
+    expect(await node.evaluate(n => n.isConnected)).toBe(false);
+    await row.click();
+    expect(await read(page, 'counts')).toBe('6/5/3');
   });
 });
 

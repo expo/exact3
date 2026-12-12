@@ -1233,6 +1233,17 @@ fn lower_checked(
                         printed
                     })
                 }
+                Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
+                    let target = pop(&mut stack)?;
+                    let measure = id == Stdlib::Measure as u32;
+                    Some(entry(
+                        format!(
+                            "elementGeometry({},typeof k==='undefined'?null:k,{measure})",
+                            target.js
+                        ),
+                        false,
+                    ))
+                }
                 Opcode::Call if scope.numeric_style.is_some() && id == Stdlib::ToString as u32 => {
                     let arg = pop(&mut stack)?;
                     Some(finite_eval::Template::slot(arg.js))
