@@ -26,6 +26,7 @@ use ibex_vm::string::heap_string_to_rust;
 use ibex_vm::{Vm, VmError};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The global the turn host's capability is installed as.
 pub const TURN_HOST_GLOBAL: &str = "__exact_turn_host";
@@ -36,6 +37,12 @@ pub const PUMP_FUEL: u64 = 1_000;
 
 /// Answers the requests one call's guest makes through `__exact_turn_host(op, text)`.
 pub trait TurnHost {
+    /// Maximum time in host requests excluded from one call's wall-clock deadline.
+    /// Each request must enforce its own timeout while the VM cannot preempt it.
+    fn wait_budget(&self) -> Duration {
+        Duration::ZERO
+    }
+
     /// The reply text for request `op` with payload `text`, or the message of the
     /// `TypeError` the guest sees.
     fn request(&mut self, op: &str, text: &str) -> Result<String, String>;
@@ -60,7 +67,7 @@ type BoundHost = Option<Rc<RefCell<dyn TurnHost>>>;
 /// The host of the call in progress, shared by every realm's capability; empty between
 /// calls, so an idle engine holds no host.
 #[derive(Clone, Default)]
-pub(crate) struct HostBinding(Rc<Cell<BoundHost>>);
+pub(crate) struct HostBinding(Rc<Cell<BoundHost>>, Rc<Cell<Duration>>);
 
 /// Empties its [`HostBinding`] when dropped, on every exit from the call that bound it.
 pub(crate) struct BoundCall(Rc<Cell<BoundHost>>);
@@ -74,6 +81,10 @@ impl Drop for BoundCall {
 impl HostBinding {
     /// Bind `host` until the returned guard drops.
     pub(crate) fn bind(&self, host: Rc<RefCell<dyn TurnHost>>) -> BoundCall {
+        self.1.set(
+            host.try_borrow()
+                .map_or(Duration::ZERO, |service| service.wait_budget()),
+        );
         self.0.set(Some(host));
         BoundCall(self.0.clone())
     }
@@ -81,6 +92,7 @@ impl HostBinding {
     /// The capability every realm of the engine installs.
     pub(crate) fn cap(&self) -> CapCallback {
         let binding = self.0.clone();
+        let remaining = self.1.clone();
         Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
             let bound = binding.take();
             binding.set(bound.clone());
@@ -92,6 +104,10 @@ impl HostBinding {
             let (Some(op), Some(text)) = (string_arg(vm, args, 0), string_arg(vm, args, 1)) else {
                 return Err(vm.make_type_error("__exact_turn_host takes an operation and a text"));
             };
+            let timed = vm
+                .deadline()
+                .filter(|_| !remaining.get().is_zero())
+                .map(|deadline| (deadline, Instant::now()));
             let reply = match host.try_borrow_mut() {
                 Ok(mut host) => host.request(&op, &text),
                 Err(_) => {
@@ -100,6 +116,13 @@ impl HostBinding {
                     ))
                 }
             };
+            if let Some((deadline, start)) = timed {
+                let credit = remaining.get().min(start.elapsed());
+                remaining.set(remaining.get() - credit);
+                if let Some(adjusted) = deadline.checked_add(credit) {
+                    vm.set_deadline(Some(adjusted));
+                }
+            }
             match reply {
                 // A reply lives across pumps, so it is a collected string, not a host-arena one.
                 Ok(reply) => vm

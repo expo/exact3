@@ -190,3 +190,44 @@ fn a_call_draws_the_session_stream_unless_it_names_a_seed() {
         .collect();
     assert_eq!(replayed, ["0.5634451882632473", "0.5634451882632473"]);
 }
+
+#[test]
+fn native_wait_credit_is_shared_across_requests_and_renews_on_the_next_call() {
+    use std::time::Duration;
+
+    struct Waiting;
+    impl TurnHost for Waiting {
+        fn wait_budget(&self) -> Duration {
+            Duration::from_millis(300)
+        }
+
+        fn request(&mut self, _: &str, _: &str) -> Result<String, String> {
+            std::thread::sleep(Duration::from_millis(220));
+            Ok(String::new())
+        }
+    }
+    let app = module(
+        r#"export function run() {
+            __exact_turn_host("wait", "");
+            let sum = 0;
+            for (let i = 0; i < 5000; i++) sum += i;
+            return sum;
+        }
+        export function twice() { run(); return run(); }"#,
+    );
+    let mut host = turn(None);
+    host.host = Rc::new(RefCell::new(Waiting));
+    let mut engine = engine(config(100));
+    for _ in 0..2 {
+        engine
+            .call_with_turn_host(&app, "run", &[], None, &host)
+            .unwrap();
+    }
+    let fault = engine
+        .call_with_turn_host(&app, "twice", &[], None, &host)
+        .unwrap_err();
+    assert!(
+        matches!(fault, RuntimeFault::TurnTimeout { .. }),
+        "{fault:?}"
+    );
+}

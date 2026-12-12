@@ -43,6 +43,10 @@ struct BundledService {
 }
 
 impl exact_js_ibex::TurnHost for BundledService {
+    fn wait_budget(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(120)
+    }
+
     fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
         match op {
             "session.read" => return Ok(self.memory.clone()),
