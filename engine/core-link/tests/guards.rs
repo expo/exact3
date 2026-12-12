@@ -136,6 +136,30 @@ fn links_without_the_block_refuse_the_guard_by_its_keys() {
     assert!(shown.missing.is_empty(), "{:?}", shown.missing);
 }
 
+#[test]
+fn empty_panel_guards_require_the_selected_calls_on_kept_rows() {
+    for (guard, trim, empty) in [
+        (r#"e.name.trim() == """#, true, false),
+        ("e.name.isEmpty()", false, true),
+        ("e.name.trim().isEmpty()", true, true),
+    ] {
+        let kept = page(&format!(r#"display=({guard} ? "none" : "flex")"#));
+        let emitted = exact_core_link::emit(&kept).unwrap();
+        assert!(emitted.contains("bind_guarded_style"));
+        assert_eq!(emitted.contains("calls::trim"), trim, "{guard}");
+        assert_eq!(emitted.contains("calls::is_empty"), empty, "{guard}");
+    }
+    let plan = page(r#"display=(e.name.trim().isEmpty() ? "none" : "flex")"#);
+    let missing = WITHOUT
+        .in_column(StyleColumn::Web)
+        .admit_linked::<true, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(missing.keys().collect::<Vec<_>>(), COMPUTED);
+    let unsupported = page(r#"display=(e.name.trim().endsWith("e") ? "none" : "flex")"#);
+    assert_eq!(refused(&unsupported), COMPUTED);
+}
+
 /// The product generator selects the block only for a plan whose guard calls: the links
 /// it emits hold the block's bit in their mask and in their region link, and name the
 /// binder and the baked values that admit the call; a plan whose `display` is a literal,

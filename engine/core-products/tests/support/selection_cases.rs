@@ -28,6 +28,20 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("bound-paint", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view width=(a == \"x\" ? 20 : 40) background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "background-color=(a == \"x\" ? \"red\" : \"blue\")", "background-color=\"red\""),
     ("bound-box", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view width=(a == \"x\" ? 20 : 40) background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "width=(a == \"x\" ? 20 : 40)", "width=20"),
     ("bound-value", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "\"blue\"", "\"green\""),
+    (
+        "display-empty",
+        r#"component App:
+  state query = " "
+  action edit:
+    query = (query == " " ? "train" : " ")
+  view:
+    column:
+      view height=24 display=(query.trim().isEmpty() ? "flex" : "none")
+      button "Edit" press=edit testId="apply"
+"#,
+        "query.trim()",
+        "query",
+    ),
     ("metric", "component App\n  view\n    view width=\"1.125em\" margin-left=\"0.875em\"\n", "margin-left=\"0.875em\"", "margin-left=3"),
     ("edge-binding", "component App:\n  state a = true\n  action flip:\n    a = !a\n  view:\n    column:\n      button \"Edit\" press=flip testId=\"apply\"\n      view width=(a ? 20 : 40) border-top-width=(a ? 2 : 4) border-top-style=\"solid\"\n", "border-top-width=(a ? 2 : 4)", "border-top-width=2"),
     ("named", "component App\n  view\n    text \"A\" font-size=\"-exact-title1\"\n", "\"-exact-title1\"", "27"),

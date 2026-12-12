@@ -186,6 +186,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("baked", 0, "style-literal.unlinked");
     pair!("bound-paint", 0, "paint.binding-unlinked");
     pair!("bound-box", 0, "style.binding-unlinked");
+    pair!("display-empty", 0, "evaluator.body-unlinked");
     pair!("bound-value", 0, "style.value-unlinked");
     pair!("metric", 0, "style.metric-unlinked");
     pair!("edge-binding", 0, "style.border-binding-unlinked");
