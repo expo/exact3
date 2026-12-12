@@ -57,6 +57,30 @@ fn refuse_unlinked_dialogs(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Non-product `android/hybrid` builds without `--cfg exact_native_views` compile out
+/// `NativeViewData` wire projection, so fail closed (P13) when a plan declares `NativeView` nodes.
+#[cfg(all(not(exact_core_product), not(exact_native_views)))]
+fn refuse_unlinked_native_views(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_native_views(plan) {
+        return Err(
+            "plan uses node.NativeView, which requires --cfg exact_native_views on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(all(not(exact_core_product), exact_native_views))]
+fn refuse_native_view_in_dialog(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_has_native_view_in_dialog(plan) {
+        return Err(
+            "Kind::NativeView inside a <dialog>/popover sheet is not supported on Android; move the native view outside the dialog"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
@@ -74,6 +98,10 @@ pub(crate) fn boot_with_plan(
     refuse_unlinked_video(&plan)?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(&plan)?;
+    #[cfg(all(not(exact_core_product), not(exact_native_views)))]
+    refuse_unlinked_native_views(&plan)?;
+    #[cfg(all(not(exact_core_product), exact_native_views))]
+    refuse_native_view_in_dialog(&plan)?;
     let retained_plan = plan.clone();
     let host = HostInputs {
         viewport,
@@ -89,6 +117,11 @@ pub(crate) fn boot_with_plan(
     {
         engine.install_field_policy();
         engine.install_field_submit();
+    }
+    #[cfg(all(exact_native, exact_native_views))]
+    {
+        engine.install_key_receiver();
+        engine.install_hover_receiver();
     }
     Ok((engine, retained_plan))
 }
@@ -118,6 +151,10 @@ pub(crate) fn boot_in_app(
     refuse_unlinked_video(app.plan())?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(app.plan())?;
+    #[cfg(all(not(exact_core_product), not(exact_native_views)))]
+    refuse_unlinked_native_views(app.plan())?;
+    #[cfg(all(not(exact_core_product), exact_native_views))]
+    refuse_native_view_in_dialog(app.plan())?;
     let host = HostInputs {
         viewport,
         platform,
@@ -132,6 +169,11 @@ pub(crate) fn boot_in_app(
     {
         engine.install_field_policy();
         engine.install_field_submit();
+    }
+    #[cfg(all(exact_native, exact_native_views))]
+    {
+        engine.install_key_receiver();
+        engine.install_hover_receiver();
     }
     engine.set_rooted(rooted);
     engine.attach_app(app, is_primary, wake);

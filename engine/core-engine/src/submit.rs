@@ -241,6 +241,83 @@ where
         Some(id)
     }
 
+    /// True when the published scene node is a `Kind::NativeView`.
+    #[cfg(exact_native)]
+    pub(super) fn is_native_view_node(&self, node: u32) -> bool {
+        self.view
+            .scene
+            .snapshot()
+            .item(node)
+            .is_some_and(|i| i.node.kind == exact_scene::Kind::NativeView as u32)
+    }
+
+    /// Live node slot for native exit (`Blur`, `HoverLeave`) and lifecycle (`Load`, `Message`)
+    /// callbacks on `Kind::NativeView`, which must still land when a native view becomes
+    /// `disabled` or `inert` so Contract hover/focus/lifecycle state never strands.
+    #[cfg(exact_native)]
+    pub(super) fn live_native_slot_or_view_exit(
+        &self,
+        target: Target,
+        check_disabled: bool,
+        allow_view_exit: bool,
+    ) -> Option<exact_core::SlotId> {
+        if allow_view_exit && self.is_native_view_node(target.node) {
+            return self.session.as_ref()?.shown_target(
+                &self.view.numbers,
+                target.node,
+                target.generation,
+            );
+        }
+        self.live_native_slot(target, check_disabled)
+    }
+
+    /// Mounted `Kind::NativeView` target check for exit/lifecycle callbacks (`Blur`, `HoverLeave`,
+    /// `Load`, `Message`) that still land across `disabled`/`inert` transitions.
+    #[cfg(exact_native)]
+    fn displayed_native_view_exit(&self, target: Target) -> Option<exact_core::SlotId> {
+        self.displayed(target, |scene, t| {
+            let held = scene.header.revision;
+            t.revision != 0
+                && t.revision <= held
+                && scene.item(t.node).is_some_and(|i| {
+                    i.node.generation == t.generation
+                        && i.node.kind == exact_scene::Kind::NativeView as u32
+                })
+        })
+    }
+
+    /// Like [`Self::navigable`], also checking live interactive eligibility (`pointer-events` not
+    /// `none`, not disabled, not inert — including unacknowledged dirty mutations on unrouted
+    /// plans) for `Kind::NativeView` pointer/control callbacks while leaving ordinary controls
+    /// and exit/keyboard/lifecycle events unaffected.
+    #[cfg(exact_native)]
+    fn navigable_native_view_pointer(&self, target: Target) -> Option<exact_core::SlotId> {
+        let id = self.navigable(target)?;
+        if !self.is_native_view_node(target.node) {
+            return Some(id);
+        }
+        if self
+            .view
+            .scene
+            .snapshot()
+            .row::<exact_scene::Effect>(target.node)
+            .is_some_and(|(ef, _)| ef.interactive == 0)
+        {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        if self.view.slot_disabled(&reader, id)
+            || self.view.slot_inert(&reader, id)
+            || reader
+                .extended(id)
+                .is_some_and(|ext| ext.interactive == Some(false))
+        {
+            return None;
+        }
+        Some(id)
+    }
+
     /// Dispatch an input already checked against a companion scene publisher.
     pub fn dispatch_published_shown(
         &mut self,
@@ -406,6 +483,7 @@ where
                 {
                     return Err(Verdict::AppRefused);
                 }
+                let is_native_view = self.is_native_view_node(target.node);
                 let allowed = matches!(
                     kind,
                     exact_scene::NativeEvent::Navigate
@@ -429,10 +507,51 @@ where
                         | exact_scene::NativeEvent::Contextmenu
                         | exact_scene::NativeEvent::ControlInput
                         | exact_scene::NativeEvent::ControlChange
-                ) || field_event(kind);
+                ) || (is_native_view
+                    && matches!(
+                        kind,
+                        exact_scene::NativeEvent::Load
+                            | exact_scene::NativeEvent::Message
+                            | exact_scene::NativeEvent::Submit
+                    ))
+                    || field_event(kind);
+                let checks_pointer = matches!(
+                    kind,
+                    exact_scene::NativeEvent::Navigate
+                        | exact_scene::NativeEvent::Activate
+                        | exact_scene::NativeEvent::HoverEnter
+                        | exact_scene::NativeEvent::SwipeRight
+                        | exact_scene::NativeEvent::SwipeLeft
+                        | exact_scene::NativeEvent::DetentRelease
+                        | exact_scene::NativeEvent::HeightRelease
+                        | exact_scene::NativeEvent::TransformRelease
+                        | exact_scene::NativeEvent::DoubleTap
+                        | exact_scene::NativeEvent::LongPress
+                        | exact_scene::NativeEvent::PanRelease
+                        | exact_scene::NativeEvent::ReorderDrop
+                        | exact_scene::NativeEvent::Contextmenu
+                        | exact_scene::NativeEvent::ControlInput
+                        | exact_scene::NativeEvent::ControlChange
+                        | exact_scene::NativeEvent::Submit
+                );
+                let is_native_view_exit_or_lifecycle = is_native_view
+                    && matches!(
+                        kind,
+                        exact_scene::NativeEvent::Blur
+                            | exact_scene::NativeEvent::HoverLeave
+                            | exact_scene::NativeEvent::Load
+                            | exact_scene::NativeEvent::Message
+                    );
+                let admitted_target = if is_native_view_exit_or_lifecycle {
+                    self.displayed_native_view_exit(target)
+                } else if checks_pointer {
+                    self.navigable_native_view_pointer(target)
+                } else {
+                    self.navigable(target)
+                };
                 if revision != target.revision
                     || generation != target.generation
-                    || self.navigable(target).is_none()
+                    || admitted_target.is_none()
                     || !allowed
                 {
                     return Err(Verdict::Dropped);

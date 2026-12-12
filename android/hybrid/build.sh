@@ -227,6 +227,9 @@ has_color_scheme=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profil
 has_dialogs=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-dialogs "$stage/assets/app.plan")
+has_native_views=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-native-views "$stage/assets/app.plan")
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -262,6 +265,9 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
+if [ "$has_native_views" = "1" ]; then
+    rustflags="--cfg exact_native_views $rustflags"
+fi
 cargo_tier2_flags=""
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
@@ -294,7 +300,7 @@ if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
 fi
 rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_native_views=$has_native_views has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
     link_extra_flags=""
     if [ "$has_images" = "1" ]; then
         link_extra_flags="$link_extra_flags --images"
@@ -310,6 +316,9 @@ if [ "$use_core" = "1" ]; then
     if [ "$has_images" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
     fi
+    if [ "$has_native_views" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_native_views"
+    fi
     if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography"
     fi
@@ -320,7 +329,7 @@ if [ "$use_core" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
     fi
     # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_native_views}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
@@ -339,6 +348,9 @@ else
     if [ "$has_images" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
     fi
+    if [ "$has_native_views" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_native_views"
+    fi
     if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography"
     fi
@@ -349,7 +361,7 @@ else
         link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
     fi
     # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_native_views}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links-check.rs" $link_extra_flags
@@ -488,6 +500,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_native_views" = "1" ] && [ "$base" = "ExactNativeViewHostStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
 if [ "$has_clock" = "1" ]; then
@@ -498,6 +513,49 @@ if [ "$has_video" = "1" ]; then
 fi
 if [ "$has_dialogs" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt"
+fi
+native_view_argfile=""
+if [ "$has_native_views" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/native_views/ExactNativeViewHost.kt"
+    if [ -L "$app_dir/modules" ] || [ ! -d "$app_dir/modules/android" ] || [ -L "$app_dir/modules/android" ]; then
+        echo "error: plan uses Kind::NativeView but $app_dir/modules/android is missing or a symlink" >&2
+        exit 1
+    fi
+    native_view_argfile="$stage/native-views.args"
+    # Confine app-owned modules/android/Exact*.kt files to the app directory without parsing
+    # Kotlin; kotlinc directly resolves and type-checks the required explicit top-level
+    # `package exact.android` factory `fun createExactModule(context: ExactModuleContext): ExactModule`
+    # (matching Apple's explicit `let exactModule: ExactModule.Type` contract, P11/P13).
+    python3 - "$app_dir" "$app_dir/modules/android" "$native_view_argfile" <<'PYEOF'
+import os, sys
+
+app_dir, mod_dir, arg_file = sys.argv[1], sys.argv[2], sys.argv[3]
+real_app = os.path.realpath(app_dir)
+real_root = os.path.realpath(mod_dir)
+if not real_root.startswith(real_app + os.sep):
+    raise SystemExit(f"refusing Android native module directory outside {real_app}: {mod_dir}")
+files = []
+for name in sorted(os.listdir(mod_dir)):
+    if not (name.startswith("Exact") and name.endswith(".kt")):
+        continue
+    path = os.path.join(mod_dir, name)
+    if "\n" in path or "\r" in path:
+        raise SystemExit(f"refusing Android native module path with newline: {path!r}")
+    if os.path.islink(path):
+        raise SystemExit(f"refusing symlinked Android native module file: {path}")
+    if not os.path.isfile(path):
+        continue
+    real_path = os.path.realpath(path)
+    if not real_path.startswith(real_root + os.sep):
+        raise SystemExit(f"refusing Android native module file outside {real_root}: {path}")
+    files.append(path)
+if not files:
+    raise SystemExit(f"plan uses Kind::NativeView but no Exact*.kt files exist in {mod_dir}")
+with open(arg_file, "w", encoding="utf-8") as af:
+    for path in files:
+        escaped = path.replace("\\", "\\\\").replace('"', '\\"')
+        af.write(f'"{escaped}"\n')
+PYEOF
 fi
 if [ "$has_fonts" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
@@ -522,21 +580,29 @@ fi
 compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
 if [ -n "$kotlin_compiler_jar" ]; then
     # shellcheck disable=SC2086
+    set -- $kt_sources
+    if [ -n "$native_view_argfile" ]; then
+        set -- "$@" "@$native_view_argfile"
+    fi
     java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
         -jvm-target 17 \
         -no-stdlib \
         -no-reflect \
         -classpath "$compile_cp" \
         -d "$stage/classes" \
-        $kt_sources
+        "$@"
 else
     # shellcheck disable=SC2086
+    set -- $kt_sources
+    if [ -n "$native_view_argfile" ]; then
+        set -- "$@" "@$native_view_argfile"
+    fi
     "$kotlinc" \
         -jvm-target 17 \
         -no-reflect \
         -classpath "$compile_cp" \
         -d "$stage/classes" \
-        $kt_sources
+        "$@"
 fi
 
 echo "[4/6] Packaging DEX & APK..."

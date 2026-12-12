@@ -166,3 +166,118 @@ pub fn plan_uses_native_views(p: &Plan) -> bool {
     let native_view = exact_kernel_style::generated::NodeType::NativeView as u8;
     p.nodes.iter().any(|n| n.node_type == native_view)
 }
+
+/// Whether `p` places any `NativeView` inside (or directly as) a `<dialog>`, `popover`, or
+/// `role="alertdialog"`, traversing nested regions, component definitions/uses, and slots
+/// fail-closed (`P13`).
+pub fn plan_has_native_view_in_dialog(p: &Plan) -> bool {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let native_view = exact_kernel_style::generated::NodeType::NativeView as u8;
+    let semantic_tag = exact_kernel_style::generated::PropId::SemanticTag as u16;
+    let popover = exact_kernel_style::generated::PropId::Popover as u16;
+    let role = exact_kernel_style::generated::PropId::AccessibilityRole as u16;
+    let is_dialog_root = |n: &exact_plan::NodesRow| {
+        n.bindings.iter().any(|id| {
+            let b = p.binding(id);
+            if b.kind != exact_plan::BindingKind::Prop {
+                return false;
+            }
+            if b.id == popover {
+                return true;
+            }
+            if b.id == semantic_tag {
+                let mut is_dlg = false;
+                let closed = exact_core_plan::closed_words(p, &b, |w| is_dlg |= w == "dialog");
+                return !closed || is_dlg;
+            }
+            if b.id == role {
+                let mut is_alert = false;
+                let closed =
+                    exact_core_plan::closed_words(p, &b, |w| is_alert |= w == "alertdialog");
+                return !closed || is_alert;
+            }
+            false
+        })
+    };
+
+    let mut carrier_to_def: BTreeMap<exact_plan::RegionsId, usize> = BTreeMap::new();
+    for (i, d) in p.component_defs.iter().enumerate() {
+        carrier_to_def.insert(p.arm(d.arm).region, i);
+    }
+    let mut def_to_uses: Vec<Vec<(Option<exact_plan::NodesId>, Option<exact_plan::ArmsId>)>> =
+        vec![Vec::new(); p.component_defs.len()];
+    for u in &p.component_uses {
+        if let Some(list) = def_to_uses.get_mut(u.def.0 as usize) {
+            list.push((u.parent, u.arm));
+        }
+    }
+    let mut def_to_slots: Vec<Vec<(Option<exact_plan::NodesId>, Option<exact_plan::ArmsId>)>> =
+        vec![Vec::new(); p.component_defs.len()];
+    for sl in &p.component_slots {
+        if let Some(list) = def_to_slots.get_mut(sl.def.0 as usize) {
+            list.push((sl.parent, sl.arm));
+        }
+    }
+    let mut slot_region_to_use: BTreeMap<exact_plan::RegionsId, exact_plan::ComponentUsesId> =
+        BTreeMap::new();
+    for uf in &p.component_use_frames {
+        if let Some(arm) = uf.slot_arm {
+            slot_region_to_use.insert(p.arm(arm).region, uf.use_id);
+        }
+    }
+
+    const MAX_WALK_STEPS: usize = 4096;
+    p.nodes.iter().any(|n| {
+        if n.node_type != native_view {
+            return false;
+        }
+        if is_dialog_root(&n) {
+            return true;
+        }
+        let mut stack = vec![(n.parent, n.arm)];
+        let mut visited_nodes: BTreeSet<exact_plan::NodesId> = BTreeSet::new();
+        let mut visited_regions: BTreeSet<exact_plan::RegionsId> = BTreeSet::new();
+        let mut steps = 0usize;
+        while let Some((parent, arm)) = stack.pop() {
+            if steps >= MAX_WALK_STEPS {
+                return true;
+            }
+            steps += 1;
+            if let Some(pid) = parent {
+                if !visited_nodes.insert(pid) {
+                    continue;
+                }
+                let row = p.node(pid);
+                if is_dialog_root(&row) {
+                    return true;
+                }
+                stack.push((row.parent, row.arm));
+            } else if let Some(aid) = arm {
+                let rid = p.arm(aid).region;
+                if !visited_regions.insert(rid) {
+                    continue;
+                }
+                let region = p.region(rid);
+                if region.parent.is_some() || region.arm.is_some() {
+                    stack.push((region.parent, region.arm));
+                }
+                if let Some(&def_idx) = carrier_to_def.get(&rid) {
+                    for &site in &def_to_uses[def_idx] {
+                        stack.push(site);
+                    }
+                }
+                if let Some(&use_id) = slot_region_to_use.get(&rid) {
+                    let u = p.component_use(use_id);
+                    stack.push((u.parent, u.arm));
+                    if let Some(slots) = def_to_slots.get(u.def.0 as usize) {
+                        for &site in slots {
+                            stack.push(site);
+                        }
+                    }
+                }
+            }
+        }
+        false
+    })
+}

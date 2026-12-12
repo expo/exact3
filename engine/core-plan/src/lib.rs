@@ -1009,6 +1009,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         for h in n.handlers.iter().map(|id| p.handler(id)) {
             if h.event == exact_plan::EventKind::Submit
                 && lookup("handlers.event.submit").is_some()
+                && name != Some("NativeView")
                 && (name != Some("TextInput")
                     || n.bindings.iter().map(|id| p.binding(id)).any(|b| {
                         b.kind == BindingKind::Prop

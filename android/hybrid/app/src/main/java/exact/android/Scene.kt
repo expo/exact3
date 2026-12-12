@@ -17,6 +17,7 @@ const val KIND_FIELD = 4
 const val KIND_SCROLL = 5
 const val KIND_IMAGE = 6
 const val KIND_VIDEO = 7
+const val KIND_NATIVE_VIEW = 10
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -38,6 +39,7 @@ const val FLAG_AX_EXPANDED = 1 shl 23
 const val FLAG_AX_HIDDEN = 1 shl 24
 const val FLAG_COVERED = 1 shl 25
 const val FLAG_DIALOG_ROOT = 1 shl 26
+const val FLAG_POINTER_NONE = 1 shl 27
 
 // Maximum scene depth supported across Android traversals and ancestor walks,
 // matching the Contract parser's 256-level nesting ceiling.
@@ -83,6 +85,7 @@ const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
+const val NATIVE_VIEW_TAIL_MAGIC = 0x45584E56
 
 data class SceneEntry(
     val visit: Long,
@@ -208,6 +211,7 @@ class SceneNode(var id: Int) {
     val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
     val isCovered: Boolean get() = (flags and FLAG_COVERED) != 0
     val isDialogRoot: Boolean get() = (flags and FLAG_DIALOG_ROOT) != 0
+    val isPointerNone: Boolean get() = (flags and FLAG_POINTER_NONE) != 0
     val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
@@ -285,6 +289,9 @@ class SceneState {
     var entriesChanged: Boolean = true
     var videoTailHook: ((ByteBuffer) -> Unit)? = null
     var videoClearHook: ((Boolean) -> Unit)? = null
+    var nativeViewTailHook: ((ByteBuffer) -> Unit)? = null
+    var nativeViewClearHook: (() -> Unit)? = null
+    var nativeViewRemoveHook: ((Int) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null
     var dialogClearHook: (() -> Unit)? = null
 
@@ -327,6 +334,7 @@ class SceneState {
         dirtyPos.clear()
         tier2.clear()
         videoClearHook?.invoke(true)
+        nativeViewClearHook?.invoke()
         dialogClearHook?.invoke()
         editableChanged = true
         gesturesChanged = true
@@ -366,11 +374,13 @@ class SceneState {
             reorderHandles.clear()
             tier2.clear()
             videoClearHook?.invoke(false)
+            nativeViewClearHook?.invoke()
             dialogClearHook?.invoke()
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
                 tier2.removeNode(id)
+                nativeViewRemoveHook?.invoke(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
@@ -457,7 +467,7 @@ class SceneState {
                 node.generation = buf.int
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
-                node.flags = buf.int
+                node.flags = (buf.int and FLAG_POINTER_NONE.inv()) or (node.flags and FLAG_POINTER_NONE)
                 node.parentId = buf.int
                 node.x = buf.float
                 node.y = buf.float
@@ -491,6 +501,11 @@ class SceneState {
                 val textFlags = buf.get().toInt() and 0xFF
                 node.tabularNums = (textFlags and 1) != 0
                 node.italic = (textFlags and 2) != 0
+                node.flags = if ((textFlags and 4) != 0) {
+                    node.flags or FLAG_POINTER_NONE
+                } else {
+                    node.flags and FLAG_POINTER_NONE.inv()
+                }
                 node.opacity = buf.float
                 node.objectFit = buf.get().toInt() and 0xFF
                 node.fontFamily = buf.short.toInt() and 0xFFFF
@@ -831,7 +846,9 @@ class SceneState {
         entriesChanged = true
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
+        nativeViewTailHook?.invoke(buf)
         dialogTailHook?.invoke(buf)
+        check(!buf.hasRemaining()) { "unconsumed scene delta tail bytes: ${buf.remaining()}" }
     }
 
     private fun rebuildGestureAncestors() {

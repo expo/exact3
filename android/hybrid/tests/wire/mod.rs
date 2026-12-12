@@ -16,6 +16,7 @@ const MASK_META_STR: u8 = 1 << 7;
 const ENTRIES_MAGIC: u32 = 0x454E_5452;
 const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
+const NATIVE_VIEW_TAIL_MAGIC: u32 = 0x4558_4E56;
 const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 
 pub const PRESSABLE: u32 = 1 << 0;
@@ -268,6 +269,23 @@ impl Mirror {
                 let _flags = r.u32();
                 let _fit = r.u8();
                 let _src = r.string();
+            }
+        }
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap())
+                == NATIVE_VIEW_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let _whole_nv = r.u8();
+            let rems = r.u32() as usize;
+            for _ in 0..rems {
+                let _ = r.u32();
+            }
+            let upserts = r.u32() as usize;
+            for _ in 0..upserts {
+                let _id = r.u32();
+                let _tag = r.string();
+                let _props = r.string();
             }
         }
         #[cfg(all(exact_native, exact_dialogs))]

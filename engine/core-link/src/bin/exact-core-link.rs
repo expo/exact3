@@ -13,6 +13,7 @@ fn main() {
                 | "--has-font-typography"
                 | "--has-color-scheme"
                 | "--has-dialogs"
+                | "--has-native-views"
         )
     {
         let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
@@ -31,6 +32,13 @@ fn main() {
             "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
             "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
             "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
+            "--has-native-views" => {
+                if exact_core_link::plan_has_native_view_in_dialog(&plan) {
+                    eprintln!("refused: Kind::NativeView inside a <dialog>/popover is not supported on Android; move the native view outside the dialog");
+                    process::exit(1);
+                }
+                exact_core_link::plan_uses_native_views(&plan)
+            }
             _ => exact_core_link::plan_needs_tier2_text(&plan),
         };
         println!("{}", u8::from(flag));
@@ -79,7 +87,7 @@ fn main() {
     }
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --has-clock <app.plan> | --has-video <app.plan> | --has-fonts <app.plan> | --has-font-typography <app.plan> | --has-color-scheme <app.plan> | --has-dialogs <app.plan> | --tier2-text <app.plan>"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --has-clock <app.plan> | --has-video <app.plan> | --has-fonts <app.plan> | --has-font-typography <app.plan> | --has-color-scheme <app.plan> | --has-dialogs <app.plan> | --has-native-views <app.plan> | --tier2-text <app.plan>"
         );
         process::exit(2);
     }
@@ -91,6 +99,10 @@ fn main() {
         eprintln!("decode {}: {e}", args[1]);
         process::exit(1);
     });
+    if exact_core_link::plan_has_native_view_in_dialog(&plan) {
+        eprintln!("refused: Kind::NativeView inside a <dialog>/popover is not supported on Android; move the native view outside the dialog");
+        process::exit(1);
+    }
     let images = args.iter().skip(3).any(|a| a == "--images");
     let tier2 = args.iter().skip(3).any(|a| a == "--tier2");
     let emitted = match (images, tier2) {

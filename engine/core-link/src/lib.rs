@@ -25,8 +25,9 @@ pub use fonts::{
     plan_uses_select, serialize_custom_font_stacks,
 };
 pub use predicates::{
-    plan_uses_color_scheme, plan_uses_dialogs, plan_uses_host_commands, plan_uses_material,
-    plan_uses_native_views, plan_uses_open_window, plan_uses_set_scheme, plan_uses_video,
+    plan_has_native_view_in_dialog, plan_uses_color_scheme, plan_uses_dialogs,
+    plan_uses_host_commands, plan_uses_material, plan_uses_native_views, plan_uses_open_window,
+    plan_uses_set_scheme, plan_uses_video,
 };
 pub use style::paint_values::{plan_uses_box_shadow, plan_uses_translate};
 

@@ -62,6 +62,7 @@ class ExactActivity : Activity() {
     private lateinit var rootLayout: FrameLayout
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
+    private lateinit var nativeViewHost: ExactNativeViewHost
     private lateinit var videoHost: ExactVideoHost
     private lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
@@ -380,12 +381,26 @@ class ExactActivity : Activity() {
             },
             onLocalScroll = {
                 syncNativeFields()
+                if (::nativeViewHost.isInitialized) {
+                    nativeViewHost.sync(darkMode)
+                    if (nativeViewHost.hasNativeViews) syncBackCallback()
+                }
                 syncSceneImages()
                 if (::videoHost.isInitialized) videoHost.sync()
             },
         )
         canvasView.isDarkMode = darkMode
         fieldHost = createFieldHost(rootLayout, canvasView)
+        nativeViewHost = ExactNativeViewHost(
+            activity = this,
+            rootLayout = rootLayout,
+            scene = scene,
+            canvasView = canvasView,
+            onDispatchNativeEvent = ::dispatchNativeViewEventOnOwner,
+            onBackStateChanged = { if (!activityDestroyed) syncBackCallback() },
+            isDialogOpen = { id -> ::dialogHost.isInitialized && dialogHost.isDialogOpen(id) },
+        )
+        nativeViewHost.attach(scene)
         worldHost.attach(
             this,
             rootLayout,
@@ -449,11 +464,21 @@ class ExactActivity : Activity() {
 
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = OnBackInvokedCallback {
-                owner.execute {
-                    val h = sessionHandle
-                    if (h != 0L) {
-                        Native.back(h, nowMs())
-                        drainOwner()
+                if (::nativeViewHost.isInitialized && nativeViewHost.onBackPressed()) {
+                    // Handled by an active non-inert native view instance; refresh back state.
+                    syncBackCallback()
+                } else if (scene.predictiveBackEnabled()) {
+                    owner.execute {
+                        val h = sessionHandle
+                        if (h != 0L) {
+                            Native.back(h, nowMs())
+                            drainOwner()
+                        }
+                    }
+                } else {
+                    syncBackCallback()
+                    if (!backCallbackRegistered) {
+                        if (isRootedWindow || !isTaskRoot || !moveTaskToBack(false)) finish()
                     }
                 }
             }
@@ -620,6 +645,17 @@ class ExactActivity : Activity() {
         }
     }
 
+    private fun dispatchNativeViewEventOnOwner(nodeId: Int, gen: Int, wireKind: Int, value: String) {
+        val rev = scene.revision
+        owner.execute {
+            val h = sessionHandle
+            if (h != 0L) {
+                Native.nativeEvent(h, rev, nodeId, gen, wireKind, value, nowMs())
+                drainOwner()
+            }
+        }
+    }
+
     private fun dispatchScrollReportOnOwner(targetCanvas: ExactCanvasView, nodeId: Int, offsetY: Float) {
         owner.post {
             val h = sessionHandle
@@ -769,7 +805,8 @@ class ExactActivity : Activity() {
     private fun syncBackCallback() {
         if (Build.VERSION.SDK_INT < 33) return
         val cb = backCallback ?: return
-        val shouldIntercept = scene.predictiveBackEnabled()
+        val shouldIntercept = scene.predictiveBackEnabled() ||
+            (::nativeViewHost.isInitialized && nativeViewHost.canHandleBack())
         if (shouldIntercept && !backCallbackRegistered) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -818,31 +855,11 @@ class ExactActivity : Activity() {
         }
     }
 
-    private fun raiseTaskToFront(targetTaskId: Int) {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
-        for (task in am.appTasks) {
-            if (task.taskInfo?.taskId == targetTaskId) {
-                task.moveToFront()
-                return
-            }
-        }
-    }
+    private fun raiseTaskToFront(targetTaskId: Int) =
+        ExactIntentRouting.raiseTaskToFront(this, targetTaskId)
 
-    private fun launchSecondaryWindow(url: String) {
-        val appHost = application as? ExactAppHost ?: return
-        val token = appHost.mintInternalLaunchToken() ?: return
-        val launch = Intent(this, ExactActivity::class.java).apply {
-            putExtra(EXTRA_INTERNAL_TOKEN, token)
-            putExtra(EXTRA_EXACT_URL, url)
-            putExtra(EXTRA_EXACT_ROOTED, true)
-            var flags = Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-            if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
-                flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
-            }
-            addFlags(flags)
-        }
-        startActivity(launch)
-    }
+    private fun launchSecondaryWindow(url: String) =
+        ExactIntentRouting.launchSecondaryWindow(this, url)
 
     private fun isNightMode(config: Configuration): Boolean =
         (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -880,6 +897,7 @@ class ExactActivity : Activity() {
         if (nextDark != darkMode) {
             darkMode = nextDark
             canvasView.isDarkMode = nextDark
+            if (::nativeViewHost.isInitialized) nativeViewHost.onDarkModeChanged(nextDark)
             if (::dialogHost.isInitialized) dialogHost.onDarkModeChanged(nextDark)
             applySystemBarAppearance(nextDark)
             if (safeAreaPadded) padSafeArea()
@@ -903,19 +921,22 @@ class ExactActivity : Activity() {
     @Deprecated("Back fallback for API < 33")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        // Pre-API 33 devices rely on onBackPressed(); only intercept when the active stack can
-        // actually pop or dismiss a modal, otherwise delegate to super so users exit cleanly.
-        if (!shouldInterceptBack(scene.predictiveBackEnabled())) {
-            super.onBackPressed()
+        // Pre-API 33 devices rely on onBackPressed(); let an active non-inert native view
+        // claim back before popping the route stack or dismissing a modal.
+        if (::nativeViewHost.isInitialized && nativeViewHost.onBackPressed()) {
             return
         }
-        owner.execute {
-            val h = sessionHandle
-            if (h != 0L) {
-                Native.back(h, nowMs())
-                drainOwner()
+        if (shouldInterceptBack(scene.predictiveBackEnabled())) {
+            owner.execute {
+                val h = sessionHandle
+                if (h != 0L) {
+                    Native.back(h, nowMs())
+                    drainOwner()
+                }
             }
+            return
         }
+        super.onBackPressed()
     }
 
     // A plan without `viewport-fit="cover"` is laid out inside the system bars, as on iOS:
@@ -1147,11 +1168,18 @@ class ExactActivity : Activity() {
                     if (scene.editableChanged || scene.editableIds.isNotEmpty()) {
                         syncNativeFields()
                     }
-                    if (::videoHost.isInitialized) {
-                        videoHost.sync()
-                    }
                     if (::dialogHost.isInitialized) {
                         dialogHost.sync(darkMode)
+                    }
+                    if (::nativeViewHost.isInitialized) {
+                        val hadNativeViews = nativeViewHost.hasNativeViews
+                        nativeViewHost.sync(darkMode)
+                        if (hadNativeViews || nativeViewHost.hasNativeViews) {
+                            syncBackCallback()
+                        }
+                    }
+                    if (::videoHost.isInitialized) {
+                        videoHost.sync()
                     }
                     if (!windowBgCleared && scene.roots.isNotEmpty()) {
                         windowBgCleared = true
@@ -1366,6 +1394,7 @@ class ExactActivity : Activity() {
 
     override fun onDestroy() {
         deadlineWake.onDestroy()
+        if (::nativeViewHost.isInitialized) nativeViewHost.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
         if (::videoHost.isInitialized) videoHost.onDestroy()
         worldHost.onDestroy()
@@ -1426,53 +1455,14 @@ class ExactActivity : Activity() {
             intent: Intent?,
             savedInstanceState: Bundle?,
             appHost: ExactAppHost?,
-        ): LaunchSpec {
-            val savedPrimary = savedInstanceState != null && savedInstanceState.containsKey("exact_primary")
-            val savedRooted = savedInstanceState != null && savedInstanceState.containsKey("exact_rooted")
-            val trustedInternal = intent != null &&
-                appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true
-            val rooted = when {
-                savedRooted -> savedInstanceState.getBoolean("exact_rooted")
-                trustedInternal -> intent.getBooleanExtra(EXTRA_EXACT_ROOTED, false)
-                else -> false
-            }
-            val primary = when {
-                savedPrimary -> savedInstanceState.getBoolean("exact_primary")
-                else -> !rooted
-            }
-            val url = when {
-                trustedInternal -> sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL)) ?: "/"
-                else -> extractActionViewRouteUrl(intent) ?: "/"
-            }
-            return LaunchSpec(isPrimary = primary, isRooted = rooted, initialUrl = url)
-        }
+        ): LaunchSpec = ExactIntentRouting.resolveLaunchIntent(intent, savedInstanceState, appHost)
 
         /**
          * Validate `onNewIntent` delivery: accept `exact_url` only with a valid internal launch
          * token, or fall back to an external `ACTION_VIEW` deep-link URI.
          */
-        fun resolveNewIntentUrl(intent: Intent?, appHost: ExactAppHost?): String? {
-            if (intent == null) return null
-            if (appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true) {
-                return sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL))
-            }
-            return extractActionViewRouteUrl(intent)
-        }
-
-        private fun sanitizeInternalUrl(raw: String?): String? {
-            if (raw.isNullOrEmpty()) return null
-            return if (raw.startsWith('/')) raw else null
-        }
-
-        private fun extractActionViewRouteUrl(intent: Intent?): String? {
-            if (intent == null || intent.action != Intent.ACTION_VIEW) return null
-            val uri = intent.data ?: return null
-            val scheme = uri.scheme?.lowercase() ?: return null
-            if (scheme != "https" && scheme != "http") return null
-            val path = uri.encodedPath?.takeIf { it.startsWith('/') } ?: "/"
-            val query = uri.encodedQuery
-            return if (query.isNullOrEmpty()) path else "$path?$query"
-        }
+        fun resolveNewIntentUrl(intent: Intent?, appHost: ExactAppHost?): String? =
+            ExactIntentRouting.resolveNewIntentUrl(intent, appHost)
 
         fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
 

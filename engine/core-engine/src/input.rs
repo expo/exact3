@@ -410,7 +410,7 @@ where
                 ..
             } => {
                 let check = *kind == exact_scene::NativeEvent::Focus;
-                let Some(id) = self.live_native_slot(*target, check) else {
+                let Some(id) = self.live_native_slot_or_view_exit(*target, check, !check) else {
                     return Verdict::Dropped;
                 };
                 let session = self.session.as_ref().expect("displayed document");
@@ -452,7 +452,8 @@ where
                 value,
                 ..
             } => {
-                let Some(id) = self.live_native_slot(*target, true) else {
+                let lifecycle = *kind != exact_scene::NativeEvent::Submit;
+                let Some(id) = self.live_native_slot_or_view_exit(*target, true, lifecycle) else {
                     return Verdict::Dropped;
                 };
                 let event_kind = match *kind {
@@ -634,7 +635,8 @@ where
                 if !self.view.sites.hover {
                     return Verdict::AppRefused;
                 }
-                let Some(id) = self.live_native_slot(*target, true) else {
+                let leaving = *kind == exact_scene::NativeEvent::HoverLeave;
+                let Some(id) = self.live_native_slot_or_view_exit(*target, true, leaving) else {
                     return Verdict::Dropped;
                 };
                 if self

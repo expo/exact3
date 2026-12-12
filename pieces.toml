@@ -623,6 +623,7 @@ grow = [
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
+  [229, "Admit NativeEvent::{Load,Message,Submit} for Kind::NativeView with live pointer-events gating and disabled/inert exit/lifecycle preservation (leaving ordinary controls unaffected), admit EventKind::Submit on NativeView, export fail-closed plan_has_native_view_in_dialog, and add --has-native-views / codegen refusal in exact-core-link (LLP 1024)."],
 ]
 
 [[piece]]
@@ -1562,6 +1563,7 @@ grow = [
   [887, "Implement P9-gated (--cfg exact_dialogs) native <dialog> / alertdialog closed-state hiding (FLAG_DIALOG_ROOT), incremental EXDG dialog tail with projection dirty tracking, declarative invokers, imperative showModal/close with Close events, stacked modal chains, P9 ExactDialogHost/ExactDialogHostStub with DialogNative JNI isolation, AlertDialog list+message/prompt-field/outside-touch interception, sheet ExactFieldHost, API 33+ predictive Back, and hostless dialog tests in android/hybrid."],
   [172, "Fix Android hybrid P0/P1 dialog refusal/stale-snapshot invokers, UTF-16 JNI strings, session-owned Tier2Shaper JNI wiring, and empty EXGL glyph removal."],
   [217, "Fix Android P2 video stack Z-order/position/error redaction, ExactWorldHost boot-order postMessage state, and RAII ScopedEnv/JniWakeBox exception guards."],
+  [219, "Add P9 opt-in Android hybrid Kind::NativeView (EXNV) host, zero-overhead pointer-none bit in MASK_TEXT_STYLE, ExactNativeViewHost/Stub with inert/disabled/pointer-events/clip/hover/cancel/back support, explicit createExactModule factory, and fail-closed dialog admission (LLP 1024 Draft)."],
 ]
 
 [[piece]]
