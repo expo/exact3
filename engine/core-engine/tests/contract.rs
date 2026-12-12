@@ -739,6 +739,12 @@ fn grid_column_choices_reflow_each_grid_on_a_press() {
         }
         let ack = received(&mut engine, &mut scene);
         assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        #[cfg(feature = "development")]
+        {
+            engine.replace_design_plan(&plan.encode()).unwrap();
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        }
         let root = scene.item(scene.tables().roots[0]).unwrap();
         for (i, width) in widths.into_iter().enumerate() {
             let grid = scene.item(root.children[i]).unwrap();
