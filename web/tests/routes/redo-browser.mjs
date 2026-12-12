@@ -220,21 +220,21 @@ const sensitiveTabDraft = mounted => async page => {
   return {mounted,draft};
 };
 const betweenPanels = once(draftSource, visitMount, visitMount.split('\n').map((line, i) =>
-  i === 0 ? line + '\n        for panel in ["left", "right"] key=panel:' : '  ' + line).join('\n'));
+  i === 0 ? line + '\n        for panel in ["left", "right"] key=panel' : '  ' + line).join('\n'));
 const insidePanels = once(draftSource, draftMount,
-  '            for panel in ["left", "right"] key=panel:\n  ' + draftMount);
-const guardedStack = once(once(draftSource, 'component Fixture:\n',
-  'component Fixture:\n  state showEditor = true\n'), visitMount, [
-    '      if showEditor:',
-    '        for e in stack(nav) key=e.id:',
+  '            for panel in ["left", "right"] key=panel\n  ' + draftMount);
+const guardedStack = once(once(draftSource, 'component Fixture\n',
+  'component Fixture\n  state showEditor = true\n'), visitMount, [
+    '      if showEditor',
+    '        for e in stack(nav) key=e.id',
     ...visitMount.split('\n').slice(2),
   ].join('\n'));
 const renumbered = once(draftSource, visitMount,
-  '      if count == 0:\n        text "New decoration"\n' + visitMount);
+  '      if count == 0\n        text "New decoration"\n' + visitMount);
 const renumberedState = once(renumbered, '        text "New decoration"', '        Decoration()') +
-  'component Decoration:\n  state decoration = "New decoration"\n  view:\n    text decoration\n';
+  'component Decoration\n  state decoration = "New decoration"\n  view\n    text decoration\n';
 const movedDraft = once(draftSource, draftMount,
-  '            if e.name == "b":\n  ' + draftMount);
+  '            if e.name == "b"\n  ' + draftMount);
 
 async function repeatedEditors(page) {
   await press(page, 'pushA');

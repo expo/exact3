@@ -843,12 +843,12 @@ fn emitted_seeds(site: &std::path::Path, root: &std::path::Path, subject: &str) 
         ("late-reply-applied", "if(entry.status!=='Pending')return entry.status;", "if(entry.status==='Consumed')return entry.status;"),
         ("back-does-not-cancel", "row.failure=null;row.active=null;", "row.failure=null;"),
         ("raw-url-entry", "nav=routeMove('open',nav,d.url,d);", "nav=routeMove('open',nav,d.url,d);nav.stack.at(-1)[2]=location.pathname+location.search;"),
-        ("refused-address", "d??=routeURL(raw);const stack=out.stack,found=", "history.replaceState(history.state,'',raw);d??=routeURL(raw);const stack=out.stack,found="),
+        ("refused-address", "d??=routeURL(raw);if(op==='reset'){out.stack=[];}const stack=out.stack,found=", "history.replaceState(history.state,'',raw);d??=routeURL(raw);if(op==='reset'){out.stack=[];}const stack=out.stack,found="),
         ("double-back", "out.stack=stack.slice(0,index+1);", "out.stack=stack.slice(0,Math.max(1,index));"),
     ]
     };
     rows.extend([
-        ("entry-on-load", "function routeCommit(){", "function routeCommit(){if(!published)history.pushState(null,'','/');"),
+        ("entry-on-load", "function routeCommit(){", "function routeCommit(){if(!published)queueMicrotask(()=>{const s=current();history.pushState(null,'',location.pathname+location.search+location.hash);navigation.updateCurrentEntry({state:s});});"),
         ("body-on-back", "node?.focus({preventScroll:true});", "void node;"),
         if subject==generate::NOTES {("painted-inactive","[data-route-pane][inert]{visibility:hidden}","[data-route-pane][inert]{visibility:visible}")}else{("painted-inactive","function routeCommit(){","function routeCommit(){r.insertAdjacentHTML('beforeend','<div inert>Inactive route</div>');")},
     ]);
@@ -873,6 +873,13 @@ fn write_seeds<'a>(
         .map(|r| r["document"].as_str().unwrap().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     files.extend(["404.html".into(), "routes.json".into()]);
+    if let Ok(entries) = std::fs::read_dir(site.join("regions")) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                files.insert(format!("regions/{name}"));
+            }
+        }
+    }
     let mut seeds = serde_json::Map::new();
     for (name, from, to) in rows {
         let out = root.join(name);

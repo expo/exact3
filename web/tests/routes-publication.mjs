@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {reference,observe,painted,lifecycle} from './routes-visible.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -61,6 +62,8 @@ export function publication(site,select=documentFor) {
   const table=JSON.parse(readFileSync(join(site,'routes.json'))),received=[],held=new Map(),closed=[],documents=[];let epoch=0;
   const handler=(req,res)=>{
     if(req.url==='/__outside'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Outside</title><body>Outside');return;}
+    const asset=req.url.split('?',1)[0];
+    if(asset.startsWith('/regions/')&&asset.endsWith('.js')&&!asset.includes('..')){res.setHeader('Content-Type','text/javascript; charset=utf-8');res.end(readFileSync(join(site,asset.slice(1))));return;}
     if(req.url.startsWith('/__work/')) {
       const ticket=Number(req.url.split('/')[2]),chunks=[],issued=epoch;
       req.on('data',b=>chunks.push(b));req.on('end',()=>{received.push({ticket,method:req.method,body:Buffer.concat(chunks).toString(),headers:Object.entries(req.headers).filter(([k])=>['accept','content-type'].includes(k))});held.set(ticket,res);});
@@ -69,7 +72,7 @@ export function publication(site,select=documentFor) {
     epoch++;received.length=0;closed.length=0;held.clear();
     const row=select(table,req.url);res.statusCode=row.status??200;documents.push({url:req.url,status:res.statusCode});
     if(row.redirect){res.setHeader('Location',row.redirect);res.end();return;}
-    res.setHeader('Content-Type','text/html');let html=readFileSync(join(site,row.document),'utf8');
+    res.setHeader('Content-Type','text/html');let html=readFileSync(join(site,row.document),'utf8').replace(/<script type="importmap">([^<]*)<\/script>/,(_,text)=>{const map=JSON.parse(text);for(const path of Object.keys(map.integrity))map.integrity[path]='sha256-'+createHash('sha256').update(readFileSync(join(site,path))).digest('base64url');return `<script type="importmap">${JSON.stringify(map)}</script>`;});
     res.end(html);
   };
   return {handler,received,closed,documents,reply(step,expected){const res=held.get(step.ticket);if(!res||res.destroyed)return;const w=expected.requests.find(w=>w.ticket===step.ticket),id=w.url.split('/').at(-1);res.statusCode=step.status??200;res.end(JSON.stringify(step.body??(id==='notes'?[{id:1,title:'One'},{id:2,title:'Two'}]:{id:/^[12]$/.test(id)?Number(id):id,title:'Answer '+step.ticket})));}};

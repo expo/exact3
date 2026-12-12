@@ -82,8 +82,7 @@ class = "spurious-history-entries"
 platform = "web-chrome"
 unit = "web-routes-emitted"
 seed = "entry-on-load"
-expect = ""
-awaited = "The declared unit exited 101 (5 passed, 2 failed); the seed check failed at checkpoint 0 requests sent before reaching entry-on-load."
+expect = "one extra history entry on load"
 
 [[defect]]
 id = "spurious-history-entries-web-safari"

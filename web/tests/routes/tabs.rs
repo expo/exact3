@@ -271,11 +271,11 @@ fn kept_seeds(
         (
             "reload-keeps-root",
             vec![
+                (",kept});", ",kept,seedCount:read()[0]});"),
                 (
-                    "writeRecord({scope:routeScope,router:nav,kept});",
-                    "writeRecord({scope:routeScope,router:nav,kept,seedCount:read()[0]});",
+                    "let s0=0;",
+                    "let s0=globalThis.navigation?.currentEntry?.getState()?.seedCount??0;",
                 ),
-                ("let s0=0;", "let s0=start.seedCount??0;"),
             ],
         ),
     ]
@@ -293,23 +293,36 @@ fn tabs_seed(
 ) -> serde_json::Value {
     let mutant = root.join(seed);
     std::fs::create_dir(&mutant).unwrap();
-    let mut changed = false;
-    for file in files.as_array().unwrap() {
+    let list = files.as_array().unwrap();
+    let split = list
+        .iter()
+        .any(|f| f["file"].as_str().is_some_and(|n| n.ends_with(".js")));
+    let mut applied = vec![0usize; changes.len()];
+    for file in list {
         let name = file["file"].as_str().unwrap();
         let original = std::fs::read_to_string(site.join(name)).unwrap();
         let mut text = original.clone();
-        if name.ends_with(".html") {
-            for (from, to) in changes {
-                assert_eq!(text.matches(from).count(), 1, "{seed} {name}: {from}");
-                text = text.replacen(from, to, 1);
+        if (split && name.ends_with(".js")) || (!split && name.ends_with(".html")) {
+            for (i, (from, to)) in changes.iter().enumerate() {
+                let count = text.matches(from).count();
+                if !split {
+                    assert_eq!(count, 1, "{seed} {name}: {from}");
+                } else {
+                    assert!(count <= 1, "{seed} {name}: {from}");
+                }
+                applied[i] += count;
+                if count == 1 {
+                    text = text.replacen(from, to, 1);
+                }
             }
         }
-        changed |= text != original;
         let to = mutant.join(name);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::write(to, text).unwrap();
     }
-    assert!(changed, "{seed}");
+    for (i, (from, _)) in changes.iter().enumerate() {
+        assert!(applied[i] > 0, "{seed}: {from}");
+    }
     serde_json::json!(mutant)
 }
 
