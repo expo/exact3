@@ -385,11 +385,23 @@ final class WorldGamepads {
       move.uncertain |= unresolved
     }
 
+    // A polled or reclaimed button no longer waits for callbacks from
+    // the old handler. Other buttons keep their own pending changes.
+    private func retireHandler(_ index: UInt8, at time: TimeInterval) {
+      let bit = UInt32(1) << index
+      for move in transfers {
+        move.first[index] = time
+        move.unseen &= ~bit
+        move.uncertain &= ~bit
+      }
+    }
+
     func listen(_ index: UInt8, to source: Source) {
       clock.lock.withLock {
-        sources[index] = source
+        let start = clock.record(ProcessInfo.processInfo.systemUptime, on: nil)
+        if sources.updateValue(source, forKey: index) != nil { retireHandler(index, at: start.at) }
         late &= ~(1 << index)
-        awaiting[index] = clock.record(ProcessInfo.processInfo.systemUptime, on: nil)
+        awaiting[index] = start
       }
     }
 
@@ -410,15 +422,7 @@ final class WorldGamepads {
           stamp = start
         } else {
           stamp = clock.record(at, on: queue, input: self)
-          if source == nil {
-            // An external handler owns this button. Its polled level
-            // cannot depend on our former queue draining.
-            for move in transfers {
-              move.first[index] = stamp.at
-              move.unseen &= ~bit
-              move.uncertain &= ~bit
-            }
-          }
+          if source == nil { retireHandler(index, at: stamp.at) }
         }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
