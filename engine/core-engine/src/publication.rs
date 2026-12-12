@@ -785,6 +785,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         } else {
             None
         };
+        let computed_style = (SELECT & exact_core_plan::STYLED != 0)
+            .then(|| core.computed_style(row.id))
+            .flatten();
         #[cfg(exact_native)]
         {
             let mut site = site;
@@ -799,7 +802,28 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             });
             let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
-            crate::native::field(sides, node, kind, site, control, row, linked)?;
+            let border_widths = if SELECT & exact_core_plan::BORDERS != 0 {
+                extended.map_or([0.0; 4], |e| e.border.widths.map(f32::from_bits))
+            } else {
+                [0.0; 4]
+            };
+            let containing_width = row
+                .layout
+                .and_then(|l| l.parent)
+                .and_then(|p| core.layout_output(p))
+                .map_or(width, |p| (p.rect.width as f32 / 64.0).max(0.0));
+            crate::native::field(
+                sides,
+                node,
+                kind,
+                site,
+                control,
+                row,
+                computed_style.as_deref(),
+                border_widths,
+                containing_width,
+                linked,
+            )?;
             if let Some(tables) = linked {
                 if let Some(viewport) = tables.viewport {
                     viewport(&row.properties, node, sides)?;
@@ -817,9 +841,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
-        let computed_style = (SELECT & exact_core_plan::STYLED != 0)
-            .then(|| core.computed_style(row.id))
-            .flatten();
         #[cfg(feature = "development")]
         if !self.unsupported_colours.is_empty() {
             if let Some((_, prop, raw)) = self

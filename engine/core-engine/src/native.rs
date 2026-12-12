@@ -777,6 +777,30 @@ fn close_id(props: &Properties) -> Option<Text> {
     }
 }
 
+fn resolve_field_padding_px(
+    value: exact_core::style_ir::StyleValue,
+    font_px: f32,
+    containing_width: f32,
+) -> f32 {
+    use exact_core::style_ir::StyleValue;
+    let raw = match value {
+        StyleValue::Length(units) => (units as f32) / 64.0,
+        StyleValue::Points(bits) => f32::from_bits(bits),
+        StyleValue::Em(bits) => f32::from_bits(bits) * font_px,
+        StyleValue::Percent(bp) => (bp as f32 / 10_000.0) * containing_width,
+        StyleValue::Calc(c) => {
+            (c.length as f32 / 64.0) + (c.basis_points as f32 / 10_000.0) * containing_width
+        }
+        _ => 0.0,
+    };
+    if raw.is_finite() && raw > 0.0 {
+        raw
+    } else {
+        0.0
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn field(
     sides: &mut Sides,
     node: u32,
@@ -784,9 +808,14 @@ pub(super) fn field(
     site: Site,
     control: Option<&str>,
     source: &exact_core::scene_delta::TextNode,
+    style: Option<&exact_core::style_ir::ComputedStyle>,
+    border_widths: [f32; 4],
+    containing_width: f32,
     linked: Option<exact_core_plan::native_tables::NativeTables>,
 ) -> Result<(), String> {
     use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
+    /// `Appearance::None` wire ordinal in `ComputedStyle` (`engine/core/src/style_ir.rs`).
+    const PLAIN_APPEARANCE: u8 = 2;
     if kind == Kind::Field {
         let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
         let is_textarea = source
@@ -802,6 +831,30 @@ pub(super) fn field(
             "password" => "current-password",
             _ => "on",
         };
+        let plain = style.is_some_and(|s| s.appearance == PLAIN_APPEARANCE)
+            || source
+                .layout
+                .is_some_and(|l| l.appearance == PLAIN_APPEARANCE);
+        let [pad_top, pad_right, pad_bottom, pad_left] = if !is_textarea && plain {
+            let font_px = source
+                .layout
+                .map_or(16.0, |l| (l.font_size as f32 / 64.0).max(0.0));
+            let mut insets = [0.0f32; 4];
+            if let Some(style) = style {
+                for (i, out) in insets.iter_mut().enumerate() {
+                    let pad = resolve_field_padding_px(style.padding[i], font_px, containing_width);
+                    let bw = if border_widths[i].is_finite() && border_widths[i] > 0.0 {
+                        border_widths[i]
+                    } else {
+                        0.0
+                    };
+                    *out = pad + bw;
+                }
+            }
+            insets
+        } else {
+            [0.0; 4]
+        };
         let mut row = FieldHints {
             node,
             capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
@@ -813,6 +866,10 @@ pub(super) fn field(
             coloured: site.placeholder_colour.is_some().into(),
             light: site.placeholder_colour.unwrap_or_default()[0],
             dark: site.placeholder_colour.unwrap_or_default()[1],
+            pad_top,
+            pad_right,
+            pad_bottom,
+            pad_left,
             ..FieldHints::default()
         };
         if let Some(read) = linked.and_then(|rows| rows.field) {
@@ -940,6 +997,151 @@ pub(super) fn record_colour_scope(
         side(
             sides,
             ColourScope::new(node, scheme as u32, accent as u32, light, dark),
+        );
+    }
+}
+
+#[cfg(test)]
+mod field_padding_tests {
+    use crate::failure_tests::test_host;
+    use crate::CoreEngine;
+    use exact_engine_api::{Acknowledgement, Engine, Event, Verdict, Viewport};
+    use exact_scene::{FieldHints, Snapshot};
+
+    fn boot_snapshot(src: &str) -> (CoreEngine, Snapshot) {
+        let plan = contract::compile(src).expect("compile contract");
+        let vp = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut engine = CoreEngine::new(&plan, 1, test_host(vp)).expect("boot CoreEngine");
+        engine.open("/").expect("open root");
+        let rev = engine.take_revision().unwrap().expect("initial revision");
+        let mut scene = Snapshot::default();
+        scene.apply(&rev).expect("apply initial revision");
+        engine.acknowledge(Acknowledgement::new(
+            rev.header.session,
+            rev.header.revision,
+            rev.header.generation,
+        ));
+        (engine, scene)
+    }
+
+    fn hints_by_label(scene: &Snapshot, label: &str) -> FieldHints {
+        let tables = scene.tables();
+        let (&key, _) = tables
+            .sides
+            .labels
+            .iter()
+            .find(|(_, (_, text))| text == label)
+            .unwrap_or_else(|| panic!("missing node with aria-label={label:?}"));
+        scene
+            .row::<FieldHints>(key as u32)
+            .unwrap_or_else(|| panic!("missing FieldHints row for {label:?}"))
+            .0
+    }
+
+    #[test]
+    fn field_hints_publish_css_padding_for_appearance_none_single_line_inputs() {
+        let src = r##"
+component App:
+  state wide = false
+  state v = ""
+  action toggle:
+    wide = !wide
+  action edit(s: string):
+    v = s
+  view:
+    column width=300:
+      button "Toggle" press=toggle aria-label="Toggle"
+      input appearance="none" padding=14 background-color="#f1f5f9" border-radius=12 value=v input=edit aria-label="Uniform"
+      input appearance="none" padding-top=8 padding-right=20 padding-bottom=10 padding-left=16 border="2px solid #0f172a" value=v input=edit aria-label="Bordered"
+      input appearance="none" padding=(wide ? 22 : 6) value=v input=edit aria-label="Dynamic"
+      input value=v input=edit aria-label="NativeAuto"
+      textarea appearance="none" padding=14 value=v input=edit aria-label="Multi"
+"##;
+        let (mut engine, mut scene) = boot_snapshot(src);
+
+        let uniform = hints_by_label(&scene, "Uniform");
+        assert_eq!(
+            [
+                uniform.pad_top,
+                uniform.pad_right,
+                uniform.pad_bottom,
+                uniform.pad_left
+            ],
+            [14.0, 14.0, 14.0, 14.0]
+        );
+
+        let bordered = hints_by_label(&scene, "Bordered");
+        assert_eq!(
+            [
+                bordered.pad_top,
+                bordered.pad_right,
+                bordered.pad_bottom,
+                bordered.pad_left
+            ],
+            [10.0, 22.0, 12.0, 18.0]
+        );
+
+        let dynamic0 = hints_by_label(&scene, "Dynamic");
+        assert_eq!(
+            [
+                dynamic0.pad_top,
+                dynamic0.pad_right,
+                dynamic0.pad_bottom,
+                dynamic0.pad_left
+            ],
+            [6.0, 6.0, 6.0, 6.0]
+        );
+
+        let auto_field = hints_by_label(&scene, "NativeAuto");
+        assert_eq!(
+            [
+                auto_field.pad_top,
+                auto_field.pad_right,
+                auto_field.pad_bottom,
+                auto_field.pad_left
+            ],
+            [0.0, 0.0, 0.0, 0.0]
+        );
+
+        let multi = hints_by_label(&scene, "Multi");
+        assert_eq!(
+            [
+                multi.pad_top,
+                multi.pad_right,
+                multi.pad_bottom,
+                multi.pad_left
+            ],
+            [0.0, 0.0, 0.0, 0.0]
+        );
+
+        let toggle_id = *scene
+            .tables()
+            .sides
+            .labels
+            .iter()
+            .find(|(_, (_, text))| text == "Toggle")
+            .unwrap()
+            .0 as u32;
+        assert_eq!(
+            engine.post(Event::Press { node: toggle_id }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let rev = engine.take_revision().unwrap().expect("delta revision");
+        scene.apply(&rev).expect("apply delta");
+        let dynamic1 = hints_by_label(&scene, "Dynamic");
+        assert_eq!(
+            [
+                dynamic1.pad_top,
+                dynamic1.pad_right,
+                dynamic1.pad_bottom,
+                dynamic1.pad_left
+            ],
+            [22.0, 22.0, 22.0, 22.0]
         );
     }
 }

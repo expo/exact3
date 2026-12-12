@@ -1,5 +1,39 @@
 import UIKit
 
+/// Single-line `UITextField` subclass that applies resolved CSS content insets
+/// (`padding` + border widths when `appearance="none"`) to `textRect(forBounds:)` and
+/// `editingRect(forBounds:)`. UIKit's `placeholderRect(forBounds:)` delegates to
+/// `textRect(forBounds:)`, so placeholder, display, and editing rects stay aligned.
+@MainActor
+final class SceneTextField: UITextField {
+  var textInsets: UIEdgeInsets = .zero {
+    didSet {
+      if textInsets != oldValue {
+        setNeedsLayout()
+        setNeedsDisplay()
+      }
+    }
+  }
+  private func insetTextRect(_ rect: CGRect) -> CGRect {
+    guard textInsets != .zero else { return rect }
+    let left = min(max(0, textInsets.left), rect.width)
+    let right = min(max(0, textInsets.right), max(0, rect.width - left))
+    let top = min(max(0, textInsets.top), rect.height)
+    let bottom = min(max(0, textInsets.bottom), max(0, rect.height - top))
+    return CGRect(
+      x: rect.minX + left,
+      y: rect.minY + top,
+      width: max(0, rect.width - left - right),
+      height: max(0, rect.height - top - bottom))
+  }
+  override func textRect(forBounds bounds: CGRect) -> CGRect {
+    insetTextRect(super.textRect(forBounds: bounds))
+  }
+  override func editingRect(forBounds bounds: CGRect) -> CGRect {
+    insetTextRect(super.editingRect(forBounds: bounds))
+  }
+}
+
 /// Shared controlled-input surface implemented by `UITextField` and `SceneTextArea` (`UITextView`)
 /// so IME composition guards, controlled-value sync, styling, and input/change/blur posting obey
 /// one semantics (`LLP 1245.000` S2, `P11`).
@@ -308,6 +342,7 @@ extension SessionView: UITextFieldDelegate {
     if let field = view as? UITextField {
       let composing = field.markedTextRange != nil
       retireField(id, field)
+      (field as? SceneTextField)?.textInsets = .zero
       if !composing { field.text = nil }
     } else if let input = view as? TextInputView {
       let composing = input.markedTextRange != nil
@@ -571,6 +606,11 @@ extension SessionView: UITextFieldDelegate {
         field.autocorrectionType = r.correction_off != 0 ? .no : .default
         field.spellCheckingType = r.spelling_off != 0 ? .no : .default
         field.isSecureTextEntry = r.secure != 0
+        if let sceneField = field as? SceneTextField {
+          sceneField.textInsets = UIEdgeInsets(
+            top: CGFloat(r.pad_top), left: CGFloat(r.pad_left),
+            bottom: CGFloat(r.pad_bottom), right: CGFloat(r.pad_right))
+        }
         traitsChanged =
           field.isFirstResponder
           && (previousContent != field.textContentType || previousSecure != field.isSecureTextEntry
@@ -579,6 +619,8 @@ extension SessionView: UITextFieldDelegate {
               field.autocapitalizationType.rawValue, field.autocorrectionType.rawValue,
               field.spellCheckingType.rawValue,
             ])
+      } else {
+        (field as? SceneTextField)?.textInsets = .zero
       }
     #endif
     if updateFieldAccessory(field, refreshing: true) || traitsChanged { field.reloadInputViews() }
