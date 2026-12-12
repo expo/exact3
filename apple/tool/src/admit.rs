@@ -11,6 +11,20 @@ pub struct IosAdmissionRefusal {
     pub guidance: Option<String>,
 }
 
+/// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
+pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
+    for (key, hint) in [
+        ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"),
+        ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
+        ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
+    ] {
+        if raw.contains(key) {
+            return (Some(key.into()), Some(hint.into()));
+        }
+    }
+    (None, None)
+}
+
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
 pub fn admit_ios_plan(
     plan: &Plan,
@@ -24,20 +38,27 @@ pub fn admit_ios_plan(
             guidance: Some("repair app.json before checking iOS".into()),
         }]
     })?;
+    let mut refusals = Vec::new();
     if let Err(message) = crate::build::haptics::Patterns::for_plan(app_dir, &manifest.json, plan) {
-        return Err(vec![IosAdmissionRefusal {
+        refusals.push(IosAdmissionRefusal {
             key: Some("apple.haptics".into()),
             message,
             guidance: Some("check the cue and bundle-relative resource paths in app.json".into()),
-        }]);
+        });
+    }
+    let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
+    for (site, name) in crate::selection::style_refusals_for_tier(plan, tier2) {
+        refusals.push(IosAdmissionRefusal {
+            key: Some(format!("host.ios.node.{site}.style.{name}")),
+            message: format!("UIKit cannot present {name} on plan node {site}"),
+            guidance: Some(format!("remove {name} from this node")),
+        });
     }
     if is_origin {
-        return Ok(());
+        return refusals.is_empty().then_some(()).ok_or(refusals);
     }
-    let mut refusals = Vec::new();
     let vectors = crate::selection::native(plan, "Svg");
     let images = crate::selection::native(plan, "Image") || vectors;
-    let tier2 = crate::selection::needs_tier2_text(plan);
     let scene_admission = crate::selection::native(plan, "Head")
         || crate::selection::landmarks(plan)
         || crate::selection::colour_scopes(plan)
@@ -73,45 +94,23 @@ pub fn admit_ios_plan(
     // (`LLP 1258.001` D1, `scene/tables/scene.json`).
     for node in plan.nodes.iter() {
         if node.node_type == exact_schema::NodeType::Control as u8 {
-            let ty = node
-                .bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .filter(|b| {
-                    b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_schema::PropId::Type as u16
-                })
-                .last()
-                .and_then(|b| {
-                    let (bytes, _) = plan.read_code(plan.code(b.expr));
-                    let mut r = exact_plan::bytes::Reader::new(bytes);
-                    let op = r.u8().ok().and_then(exact_plan::Opcode::from_wire)?;
-                    if op == exact_plan::Opcode::Str {
-                        r.u32().ok().map(|s| plan.str(exact_plan::StrId(s)))
-                    } else {
-                        None
-                    }
-                });
-            if matches!(ty, Some("checkbox" | "range" | "radio")) || ty.is_none() {
-                let role = node
+            let prop = |key: exact_schema::PropId| {
+                let binding = node
                     .bindings
                     .iter()
                     .map(|id| plan.binding(id))
-                    .filter(|b| {
-                        b.kind == exact_plan::BindingKind::Prop
-                            && b.id == exact_schema::PropId::AccessibilityRole as u16
-                    })
-                    .last()
-                    .and_then(|b| {
-                        let (bytes, _) = plan.read_code(plan.code(b.expr));
-                        let mut r = exact_plan::bytes::Reader::new(bytes);
-                        let op = r.u8().ok().and_then(exact_plan::Opcode::from_wire)?;
-                        if op == exact_plan::Opcode::Str {
-                            r.u32().ok().map(|s| plan.str(exact_plan::StrId(s)))
-                        } else {
-                            None
-                        }
-                    });
+                    .filter(|b| b.kind == exact_plan::BindingKind::Prop && b.id == key as u16)
+                    .last()?;
+                let (bytes, _) = plan.read_code(plan.code(binding.expr));
+                let mut reader = exact_plan::bytes::Reader::new(bytes);
+                if reader.u8().ok()? != exact_plan::Opcode::Str as u8 {
+                    return None;
+                }
+                Some(plan.str(exact_plan::StrId(reader.u32().ok()?)))
+            };
+            let ty = prop(exact_schema::PropId::Type);
+            if matches!(ty, Some("checkbox" | "range" | "radio")) || ty.is_none() {
+                let role = prop(exact_schema::PropId::AccessibilityRole);
                 let kind_name = if role == Some("switch") {
                     "Switch"
                 } else {
@@ -135,25 +134,7 @@ pub fn admit_ios_plan(
         exact_core_link::emit_native(plan, images, tier2, native_hints, scene_admission)
     {
         let raw = err.to_string();
-        let (key, guidance) = if raw.contains("style.backdrop_filter") {
-            (
-                Some("style.backdrop_filter".into()),
-                Some(
-                    "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"
-                        .into(),
-                ),
-            )
-        } else if raw.contains("list.window-insets") {
-            (
-                Some("list.window-insets".into()),
-                Some(
-                    "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"
-                        .into(),
-                ),
-            )
-        } else {
-            (None, None)
-        };
+        let (key, guidance) = format_refusal_guidance(&raw);
         let message = match &guidance {
             Some(hint) => format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}"),
             None => format!("exact-core-link did not admit plan whole: {raw}"),
@@ -165,9 +146,5 @@ pub fn admit_ios_plan(
         });
     }
 
-    if refusals.is_empty() {
-        Ok(())
-    } else {
-        Err(refusals)
-    }
+    refusals.is_empty().then_some(()).ok_or(refusals)
 }

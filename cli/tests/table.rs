@@ -17,6 +17,15 @@ fn run(line: &str, files: &[(&str, &[u8])]) -> (Envelope, Scratch) {
 }
 
 #[test]
+fn ios_flags_overflow_wrap_only_on_the_unsupported_node() {
+    let app = b"component App:\n  view:\n    column:\n      input aria-label=\"Name\" value=\"\" overflow-wrap=\"anywhere\"\n      text \"Blocked\" overflow-wrap=\"anywhere\"\n";
+    let (checked, _) = run("exact check ios", &[("app.contract", app)]);
+    assert_eq!(checked.verdict, Verdict::Findings);
+    assert_eq!(checked.findings.len(), 1);
+    assert_eq!(checked.findings[0].range.as_ref().unwrap().line, 5);
+}
+
+#[test]
 fn verbs_and_help_bytes_are_within_their_budget() {
     let verbs = OPERATIONS.len();
     let bytes = exact_cli::help::total_bytes();
@@ -380,4 +389,28 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
             .unwrap_or_else(|| panic!("{cmd} finding must carry a source range: {finding:?}"));
         assert_eq!(range.line, 3, "{cmd}: {range:?}");
     }
+}
+
+#[test]
+fn ios_geometry_refusal_shows_the_release_only_gesture() {
+    let photo = r#"component App
+  state value = 0
+  action receive(x: number, y: number, scale: number, vx: number, vy: number, vs: number)
+    value = 1
+  action geometry(bw: number, bh: number, pw: number, ph: number)
+    value = 2
+  view
+    column overflow="hidden"
+      column id="photo" width="100%" height="100%" box-sizing="border-box""#;
+    let check = |suffix: &str| {
+        let src = format!("{photo}{suffix}\n");
+        let app = [("app.contract", src.as_bytes())];
+        run("exact check ios app.contract", &app).0
+    };
+    let handle = check("\n        column transformDragFor=\"photo\" transformrelease=receive transformgeometry=geometry");
+    assert_eq!(handle.verdict, Verdict::Findings);
+    let gesture = r#"gesture="photo-transform()""#;
+    assert!(handle.findings[0].message.contains(gesture));
+    let release = check(&format!(" {gesture} transformrelease=receive"));
+    assert_eq!(release.verdict, Verdict::Pass);
 }

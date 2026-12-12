@@ -707,10 +707,9 @@ impl CoreLayoutDriver {
         space: Constraints,
     ) -> Result<NewBox, CoreFault> {
         let modal = kind.is_top_layer() && parent.is_some();
-        let block_space = if modal { self.viewport_space } else { space };
-        let (shared, box_style) = self.styled_for(id, kind, style)?;
-        let viewport = (parent.is_none() || modal)
-            .then(|| self.job.txn_insert(None, viewport_style(block_space)));
+        let (shared, box_style) = self.styled(id, kind, style, space)?;
+        let viewport =
+            (parent.is_none() || modal).then(|| self.job.txn_insert(None, viewport_style(space)));
         let host = if modal { viewport } else { parent.or(viewport) };
         let key = self.job.txn_insert_shared(host, box_style.clone());
         let mut first_line = None;
@@ -756,6 +755,8 @@ impl CoreLayoutDriver {
         }
         if parent.is_none() {
             meta.parent = None;
+        }
+        if viewport.is_some() {
             meta.root_mut().viewport = viewport;
             if !self.roots.contains(&slot) {
                 self.roots.push(slot);
@@ -841,11 +842,25 @@ impl CoreLayoutDriver {
     /// of each between them, and a style is converted once.
     fn styled(
         &mut self,
+        id: SlotId,
         kind: LayoutKind,
         style: &ComputedStyle,
+        space: Constraints,
     ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
+        if self.covered.contains(&id) {
+            return Ok((
+                Rc::new(style.clone()),
+                Rc::new(BoxStyle {
+                    display: Display::None,
+                    ..Default::default()
+                }),
+            ));
+        }
         if kind.is_top_layer() || (self.math.is_some() && math::has_math(style)) {
             let mut solved = self.box_style(kind, style)?;
+            if kind.is_top_layer() {
+                Self::fit_top_layer(&mut solved, kind, space);
+            }
             solved.overflow = Overflow::computed_pair(solved.overflow);
             return Ok((Rc::new(style.clone()), Rc::new(solved)));
         }
@@ -1022,16 +1037,14 @@ impl LayoutDriver for CoreLayoutDriver {
         let parent_key = parent
             .map(|p| self.key_of(p).ok_or(CoreFault::StaleSlot))
             .transpose()?;
-        let space = root_space.unwrap_or_default();
+        let meta_space = match parent {
+            Some(p) if kind.is_top_layer() => Some(self.document(p).ok_or(CoreFault::StaleSlot)?.1),
+            _ => root_space,
+        };
+        let space = meta_space.unwrap_or_default();
         if parent.is_none() {
             self.set_viewport_space(space);
         }
-        let modal = kind.is_top_layer() && parent.is_some();
-        let meta_space = if modal {
-            Some(self.viewport_space)
-        } else {
-            root_space
-        };
         let (key, viewport, shared, first_line) =
             self.new_box(id, kind, style, &text, parent_key, space)?;
         let was_root = viewport.is_some();
@@ -1160,16 +1173,15 @@ impl LayoutDriver for CoreLayoutDriver {
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
         let was_baseline = meta.style.align == exact_core::style_ir::Align::Baseline;
-        let font_changed = self.uses_measured_leaf(kind)
+        let remeasure = self.uses_measured_leaf(kind)
             && (meta.leaf_stale
                 || font_size(kind, &meta.style) != font_size(kind, style)
-                || (self.typography.is_some()
-                    && meta.style.measurement_typography() != style.measurement_typography()));
-        let text_copy = if font_changed {
-            Some(meta.text.clone())
-        } else {
-            None
-        };
+                || if self.typography.is_some() {
+                    meta.style.measurement_typography() != style.measurement_typography()
+                } else {
+                    matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+                        && meta.style.text_transform() != style.text_transform()
+                });
         self.save_meta(id);
         let (shared, box_style) = self.styled_for(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared;
@@ -1192,13 +1204,8 @@ impl LayoutDriver for CoreLayoutDriver {
                 }
             }
         }
-        if let Some(text) = text_copy {
-            let (leaf, cell) = self.make_leaf(id, kind, style, &text);
-            self.job.txn_set_leaf(key, Some(leaf));
-            let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
-            meta.first_line = Some(cell);
-            meta.leaf_stale = false;
-            self.releafed.push(id);
+        if remeasure {
+            self.refresh_leaf(id, key);
         } else {
             self.sync_inline_style(id, key, kind, style);
         }
@@ -1339,20 +1346,22 @@ impl LayoutDriver for CoreLayoutDriver {
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
             return Ok(());
         };
-        if meta.root_space() == Some(space) {
+        if meta.parent.is_some() {
+            // A promoted top-layer child already had its own solver viewport.
+            self.save_meta(id);
+            self.nodes.find_mut(&slot_key(id)).unwrap().parent = None;
+        } else if meta.root_space() == Some(space) {
             return Ok(());
         }
-        let viewport = meta.viewport();
-        let is_doc_root = meta.parent.is_none();
-        self.save_meta(id);
-        self.nodes.find_mut(&slot_key(id)).unwrap().root_mut().space = Some(space);
-        if let Some(viewport) = viewport {
-            self.job.txn_set_style(viewport, viewport_style(space));
+        self.set_viewport_space(space);
+        self.resize_root(id, space)?;
+        for i in 0..self.roots.len() {
+            let slot = self.roots[i];
+            if slot != id && self.document(slot).is_some_and(|(root, _)| root == id) {
+                self.resize_root(slot, space)?;
+            }
         }
-        if is_doc_root {
-            self.resize_modal_blocks(space)?;
-            self.restyle_math_nodes()?;
-        }
+        self.restyle_math_nodes()?;
         Ok(())
     }
 

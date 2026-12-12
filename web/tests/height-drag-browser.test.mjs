@@ -46,7 +46,7 @@ ${press ? '      text (presses.toString()) testId="presses"\n' : ''}${routes ? '
       for item in range(${count}) key=item
         text "retained" testId="sibling"
 ${removed || invalidated ? '      button press=remove testId="remove"\n        text "Change"\n' : ''}${removed ? '      if shown\n' : ''}${keyed ? '      for row in [1] key=row\n' : ''}${indent}column id="sheet" ${press ? 'role="button" aria-label="Sheet" press=hit ' : ''}testId="sheet" height=sheetPx width=260 position="absolute" bottom=0 left=0 box-sizing=${sizing} background-color="#ddeeff" transition="none"${bounds ? ' min-height=180 max-height=390' : ''}
-${indent}  column heightDragFor="sheet" heightrelease=snap testId="handle" height=40 width=160 touch-action="none" background-color="#8899aa"
+${indent}  column heightDragFor="sheet" heightrelease=snap testId="handle" height=40 width=160 background-color="#8899aa"
 ${marker ? '      text "function attachHeightDrag(handle, deliver) {" testId="marker"\n' : ''}`;
 }
 
@@ -608,7 +608,6 @@ function transitionSource(declaration, {drag = false, done = false, count = 8, u
   refused = false, travel = 120, bounds = false, routed = false, later = false, onlyDrag = false} = {}) {
   const routing = routed ? 'routes nav\n  tab home "/" render=build\n    detail "/detail" render=build\n  tab other "/other" render=build\n  notfound render=build\n\n' : '';
   const binding = drag ? 'sheetPx' : `(done ? 200 : ${200 + travel})`;
-  if (drag && declaration === '') declaration = 'none';
   const destination = routed ? 'stop(height + velocity * 0.15)' : 'stop(0)';
   const scripts = drag ? `fn stop(projected: number): number = projected < 300 ? 200 : ${routed ? 400 : 200 + travel}\nfn changeStop(projected: number): number = projected < 300 ? ${later ? 240 : 200} : ${200 + travel}\n\n` : '';
   const countRelease = refused ? 'released / (height - height)' : 'released + 1';

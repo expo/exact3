@@ -2,9 +2,10 @@ component App:
   state n = 0
   state m = 0
   derive d = n * 2
-  derive e = d + 1
+  derive e = m == 2 ? d : d + 1
   action go:
-    n = 1
+    if m == 1:
+      n = 1
     m = e
   view:
     button "go" press=go testId="go"

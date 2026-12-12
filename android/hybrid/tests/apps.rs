@@ -250,9 +250,13 @@ fn notes_list_detail_save_and_back_through_the_wire() {
     let refresh = one(p.requests());
     assert_eq!(refresh.url, "https://notes.example/notes");
 
-    // Back uncovers the list: the same rows are reachable and live again.
+    assert!(p.session.set_dark(true));
+    assert!(p.pump()[0].whole);
+    occluded(&p.mirror, &["row-1", "list"]).unwrap();
+    // Back uncovers the list even after a theme change republished the hidden rows.
     assert!(p.session.back(3));
     p.pump();
+    assert!(p.mirror.painted().contains(&row1));
     p.reply(&refresh, "notes-saved.json");
     shows(&p, "list", &["Groceries", "Ideas, sorted"]).unwrap();
     assert!(
@@ -426,10 +430,14 @@ mod shop {
         p.reply(&req, "product-breakwater.json");
         shows(&p, "product-title", &["Breakwater Jacket"]).unwrap();
 
+        assert!(p.session.set_dark(true));
+        assert!(p.pump()[0].whole);
+        occluded(&p.mirror, &["best-seller-0", "home-scroll"]).unwrap();
         // Back uncovers Home with its rows live again.
         assert!(p.session.back(2));
         p.pump();
         shows(&p, "best-seller-0", &["Breakwater Jacket", "$142.37"]).unwrap();
+        assert!(p.mirror.painted().contains(&best));
         assert!(!p.mirror.occluded(best));
         assert!(area(&p.mirror, tabs) > 0.0, "the tab bar returns with Home");
 

@@ -9,115 +9,107 @@
 
 use super::{path, WALKS};
 use crate::LowerError;
-use contract_syntax::{Expr, FnDecl, Node};
+use contract_syntax::{Expr, FnDecl, Node, Span};
 use contract_types::{infer, Ref, Scope, Shapes, Ty};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How deep a `fn` calling a `fn` is followed to a walk of its parameter.
 const DEPTH: usize = 4;
 
 struct Own<'a> {
     fns: &'a [FnDecl],
+    walked: BTreeMap<(usize, usize), Vec<usize>>,
     shapes: &'a Shapes,
     /// The file's own shapes: a router's tabs are records too, but each of
     /// their rows is a screen.
     declared: BTreeSet<&'a str>,
-    seen: BTreeSet<(u32, u32, u32, u32)>,
+    seen: BTreeSet<Span>,
     out: Vec<LowerError>,
 }
 
-/// The receiver as written when `e` walks one: a roster walk's first
-/// argument, or an argument a `fn` walks, as its parameter.
-fn walked<'e>(e: &'e Expr, fns: &[FnDecl], depth: usize) -> Vec<(&'e Expr, String)> {
-    let Expr::Call(name, args, _) = e else {
-        return Vec::new();
-    };
-    if WALKS.contains(&name.as_str()) {
-        let how = if contract_syntax::idioms::is_method(name) {
-            format!("`.{name}`")
-        } else {
-            format!("`{name}(…)`")
-        };
-        return args.first().map(|a| (a, how)).into_iter().collect();
-    }
-    let Some(f) = fns.iter().find(|f| &f.name == name).filter(|_| depth > 0) else {
-        return Vec::new();
-    };
-    args.iter()
-        .zip(&f.params)
-        .filter(|(_, p)| walks(&f.body, &p.name, fns, depth - 1))
-        .map(|(a, _)| (a, format!("`{name}(…)`")))
-        .collect()
-}
-
-/// Whether `e` walks the parameter `name` (never rebound in a `fn` body
-/// but by an arrow, `let` or `match`, which are followed as `rows::reads`
-/// follows them).
-fn walks(e: &Expr, name: &str, fns: &[FnDecl], depth: usize) -> bool {
-    if walked(e, fns, depth)
-        .iter()
-        .any(|(a, _)| matches!(a, Expr::Ident(n, _) if n == name))
-    {
-        return true;
-    }
-    e.scoped_operands()
-        .any(|(x, binds)| !binds.contains(name) && walks(x, name, fns, depth))
-}
-
 impl Own<'_> {
-    /// The walks `e` makes of a list in `rows` (each enclosing `for`'s list
-    /// as written, and the name it starts from).
+    /// Argument positions walked by this call. A short call chain can reach a
+    /// walk past a longer chain's limit, so key by function and remaining depth.
+    fn receivers(&mut self, name: &str, depth: usize) -> &[usize] {
+        if WALKS.contains(&name) {
+            return &[0];
+        }
+        if depth == 0 {
+            return &[];
+        }
+        let Some(i) = self.fns.iter().position(|f| f.name == name) else {
+            return &[];
+        };
+        let key = (i, depth);
+        if !self.walked.contains_key(&key) {
+            let f = &self.fns[i];
+            let indices = f
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| self.walks(&f.body, &p.name, depth - 1).then_some(i))
+                .collect();
+            let previous = self.walked.insert(key, indices);
+            debug_assert!(previous.is_none());
+        }
+        &self.walked[&key]
+    }
+
+    fn walks(&mut self, e: &Expr, param: &str, depth: usize) -> bool {
+        if let Expr::Call(name, args, _) = e {
+            if self
+                .receivers(name, depth)
+                .iter()
+                .any(|&i| matches!(args.get(i), Some(Expr::Ident(n, _)) if n == param))
+            {
+                return true;
+            }
+        }
+        e.scoped_operands()
+            .any(|(x, binds)| !binds.contains(param) && self.walks(x, param, depth))
+    }
+
     fn expr(&mut self, e: &Expr, rows: &[(String, String)]) {
-        for (receiver, how) in walked(e, self.fns, DEPTH) {
-            let Some((list, _)) = path(receiver) else {
-                continue;
-            };
-            if rows.iter().any(|(l, _)| *l == list) {
-                let span = e.span();
-                if self
-                    .seen
-                    .insert((span.source_id, span.line, span.col, span.end_col))
-                {
+        if rows.is_empty() {
+            return;
+        }
+        if let Expr::Call(name, args, span) = e {
+            let list = self
+                .receivers(name, DEPTH)
+                .iter()
+                .filter_map(|&i| path(args.get(i)?))
+                .find(|(list, _)| rows.iter().any(|(l, _)| l == list));
+            if let Some((list, _)) = list {
+                if self.seen.insert(*span) {
+                    let how = if WALKS.contains(&name.as_str())
+                        && contract_syntax::idioms::is_method(name)
+                    {
+                        format!("`.{name}`")
+                    } else {
+                        format!("`{name}(…)`")
+                    };
                     self.out.push(LowerError {
                         id: "lower-row-own-list",
                         message: format!(
                             "each row of `{list}` walks `{list}` ({how}), so a row's work grows with the list: an update walks every row times every item, and past 65,536 list steps the row's binding is unset; count what a row needs once, in the data module, giving each row the field it reads (an offset, a position)"
                         ),
-                        span,
+                        span: *span,
                     });
                 }
             }
         }
         for (x, binds) in e.scoped_operands() {
-            let binds: Vec<&str> = binds.iter().collect();
-            self.expr(x, &without(rows, &binds));
+            if binds.is_empty() {
+                self.expr(x, rows);
+            } else {
+                self.expr(x, &without(rows, &binds.iter().collect::<Vec<_>>()));
+            }
         }
     }
 
     fn nodes(&mut self, nodes: &[Node], scope: &Scope, rows: &[(String, String)]) {
         for node in nodes {
             match node {
-                Node::Element {
-                    positional,
-                    attrs,
-                    children,
-                    ..
-                } => {
-                    for e in positional.iter().chain(attrs.iter().map(|a| &a.value)) {
-                        self.expr(e, rows);
-                    }
-                    self.nodes(children, scope, rows);
-                }
-                Node::When {
-                    cond,
-                    then,
-                    otherwise,
-                    ..
-                } => {
-                    self.expr(cond, rows);
-                    self.nodes(then, scope, rows);
-                    self.nodes(otherwise, scope, rows);
-                }
                 Node::Each {
                     var,
                     index,
@@ -163,17 +155,9 @@ impl Own<'_> {
                     none_scope.push_region(None);
                     self.nodes(none, &none_scope, rows);
                 }
-                Node::MatchArms {
-                    subject,
-                    outcome,
-                    arms,
-                    ..
-                } => {
-                    self.expr(subject, rows);
-                    if let Some(o) = outcome {
-                        if let Some(g) = &o.gate {
-                            self.expr(g, rows);
-                        }
+                Node::MatchArms { arms, .. } => {
+                    for e in node.exprs() {
+                        self.expr(e, rows);
                     }
                     for arm in arms {
                         let mut within = scope.clone();
@@ -205,30 +189,22 @@ impl Own<'_> {
                     within.push(vec![(name.clone(), Ref::Local(0), ty)]);
                     self.nodes(body, &within, &without(rows, &[name.as_str()]));
                 }
-                Node::WithStyle { attrs, body, .. } => {
-                    for a in attrs {
-                        self.expr(&a.value, rows);
-                    }
-                    self.nodes(body, scope, rows);
-                }
                 Node::Section {
                     attrs, when, body, ..
                 } => {
-                    for a in attrs {
-                        self.expr(&a.value, rows);
-                    }
-                    if let Some(w) = when {
-                        self.expr(w, rows);
+                    for e in attrs.iter().map(|a| &a.value).chain(when) {
+                        self.expr(e, rows);
                     }
                     self.nodes(body, scope, rows);
                 }
-                Node::Use { args, children, .. } => {
-                    for a in args {
-                        self.expr(&a.value, rows);
+                _ => {
+                    for e in node.exprs() {
+                        self.expr(e, rows);
                     }
-                    self.nodes(children, scope, rows);
+                    for children in node.child_lists() {
+                        self.nodes(children, scope, rows);
+                    }
                 }
-                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }
@@ -244,19 +220,19 @@ fn without(rows: &[(String, String)], binds: &[&str]) -> Vec<(String, String)> {
 
 /// `lower-row-own-list`'s sites in the expanded root's view.
 pub(super) fn own_list(checked: &contract_types::Checked<'_>) -> Vec<LowerError> {
+    let file = checked.file;
+    if file.shapes.is_empty() {
+        return Vec::new();
+    }
     let root = &checked.expanded.root;
     let Some(types) = checked.types.components.first() else {
         return Vec::new();
     };
     let mut own = Own {
-        fns: &checked.file.fns,
+        fns: &file.fns,
+        walked: BTreeMap::new(),
         shapes: &checked.types.shapes,
-        declared: checked
-            .file
-            .shapes
-            .iter()
-            .map(|s| s.name.as_str())
-            .collect(),
+        declared: file.shapes.iter().map(|s| s.name.as_str()).collect(),
         seen: BTreeSet::new(),
         out: Vec::new(),
     };

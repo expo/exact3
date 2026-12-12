@@ -144,6 +144,7 @@ grow = [
   [29, "Resolve opaque binding:<id> sites in web.static-required diagnostics to authored style/prop names and add resource-to-derive fix hint in web/src/census.rs."],
   [12, "Skip Origin::Builtin (`exact:*`) inputs in web/src/lib.rs, handle `exact:*` paths in dev provenance, and include the offending path in web.input-invalid (#383)."],
   [1027, "Implement pay-for-use Web <video>/<audio> playback and gallery transition controller (web/src/media.{rs,js}, UrlSink::MediaSrc, media events, asset hashing) and Web app-owned native views & modules (modules/web/index.js bundling, NativeProps lowering, mountView/unmountView, load/message events) at +0 B on apps/hello (LLP 1042, LLP 1024)."],
+  [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
 ]
 
 [[piece]]
@@ -230,6 +231,7 @@ grow = [
   [85, "Collect bundled .ttf/.otf fonts for UIAppFonts, delegate shared font-stacks.json serialization, and gate custom-font stamping in apple/stamp (LLP 1019)."],
   [81, "Traverse compiled-once component/slot/arm boundaries in apple/stamp ancestry and vector_sites, and enforce component-wise symlink confinement in collect_bundled_fonts."],
   [15, "Fail closed in apple/stamp when a prebuilt host cannot stamp app-owned Swift native views (LLP 1024)."],
+  [21, "Mark SVG descendants in plan order when no arm enters their subtree (LLP 1242 D4)."],
   [117, "Check compiled gesture keys and reorder plans before selecting a prebuilt host (LLP 1242 D4)."],
 ]
 
