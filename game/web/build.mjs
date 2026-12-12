@@ -367,6 +367,13 @@ export function bridgePublication(shape) {
   const { convert: _, ...description } = publication(shape);
   return description;
 }
+export function bridgeSchema({ publications = {}, messagesIn = {}, messagesOut = {} }) {
+  return {
+    publications: Object.fromEntries(Object.entries(publications).map(([name, shape]) => [name, bridgePublication(shape)])),
+    messagesIn,
+    messagesOut,
+  };
+}
 async function hasAssetInput(dir) {
   const names = await readdir(dir).catch(error => {
     if (error.code === 'ENOENT') return [];
@@ -536,7 +543,7 @@ export async function build(argv = process.argv) {
   // Opt-in OS_TEXT OffscreenCanvas 2D bridge, compute staged/custom-hook exports, and deletion-equivalence gate (0 B when unused) add 31 Rust lines, 256 shipped JS lines, and 7 build lines.
   // Page render scale controls (`maxPixelRatio`, `renderScale`, live `renderScale(...)`) add 19 shipped JS lines and 2 build comment lines. The embed handle’s named messages, cancellation fence and live scale add 12 shipped JS lines.
   // Re-queuing a session's unprocessed events before a recoverable refusal (#355) adds 10 Rust lines and 1 build comment line.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1];
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 6];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -758,8 +765,7 @@ export async function build(argv = process.argv) {
   }
   if (argv.includes('--seed-home-path')) await writeFile(`${dist}/fixture.wasm`, Buffer.concat([wasm, Buffer.from(homedir())]));
   if (game.embed) {
-    const publications = Object.fromEntries(Object.entries(schemaValues.publications ?? {}).map(([name, shape]) => [name, bridgePublication(shape)]));
-    const manifest = { files: [...files, 'names.json', 'refusals.json', 'bridge.json', ...(game.assets ? await runtimeAssets(dist) : [])], recordBytes: 262144, packetBytes: 65536, publications, command: game.embed.command };
+    const manifest = { files: [...files, 'names.json', 'refusals.json', 'bridge.json', ...(game.assets ? await runtimeAssets(dist) : [])], recordBytes: 262144, packetBytes: 65536, ...bridgeSchema(schemaValues), command: game.embed.command };
     await writeFile(`${dist}/bridge.json`, JSON.stringify(manifest) + '\n'); files.push('bridge.json');
   }
   for (const name of [...files, 'refusals.json']) assert(!(await readFile(`${dist}/${name}`)).includes(Buffer.from(homedir())), `home path in ${name}; fix: remap compiler paths`);

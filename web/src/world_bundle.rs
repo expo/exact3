@@ -6,6 +6,12 @@ use std::{collections::BTreeMap, path::Path};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
+#[derive(Debug, Clone)]
+pub(super) struct Delivery {
+    pub(super) url: String,
+    pub(super) messages: BTreeMap<String, serde_json::Value>,
+}
+
 pub(super) fn select(
     plan: &Plan,
     name: &str,
@@ -14,7 +20,7 @@ pub(super) fn select(
     inputs: &mut Files,
     assets: &mut Files,
     static_only: bool,
-) -> Result<Option<(usize, String, String)>, String> {
+) -> Result<Option<(usize, String, Delivery)>, String> {
     let mut sites = plan.nodes.iter().enumerate().filter_map(|(site, node)| {
         let surface = plan.surface(node.surface?);
         (plan.str(surface.name) == name).then_some((site, surface))
@@ -67,7 +73,7 @@ pub(super) fn publish(
     dir: &str,
     inputs: &mut Files,
     assets: &mut Files,
-) -> Result<String, String> {
+) -> Result<Delivery, String> {
     let root = Directory::root(app.to_str().ok_or("app path must be UTF-8")?, false)
         .map_err(|e| e.to_string())?;
     let (parent, leaf) = root.parent(dir, false).map_err(|e| format!("{dir}: {e}"))?;
@@ -80,6 +86,8 @@ pub(super) fn publish(
     #[derive(serde::Deserialize)]
     struct Bridge {
         files: Vec<String>,
+        #[serde(default, rename = "messagesIn")]
+        messages: BTreeMap<String, serde_json::Value>,
     }
     let bridge: Bridge =
         serde_json::from_slice(&manifest).map_err(|e| format!("{dir}/bridge.json: {e}"))?;
@@ -112,7 +120,10 @@ pub(super) fn publish(
         inputs.insert(format!("{dir}/{name}"), bytes.clone());
         assets.insert(format!("{prefix}/{name}"), bytes);
     }
-    Ok(format!("/{prefix}/embed.mjs"))
+    Ok(Delivery {
+        url: format!("/{prefix}/embed.mjs"),
+        messages: bridge.messages,
+    })
 }
 
 #[cfg(test)]
@@ -142,7 +153,7 @@ mod tests {
         let stage = || {
             let (mut inputs, mut assets) = (Files::new(), Files::new());
             let url = publish(app.path(), "preview", &mut inputs, &mut assets)?;
-            Ok::<_, String>((url, inputs, assets))
+            Ok::<_, String>((url.url, inputs, assets))
         };
         manifest(&["embed.mjs", "chunks/game.mjs", "bridge.json"]);
         let (url, inputs, assets) = stage().unwrap();

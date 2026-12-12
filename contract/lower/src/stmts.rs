@@ -172,6 +172,20 @@ impl Lowerer<'_> {
                 let at = args.first().map(Expr::span).unwrap_or_default();
                 asm.command(name, arguments(flat.len(), at)?);
             }
+            Stmt::Command { name, args, span } if name == "sendGameMessage" => {
+                let [surface, topic, payload] = args.as_slice() else {
+                    return crate::error::err(
+                        "lower-game-message",
+                        "name a surface, topic and payload",
+                        *span,
+                    );
+                };
+                expr::compile(self, asm, surface, scope, locals)?;
+                expr::compile(self, asm, topic, scope, locals)?;
+                let ty = expr::compile(self, asm, payload, scope, locals)?;
+                asm.number(f64::from(self.ty_id(&ty)?.0));
+                asm.command(self.b.str(name), 4);
+            }
             Stmt::Command { name, args, span } => {
                 // Said beside the rest, not in their place: a design's own
                 // refusal (an axis declared twice) comes first.

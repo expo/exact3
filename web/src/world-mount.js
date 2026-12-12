@@ -29,6 +29,7 @@ function gameOpen(id,name){
       gameStatus(name,false,error);
       wrapper.dispatchEvent(new ErrorEvent('error',{message:String(error)}));
     };
+    /*send{*/state.refused=report;/*}else{*//*}send*/
     try{
       gameStatus(name,true,null);
       const {mount}=await import(gameBundles.get(name));
@@ -47,7 +48,20 @@ function gameOpen(id,name){
           if(problem)wrapper.dispatchEvent(new ErrorEvent('error',{message:String(problem)}));
         },
         onMessage(topic,payload){
-          if(current())wrapper.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({topic,payload})}));
+          if(!current())return;
+          let data;
+          try{
+            data=JSON.stringify({topic,payload},(_,value)=>{
+              if(typeof value==='bigint'){
+                const number=Number(value);
+                if(!Number.isSafeInteger(number))throw Error(topic+' requires a safe integer');
+                return number;
+              }
+              if(typeof value==='number'&&!Number.isFinite(value))throw Error(topic+' requires a finite number');
+              return value;
+            });
+          }catch(error){report(error);return;}
+          wrapper.dispatchEvent(new MessageEvent('message',{data}));
         },
         onError:report,onRefused:report
       });

@@ -277,6 +277,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // The inverse of a canvas's `message=`: `postMessage(text, "world")` queues
     // text into the surface of that name, delivered in order, never coalesced.
     "postMessage",
+    "sendGameMessage",
     // `event.preventDefault()` for the `key` or `wheel` event that ran the
     // action: the host skips its default action, the key's or the scroll;
     // for `beforeunload`, the window stays open (docs/contract-grammar.md#events).

@@ -41,6 +41,7 @@ pub(crate) struct Selection {
     /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1243.001` D4).
     activation_gated_handler: bool,
     pub(crate) post_message: bool,
+    pub(crate) game_message: bool,
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -140,6 +141,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setScheme" => seen.scheme = true,
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
+                "sendGameMessage" => seen.game_message = true,
                 _ if plan.facts.modules.has_operation(name) => {}
                 _ => {
                     seen.browser = true;
@@ -281,6 +283,9 @@ pub(crate) fn lower(
             _ => Err("openWindow needs a url and optional reuse flag".into()),
         };
     }
+    if name == "sendGameMessage" {
+        return crate::world::send(plan, args);
+    }
     if name == "postMessage" && plan.facts.worlds.enabled() {
         let [text, target] = args else {
             return Err("postMessage needs a command string and a surface target".into());
@@ -370,7 +375,7 @@ pub(crate) fn lower(
 
 impl Selection {
     fn ordered(&self) -> bool {
-        self.focus || self.blur || self.event_commands || self.post_message
+        self.focus || self.blur || self.event_commands || self.post_message || self.game_message
     }
 }
 
