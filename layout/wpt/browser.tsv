@@ -109,6 +109,7 @@ css/css-flexbox/flex-base-size-ignores-min-max-width-001.html	pass	4	1
 css/css-flexbox/flex-base-size-ignores-min-max-width-002.html	pass	4	1
 css/css-flexbox/flex-basis-014.html	pass	9	1
 css/css-flexbox/flex-basis-min-content-dynamic-001.html	pass	1	1
+css/css-flexbox/flex-item-min-max-width-intrinsic-contribution-001.html	pass	2	1
 css/css-flexbox/flex-item-percentage-height-img-001.html	pass	2	1
 css/css-flexbox/flex-minimum-height-flex-items-012.html	pass	1	1
 css/css-flexbox/flex-minimum-size-001.html	pass	6	1
@@ -136,7 +137,10 @@ css/css-flexbox/intrinsic-size/col-wrap-004.html	pass	1	1
 css/css-flexbox/intrinsic-size/col-wrap-005.html	pass	1	1
 css/css-flexbox/intrinsic-size/col-wrap-010.html	pass	1	1
 css/css-flexbox/intrinsic-size/col-wrap-baseline-001.html	pass	4	1
+css/css-flexbox/intrinsic-size/col-wrap-dynamic-002.html	pass	2	1
 css/css-flexbox/intrinsic-size/col-wrap-grid-item-001.html	pass	1	1
+css/css-flexbox/intrinsic-size/col-wrap-percentage-001.html	pass	1	1
+css/css-flexbox/intrinsic-size/percentage-gap-001.html	pass	2	1
 css/css-flexbox/multiline-min-max.html	pass	14	1
 css/css-flexbox/multiline-min-preferred-width.html	pass	1	1
 css/css-flexbox/orthogonal-writing-modes-and-intrinsic-sizing.html	pass	2	1
