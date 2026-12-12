@@ -26,6 +26,7 @@ mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
 #[cfg(target_os = "android")]
 pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
+pub use ffi::provider::{VulkanBinding, VulkanProvider};
 pub use ffi::{VulkanAdapter, clock::monotonic_ns};
 mod generation;
 mod hazards;

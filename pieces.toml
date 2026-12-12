@@ -1629,6 +1629,7 @@ grow = [
     [1182, "LLP 1232.001 D1-D5: real capability admission across Metal, Vulkan (incl. F16 SPIR-V and lazily allocated transients), WebGPU ring, and wgpu, plus submission-owned per-pass TimestampQueries on Metal, Vulkan, and opt-in Web."],
     [1543, "LLP 1232.002 D1-D5: cross-executor compute, read-write storage, mip views, ReadBuffer, Metal FILE_VERSION=4 workgroup_size, Vulkan GLCompute/COMPUTE_SHADER hazards/LocalSize preflight, shared binding_kind_compatible, and EXACT_GPU_COMPUTE-gated WebGPU ring compute."],
     [5, "Reconcile LLP 1232.001/1232.002 with LLP 1226.001/1226.002 Vulkan present drawer and zero_compressed_image plus MetalStageSlots workgroup_size in quads manifest."],
+    [99, "LLP 1187.003 D1: optional runtime creation hooks with mandatory Vulkan adapter selection."],
 ]
 
 [[piece]]

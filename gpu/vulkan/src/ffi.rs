@@ -2,6 +2,8 @@
 #![allow(unsafe_code)]
 
 pub(crate) mod adapter;
+pub(super) mod provider;
+use provider::VulkanProvider;
 mod buffer;
 pub(super) use buffer::Buffer;
 pub(super) mod clock;
@@ -67,6 +69,7 @@ pub(super) type Result<T> = std::result::Result<T, vk::Result>;
 pub(super) type Diagnostics = Mutex<Vec<String>>;
 
 struct Instance {
+    external: bool,
     api: u32,
     raw: ash::Instance,
     messenger: vk::DebugUtilsMessengerEXT,
@@ -123,6 +126,7 @@ impl Instance {
     fn open(
         validation: bool,
         platform: Option<SurfacePlatform>,
+        provider: Option<&dyn VulkanProvider>,
     ) -> std::result::Result<Self, String> {
         // SAFETY: The platform Vulkan loader stays live through the version query
         // and Instance retains it for its whole lifetime.
@@ -137,7 +141,14 @@ impl Instance {
         if api < vk::API_VERSION_1_1 {
             return Err("Vulkan 1.1 loader required; fix: update the Vulkan loader".into());
         }
-        let api = api.min(vk::make_api_version(0, 1, 3, 4095));
+        let mut api = api.min(vk::make_api_version(0, 1, 3, 4095));
+        if let Some(provider) = provider {
+            let selected = provider.api_version(api)?;
+            if !(vk::API_VERSION_1_1..=api).contains(&selected) {
+                return Err("runtime Vulkan version outside the supported range".into());
+            }
+            api = selected;
+        }
         #[cfg(test)]
         let api = crate::profile_tests::api(api);
         let diagnostics = Arc::new(Diagnostics::default());
@@ -221,14 +232,27 @@ impl Instance {
                 .push_next(&mut settings)
                 .push_next(&mut creation_messenger);
         }
-        // SAFETY: Info, names and callback data stay live through creation and instance destruction.
-        let raw = unsafe { entry.create_instance(&info, None) }
-            .map_err(|e| format!("create Vulkan instance: {e:?}; fix: provide a Vulkan 1.1 loader and any requested layer"))?;
+        let raw = if let Some(provider) = provider {
+            // SAFETY: The entry and callback data move into Instance. The provider
+            // transfers the instance and uses this entry's dispatch table.
+            unsafe {
+                let handle = provider.create_instance(&entry, &info)?;
+                if handle == vk::Instance::null() {
+                    return Err("runtime returned a null Vulkan instance".into());
+                }
+                ash::Instance::load(entry.static_fn(), handle)
+            }
+        } else {
+            // SAFETY: The owned entry and callback data outlive the instance.
+            unsafe { entry.create_instance(&info, None) }
+                .map_err(|e| format!("create Vulkan instance: {e:?}; fix: provide a Vulkan 1.1 loader and any requested layer"))?
+        };
         // Enabling the messenger that collects these diagnostics is itself reported once.
         diagnostics.lock().unwrap().retain(|m| {
             !m.contains("BestPractices-vkCreateInstance-specialuse-extension-debugging")
         });
         let mut instance = Self {
+            external: provider.is_some(),
             api,
             raw,
             messenger: vk::DebugUtilsMessengerEXT::null(),
@@ -334,7 +358,7 @@ impl VulkanAdapter {
         requested: Capabilities,
         platform: Option<SurfacePlatform>,
     ) -> std::result::Result<Self, String> {
-        let instance = Rc::new(Instance::open(validation, platform)?);
+        let instance = Rc::new(Instance::open(validation, platform, None)?);
         let adapter = Adapter::select::<M>(&instance, timeline, requested)?;
         Ok(Self {
             instance,
@@ -368,7 +392,7 @@ impl VulkanAdapter {
         cache: &[u8],
     ) -> std::result::Result<(crate::GraphicsQueue<M>, Option<vk::Result>), String> {
         let (cx, refused) =
-            Context::on_adapter::<M>(self.instance, self.adapter, self.requested, cache)?;
+            Context::on_adapter::<M>(self.instance, self.adapter, self.requested, cache, None)?;
         let device = crate::GraphicsQueue::<M>::from_context(
             cx,
             self.requested,
@@ -385,7 +409,7 @@ impl Context {
         fenced: bool,
         requested: Capabilities,
     ) -> std::result::Result<Rc<Self>, String> {
-        let mut instance = Instance::open(true, Some(SurfacePlatform::Headless))?;
+        let mut instance = Instance::open(true, Some(SurfacePlatform::Headless), None)?;
         // A fixed FIFO swapchain can pass maintenance fences without requesting a list
         // of switchable modes, even on a headless surface with an empty compatibility list.
         instance.fixed_fifo = fenced;
@@ -408,8 +432,11 @@ impl Context {
         timeline: bool,
         requested: Capabilities,
     ) -> std::result::Result<Rc<Self>, String> {
+        if instance.external {
+            return Err("recreate the runtime session and Vulkan device together".into());
+        }
         let a = Adapter::select::<M>(&instance, timeline, requested)?;
-        Self::on_adapter::<M>(instance, a, requested, &[]).map(|(cx, _)| cx)
+        Self::on_adapter::<M>(instance, a, requested, &[], None).map(|(cx, _)| cx)
     }
 
     fn on_adapter<M: crate::Mode>(
@@ -417,9 +444,10 @@ impl Context {
         a: Adapter,
         requested: Capabilities,
         cache: &[u8],
+        provider: Option<&dyn VulkanProvider>,
     ) -> std::result::Result<(Rc<Self>, Option<vk::Result>), String> {
         let platform = instance.platform;
-        let (raw, queue) = a.create::<M>(&instance, requested)?;
+        let (raw, queue) = a.create::<M>(&instance, requested, provider)?;
         let extensions = Extensions::load(a.profile, &instance.raw, &raw);
         let wsi = platform.map(|_| swapchain::Wsi::new(&instance, &raw, &a));
         let mut device = Self {

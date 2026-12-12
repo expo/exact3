@@ -50,7 +50,7 @@ impl Adapter {
         choose(candidates.collect())
     }
 
-    fn probe<M: crate::Mode>(
+    pub(super) fn probe<M: crate::Mode>(
         instance: &Instance,
         physical: vk::PhysicalDevice,
         timeline: bool,
@@ -214,6 +214,7 @@ impl Adapter {
         &self,
         instance: &Instance,
         requested: Capabilities,
+        provider: Option<&dyn VulkanProvider>,
     ) -> std::result::Result<(ash::Device, vk::Queue), String> {
         let p = self.profile;
         debug_assert!(p.grant(requested).is_ok(), "granted before ranking");
@@ -327,10 +328,18 @@ impl Adapter {
         }
         // SAFETY: All requested features, extensions and the queue were reported by this adapter.
         let made = unsafe {
-            let raw = instance
-                .raw
-                .create_device(self.physical, &info, None)
-                .map_err(|e| format!("create Vulkan device: {e:?}"))?;
+            let raw = if let Some(provider) = provider {
+                let handle = provider.create_device(&instance._entry, self.physical, &info)?;
+                if handle == vk::Device::null() {
+                    return Err("runtime returned a null Vulkan device".into());
+                }
+                ash::Device::load(instance.raw.fp_v1_0(), handle)
+            } else {
+                instance
+                    .raw
+                    .create_device(self.physical, &info, None)
+                    .map_err(|e| format!("create Vulkan device: {e:?}"))?
+            };
             let queue = raw.get_device_queue(self.family, 0);
             (raw, queue)
         };
