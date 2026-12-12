@@ -417,6 +417,7 @@ grow = [
   [6, "Share session feedback and defer hardware checks until the first cue (LLP 1226.002 D3.1)."],
   [-15, "Select the worker cue mailbox only for haptic actions and pass the product to its archive recipe (LLP 1226.002 D3.1)."],
   [-1, "Use the worker mailbox wake for haptic-only turns (LLP 1250.001 D3)."],
+  [15, "Select the command drain and worker mailbox from the same compiled plan (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

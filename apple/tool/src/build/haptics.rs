@@ -200,6 +200,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const PLAY: &str = r#"component App:
+  action play:
+    haptic("success")
+  view:
+    button "Play" press=play
+"#;
+
     const MIXED: &str = r#"{"Version":1,"Pattern":[
         {"Event":{"Time":0,"EventType":"HapticTransient"}},
         {"Event":{"Time":0,"EventType":"AudioCustom","EventWaveformPath":"haptics/tap.wav"}}
@@ -227,16 +234,7 @@ mod tests {
         assert_eq!(issue.key.as_deref(), Some("apple.haptics"));
         assert!(issue.message.contains("haptic action"), "{issue:?}");
         let source = app.join("app.contract");
-        fs::write(
-            &source,
-            r#"component App:
-  action play:
-    haptic("success")
-  view:
-    button "Play" press=play
-"#,
-        )
-        .unwrap();
+        fs::write(&source, PLAY).unwrap();
         let active = contract::compile_path(&source).unwrap();
         check(&active).unwrap();
         let preflight = || crate::build::resident::Resident::preflight("harvest", app);
@@ -262,14 +260,23 @@ mod tests {
         };
         let mut product =
             core_product::Selected::of(&BuildAction::LinkOwn(core_product::Own::Core));
-        for needed in [false, true] {
-            product.worker_haptics = needed;
+        let active = contract::compile(PLAY).unwrap();
+        let silent = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+        for (plan, worker, commands) in [
+            (&active, true, true),
+            (&silent, true, false),
+            (&active, false, true),
+        ] {
+            assert_eq!(
+                product.select_haptic_commands(plan, worker, false),
+                commands
+            );
             for piece in ["shown", "inputs"] {
                 let (_, args) =
                     core_product::command(out.path(), options, ("rust", piece), &product).unwrap();
                 assert_eq!(
                     args.iter().any(|arg| arg == "--features=worker-haptics"),
-                    needed
+                    commands && worker
                 );
             }
         }

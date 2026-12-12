@@ -880,8 +880,6 @@ fn build_at(
                 dialogs.is_some(),
             )
         };
-        let haptic_commands =
-            exact_core_plan::haptic_commands_required(&plan) || dynamic_core || resident.is_some();
         let worker_native_hints = native_hints && !uses_transform;
         let worker_engine = swift_hooks::worker_engine_enabled(
             reports,
@@ -921,8 +919,8 @@ fn build_at(
             && !scene_admission
             && dialogs.is_none()
             && selected_inputs.is_some();
+        let haptic_commands = own.select_haptic_commands(&plan, worker_engine, resident.is_some());
         if worker_engine {
-            own.worker_haptics = haptic_commands;
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }

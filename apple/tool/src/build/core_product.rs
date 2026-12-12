@@ -51,7 +51,7 @@ pub(super) struct Selected {
     worlds: bool,
     gestures: bool,
     ibex_carrier: bool,
-    pub(super) worker_haptics: bool,
+    worker_haptics: bool,
     links: Option<String>,
 }
 
@@ -283,6 +283,18 @@ impl Selected {
     /// Whether the product is the stampable `dev-device` dynamic-core host (LLP 1242 D2.2).
     pub(super) fn is_dynamic_core(&self) -> bool {
         self.own == Some(Own::DynamicCore)
+    }
+
+    pub(super) fn select_haptic_commands(
+        &mut self,
+        plan: &exact_plan::Plan,
+        worker: bool,
+        resident: bool,
+    ) -> bool {
+        let needed =
+            exact_core_plan::haptic_commands_required(plan) || self.is_dynamic_core() || resident;
+        self.worker_haptics = worker && needed;
+        needed
     }
 
     /// What names the product apart from the default one; nothing for the default.
