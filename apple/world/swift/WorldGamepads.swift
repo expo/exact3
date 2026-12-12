@@ -131,7 +131,7 @@ final class WorldGamepads {
           changes.append((pad, .init(stamp: Stamp(at: at, order: .max), kind: .left), at))
         }
       }
-      return pads.flatMap { $0.inbox.transfers }
+      return pads.flatMap { $0.inbox.transfers.map { (at: $0.at, mask: $0.mask) } }
     }
     // A callback left on its former queue may predate another pad’s
     // profile time. Only callbacks ahead of it on that queue inherit
@@ -193,18 +193,30 @@ final class WorldGamepads {
     }
     private let key = DispatchSpecificKey<Stream>()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
-    fileprivate final class Setter: @unchecked Sendable {
+    fileprivate final class Move: @unchecked Sendable {
       let old: DispatchQueue
+      let stream: Stream
+      let start: TimeInterval
+      let observed: UInt32
+      var at = ProcessInfo.processInfo.systemUptime
+      var mask: UInt32 = 0
+      var confirmed = false
       weak var controller: GCController?
       weak var input: Buttons?
 
-      init(_ old: DispatchQueue, _ controller: GCController, _ input: Buttons) {
+      init(
+        _ old: DispatchQueue, _ stream: Stream, _ controller: GCController, _ input: Buttons,
+        _ levels: UInt32
+      ) {
         self.old = old
+        self.stream = stream
+        start = input.checkpoint
+        observed = levels
         self.controller = controller
         self.input = input
       }
     }
-    private let setters = NSHashTable<Setter>.weakObjects()
+    private let setters = NSHashTable<Move>.weakObjects()
     private var order: UInt64 = 0
 
     // A new assignment does not move callbacks already on the old queue.
@@ -228,11 +240,11 @@ final class WorldGamepads {
             let stream = old.getSpecific(key: self.key)
           else { return }
           if change.isPrior {
-            let setter = Setter(old, pad, input)
+            let setter = Move(old, stream, pad, input, actual)
             self.setters.add(setter)
-            input.beginMove(setter, from: stream, levels: actual)
+            input.beginMove(setter)
           } else if let destination {
-            input.finishMove(from: stream, to: destination, levels: actual)
+            input.finishMove(to: destination, levels: actual)
           }
         }
       }
@@ -240,12 +252,12 @@ final class WorldGamepads {
 
     // Enqueue the marker as soon as the controller leaves. A nested
     // setter can return to this queue before the outer setter finishes.
-    fileprivate func mark(_ setter: Setter) {
+    fileprivate func mark(_ setter: Move) {
       setters.remove(setter)
       setter.old.async { [weak self, weak setter] in
         guard let self, let setter else { return }
         self.lock.withLock {
-          setter.input?.transfers.removeAll { $0.setter === setter }
+          setter.input?.transfers.removeAll { $0 === setter }
         }
       }
     }
@@ -270,17 +282,16 @@ final class WorldGamepads {
       // The oldest undrained use of this queue owns the callback.
       var start = input?.checkpoint ?? 0
       var end = TimeInterval.infinity
-      if let input, let i = input.transfers.firstIndex(where: { $0.stream === stream }) {
-        let move = input.transfers[i]
+      if let move = input?.transfers.first(where: { $0.stream === stream }) {
         start = move.start
-        if move.phase == .prior {
+        if !move.confirmed {
           // The setter still names this queue. The move cannot precede
           // this callback and may turn out to be a no-op.
-          input.transfers[i].at = max(move.at, stream.last, at)
+          move.at = max(move.at, stream.last, at)
         } else {
           // Only a callback already ahead of this one can move its deadline.
           end = max(move.at, stream.floor)
-          input.transfers[i].at = end
+          move.at = end
         }
       }
       stream.floor = max(stream.floor, start.nextUp)
@@ -322,17 +333,10 @@ final class WorldGamepads {
     private var captured: UInt32 = 0
     private var expected: UInt32 = 0
     fileprivate private(set) var checkpoint: TimeInterval = 0
-    fileprivate struct Move {
-      enum Phase { case prior, changed, draining }
-      let setter: ButtonClock.Setter
-      let stream: ButtonClock.Stream
-      let start: TimeInterval
-      var at = ProcessInfo.processInfo.systemUptime
-      var mask: UInt32
-      var phase = Phase.prior
-    }
-    fileprivate var transfers: [Move] = []
-    private var assigning: Int? { transfers.lastIndex { $0.phase != .draining } }
+    // Setters finish in nesting order. Queue markers can arrive in any
+    // order, even before the corresponding setter finishes.
+    private var assignments: [ButtonClock.Move] = []
+    fileprivate var transfers: [ButtonClock.Move] = []
     let inputs: [GCControllerButtonInput?]
 
     init(_ clock: ButtonClock, _ inputs: [GCControllerButtonInput?]) {
@@ -346,36 +350,35 @@ final class WorldGamepads {
       return value
     }
 
-    fileprivate func beginMove(
-      _ setter: ButtonClock.Setter, from stream: ButtonClock.Stream, levels actual: UInt32
-    ) {
+    fileprivate func beginMove(_ move: ButtonClock.Move) {
       guard accepting else { return }
-      transfers.append(
-        Move(setter: setter, stream: stream, start: checkpoint, mask: expected ^ actual))
+      move.mask = expected ^ move.observed
+      assignments.append(move)
+      transfers.append(move)
     }
 
     // Reserve room before the new assignment for callbacks that another
     // controller could have queued while this setter was in progress.
     fileprivate func confirmMove(to destination: ButtonClock.Stream) {
-      guard let i = assigning, transfers[i].phase == .prior, transfers[i].stream !== destination
+      guard let move = assignments.last, !move.confirmed, move.stream !== destination
       else { return }
-      checkpoint = max(transfers[i].at, transfers[i].stream.joined.nextUp)
-      transfers[i].phase = .changed
+      checkpoint = max(move.at, move.stream.joined.nextUp)
+      // Carry pending levels into a nested assignment without undoing
+      // callbacks already delivered during the prior notification.
+      expected = (expected & ~move.mask) | (move.observed & move.mask)
+      move.confirmed = true
       destination.joined = max(destination.joined, checkpoint)
-      clock.mark(transfers[i].setter)
+      clock.mark(move)
     }
 
-    fileprivate func finishMove(
-      from stream: ButtonClock.Stream, to destination: ButtonClock.Stream, levels actual: UInt32
-    ) {
-      guard let i = assigning, transfers[i].stream === stream else { return }
+    fileprivate func finishMove(to destination: ButtonClock.Stream, levels actual: UInt32) {
       confirmMove(to: destination)
-      guard transfers[i].phase == .changed else {
-        transfers.remove(at: i)
+      guard let move = assignments.popLast() else { return }
+      guard move.confirmed else {
+        transfers.removeAll { $0 === move }
         return
       }
-      transfers[i].phase = .draining
-      transfers[i].mask |= expected ^ actual
+      move.mask |= expected ^ actual
       expected = actual
     }
 
@@ -406,9 +409,9 @@ final class WorldGamepads {
           if source == nil {
             // An external handler owns this button. Its polled level
             // cannot depend on our former queue draining.
-            for i in transfers.indices { transfers[i].mask &= ~bit }
-          } else if down == (expected & bit != 0), let moving = assigning {
-            transfers[moving].mask |= bit
+            for move in transfers { move.mask &= ~bit }
+          } else if down == (expected & bit != 0) {
+            assignments.last?.mask |= bit
           }
           stamp = clock.record(at, on: queue, input: self)
         }
@@ -441,6 +444,7 @@ final class WorldGamepads {
     func close(cancel: Bool) {
       clock.lock.withLock {
         accepting = false
+        assignments.removeAll()
         transfers.removeAll()
         if cancel { pending.removeAll() }
       }

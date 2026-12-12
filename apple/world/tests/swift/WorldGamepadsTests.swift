@@ -788,6 +788,70 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false])
   }
 
+  @MainActor static func earlyMarker(repress: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let middle = DispatchQueue(label: "middle")
+    let new = DispatchQueue(label: "new")
+    pad.handlerQueue = old
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    let button = pad.extendedGamepad!.rightShoulder
+    old.suspend()
+    button.setValue(1)
+    let observation = pad.observe(\.handlerQueue, options: [.new]) { _, _ in
+      old.resume()
+      old.sync {}
+      // The press itself enqueues the marker. Wait for it too.
+      old.sync {}
+    }
+    pad.handlerQueue = middle
+    observation.invalidate()
+    input.sample()
+    precondition(world.taps == [true])
+    middle.suspend()
+    if repress { button.setValue(0) }
+    pad.handlerQueue = new
+    button.setValue(repress ? 1 : 0)
+    new.sync {}
+    input.sample()
+    precondition(world.taps == (repress ? [true] : [true, false]))
+    middle.resume()
+    middle.sync {}
+    input.sample()
+    precondition(world.taps == (repress ? [true, false, true] : [true, false]))
+  }
+
+  @MainActor static func repeatedReturn() {
+    let pad = GCController.withExtendedGamepad()
+    let first = DispatchQueue(label: "first")
+    let second = DispatchQueue(label: "second")
+    pad.handlerQueue = first
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    first.suspend()
+    second.suspend()
+    pad.extendedGamepad!.rightShoulder.setValue(1)
+    var remaining = 3
+    let change: @MainActor @Sendable () -> Void = {
+      remaining -= 1
+      pad.extendedGamepad!.rightShoulder.setValue(remaining == 1 ? 1 : 0)
+      if remaining > 0 { pad.handlerQueue = remaining == 2 ? first : second }
+    }
+    let observation = pad.observe(\.handlerQueue, options: [.new]) { _, _ in
+      MainActor.assumeIsolated { change() }
+    }
+    pad.handlerQueue = second
+    observation.invalidate()
+    first.resume()
+    first.sync {}
+    input.sample()
+    second.resume()
+    second.sync {}
+    input.sample()
+    precondition(world.taps == [true, false, true, false])
+  }
+
   @MainActor static func stampedJoin() {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
@@ -839,20 +903,28 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false])
   }
 
-  @MainActor static func idleQueue() {
+  @MainActor static func idleQueue(pressDuringMove: Bool) {
     let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "idle")
     let active = DispatchQueue(label: "active")
     pad.handlerQueue = old
     let world = World()
     let input = connect(world, NotificationCenter(), [pad])
-    old.suspend()
-    defer { old.resume() }
+    let observation = pad.observe(\.handlerQueue, options: [.prior]) { controller, note in
+      guard note.isPrior else { return }
+      if pressDuringMove {
+        controller.extendedGamepad!.rightShoulder.setValue(1)
+        old.sync {}
+      }
+      old.suspend()
+    }
     pad.handlerQueue = active
-    pad.extendedGamepad!.rightShoulder.setValue(1)
+    observation.invalidate()
+    defer { old.resume() }
+    pad.extendedGamepad!.rightShoulder.setValue(pressDuringMove ? 0 : 1)
     active.sync {}
     input.sample()
-    precondition(world.taps == [true])
+    precondition(world.taps == (pressDuringMove ? [true, false] : [true]))
   }
 
   @MainActor static func lateTap(duringSubmission: Bool) {
@@ -969,7 +1041,8 @@ struct WorldGamepadsTests {
     tiedQueueChanges()
     tiedTaps()
     displacedTap()
-    idleQueue()
+    idleQueue(pressDuringMove: false)
+    idleQueue(pressDuringMove: true)
     lateTap(duringSubmission: false)
     lateTap(duringSubmission: true)
     for pressInside in [false, true] {
@@ -986,6 +1059,9 @@ struct WorldGamepadsTests {
     nestedMove()
     nestedReturn(pressOnOriginal: false)
     nestedReturn(pressOnOriginal: true)
+    earlyMarker(repress: true)
+    earlyMarker(repress: false)
+    repeatedReturn()
     stampedJoin()
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
