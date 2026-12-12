@@ -706,6 +706,42 @@ fn centered_caption_requires_an_explicit_stable_alignment() {
 }
 
 #[test]
+fn centered_caption_uses_the_last_alignment() {
+    use exact_plan::{BindingKind, BindingsRange, NodesId};
+    use exact_schema::StyleId;
+
+    // The compiler folds repeated styles. Give the wire plan both declarations.
+    let mut plan = compile(
+        r#"component App:
+  view:
+    view direction="rtl" text-align="start":
+      button:
+        text "Save" text-align="center"
+"#,
+    );
+    let start = plan
+        .node(NodesId(0))
+        .bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .find(|b| b.kind == BindingKind::Style && b.id == StyleId::TextAlign as u16)
+        .unwrap();
+    let caption = plan.node(NodesId(2));
+    let mut bindings = vec![start];
+    bindings.extend(caption.bindings.iter().map(|id| plan.binding(id)));
+    let at = plan.bindings.len();
+    plan.nodes.to_mut()[2].bindings = BindingsRange {
+        start: at as u32,
+        len: bindings.len() as u32,
+    };
+    plan.bindings.to_mut().extend(bindings);
+    let missing = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+    assert!(missing(&plan).is_empty());
+    plan.bindings.to_mut()[at..].rotate_left(1);
+    assert_eq!(missing(&plan).get("layout.button-text-direction"), Some(&1));
+}
+
+#[test]
 fn computed_direction_above_control_still_refuses_control_inheritance() {
     let source = r##"component App:
   state rtl = false
