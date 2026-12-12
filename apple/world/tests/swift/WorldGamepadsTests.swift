@@ -1076,13 +1076,15 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false, true, false])
   }
 
-  @MainActor static func stampedJoin(shared: Bool) {
+  enum PeerChange { case subscribeBeforePress, subscribeAfterPress, joinAfterPress }
+
+  @MainActor static func stampedJoin(_ change: PeerChange) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let new = DispatchQueue(label: "new")
     a.handlerQueue = old
-    b.handlerQueue = shared ? old : DispatchQueue(label: "other")
+    b.handlerQueue = change == .joinAfterPress ? DispatchQueue(label: "other") : old
     let clock = WorldGamepads.ButtonClock()
     let first = WorldGamepads.Buttons(clock, [])
     let second = WorldGamepads.Buttons(clock, [])
@@ -1093,7 +1095,7 @@ struct WorldGamepadsTests {
       one.invalidate()
       two.invalidate()
     }
-    if shared {
+    if change == .subscribeBeforePress {
       // B marks a subscription before A’s press. A’s release on the
       // next queue must follow that press even with one profile time.
       let time = ProcessInfo.processInfo.systemUptime
@@ -1117,17 +1119,30 @@ struct WorldGamepadsTests {
       precondition(first.snapshot().count == 2 && first.held == 0)
       return
     }
-    // The profile timestamps a press on A’s new queue before B joins
-    // A’s old queue. B’s assignment cannot advance the press.
+    // A press on A’s new queue keeps its time when B later joins or
+    // subscribes on A’s old queue, even inside nested notifications.
     var time = 0.0
     let press: @MainActor @Sendable () -> Void = {
       time = ProcessInfo.processInfo.systemUptime
-      b.handlerQueue = old
+      if change == .subscribeAfterPress {
+        second.listen(1, to: .init())
+      } else {
+        b.handlerQueue = old
+      }
     }
     let observation = a.observe(\.handlerQueue, options: [.new]) { _, _ in
       MainActor.assumeIsolated { press() }
     }
-    a.handlerQueue = new
+    if change == .subscribeAfterPress {
+      let move: @MainActor @Sendable () -> Void = { a.handlerQueue = new }
+      let outer = b.observe(\.handlerQueue, options: [.prior]) { _, note in
+        if note.isPrior { MainActor.assumeIsolated { move() } }
+      }
+      b.handlerQueue = .init(label: "peer")
+      outer.invalidate()
+    } else {
+      a.handlerQueue = new
+    }
     observation.invalidate()
     let stamp = new.sync { clock.lock.withLock { clock.record(time, on: new, input: first) } }
     precondition(stamp.at == time)
@@ -1316,8 +1331,9 @@ struct WorldGamepadsTests {
       nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: true)
     }
     repeatedReturn()
-    stampedJoin(shared: false)
-    stampedJoin(shared: true)
+    stampedJoin(.joinAfterPress)
+    stampedJoin(.subscribeBeforePress)
+    stampedJoin(.subscribeAfterPress)
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)

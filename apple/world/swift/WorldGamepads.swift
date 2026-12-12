@@ -218,8 +218,25 @@ final class WorldGamepads {
         self.input = input
       }
     }
-    private let setters = NSHashTable<Move>.weakObjects()
+    fileprivate let setters = NSHashTable<Move>.weakObjects()
     private var order: UInt64 = 0
+
+    // A nested setter or subscription can run on either side of a queue
+    // change. Read GameController outside the lock, then confirm departures
+    // before reserving any more time on the old queues.
+    fileprivate func withAssignments(
+      refresh: Bool = true, _ body: ([(move: Move, queue: DispatchQueue?)]) -> Void
+    ) {
+      let active = refresh ? lock.withLock { setters.allObjects } : []
+      let assignments = active.map { ($0, $0.controller?.handlerQueue) }
+      lock.withLock {
+        for (setter, queue) in assignments {
+          guard let queue, setter.nextStart == nil, setters.contains(setter) else { continue }
+          setter.input?.confirmMove(to: observe(queue))
+        }
+        body(assignments)
+      }
+    }
 
     // A new assignment does not move callbacks already on the old queue.
     // Register even a temporary assignment before its callbacks run.
@@ -227,16 +244,8 @@ final class WorldGamepads {
       controller.observe(\.handlerQueue, options: [.initial, .prior, .old, .new]) {
         [weak self, weak input] pad, change in
         guard let self else { return }
-        // A nested setter can run on either side of the actual queue change.
-        // Read the outer assignments before the nested change can affect them.
-        let active = change.isPrior ? self.lock.withLock { self.setters.allObjects } : []
-        let assignments = active.map { ($0, $0.controller?.handlerQueue) }
         let actual = change.oldValue == nil ? nil : input?.readLevels()
-        self.lock.withLock {
-          for (setter, queue) in assignments {
-            guard let queue, self.setters.contains(setter) else { continue }
-            setter.input?.confirmMove(to: self.observe(queue))
-          }
+        self.withAssignments(refresh: change.isPrior) { _ in
           let destination = change.newValue.map(self.observe)
           if change.oldValue == nil, let input, let queue = change.newValue, let destination {
             input.registration = Move(queue, destination, pad, input)
@@ -260,7 +269,6 @@ final class WorldGamepads {
     // Enqueue the marker as soon as the controller leaves. A nested
     // setter can return to this queue before the outer setter finishes.
     fileprivate func mark(_ setter: Move) {
-      setters.remove(setter)
       setter.old.async { [weak self, weak setter] in
         guard let self, let setter else { return }
         self.lock.withLock {
@@ -269,7 +277,7 @@ final class WorldGamepads {
       }
     }
 
-    private func observe(_ queue: DispatchQueue) -> Stream {
+    fileprivate func observe(_ queue: DispatchQueue) -> Stream {
       if let stream = queue.getSpecific(key: key) { return stream }
       let stream = Stream()
       queues.add(queue)
@@ -392,6 +400,7 @@ final class WorldGamepads {
     fileprivate func finishMove(to destination: ButtonClock.Stream, levels actual: UInt32) {
       confirmMove(to: destination)
       guard let move = assignments.popLast() else { return }
+      clock.setters.remove(move)
       guard move.nextStart != nil else {
         transfers.removeAll { $0 === move }
         return
@@ -415,16 +424,17 @@ final class WorldGamepads {
     }
 
     func listen(_ index: UInt8, to source: Source) {
-      clock.lock.withLock {
+      clock.withAssignments { active in
         let start = clock.record(ProcessInfo.processInfo.systemUptime, on: nil)
         if sources.updateValue(source, forKey: index) != nil { retireHandler(index, at: start.at) }
         late &= ~(1 << index)
         awaiting[index] = start
         // Mark the subscription on the queue itself. A pending press keeps
         // its deadline, and a later callback on any button follows the sample.
-        for move in transfers where move.nextStart == nil {
-          move.stream.reserved = max(move.stream.reserved, start.at)
-          move.old.async { [weak clock, stream = move.stream] in
+        if let queue = active.first(where: { $0.move === assignments.last })?.queue {
+          let stream = clock.observe(queue)
+          stream.reserved = max(stream.reserved, start.at)
+          queue.async { [weak clock] in
             clock?.lock.withLock { stream.floor = max(stream.floor, start.at) }
           }
         }
