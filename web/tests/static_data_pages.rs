@@ -1431,3 +1431,6 @@ component App:
     );
     assert!(ro_out.join("index.html").is_file());
 }
+
+#[path = "support/app_imports.rs"]
+mod app_imports;
