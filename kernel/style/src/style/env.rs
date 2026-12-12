@@ -718,6 +718,8 @@ pub const ENV_NAMES: [(&str, &str); 8] = [
 /// The custom property a local inset is read through, before its edge:
 /// `var(--exact-safe-area-inset-<edge>)` (LLP 1123 D9).
 pub const LOCAL_PREFIX: &str = "--exact-safe-area-inset-";
+/// The keyboard overlap remaining at the reading box's bottom edge.
+pub const KEYBOARD_BOTTOM: &str = "--exact-keyboard-inset-bottom";
 
 pub(super) fn term(inner: &str) -> Result<Dimension, EnvRefusal> {
     let inner = inner.trim();

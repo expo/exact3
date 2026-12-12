@@ -295,7 +295,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         .and_then(|b| crate::selection::literal_string(plan, b.expr));
     OwnerPolicy {
         enabled: widget.is_some()
-            || crate::selection::style_reads(plan, |s| s.contains("var(--exact-safe-area-inset-")),
+            || crate::selection::style_reads(plan, |s| {
+                s.contains("--exact-safe-area-inset-")
+                    || s.contains("--exact-keyboard-inset-bottom")
+            }),
         routed: plan.router.is_some()
             && plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
@@ -337,17 +340,32 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     if hooks.modal_sheets {
         out.push_str("@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
     }
+    let fit: Vec<_> = hooks
+        .route_detents
+        .iter()
+        .filter_map(|(route, words)| {
+            words
+                .iter()
+                .any(|word| word == "fit-content")
+                .then_some(*route)
+        })
+        .collect();
+    if !fit.is_empty() {
+        let _ = writeln!(
+            out,
+            r#"@MainActor func refreshFitDetents(_ view: SessionView, _ geometry: [UInt32]) {{
+  guard !view.modals.navigation.isEmpty else {{ return }}
+  for id in geometry {{
+    guard let entry = view.entryByNode[id], entry.modal_group != 0,
+      ({fit:?} as [UInt32]).contains(entry.route),
+      let nav = view.modals.navigation[entry.modal_group],
+      !nav.isBeingDismissed else {{ continue }}
+    nav.sheetPresentationController?.invalidateDetents()
+  }}
+}}"#
+        );
+    }
     if owner {
-        let fit: Vec<_> = hooks
-            .route_detents
-            .iter()
-            .filter_map(|(id, words)| {
-                words
-                    .iter()
-                    .any(|word| word == "fit-content")
-                    .then_some(*id)
-            })
-            .collect();
-        let _ = writeln!(out, "@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool {{ route != 0 && !({fit:?} as [UInt32]).contains(route) }}");
+        out.push_str("@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool { route != 0 }\n");
     }
 }
