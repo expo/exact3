@@ -57,20 +57,93 @@ pub fn plain_text_style(p: &Plan, node: &exact_plan::NodesRow, b: &BindingsRow) 
     )
 }
 
-/// The descriptor and driver agree on the byte offset of the template’s literal.
-pub fn grid_literal<'a>(p: &'a Plan, b: &BindingsRow) -> Option<(u32, &'a str)> {
-    if b.kind != BindingKind::Style || b.id != crate::vocab::StyleId::GridTemplateColumns as u16 {
-        return None;
-    }
-    let crate::code::Value::Str(id) = crate::code::Scan::default().literal(p.code(b.expr)).ok()?
-    else {
-        return None;
-    };
-    Some((b.expr.offset.checked_add(1)?, p.str(id)))
+fn grid_binding(b: &BindingsRow) -> bool {
+    b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
 }
 
-pub fn grid_literals(p: &Plan) -> impl Iterator<Item = (u32, &str)> {
-    p.bindings.iter().filter_map(|b| grid_literal(p, &b))
+/// Whether the node's arm can read the frame that owns its grid guard.
+pub fn grid_guard_in_scope(
+    p: &Plan,
+    mut arm: Option<exact_plan::ArmsId>,
+    owner: exact_plan::ArmsId,
+) -> bool {
+    for _ in 0..=exact_plan::MAX_SITE_DEPTH {
+        let Some(id) = arm else { return false };
+        // A slot fill renders in its caller's frame. Its carrier has no state.
+        let mut fills = p.component_use_frames.iter().filter(|f| f.slot_arm == arm);
+        if let Some(fill) = fills.next() {
+            if fills.next().is_some() || p.component_defs.iter().any(|d| d.arm == id) {
+                return false;
+            }
+            arm = p.component_use(fill.use_id).arm;
+        } else if id == owner {
+            // Only framed uses run the component's slot initializers.
+            return p.component_uses.iter().enumerate().all(|(i, u)| {
+                p.component_def(u.def).arm != owner
+                    || p.def_frame(u.def).is_some()
+                    || p.use_frame(exact_plan::ComponentUsesId(i as u32)).is_some()
+            });
+        } else {
+            arm = p.region(p.arm(id).region).arm;
+        }
+    }
+    false
+}
+
+/// Whether the plan has a bound grid choice and whether it needs a mounted
+/// table. Literal templates and the keyed forest use the mounted table.
+pub fn grid_style_links(p: &Plan) -> (bool, bool) {
+    let (mut choices, mut mounted) = (false, false);
+    for b in p.bindings.iter().filter(grid_binding) {
+        let literal = crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_some();
+        choices |= !literal;
+        mounted |= literal;
+    }
+    if choices && !mounted {
+        let span = exact_core_regions::template::interval(p);
+        mounted = p.nodes.iter().any(|node| {
+            node.bindings.iter().any(|id| grid_binding(&p.binding(id)))
+                && crate::regions::in_forest(p, span, node)
+        });
+    }
+    (choices, mounted)
+}
+
+/// Resolve IDs against the loaded plan. A product can receive the same words
+/// at different offsets from the ones seen by the generator.
+pub fn grid_templates<'a, const CHOICES: bool>(
+    p: &'a Plan,
+    b: &BindingsRow,
+) -> impl Iterator<Item = (u32, &'a str)> + use<'a, CHOICES> {
+    let mut templates = [None, None];
+    if !grid_binding(b) {
+        return templates.into_iter().flatten();
+    }
+    if let Some(id) = crate::direct(p.code(b.expr), exact_plan::Opcode::Str) {
+        let word = p.str(exact_plan::StrId(id));
+        templates[0] = b.expr.offset.checked_add(1).map(|offset| (offset, word));
+    } else if CHOICES {
+        let fixed = |&(_, word): &(u32, &str)| crate::theme::any_token(p, word).is_none();
+        if let Some(arms) = crate::code::string_choice(p, b).filter(|arms| arms.iter().all(fixed)) {
+            templates = arms.map(Some);
+        }
+    }
+    templates.into_iter().flatten()
+}
+
+pub fn grid_template_id<const CHOICES: bool>(p: &Plan, b: &BindingsRow, word: &str) -> Option<u32> {
+    grid_templates::<CHOICES>(p, b).find_map(|(id, s)| (s == word).then_some(id))
+}
+
+/// The fewest columns need the most rows. Every alternative must be linked.
+pub fn grid_column_count<const CHOICES: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    columns: fn(&str) -> Option<usize>,
+) -> Option<usize> {
+    let mut templates = grid_templates::<CHOICES>(p, b);
+    let first = columns(templates.next()?.1)?;
+    templates.try_fold(first, |count, (_, word)| Some(count.min(columns(word)?)))
 }
 
 pub(super) fn centered_caption<'a>(
@@ -117,18 +190,20 @@ pub(super) fn solver_gaps(
     parent: impl Fn(usize) -> Option<usize>,
     gap: impl FnMut(&'static str),
 ) {
-    let tracks: alloc::collections::BTreeMap<_, _> = styles
-        .and_then(|unit| unit.grid)
-        .into_iter()
-        .flat_map(|grid| {
-            grid_literals(plan)
-                .filter_map(move |(id, literal)| (grid.columns)(literal).map(|count| (id, count)))
-        })
-        .collect();
     exact_core::layout_seam::eligibility::solver_gaps(
         boxes,
         parent,
-        |id| tracks.get(&id).copied(),
+        |node| {
+            let grid = styles?.grid?;
+            let binding = plan
+                .node(exact_plan::NodesId(node as u32))
+                .bindings
+                .iter()
+                .map(|id| plan.binding(id))
+                .filter(grid_binding)
+                .last()?;
+            (grid.columns)(plan, &binding)
+        },
         gap,
     );
 }

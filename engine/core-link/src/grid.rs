@@ -138,13 +138,14 @@ fn breadth(word: &str) -> Option<Breadth> {
 }
 
 pub const LINK: super::GridLink = super::GridLink {
+    guard_in_scope: Some(super::grid_guard_in_scope),
     configure,
-    columns: |word| tracks(word).map(|t| t.len()),
+    columns: |p, b| super::grid_column_count::<true>(p, b, |word| tracks(word).map(|t| t.len())),
 };
 
 pub const TERMINAL_LINK: super::GridLink = super::GridLink {
     configure: configure_terminal,
-    columns: |word| tracks(word).map(|t| t.len()),
+    ..LINK
 };
 
 fn configure_with(
@@ -155,7 +156,10 @@ fn configure_with(
         std::collections::BTreeMap<u32, Vec<Track>>,
     ) -> Result<Box<dyn LayoutDriver>, String>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
-    let rows = super::grid_literals(plan)
+    let rows = plan
+        .bindings
+        .iter()
+        .flat_map(|b| super::grid_templates::<true>(plan, &b))
         .map(|(id, word)| {
             let tracks = tracks(word).ok_or("unsupported grid-template-columns value")?;
             Ok((id, tracks))

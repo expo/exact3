@@ -15,11 +15,13 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         &["exact_core_plan", "baked", "mount_operands"],
     ];
     let words = &["exact_core_plan", "translate", "first_word"][..];
+    let grid_guard = &["exact_core_plan", "style_selection", "grid_guard_in_scope"][..];
+    let grid_choice = &["exact_core_plan", "code", "string_choice"][..];
     let mismatches = |map: &Map, styled: bool| {
         style_fields
             .iter()
             .map(|&path| (path, styled))
-            .chain([(words, false)])
+            .chain([(words, false), (grid_guard, false), (grid_choice, false)])
             .filter_map(|(path, needed)| {
                 let bytes = map.family(path);
                 ((bytes != 0) != needed).then_some((path, bytes))

@@ -487,9 +487,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         links: crate::Links,
         roots: &[SlotId],
     ) -> Result<(), String> {
-        if self.plan.structure() != plan.structure() {
-            return Err("the app structure changed; reload before editing a token".into());
-        }
+        // Only retained programs need the previous string indices. The engine
+        // keeps the published plan for development tables and future opens.
+        let plan = match self.plan.with_design(&plan) {
+            Some(alloc::borrow::Cow::Borrowed(_)) => plan,
+            Some(alloc::borrow::Cow::Owned(live)) => crate::PlanRef::new(live),
+            None => return Err("the app structure changed; reload before editing a token".into()),
+        };
         let stateful = self.state.as_ref().is_some();
         let next_styles = (SELECT & crate::MOUNTED_STYLE != 0)
             .then(|| crate::baked::mount_operands(&plan, links, stateful));
@@ -528,7 +532,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Option<exact_core::style_ir::StyleOperand>,
         )> = Vec::new();
         let mut dynamic: Vec<(SlotId, Field, Option<Value>)> = Vec::new();
-        let mut style_updates: Vec<(usize, Vec<Step>)> = Vec::new();
         for (slot, node_id, ctx) in &mounted_slots {
             let node = p.node(*node_id);
             for b_id in node.bindings.iter() {
@@ -563,6 +566,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             _ => {}
                         }
                     }
+                } else if rule.style() == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS) {
+                    // Identical code and structure preserve both template words
+                    // and their operand offsets. Keep the selected template.
+                    continue;
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())
                 {
@@ -580,23 +587,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         None => value,
                     };
                     dynamic.push((*slot, field, value));
-                }
-            }
-        }
-        if let Some(state) = self.state.as_ref() {
-            for (idx, binding) in state.graph.bindings.iter().enumerate() {
-                let b_id = match binding.target {
-                    Destination::Property(_, field, id)
-                        if matches!(field, Field::Style(..) | Field::HostStyle(..)) =>
-                    {
-                        Some(id)
-                    }
-                    Destination::Style(_, _, _, _, id) => Some(id),
-                    _ => None,
-                };
-                if let Some(id) = b_id {
-                    let b = p.binding(id);
-                    style_updates.push((idx, lower(p.code(b.expr))?));
                 }
             }
         }
@@ -634,11 +624,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         if let Some(state) = self.state.as_mut() {
             state.theme = links.theme;
-            for (idx, body) in style_updates {
-                if let Some(binding) = state.graph.bindings.get_mut(idx) {
-                    binding.body = body;
-                }
-            }
         }
         Ok(())
     }
