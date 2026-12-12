@@ -55,13 +55,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     return nil
   }
+  private func location(for url: URL) -> String {
+    #if NATIVE_VIEWS
+      return exactModule.location(for: url)
+    #else
+      return url.absoluteString
+    #endif
+  }
+
   // A launch by URL carries it here, never to scene(_:openURLContexts:).
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     let activity = options.userActivities.first
     let url =
-      options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
+      options.urlContexts.first.map { location(for: $0.url) } ?? activity.flatMap(activityLocation)
     #if OBSERVATION
       logEvent(["event": "entry", "via": "willConnectTo", "url": url ?? ""])
     #endif
@@ -114,7 +122,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "connected": window != nil,
       ])
     #endif
-    (window?.rootViewController as? ScreenController)?.open(url.absoluteString)
+    (window?.rootViewController as? ScreenController)?.open(location(for: url))
   }
   #if DEVELOPMENT
     // The system routes an app's open of its own URL to scene(_:openURLContexts:) without the

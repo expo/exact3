@@ -233,6 +233,10 @@ public final class ExactNativeFactory {
 /// Base class for an app's Swift module in `modules/apple/*.swift` (`let exactModule: ExactModule.Type = ...`).
 @MainActor
 open class ExactModule {
+  /// Map an incoming app URL to a route. Treat all URL components as untrusted input.
+  open class func location(for url: URL) -> String { url.absoluteString }
+
+
   /// Only the bundled app bytecode may invoke this handler. Validate each operation and its
   /// arguments here. The screen dispatches calls to a serial queue. Bound any wait for a platform reply.
   nonisolated open class var bundledService: ((String, Data) throws -> Data)? { nil }
