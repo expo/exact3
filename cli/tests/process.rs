@@ -270,3 +270,57 @@ fn native_check_admits_the_editor_buffer() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn web_check_uses_the_selected_entry_and_unsaved_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let saved = "component App:\n  view:\n    text \"Hello\"\n";
+    let refused = "component App:\n  view:\n    input type=\"file\" aria-label=\"Attach\"\n";
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"name":"Editor","app":{"id":"org.example.editor","name":"Editor"}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("app.contract"), saved).unwrap();
+    std::fs::write(dir.join("editor.contract"), refused).unwrap();
+    let run = |args: &[&str], stdin: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .args(["check", "web", "--json"])
+            .args(args)
+            .current_dir(dir)
+            .stdin(std::fs::File::open(dir.join(stdin)).unwrap())
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.success(), envelope)
+    };
+    assert!(run(&[], "app.contract").0);
+    let (ok, from_disk) = run(&["editor.contract"], "app.contract");
+    assert!(!ok, "{from_disk}");
+    assert!(
+        from_disk["findings"].to_string().contains("picker"),
+        "{from_disk}"
+    );
+    let (ok, unsaved) = run(
+        &["--stdin", "--stdin-as", "new.contract"],
+        "editor.contract",
+    );
+    assert!(!ok, "{unsaved}");
+    assert!(
+        unsaved["findings"].to_string().contains("picker"),
+        "{unsaved}"
+    );
+    assert!(
+        run(
+            &["--stdin", "--stdin-as", "editor.contract"],
+            "app.contract"
+        )
+        .0
+    );
+    assert!(!dir.join("new.contract").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("editor.contract")).unwrap(),
+        refused
+    );
+}

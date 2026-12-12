@@ -245,6 +245,7 @@ extension SessionView {
           if accepted { self?.flushCanvasImageSizes() }
         #endif
         self?.take()
+        if let self { resumeImageLoadHost(self) }
         #if DEVELOPMENT
           if self?.presentationIsSettled == true { self?.afterPresentation?() }
         #endif
@@ -405,3 +406,5 @@ private func markDeliveryFirstPixel<T: UIView>(_: T) {}
 @inline(__always)
 private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func drainHapticCommands<T: UIView>(_: T) {}
+@MainActor @inline(__always)
+private func resumeImageLoadHost<T: UIView>(_: T) {}

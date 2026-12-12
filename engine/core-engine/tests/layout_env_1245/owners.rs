@@ -635,3 +635,162 @@ component App
         assert_eq!(node_frame(&mut engine, &scene, "composer").3, 36. + padding);
     }
 }
+
+#[test]
+fn moving_header_keeps_measured_rows_and_width_change_rewraps_them() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct Count {
+        base: Box<dyn exact_engine_api::StyledPlatform>,
+        calls: Rc<Cell<usize>>,
+    }
+    impl exact_engine_api::StyledPlatform for Count {
+        fn measure(&self, text: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+            self.calls.set(self.calls.get() + 1);
+            self.base.measure(text)
+        }
+    }
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          scroll flex=1 testId="list"
+            text "A row whose text must wrap when its available width becomes narrower." testId="row"
+            column height=1200
+"#,
+    );
+    for cover in [1, 0] {
+        let mut inputs = host(sample_at(466., 678.).viewport());
+        let calls = Rc::new(Cell::new(0));
+        inputs.platform = Box::new(Count {
+            base: inputs.platform,
+            calls: calls.clone(),
+        });
+        let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let id = mounted(&mut engine, &scene, "owner");
+        let mut report = OwnerSample {
+            width: 466.,
+            height: 678.,
+            cover,
+            safe_area: SafeAreaInsets {
+                top: 106.,
+                right: 84.,
+                bottom: 34.,
+                left: 0.,
+            },
+        };
+        assert!(matches!(
+            engine.update_owner(id, Some(report)),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let first = node_frame(&mut engine, &scene, "row");
+        let list = node_id(&mut engine, "list");
+        let settled = calls.get();
+        assert!(settled > 0);
+        for top in [98., 90., 82., 47., 106.] {
+            report.safe_area.top = top;
+            let result = engine.update_owner(id, Some(report));
+            assert!(matches!(result, Verdict::Accepted | Verdict::Idle));
+            sync_snapshot(&mut engine, &mut scene);
+            let terms = engine.scroll_terms(scene.header.revision, list).unwrap();
+            if cover == 1 {
+                assert_eq!(result, Verdict::Idle);
+                assert_eq!(terms.overlap.top, top);
+            } else {
+                assert_eq!(node_frame(&mut engine, &scene, "owner").1, top);
+                assert_eq!(terms.overlap.top, 0.);
+            }
+            assert_eq!(node_frame(&mut engine, &scene, "row"), first);
+            assert_eq!(
+                calls.get(),
+                settled,
+                "remeasured at top={top} cover={cover}"
+            );
+        }
+        report.width = 215.;
+        assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert!(calls.get() > settled);
+        assert!(node_frame(&mut engine, &scene, "row").3 > first.3);
+    }
+}
+
+#[test]
+fn landmarks_badges_clear_the_controller_while_the_hero_reads_the_window() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main width="100%" height="100%" viewport-fit="cover" interactive-widget="resizes-visual"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="route-map"
+          column position="absolute" inset=0 testId="map"
+          column position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top, 0px)" padding-left="var(--exact-safe-area-inset-left, 0px)" padding-right="var(--exact-safe-area-inset-right, 0px)" padding-bottom="max(var(--exact-safe-area-inset-bottom, 0px), var(--exact-keyboard-inset-bottom, 0px))"
+            column flex=1 position="relative" testId="bounds"
+              column position="absolute" right=16 bottom=16 width=74 height=46 testId="badges"
+              column height="calc(200px - env(safe-area-inset-top) / 2)" testId="hero"
+"#,
+    );
+    let mut sample = sample_at(466., 678.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "route-map");
+    for (window, top, left, right, keys) in [
+        (62., 106., 0., 84., 0.),
+        (62., 47., 0., 84., 0.),
+        (32., 47., 84., 0., 280.),
+        (32., 47., 84., 0., 0.),
+    ] {
+        sample.safe_area.top = window;
+        sample.keyboard_height = keys;
+        assert!(matches!(
+            engine.resize_with_sample(sample),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        let report = OwnerSample {
+            width: 466.,
+            height: 678.,
+            cover: 1,
+            safe_area: SafeAreaInsets {
+                top,
+                left,
+                right,
+                bottom: 34.,
+            },
+        };
+        assert!(matches!(
+            engine.update_owner(id, Some(report)),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let width = 466. - left - right;
+        let height = 678. - top - keys.max(34.);
+        assert_eq!(node_frame(&mut engine, &scene, "map"), (0., 0., 466., 678.));
+        assert_eq!(
+            node_frame(&mut engine, &scene, "bounds"),
+            (left, top, width, height)
+        );
+        assert_eq!(
+            node_frame(&mut engine, &scene, "badges"),
+            (width - 90., height - 62., 74., 46.)
+        );
+        assert_eq!(
+            node_frame(&mut engine, &scene, "hero").3,
+            200. - window / 2.
+        );
+    }
+}
