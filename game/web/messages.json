@@ -9,6 +9,8 @@
   "state": { "id": "integer" },
   "save": { "id": "integer" },
   "looks": { "id": "integer", "bytes": "bytes", "@capability": "looks" },
+  "watchFrames": { "id": "integer", "value": "boolean", "@capability": "development" },
+  "frameStats": { "value": "object", "@capability": "development" },
   "development": { "id": "integer", "topic": "string", "bytes": "bytes", "@capability": "development" },
   "load": { "id": "integer", "bytes": { "default": "bytes", "away": "any" } },
   "barrier": { "id": "integer" },

@@ -85,6 +85,20 @@ generated `protocol.mjs`; unknown fields and invalid types are refused.
 `next_tick` reads the core's admission index: the number of completed ticks,
 before the next tick increments it. The host keeps no duplicate tick counter.
 
+In a development build, `await game.onFrame(listener)` subscribes to samples
+from the canvas worker. Pass `null` to stop. A sample spans at least 500 ms.
+The first picture sets the clock. Each subsequent GPU submission with a
+`Presentation` reply adds one interval in milliseconds to `intervals`.
+`frames` counts these intervals and `fps` divides that count by elapsed seconds.
+This measures submitted pictures, independent of display scanout and page callbacks.
+Changing the clock, suspending or losing the device starts a fresh sample.
+
+`gpuFrames` counts the pictures whose pass timings arrived before the sample
+closed. Among these pictures, `gpuMs` is the mean sum of pass times and
+`passes` gives each pass ID's contribution in milliseconds per picture.
+Without usable timestamps, `gpuMs` is null and `passes` is empty. No readback
+delays a report. Run `bun test game/web/tests/frames.test.mjs` to check this path.
+
 `bun game/web/tests/seeds.mjs` runs the retained browser mutations.
 `--record` on the acceptance command records bytes and timings in
 `measurements.json`. `seeds.json` records which mutations were refused by their

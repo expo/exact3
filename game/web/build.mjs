@@ -661,7 +661,6 @@ export async function build(argv = process.argv) {
   if (game.embed) baseSources['./plain.mjs'] = await readFile('game/web/plain.mjs', 'utf8');
   if (game.embed) baseSources['./embed.mjs'] = (await readFile('game/web/embed.mjs', 'utf8')).replace('EMBED_COMMAND', JSON.stringify(game.embed.command));
   if (game.store) baseSources['./store.mjs'] = await readFile('game/web/store.mjs', 'utf8');
-  // These entry points are kept out of line so the compiler's links name frames that can carry mips.
   const wasmNames = functionsOf(inspectWasm(compiler)).names;
   const mips = development || frameMipCommands(wasmNames);
   const compute = development || !!game.compute || frameComputeCommands(wasmNames);
@@ -681,7 +680,8 @@ export async function build(argv = process.argv) {
   baseSources['./worker.mjs'] = baseSources['./worker.mjs'].replace('/* BRIDGE_IMPORTS */', bridge ? "import { decode } from './bridge-read.mjs'; import { messagesIn } from './schema.mjs';" : '');
   if (development) {
     baseSources['./host.mjs'] = baseSources['./host.mjs'].replace('    firstFrame:', "    development: (topic, bytes) => request('development', { topic, bytes: [...bytes] }),\n    firstFrame:");
-    baseSources['./worker.mjs'] = baseSources['./worker.mjs'].replace("  if (LOOKS && data.type === 'looks')", `  if (data.type === 'development') {
+    baseSources['./frames.mjs'] = await readFile('game/dev/frames.mjs', 'utf8');
+    baseSources['./worker.mjs'] = "import { frameMeter } from './frames.mjs';\n" + baseSources['./worker.mjs'].replace("  if (LOOKS && data.type === 'looks')", `  if (data.type === 'development') {
     if (data.bytes.length > 65536) throw Error('command exceeds 64 KiB; fix: reduce its payload');
     const at = wasm.next_tick(pointer);
     put(encode({ at, player: 0, kind: { name: 'Message', 0: { topic: data.topic, payload: data.bytes } } }, input));

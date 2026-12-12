@@ -7,8 +7,6 @@ export async function open(canvas, options = {}) {
   if (options === null || typeof options !== 'object' || Array.isArray(options)) fail('invalid options; fix: pass an options object');
   const checkScale = (max, factor) => { if (typeof max !== 'number' || typeof factor !== 'number' || !(max > 0) || !Number.isFinite(factor) || !(factor > 0) || factor > 4 || !(max * factor > 0)) fail(`invalid renderScale (${factor}, max ${max}); fix: pass renderScale in (0, 4] and maxPixelRatio > 0`); return { max, factor }; };
   const scaled = checkScale(options.maxPixelRatio === undefined ? Infinity : options.maxPixelRatio, options.renderScale === undefined ? 1 : options.renderScale);
-  // The page's HTML starts the worker as it is parsed (`build.mjs` writes that script). The first `open` takes it when
-  // it runs the script this module would, and ends it otherwise.
   const url = new URL('./worker.mjs', import.meta.url).href, early = document.querySelector('script[data-worker]');
   let worker = early?.worker; if (early) { early.end?.(); delete early.worker; }
   if (worker?.url !== url) { worker?.terminate(); worker = new Worker(url, { type: 'module' }); }
@@ -31,8 +29,10 @@ export async function open(canvas, options = {}) {
     finally { acknowledge?.(); }
     report(reason);
   };
+  let onFrame;
   worker.onmessage = ({ data }) => {
     try { data = record(data.type, data); } catch (error) { failure(String(error)); return; }
+    if (MARKS && data.type === 'frameStats') return closing || failed || onFrame?.(data.value);
     if (BRIDGE && data.type === 'inputTaken') { for (const id of sends.keys()) if (id <= data.through) sends.delete(id); return; }
     if (BRIDGE && data.type === 'published') {
       try {
@@ -55,14 +55,11 @@ export async function open(canvas, options = {}) {
     pending.delete(data.id); if (data.error) p.reject(Error(data.error)); else p.resolve(data.result);
     if (BRIDGE && !(EMBED && options.onPacket) && data.error && p.message) report(data.error);
   };
-  // The page reports a worker's error once, here: the browser's own report of it is prevented.
   worker.onerror = event => { event.preventDefault(); failure(`${event.message}; fix: reload the game`, undefined, true); };
   const listen = (target, name, fn) => target.addEventListener(name, fn, { signal: abort.signal });
   // The worker is suspended while its caller suspends it or the page is hidden: each posts the union, not its own part.
   const resting = () => suspended || document.hidden;
-  // A game that sounds hears a gesture from here on, or the page's activation before: either opens the output once its
-  // context exists. Escape and a touch's pointer-down do not activate a page; the listeners end once the output runs
-  // (`serve`), so a resume the browser refuses is tried again at the next gesture. `closed` and `heard` are for `close`.
+  // Listen until audio starts so a refused resume can retry. Escape and touch down do not activate the page.
   const served = SOUND && new AbortController(), gate = SOUND && { gestured: !!navigator.userActivation?.hasBeenActive, wake: null, closed: false, heard: null, serve: () => served.abort() };
   if (SOUND && !gate.gestured) for (const name of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(name, event => event.key === 'Escape' || (name === 'pointerdown' && event.pointerType === 'touch') || (gate.gestured = true, gate.wake?.()), { signal: AbortSignal.any([abort.signal, served.signal]) });
   if (EMBED) {
@@ -112,9 +109,7 @@ export async function open(canvas, options = {}) {
   if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
   workerOptions.origin = performance.timeOrigin;
   /* PAGE_STORE_OPTIONS */
-  // A start that fails, in the worker or at the canvas's transfer (thrown in its executor), ends its listeners and worker.
   const starting = new Promise(start => { facts = size(); const offscreen = canvas.transferControlToOffscreen(); start(request('start', { canvas: offscreen, facts, options: workerOptions }, [offscreen])); });
-  // An error before the page took the worker was kept by the script that started it.
   if (worker.failed) worker.onerror(worker.failed);
   const started = await starting.catch(error => { abort.abort(); worker.terminate(); throw error; });
   if (EMBED && options.signal?.aborted) throw Error('mount cancelled');
@@ -176,6 +171,11 @@ export async function open(canvas, options = {}) {
       },
     } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),
+    ...(MARKS ? { onFrame(listener) {
+      if (listener !== null && typeof listener !== 'function') fail('invalid frame listener; fix: pass a function or null');
+      onFrame = listener;
+      return request('watchFrames', { value: !!listener });
+    } } : {}),
     firstFrame: performance.now(),
     advance: n => request('advance', { n }), draw: phase => request('draw', { phase }),
     clock: value => { SOUND && sound?.then(s => s?.clock(value === 'held')); return request('clock', { value }); },

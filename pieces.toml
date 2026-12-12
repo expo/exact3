@@ -1069,6 +1069,7 @@ grow = [
     [15, "Feature-gate standalone native-window/wgpu path in exact-game-plant-life so Apple baked Metal world builds omit wgpu/naga on macOS (P9, LLP 1252 Slice 3)."],
     [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
+    [41, "Measure worker picture intervals and match GPU pass timings by submission in game/dev/frames.mjs for development pages."],
 ]
 
 [[piece]]

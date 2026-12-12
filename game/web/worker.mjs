@@ -8,7 +8,7 @@ import { input, argumentsShape, tickRate, seed } from './schema.mjs';
 
 export function serve() {
 let wasm, pointer, device, submitFrame, raw, refusals, names, startRefusal, held = true, suspended = false, failed = false;
-let callback, submission = 0n, heard, pendingLooks, looksReady = false;
+let meter, callback, submission = 0n, heard, pendingLooks, looksReady = false;
 let stopped = false, recovering = false, repaint = false, bridgeHistory = 0, losses = 0, originDelta = 0;
 const lifetime = new AbortController();
 const current = () => { if (stopped || failed) throw Error('session stopped or failed; fix: open a new game'); };
@@ -43,8 +43,6 @@ const ask = async (allowFallback, foundAdapter) => {
 let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));
 asked.catch(() => {}); compiled.catch(() => {});
 const output = () => new Uint8Array(wasm.memory.buffer, wasm.output(pointer), wasm.output_len(pointer));
-// The refusal table is fetched at the first refusal that needs it, once while it is
-// held; a fetch that fails, or a table that is not an object, is fetched at the next.
 const table = () => refusals ??= readSidecar(new URL('./refusals.json', import.meta.url), lifetime.signal)
   .then(rows => rows instanceof Object ? rows : (refusals = undefined, null));
 const nameTable = () => names ??= readSidecar(new URL('./names.json', import.meta.url), lifetime.signal)
@@ -99,7 +97,7 @@ const pace = now => {
   } else { pacedNow = now; locked = false; }
   return lastNow = now, pacedNow;
 };
-const stopCallback = () => { lastNow = undefined; locked = false; if (callback !== undefined) cancelAnimationFrame(callback); callback = undefined; };
+const stopCallback = () => { MARKS && meter?.reset(); lastNow = undefined; locked = false; if (callback !== undefined) cancelAnimationFrame(callback); callback = undefined; };
 const fail = async error => {
   if (failed || stopped) return; failed = true; stopCallback();
   if (!stopped && pointer && wasm?.panicked(pointer)) error = poisoned();
@@ -113,6 +111,7 @@ const pollReplies = () => {
   OS_TEXT && rawReplies instanceof Uint8Array && wasm?.replies && (put(rawReplies), invoke('replies'));
   if (replies.some(r => r.body.name === 'DeviceLost')) { recovering = true; return null; }
   for (const r of replies) if (['Refused', 'Fault'].includes(r.body.name)) throw Error(r.body.reason ?? r.body.refusal.reason);
+  MARKS && meter?.read(replies);
   return replies;
 };
 const drain = async (full = fullDrain) => {
@@ -130,9 +129,7 @@ const drain = async (full = fullDrain) => {
 const ran = n => { SOUND && heard?.take(); if (BRIDGE && n && inputCount && wasm.next_tick(pointer) > inputThrough.at) { postMessage(record('inputTaken', { through: inputThrough.id })); inputCount = inputBytes = 0; } };
 const pixels = () => { const o = output(), v = new DataView(o.buffer, o.byteOffset, 8); return [v.getUint32(0, true), v.getUint32(4, true)]; };
 const away = /* PAGE_AWAY */ null;
-// Only a usable turn admits an owed absence, after the device and assets arrive.
-// Show, load and recovery retain that debt until a visible or requested held turn.
-// Nothing ticks, attends or moves the mark before that turn admits the whole gap.
+// After show, load or recovery the first usable turn admits the whole absence before ticking.
 let wall = 0, attending = false, waking = false;
 const attend = () => { if (away && attending && !suspended && !waking) wall = Math.max(wall, Date.now()); };
 const tellAway = () => {
@@ -227,7 +224,6 @@ async function dispatch(data) {
       const { canvas, facts, options } = data;
       originDelta = Number.isFinite(options.origin) && Number.isFinite(performance.timeOrigin) ? options.origin - performance.timeOrigin : 0;
       MARKS && performance.mark('start.start');
-      // Only a failed acquisition returns to the recovery queue.
       const request = () => ask(options.allowFallback).catch(error => { error.retry = true; throw error; });
       const first = asked?.catch(error => options.allowFallback ? ask(true, error.adapter) : Promise.reject(error));
       const earlyWasm = compiled; asked = compiled = null; first?.catch(() => {});
@@ -268,7 +264,6 @@ async function dispatch(data) {
       if (EMBED && bridge && options.bridge[2]) for (const name of OMITTED_PUBLICATIONS) { put(encode(name, 'Str')); invoke('bridge_omit', bridge); }
       MARKS && performance.mark('start.made');
       invoke('attach', 0, facts.width, facts.height, facts.ratio); [canvas.width, canvas.height] = pixels();
-      // A page shows no frame before the device holds its pictures of `start` (LLP 1183.006 B7).
       const arrived = ASSETS ? await assets.arrive(() => device.attach(0, canvas), () => draw(1)) : await arrive(() => device.attach(0, canvas), null);
       MARKS && performance.mark('start.attached');
       current(); held = options.held ?? false; device.hold(held); const shown = ASSETS ? arrived : await arrive(null, () => draw(1, false)); recovering = false;
@@ -316,7 +311,12 @@ async function dispatch(data) {
     /* PAGE_DEVICES_CASES */
     case 'barrier': return;
     // Test message seam.
-    default: if (BRIDGE && data.type === 'publishedAck') { if (data.history !== bridgeHistory) return; bridgeBusy = false; publish(); return; } if (SOUND && data.type === 'sound') return heard.message(data.value); throw Error('unknown message; fix: use the host control surface');
+    default:
+      if (MARKS && data.type === 'watchFrames') {
+        meter = data.value ? frameMeter(value => postMessage(record('frameStats', { value }))) : null;
+        return;
+      }
+      if (BRIDGE && data.type === 'publishedAck') { if (data.history !== bridgeHistory) return; bridgeBusy = false; publish(); return; } if (SOUND && data.type === 'sound') return heard.message(data.value); throw Error('unknown message; fix: use the host control surface');
   }
 }
 onmessage = ({ data }) => {
