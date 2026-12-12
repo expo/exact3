@@ -392,14 +392,12 @@ fn compile_loaded_lowered_with_holes(
         ret.keep_paths(sources.paths());
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
+    // Only check collects typed holes. Publishers first diagnose output path conflicts.
+    let check_routes = holes_out.as_ref().and(file.routes.as_ref());
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
-        // The location table treats captures as open. Closed pages have their
-        // own collision checks against the evaluated slugs in route_pages.
-        let open = plan
-            .routes
-            .iter()
-            .all(|r| plan.str(r.pages) != exact_plan::STATIC_PAGES);
-        if let Some(routes) = file.routes.as_ref().filter(|_| open) {
+        // Closed pages check evaluated slugs. The runtime treats all captures as open.
+        let closed = |r: &exact_plan::RoutesRow| plan.str(r.pages) == exact_plan::STATIC_PAGES;
+        if let Some(routes) = check_routes.filter(|_| !plan.routes.iter().any(closed)) {
             if let Err(e) = exact_core_route::canonical_url(plan, None) {
                 let row = routes.rows.iter().find(|row| row.name == e.detail);
                 let err = contract_lower::LowerError {
