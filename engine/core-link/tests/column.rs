@@ -12,7 +12,7 @@ use exact_kernel_style::style::relative::column_index;
 /// A heading, whose weight and leading a column decides (the web's starts it at 700 and a
 /// Mac's at 400 with a leading of its own), and a box whose left margin is a base length
 /// each column gives its own value.
-const SOURCE: &str = "component App\n  view\n    column width=200\n      h1 \"Title\" testId=\"title\"\n      view margin-left=\"space.xs\" testId=\"sample\"\n";
+const SOURCE: &str = "component App\n  view\n    column width=200\n      h1 \"Title\" testId=\"title\"\n      h2 \"Subtitle\" font=\"-exact-headline\" testId=\"subtitle\"\n      text \"Reference\" font=\"-exact-headline\" testId=\"reference\"\n      view margin-left=\"space.xs\" testId=\"sample\"\n";
 
 /// The box's left margin and the weight and leading the heading starts from, as the
 /// session computed them.
@@ -21,6 +21,7 @@ fn shown(session: &Session) -> (StyleValue, FontStart) {
         let id = session.target(name).unwrap();
         session.core().computed_style(id).unwrap()
     };
+    assert_eq!(style("subtitle").text.start, style("reference").text.start);
     (style("sample").margin[3], style("title").text.start)
 }
 

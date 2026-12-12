@@ -97,12 +97,16 @@ impl crate::Lowerer<'_> {
             out
         }
         if let Some(font) = attrs.iter().rev().find(|a| a.name == "font") {
-            weight = Expr::Ternary(
-                Box::new(font_absent(&font.value)),
-                Box::new(weight),
-                Box::new(Expr::None(span)),
-                span,
-            );
+            weight = match font_absent(&font.value) {
+                Expr::Bool(false, _) => Expr::None(span),
+                Expr::Bool(true, _) => weight,
+                absent => Expr::Ternary(
+                    Box::new(absent),
+                    Box::new(weight),
+                    Box::new(Expr::None(span)),
+                    span,
+                ),
+            };
         }
         let expr = self.expr_code(&size, scope, locals)?;
         bindings.push(crate::style_row(StyleId::FontSize, expr, crate::IMPLIED));
