@@ -116,6 +116,11 @@ impl StyleSite {
                         }
                         let sample = safe_area.ok_or(MalformedStyle)?;
                         insets_read |= 1 << inset.edge;
+                        // Preserve the winning padding's source after resolving its length.
+                        // The low byte remains the subscription mask.
+                        if prop.padding_side() == Some(usize::from(inset.edge)) {
+                            insets_read |= 1 << (8 + inset.edge);
+                        }
                         let units = sample[usize::from(inset.edge)]
                             .checked_add(inset.adjustment)
                             .ok_or(CoreFault::IntegerOverflow)?;

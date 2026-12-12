@@ -285,12 +285,11 @@ fn read_navigation(
 }
 
 #[test]
-#[ignore = "awaited on UIKit: cover with a native bar budgets its top inset once"]
-fn cover_with_native_bar_awaits_single_safe_area_inset() -> Result<()> {
+#[ignore = "uses an owned UIKit simulator to compare native and authored clearance"]
+fn cover_with_native_bar_counts_safe_area_once() -> Result<()> {
     hourly::catalogue(true)?;
     let mut device = Simulator::named(&format!("navigation-inset-limit-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
-        const AWAITED: &str = "cover with a native bar budgets its top inset once";
         for development in [true, false] {
             let product = build::build_app(
                 Options {
@@ -302,17 +301,19 @@ fn cover_with_native_bar_awaits_single_safe_area_inset() -> Result<()> {
             )?;
             device.install(&product)?;
             let row = read_navigation(&mut device, &product, &["--scroll-inset-limit", "yes"])?;
-            assert_eq!(row["comparisons"], 3, "{row}");
+            assert_eq!(row["comparisons"], 5, "{row}");
             assert_eq!(row["failures"], serde_json::json!([]), "{row}");
             let sequence = row["geometry"].as_array().ok_or("missing inset sequence")?;
-            let [plain, padded] = sequence.as_slice() else {
+            let [plain, padded, scrolled, removed, restored, near, near_off, near_on, end, end_off, end_on] =
+                sequence.as_slice()
+            else {
                 return Err(format!("wanted before and after authored padding: {row}").into());
             };
-            for state in sequence {
+            for state in [plain, padded] {
                 assert_eq!(state["cover"], true, "{state}");
                 assert_eq!(state["barVisible"], true, "{state}");
                 assert_eq!(state["automatic"], true, "{state}");
-                assert_eq!(state["scrollSafeArea"], 168, "{state}");
+                assert_eq!(state["scrollSafeArea"], plain["scrollSafeArea"], "{state}");
             }
             let value = |state: &serde_json::Value, field: &str| {
                 state[field]
@@ -320,21 +321,56 @@ fn cover_with_native_bar_awaits_single_safe_area_inset() -> Result<()> {
                     .unwrap_or_else(|| panic!("missing {field}: {state}"))
             };
             let authored = value(padded, "reportedInset");
-            let native = value(plain, "nativeInset");
-            let added = value(padded, "presentedMarker") - value(plain, "presentedMarker");
+            for (expected, states) in [
+                (20., [near, near_off, near_on]),
+                (0., [end, end_off, end_on]),
+            ] {
+                for state in states {
+                    assert!(
+                        (value(state, "distance") - expected).abs() < 1.,
+                        "end distance changed: {row}"
+                    );
+                }
+                let shift = value(states[0], "marker") - value(states[1], "marker");
+                assert!((shift - authored).abs() < 1., "padding not removed: {row}");
+            }
             assert!(
-                added.abs() > 0.5,
-                "{AWAITED} now holds; remove the awaited check entry: {row}"
+                value(scrolled, "offset") > 0.,
+                "expected interior scroll position: {row}"
             );
-            assert_eq!(value(padded, "nativeInset"), native, "{row}");
+            for after in [removed, restored] {
+                let movement = value(after, "presentedMarker") - value(scrolled, "presentedMarker");
+                assert!(
+                    movement.abs() <= 0.5,
+                    "scrolled row moved by {movement}: {row}"
+                );
+            }
+            assert!(
+                (value(removed, "marker") + authored - value(scrolled, "marker")).abs() <= 0.5,
+                "padding not removed: {row}"
+            );
             assert_eq!(
-                value(padded, "marker") - value(plain, "marker"),
-                authored,
+                value(restored, "marker"),
+                value(scrolled, "marker"),
                 "{row}"
             );
-            assert!(native > 0.0 && added == authored && authored > 0.0, "{row}");
-            eprintln!(
-                "awaited {AWAITED}: development={development}; UIKit={native}pt, author={authored}pt, marker moved {added}pt"
+            let native = value(plain, "nativeInset");
+            let added = value(padded, "presentedMarker") - value(plain, "presentedMarker");
+            assert!(native >= authored && authored > 0.0, "{row}");
+            assert_eq!(native, value(plain, "scrollSafeArea"), "{row}");
+            let paid = native - value(padded, "nativeInset");
+            assert!(
+                (paid - authored).abs() <= 0.5,
+                "wrong content inset credit: {row}"
+            );
+            let shift = value(padded, "marker") - value(plain, "marker");
+            assert!(
+                (shift - authored).abs() <= 0.5,
+                "lost authored padding: {row}"
+            );
+            assert!(
+                added.abs() <= 0.5,
+                "double safe area with development={development}: {row}"
             );
         }
         Ok(())

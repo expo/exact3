@@ -8,11 +8,11 @@ use exact_apple_session::{
     exact_app_auth_epoch, exact_app_create, exact_app_destroy, exact_app_find_window_by_target,
     exact_revision_header, exact_revision_release, exact_session_acknowledge,
     exact_session_create_in_app, exact_session_error, exact_session_free, exact_session_open,
-    exact_session_scroll_terms, exact_session_set_dual_screen, exact_session_set_fold_geometry,
-    exact_session_set_modal_bounds, exact_session_take, exact_session_update_owner,
-    exact_session_url, exact_snapshot_all, exact_snapshot_apply, exact_snapshot_create,
-    exact_snapshot_entries, exact_snapshot_free, exact_snapshot_node, ContentOwnerId, OwnerSample,
-    ScrollTerms,
+    exact_session_scroll_padding, exact_session_scroll_terms, exact_session_set_dual_screen,
+    exact_session_set_fold_geometry, exact_session_set_modal_bounds, exact_session_take,
+    exact_session_update_owner, exact_session_url, exact_snapshot_all, exact_snapshot_apply,
+    exact_snapshot_create, exact_snapshot_entries, exact_snapshot_free, exact_snapshot_node,
+    ContentOwnerId, OwnerSample, ScrollTerms,
 };
 use exact_scene::{Acknowledgement, Metrics};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -290,6 +290,24 @@ component NotFound
             assert!(!revision.is_null());
             assert!(exact_snapshot_apply(snap, revision));
             let h = *exact_revision_header(revision);
+            let mut padding = OwnerSample::default().safe_area;
+            padding.top = -1.;
+            for (revision, node) in [(h.revision - 1, scroller), (h.revision, modal.node)] {
+                assert!(!exact_session_scroll_padding(
+                    session,
+                    revision,
+                    node,
+                    &mut padding
+                ));
+                assert_eq!(padding.top, -1.);
+            }
+            assert!(exact_session_scroll_padding(
+                session,
+                h.revision,
+                scroller,
+                &mut padding
+            ));
+            assert_eq!(padding, OwnerSample::default().safe_area);
             let mut terms = ScrollTerms::default();
             terms.reach.bottom = -1.;
             assert!(!exact_session_scroll_terms(

@@ -281,6 +281,7 @@ pub(super) fn emit_app_hooks(out: &mut String, window_host: bool, in_app_abi: bo
 pub(crate) struct OwnerPolicy {
     pub enabled: bool,
     pub keep_height: bool,
+    pub inset_padding: bool,
     pub routed: bool,
 }
 
@@ -304,6 +305,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                 b.kind == exact_plan::BindingKind::Prop
                     && b.id == exact_schema::PropId::NavigationBack as u16
             }),
+        inset_padding: crate::selection::style_reads(plan, |s| s.contains("env(safe-area-inset-")),
         keep_height: matches!(widget, Some("overlays-content" | "resizes-visual")),
     }
 }
@@ -315,6 +317,15 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     }
     if hooks.owner.keep_height {
         out.push_str("@MainActor func keepsViewportHeight(_ view: SessionView) -> Bool { true }\n");
+    }
+    if hooks.owner.inset_padding && hooks.scroll && hooks.viewport {
+        out.push_str(r#"@MainActor func usesScrollPadding(_ view: SessionView) -> Bool { true }
+@MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactSafeAreaInsets? {
+  guard let session = view.session else { return nil }
+  var insets = ExactSafeAreaInsets()
+  return exact_session_scroll_padding(session, revision, node, &insets) ? insets : nil
+}
+"#);
     }
     if owner && hooks.scroll {
         out.push_str(r#"@MainActor func usesScrollTerms(_ view: SessionView) -> Bool { true }

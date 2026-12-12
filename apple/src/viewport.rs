@@ -82,36 +82,65 @@ pub unsafe extern "C" fn exact_session_resize_placed(
     s.record_resize_with_insets(result)
 }
 
-/// # Safety
-/// The session is live and exclusive. A non-null output is writable.
-#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
-pub unsafe extern "C" fn exact_session_scroll_terms(
-    raw: *mut c_void,
-    revision: u64,
-    node: u32,
-    out: *mut ScrollTerms,
-) -> bool {
-    if raw.is_null() || out.is_null() {
-        return false;
-    }
-    #[cfg(not(exact_apple_canvas))]
-    {
-        let session = &mut *raw.cast::<Session>();
-        let Ok(loaded) = session.engine() else {
-            return false;
-        };
-        let Some(terms) = loaded.engine.scroll_terms(revision, node) else {
-            return false;
-        };
-        out.write(terms);
-        true
-    }
-    #[cfg(exact_apple_canvas)]
-    {
-        let _ = (revision, node);
-        false
-    }
+/// Both scroll queries borrow the same current publication. Leave the caller's
+/// output untouched when the node or the revision has expired.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! apple_scroll_query {
+    ($attr:meta, $name:ident, $session:ty, $query:ident, $output:ty) => {
+        /// # Safety
+        /// The session is live and exclusive. A non-null output is writable.
+        #[$attr]
+        pub unsafe extern "C" fn $name(
+            raw: *mut c_void,
+            revision: u64,
+            node: u32,
+            out: *mut $output,
+        ) -> bool {
+            if raw.is_null() || out.is_null() {
+                return false;
+            }
+            #[cfg(not(exact_apple_canvas))]
+            {
+                let session = &mut *raw.cast::<$session>();
+                let Ok(loaded) = session.engine() else {
+                    return false;
+                };
+                let Some(value) = loaded.engine.$query(revision, node) else {
+                    return false;
+                };
+                out.write(value);
+                true
+            }
+            #[cfg(exact_apple_canvas)]
+            {
+                let _ = (revision, node);
+                false
+            }
+        }
+    };
 }
+
+apple_scroll_query!(
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    ),
+    exact_session_scroll_terms,
+    Session,
+    scroll_terms,
+    ScrollTerms
+);
+apple_scroll_query!(
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    ),
+    exact_session_scroll_padding,
+    Session,
+    scroll_padding,
+    SafeAreaInsets
+);
 
 /// Copy up to `cap` settled split column rectangles into `out` and return the number written
 /// (`LLP 1245.000` S1). Returns `0` when `raw` is null, `out` is null, or `cap == 0`.
@@ -228,36 +257,20 @@ macro_rules! viewport_entries {
             s.record_resize_with_insets(result)
         }
 
-        /// # Safety
-        /// The session is live and exclusive. A non-null output is writable.
-        #[export_name = concat!($prefix, "scroll_terms")]
-        pub unsafe extern "C" fn exact_session_scroll_terms(
-            raw: *mut c_void,
-            revision: u64,
-            node: u32,
-            out: *mut $crate::ScrollTerms,
-        ) -> bool {
-            if raw.is_null() || out.is_null() {
-                return false;
-            }
-            #[cfg(not(exact_apple_canvas))]
-            {
-                let session = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
-                let Ok(loaded) = session.engine() else {
-                    return false;
-                };
-                let Some(terms) = loaded.engine.scroll_terms(revision, node) else {
-                    return false;
-                };
-                out.write(terms);
-                true
-            }
-            #[cfg(exact_apple_canvas)]
-            {
-                let _ = (revision, node);
-                false
-            }
-        }
+        $crate::apple_scroll_query!(
+            export_name = concat!($prefix, "scroll_terms"),
+            exact_session_scroll_terms,
+            $crate::captured_session::Session<$engine>,
+            scroll_terms,
+            $crate::ScrollTerms
+        );
+        $crate::apple_scroll_query!(
+            export_name = concat!($prefix, "scroll_padding"),
+            exact_session_scroll_padding,
+            $crate::captured_session::Session<$engine>,
+            scroll_padding,
+            SafeAreaInsets
+        );
 
         /// # Safety
         /// `raw` is a live exclusive session pointer; `out` is writable for `cap` elements.

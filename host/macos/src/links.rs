@@ -780,9 +780,8 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ scrollView: NSView
   func snapAxis(_ vertical: Bool, _ projected: CGFloat) -> CGFloat {
     let bit: UInt32 = vertical ? 2 : 1
     guard port.axes & bit != 0 else { return projected }
-    let docSize = scroll.flippedDoc.frame.size
-    let viewSize = scroll.contentView.bounds.size
-    let maximum = max(0, vertical ? docSize.height - viewSize.height : docSize.width - viewSize.width)
+    let range = scroll.contentView.scrollRange
+    let maximum = vertical ? range.height : range.width
     let positions = areas.filter { $0.axes & bit != 0 }.map { a -> CGFloat in
       let from = max(0, min(maximum, CGFloat(vertical ? a.y_from : a.x_from)))
       let to = max(from, min(maximum, CGFloat(vertical ? a.y_to : a.x_to)))
