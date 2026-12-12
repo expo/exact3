@@ -199,6 +199,23 @@ fn a_refresh_due_on_the_first_answer_keeps_that_page_visible() {
 }
 
 #[test]
+fn a_repeated_cursor_discards_the_page_before_projecting_its_rows() {
+    let (feed, _) = FEED.split_once("  view:").unwrap();
+    let source = feed.replace("number[64]", "number[]")
+        + r#"  derive reason = match failureMore(feed) { case some(f) => f.code, case none => "" }
+  view:
+    text `${rows.length} ${reason}` testId="count"
+"#;
+    let plan = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&plan);
+    deliver(&mut s, 0..65_532, 1);
+    s.action(ActionsId(0), &[]).unwrap();
+    // Flattening both pages would cost 65,537 steps.
+    deliver(&mut s, 65_532..65_533, 1);
+    assert_eq!(count(&s), "65532 pagination");
+}
+
+#[test]
 fn a_visible_failure_read_must_match_the_failed_end_of_the_feed() {
     let (feed, _) = FEED.split_once("  view:").unwrap();
     let source = feed.to_owned()

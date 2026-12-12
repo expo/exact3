@@ -34,6 +34,12 @@ fn plan(copy: bool) -> Plan {
     b.finish().unwrap()
 }
 
+fn project(cache: &Cache, page: &Value, previous: usize) -> Result<Costs, Trap> {
+    let mut size = cache.prefix_size(previous);
+    size.add_value(page, 0)?;
+    cache.project(page, previous, size)
+}
+
 #[test]
 fn the_flattened_derive_pays_the_same_list_steps_as_map_then_flat() {
     assert!(page_derive(&plan(true), 0).is_none());
@@ -41,21 +47,21 @@ fn the_flattened_derive_pays_the_same_list_steps_as_map_then_flat() {
     assert_eq!(page_derive(&plan, 0).unwrap().resource, 0);
     let mut cache = Cache::new(&plan, 0);
     let page = |n| Value::record(vec![Value::list(vec![Value::Number(7.); n]), Value::NONE]);
-    let first = cache.check(&page(65_531), 0).unwrap();
+    let first = project(&cache, &page(65_531), 0).unwrap();
     cache.install(first);
-    assert!(cache.check(&page(1), 1).is_ok());
+    assert!(project(&cache, &page(1), 1).is_ok());
     assert!(matches!(
-        cache.check(&page(2), 1),
+        project(&cache, &page(2), 1),
         Err(Trap::IterationLimit { .. })
     ));
-    assert!(cache.check(&page(2), 0).is_ok());
+    assert!(project(&cache, &page(2), 0).is_ok());
 }
 
 #[test]
 fn an_append_defers_releasing_the_full_prefix_but_a_reset_drops_it() {
     let mut cache = Cache::new(&plan(false), 0);
     let page = Value::record(vec![Value::list(vec![Value::Number(9.)]), Value::NONE]);
-    let costs = cache.check(&page, 0).unwrap();
+    let costs = project(&cache, &page, 0).unwrap();
     cache.install(costs);
     let pages = Value::list(vec![page]);
     assert_eq!(
