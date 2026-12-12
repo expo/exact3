@@ -182,14 +182,8 @@ pub fn apply_say(w: &mut World, raw: &str) -> bool {
         SayAction::Page(first) => drawn::choose(w, |s| s.first = first),
         SayAction::Look(idx) => drawn::choose_style(w, |st| st.look = idx % 4),
         SayAction::LookNext => drawn::choose_style(w, |st| st.look = (st.look + 1) % 4),
-        SayAction::Closeup => {
-            drawn::choose_style(w, |st| st.closeup = !st.closeup);
-            drawn::choose(w, |s| s.overview = false);
-        }
-        SayAction::Overview => {
-            drawn::choose(w, |s| s.overview = !s.overview);
-            drawn::choose_style(w, |st| st.closeup = false);
-        }
+        SayAction::Closeup => drawn::toggle_closeup(w),
+        SayAction::Overview => drawn::toggle_overview(w),
         SayAction::Smooth => drawn::choose(w, |s| s.smooth = !s.smooth),
     }
     true

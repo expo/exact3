@@ -131,43 +131,47 @@ pub fn bindings() -> Bindings {
 /// The game hosts run.
 pub struct Drawn;
 
-pub(crate) fn choose(w: &mut World, change: impl FnOnce(&mut Shown)) {
-    let mut kept = None;
-    w.query::<&Shown>()
-        .for_each_entity(|e, s| kept = Some((e, *s)));
-    let (entity, mut shown) = match kept {
-        Some((e, s)) => (Some(e), s),
-        None => (None, Shown::DEFAULT),
-    };
-    let before = shown;
-    change(&mut shown);
+// Share the query and write for every action on the same component. Only
+// Shown records a first choice even when it leaves the default unchanged.
+fn update<T: Writable + Copy + PartialEq>(
+    w: &mut World,
+    default: T,
+    keep_default: bool,
+    change: &dyn Fn(&mut T),
+) {
+    let mut entity = None;
+    let mut before = default;
+    w.query::<&T>().for_each_entity(|e, value| {
+        entity = Some(e);
+        before = *value;
+    });
+    let mut after = before;
+    change(&mut after);
     match entity {
-        Some(e) if before != shown => *w.require_mut::<Shown>(e) = shown,
-        Some(_) => {}
-        None => {
-            w.spawn((shown,));
+        Some(e) if after != before => *w.require_mut::<T>(e) = after,
+        None if keep_default || after != before => {
+            w.spawn((after,));
         }
+        _ => {}
     }
 }
 
-pub(crate) fn choose_style(w: &mut World, change: impl FnOnce(&mut ViewStyle)) {
-    let mut kept = None;
-    w.query::<&ViewStyle>()
-        .for_each_entity(|e, s| kept = Some((e, *s)));
-    let (entity, mut style) = match kept {
-        Some((e, s)) => (Some(e), s),
-        None => (None, ViewStyle::DEFAULT),
-    };
-    let before = style;
-    change(&mut style);
-    match entity {
-        Some(e) if before != style => *w.require_mut::<ViewStyle>(e) = style,
-        Some(_) => {}
-        None if before != style => {
-            w.spawn((style,));
-        }
-        None => {}
-    }
+pub(crate) fn choose(w: &mut World, change: impl Fn(&mut Shown)) {
+    update(w, Shown::DEFAULT, true, &change);
+}
+
+pub(crate) fn choose_style(w: &mut World, change: impl Fn(&mut ViewStyle)) {
+    update(w, ViewStyle::DEFAULT, false, &change);
+}
+
+pub(crate) fn toggle_overview(w: &mut World) {
+    choose(w, |shown| shown.overview = !shown.overview);
+    choose_style(w, |style| style.closeup = false);
+}
+
+pub(crate) fn toggle_closeup(w: &mut World) {
+    choose_style(w, |style| style.closeup = !style.closeup);
+    choose(w, |shown| shown.overview = false);
 }
 
 impl Game for Drawn {
@@ -217,15 +221,13 @@ impl Game for Drawn {
         }
         let player = input.player(Player(0));
         if player.pressed("overview") {
-            choose(w, |shown| shown.overview = !shown.overview);
-            choose_style(w, |style| style.closeup = false);
+            toggle_overview(w);
         }
         if player.pressed("look") {
             choose_style(w, |style| style.look = (style.look + 1) % 4);
         }
         if player.pressed("closeup") {
-            choose_style(w, |style| style.closeup = !style.closeup);
-            choose(w, |shown| shown.overview = false);
+            toggle_closeup(w);
         }
         picture::GardenLight::update(w, 1);
         if player.pressed("smooth") {

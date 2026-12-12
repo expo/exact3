@@ -33,6 +33,60 @@ fn parses_all_say_commands_and_reads_origin_marks() {
 }
 
 #[test]
+fn contract_choices_distinguish_a_default_page_from_an_absent_style() {
+    use crate::drawn::{Shown, ViewStyle};
+
+    let mut sim =
+        Sim::new::<ContractWindowed>(Args::default(), crate::SEED, crate::IDENTITY).unwrap();
+    let mut choose = |commands: &[&str]| {
+        for command in commands {
+            sim.send(SAY, command.to_string()).unwrap();
+        }
+        sim.step(1);
+        let world = sim.world();
+        let pages: Vec<_> = world.query::<&Shown>().iter().map(|(_, s)| *s).collect();
+        let styles: Vec<_> = world
+            .query::<&ViewStyle>()
+            .iter()
+            .map(|(_, s)| *s)
+            .collect();
+        (pages, styles)
+    };
+
+    assert_eq!(
+        choose(&["look 0", "page 0"]),
+        (vec![Shown::DEFAULT], vec![])
+    );
+    let overview = Shown {
+        first: 7,
+        overview: true,
+        smooth: false,
+    };
+    assert_eq!(
+        choose(&["overview", "smooth", "page 7"]),
+        (vec![overview], vec![])
+    );
+    let closeup = ViewStyle {
+        look: 3,
+        closeup: true,
+    };
+    assert_eq!(
+        choose(&["closeup", "look 3"]),
+        (
+            vec![Shown {
+                overview: false,
+                ..overview
+            }],
+            vec![closeup]
+        )
+    );
+    assert_eq!(
+        choose(&["overview", "look next"]),
+        (vec![overview], vec![ViewStyle::DEFAULT])
+    );
+}
+
+#[test]
 fn contract_windowed_accepts_say_messages_and_emits_bounded_json() {
     let mut sim = Sim::new::<ContractWindowed>(Args::default(), crate::SEED, crate::IDENTITY)
         .expect("sim constructs");
