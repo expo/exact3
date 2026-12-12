@@ -194,8 +194,15 @@ final class WorldGamepads {
     private let key = DispatchSpecificKey<Stream>()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
     fileprivate final class Setter: @unchecked Sendable {
+      let old: DispatchQueue
       weak var controller: GCController?
       weak var input: Buttons?
+
+      init(_ old: DispatchQueue, _ controller: GCController, _ input: Buttons) {
+        self.old = old
+        self.controller = controller
+        self.input = input
+      }
     }
     private let setters = NSHashTable<Setter>.weakObjects()
     private var order: UInt64 = 0
@@ -220,24 +227,25 @@ final class WorldGamepads {
           guard let old = change.oldValue, let input, let actual,
             let stream = old.getSpecific(key: self.key)
           else { return }
-          // Timestamp the change before observers can use the new queue.
-          // Append the marker after their last press on the old queue.
           if change.isPrior {
-            let setter = Setter()
-            setter.controller = pad
-            setter.input = input
+            let setter = Setter(old, pad, input)
             self.setters.add(setter)
             input.beginMove(setter, from: stream, levels: actual)
-            return
+          } else if let destination {
+            input.finishMove(from: stream, to: destination, levels: actual)
           }
-          guard let destination, let setter = input.finishMove(to: destination, levels: actual)
-          else { return }
-          self.setters.remove(setter)
-          old.async { [weak self, weak input] in
-            self?.lock.withLock {
-              input?.transfers.removeAll { $0.setter === setter }
-            }
-          }
+        }
+      }
+    }
+
+    // Enqueue the marker as soon as the controller leaves. A nested
+    // setter can return to this queue before the outer setter finishes.
+    fileprivate func mark(_ setter: Setter) {
+      setters.remove(setter)
+      setter.old.async { [weak self, weak setter] in
+        guard let self, let setter else { return }
+        self.lock.withLock {
+          setter.input?.transfers.removeAll { $0.setter === setter }
         }
       }
     }
@@ -354,21 +362,21 @@ final class WorldGamepads {
       checkpoint = max(transfers[i].at, transfers[i].stream.joined.nextUp)
       transfers[i].phase = .changed
       destination.joined = max(destination.joined, checkpoint)
+      clock.mark(transfers[i].setter)
     }
 
-    fileprivate func finishMove(to destination: ButtonClock.Stream, levels actual: UInt32)
-      -> ButtonClock.Setter?
-    {
-      guard let i = assigning else { return nil }
-      guard transfers[i].stream !== destination else {
-        transfers.remove(at: i)
-        return nil
-      }
+    fileprivate func finishMove(
+      from stream: ButtonClock.Stream, to destination: ButtonClock.Stream, levels actual: UInt32
+    ) {
+      guard let i = assigning, transfers[i].stream === stream else { return }
       confirmMove(to: destination)
+      guard transfers[i].phase == .changed else {
+        transfers.remove(at: i)
+        return
+      }
       transfers[i].phase = .draining
       transfers[i].mask |= expected ^ actual
       expected = actual
-      return transfers[i].setter
     }
 
     func listen(_ index: UInt8, to source: Source) {

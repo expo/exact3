@@ -758,6 +758,36 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false])
   }
 
+  @MainActor static func nestedReturn(pressOnOriginal: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "original")
+    let middle = DispatchQueue(label: "temporary")
+    pad.handlerQueue = old
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    old.suspend()
+    middle.suspend()
+    if pressOnOriginal { pad.extendedGamepad!.rightShoulder.setValue(1) }
+    let observation = pad.observe(\.handlerQueue, options: [.new]) { controller, _ in
+      guard controller.handlerQueue === middle else { return }
+      let button = controller.extendedGamepad!.rightShoulder
+      button.setValue(pressOnOriginal ? 0 : 1)
+      controller.handlerQueue = old
+      if !pressOnOriginal { button.setValue(0) }
+    }
+    pad.handlerQueue = middle
+    observation.invalidate()
+    old.resume()
+    old.sync {}
+    middle.resume()
+    middle.sync {}
+    for _ in 0..<2 {
+      world.slots = 1
+      input.sample()
+    }
+    precondition(world.taps == [true, false])
+  }
+
   @MainActor static func stampedJoin() {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
@@ -954,6 +984,8 @@ struct WorldGamepadsTests {
     }
     joinAfterHandoff()
     nestedMove()
+    nestedReturn(pressOnOriginal: false)
+    nestedReturn(pressOnOriginal: true)
     stampedJoin()
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
