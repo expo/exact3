@@ -574,6 +574,45 @@ struct WorldGamepadsTests {
     }
   }
 
+  @MainActor static func handoffBeforeMarker(insideSetter: Bool) {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let shared = DispatchQueue(label: "shared")
+    a.handlerQueue = shared
+    b.handlerQueue = shared
+    a.extendedGamepad!.buttonA.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    shared.suspend()
+    b.extendedGamepad!.buttonA.setValue(1)
+    a.extendedGamepad!.buttonA.setValue(0)
+    // Stop after both callbacks but before the marker that clears the move.
+    let drained = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    shared.async {
+      drained.signal()
+      resume.wait()
+    }
+    let sample: @MainActor @Sendable () -> Void = {
+      shared.resume()
+      precondition(drained.wait(timeout: .now() + 5) == .success)
+      world.slots = 1
+      input.sample()
+      resume.signal()
+      precondition(world.buttons == [0: [0], 1: [0]])
+    }
+    let observation = a.observe(\.handlerQueue, options: [.new]) { _, _ in
+      if insideSetter { MainActor.assumeIsolated { sample() } }
+    }
+    a.handlerQueue = DispatchQueue(label: "separate")
+    observation.invalidate()
+    if !insideSetter { sample() }
+    shared.sync {}
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [0: [], 1: [0]])
+  }
+
   @MainActor static func overlappingMoves(swap: Bool, unchanged: Bool) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
@@ -770,6 +809,8 @@ struct WorldGamepadsTests {
       }
     }
     leaveSharedQueue()
+    handoffBeforeMarker(insideSetter: false)
+    handoffBeforeMarker(insideSetter: true)
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)

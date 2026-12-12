@@ -122,23 +122,16 @@ final class WorldGamepads {
     // A handoff can span two controllers. Take one snapshot without calling
     // GameController or the host while callbacks wait on the lock.
     var changes: [(pad: Pad, edge: Edge, at: TimeInterval)] = []
-    clock.lock.withLock {
-      let transfers = pads.flatMap { $0.inbox.transfers }
+    let transfers = clock.lock.withLock {
       for pad in pads {
         let captured = pad.inbox.snapshot()
-        for edge in captured {
-          if pad.controller != nil, case .button(let index, _) = edge.kind,
-            transfers.contains(where: { $0.at < edge.stamp.at && $0.mask & (1 << index) != 0 })
-          {
-            continue
-          }
-          changes.append((pad, edge, edge.stamp.at))
-        }
+        for edge in captured { changes.append((pad, edge, edge.stamp.at)) }
         if pad.controller == nil {
           let at = max(pad.leftAt, captured.last?.stamp.at ?? 0)
           changes.append((pad, .init(stamp: Stamp(at: at, order: .max), kind: .left), at))
         }
       }
+      return pads.flatMap { $0.inbox.transfers }
     }
     // A callback left on its former queue may predate another pad’s
     // profile time. Only callbacks ahead of it on that queue inherit
@@ -159,6 +152,10 @@ final class WorldGamepads {
       switch edge.kind {
       case .button(let index, let down):
         let bit = UInt32(1) << index
+        if pad.controller != nil, transfers.contains(where: { $0.at < time && $0.mask & bit != 0 })
+        {
+          continue
+        }
         if down != (pad.sent & bit != 0) {
           guard exact_world_gamepad_button(handle, pad.id, index, down, at) else { return }
           pad.sent ^= bit
