@@ -532,55 +532,24 @@ impl Layout {
         let [before, after] = c.sides(b);
         let outer = item.natural + item.margin[before] + item.margin[after];
         l.cross = l.cross.max(outer);
-        if item.align == AlignItems::Baseline && !item.auto[before] && !item.auto[after] {
-            #[cfg(debug_assertions)]
-            {
-                budget.layout_work.flex_baseline_items += 1;
-            }
-            item.baseline = if c.main == 0 {
-                let baseline = f_baselines.first.unwrap_or(item.natural);
-                if c.flex_reverse[b] {
-                    item.natural - baseline
-                } else {
-                    baseline
-                }
-            } else if c.reverse[b] {
-                item.natural
-            } else {
-                ZERO
-            };
-            let ascent = item.baseline + item.margin[before];
-            let descent = item.natural - item.baseline + item.margin[after];
-            l.descent = l.ascent.map_or(descent, |_| l.descent.max(descent));
-            l.ascent = Some(l.ascent.map_or(ascent, |old| old.max(ascent)));
-        } else if item.align == AlignItems::LastBaseline && !item.auto[before] && !item.auto[after]
+        if matches!(item.align, AlignItems::Baseline | AlignItems::LastBaseline)
+            && !item.auto[before]
+            && !item.auto[after]
         {
             #[cfg(debug_assertions)]
             {
                 budget.layout_work.flex_baseline_items += 1;
             }
-            // Last-baseline alignment aligns items by their distance from the cross-end edge.
-            item.baseline = if c.main == 0 {
-                let baseline = f_baselines
-                    .last
-                    .or(f_baselines.first)
-                    .unwrap_or(item.natural);
-                if c.flex_reverse[b] {
-                    baseline
-                } else {
-                    item.natural - baseline
-                }
-            } else if c.reverse[b] {
-                ZERO
+            item.baseline = item.cross_baseline(c, ctx.tree.style(item.node).writing, f_baselines);
+            let ascent = item.baseline + item.margin[before];
+            let descent = item.natural - item.baseline + item.margin[after];
+            let (above, below) = if item.baseline_at_end(c) {
+                (&mut l.last_ascent, &mut l.last_descent)
             } else {
-                item.natural
+                (&mut l.ascent, &mut l.descent)
             };
-            let descent = item.baseline + item.margin[after];
-            let ascent = item.natural - item.baseline + item.margin[before];
-            l.last_descent = l
-                .last_ascent
-                .map_or(descent, |_| l.last_descent.max(descent));
-            l.last_ascent = Some(l.last_ascent.map_or(ascent, |old| old.max(ascent)));
+            *below = above.map_or(descent, |_| (*below).max(descent));
+            *above = Some(above.map_or(ascent, |old| old.max(ascent)));
         }
         l.main_used += i64::from(self.targets[self.i].size.raw());
         if keep_new {
@@ -696,14 +665,13 @@ impl Layout {
             } else {
                 0
             }
-        } else if item.align == AlignItems::Baseline {
-            i64::from((l.ascent.unwrap_or(ZERO) - item.baseline - item.margin[before]).raw())
-        } else if item.align == AlignItems::LastBaseline {
-            // Distance from cross-end edge equals `l.last_descent`, so cross-start offset is:
-            // line_cross - l.last_descent - (natural - baseline_from_end) - margin_before.
-            i64::from(
-                (l.cross - l.last_descent - (size[b] - item.baseline) - item.margin[before]).raw(),
-            )
+        } else if matches!(item.align, AlignItems::Baseline | AlignItems::LastBaseline) {
+            let shared = if item.baseline_at_end(c) {
+                l.cross - l.last_descent
+            } else {
+                l.ascent.unwrap_or(ZERO)
+            };
+            i64::from((shared - item.baseline - item.margin[before]).raw())
         } else {
             cross_offset(item.align, c.flex_reverse[b], free_cross)
         };
@@ -756,6 +724,12 @@ impl Layout {
         } else {
             self.placed.push(ctx.arena, placed);
         }
+        // A perpendicular line cannot supply the row's horizontal baseline.
+        let f_baselines = if !vertical(c.writing) && item.axis != a {
+            Baselines::default()
+        } else {
+            f_baselines
+        };
         let aligned = item.align == AlignItems::Baseline && !item.auto[before] && !item.auto[after];
         let block_start = match c.writing.mode {
             WritingMode::HorizontalTb => flow_offset.y,

@@ -195,8 +195,8 @@ pub(crate) struct AxisSizing {
     single_flex_slot: Vec<u32>,
     single_flex_item_slot: Vec<u32>,
     has_spanning_flex: bool,
-    baselines: Vec<(usize, LayoutUnit, LayoutUnit)>,
-    baseline_slot: Vec<u32>,
+    baselines: Vec<(usize, Contribution)>,
+    baseline_groups: Vec<[LayoutUnit; 2]>,
     group_key: GroupKey,
     group_serial: usize,
     group: Group,
@@ -260,7 +260,7 @@ impl AxisSizing {
             single_flex_item_slot: Vec::new(),
             has_spanning_flex: false,
             baselines: Vec::new(),
-            baseline_slot: Vec::new(),
+            baseline_groups: Vec::new(),
             group_key: (false, 0),
             group_serial: 0,
             group: Vec::new(),
@@ -299,6 +299,14 @@ impl AxisSizing {
         }
     }
 
+    // A definite grid can size a flexible track without measuring its
+    // items. The track still excludes cyclic baselines (CSS Grid 2 §11.5).
+    pub fn intrinsic_or_flexible(&self, span: &Range<usize>) -> bool {
+        let start = self.counts[span.start];
+        let end = self.counts[span.end];
+        start.intrinsic != end.intrinsic || start.flexible != end.flexible
+    }
+
     pub fn contribution_need(&self, span: &Range<usize>) -> ContributionNeed {
         let start = self.counts[span.start];
         let end = self.counts[span.end];
@@ -312,6 +320,16 @@ impl AxisSizing {
     }
 
     pub fn contribution(&mut self, span: Range<usize>, mut contribution: Contribution) {
+        if let Some((end, [distance, _])) = contribution.baseline {
+            if self.baseline_groups.is_empty() {
+                self.baseline_groups
+                    .resize(self.count, [LayoutUnit::MIN; 2]);
+            }
+            let shared = &mut self.baseline_groups[span.start][usize::from(end)];
+            *shared = (*shared).max(distance);
+            self.baselines.push((span.start, contribution));
+            return;
+        }
         let start = self.counts[span.start];
         let end = self.counts[span.end];
         let flexible = start.flexible != end.flexible;
@@ -395,21 +413,6 @@ impl AxisSizing {
             g.push((span, contribution));
         } else {
             self.span_groups.push((key, vec![(span, contribution)]));
-        }
-    }
-
-    pub fn include_baseline(&mut self, row: usize, ascent: LayoutUnit, descent: LayoutUnit) {
-        if self.baseline_slot.is_empty() {
-            self.baseline_slot.resize(self.count, u32::MAX);
-        }
-        let slot = &mut self.baseline_slot[row];
-        if *slot == u32::MAX {
-            *slot = self.baselines.len() as u32;
-            self.baselines.push((row, ascent, descent));
-        } else {
-            let entry = &mut self.baselines[*slot as usize];
-            entry.1 = entry.1.max(ascent);
-            entry.2 = entry.2.max(descent);
         }
     }
 
@@ -550,19 +553,20 @@ impl AxisSizing {
                 self.phase = Phase::BaselineContributions;
             }
             Phase::BaselineContributions => {
-                if let Some((row, ascent, descent)) = self.baselines.pop() {
-                    let size = ascent + descent;
-                    self.contribution(
-                        row..row + 1,
-                        Contribution {
-                            minimum: size,
-                            authored_minimum: size,
-                            explicit_minimum: size,
-                            min_content: size,
-                            max_content: size,
-                            ..Default::default()
-                        },
-                    );
+                if let Some((track, mut item)) = self.baselines.pop() {
+                    // CSS Grid 2 §12.5 applies the baseline adjustment before
+                    // capping a content-based automatic minimum.
+                    let (end, [min_distance, max_distance]) = item.baseline.take().unwrap();
+                    let shared = self.baseline_groups[track][usize::from(end)];
+                    let shim = shared - min_distance;
+                    if item.specified_size || item.cap_automatic_minimum {
+                        item.minimum = item.minimum + shim;
+                        item.authored_minimum = item.authored_minimum + shim;
+                        item.explicit_minimum = item.explicit_minimum + shim;
+                    }
+                    item.min_content = item.min_content + shim;
+                    item.max_content = item.max_content + (shared - max_distance);
+                    self.contribution(track..track + 1, item);
                 } else {
                     self.phase = Phase::BeginGroup;
                 }

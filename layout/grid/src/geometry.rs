@@ -322,6 +322,22 @@ impl BoxGeometry {
     }
 }
 
+// CSS Grid 2 §11.5 excludes a synthesized horizontal baseline if
+// the height of the border box depends on the track it would grow.
+pub(crate) fn cyclic_baseline(
+    style: &BoxStyle,
+    lines: Baselines,
+    last: bool,
+    calc: &CalcTable,
+) -> bool {
+    let vertical = style.writing.mode.is_vertical();
+    let height = usize::from(!vertical);
+    (vertical || lines.for_alignment(last).is_none())
+        && [style.size, style.min_size, style.max_size]
+            .iter()
+            .any(|size| size[height].is_stretch() || size[height].reads_basis(calc))
+}
+
 pub(crate) fn item_alignment(
     parent: &BoxStyle,
     child: &BoxStyle,
@@ -567,6 +583,45 @@ impl ItemGeometry {
         });
         size.map(|s| clamp_stretch(style, 1, s, block, inline, calc))
             .transpose()
+    }
+
+    /// Baseline from the item's logical start and whether the
+    /// sharing group is keyed by the last spanned track (CSS Align 3 §9).
+    pub fn baseline(
+        &self,
+        parent: Writing,
+        axis: usize,
+        size: LayoutUnit,
+        lines: Baselines,
+    ) -> Option<(LayoutUnit, bool)> {
+        let last = match self.align[axis] {
+            AlignSelf::Baseline => false,
+            AlignSelf::LastBaseline => true,
+            _ => return None,
+        };
+        if self.margin[axis].contains(&None) {
+            return None;
+        }
+        let child = self.space.writing;
+        let physical = axis ^ usize::from(parent.mode.is_vertical());
+        let (offset, reversed) = if physical == 1 {
+            (
+                lines.horizontal(parent.mode, child.mode, size, last),
+                parent.reversed_physical_axes()[1],
+            )
+        } else if child.mode.is_vertical() {
+            let line = lines.for_alignment(last);
+            (
+                line.unwrap_or(size),
+                parent.reversed_physical_axes()[0] != child.reversed_physical_axes()[0],
+            )
+        } else {
+            return None;
+        };
+        Some((
+            if reversed { size - offset } else { offset },
+            last ^ reversed,
+        ))
     }
 
     pub fn offset(&self, axis: usize, child_size: LayoutUnit) -> i64 {

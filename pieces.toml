@@ -1458,6 +1458,14 @@ grow = [
   [16, "Add disjoint FontInstance::custom_stack sentinel range covering all u16 plan stack ordinals and italic flag in layout/api/src/shaper.rs (LLP 1019)."],
   [196, "Fix transactional local text-style/paragraph-limit rollback, style_epoch gating on flex/grid/block patchers, GridFrame/MeasuredBlockFrame recycle resets, LanesRecord alignment, and checked GridLineNames arithmetic."],
   [4, "Admit Tier-2 synthetic inline spans inside compound ButtonFrame labels in layout/block/src/button_scope.rs (Wave 6h macOS dogfood)."],
+  [32, "Share horizontal flex and grid baselines across writing modes and size grid rows by baseline group."],
+  [7, "Exclude percentage-dependent inline bounds from grid baseline sharing and keep overflow on the safe edge (LLP 1186.000 S6.8)."],
+  [22, "Resolve percentage-dependent synthesized baselines on the physical height axis (LLP 1186.000 S6.8)."],
+  [-20, "Apply baseline shims to individual grid contributions and preserve intrinsic track limits (LLP 1186.000 S6.8)."],
+  [4, "Use physical baseline fallback edges on intrinsic and flexible grid tracks (LLP 1186.000 S6.8)."],
+  [11, "Measure grid baseline distances for both intrinsic sizes and revised ratio columns (LLP 1186.000 S6.8)."],
+  [2, "Keep measured preferences in grid baseline sizing with intrinsic bounds (LLP 1186.000 S6.8)."],
+  [1, "Retain intrinsic inline minima when sizing flexible grid tracks (LLP 1186.000 S6.8)."],
 ]
 
 [[piece]]

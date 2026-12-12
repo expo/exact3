@@ -100,6 +100,9 @@ css/css-flexbox/align-content-horiz-002.html	pass	72	1
 css/css-flexbox/align-content-vert-001a.html	pass	72	1
 css/css-flexbox/align-content-vert-001b.html	pass	72	1
 css/css-flexbox/align-content-wrap-005.html	pass	8	1
+css/css-flexbox/alignment/flex-align-baseline-005.html	pass	3	1
+css/css-flexbox/alignment/flex-align-baseline-006.html	pass	3	1
+css/css-flexbox/alignment/flex-align-baseline-007.html	pass	3	1
 css/css-flexbox/alignment/flex-content-alignment-with-abspos-001.html	pass	1	1
 css/css-flexbox/box-sizing-min-max-sizes-001.html	pass	2	1
 css/css-flexbox/column-reverse-gap.html	pass	1	1
@@ -157,6 +160,8 @@ css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-005.html	pass	1	1
 css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-006.html	pass	1	1
 css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-007.html	pass	1	1
 css/css-grid/abspos/positioned-grid-items-should-not-create-implicit-tracks-001.html	pass	1	1
+css/css-grid/alignment/grid-align-baseline-003.html	pass	3	1
+css/css-grid/alignment/grid-align-baseline-004.html	pass	2	1
 css/css-grid/alignment/grid-alignment-implies-size-change-001.html	pass	2	2
 css/css-grid/alignment/grid-alignment-implies-size-change-002.html	pass	2	2
 css/css-grid/alignment/grid-alignment-implies-size-change-003.html	pass	2	2
@@ -236,6 +241,8 @@ css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-004.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-005.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-006.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-007.html	pass	2	2
+css/css-grid/alignment/grid-justify-baseline-003.html	pass	3	1
+css/css-grid/alignment/grid-justify-baseline-004.html	pass	3	1
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-001.html	pass	4	1
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-002.html	pass	4	1
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-003.html	pass	4	1
