@@ -7,6 +7,7 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("styles", "component App\n  view\n    text \"A\" width=80\n", " width=80", ""),
     ("binding", "component App\n  state a = 40\n  action resize\n    a = 50\n  view\n    button \"Size\" press=resize testId=\"apply\" width=a\n", "width=a", "width=40"),
     ("paint", "component App\n  view\n    view width=80 background-color=\"red\"\n", " background-color=\"red\"", ""),
+    ("root-font", "component App\n  state on = false\n  action size\n    on = !on\n    setRootFontSize(\"135%\")\n  view\n    column font-size=10\n      text \"Label\" width=\"2rem\"\n      button \"Size\" press=size testId=\"apply\"\n", "    setRootFontSize(\"135%\")\n", ""),
     ("borders", "component App\n  view\n    view width=80 border-top-width=2 border-top-style=\"solid\"\n", " border-top-style=\"solid\"", ""),
     ("words", "component App\n  view\n    text \"A\" testId=\"a\" role=\"status\"\n", " role=\"status\"", ""),
     ("lists", "component App\n  view\n    list listStyle=\"none\" height=64 testId=\"port\"\n      text \"A\" role=\"status\"\n", "list listStyle=\"none\"", "scroll appearance=\"none\""),

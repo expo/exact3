@@ -103,6 +103,13 @@ pub const NAMED_STYLES: NamedStyles = &Named {
     restyle,
 };
 
+/// Track root-relative lengths without linking the names or size ramps.
+pub const BODY_READERS: NamedStyles = &Named {
+    start: |_, _| Err(CoreFault::InvalidPlan),
+    id: |_| None,
+    ..*NAMED_STYLES
+};
+
 /// What a session holds of the named styles where its links select them, behind one
 /// pointer: the link, and the boxes whose size starts from a named style.
 pub struct Held {
@@ -276,6 +283,10 @@ pub struct Start {
 #[derive(Clone, Copy, Default)]
 pub struct FontColumn(u8, Option<NamedStyles>);
 impl FontColumn {
+    pub(super) fn tracks_body(self) -> bool {
+        self.1.is_some()
+    }
+
     pub fn index(self) -> usize {
         usize::from(self.0)
     }

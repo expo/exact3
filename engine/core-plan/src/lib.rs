@@ -42,7 +42,8 @@ mod queries;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
-    list_seek_required, needs_dialogs, never_wakes, surface_resource_reads,
+    list_seek_required, needs_dialogs, never_wakes, root_font_command_required,
+    surface_resource_reads,
 };
 mod regions;
 mod sites;
@@ -72,8 +73,9 @@ pub use links::{
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
     CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
-    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES,
+    SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS,
+    WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -131,6 +133,10 @@ pub fn needs_property_words(p: &Plan) -> bool {
     p.bindings.iter().any(|b| word_property(&b))
 }
 
+pub fn sets_root_font(used: &Counts) -> bool {
+    used.contains_key(support::ROOT_FONT_KEY)
+}
+
 impl Links {
     /// The Format-7 admitted-table mask for this product (`LLP 1248` D4).
     /// Admits `BASE_MASK` on plain products and adds `COMPONENT_MASK | FRAMES_MASK`
@@ -170,6 +176,7 @@ impl Links {
                     | LISTS
                     | WINDOWS
                     | IMAGES
+                    | ROOT_FONT
                     | TIMERS
                     | CONTROLS
                     | HOST_COMMANDS
@@ -206,6 +213,10 @@ impl Links {
     fn lookup<const SELECT: u32>(self) -> impl Fn(&str) -> Option<Lower> {
         move |key| {
             support::lookup(key)
+                .or_else(|| {
+                    (SELECT & self.property_mask & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY)
+                        .then_some(Lower::Metadata)
+                })
                 .or_else(|| {
                     (self.style_column == Some(StyleColumn::Terminal))
                         .then(|| terminal::lookup(key))
@@ -479,8 +490,13 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if let Some(f) = i.function {
                 mapped(format!("stdlib.{}", f.name()), 1);
             }
-            if i.op == exact_plan::Opcode::Command && (links.property_mask & CONTROLS == 0) {
-                mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
+            if i.op == exact_plan::Opcode::Command {
+                let name = p.str(i.string.unwrap());
+                if SELECT & links.property_mask & CONTROLS == 0
+                    || name == support::ROOT_FONT_COMMAND
+                {
+                    mapped(format!("command.{name}"), 1);
+                }
             }
             if DATA
                 && i.op == Opcode::StoreSlot

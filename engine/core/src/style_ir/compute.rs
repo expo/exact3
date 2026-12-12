@@ -107,6 +107,7 @@ impl StyleSite {
                         continue;
                     }
                     let v = if let StyleValue::Rem(bits) = v {
+                        style.named = column.tracks_body();
                         let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
                         StyleValue::Points(resolved.to_bits())
                     } else if let StyleValue::Inset(inset) = v {
@@ -163,6 +164,7 @@ impl StyleSite {
                 style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
             }
             if !style.tokens.is_empty() && style.grid_columns().is_some() {
+                style.named |= column.tracks_body();
                 style.set_extension(GRID_REM, StyleValue::Points(body.points().to_bits()))?;
             }
         }

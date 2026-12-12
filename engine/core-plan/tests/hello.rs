@@ -415,6 +415,86 @@ fn a_dynamic_duplicate_style_requires_ordered_winners() {
 }
 
 #[test]
+fn root_font_command_refuses_math_with_a_fixed_rem_basis() {
+    let source = r#"component App:
+  action resize:
+    setRootFontSize(20)
+  view:
+    view width="min(2rem, 100px)"
+"#;
+    let missing = |s: &str| admit(&compile(s)).unwrap().missing;
+    assert!(missing(source).contains_key("value.style.width"));
+    assert!(missing(&source.replace("2rem", "50vw")).is_empty());
+    assert!(missing(&source.replace("  action resize:\n    setRootFontSize(20)\n", "")).is_empty());
+}
+
+#[test]
+fn root_font_command_tracks_the_host_and_rejects_invalid_values() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core::style_ir::BodyFont;
+    use exact_plan::{ActionsId, Value};
+    let p = compile(
+        r#"component App:
+  action pick(size: string):
+    setRootFontSize(size)
+  action fixed:
+    setRootFontSize(22)
+  view:
+    text "Sample"
+"#,
+    );
+    assert_eq!(admit(&p).unwrap().missing, Default::default());
+    let space = Constraints::new(320 * 64, 640 * 64);
+    let mut session = boot(&p, 1, space, exact_core_plan::StyleColumn::Web).unwrap();
+    let roots = [session.reader().node_at(0).unwrap().id];
+    let pick = ActionsId(0);
+    session.action(pick, &[Value::str("135%")]).unwrap();
+    assert_eq!(session.core().body_font().points(), 21.6);
+    assert!(session.commands().is_empty());
+    session.action(pick, &[Value::str("0%")]).unwrap();
+    assert_eq!(session.core().body_font().points(), 21.6);
+    assert!(session.commands().is_empty());
+    assert!(session
+        .journal()
+        .last()
+        .unwrap()
+        .contains(r#"setRootFontSize("0%") refused"#));
+    session.action(ActionsId(1), &[]).unwrap();
+    session
+        .resize_session(&roots, space, BodyFont::from_points(18.).unwrap())
+        .unwrap();
+    session.limits().outcome_records = session.core().outcomes().len();
+    assert!(session
+        .resize_session(&roots, space, BodyFont::from_points(19.).unwrap())
+        .is_err());
+    session.limits().outcome_records = usize::MAX;
+    assert_eq!(session.core().body_font().points(), 22.);
+    session.action(pick, &[Value::str("medium")]).unwrap();
+    assert_eq!(session.core().body_font().points(), 18.);
+    session
+        .resize_session(&roots, space, BodyFont::from_points(19.).unwrap())
+        .unwrap();
+    assert_eq!(session.core().body_font().points(), 19.);
+
+    let mut adapter = exact_core_link::boot_at_with_facts(
+        &p,
+        2,
+        space,
+        "/",
+        0.,
+        exact_core_plan::StyleColumn::Web,
+        None,
+    )
+    .unwrap();
+    adapter.action(pick, &[Value::str("135%")]).unwrap();
+    adapter.action(pick, &[Value::str("0%")]).unwrap();
+    assert_eq!(
+        adapter.drain_commands(),
+        [("setRootFontSize".into(), vec![Value::str("135%")])]
+    );
+}
+
+#[test]
 fn a_font_percentage_the_compiler_refuses_stays_a_wire_admission_gap() {
     let p = compile(
         r#"component App
