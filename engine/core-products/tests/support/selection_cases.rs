@@ -13,6 +13,12 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("button-frame", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    view\n      button \"Go\" press=go\n      button press=go appearance=\"none\"\n        text \"go\"\n", "      button press=go appearance=\"none\"\n        text \"go\"\n", ""),
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
+    (
+        "viewport-minima",
+        "component App\n  view\n    view width=\"100%\" height=\"100%\" min-width=0 min-height=0\n      view position=\"absolute\" right=0 bottom=0 width=20 height=20\n",
+        " min-width=0 min-height=0",
+        "",
+    ),
     ("style-value", "component App\n  view\n    view background-color=\"blue\"\n", "blue", "red"),
     ("body", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a.toUpperCase()\n", "toUpperCase", "toLowerCase"),
     ("routes", "routes nav\n  tab home \"/\" render=build\n\ncomponent App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a\n", "routes nav\n  tab home \"/\" render=build\n\n", ""),

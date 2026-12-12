@@ -233,6 +233,38 @@ fn host_bounded_input_drains_in_order_without_effects() {
 }
 
 #[test]
+fn viewport_zero_minima_keep_an_absolute_child_at_the_resized_corner() {
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0 min-height=0:
+      view position="absolute" right=0 bottom=0 width=20 height=20
+      text "Box"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let resized = Viewport {
+        width: 481.5,
+        height: 240.25,
+        ..VIEWPORT
+    };
+    for (step, size) in [VIEWPORT, resized, VIEWPORT].into_iter().enumerate() {
+        if step != 0 {
+            assert_eq!(engine.resize(size), Verdict::Accepted);
+        }
+        let (width, height) = (size.width, size.height);
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        assert_eq!((root.node.width, root.node.height), (width, height));
+        let child = &scene.item(root.children[0]).unwrap().node;
+        assert_eq!((child.x, child.y), (width - 20., height - 20.));
+        assert_eq!((child.width, child.height), (20., 20.));
+    }
+}
+
+#[test]
 fn host_resize_aborts_layout_overflow_and_retries_from_the_committed_viewport() {
     let plan = contract::compile(TALL).unwrap();
     let wide = sample(25_000_000.);
