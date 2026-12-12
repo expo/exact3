@@ -92,7 +92,7 @@ fn evaluate(
         let case = model::convert(&doc, path, files, font)?;
         let checks = Checks::new(&doc, &case)?;
         area = Some(case.area);
-        html_reading = Some(reading::html(&doc, &case.reading, &case.before_reading));
+        html_reading = Some(reading::html(&doc, &case.reading));
         let nodes = case.nodes.clone();
         let hidden = case.hidden.clone();
         let rtl = case.rtl;

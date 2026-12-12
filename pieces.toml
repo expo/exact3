@@ -164,6 +164,7 @@ grow = [
   [-20, "Publish inherited owner lengths and typed keyboard fallbacks (LLP 1245.000 S3)."],
   [4, "Include development CSS names only for owner edges used by the page (LLP 1245.000 S3)."],
   [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
+  [24, "Check a compiled editor buffer with the release publisher."],
 ]
 
 [[piece]]
@@ -199,6 +200,7 @@ grow = [
   [80, "Wire exact build web to exact_static_web::build_recorded with --plan dry-run support and expand exact migrate --from-exact2 checklist (#385, #387, #388)."],
   [82, "Add per-construct plan-admission diagnostics with source ranges to exact check ios/macos/android in cli/src/ops/check{,_admit}.rs (#408)."],
   [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
+  [18, "Report web publication refusals for the selected editor entry."],
   [36, "Preview parser migrations for project files and print the migration checklist."],
 ]
 
@@ -434,6 +436,7 @@ grow = [
   [5, "Refresh cover insets without a scene and deduct clearance below the session (LLP 1245.000 S3)."],
   [20, "Refresh fit detents after content geometry changes and select keyboard readers (LLP 1245.000 S3)."],
   [32, "Carry the gap below the session into the same resize as keyboard height (LLP 1245.000 S3)."],
+  [3, "Zero baselineOffset only on boundingRect attributes in apple/swift/TextMeasureTypography.swift so NSAttributedString.boundingRect matches UILabel wrapped line counts under explicit line-height."],
 ]
 
 [[piece]]
@@ -669,6 +672,8 @@ grow = [
   [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
   [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
+  [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
+  [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
 ]
 
 [[piece]]
@@ -1468,6 +1473,7 @@ grow = [
   [48, "Share mounted owner bounds with the transactional layout driver (LLP 1245.000 S3)."],
   [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
   [5, "Record session placement alongside the raw keyboard height in the layout environment (LLP 1245.000 S3)."],
+  [1, "Report the text child that needs the button caption alignment check (LLP 1190)."],
 ]
 
 [[piece]]
