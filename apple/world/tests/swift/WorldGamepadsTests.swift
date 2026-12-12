@@ -525,14 +525,12 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func delayedHandoff() {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
-    let first = a.extendedGamepad!.buttonA
-    let second = b.extendedGamepad!.buttonA
     let old = DispatchQueue(label: "delayed")
     let shared = DispatchQueue(label: "shared")
-    a.handlerQueue = old
-    b.handlerQueue = shared
+    let a = controller(on: old)
+    let b = controller(on: shared)
+    let first = a.extendedGamepad!.buttonA
+    let second = b.extendedGamepad!.buttonA
     second.setValue(1)
     let (world, input) = connect([a, b])
     old.suspend()
@@ -591,17 +589,14 @@ struct WorldGamepadsTests {
     if !pressInside { button.setValue(1) }
     // An observer can press on the old queue before the setter runs
     // and release on the new queue before the setter returns.
-    let change: @MainActor @Sendable (Bool) -> Void = { down in
-      button.setValue(down ? 1 : 0)
-    }
-    let sample: @MainActor @Sendable () -> Void = { input.sample() }
-    let observation = pad.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
+    let observation = pad.observe(\.handlerQueue, options: [.prior, .new]) { controller, note in
+      let button = controller.extendedGamepad!.rightShoulder
       if note.isPrior && pressInside {
-        MainActor.assumeIsolated { change(true) }
+        button.setValue(1)
       } else if !note.isPrior && releaseInside {
-        MainActor.assumeIsolated { change(false) }
+        button.setValue(0)
         new.sync {}
-        MainActor.assumeIsolated { sample() }
+        MainActor.assumeIsolated { input.sample() }
       }
     }
     pad.handlerQueue = new
@@ -879,10 +874,7 @@ struct WorldGamepadsTests {
     observation.invalidate()
     resumeAndDrain(old)
     resumeAndDrain(middle)
-    for _ in 0..<2 {
-      world.slots = 1
-      input.sample()
-    }
+    world.expectOnePerTick(input, [[0: [5]], [0: []]])
     precondition(world.taps == [true, false])
   }
 
@@ -1194,11 +1186,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func lateTap(duringSubmission: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "tap")
     let active = DispatchQueue(label: "active")
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
-    pad.handlerQueue = old
     let (world, input) = connect([pad])
     old.suspend()
     button.setValue(1)
@@ -1206,13 +1197,10 @@ struct WorldGamepadsTests {
     pad.handlerQueue = active
     button.setValue(1)
     active.sync {}
-    let release = {
-      resumeAndDrain(old)
-    }
-    if duringSubmission { world.onButton = release }
+    if duringSubmission { world.onButton = { resumeAndDrain(old) } }
     input.sample()
     world.onButton = nil
-    if !duringSubmission { release() }
+    if !duringSubmission { resumeAndDrain(old) }
     input.sample()
     precondition(world.taps == [true, false, true])
   }
@@ -1327,11 +1315,11 @@ struct WorldGamepadsTests {
     for tap in PriorTap.allCases { nestedPriorTap(tap) }
     nestedReturn(pressOnOriginal: false)
     nestedReturn(pressOnOriginal: true)
-    earlyMarker(repress: true)
-    earlyMarker(repress: false)
     delayedSetterTap()
     releaseBetweenMoves(nested: false)
     releaseBetweenMoves(nested: true)
+    earlyMarker(repress: true)
+    earlyMarker(repress: false)
     idleOuterQueue(repress: false)
     idleOuterQueue(repress: true)
     for drainDuringPrior in [false, true] {
