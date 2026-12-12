@@ -16,6 +16,8 @@ use crate::{
 use exact_layout::*;
 use std::{collections::BTreeMap, rc::Rc};
 
+mod flow;
+
 #[derive(Clone, Copy)]
 struct FontStyle {
     ahem: bool,
@@ -48,6 +50,7 @@ impl Default for FontStyle {
 struct Resolved {
     css: String,
     reading: String,
+    unstyled: bool,
     font: FontStyle,
     display: Display,
     writing: Writing,
@@ -110,6 +113,7 @@ fn compute(
             styles.push(Resolved {
                 css: String::new(),
                 reading: String::new(),
+                unstyled: false,
                 font: parent.map_or(FontStyle::default(), |p| p.font),
                 display: Display::None,
                 writing: parent.map_or(Writing::default(), |p| p.writing),
@@ -717,6 +721,7 @@ fn compute(
         styles.push(Resolved {
             css,
             reading,
+            unstyled: rules.is_empty(),
             font,
             display,
             writing,
@@ -964,6 +969,11 @@ pub fn convert_with_overrides(
     let mut glyphs = BTreeMap::new();
     let mut add = Build {
         doc,
+        independent_text: flow::independent_leading_text(
+            doc,
+            &styles,
+            before_boxes.iter().any(Option::is_some),
+        ),
         styles: &styles,
         computed: &computed,
         before_boxes: &before_boxes,
@@ -1020,6 +1030,7 @@ pub fn convert_with_overrides(
 
 struct Build<'a, 'doc, 'font> {
     doc: &'a Document<'doc>,
+    independent_text: Option<usize>,
     styles: &'a [Resolved],
     computed: &'a [parity::Computed],
     before_boxes: &'a [Option<(parity::Computed, String)>],
@@ -1200,6 +1211,9 @@ impl Build<'_, '_, '_> {
         let key = self.tree.insert(parent, computed.style.clone());
         self.nodes[index] = key;
         self.tree.set_text_style(key, computed.text.clone());
+        if self.independent_text == Some(index) {
+            return Ok(());
+        }
         if let Some((before_comp, _)) = &self.before_boxes[index] {
             let bkey = self.tree.insert(Some(key), before_comp.style.clone());
             self.tree.set_text_style(bkey, before_comp.text.clone());
