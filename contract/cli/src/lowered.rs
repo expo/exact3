@@ -392,7 +392,22 @@ fn compile_loaded_lowered_with_holes(
         ret.keep_paths(sources.paths());
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
+    // Only check collects typed holes. Publishers first diagnose output path conflicts.
+    let check_routes = holes_out.as_ref().and(file.routes.as_ref());
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
+        // Closed pages check evaluated slugs. The runtime treats all captures as open.
+        let closed = |r: &exact_plan::RoutesRow| plan.str(r.pages) == exact_plan::STATIC_PAGES;
+        if let Some(routes) = check_routes.filter(|_| !plan.routes.iter().any(closed)) {
+            if let Err(e) = exact_core_route::canonical_url(plan, None) {
+                let row = routes.rows.iter().find(|row| row.name == e.detail);
+                let err = contract_lower::LowerError {
+                    id: "route-pattern",
+                    message: e.to_string(),
+                    span: row.map_or(routes.span, |row| row.span),
+                };
+                return Err(vec![sources.resolve(err.into())]);
+            }
+        }
         let placed = package_views::placed(plan);
         for v in views.iter().filter(|v| placed.contains(&v.tag)) {
             let binds: Vec<&str> = v.binds.iter().map(String::as_str).collect();
