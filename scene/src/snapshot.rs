@@ -639,10 +639,13 @@ fn tree(
             held_parent(&n)
         }
     };
-    // A walk fails only on a cycle, and a cycle passes through a node whose parent changed, so
-    // only those are walked unless `walk_all`.
-    for &c in touched.iter().filter(|&&c| after(c)) {
-        if !walk_all && parents.get(&c).is_none_or(|p| Some(p) == held_parent(&c)) {
+    // A new cycle must include a changed edge. Its child has a record and
+    // at least one child of its own.
+    for &c in &touched {
+        if !walk_all
+            && (upserts.get(&c).is_none_or(|i| i.children.is_empty())
+                || parents.get(&c).is_none_or(|p| Some(p) == held_parent(&c)))
+        {
             continue;
         }
         let (mut at, mut steps) = (c, 0);

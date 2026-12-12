@@ -186,12 +186,7 @@ fn a_leaf_frame_edit_does_not_read_its_ancestor_chain() {
     println!("ancestor walk refused: {refusal}");
 }
 
-/// Appending a leaf to the deepest node of a chain walks the new leaf's ancestors to the root:
-/// `depth + 6` parent reads today. A node with no children is on no cycle, so the bound it
-/// should meet is four reads at every depth (the root, the deepest node, the leaf, and one
-/// comparison for the deepest node's edge).
 #[test]
-#[ignore = "states the present cost of appending a leaf against the bound it should meet"]
 fn appending_a_leaf_does_not_read_its_ancestor_chain() {
     let mut appended = [0; 3];
     for (i, depth) in SIZES.into_iter().enumerate() {
