@@ -215,6 +215,71 @@ fn an_at_read_derive_uses_its_own_row_frame_after_reorder() {
     assert!(!admit(&bad).unwrap().missing.is_empty());
 }
 
+#[test]
+fn derived_row_estimate_requires_a_positive_exact_literal() {
+    let source = include_str!("fixtures/row-estimate.contract");
+    for (pitch, maximum) in [("40", 3000.), ("40.015625", 3001.25), ("64", 4920.)] {
+        let p = compile(&source.replace("pitch = 40", &format!("pitch = {pitch}")));
+        exact_core_link::emit(&p).unwrap();
+        let s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
+        let list = s.virtualized_list_slots()[0];
+        assert_eq!(s.window_position(list), Some((0., maximum)), "{pitch}");
+    }
+
+    let gaps = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+    for (declaration, reason) in [
+        ("state pitch = 40", "list.estimate"),
+        ("derive pitch = rows.length / 2", "list.estimate"),
+        ("derive base = 40\n  derive pitch = base", "list.estimate"),
+        ("derive pitch = 0", "list.estimate"),
+        ("derive pitch = -1", "list.estimate"),
+        ("derive pitch = 40.01", "list.estimate-precision"),
+        ("derive pitch = 33554432", "list.estimate-precision"),
+    ] {
+        let source = source.replace("derive pitch = 40", declaration);
+        let p = contract::compile(&source).unwrap();
+        let missing = gaps(&p);
+        assert_eq!(missing.get(reason), Some(&1), "{declaration}: {missing:?}");
+    }
+    let mut p = contract::compile(source).unwrap();
+    p.derives[0].unsettled = true;
+    assert_eq!(gaps(&p).get("list.estimate"), Some(&1));
+    p.derives[0].unsettled = false;
+    p.derives[0].ty = p.slot(exact_plan::SlotsId(0)).ty;
+    assert_eq!(gaps(&p).get("list.estimate"), Some(&1));
+}
+
+#[test]
+fn other_window_options_still_require_literals() {
+    use exact_core_plan::vocab::PropId;
+    use exact_plan::BindingKind;
+
+    let source = include_str!("fixtures/row-estimate.contract").replace(
+        "virtualized=true",
+        r#"virtualized=true initial-item-count=5 reach-margin="30px 10%" scrollFollowEnd=true"#,
+    );
+    let p = compile(&source);
+    let prop =
+        |b: &exact_plan::BindingsRow, id: PropId| b.kind == BindingKind::Prop && b.id == id as u16;
+    let read = p
+        .bindings
+        .iter()
+        .find(|b| prop(b, PropId::EstimatedItemHeight))
+        .unwrap()
+        .expr;
+    for (id, reason) in [
+        (PropId::InitialItemCount, "list.initial-count"),
+        (PropId::ReachMargin, "list.reach-margin"),
+        (PropId::ScrollFollowEnd, "list.follow-end"),
+    ] {
+        let mut bad = p.clone();
+        let bindings = bad.bindings.to_mut();
+        bindings.iter_mut().find(|b| prop(b, id)).unwrap().expr = read;
+        let missing = admit(&bad).unwrap().missing;
+        assert_eq!(missing.get(reason), Some(&1), "{reason}: {missing:?}");
+    }
+}
+
 /// Rows share one evaluated string; the candidate's total is checked before
 /// any row is materialized, at boot and in a turn, and a refused turn keeps
 /// the published rows.
