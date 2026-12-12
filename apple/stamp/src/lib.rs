@@ -7,6 +7,7 @@
 
 pub mod classify;
 pub mod fs_confined;
+pub mod gesture;
 pub mod host_manifest;
 pub mod manifest_impact;
 pub mod plist;

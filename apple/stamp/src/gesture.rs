@@ -2,7 +2,25 @@ use exact_plan::{
     bytecode::instructions, BindingKind, Code, NodesRow, Opcode as Op, Plan, Stdlib, StrId, TypesId,
 };
 
-pub(crate) fn has_gesture(plan: &Plan, node: &NodesRow) -> bool {
+/// The native bridge handles both authored gestures and drag-to-reorder lists.
+pub fn needs_gesture_bridge(plan: &Plan) -> bool {
+    use exact_plan::EventKind;
+    use exact_schema::PropId;
+    plan.nodes.iter().any(|node| has_gesture(plan, &node))
+        || plan
+            .handlers
+            .iter()
+            .any(|h| h.event == EventKind::Reorderdrop)
+        || plan.bindings.iter().any(|b| {
+            b.kind == BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::ReorderFor | PropId::ReorderGroup)
+                )
+        })
+}
+
+pub fn has_gesture(plan: &Plan, node: &NodesRow) -> bool {
     node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
         b.kind == BindingKind::Prop
             && b.id == exact_schema::PropId::Dataset as u16

@@ -1,4 +1,4 @@
-//! Gesture bridge C header and plan detection helpers for Apple Swift hooks.
+//! Gesture bridge C header for Apple Swift hooks.
 
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
@@ -30,22 +30,3 @@ bool exact_gesture_reorder_lifted(void *, double, uint64_t *, double *);\n\
 bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderOffsetEmit);\n\
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
-
-pub(in crate::build) fn needs_gesture_bridge(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::{BindingKind, EventKind};
-    use exact_schema::PropId;
-    plan.nodes
-        .iter()
-        .any(|node| crate::selection::has_gesture(plan, &node))
-        || plan
-            .handlers
-            .iter()
-            .any(|h| h.event == EventKind::Reorderdrop)
-        || plan.bindings.iter().any(|b| {
-            b.kind == BindingKind::Prop
-                && matches!(
-                    PropId::from_wire(b.id),
-                    Some(PropId::ReorderFor | PropId::ReorderGroup)
-                )
-        })
-}

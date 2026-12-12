@@ -986,9 +986,6 @@ fn has_heading(plan: &exact_plan::Plan, n: &exact_plan::NodesRow) -> bool {
             && u32::from(b.id) == exact_scene::UIKIT_HEADING_PROPERTY
     })
 }
-#[path = "selection_gesture.rs"]
-mod gesture;
-pub(crate) use gesture::has_gesture;
 
 fn has_reorder_handle(plan: &exact_plan::Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
@@ -1046,7 +1043,7 @@ pub fn style_refusals_for_tier(plan: &exact_plan::Plan, tier2: bool) -> Vec<(u32
         .enumerate()
         .filter(|(i, _)| !vectors.contains(&(*i as u32)))
         .flat_map(|(i, n)| {
-            let gesture = has_gesture(plan, &n);
+            let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
             let reorder_handle = has_reorder_handle(plan, &n);
             let is_input = n.node_type == NodeType::TextInput as u8;
             n.bindings
