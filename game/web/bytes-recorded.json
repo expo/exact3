@@ -153,7 +153,9 @@
   },
   "greybox-nightly": {
     "total": 312473,
-    "grow": []
+    "grow": [
+      {"bytes": 2952, "for": "Grey box polls standard gamepads and reconciles held controls with saved actions (LLP 1226.002 D3). In one checkout the opt-in added 2,078 Wasm, 572 host, 326 worker and 28 HTML bytes under Brotli, from 312,421 to 315,425, or 2,952 above the 312,473 record."}
+    ]
   },
   "greybox-stable": {
     "total": 368351,
