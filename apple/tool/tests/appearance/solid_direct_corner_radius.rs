@@ -7,112 +7,13 @@
 //! `cornerRadius` and clears it when paint is removed or replaced by a bordered painted layer,
 //! paired with a W1 negative-control seed.
 
+use exact_apple_tool::{
+    root,
+    simulator::{simctl, Simulator},
+};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-struct SimulatorLease {
-    udid: String,
-    booted_by_us: bool,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_simulator() -> Option<SimulatorLease> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
-        .iter()
-        .filter(|(rt, _)| rt.contains("iOS"))
-        .collect();
-    runtimes.sort_by(|a, b| b.0.cmp(a.0));
-    let mut fallback_iphone: Option<String> = None;
-    for (_, list) in runtimes {
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" {
-                return Some(SimulatorLease {
-                    udid: udid.to_owned(),
-                    booted_by_us: false,
-                    _guard: guard,
-                });
-            }
-            if fallback_iphone.is_none() && name.contains("iPhone") {
-                fallback_iphone = Some(udid.to_owned());
-            }
-        }
-    }
-    let udid = fallback_iphone?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    let already_booted = !boot.status.success()
-        && String::from_utf8_lossy(&boot.stderr)
-            .contains("Unable to boot device in current state: Booted");
-    if !boot.status.success() && !already_booted {
-        return None;
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .ok()?;
-    if !ready.status.success() {
-        if !already_booted {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &udid])
-                .output();
-        }
-        return None;
-    }
-    Some(SimulatorLease {
-        udid,
-        booted_by_us: !already_booted,
-        _guard: guard,
-    })
-}
 
 fn sim_target() -> String {
     let swift_arch = if std::env::consts::ARCH == "aarch64" {
@@ -291,8 +192,9 @@ struct SolidDirectCornerMain {
 "#;
 
 #[test]
+#[ignore = "runs the production and seeded styles on a dedicated iOS simulator"]
 fn solid_direct_borderless_scene_box_preserves_corner_radius_with_w1_seed() {
-    let style_src = fs::read_to_string(repo_root().join("apple/swift/Style.swift")).unwrap();
+    let style_src = fs::read_to_string(root().join("apple/swift/Style.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let style_path = tmp.path().join("Style.swift");
     let harness_path = tmp.path().join("Harness.swift");
@@ -316,34 +218,19 @@ fn solid_direct_borderless_scene_box_preserves_corner_radius_with_w1_seed() {
     fs::write(&seeded_path, &seeded_style).unwrap();
     compile_swift(&[&seeded_path, &harness_path], &["BOX_PAINT"], &seeded_bin);
 
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no available iOS simulator; verified Swift compilation only");
-        return;
-    };
-    let res = Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
-        .output()
-        .expect("simctl spawn");
-    let stdout = String::from_utf8_lossy(&res.stdout);
-    let stderr = String::from_utf8_lossy(&res.stderr);
+    let sim = Simulator::fresh_named("solid-direct-radius").expect("owned simulator");
+    let run = |path: &Path| simctl(&["spawn", &sim.id, path.to_str().unwrap()]);
+    let stdout = run(&bin).expect("a solid box keeps its rounded corners");
     assert!(
-        res.status.success() && stdout.contains("SOLID_DIRECT_CORNER_RADIUS_PASSED"),
-        "solidDirect cornerRadius test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("SOLID_DIRECT_CORNER_RADIUS_PASSED"),
+        "missing pass marker in {stdout}"
     );
-
-    let seeded_res = Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.udid, seeded_bin.to_str().unwrap()])
-        .output()
-        .expect("simctl spawn seed");
-    let seeded_stderr = String::from_utf8_lossy(&seeded_res.stderr);
-    assert_eq!(
-        seeded_res.status.code(),
-        Some(2),
-        "W1 seeded Style.swift wiping solidDirect cornerRadius MUST fail with exit code 2; got {:?}\nstderr:\n{seeded_stderr}",
-        seeded_res.status.code()
-    );
+    let failure = run(&seeded_bin)
+        .expect_err("the previous style must clear the radius")
+        .to_string();
     assert!(
-        seeded_stderr.contains("unclipped solidDirect SceneBox must preserve cornerRadius=16"),
-        "W1 seeded failure must hit the cornerRadius assertion; stderr:\n{seeded_stderr}"
+        failure.contains("exit status: 2")
+            && failure.contains("unclipped solidDirect SceneBox must preserve cornerRadius=16"),
+        "unexpected failure in the seeded style: {failure}"
     );
 }
