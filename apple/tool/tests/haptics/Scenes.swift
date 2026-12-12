@@ -74,7 +74,15 @@ private struct Scenes {
       let owner = HapticFeedback.forSession(view)
       view.window = first
       owner.play(.selection, in: view)
+      let other = UIWindowScene()
+      first.windowScene = other
+      trace.resolve()
+      precondition(trace.selections == 0, "fallback followed the window to another scene")
+      first.windowScene = scene
+
+      owner.play(.selection, in: view)
       view.window = UIWindow(scene)
+      updateHapticWindow(view)
       trace.resolve()
       precondition(trace.selections == 0, "fallback followed the view to another window")
 
@@ -91,14 +99,20 @@ private struct Scenes {
       let inactive = UIWindowScene()
       inactive.activationState = .foregroundInactive
       view.window = UIWindow(inactive)
+      updateHapticWindow(view)
+      precondition(trace.stops == 1 && trace.pending == nil, "move left a cue pending")
+
+      view.window = first
       owner.play(.selection, in: view)
-      precondition(trace.stops == 1 && trace.pending == nil, "previous scene still playing")
+      view.window = UIWindow(inactive)
+      owner.play(.selection, in: view)
+      precondition(trace.stops == 2 && trace.pending == nil, "previous scene still playing")
 
       view.window = first
       owner.play(.selection, in: view)
       precondition(trace.pending != nil)
       NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
-      precondition(trace.stops == 2 && trace.pending == nil, "deactivation left a cue pending")
+      precondition(trace.stops == 3 && trace.pending == nil, "deactivation left a cue pending")
       closeHapticCommands(view)
     }
   }

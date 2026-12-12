@@ -427,6 +427,7 @@ grow = [
   [52, "Select gestures from dataset keys and check haptic admission with computed values (LLP 1226.002 D3.1)."],
   [-1, "Check cancellation once before reading a pattern (LLP 1226.002 D3.1)."],
   [19, "Make the compiler check every opcode used to locate gesture keys for haptic admission (LLP 1226.002 D3.1)."],
+  [13, "Stop haptics when a world or routed session enters another scene and check the original scene before fallback (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

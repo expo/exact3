@@ -4,6 +4,13 @@ import UIKit
 @MainActor private let feedbackKey = UnsafeRawPointer(bitPattern: 0x6578_6863)!
 
 @MainActor
+func updateHapticWindow(_ view: SessionView) {
+  // A fullscreen modal can temporarily detach the session without changing scenes.
+  guard let window = view.window else { return }
+  (objc_getAssociatedObject(view, feedbackKey) as? HapticFeedback)?.moved(to: window)
+}
+
+@MainActor
 func closeHapticCommands(_ view: SessionView) {
   (objc_getAssociatedObject(view, feedbackKey) as? HapticFeedback)?.stop()
   objc_setAssociatedObject(view, feedbackKey, nil, .OBJC_ASSOCIATION_ASSIGN)
@@ -51,12 +58,16 @@ final class HapticFeedback: NSObject {
         object: owner)
     }
     guard patterns.isSupported else { return feedback(cue, intensity: intensity) }
-    patterns.play(cue) { [weak self, weak view, weak window] in
-      guard let view, let window, Self.window(for: view) === window,
-        window.windowScene?.activationState == .foregroundActive
+    patterns.play(cue) { [weak self, weak view, weak window, weak owner] in
+      guard let view, let window, let owner, Self.window(for: view) === window,
+        window.windowScene === owner, owner.activationState == .foregroundActive
       else { return }
       self?.feedback(cue, intensity: intensity)
     }
+  }
+
+  func moved(to window: UIWindow?) {
+    if window == nil || window?.windowScene !== scene { stop() }
   }
 
   @objc private func deactivate(_ notification: Notification) {

@@ -428,7 +428,7 @@ final class WorldView: UIView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window == nil { feedback?.stop() }
+    feedback?.moved(to: window)
     lifecycleObservers = nil
     if let window {
       mountIfNeeded()

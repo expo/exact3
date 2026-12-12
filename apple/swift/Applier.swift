@@ -312,6 +312,7 @@ final class SessionView: UIView {
   #if NAVIGATION || DOCUMENT_HEAD || CANVAS
     override func didMoveToWindow() {
       super.didMoveToWindow()
+      updateHapticWindow(self)
       #if CANVAS
         if window != nil, session == nil, failure == nil {
           do {
@@ -653,6 +654,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func attachWorkerHost<T: UIView>(_: T, _: UnsafeMutableRawPointer) {}
 @inline(__always) private func closeWorkerHost<T: UIView>(_: T) {}
 @inline(__always) private func closeHapticCommands<T: UIView>(_: T) {}
+@inline(__always) private func updateHapticWindow<T: UIView>(_: T) {}
 @inline(__always) private func closeFoldHost<T: UIView>(_: T) {}
 @inline(__always) private func disposeAccess<T: UIView>(_: T) {}
 @inline(__always) private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
