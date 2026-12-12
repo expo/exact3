@@ -148,7 +148,7 @@ impl Patterns {
         }
         swift.push_str("}\n@MainActor struct LinkedHapticPatterns {\n");
         if self.cues.is_empty() {
-            swift.push_str("  func stop() {}\n  func play(_ cue: HapticCue, fallback: () -> Void) { fallback() }\n}\n");
+            swift.push_str("  var isSupported: Bool { false }\n  func stop() {}\n  func play(_ cue: HapticCue, fallback: () -> Void) { fallback() }\n}\n");
             return;
         }
         sources.push(dir.join("PatternPlayback.swift"));
@@ -159,7 +159,8 @@ impl Patterns {
         )
         .unwrap();
         swift.push_str(
-            r#"  func stop() { player.stop() }
+            r#"  var isSupported: Bool { player.isSupported }
+  func stop() { player.stop() }
   func play(_ cue: HapticCue, fallback: @escaping @MainActor () -> Void) {
     switch cue {
 "#,
@@ -265,6 +266,7 @@ mod tests {
         let (header, swift, sources) = link(&empty, Some("exact_clock_shown_"), false);
         assert!(header.contains("exact_clock_shown_take_haptics"));
         assert!(!swift.contains("PatternPlayback"));
+        assert!(swift.contains("isSupported: Bool { false }"));
         assert_eq!(sources, ["HapticFeedback.swift", "HapticCommands.swift"]);
         let app = tempfile::tempdir().unwrap();
         fs::create_dir(app.path().join("haptics")).unwrap();
@@ -278,6 +280,7 @@ mod tests {
         let (header, swift, sources) = link(&config, None, true);
         assert!(header.is_empty());
         assert!(swift.contains("PatternPlayback(includesAudio: true)"));
+        assert!(swift.contains("isSupported: Bool { player.isSupported }"));
         assert!(swift.contains(r#"case .impact, .impactMedium: player.play("haptics/tap.ahap""#));
         assert_eq!(sources, ["HapticFeedback.swift", "PatternPlayback.swift"]);
         let all: BTreeMap<_, _> = exact_plan::HAPTIC_KINDS

@@ -56,10 +56,14 @@ private struct Playback {
     let data = Data(
       #"{"Version":1,"Pattern":[{"Event":{"EventType":"HapticTransient","Time":0}}]}"#.utf8)
     try data.write(to: url)
-    let unsupported = PatternPlayback(includesAudio: false) { nil }
-    unsupported.play(cue) { fatalError("retired fallback") }
-    unsupported.stop()
-    await expectFallback(unsupported, cue)
+    let unsupported = PatternPlayback(includesAudio: false, supported: false) {
+      fatalError("unsupported engine creation")
+    }
+    var order: [String] = []
+    unsupported.play(cue) { order.append("bound") }
+    order.append("unbound")
+    unsupported.play(cue) { order.append("bound") }
+    precondition(!unsupported.isSupported && order == ["bound", "unbound", "bound"])
 
     let stalled = Engine()
     let release = DispatchSemaphore(value: 0)

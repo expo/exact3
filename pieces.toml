@@ -409,6 +409,7 @@ grow = [
   [3, "Reuse one lazy UIKit generator per impact style to avoid a dictionary insertion on first use (LLP 1226.002 D3.1)."],
   [40, "Reject unknown AHAP fields, null waveform values and rounded sustain flags (LLP 1226.002 D3.1)."],
   [-3, "Mark each retired engine synchronously so queued cues see resets (LLP 1226.002 D3.1)."],
+  [8, "Route unsupported devices directly to UIKit without a worker or file reads (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

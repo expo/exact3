@@ -20,11 +20,11 @@ private final class PlaybackGeneration: Sendable {}
 private final class PatternWorker: @unchecked Sendable {
   let queue = DispatchQueue(label: "exact.haptics", qos: .userInteractive)
   private let includesAudio: Bool
-  private let makeEngine: () throws -> PatternEngine?
+  private let makeEngine: () throws -> PatternEngine
   private var engine: (driver: PatternEngine, retired: OSAllocatedUnfairLock<Bool>)?
   private var patterns: [String: Data] = [:]
 
-  init(includesAudio: Bool, makeEngine: @escaping () throws -> PatternEngine?) {
+  init(includesAudio: Bool, makeEngine: @escaping () throws -> PatternEngine) {
     self.includesAudio = includesAudio
     self.makeEngine = makeEngine
   }
@@ -41,7 +41,8 @@ private final class PatternWorker: @unchecked Sendable {
     }
     if engine?.retired.withLock({ $0 }) == true { engine = nil }
     if engine == nil {
-      guard active(), let next = try makeEngine() else { return false }
+      guard active() else { return false }
+      let next = try makeEngine()
       next.playsHapticsOnly = !includesAudio
       next.isAutoShutdownEnabled = true
       // A callback can arrive behind an in-flight play but ahead of queued cues.
@@ -76,27 +77,32 @@ private final class PatternWorker: @unchecked Sendable {
 final class PatternPlayback {
   private var current = PlaybackGeneration()
   private var pending = 0
-  private let worker: PatternWorker
+  private let worker: PatternWorker?
+  var isSupported: Bool { worker != nil }
 
   convenience init(includesAudio: Bool) {
-    self.init(includesAudio: includesAudio) {
+    #if targetEnvironment(simulator)
+      let supported = false
+    #else
       let device = CHHapticEngine.capabilitiesForHardware()
-      guard device.supportsHaptics, !includesAudio || device.supportsAudio else { return nil }
-      return try CHHapticEngine()
-    }
+      let supported = device.supportsHaptics && (!includesAudio || device.supportsAudio)
+    #endif
+    self.init(includesAudio: includesAudio, supported: supported) { try CHHapticEngine() }
   }
 
-  init(includesAudio: Bool, makeEngine: @escaping () throws -> PatternEngine?) {
-    worker = PatternWorker(includesAudio: includesAudio, makeEngine: makeEngine)
+  init(
+    includesAudio: Bool, supported: Bool = true, makeEngine: @escaping () throws -> PatternEngine
+  ) {
+    worker = supported ? PatternWorker(includesAudio: includesAudio, makeEngine: makeEngine) : nil
   }
 
   deinit {
-    worker.stop()
+    worker?.stop()
   }
 
   func play(_ resource: String, fallback: @escaping @MainActor () -> Void) {
     // Match the world FIFO. A slow start must not build up seconds of delayed cues.
-    guard pending < 32 else { return fallback() }
+    guard let worker, pending < 32 else { return fallback() }
     pending += 1
     worker.queue.async { [worker, weak self, weak current] in
       let played: Bool
@@ -116,6 +122,6 @@ final class PatternPlayback {
 
   func stop() {
     current = PlaybackGeneration()
-    worker.stop()
+    worker?.stop()
   }
 }

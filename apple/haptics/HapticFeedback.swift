@@ -1,7 +1,6 @@
 import UIKit
 
-/// A semantic cue has one renderer. UIKit remains available if the device or the
-/// engine cannot play the authored pattern.
+/// Play each cue once, using UIKit if the device or engine cannot play its pattern.
 @MainActor
 final class HapticFeedback: NSObject {
   private weak var scene: UIWindowScene?
@@ -16,15 +15,15 @@ final class HapticFeedback: NSObject {
 
   func play(_ cue: HapticCue, in view: UIView, intensity: CGFloat? = nil) {
     guard let window = view.window else { return }
-    if let owner = window.windowScene {
-      guard owner.activationState == .foregroundActive else { return }
-      if owner !== scene {
-        if scene != nil { stop() }
-        scene = owner
-        NotificationCenter.default.addObserver(
-          self, selector: #selector(deactivate), name: UIScene.willDeactivateNotification,
-          object: owner)
-      }
+    let owner = window.windowScene
+    if let owner, owner.activationState != .foregroundActive { return }
+    guard patterns.isSupported else { return feedback(cue, intensity: intensity) }
+    if let owner, owner !== scene {
+      if scene != nil { stop() }
+      scene = owner
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(deactivate), name: UIScene.willDeactivateNotification,
+        object: owner)
     }
     patterns.play(cue) { [weak self, weak view, weak window] in
       guard let window, view?.window === window else { return }
