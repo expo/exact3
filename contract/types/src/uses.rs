@@ -81,7 +81,7 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
         resources: c
             .resources
             .iter()
-            .map(|r| resolve(Some(&r.shape)))
+            .map(|r| crate::each::visible(r, resolve(Some(&r.shape))))
             .collect(),
         mutations: c
             .mutations

@@ -197,7 +197,10 @@ impl Writes<'_> {
                         return Err(format!("unknown call `{name}` may write any slot"));
                     }
                 }
-                Stmt::Let { .. } | Stmt::Refresh { .. } => {}
+                Stmt::Let { .. }
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
             }
         }
         Ok(out)

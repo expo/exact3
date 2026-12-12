@@ -76,11 +76,15 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
             contract_syntax::inline::routes::guard_root_resources(file, &guard.condition);
         for rname in guard_res {
             if let Some(res) = root.resources.iter().find(|r| r.name == rname) {
-                if res.gate.is_some() || res.each.is_some() || !res.args.is_empty() {
+                if res.gate.is_some()
+                    || res.each.is_some()
+                    || res.pages.is_some()
+                    || !res.args.is_empty()
+                {
                     sink.errors.push(TypeError {
                         id: "route-guard-resource-shape",
                         message: format!(
-                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, non-`each`, zero-argument root resource",
+                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, zero-argument root resource without `for` or `pages`",
                             row.name
                         ),
                         span: guard.span,
