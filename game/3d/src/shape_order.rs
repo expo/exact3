@@ -4,13 +4,7 @@ use exact_game_render_core::Record;
 
 pub(super) trait ShapeOrder {
     fn install(&mut self, _r: &mut Registrar<'_>, _shapes: &[(Shape, Held)], _sockets: bool) {}
-    fn models(
-        &self,
-        _s: &mut models::State,
-        _r: &mut Registrar<'_>,
-        _hooks: &mut &'static models::Hooks<()>,
-    ) {
-    }
+    fn models(&self, _s: &mut models::State, _r: &mut Registrar<'_>) {}
     fn put(
         &self,
         out: &mut Records<'_>,

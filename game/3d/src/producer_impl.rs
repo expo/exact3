@@ -172,12 +172,12 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some(glows) = &self.glows {
             glows.register(r);
         }
-        if let Some((mut models, mut hooks)) = self.models.take() {
+        if let Some((mut models, hooks)) = self.models.take() {
             r.shader_part(2, &[]);
             if self.mip_grad_scale != 1.0 {
                 r.shader_part(14, &[1]);
             }
-            (hooks.register)(&mut models, self, r, &mut hooks);
+            (hooks.register)(&mut models, self, r);
             self.models = Some((models, hooks));
         }
         let initial = self.lights();

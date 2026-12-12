@@ -12,10 +12,18 @@ use exact_game_core::data::fnv1a;
 use exact_game_render_core::{Adding, Renderer};
 use exact_game_session::{refusal, Refusal};
 
+const fn group(name: &'static str) -> (&'static str, u64) {
+    (name, fnv1a(name.as_bytes()))
+}
+
 macro_rules! crops {
-    ($($id:literal)*) => {
+    ($($(#[$arrival:meta])* $id:literal)*) => {
         /// Each crop's id, as its models and its group are named.
         pub const IDS: [&str; KINDS] = [$($id),*];
+        const GROUPS: &[(&str, u64)] = &[
+            group("start"),
+            $($(#[$arrival])* group(concat!("crop-", $id)),)*
+        ];
         /// Each crop's plant at each stage, from the seedling (0) to mature (4).
         pub const PLANTS: [[Model; 5]; KINDS] = [$([
             Model::named(concat!("art/plant-", $id, "-0.glb")),
@@ -36,7 +44,10 @@ macro_rules! crops {
 }
 
 crops! {
-    "carrot" "strawberry" "blueberry" "tomato" "corn" "watermelon" "pumpkin" "apple"
+    // The late crop still has models in the catalogue, but the page never asks for them.
+    #[cfg(not(plant_life_seed_crop_late))]
+    "carrot"
+    "strawberry" "blueberry" "tomato" "corn" "watermelon" "pumpkin" "apple"
     "bamboo" "coconut" "cactus" "dragon" "mango" "grape"
 }
 
@@ -82,13 +93,7 @@ pub fn paths() -> Vec<&'static str> {
 
 /// The groups, in the order they are written: `start`, then each crop's.
 pub fn groups() -> Vec<String> {
-    let crops = IDS
-        .iter()
-        .map(|id| exact_game_core::data::text(&["crop-", id]));
-    // A page built with the seed `crop-late` never asks for its carrots' models.
-    #[cfg(plant_life_seed_crop_late)]
-    let crops = crops.filter(|g| g != "crop-carrot");
-    std::iter::once("start".to_string()).chain(crops).collect()
+    GROUPS.iter().map(|&(name, _)| name.to_owned()).collect()
 }
 
 /// What makes the art and bakes it, for a refusal of art that is not there.
@@ -104,7 +109,7 @@ pub struct Models {
 
 struct Groups {
     assets: ModelAssets,
-    groups: std::vec::IntoIter<String>,
+    groups: std::slice::Iter<'static, (&'static str, u64)>,
     arriving: Option<ModelArrival>,
     /// The bytes the last step wrote, every group's.
     written: u32,
@@ -177,12 +182,11 @@ fn added(
     solids.shadows(Shadows::new().cascades(2).size(2048).distance(40.0));
     renderer.add(solids);
     renderer.add(exact_game_3d::Particles3D::new());
-    let groups = groups();
-    let asked: Vec<u64> = groups.iter().map(|g| fnv1a(g.as_bytes())).collect();
     // A picture two models name is one record: kept once, without a sort a page would link.
     let mut every: Vec<(u64, u64)> = Vec::new();
     let named = (0..c.len()).filter_map(|i| c.entry(i)).filter(|e| {
-        e.kind == Kind::ModelPicture || (e.kind == Kind::Model && asked.contains(&e.group))
+        e.kind == Kind::ModelPicture
+            || (e.kind == Kind::Model && GROUPS.iter().any(|&(_, id)| id == e.group))
     });
     for e in named {
         if !every.iter().any(|kept| kept.0 == e.digest) {
@@ -192,7 +196,7 @@ fn added(
     Ok(Models {
         upload: Groups {
             assets,
-            groups: groups.into_iter(),
+            groups: GROUPS.iter(),
             arriving: None,
             written: 0,
             seed: None,
@@ -284,10 +288,10 @@ impl Groups {
         self.written = 0;
         loop {
             let Some(arrival) = &mut self.arriving else {
-                let Some(group) = self.groups.next() else {
+                let Some(&(group, _)) = self.groups.next() else {
                     return Ok(true);
                 };
-                let arrival = self.assets.group(&group, bound);
+                let arrival = self.assets.group(group, bound);
                 self.arriving = Some(arrival.map_err(|why| (why, 0))?);
                 continue;
             };
