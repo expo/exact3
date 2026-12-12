@@ -7,6 +7,32 @@
 use crate::build::SelectedPlan;
 
 pub(crate) fn emit_optional_host_links(selected: &SelectedPlan, swift: &mut String) {
+    if selected.viewport && !selected.origin {
+        swift.push_str(include_str!("../swift/Viewport.swift"));
+    } else {
+        swift.push_str(
+            r#"
+@MainActor struct AppViewport {
+  let opening = false
+  private var lastSize: CGSize = .zero
+
+  mutating func start(_ view: SessionView, _ session: UnsafeMutableRawPointer) {
+    lastSize = view.bounds.size
+  }
+
+  @inline(__always) func applied(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ revision: Revision) {}
+
+  mutating func resize(_ view: SessionView, _ session: UnsafeMutableRawPointer) -> Int32 {
+    let size = view.bounds.size
+    guard size.width > 0, size.height > 0, size != lastSize else { return 0 }
+    guard exact_session_resize(session, Float(size.width), Float(size.height), Float(NSFont.systemFontSize)) else { return -1 }
+    lastSize = size
+    return 1
+  }
+}
+"#,
+        );
+    }
     emit_host_init_and_window_links(selected, swift);
     emit_scroll_and_recycle_links(selected, swift);
     emit_router_and_href_links(selected, swift);
