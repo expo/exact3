@@ -722,47 +722,57 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: [], 1: [0]])
   }
 
-  @MainActor static func joinAfterHandoff(reclaim: Bool) {
+  enum Join { case queue, afterRelease, beforeRelease }
+
+  @MainActor static func handoffWithJoin(_ join: Join) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let other = DispatchQueue(label: "other")
     a.handlerQueue = old
     b.handlerQueue = other
-    b.extendedGamepad!.buttonA.setValue(1)
+    let beforeRelease = join == .beforeRelease
+    let held = beforeRelease ? a : b
+    held.extendedGamepad!.buttonA.setValue(1)
     let world = World()
     let input = connect(world, NotificationCenter(), [a, b])
     let second = World()
     var joined: WorldGamepads?
+    let reclaim = join != .queue
     if reclaim { a.extendedGamepad!.buttonB.pressedChangedHandler = nil }
     old.suspend()
-    a.extendedGamepad!.buttonA.setValue(1)
-    // Joining the queue or reclaiming an unrelated button after the
-    // release cannot put that release ahead of A’s pending press.
-    let release: @MainActor @Sendable () -> Void = {
-      b.extendedGamepad!.buttonA.setValue(0)
+    if !beforeRelease { a.extendedGamepad!.buttonA.setValue(1) }
+    let handoff: @MainActor @Sendable () -> Void = {
+      b.extendedGamepad!.buttonA.setValue(beforeRelease ? 1 : 0)
       other.sync {}
+      if beforeRelease { a.extendedGamepad!.buttonB.setValue(1) }
       if reclaim {
         joined = connect(second, NotificationCenter(), [a])
       } else {
         b.handlerQueue = old
       }
+      if beforeRelease { a.extendedGamepad!.buttonA.setValue(0) }
     }
     let observation = a.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
-      if note.isPrior == reclaim { MainActor.assumeIsolated { release() } }
+      if note.isPrior == reclaim { MainActor.assumeIsolated { handoff() } }
     }
     a.handlerQueue = reclaim ? other : DispatchQueue(label: "new")
     observation.invalidate()
-    input.sample()
-    precondition(world.buttons == [1: [0]])
+    if !beforeRelease {
+      input.sample()
+      precondition(world.buttons == [1: [0]])
+    }
     old.resume()
     old.sync {}
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: [0], 1: [0]])
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: [0], 1: []])
+    let states: [[UInt32: Set<UInt8>]] =
+      beforeRelease
+      ? [[0: [0], 1: [0]], [0: [0, 1], 1: [0]], [0: [1], 1: [0]]]
+      : [[0: [0], 1: [0]], [0: [0], 1: []]]
+    for expected in states {
+      world.slots = 1
+      input.sample()
+      precondition(world.buttons == expected)
+    }
     joined?.sample()
   }
 
@@ -1314,8 +1324,9 @@ struct WorldGamepadsTests {
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: false)
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: true)
     }
-    joinAfterHandoff(reclaim: false)
-    joinAfterHandoff(reclaim: true)
+    handoffWithJoin(.queue)
+    handoffWithJoin(.afterRelease)
+    handoffWithJoin(.beforeRelease)
     nestedMove()
     nestedReturn(pressOnOriginal: false)
     nestedReturn(pressOnOriginal: true)
