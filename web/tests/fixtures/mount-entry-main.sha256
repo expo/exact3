@@ -3,8 +3,8 @@
 # Updated for 64 MiB streaming response body ceiling (LLP 1241 / I027), auth.js pagehide teardown (LLP 1245 Wave 2),
 # static-web release CSS/single-session specialization, release request retirement out of `book` (LLP 1247.002),
 # Format-7 development site metadata (LLP 1248), development console.error logging for unobserved resource failures,
-# and bounded auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
-db309dfafbd9dd60aa2c6efc282dc49be24e7e5c01035e8d38eb64264004d4b0  root-false
+# bounded release resource.js history, and auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
+0588e5de086d0e2cf3939c88549b4fe7cceed45a29c9654e6cd08cdd56f7e3cf  root-false
 0ce41b26080debc300d31c3d4e820555d12082cca991d2d351a0f15cefe58dad  root-true
 2468ca56145454a20fdc1701ed63b0e808e9292e3a5542427f3c7e3ecdf31d6e  keyed-false
 71186730efee54531c711ea633d9f8443436dbf5083cd8b76fb918d1349c3cf9  keyed-true
