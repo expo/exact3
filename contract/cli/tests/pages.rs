@@ -44,6 +44,23 @@ fn ops(plan: &Plan, code: Code) -> Vec<(Opcode, u64)> {
 }
 
 #[test]
+fn baking_leaves_page_zero_for_launch() {
+    let source = r#"component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  view:
+    text feed.length.toString()
+"#;
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
+    let feed = plan.resource(plan.resource_pages[0].resource);
+    assert_eq!(feed.initial.len, 0);
+    assert_eq!(feed.initial_args.len, 0);
+}
+
+#[test]
 fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_parameters() {
     let plan = contract::compile(FEED).unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
