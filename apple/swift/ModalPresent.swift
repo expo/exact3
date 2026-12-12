@@ -12,6 +12,15 @@ import UIKit
 /// tried again, so the wait does not spin the main queue.
 let modalRetryDelay: TimeInterval = 0.05
 
+// Scene application disables incidental view animations. UIKit owns the sheet’s
+// transition, including any adaptation for the user’s motion preferences.
+@MainActor private func transitionSheet(_ change: () -> Void) {
+  let enabled = UIView.areAnimationsEnabled
+  UIView.setAnimationsEnabled(true)
+  defer { UIView.setAnimationsEnabled(enabled) }
+  change()
+}
+
 /// Presents `modal` from `host` when `host` can present and `modal` is presented nowhere,
 /// answering whether UIKit took it. Otherwise nothing is presented and `retry` runs once what
 /// blocks it ends: after the transition its coordinator runs, or after `modalRetryDelay` when
@@ -24,25 +33,33 @@ let modalRetryDelay: TimeInterval = 0.05
   retry: @escaping @MainActor () -> Void
 ) -> Bool {
   if canPresentModal(from: host), modal.presentingViewController == nil {
-    host.present(modal, animated: false)
+    if modal.modalPresentationStyle == .pageSheet {
+      transitionSheet { host.present(modal, animated: true) }
+    } else {
+      host.present(modal, animated: false)
+    }
     if modal.presentingViewController != nil { return true }
   }
   let presented = host.presentedViewController
   let coordinator =
     host.transitionCoordinator ?? presented?.transitionCoordinator ?? modal.transitionCoordinator
+  let moving = [host, presented, modal].contains {
+    $0?.isBeingPresented == true || $0?.isBeingDismissed == true
+  }
+  if coordinator != nil || moving { retryAfterTransition(coordinator, retry) }
+  return false
+}
+
+@MainActor private func retryAfterTransition(
+  _ coordinator: UIViewControllerTransitionCoordinator?, _ retry: @escaping @MainActor () -> Void
+) {
   if let coordinator,
     coordinator.animate(
       alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { retry() } })
   {
-    return false
+    return
   }
-  let moving = [host, presented, modal].contains {
-    $0?.isBeingPresented == true || $0?.isBeingDismissed == true
-  }
-  if coordinator != nil || moving {
-    DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { retry() }
-  }
-  return false
+  DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { retry() }
 }
 
 /// The modal groups a session presents, in order, each with its navigation controller and
@@ -59,15 +76,35 @@ let modalRetryDelay: TimeInterval = 0.05
     navigation.first { $0.value === controller }?.key
   }
 
-  /// Dismisses and forgets every group not in `desired`, the topmost first.
-  func retire(keeping desired: Set<UInt32>) {
-    for group in order.reversed() where !desired.contains(group) {
-      if let nav = navigation.removeValue(forKey: group) {
+  private var transitioning: UINavigationController? {
+    navigation.values.first { $0.isBeingPresented || $0.isBeingDismissed }
+  }
+
+  /// Dismiss the removed suffix once from its lowest presenter. During a
+  /// transition, present() schedules reconciliation against the latest scene.
+  func retire(keeping desired: Set<UInt32>, animated: Bool = true) {
+    guard let first = order.first(where: { !desired.contains($0) }),
+      !animated || transitioning == nil
+    else { return }
+    if let nav = navigation[first] {
+      if animated, nav.modalPresentationStyle == .pageSheet,
+        nav.presentedViewController == nil, let presenter = nav.presentingViewController,
+        nav.viewIfLoaded?.window != nil
+      {
+        // Scene application has detached the route’s views. Keep the displayed
+        // frame inside the sheet until UIKit finishes sliding it away.
+        if let frame = nav.view.snapshotView(afterScreenUpdates: false) {
+          frame.isUserInteractionEnabled = false
+          nav.view.addSubview(frame)
+        }
+        transitionSheet { presenter.dismiss(animated: true) }
+      } else {
         nav.setViewControllers([], animated: false)
-        // Its presenter dismisses the group with every controller above it. Asked of the group
-        // while it presents another, UIKit would dismiss only that one and leave the group.
         nav.presentingViewController?.dismiss(animated: false)
       }
+    }
+    for group in order where !desired.contains(group) {
+      navigation.removeValue(forKey: group)
       outlets.removeValue(forKey: group)
       reportedBounds.removeValue(forKey: group)
     }
@@ -102,6 +139,10 @@ let modalRetryDelay: TimeInterval = 0.05
     retry: @escaping @MainActor () -> Void
   ) {
     let shown = shown(above: presenter)
+    if let transitioning, shown != desired.map(\.group) || order != shown {
+      retryAfterTransition(transitioning.transitionCoordinator, retry)
+      return
+    }
     let kept = zip(shown, desired).prefix { $0.0 == $0.1.group }.count
     if kept < shown.count {
       navigation[shown[kept]]?.presentingViewController?.dismiss(animated: false)

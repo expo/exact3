@@ -365,3 +365,59 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
         "fully negative child extent must span [-300, 0] x [-120, 0]; got ({w}, {h})"
     );
 }
+
+#[cfg(exact_native)]
+#[test]
+fn scroll_extent_excludes_dialogs_presented_outside_the_scroll_view() {
+    use exact_scene::{flag, Dialog, Item, Kind, Node, Producer, Tables};
+    let mut tables = Tables {
+        roots: vec![1],
+        ..Default::default()
+    };
+    for (node, width, height, children) in [
+        (1, 382.0, 678.0, vec![2]),
+        (2, 382.0, 940.0, vec![3]),
+        (3, 0.0, 0.0, vec![4]),
+        (4, 709.0, 1000.0, vec![]),
+    ] {
+        tables.items.push(Item {
+            node: Node {
+                node,
+                generation: 1,
+                kind: Kind::Box as u32,
+                flags: if node == 1 { flag::SCROLLS } else { 0 },
+                width,
+                height,
+                ..Default::default()
+            },
+            children,
+        });
+    }
+    tables.sides.dialogs.insert(
+        3,
+        (
+            Dialog {
+                node: 3,
+                commanded: 1,
+                ..Default::default()
+            },
+            String::new(),
+        ),
+    );
+    let revision = Producer::new(1, 1)
+        .unwrap()
+        .walked(tables)
+        .unwrap()
+        .unwrap();
+    let (mut width, mut height) = (0.0, 0.0);
+    unsafe {
+        let raw = exact_snapshot_create();
+        assert!(exact_snapshot_apply(
+            raw,
+            (&revision as *const Revision).cast()
+        ));
+        exact_snapshot_scroll_extent(raw, 1, &mut width, &mut height);
+        exact_snapshot_free(raw);
+    }
+    assert_eq!((width, height), (382.0, 940.0));
+}

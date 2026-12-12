@@ -458,9 +458,15 @@ const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         // A modal is recorded as presented whether or not UIKit took it.
         "commits-declined",
-        "  if canPresentModal(from: host), modal.presentingViewController == nil {\n    host.present(modal, animated: false)\n    if modal.presentingViewController != nil { return true }\n  }\n",
-        "  host.present(modal, animated: false)\n  if !modal.isBeingDismissed { return true }\n",
+        "  if canPresentModal(from: host), modal.presentingViewController == nil {\n",
+        "  if !canPresentModal(from: host) { return true }\n  if modal.presentingViewController == nil {\n",
         "windowless: the answer true disagreed with what UIKit presented",
+    ),
+    (
+        "no-sheet-transition",
+        "transitionSheet { host.present(modal, animated: true) }",
+        "host.present(modal, animated: false)",
+        "the sheet appeared without a UIKit transition",
     ),
     (
         // A modal UIKit could not present waits for the next snapshot, however long.
@@ -487,6 +493,12 @@ const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
         "      navigation[shown[kept]]?.presentingViewController?.dismiss(animated: false)\n",
         "      _ = shown\n",
         "the chain [B] did not become [A, B]",
+    ),
+    (
+        "no-sheet-dismissal",
+        "transitionSheet { presenter.dismiss(animated: true) }",
+        "presenter.dismiss(animated: false)",
+        "the sheet disappeared without a UIKit transition",
     ),
     (
         // A retired group is asked to dismiss itself while it presents a kept one: UIKit

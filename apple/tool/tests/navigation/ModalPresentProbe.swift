@@ -74,9 +74,17 @@ import UIKit
           self.later {
             self.check(self.retries == settled, "a settled presenter scheduled a retry")
             second.dismiss(animated: false) {
+              third.modalPresentationStyle = .pageSheet
+              UIView.performWithoutAnimation {
+                self.check(
+                  self.present(third, from: cover, "after dismissal"),
+                  "a ready presenter did not present")
+                self.check(
+                  !UIView.areAnimationsEnabled, "sheet changed the surrounding animation policy")
+              }
               self.check(
-                self.present(third, from: cover, "after dismissal"),
-                "a ready presenter did not present")
+                third.transitionCoordinator?.isAnimated == true,
+                "the sheet appeared without a UIKit transition")
               done(self.failures)
             }
           }

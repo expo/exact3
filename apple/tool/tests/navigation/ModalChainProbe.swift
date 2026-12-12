@@ -7,6 +7,7 @@ import UIKit
   let presenter: UIViewController
   var desired: [UInt32] = []
   var retries = 0
+  var sheet = false
 
   init(presenter: UIViewController) { self.presenter = presenter }
 
@@ -20,7 +21,10 @@ import UIKit
     chain.present(
       desired.map { (group: $0, outlet: $0) }, above: presenter,
       make: { _, registered in
-        registered ?? UINavigationController(rootViewController: UIViewController())
+        if let registered { return registered }
+        let nav = UINavigationController(rootViewController: UIViewController())
+        if self.sheet { nav.modalPresentationStyle = .pageSheet }
+        return nav
       },
       retry: { [weak self] in
         self?.retries += 1
@@ -75,10 +79,14 @@ import UIKit
   }
 
   func run(done: @escaping @MainActor ([String]) -> Void) {
+    let fast = ChainSession(presenter: UIViewController())
+    fast.sheet = true
+    show(fast.presenter)
     // A presenter outside a window presents and records nothing; once its view enters one,
     // the waiting group is presented.
     let outside = UIViewController()
     let waiting = ChainSession(presenter: outside)
+    waiting.sheet = true
     waiting.install([1])
     check(
       waiting.chain.navigation.isEmpty && waiting.chain.order.isEmpty,
@@ -99,6 +107,8 @@ import UIKit
     show(shrinkRoot)
     let shrunk = ChainSession(presenter: shrinkRoot)
     later {
+      fast.install([1])
+      fast.install([])
       waiting.presentWaiting()
       busyRoot.present(cover, animated: false)
       self.check(cover.isBeingPresented, "the cover was not mid-presentation")
@@ -134,7 +144,21 @@ import UIKit
             "the chain [B] did not become [A, B]: \(reordered.summary)")
           self.check(
             reordered.retries < 40, "the reordered chain retried \(reordered.retries) times")
-          done(self.failures)
+          let sheet = waiting.chain.navigation[1]
+          UIView.performWithoutAnimation { waiting.install([]) }
+          self.check(
+            sheet?.transitionCoordinator?.isAnimated == true,
+            "the sheet disappeared without a UIKit transition")
+          waiting.install([2])
+          self.check(fast.presents([]), "close during presentation left a sheet: \(fast.summary)")
+          rolled.install([])
+          self.later(1.5) {
+            self.check(rolled.presents([]), "nested dismissal left a sheet: \(rolled.summary)")
+            self.check(
+              sheet?.presentingViewController == nil && waiting.presents([2]),
+              "reopening during dismissal lost the next sheet: \(waiting.summary)")
+            done(self.failures)
+          }
         }
       }
     }
