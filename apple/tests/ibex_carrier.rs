@@ -121,6 +121,11 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
 
 #[test]
 fn ibex_carrier_pumps_session_app_calls_end_to_end() {
+    exercise_delivery(false);
+    exercise_delivery(true);
+}
+
+fn exercise_delivery(asynchronous: bool) {
     use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
     use exact_engine_api::Platform;
     use exact_scene::Metrics;
@@ -145,13 +150,34 @@ fn ibex_carrier_pumps_session_app_calls_end_to_end() {
     let mut carrier =
         AppleIbexCarrier::open(&plan_bytes, ibc.bytes, EngineConfig::default()).unwrap();
 
-    let delivered = unsafe {
-        exact_ibex_carrier_pump_session(
-            (&mut session as *mut Session).cast(),
-            (&mut carrier as *mut AppleIbexCarrier).cast(),
-        )
-    };
-    assert!(delivered, "expected initial app-source call to be pumped");
+    if asynchronous {
+        use exact_apple_session::ibex_carrier::{
+            exact_ibex_drain, exact_ibex_finish, exact_ibex_run,
+        };
+        use std::ffi::c_void;
+        unsafe extern "C" fn collect(context: *mut c_void, job: *mut c_void) {
+            (*context.cast::<Vec<*mut c_void>>()).push(job);
+        }
+        let mut jobs = Vec::<*mut c_void>::new();
+        let owner = (&mut session as *mut Session).cast();
+        unsafe {
+            exact_ibex_drain(owner, std::ptr::addr_of_mut!(jobs).cast(), collect);
+            assert_eq!(jobs.len(), 1);
+            let job = jobs.pop().unwrap();
+            exact_ibex_drain(owner, std::ptr::addr_of_mut!(jobs).cast(), collect);
+            assert!(jobs.is_empty());
+            exact_ibex_run(job, (&mut carrier as *mut AppleIbexCarrier).cast());
+            exact_ibex_finish(job, owner);
+        }
+    } else {
+        let delivered = unsafe {
+            exact_ibex_carrier_pump_session(
+                (&mut session as *mut Session).cast(),
+                (&mut carrier as *mut AppleIbexCarrier).cast(),
+            )
+        };
+        assert!(delivered, "expected initial app-source call to be pumped");
+    }
     assert!(
         !unsafe {
             exact_ibex_carrier_pump_session(

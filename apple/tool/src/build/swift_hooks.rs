@@ -17,6 +17,9 @@ bool exact_ibex_carrier_bind_service(void *, bool (*)(const uint8_t *, size_t, c
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
 void exact_ibex_carrier_free(void *);\n\
+void exact_ibex_drain(void *, void *, void (*)(void *, void *));\n\
+void exact_ibex_run(void *, void *);\n\
+void exact_ibex_finish(void *, void *);\n\
 bool exact_ibex_carrier_pump_session(void *, void *);\n";
 
 /// Delivery hooks for an app with `delivery.json`. They outrank the session view's private
@@ -1173,7 +1176,7 @@ impl SwiftHooks {
         if self.ibex_carrier {
             out.push_str(
                 "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
-                 func pumpIbexCarrier(_ view: SessionView) -> Bool { IbexCarrierHost.attached(to: view)?.pumpSession(view.session) ?? false }\n\
+                 @MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool { IbexCarrierHost.attached(to: view)?.pumpAttached({ [weak view] in view?.session }) { [weak view] in view?.take() } ?? false }\n\
                  func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
             );
         }

@@ -250,3 +250,52 @@ pub unsafe extern "C" fn exact_ibex_carrier_pump_session(
         &mut *carrier.cast::<AppleIbexCarrier>(),
     )
 }
+
+struct Job {
+    call: exact_engine_api::Call<<crate::Interim as exact_engine_api::Engine>::Capability>,
+    reply: Option<Reply>,
+}
+
+/// # Safety
+/// The caller owns the session exclusively. The callback must only enqueue the owned job,
+/// without reentering the session. Consume each job once with exact_ibex_finish.
+#[no_mangle]
+pub unsafe extern "C" fn exact_ibex_drain(
+    session: *mut c_void,
+    context: *mut c_void,
+    enqueue: unsafe extern "C" fn(*mut c_void, *mut c_void),
+) {
+    use exact_engine_api::Calls;
+    let Some(session) = session.cast::<crate::Session>().as_mut() else {
+        return;
+    };
+    let Ok(loaded) = session.engine() else { return };
+    fn transferable<T: Send>() {}
+    transferable::<Job>();
+    for call in loaded.engine.take_calls() {
+        let job = Box::new(Job { call, reply: None });
+        enqueue(context, Box::into_raw(job).cast());
+    }
+}
+
+/// # Safety
+/// Both handles must be live and exclusively held on the carrier queue.
+#[no_mangle]
+pub unsafe extern "C" fn exact_ibex_run(job: *mut c_void, carrier: *mut c_void) {
+    let job = &mut *job.cast::<Job>();
+    let carrier = &mut *carrier.cast::<AppleIbexCarrier>();
+    job.reply = Some(carrier.call(&job.call.source, &job.call.args));
+}
+
+/// # Safety
+/// Consume an exclusively owned job on its original session or pass null to discard it.
+#[no_mangle]
+pub unsafe extern "C" fn exact_ibex_finish(job: *mut c_void, session: *mut c_void) {
+    use exact_engine_api::Engine;
+    let job = Box::from_raw(job.cast::<Job>());
+    if let (Some(session), Some(reply)) = (session.cast::<crate::Session>().as_mut(), job.reply) {
+        if let Ok(loaded) = session.engine() {
+            let _ = loaded.engine.deliver(&job.call.capability, reply);
+        }
+    }
+}

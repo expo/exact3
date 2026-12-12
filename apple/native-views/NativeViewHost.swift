@@ -234,7 +234,7 @@ public final class ExactNativeFactory {
 @MainActor
 open class ExactModule {
   /// Only the bundled app bytecode may invoke this handler. Validate each operation and its
-  /// arguments here. The carrier runs it synchronously, so it cannot wait on the main queue.
+  /// arguments here. The screen dispatches calls to a serial queue. Bound any wait for a platform reply.
   nonisolated open class var bundledService: ((String, Data) throws -> Data)? { nil }
 
   public let context: ExactModuleContext

@@ -20,14 +20,59 @@ public final class IbexCarrierHost: @unchecked Sendable {
   }
 
   public static func attach(_ carrier: IbexCarrierHost?, to owner: AnyObject) {
-    if let existing = attached(to: owner), existing !== carrier { existing.close() }
+    if let existing = attached(to: owner), existing !== carrier { existing.retire() }
     objc_setAssociatedObject(owner, assocKey(), carrier, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   public static func detach(from owner: AnyObject) {
     guard let host = attached(to: owner) else { return }
-    host.close()
+    host.retire()
     objc_setAssociatedObject(owner, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  private let lifetime = NSLock()
+  private var retired = false
+
+  private func retire() {
+    lifetime.withLock { retired = true }
+    queue.async { [self] in releaseHandle() }
+  }
+
+  @MainActor
+  func pumpAttached(
+    _ current: @escaping @MainActor () -> UnsafeMutableRawPointer?,
+    publish: @escaping @MainActor () -> Void
+  ) -> Bool {
+    #if BUNDLED_SERVICES
+      guard let session = current() else { return false }
+      var jobs: [UInt] = []
+      withUnsafeMutablePointer(to: &jobs) { buffer in
+        exact_ibex_drain(session, buffer) { context, job in
+          context!.assumingMemoryBound(to: [UInt].self).pointee.append(UInt(bitPattern: job!))
+        }
+      }
+      let original = UInt(bitPattern: session)
+      for job in jobs {
+        queue.async { [self] in
+          guard let raw, !lifetime.withLock({ retired }) else {
+            exact_ibex_finish(UnsafeMutableRawPointer(bitPattern: job), nil)
+            return
+          }
+          exact_ibex_run(UnsafeMutableRawPointer(bitPattern: job), raw)
+          DispatchQueue.main.async { [self] in
+            let owner = current()
+            let live =
+              owner.map { UInt(bitPattern: $0) == original } == true
+              && !lifetime.withLock { retired }
+            exact_ibex_finish(UnsafeMutableRawPointer(bitPattern: job), live ? owner : nil)
+            if live { publish() }
+          }
+        }
+      }
+      return false
+    #else
+      return pumpSession(current())
+    #endif
   }
 
   public func pumpSession(_ session: UnsafeMutableRawPointer?) -> Bool {
@@ -126,14 +171,16 @@ public final class IbexCarrierHost: @unchecked Sendable {
   }
 
   public func close() {
-    queue.sync {
-      guard let handle = raw else { return }
-      raw = nil
-      exact_ibex_carrier_free(handle)
-    }
+    queue.sync { releaseHandle() }
   }
 
-  deinit { close() }
+  private func releaseHandle() {
+    guard let handle = raw else { return }
+    raw = nil
+    exact_ibex_carrier_free(handle)
+  }
+
+  deinit { releaseHandle() }
 
   private func invoke(_ source: String, args: Data) throws -> Data {
     guard let handle = raw else {
