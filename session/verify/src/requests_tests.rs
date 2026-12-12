@@ -288,8 +288,8 @@ fn a_spent_commit_refusal_completes_the_app_call_probes() {
 
 #[test]
 fn a_tail_failure_guard_names_its_witness() {
-    let plan = contract::compile(
-        r#"component App:
+    use crate::failure_view::{witness, Target};
+    let source = r#"component App:
   resource feed = read(cursor)
     pages cursor: string
     next page => some(page)
@@ -301,11 +301,16 @@ fn a_tail_failure_guard_names_its_witness() {
         text "Loading" testId="waiting"
       if failedMore(feed):
         text "Try again" testId="tail"
-"#,
-    )
-    .unwrap();
-    let target = crate::failure_view::Target::of(&plan, "feed").unwrap();
-    assert_eq!(crate::failure_view::witness(&plan, target).as_deref(), Some("tail"));
+"#;
+    let plan = contract::compile(source).unwrap();
+    let head = Target::of(&plan, "feed").unwrap();
+    let tail = Target::Tail(0);
+    assert_eq!(witness(&plan, head), None);
+    assert_eq!(witness(&plan, tail).as_deref(), Some("tail"));
+    let head_only = source.replace("failedMore", "failed").replace("tail", "head");
+    let plan = contract::compile(&head_only).unwrap();
+    assert_eq!(witness(&plan, head).as_deref(), Some("head"));
+    assert_eq!(witness(&plan, tail), None);
 }
 
 #[test]

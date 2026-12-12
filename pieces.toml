@@ -457,6 +457,7 @@ grow = [
     [52, "Add gated BuildStep.elapsed_ms, BuildRecord::without_timings, and step-timing tests (LLP 1242 D6)."],
     [211, "Add Step::Type, Step::ExpectRequest, Step::ExpectNoRequests, missing-testId wording, and shared zero-dep decimal-preserving JSON request matching across session/src/{request_json,test_driver}.rs and session/verify/src/authored.rs."],
     [47, "Surface Op::Open refusal detail in Step::At failures and launch an inline ibex3 carrier for app.ts modules in hostless test sessions (LLP 1208)."],
+    [20, "Select the failure witness for the request that was live at release (LLP 1262)."],
     [-2, "Recognize the positive tail failure guard in a verification witness (LLP 1262)."],
     [124, "Block Op::EditHostToken in Handles::blocked during in-flight StartOpen and add near-match testId and missing-body expect request hints in session/src/test_driver.rs."],
 ]
@@ -646,6 +647,7 @@ grow = [
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [2, "Preserve or clear a staged landing when a refresh or reset settles with it (LLP 1262)."],
+  [6, "Expose the pending page operation to the verification walk (LLP 1262)."],
   [1376, "Link paginated demand, cancellation, failure state and append-only keyed updates (LLP 1262)."],
   [85, "Read projected page counts from the staged resource cell in root bindings and settled derives (LLP 1262)."],
   [5, "Distinguish signed zero in page identity when it changes a request argument (LLP 1262)."],

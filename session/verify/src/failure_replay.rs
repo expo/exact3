@@ -8,6 +8,7 @@ use exact_session::Carrying;
 use std::path::Path;
 
 pub struct Candidate {
+    pub target: crate::failure_view::Target,
     pub path: Vec<walk::Input>,
     pub base: u64,
     pub key: u64,
@@ -58,11 +59,13 @@ impl Candidate {
         written: Failure,
         read: impl FnOnce(&exact_session::client::Client) -> Result<(), String>,
     ) -> Result<Replayed, String> {
-        let target = crate::failure_view::Target::of(ctx.plan, &self.work.target)
-            .ok_or("the failure target is undeclared")?;
-        let witness = crate::failure_view::witness(ctx.plan, target).ok_or(
-            "declare a named failure view under the target's `failed` or `failedMore` guard",
-        )?;
+        let witness =
+            crate::failure_view::witness(ctx.plan, self.target).ok_or(match self.target {
+                crate::failure_view::Target::Tail(_) => {
+                    "declare a named failure view under the target's `failedMore` guard"
+                }
+                _ => "declare a named failure view under the target's `failed` guard",
+            })?;
         let base = replay(&self.path, false)?;
         if self.base != base.key {
             return Err("the session reached a different state before delivery".into());

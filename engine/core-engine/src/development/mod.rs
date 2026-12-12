@@ -1105,6 +1105,14 @@ where
         Ok(edit.changed_lines())
     }
 
+    /// Whether the current request is extending the committed page chain.
+    pub fn pending_more(&self, name: &str) -> bool {
+        self.session
+            .as_ref()
+            .and_then(|session| session.resource_tail(name))
+            .is_some_and(|[_, _, pending, _, _]| pending == exact_plan::Value::Bool(true))
+    }
+
     /// Observe whether a visible node reads the active resource or mutation failure.
     /// For a paginated resource, the read must match the failed head or tail.
     pub fn failure_read(

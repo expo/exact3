@@ -20,6 +20,7 @@ use std::time::Instant;
 
 /// Facts this verifier reads from the engine, including inputs that a scene cannot offer.
 pub trait Inspect {
+    fn pending_more(&self, name: &str) -> bool;
     fn scrollable(&self) -> Vec<u32>;
     fn deadline(&self) -> Option<Deadline>;
     fn scene(&mut self, schema: key::Schema) -> Result<key::Snapshot, String>;
@@ -32,6 +33,9 @@ pub trait Inspect {
 }
 
 impl Inspect for CoreEngine {
+    fn pending_more(&self, name: &str) -> bool {
+        CoreEngine::pending_more(self, name)
+    }
     fn scrollable(&self) -> Vec<u32> {
         CoreEngine::scrollable(self)
     }
