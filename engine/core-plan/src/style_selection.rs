@@ -208,6 +208,7 @@ fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
                     Some(PropId::SemanticTag | PropId::Popover)
                 );
             }
+            // BoxStyle stores resolved values, including lengths named by theme entries.
             match StyleId::from_bit(u32::from(b.id)) {
                 Some(StyleId::Display) => {
                     crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("block"))
@@ -229,7 +230,7 @@ fn viewport_roots(p: &Plan, boxes: &[exact_core::layout_seam::eligibility::BoxSt
     // A descendant's block margin can collapse through its ancestors and move the
     // root. A region or component can supply different descendants on each mount.
     let mut fixed = vec![true; boxes.len()];
-    let margins = p.nodes.iter().filter_map(|n| {
+    let unproved = p.nodes.iter().filter_map(|n| {
         let parent = n.parent?;
         n.bindings
             .iter()
@@ -237,15 +238,17 @@ fn viewport_roots(p: &Plan, boxes: &[exact_core::layout_seam::eligibility::BoxSt
                 let b = p.binding(id);
                 match b.kind {
                     BindingKind::Prop => b.id == PropId::SemanticTag as u16,
-                    BindingKind::Style => matches!(
-                        StyleId::from_bit(u32::from(b.id)),
-                        Some(StyleId::MarginTop | StyleId::MarginBottom)
-                    ),
+                    BindingKind::Style => match StyleId::from_bit(u32::from(b.id)) {
+                        Some(StyleId::MarginTop | StyleId::MarginBottom) => true,
+                        // A computed position can introduce an absolute child that paint_gaps cannot see.
+                        Some(StyleId::PositionType) => crate::literal_value(p, &b).is_none(),
+                        _ => false,
+                    },
                 }
             })
             .then_some(parent)
     });
-    for parent in margins
+    for parent in unproved
         .chain(p.regions.iter().filter_map(|r| r.parent))
         .chain(p.component_uses.iter().filter_map(|u| u.parent))
     {

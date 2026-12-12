@@ -321,19 +321,54 @@ fn viewport_zero_minima_require_a_full_static_root() {
             .get("layout.positioned-viewport-geometry"),
         Some(&1)
     );
-    let mixed = compile(&format!(
-        r#"component App:
+    let mixed = |position: &str| {
+        let plan = compile(&format!(
+            r#"component App:
+  state wide = true
   view:
     {root}:
       view position="absolute" right=0 width=20 height=20
       view:
-        view position="absolute" right=0 width=20 height=20
+        view position={position} right=0 width=20 height=20
 "#
-    ));
-    let admission = admit(&mixed).unwrap();
+        ));
+        admit(&plan).unwrap()
+    };
     let key = "layout.positioned-viewport-geometry";
+    let admission = mixed(r#""absolute""#);
     assert_eq!(admission.used.get(key), Some(&2));
     assert_eq!(admission.missing.get(key), Some(&1));
+    let computed = mixed(r#"(wide ? "absolute" : "relative")"#);
+    assert_eq!(computed.missing.get(key), Some(&1));
+    assert!(mixed(r#""static""#).missing.is_empty());
+}
+
+#[test]
+fn viewport_zero_minima_refuse_a_surface_or_a_themed_viewport_size() {
+    use exact_plan::builder::PlanBuilder;
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0:
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let mut surface = compile(source);
+    surface.nodes.to_mut()[0].surface = Some(exact_plan::SurfacesId(0));
+    let mut surface = PlanBuilder::from_plan(surface);
+    surface.surface("canvas", &[]);
+    let mut themed = compile(source);
+    let size = themed.strings.iter().position(|s| s == "100%").unwrap();
+    themed.strings.set(size, "box.full");
+    let mut themed = PlanBuilder::from_plan(themed);
+    themed.theme_token("box.full", "", "100%", 1, &[]);
+    for builder in [surface, themed] {
+        let plan = builder.finish().unwrap();
+        let gaps = admit(&plan).unwrap().missing;
+        assert_eq!(
+            gaps.get("layout.positioned-viewport-geometry"),
+            Some(&1),
+            "{gaps:?}"
+        );
+    }
 }
 
 #[test]

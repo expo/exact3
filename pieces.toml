@@ -635,6 +635,8 @@ grow = [
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [74, "Check zero minimum dimensions on a full viewport root only in products whose absolute children need that proof (LLP 1190)."],
   [38, "Exclude changing containing blocks and descendant margins that can move the viewport root (LLP 1190)."],
+  [-12, "Count the viewport box predicate under engine/core, which owns the layout seam."],
+  [1, "Keep computed descendant positions outside the static viewport proof (LLP 1190)."],
 ]
 
 [[piece]]
@@ -1418,6 +1420,7 @@ grow = [
   [24, "Check current turn text before allocating an equal replacement."],
   [49, "Safe-area visibility subscriptions, per-axis grid limits and compact text measurement."],
   [45, "Read candidate document order and prepare instance retirements before commit."],
+  [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
 ]
 
 [[piece]]
