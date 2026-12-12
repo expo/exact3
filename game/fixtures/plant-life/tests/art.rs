@@ -3,6 +3,8 @@
 //! group, and a session arrives every group before its first frame, in steps
 //! of its bytes, with no model left a placeholder.
 
+#[path = "../../../session/tests/alloc/counter.rs"]
+mod counter;
 mod support;
 
 #[exact_game_core::development_only]
@@ -123,6 +125,128 @@ fn a_session_arrives_every_group_before_its_first_frame_in_steps_of_its_bytes() 
         "{steps} steps for {bytes} bytes, over {most}"
     );
     s.frame(ViewId(0), 1.0).expect("a frame once arrived");
+}
+
+#[test]
+fn native_startup_uses_one_store_of_selected_records() {
+    use exact_game_asset::{AssetBundle, Shelf};
+    use exact_game_asset_bake::model_picture::build_dual_family_bundle;
+    use exact_game_plant_life::contract_hud::{
+        contract_producers_with_assets, select_asset_family,
+    };
+    use exact_gpu_device::{encode, Capabilities};
+
+    let dir = std::env::temp_dir().join(format!("plant-life-startup-{}", std::process::id()));
+    let bake = support::art::generate(None, dir);
+    let wire = build_dual_family_bundle(&bake).unwrap().encode().unwrap();
+    let bundle = AssetBundle::decode(&wire).unwrap();
+    // Leave about 2 MiB above the measured cost of each family (LLP 1226.001 D3).
+    for (caps, limit) in [
+        (Capabilities::TEXTURE_COMPRESSION_ASTC, 21 << 20),
+        (Capabilities::default(), 26 << 20),
+    ] {
+        let family = bundle.select(caps).unwrap();
+        let (records, (_, extra_copy)) =
+            counter::measure_with_bytes(|| bundle.records_for(family).unwrap());
+        let (catalogue, selected, encoding) = select_asset_family(&wire, caps).unwrap();
+        assert_eq!(encoding, family.encoding);
+        assert!(catalogue == family.catalogue && selected == records);
+        let payload: usize = records.iter().map(|r| r.1.len()).sum();
+        let mut expected = Renderer::for_post(caps, 1, 1);
+        let mut actual = Renderer::for_post(caps, 1, 1);
+        // The session path receives owned records. Give it the same first-frame budget.
+        host::producers(&mut expected);
+        expected.layer_bound(u32::MAX);
+        let mut models = art::add(&mut expected, &Shelf::default(), &family.catalogue).unwrap();
+        for (digest, bytes) in records {
+            models.record(digest, bytes).unwrap();
+        }
+        assert!(models.step(&mut expected, u32::MAX).unwrap());
+        let (_, (calls, bytes)) = counter::measure_with_bytes(|| {
+            contract_producers_with_assets(Some(&wire), caps, &mut actual).unwrap();
+        });
+        println!(
+            "{encoding:?} requested {bytes} B in {calls} allocations for {payload} B of records"
+        );
+        assert!(bytes < limit, "{bytes} B allocated, limit {limit} B");
+        assert!(
+            bytes + extra_copy >= limit,
+            "a full family copy must exceed the limit"
+        );
+        let compare = |actual: &mut Renderer, expected: &mut Renderer| {
+            let upload = actual.upload();
+            assert!(!upload.bytes.is_empty());
+            assert!(encode(&upload) == encode(&expected.upload()));
+        };
+        compare(&mut actual, &mut expected);
+        actual.rebuild(2);
+        expected.rebuild(2);
+        compare(&mut actual, &mut expected);
+    }
+}
+
+#[test]
+fn shared_picture_handles_cost_the_same_when_the_record_follows_the_first_model() {
+    use exact_game_asset::{catalogue, Catalogue, Kind};
+    let b = baked();
+    let c = Catalogue::read(&b.catalogue).unwrap();
+    let mut rows: Vec<_> = (0..c.len()).map(|i| c.entry(i).unwrap()).collect();
+    // Give all seven texture handles one digest. The mound reveals only some
+    // of them, so admitting its picture immediately would repeat the check.
+    let mut pictures = rows.iter_mut().filter(|e| e.kind == Kind::ModelPicture);
+    let shared = pictures.next().unwrap().digest;
+    for picture in pictures {
+        picture.digest = shared;
+    }
+    let catalogue = catalogue::write(c.layer, c.pools, &rows, &[]);
+    let mound = c.find(art::MOUND.0).unwrap().digest;
+    let mut records = b.records.clone();
+    records.sort_by_key(|r| (r.0 != shared, r.0 != mound));
+    let cost = |records: &[(u64, Vec<u8>)]| {
+        let mut renderer = Renderer::for_post(Default::default(), 1, 1);
+        host::producers(&mut renderer);
+        counter::measure(|| art::arrive_all(&mut renderer, &catalogue, records).unwrap()).1
+    };
+    let before = cost(&records);
+    records.swap(0, 1);
+    assert_eq!(cost(&records), before);
+}
+
+#[test]
+fn native_arrival_checks_duplicates_and_reports_missing_records() {
+    let b = baked();
+    let load = |records: &[(u64, Vec<u8>)]| {
+        let mut renderer = Renderer::for_post(Default::default(), 1, 1);
+        host::producers(&mut renderer);
+        art::arrive_all(&mut renderer, &b.catalogue, records)
+    };
+    let mut records = b.records.clone();
+    records.reverse();
+    let (digest, mut bytes) = records.pop().unwrap();
+    assert_eq!(
+        load(&records).unwrap_err(),
+        "1 records the catalogue names were not given"
+    );
+    records.push((digest, bytes.clone()));
+    let (_, single) = counter::measure(|| load(&records).unwrap());
+    records.push((digest, bytes.clone()));
+    let (_, repeated) = counter::measure(|| load(&records).unwrap());
+    assert_eq!(repeated, single);
+    bytes[0] ^= 1;
+    records.push((digest, bytes));
+    let catalogue = exact_game_asset::Catalogue::read(&b.catalogue).unwrap();
+    let entry = (0..catalogue.len())
+        .filter_map(|i| catalogue.entry(i))
+        .find(|e| e.digest == digest)
+        .unwrap();
+    assert_eq!(
+        load(&records).unwrap_err(),
+        format!(
+            "{} for {:#018x}",
+            exact_game_asset::Refused::Digest.code(),
+            entry.handle
+        )
+    );
 }
 
 #[test]

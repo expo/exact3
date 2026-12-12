@@ -11,7 +11,7 @@ use exact_game_input::Bindings;
 /// The topic of the backpack's first row a page chooses to be told (a `u32`).
 /// The overview and smooth growth are actions, pressed as their keys press them.
 pub const PAGE: &str = "plant-life.page";
-/// The topic a host sends to select a visual look (`0..4`) or camera mode (`0..3`).
+/// The topic a host sends with a [`ViewStyle`] to select a look and close-up mode.
 pub const STYLE: &str = "plant-life.style";
 
 /// Switchable visual look preset (does not affect simulation state or hash).
@@ -33,12 +33,7 @@ impl VisualLook {
     ];
 
     pub fn from_u8(v: u8) -> Self {
-        match v % 4 {
-            1 => Self::GoldenHour,
-            2 => Self::Storybook,
-            3 => Self::Classic,
-            _ => Self::ArtPass,
-        }
+        Self::ALL[usize::from(v) % Self::ALL.len()]
     }
 
     pub fn name(self) -> &'static str {
@@ -215,8 +210,12 @@ impl Game for Drawn {
             }
         }
         for message in input.messages().iter().filter(|m| m.topic == STYLE) {
-            if let Ok(next) = message.value::<ViewStyle>() {
+            if let Ok(mut next) = message.value::<ViewStyle>() {
+                next.look = next.visual_look() as u8;
                 choose_style(w, |style| *style = next);
+                if next.closeup {
+                    choose(w, |shown| shown.overview = false);
+                }
             }
         }
         let player = input.player(Player(0));
@@ -224,7 +223,7 @@ impl Game for Drawn {
             toggle_overview(w);
         }
         if player.pressed("look") {
-            choose_style(w, |style| style.look = (style.look + 1) % 4);
+            choose_style(w, |style| style.look = style.visual_look().next() as u8);
         }
         if player.pressed("closeup") {
             toggle_closeup(w);

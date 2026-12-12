@@ -33,6 +33,42 @@ fn compile(source: &str) -> Plan {
 }
 
 #[test]
+fn prefix_row_background_requires_a_closed_choice_and_selected_guard() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{guard_calls, paint, Links, StyleColumn, StyleUnit, GUARD_CALLS};
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            paint: Some(&const { paint::bound_with::<GUARD_CALLS>() }),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = include_str!("fixtures/prefix-rows.contract");
+    let missing = |p: &Plan| {
+        CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(p)
+            .unwrap()
+            .missing
+    };
+    let plan = compile(source);
+    assert_eq!(missing(&plan), Default::default());
+    assert_eq!(guard_calls(&plan), GUARD_CALLS);
+    for seed in [
+        source.replace("startsWith", "endsWith"),
+        source.replace(r#""light-dark(#fff, #222)""#, "code"),
+    ] {
+        let plan = compile(&seed);
+        assert_eq!(guard_calls(&plan), 0);
+        let refused = missing(&plan);
+        for key in ["style-binding.computed", "regions.style-binding.computed"] {
+            assert_eq!(refused.get(key), Some(&1), "{refused:?}");
+        }
+    }
+}
+
+#[test]
 fn each_keeps_handles_and_disambiguates_repeated_keys() {
     let p = compile(EACH);
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
@@ -67,6 +103,46 @@ fn each_keeps_handles_and_disambiguates_repeated_keys() {
     assert_eq!(repeated.get(0), order.get(0));
     assert_ne!(repeated.get(0), repeated.get(1));
 }
+
+#[test]
+fn zero_list_padding_checks_every_eager_alternative() {
+    let source = |attrs: &str| {
+        format!(
+            r#"component App:
+  state on = true
+  view:
+    row:
+      list listStyle="none" width=120 height=48 {attrs}:
+        for i in range(4) key=i:
+          view height=24
+"#
+        )
+    };
+    for attrs in [
+        r#"padding-left="1%""#,
+        r#"padding-left="calc(-1% + 2px)""#,
+        r#"padding-right=(on ? "0%" : "1%")"#,
+        "padding-left=(on ? 0 : 4) + 1",
+        r#"virtualized=true padding-left="0%""#,
+        r#"flex-basis="10%""#,
+        r#"border-top-left-radius="10%""#,
+    ] {
+        let plan = contract::compile(&source(attrs)).unwrap();
+        let gaps = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(
+            gaps.get("list.percentage-box"),
+            Some(&1),
+            "{attrs}: {gaps:?}"
+        );
+    }
+    let plan = compile(&source(
+        r#"padding-left=(on ? "0%" : "4px") padding-right="0%""#,
+    ));
+    exact_core_link::emit(&plan).unwrap();
+}
+
 #[test]
 fn scroll_contains_the_retained_keyed_rows() {
     let p = compile(&EACH.replace("    view\n", "    scroll height=100\n"));

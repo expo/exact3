@@ -7,13 +7,11 @@ pub(super) struct Builder<'a> {
     pub(super) eval: &'a EvalState,
     pub(super) ops: Vec<Op>,
     pub(super) next_id: ViewId,
-    pub(super) sites: HashMap<ViewId, (NodesId, Vec<DevFrame>)>,
+    pub(super) sites: HashMap<ViewId, (NodesId, Vec<Rc<DevFrame>>)>,
     pub(super) tokens: HashMap<(ViewId, StyleId), (Vec<String>, String)>,
     pub(super) tuples: HashMap<ViewId, u32>,
     pub(super) collections: HashMap<ViewId, SsrCollection>,
     pub(super) active_regions: BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)>,
-    pub(super) row_keys: HashMap<ViewId, Vec<String>>,
-    pub(super) roots: Vec<ViewId>,
     pub(super) journal: Vec<String>,
     keyframes: bridge::KeyframesTable,
 }
@@ -21,7 +19,7 @@ pub(super) struct Builder<'a> {
 struct DevSlotLink {
     def: exact_plan::ComponentDefsId,
     slot_arm: Option<ArmsId>,
-    caller_frames: Vec<DevFrame>,
+    caller_frames: Vec<Rc<DevFrame>>,
     caller_use: Option<ComponentUsesId>,
 }
 
@@ -38,8 +36,6 @@ impl<'a> Builder<'a> {
             tuples: HashMap::new(),
             collections: HashMap::new(),
             active_regions: BTreeSet::new(),
-            row_keys: HashMap::new(),
-            roots: Vec::new(),
             journal: Vec::new(),
             keyframes: bridge::keyframes(plan),
         }
@@ -57,7 +53,6 @@ impl<'a> Builder<'a> {
         let children = self.collect_children(None, None, &mut frames, &mut slot_links, 0, None);
         for root in children {
             self.ops.push(Op::AttachRoot { id: root });
-            self.roots.push(root);
         }
     }
 
@@ -65,7 +60,7 @@ impl<'a> Builder<'a> {
         &mut self,
         parent: Option<NodesId>,
         arm: Option<ArmsId>,
-        frames: &mut Vec<DevFrame>,
+        frames: &mut Vec<Rc<DevFrame>>,
         slot_links: &mut Vec<DevSlotLink>,
         tuple: u32,
         use_id: Option<ComponentUsesId>,
@@ -99,12 +94,12 @@ impl<'a> Builder<'a> {
                     let caller_frames = slot_arm.map(|_| frames.clone()).unwrap_or_default();
                     let mut local_slots = HashMap::new();
                     if let Some(owned_slots) = self.index.slots_by_owner.get(&def.arm) {
-                        frames.push(DevFrame::ComponentUse {
+                        frames.push(Rc::new(DevFrame::ComponentUse {
                             carrier_region,
                             args: args.clone(),
                             values: values.clone(),
                             slots: HashMap::new(),
-                        });
+                        }));
                         for &sid in owned_slots {
                             let s = self.plan.slot(sid);
                             if let Ok(v) = self.eval.eval_in(self.plan, s.init, frames) {
@@ -113,12 +108,12 @@ impl<'a> Builder<'a> {
                         }
                         frames.pop();
                     }
-                    frames.push(DevFrame::ComponentUse {
+                    frames.push(Rc::new(DevFrame::ComponentUse {
                         carrier_region,
                         args,
                         values,
                         slots: local_slots,
-                    });
+                    }));
                     slot_links.push(DevSlotLink {
                         def: u.def,
                         slot_arm,
@@ -165,7 +160,7 @@ impl<'a> Builder<'a> {
     fn emit_region(
         &mut self,
         region_id: RegionsId,
-        frames: &mut Vec<DevFrame>,
+        frames: &mut Vec<Rc<DevFrame>>,
         slot_links: &mut Vec<DevSlotLink>,
         tuple: u32,
         use_id: Option<ComponentUsesId>,
@@ -184,10 +179,10 @@ impl<'a> Builder<'a> {
                 };
                 if let Some(arm) = r.arms.iter().nth(idx) {
                     self.active_regions.insert((region_id, idx, use_id));
-                    frames.push(DevFrame::When {
+                    frames.push(Rc::new(DevFrame::When {
                         region: region_id.0,
                         arm: idx,
-                    });
+                    }));
                     let children =
                         self.collect_children(None, Some(arm), frames, slot_links, tuple, use_id);
                     frames.pop();
@@ -203,38 +198,22 @@ impl<'a> Builder<'a> {
                 };
                 if let Some(arm) = r.arms.iter().nth(idx) {
                     self.active_regions.insert((region_id, idx, use_id));
-                    if let Some(val) = bound {
-                        frames.push(DevFrame::Bound {
+                    let frame = match bound {
+                        Some(value) => DevFrame::Bound {
                             region: region_id.0,
                             arm: idx,
-                            value: val,
-                        });
-                        let children = self.collect_children(
-                            None,
-                            Some(arm),
-                            frames,
-                            slot_links,
-                            tuple,
-                            use_id,
-                        );
-                        frames.pop();
-                        out.extend(children);
-                    } else {
-                        frames.push(DevFrame::When {
+                            value,
+                        },
+                        None => DevFrame::When {
                             region: region_id.0,
                             arm: idx,
-                        });
-                        let children = self.collect_children(
-                            None,
-                            Some(arm),
-                            frames,
-                            slot_links,
-                            tuple,
-                            use_id,
-                        );
-                        frames.pop();
-                        out.extend(children);
-                    }
+                        },
+                    };
+                    frames.push(Rc::new(frame));
+                    let children =
+                        self.collect_children(None, Some(arm), frames, slot_links, tuple, use_id);
+                    frames.pop();
+                    out.extend(children);
                 }
             }
             RegionKind::Each => {
@@ -249,13 +228,13 @@ impl<'a> Builder<'a> {
                 }
                 for (index, item) in items.iter().enumerate() {
                     let (key, key_value) = self.eval_row_key(region_id, r.key, item, index, frames);
-                    frames.push(DevFrame::Row {
+                    frames.push(Rc::new(DevFrame::Row {
                         region: region_id.0,
                         item: item.clone(),
                         index,
                         key,
                         key_value,
-                    });
+                    }));
                     let children =
                         self.collect_children(None, Some(arm), frames, slot_links, tuple, use_id);
                     frames.pop();
@@ -271,18 +250,18 @@ impl<'a> Builder<'a> {
         key_code: Code,
         item: &Value,
         index: usize,
-        frames: &mut Vec<DevFrame>,
+        frames: &mut Vec<Rc<DevFrame>>,
     ) -> (String, Value) {
         if key_code.len == 0 {
             return (index.to_string(), Value::Number(index as f64));
         }
-        frames.push(DevFrame::Row {
+        frames.push(Rc::new(DevFrame::Row {
             region: region_id.0,
             item: item.clone(),
             index,
             key: String::new(),
             key_value: Value::Unit,
-        });
+        }));
         let val = self.eval.eval_in(self.plan, key_code, frames).ok();
         frames.pop();
         match val {
@@ -298,7 +277,7 @@ impl<'a> Builder<'a> {
     fn emit_node(
         &mut self,
         node_id: NodesId,
-        frames: &mut Vec<DevFrame>,
+        frames: &mut Vec<Rc<DevFrame>>,
         slot_links: &mut Vec<DevSlotLink>,
         parent_tuple: u32,
         use_id: Option<ComponentUsesId>,
@@ -410,14 +389,6 @@ impl<'a> Builder<'a> {
         bridge::set_tuple(prev_tuple);
 
         self.tuples.insert(id, tuple);
-        let keys: Vec<String> = frames
-            .iter()
-            .filter_map(|f| match f {
-                DevFrame::Row { key, .. } => Some(key.clone()),
-                _ => None,
-            })
-            .collect();
-        self.row_keys.insert(id, keys);
         self.sites.insert(id, (node_id, frames.clone()));
 
         let children = if node_type == NodeType::List {
@@ -436,7 +407,7 @@ impl<'a> Builder<'a> {
         node_id: NodesId,
         list_view: ViewId,
         arm: Option<ArmsId>,
-        frames: &mut Vec<DevFrame>,
+        frames: &mut Vec<Rc<DevFrame>>,
         slot_links: &mut Vec<DevSlotLink>,
         tuple: u32,
         use_id: Option<ComponentUsesId>,
@@ -479,13 +450,13 @@ impl<'a> Builder<'a> {
         let mut children = Vec::with_capacity(cap);
         for (index, item) in items.iter().take(cap).enumerate() {
             let (key, key_value) = self.eval_row_key(region_id, r.key, item, index, frames);
-            frames.push(DevFrame::Row {
+            frames.push(Rc::new(DevFrame::Row {
                 region: region_id.0,
                 item: item.clone(),
                 index,
                 key,
                 key_value,
-            });
+            }));
             let row_children =
                 self.collect_children(None, Some(row_arm), frames, slot_links, tuple, use_id);
             frames.pop();

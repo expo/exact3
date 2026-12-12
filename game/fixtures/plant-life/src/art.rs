@@ -99,15 +99,18 @@ pub fn groups() -> Vec<String> {
 /// What makes the art and bakes it, for a refusal of art that is not there.
 pub const MADE_BY: &str = "make and bake the art again: `bun game/fixtures/plant-life/build.mjs` builds a page from nothing, and `game/fixtures/plant-life/scripts/art` bakes it for a window";
 
-/// Every group of the garden's models arriving, one after another: the
-/// records given, kept until the group that waits for them takes them.
+/// A session keeps records as they arrive. A native host already has them all.
 pub struct Models {
-    assets: ModelAssets,
-    groups: std::slice::Iter<'static, (&'static str, u64)>,
-    arriving: Option<ModelArrival>,
+    upload: Groups,
     records: Vec<(u64, Vec<u8>)>,
     /// Each record of the catalogue, a model's or a picture's: its digest and handle.
     every: Vec<(u64, u64)>,
+}
+
+struct Groups {
+    assets: ModelAssets,
+    groups: std::slice::Iter<'static, (&'static str, u64)>,
+    arriving: Option<ModelArrival>,
     /// The bytes the last step wrote, every group's.
     written: u32,
     seed: Option<ArtSeed>,
@@ -166,12 +169,7 @@ fn added(
         _ if !checked => Ok(()),
         _ => Err(refusal::uncatalogued(path, MADE_BY)),
     };
-    for row in &CROP_PATHS {
-        for path in row {
-            held(path)?;
-        }
-    }
-    for path in PROP_PATHS {
+    for path in CROP_PATHS.iter().flatten().chain(PROP_PATHS) {
         held(path)?;
     }
     let assets = ModelAssets::with_capabilities(shelf.clone(), catalogue, renderer.capabilities())
@@ -196,42 +194,56 @@ fn added(
         }
     }
     Ok(Models {
-        assets,
-        groups: GROUPS.iter(),
-        arriving: None,
+        upload: Groups {
+            assets,
+            groups: GROUPS.iter(),
+            arriving: None,
+            written: 0,
+            seed: None,
+        },
         records: Vec::new(),
         every,
-        written: 0,
-        seed: None,
     })
 }
 
 impl Models {
     /// The models of the catalogue not yet drawable: each a placeholder where a look names it.
     pub fn unarrived(&self) -> Vec<&'static str> {
-        let ready = |p: &&str| self.assets.ready(Model::named(p));
+        let ready = |p: &&str| self.upload.assets.ready(Model::named(p));
         paths().into_iter().filter(|p| !ready(p)).collect()
     }
 
     /// The bytes the last step wrote, of every group it arrived.
     pub fn written(&self) -> u32 {
-        self.written
+        self.upload.written
     }
 
     /// Breaks the arrival on purpose, for a check to refuse.
     #[doc(hidden)]
     pub fn seed(&mut self, seed: ArtSeed) {
-        self.seed = Some(seed);
+        self.upload.seed = Some(seed);
     }
 
-    fn seeded(&self, seed: ArtSeed) -> bool {
-        cfg!(debug_assertions) && self.seed == Some(seed)
+    fn accepts(&self, digest: u64, bytes: &[u8]) -> Result<bool, Missed> {
+        let Some(&(_, handle)) = self.every.iter().find(|e| e.0 == digest) else {
+            return Ok(false);
+        };
+        let mut h = exact_game_core::data::Hasher::new();
+        h.bytes(bytes);
+        if h.finish() != digest {
+            return Err((Refused::Digest, handle));
+        }
+        Ok(true)
     }
 
-    fn outstanding(&self) -> impl Iterator<Item = &(u64, u64)> {
+    fn missing_from<'a>(
+        &'a self,
+        records: &'a [(u64, Vec<u8>)],
+    ) -> impl Iterator<Item = (u64, u64)> + 'a {
         self.every
             .iter()
-            .filter(|(digest, _)| !self.records.iter().any(|r| r.0 == *digest))
+            .copied()
+            .filter(|e| !records.iter().any(|r| r.0 == e.0))
     }
 }
 
@@ -239,28 +251,35 @@ impl exact_game_session::Arrives for Models {
     /// Every record of every group, pictures with them: a host fetches what it
     /// is told once, and a model's pictures are known only from its record.
     fn wanted(&self) -> Vec<u64> {
-        self.outstanding().map(|e| e.0).collect()
+        self.missing_from(&self.records).map(|e| e.0).collect()
     }
     fn record(&mut self, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
-        let Some(&(_, handle)) = self.every.iter().find(|e| e.0 == digest) else {
-            return Ok(());
-        };
-        let mut h = exact_game_core::data::Hasher::new();
-        h.bytes(&bytes);
-        if h.finish() != digest {
-            return Err((Refused::Digest, handle));
-        }
-        if !self.records.iter().any(|r| r.0 == digest) {
+        if self.accepts(digest, &bytes)? && !self.records.iter().any(|r| r.0 == digest) {
             self.records.push((digest, bytes));
         }
         Ok(())
     }
     fn missing(&self) -> Option<u64> {
-        self.outstanding().next().map(|e| e.1)
+        self.missing_from(&self.records).next().map(|e| e.1)
     }
+    fn step(&mut self, renderer: &mut Renderer, bound: u32) -> Result<bool, Missed> {
+        self.upload.step(renderer, bound, &self.records)
+    }
+}
+
+impl Groups {
+    fn seeded(&self, seed: ArtSeed) -> bool {
+        cfg!(debug_assertions) && self.seed == Some(seed)
+    }
+
     /// Writes what is left of `bound` into one group after another: a group
     /// that ends inside a step leaves the rest of the bound to the next.
-    fn step(&mut self, renderer: &mut Renderer, bound: u32) -> Result<bool, Missed> {
+    fn step(
+        &mut self,
+        renderer: &mut Renderer,
+        bound: u32,
+        records: &[(u64, Vec<u8>)],
+    ) -> Result<bool, Missed> {
         let bound = match self.seeded(ArtSeed::OwnBound) {
             true => exact_game_session::BOUND,
             false => bound,
@@ -276,20 +295,18 @@ impl exact_game_session::Arrives for Models {
                 self.arriving = Some(arrival.map_err(|why| (why, 0))?);
                 continue;
             };
-            // A model's record names its pictures, which the arrival then waits for too.
-            loop {
-                let wanted: Vec<u64> = arrival.wanted().collect();
-                if wanted.is_empty() {
-                    break;
-                }
-                let mut supplied = false;
-                for (digest, bytes) in &self.records {
+            // Snapshot each pass so every model can name its picture handles
+            // before one record supplies all handles sharing a digest.
+            while arrival.wanted().next().is_some() {
+                let mut wanted: Vec<_> = arrival.wanted().collect();
+                let before = wanted.len();
+                for (digest, bytes) in records {
                     if wanted.contains(digest) {
                         arrival.record(*digest, bytes.clone())?;
-                        supplied = true;
+                        wanted.retain(|d| d != digest);
                     }
                 }
-                if !supplied {
+                if wanted.len() == before {
                     return Ok(false);
                 }
             }
@@ -324,22 +341,6 @@ pub fn baked(dir: &std::path::Path) -> Result<Baked, String> {
     Ok((catalogue, records))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn supported_encodings(
-    caps: exact_gpu_device::Capabilities,
-) -> exact_game_asset::model_picture::EncodingSet {
-    use exact_game_asset::model_picture::{Encoding, EncodingSet};
-    use exact_gpu_device::Capabilities;
-    let mut set = EncodingSet::RGBA8;
-    if caps.contains(Capabilities::TEXTURE_COMPRESSION_ASTC) {
-        set = set.with(Encoding::Astc4x4).with(Encoding::Astc8x8);
-    }
-    if caps.contains(Capabilities::TEXTURE_COMPRESSION_BC) {
-        set = set.with(Encoding::Bc7);
-    }
-    set
-}
-
 /// Adds the garden's solids and writes every group of its models into them at
 /// once: what a host that holds every record before its first frame does.
 #[cfg(not(target_arch = "wasm32"))]
@@ -348,24 +349,27 @@ pub fn arrive_all(
     catalogue: &[u8],
     records: &[(u64, Vec<u8>)],
 ) -> Result<(), String> {
-    use exact_game_session::Arrives;
+    use exact_game_session::supported_encodings;
     // Project any multi-variant `EXCV1` catalogue onto this renderer's capabilities.
     let projected =
         Catalogue::select_encoding(catalogue, supported_encodings(renderer.capabilities()))
             .map_err(|e| format!("{}: {}", e.code(), e.fix()))?;
-    // Every record is in hand: the first frame writes all their layers, not a mebibyte of them.
+    // The first frame must include every layer, including restored crops.
     renderer.layer_bound(u32::MAX);
     let refused = |(why, handle): Missed| format!("{} for {handle:#018x}", why.code());
-    let models = add(renderer, &Shelf::default(), &projected);
-    let mut models = models.map_err(String::from)?;
+    let mut models = add(renderer, &Shelf::default(), &projected).map_err(String::from)?;
     for (digest, bytes) in records {
-        models.record(*digest, bytes.clone()).map_err(refused)?;
+        models.accepts(*digest, bytes).map_err(refused)?;
     }
-    while !models.step(renderer, u32::MAX).map_err(refused)? {
-        if !models.wanted().is_empty() {
+    while !models
+        .upload
+        .step(renderer, u32::MAX, records)
+        .map_err(refused)?
+    {
+        let missing = models.missing_from(records).count();
+        if missing != 0 {
             return Err(format!(
-                "{} records the catalogue names were not given",
-                models.wanted().len()
+                "{missing} records the catalogue names were not given"
             ));
         }
     }

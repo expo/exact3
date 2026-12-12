@@ -16,7 +16,8 @@ export default {
   start: options => ({ paused: false, placement: { name: 'World' }, seeded: { name: 'None' } }),
   keys: {
     KeyW: 'north', ArrowUp: 'north', KeyS: 'south', ArrowDown: 'south', KeyA: 'west', ArrowLeft: 'west', KeyD: 'east', ArrowRight: 'east',
-    KeyE: 'act', KeyQ: 'water', KeyR: 'refill', KeyF: 'feed', Space: 'jump', KeyZ: 'overview', KeyG: 'smooth',
+    KeyE: 'act', KeyQ: 'water', KeyR: 'refill', KeyF: 'feed', Space: 'jump',
+    KeyZ: 'overview', KeyG: 'smooth', KeyV: 'look', KeyC: 'closeup',
   },
   // Names its delivery holds until their owners change: the engine's hand-written shapes and the looks it declares by type name;
   // stable also keeps panic messages' type names. Each only falls.

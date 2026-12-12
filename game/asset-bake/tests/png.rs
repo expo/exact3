@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::encode::{chunk, png, zlib, Deflate, Png};
+use common::encode::{chunk, png, png_of_stream, zlib, Deflate, Png};
 use exact_game_asset_bake::png::{decode, Image};
 use exact_game_asset_bake::Seeds;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -141,6 +141,13 @@ fn every_colour_type_and_depth_decodes_to_the_pixels_it_was_made_from() {
     assert_eq!(files, 15 * 3 * 2);
 }
 
+#[test]
+fn filter_bytes_can_outnumber_the_pixels_in_one_row() {
+    let pixels: Vec<_> = (0..=255).collect();
+    let file = common::encode::rgba_png(1, 64, &pixels);
+    assert_eq!(decode(&file, Seeds::default()).unwrap().rgba, pixels);
+}
+
 /// Files whose streams another zlib wrote, at its strongest setting (dynamic
 /// blocks, long matches): made by `tests/files/make.py`, from the same samples.
 #[test]
@@ -185,21 +192,6 @@ fn chunks(file: &[u8], kind: &[u8; 4]) -> Vec<usize> {
     out
 }
 
-/// A file whose one `IDAT` holds `stream`.
-fn with_stream(header: [u32; 2], colour: u8, stream: &[u8]) -> Vec<u8> {
-    let mut ihdr = header[0].to_be_bytes().to_vec();
-    ihdr.extend(header[1].to_be_bytes());
-    ihdr.extend([8, colour, 0, 0, 0]);
-    let sig = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
-    [
-        &sig[..],
-        &chunk(b"IHDR", &ihdr),
-        &chunk(b"IDAT", stream),
-        &chunk(b"IEND", &[]),
-    ]
-    .concat()
-}
-
 fn hostile() -> Vec<(&'static str, Vec<u8>, &'static str)> {
     let (good, _) = made(6, 8, Deflate::Dynamic, false);
     let text = chunks(&good, b"tEXt")[0];
@@ -222,12 +214,12 @@ fn hostile() -> Vec<(&'static str, Vec<u8>, &'static str)> {
         ("a bad checksum", bad_crc, "checksum is not its data's"),
         (
             "a bad stream checksum",
-            with_stream([W, H], 6, &bad_adler),
+            png_of_stream(W, H, &bad_adler),
             "checksum is not its data's",
         ),
         (
             "a truncated stream",
-            with_stream([W, H], 6, &stream[..stream.len() / 2]),
+            png_of_stream(W, H, &stream[..stream.len() / 2]),
             "ends before its pixels do",
         ),
         (
@@ -238,23 +230,23 @@ fn hostile() -> Vec<(&'static str, Vec<u8>, &'static str)> {
         ("a length that lies", lies, "runs past the end"),
         (
             "a zero width",
-            with_stream([0, H], 6, &zlib(&vec![0; H as usize], Deflate::Stored)),
+            png_of_stream(0, H, &zlib(&vec![0; H as usize], Deflate::Stored)),
             "zero width or height",
         ),
         (
             "a size whose product overflows",
-            with_stream([u32::MAX, u32::MAX], 6, &stream),
+            png_of_stream(u32::MAX, u32::MAX, &stream),
             "more than the 16,384-pixel square",
         ),
         (
             "a stream longer than its pixels",
-            with_stream([W, H - 1], 6, &stream),
+            png_of_stream(W, H - 1, &stream),
             "holds more than its pixels",
         ),
         ("an interlaced file", interlaced, "interlacing off"),
         (
             "a filter PNG does not define",
-            with_stream([13, 1], 6, &filtered),
+            png_of_stream(13, 1, &filtered),
             "filter type 7",
         ),
         ("no signature", b"GIF89a".to_vec(), "not a PNG file"),
@@ -282,7 +274,7 @@ fn every_hostile_file_is_refused_with_a_sentence() {
 #[test]
 fn a_large_claim_holds_only_what_its_data_inflates_to() {
     let stream = zlib(&[0u8; 64], Deflate::Fixed);
-    let file = with_stream([16_384, 16_384], 6, &stream);
+    let file = png_of_stream(16_384, 16_384, &stream);
     HELD.with(|h| h.set((h.get().0, h.get().0)));
     let got = decode(&file, Seeds::default());
     let peak = HELD.with(|h| h.get().1 - h.get().0);
@@ -315,4 +307,14 @@ fn seeded_sixteen_bits_cut_to_their_high_byte_are_refused() {
     let (file, rgba) = made(6, 16, Deflate::Dynamic, false);
     let got = decode(&file, Seeds::seeded(Seed::SixteenTruncated)).map(|i| i.rgba);
     assert_ne!(got, Ok(rgba));
+}
+
+#[test]
+fn a_small_texture_needs_at_most_two_complete_chains() {
+    let file = common::encode::rgba_png(2, 1, &[0, 0, 0, 0, 255, 255, 255, 255]);
+    let start = HELD.with(|h| h.get().0);
+    HELD.with(|h| h.set((start, start)));
+    let record = exact_game_asset_bake::model_picture::bake(&file, true, Seeds::default()).unwrap();
+    let peak = HELD.with(|h| h.get().1 - start);
+    assert!(peak <= 2 * record.len(), "held {peak} bytes");
 }
