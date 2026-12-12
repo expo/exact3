@@ -82,11 +82,11 @@ extension SessionView {
     adoptAppRecycledViews(self, detachedRecycled)
 
     var dirtyParentViews: [ObjectIdentifier: NSView] = [:]
-    var placementIds: [UInt32] = []
-    var touched: [UInt32]
+    let placementIds: [UInt32]
+    let touched: Set<UInt32>
     if whole {
-      touched = snapshot.all
-      placementIds = touched
+      touched = []
+      placementIds = snapshot.all
     } else {
       var set = Set(revision.nodes.map(\.node))
       set.formUnion(revision.presented)
@@ -121,7 +121,7 @@ extension SessionView {
         }
       }
       // `O(changed)` incremental touched list — never scan `snapshot.all` (`LLP 1253.000` D1).
-      touched = Array(set)
+      touched = set
       // Include direct children of any touched node whose parent container may have moved or
       // had its child list altered, plus enclosing scroll containers whose content extent changed.
       var placementSet = set
@@ -139,7 +139,7 @@ extension SessionView {
     let grid = PixelGrid(
       scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
 
-    for id in touched {
+    for id in whole ? placementIds : Array(touched) {
       guard let node = snapshot.node(id) else { continue }
       let tier = snapshot.tier(node)
       if tier == .nothing {
@@ -202,10 +202,8 @@ extension SessionView {
         view.frame = snapped
         attachedOrMoved = true
       }
-      if attachedOrMoved || touched.contains(id) {
-        if let box = view as? SceneBoxView {
-          applyAppBoxShadow(box, id, snapshot, self)
-        }
+      if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
+        applyAppBoxShadow(box, id, snapshot, self)
       }
       updateAppScrollExtent(view, snapshot.scrollExtent(id))
     }
