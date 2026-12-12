@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use crate::bytes::Reader;
 pub use crate::is_literal;
 pub use crate::strings::MAX_STRING;
-use crate::{Opcode, Operand, Plan, Stdlib};
+use crate::{Opcode, Operand, Plan, ResourcesId, Stdlib, TypeKind, TypesId};
 
 /// The most values a list, record or option the VM builds may hold, a shared
 /// one counted once per place it appears: that expanded tree is what
@@ -85,6 +85,63 @@ pub fn instructions(code: &[u8]) -> impl Iterator<Item = Result<Instruction, Dec
         failed = next.is_err();
         Some(next)
     })
+}
+
+/// The field concatenated by a complete `resource.map(page => page.items).flat()` expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageProjection {
+    /// Source of the page chain, indexed in the resource table.
+    pub resource: usize,
+    /// List field in each page record.
+    pub field: usize,
+    /// Element type of the flattened list.
+    pub item: TypesId,
+    /// Byte offset to report when the projection exceeds a limit.
+    pub pc: usize,
+}
+
+/// Accept only the complete expression. A callback that uses the index,
+/// captures another cell or applies any other operation runs in the VM.
+pub fn page_projection(p: &Plan, body: &[u8]) -> Option<PageProjection> {
+    let mut code = instructions(body);
+    let mut take = |op| {
+        let ins = code.next()?.ok()?;
+        (ins.op == op).then_some(ins)
+    };
+    let resource = ResourcesId(take(Opcode::LoadResource)?.args[0] as u32);
+    p.pagination(resource)?;
+    let end = take(Opcode::Map)?.args[0] as usize;
+    if take(Opcode::LoadLocal)?.args[0] != 0 {
+        return None;
+    }
+    let field = take(Opcode::Field)?.args[0] as usize;
+    let call = take(Opcode::Call)?;
+    take(Opcode::Return)?;
+    if call.pc != end || call.args[0] != Stdlib::Flat as u64 || code.next().is_some() {
+        return None;
+    }
+    let page = p.type_(p.type_(p.resource(resource).ty).elem?);
+    let list = p.type_(p.field(page.fields.iter().nth(field)?).ty);
+    if page.kind != TypeKind::Record || list.kind != TypeKind::List {
+        return None;
+    }
+    Some(PageProjection {
+        resource: resource.0 as usize,
+        field,
+        item: list.elem?,
+        pc: call.pc,
+    })
+}
+
+/// The projection of a settled root derive with a matching list element type.
+pub fn page_derive(p: &Plan, index: usize) -> Option<PageProjection> {
+    let row = p.derives.get(index)?;
+    if row.unsettled || row.owner.is_some() {
+        return None;
+    }
+    let view = page_projection(p, p.code(row.body))?;
+    let result = p.type_(row.ty);
+    (result.kind == TypeKind::List && result.elem == Some(view.item)).then_some(view)
 }
 
 /// Instructions reachable through at-read derive rows, each row scanned once.
