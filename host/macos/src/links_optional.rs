@@ -34,6 +34,19 @@ pub(crate) fn emit_optional_host_links(selected: &SelectedPlan, swift: &mut Stri
         );
     }
     emit_host_init_and_window_links(selected, swift);
+    if selected.choice_states {
+        swift.push_str(&format!(
+            "let macChoiceMask: UInt32 = {}\n",
+            exact_scene::state::CHECKED
+                | exact_scene::state::PRESSED
+                | exact_scene::state::SELECTED
+        ));
+        swift.push_str(include_str!("../swift/Choices.swift"));
+    } else {
+        swift.push_str(r#"@inline(__always) func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
+@inline(__always) func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
+"#);
+    }
     if selected.tab_strips {
         swift.push_str(&format!(
             "let macSelectedMask: UInt32 = {}\n",

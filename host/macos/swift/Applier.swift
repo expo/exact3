@@ -677,6 +677,7 @@ extension SessionView {
       }
 
       if let control = box as? SceneControlView {
+        syncMacChoice(control, snapshot)
         control.onPress = { [weak self] in
           _ = self?.performAccessiblePress(id)
         }

@@ -5,6 +5,26 @@ extension ExactMacAppDelegate {
       fatalError("missing product window")
     }
     window.layoutIfNeeded()
+    func choice(_ title: String) -> SceneControlView {
+      let id = scene.order.first { scene.name($0) == title && host.views[$0] is SceneControlView }!
+      return host.views[id] as! SceneControlView
+    }
+    let all = choice("All")
+    let open = choice("Open")
+    let sort = choice("Sort by price")
+    func checkChoice(_ view: SceneControlView, _ expected: Bool) {
+      guard (view.accessibilityValue() as? NSNumber)?.boolValue == expected,
+        view.isAccessibilitySelected() == expected
+      else { fatalError("missing choice state for \(view.axLabel) when \(expected)") }
+    }
+    checkChoice(all, true)
+    checkChoice(open, false)
+    precondition(open.accessibilityPerformPress())
+    checkChoice(all, false)
+    checkChoice(open, true)
+    precondition(sort.accessibilityPerformPress())
+    checkChoice(sort, true)
+    precondition(choice("Reload").accessibilityValue() == nil)
     let bar = scene.order.first { scene.role($0) == .tablist }!
     let ids = scene.children(bar)
     func segments(in view: NSView) -> [NSSegmentedControl] {
@@ -34,10 +54,20 @@ extension ExactMacAppDelegate {
       let hit = host.hitTest(point), hit === control || hit.isDescendant(of: control)
     else { fatalError("unhittable tab strip: \(String(describing:host.hitTest(point))), \(frame)") }
     host.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    // AppKit can defer updates for a window that was never ordered front.
+    for button in [all, open, sort, choice("Reload")] { button.updateLayer() }
+    guard open.layer?.borderWidth == 2, all.layer?.borderWidth == 1,
+      sort.layer?.borderWidth == 2, choice("Reload").layer?.borderWidth == 1
+    else { fatalError("selection did not follow the active controls") }
     let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
     host.cacheDisplay(in: host.bounds, to: bitmap)
     try! bitmap.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: "tabs.png"))
+    precondition(sort.accessibilityPerformPress())
+    precondition(!sort.isAccessibilitySelected())
+    sort.updateLayer()
+    precondition(sort.layer?.borderWidth == 1)
+    checkChoice(open, true)
     func arrow(left: Bool) {
       let key = left ? "\u{f702}" : "\u{f703}"
       let event = NSEvent.keyEvent(

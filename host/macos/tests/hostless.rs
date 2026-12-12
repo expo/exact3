@@ -384,6 +384,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     // P9 link omission: `apps/hello` must emit zero optional host subsystem references.
     for forbidden in [
         "SceneScrollView(",
+        "let macChoiceMask:",
         "MacDialogHost(",
         "MacMenuHost(",
         "MacToolbarHost(",
