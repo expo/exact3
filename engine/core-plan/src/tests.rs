@@ -279,6 +279,7 @@ type Reading = {
 component App:
   state count = 0
   resource reading = readClock() as shape Reading else empty()
+  resource label = readLabel() with count as shape string
   action tick:
     count = count + 1
   task changed key=1:
@@ -320,6 +321,7 @@ component App:
     poll_builder.set_resource_reader(exact_plan::generated::ResourcesId(0), true);
     let poll_plan = poll_builder.finish().unwrap();
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
+    assert_eq!(poll_adm.used.get("resources.context"), Some(&1));
     assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
     keys.extend(
         poll_adm
