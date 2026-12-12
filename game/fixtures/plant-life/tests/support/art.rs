@@ -114,6 +114,20 @@ pub fn baked_from(seed: Option<(&str, &str)>) -> Baked {
 }
 
 fn bake_in(seed: Option<(&str, &str)>, dir: PathBuf) -> Baked {
+    let b = generate(seed, dir);
+    let records = b
+        .records
+        .into_iter()
+        .map(|(d, r)| (d, r.to_vec()))
+        .collect();
+    Baked {
+        facts: b.facts,
+        catalogue: b.catalogue,
+        records,
+    }
+}
+
+pub fn generate(seed: Option<(&str, &str)>, dir: PathBuf) -> exact_game_asset_bake::Baked {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut script = fixture.join("art/art.mjs");
     if let Some((from, to)) = seed {
@@ -169,17 +183,7 @@ fn bake_in(seed: Option<(&str, &str)>, dir: PathBuf) -> Baked {
         named: vec![],
         hz: exact_game_plant_life::balance::HZ,
     };
-    let b = bake(&inputs, &Memo::default(), Seeds::default()).unwrap_or_else(|e| panic!("{e:?}"));
-    let records = b
-        .records
-        .into_iter()
-        .map(|(d, r)| (d, r.to_vec()))
-        .collect();
-    Baked {
-        facts: b.facts,
-        catalogue: b.catalogue,
-        records,
-    }
+    bake(&inputs, &Memo::default(), Seeds::default()).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 /// A session of the drawn garden at a page's size, its art shelved, given and

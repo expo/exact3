@@ -94,6 +94,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
+        | exact_core_plan::VIEWPORT_MINIMA
         | exact_core_plan::TIMERS
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
@@ -897,6 +898,12 @@ fn emit_for(
     if exact_core_plan::needs_paint_order(&admission.used) {
         property_mask |= exact_core_plan::PAINT_ORDER;
     }
+    if admission
+        .used
+        .contains_key(exact_core_plan::POSITIONED_VIEWPORT_GEOMETRY)
+    {
+        property_mask |= exact_core_plan::VIEWPORT_MINIMA;
+    }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
     }
@@ -1132,7 +1139,7 @@ fn style_entries(
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(decl) = style::metric_with_roles(p, &b, &v, col, allow_roles) {
-                    named |= matches!(decl, Declaration::Set(StyleValue::NamedFont(_)));
+                    named |= matches!(decl, Declaration::Set(v) if v.named_font().is_some());
                     paints |= paint && matches!(decl, Declaration::Paint(_));
                     let expr = render_decl(decl)?;
                     let (guard, not) = (style_guard_for(p, &v)?, if b.written { "" } else { "!" });

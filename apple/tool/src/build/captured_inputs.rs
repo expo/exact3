@@ -165,6 +165,12 @@ impl CapturedInputs {
         );
         emit(
             navigation,
+            "update_owner",
+            "int32_t",
+            "void *, ExactContentOwnerId, const ExactOwnerSample *",
+        );
+        emit(
+            navigation,
             "set_modal_bounds",
             "int32_t",
             "void *, uint32_t, float, float",
@@ -285,6 +291,12 @@ impl CapturedInputs {
             "column_rects",
             "size_t",
             "void *, ExactColumnRect *, size_t",
+        );
+        emit(
+            native,
+            "scroll_terms",
+            "bool",
+            "void *, uint64_t, uint32_t, ExactScrollTerms *",
         );
         emit(native, "viewport_cover", "bool", "void *");
         emit(native, "viewport_layout_pass", "uint64_t", "void *");
@@ -1208,6 +1220,7 @@ mod turn_record_selection {
             },
         );
         assert!(!plain_h.contains("take_window_intent"));
+        assert!(!plain_h.contains("update_owner"));
         assert!(!plain_s.contains("exact_session_create_in_app"));
 
         let (mut nav_h, mut nav_s) = (String::new(), String::new());
@@ -1230,6 +1243,8 @@ mod turn_record_selection {
         for sym in [
             "exact_session_target_id",
             "exact_session_set_modal_bounds",
+            "exact_session_update_owner",
+            "exact_session_scroll_terms",
             "exact_session_take_window_intent",
             "exact_session_sync_auth_fence",
             "exact_session_export_nav",

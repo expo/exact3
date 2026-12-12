@@ -374,28 +374,17 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
 }
 
 #[test]
-fn env_term_local_fails_closed_in_s1_static_lowering() {
-    // Seeded P13 check: `var(--exact-safe-area-inset-top)` (`EnvTerm::Local`) is deferred
-    // until S3 (`OwnerId`) and must fail closed at both parse/emit and lowering rather than
-    // silently aliasing document `safe_area`.
+fn local_insets_have_their_own_static_math_operand() {
     let plan = contract::compile(
-        "component App\n  view\n    view padding-top=\"calc(var(--exact-safe-area-inset-top) + 4px)\"\n      text \"Local\"\n",
+        r#"
+component App
+  view
+    view padding-top="calc(var(--exact-safe-area-inset-top) + 4px)"
+      text "Local"
+"#,
     )
     .unwrap();
-    for b in plan.bindings.iter() {
-        if b.kind != exact_plan::BindingKind::Style {
-            continue;
-        }
-        let Some(v) = exact_core_plan::literal_value(&plan, &b) else {
-            continue;
-        };
-        assert!(
-            exact_core_link::parse_style(&plan, &b, &v).is_none(),
-            "EnvTerm::Local must fail closed at parse_style in S1"
-        );
-    }
-    assert!(
-        exact_core_link::emit(&plan).is_err(),
-        "emit must refuse EnvTerm::Local in S1"
-    );
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    assert!(emitted.contains("Op::LocalInset(0)"));
+    assert!(!emitted.contains("Op::EnvInset(0)"));
 }

@@ -1,0 +1,37 @@
+use Expect, Reading, ContentRoot, Route, OwnerChain, band, relationInset, relationSaid from "./readouts.contract"
+
+// `fullscreen` (LLP 1123 C21): a full-screen presentation with no bar. The presented owner clears the status bar, the
+// home indicator and the iPhone Duo's strip itself: its band is the window's insets (D2, D3). The screen behind stays
+// mounted and inert.
+component FullscreenScreen
+  props
+    routeKey: string
+    step: string
+    open: action
+    back: action
+  resource chain = exactNativeChain("fullscreen-cover") as shape OwnerChain
+  view
+    if step == "cover"
+      column navigationKey=routeKey navigationPresentation="fullscreen" navigationBar="none" id="fullscreen-cover" class=Route background-color="-exact-secondary-background" testId="fullscreen-cover"
+        scroll flex=1 min-height=0 testId="fullscreen-cover-scroll"
+          column padding=16 gap=8
+            text "Full screen" role="heading" aria-level=1
+            text "The presentation covers the window and has no bar, so its band is the window's insets, which its content root clears."
+            button press=back buttonStyle="bordered" align-self="flex-start" testId="fullscreen-done"
+              text "Done"
+            Reading(id="fullscreen-window", label="Window's insets", value=relationSaid(chain, "window"))
+            Expect(id="fullscreen-band-top", says="The band's top is the window's", got=band(chain, "top"), want=relationInset(chain, "window", "top"))
+            Expect(id="fullscreen-band-right", says="its right", got=band(chain, "right"), want=relationInset(chain, "window", "right"))
+            Expect(id="fullscreen-band-bottom", says="its bottom", got=band(chain, "bottom"), want=relationInset(chain, "window", "bottom"))
+            Expect(id="fullscreen-band-left", says="and its left", got=band(chain, "left"), want=relationInset(chain, "window", "left"))
+            ContentRoot(id="fullscreen-cover", name="fullscreen-cover")
+    else
+      column navigationKey=routeKey id="fullscreen-root" class=Route testId="fullscreen-root"
+        header testId="fullscreen-header"
+          text "Full screen" role="heading" aria-level=2
+        scroll flex=1 min-height=0 testId="fullscreen-scroll"
+          column padding=16 gap=8
+            text "Open a full-screen presentation. This screen stays mounted behind it, and inert."
+            button press=open("/safe-areas/fullscreen/cover") buttonStyle="tinted" align-self="flex-start" testId="fullscreen-open"
+              text "Open full screen"
+            ContentRoot(id="fullscreen-root", name="fullscreen")

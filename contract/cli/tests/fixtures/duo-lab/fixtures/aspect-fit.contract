@@ -1,0 +1,28 @@
+// Duo Lab's aspect fit (LLP 1123 C45, D16): a standalone `cover` session with no navigation container, whose first
+// root takes the window's aspect-fit guide at 4:3 (`-exact-safe-area-aspect-fit`), as a game lays its board out by
+// `UIWindow.safeAreaAspectFitLayoutGuide`. Only the root's border box changes: the document viewport, `exactViewport()`
+// and `env()` keep their meanings, so the readout below names the document's size beside the board's, which UIKit
+// places inside the safe area at the ratio, clamped as UIKit clamps it. The screen states it; `contract/cli/tests/it`
+// checks where the property is refused. Run it with `bun scripts/agent.mjs ios --plan <its plan>`.
+shape Viewport
+  width: number
+  height: number
+shape Rect
+  x: number
+  y: number
+  width: number
+  height: number
+shape Board
+  frame: option<Rect>
+
+component AspectFit
+  resource viewport = exactViewport() as shape Viewport
+  resource board = exactGeometry("board") as shape Board
+  derive said = match board.frame { case some(f) => `${round(f.x)} ${round(f.y)} ${round(f.width)}×${round(f.height)}`, case none => "unavailable" }
+  derive ratio = match board.frame { case some(f) => (f.height > 0 ? round(f.width / f.height * 100) / 100 : 0), case none => 0 }
+  view
+    main id="board" testId="board" viewport-fit="cover" -exact-safe-area-aspect-fit="4 / 3" width="100%" height="100%" display="flex" flex-direction="column" justify-content="center" align-items="center" gap=8 background-color="-exact-secondary-background"
+      text "A 4:3 board in the window's aspect-fit guide" font-weight=600
+      text `The board in the window: ${said}` font-variant-numeric="tabular-nums" testId="board-frame"
+      text `Its ratio: ${ratio}, expected 1.33` font-variant-numeric="tabular-nums" testId="board-ratio"
+      text `The document: ${round(viewport.width)}×${round(viewport.height)}, the window's whole size` font-variant-numeric="tabular-nums" testId="board-document"

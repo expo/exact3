@@ -1,0 +1,39 @@
+use Expect, Reading, ContentRoot, Route, OwnerChain, band, relationInset, said from "./readouts.contract"
+
+// `sheet-form` (LLP 1123 C19): a form sheet. In a regular width it floats, centred, and has no bottom band; attached to
+// the bottom edge, as in a compact width, it has the home indicator's (D3, D7). The screen tells which by where the
+// sheet's bounds end in its window.
+component SheetFormScreen
+  props
+    routeKey: string
+    step: string
+    open: action
+    back: action
+  resource chain = exactNativeChain("sheet-form-sheet") as shape OwnerChain
+  // Whether the sheet's bounds end above its window's bottom: it floats
+  derive bottomInWindow = match chain.entries { case some(es) => match es.at(0) { case some(e) => match e.frame { case some(f) => some(f.y + f.height), case none => none }, case none => none }, case none => none }
+  derive windowHeight = match chain.entries { case some(es) => match es.filter(e => match e.relation { case some(r) => r == "window", case none => false }).at(0) { case some(e) => match e.frame { case some(f) => some(f.height), case none => none }, case none => none }, case none => none }
+  derive floating = match bottomInWindow { case some(b) => match windowHeight { case some(h) => b < h - 0.5, case none => false }, case none => false }
+  view
+    if step == "sheet"
+      column navigationKey=routeKey navigationPresentation="modal" navigationSizing="form" id="sheet-form-sheet" class=Route testId="sheet-form-sheet"
+        header testId="sheet-form-sheet-header"
+          text "Form sheet" role="heading" aria-level=2
+          button press=back testId="sheet-form-done"
+            text "Done"
+        scroll flex=1 min-height=0 testId="sheet-form-sheet-scroll"
+          column padding=16 gap=8
+            text "Floating, the form sheet has no bottom band; attached to the bottom edge it has the home indicator's."
+            Reading(id="sheet-form-placement", label="The sheet", value=(floating ? "floats above the window's bottom" : "is attached to the window's bottom"))
+            Expect(id="sheet-form-bottom-band", says="Its bottom band is 0 floating, else the window's bottom inset", got=band(chain, "bottom"), want=(floating ? some(0) : relationInset(chain, "window", "bottom")))
+            ContentRoot(id="sheet-form-sheet", name="sheet-form-sheet")
+    else
+      column navigationKey=routeKey id="sheet-form-root" class=Route testId="sheet-form-root"
+        header testId="sheet-form-header"
+          text "Form sheet" role="heading" aria-level=2
+        scroll flex=1 min-height=0 testId="sheet-form-scroll"
+          column padding=16 gap=8
+            text "Open the form sheet. On the iPhone Duo's inner screen it floats; on a phone it is attached to the bottom edge."
+            button press=open("/safe-areas/sheet-form/sheet") buttonStyle="tinted" align-self="flex-start" testId="sheet-form-open"
+              text "Open the form sheet"
+            ContentRoot(id="sheet-form-root", name="sheet-form")

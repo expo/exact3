@@ -7,13 +7,16 @@ use wasmparser::{
 };
 
 const PAGE_BYTES: u64 = 65536;
-const OUTPUT_BYTES: u64 = 120;
+pub(super) struct Module {
+    pub bytes: Vec<u8>,
+    pub pixels: bool,
+}
 
 fn parse_error(error: wasmparser::BinaryReaderError) -> String {
     format!("cannot read drawer module: {error}")
 }
 
-pub(super) fn check(bytes: &[u8], pages: u64, layout: &Layout) -> Result<Vec<u8>, String> {
+pub(super) fn check(bytes: &[u8], pages: u64, layout: &Layout) -> Result<Module, String> {
     if !bytes.starts_with(b"\0asm\x01\0\0\0") {
         return Err("needs a WebAssembly module".into());
     }
@@ -95,7 +98,8 @@ pub(super) fn check(bytes: &[u8], pages: u64, layout: &Layout) -> Result<Vec<u8>
             }
             Payload::StartSection { .. } => {
                 return Err(
-                    "remove the Wasm start section; initialize the drawer in draw_run".into(),
+                    "remove the Wasm start section; initialize the drawer in its drawing function"
+                        .into(),
                 );
             }
             Payload::CodeSectionEntry(body) => {
@@ -135,7 +139,15 @@ pub(super) fn check(bytes: &[u8], pages: u64, layout: &Layout) -> Result<Vec<u8>
     if !function_type("draw_layout", &[]) {
         return Err(constant.into());
     }
-    if !function_type("draw_run", &[ValType::I32; 3]) {
+    let pixels = exports.contains_key("draw_rgba");
+    if pixels {
+        if exports.contains_key("draw_run") {
+            return Err("choose one output export, draw_run or draw_rgba".into());
+        }
+        if !function_type("draw_rgba", &[ValType::I32; 4]) {
+            return Err("export draw_rgba as (i32, i32, i32, i32) -> i32".into());
+        }
+    } else if !function_type("draw_run", &[ValType::I32; 3]) {
         return Err("export draw_run as (i32, i32, i32) -> i32".into());
     }
     if !exports
@@ -164,7 +176,7 @@ pub(super) fn check(bytes: &[u8], pages: u64, layout: &Layout) -> Result<Vec<u8>
         ));
     }
     let available = (pages * PAGE_BYTES).saturating_sub(base);
-    let needed = OUTPUT_BYTES + layout.fixed_input_bytes() as u64;
+    let needed = layout.fixed_input_bytes() as u64 + if pixels { 4 } else { 120 };
     if available < needed {
         return Err(format!(
             "the drawer needs {needed} bytes for one call, {available} available after __heap_base; increase the fixed memory or lower the heap base"
@@ -179,7 +191,10 @@ pub(super) fn check(bytes: &[u8], pages: u64, layout: &Layout) -> Result<Vec<u8>
         start = section.end;
     }
     served.extend_from_slice(&bytes[start..]);
-    Ok(served)
+    Ok(Module {
+        bytes: served,
+        pixels,
+    })
 }
 
 fn active_data_end(reader: DataSectionReader<'_>, globals: &[Global<'_>]) -> Result<u64, String> {

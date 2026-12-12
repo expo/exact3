@@ -543,3 +543,62 @@ fn scroll_image_rebalance_hook_emits_for_images_and_appearance_only() {
         "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }"
     ));
 }
+
+#[test]
+fn content_owner_links_follow_keyboard_policy_and_local_reads() {
+    let routed = contract::compile(
+        r#"
+routes nav
+  home "/"
+component App
+  action goBack
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="goBack" interactive-widget="resizes-visual"
+      text "Title"
+"#,
+    )
+    .unwrap();
+    let policy = super::owner_policy(&routed);
+    assert!(policy.routed && policy.enabled && policy.keep_height);
+    let label = contract::compile(
+        r#"
+component App
+  view
+    text "var(--exact-safe-area-inset-top)"
+"#,
+    )
+    .unwrap();
+    assert!(!super::owner_policy(&label).enabled);
+    for (attribute, enabled, keeps) in [
+        ("", false, false),
+        ("interactive-widget=\"resizes-content\"", true, false),
+        ("interactive-widget=\"resizes-visual\"", true, true),
+        ("interactive-widget=\"overlays-content\"", true, true),
+        (
+            "padding-top=\"var(--exact-safe-area-inset-top)\"",
+            true,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    main {attribute}\n      text \"Test\"\n"
+        ))
+        .unwrap();
+        let mut out = String::new();
+        SwiftHooks {
+            owner: super::owner_policy(&plan),
+            window_host: true,
+            scroll: true,
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(out.contains("scheduleOwnerReport"), enabled, "{attribute}");
+        assert_eq!(
+            out.contains("exact_session_scroll_terms"),
+            enabled,
+            "{attribute}"
+        );
+        assert_eq!(out.contains("keepsViewportHeight"), keeps, "{attribute}");
+    }
+}

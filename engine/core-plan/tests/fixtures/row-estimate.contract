@@ -1,0 +1,7 @@
+component App:
+  state rows = range(80)
+  derive pitch = 40
+  view:
+    list virtualized=true listStyle="none" estimated-item-height=pitch width="100%" height=200 testId="list":
+      for i in rows key=i:
+        view width="100%" height=40 testId=`row-${i}`

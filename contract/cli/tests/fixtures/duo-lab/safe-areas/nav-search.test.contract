@@ -1,0 +1,16 @@
+// `nav-search`'s readouts (LLP 1123 C10): the search field is bar chrome, which the content root clears.
+
+test "nav-search states its expectations"
+  at "/safe-areas/nav-search"
+  clock settle
+  expect tree has "nav-search-content-root"
+
+test "nav-search: the content root starts below the bar's search field" on ios
+  at "/safe-areas/nav-search"
+  clock settle
+  expect text "nav-search-root-top-verdict" == "holds"
+  expect text "nav-search-root-left-verdict" == "holds"
+  expect text "nav-search-root-right-verdict" == "holds"
+  expect text "nav-search-root-bottom-verdict" == "holds"
+  expect text "nav-search-first-top-verdict" == "holds"
+  expect layout "nav-search-field" bottom <= layout "nav-search-root" top
