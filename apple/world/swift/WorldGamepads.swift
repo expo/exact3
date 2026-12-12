@@ -439,6 +439,7 @@ final class WorldGamepads {
         if initial {
           guard let start else { return }
           for move in transfers where move.nextStart == nil {
+            move.at = max(move.at, start.at)
             if down { move.before |= bit } else { move.before &= ~bit }
           }
           guard down || latest[index] != nil else { return }

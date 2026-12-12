@@ -447,6 +447,7 @@ grow = [
   [2, "Keep an idle controller queue from delaying a release between later assignments (LLP 1226.002 D3)."],
   [1, "Identify a delayed callback on the immediate destination of a controller queue change (LLP 1226.002 D3)."],
   [23, "Preserve a controller tap when a second view subscribes during a queue change (LLP 1226.002 D3)."],
+  [1, "Order the sampled gamepad level before a release queued during reclamation (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

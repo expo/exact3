@@ -362,12 +362,13 @@ struct WorldGamepadsTests {
     precondition(first.taps == [true, false] && second.taps == [true, false])
   }
 
-  @MainActor static func reclaimDuringMove(prior: Bool) {
+  @MainActor static func reclaimDuringMove(prior: Bool, held: Bool = false) {
     let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let active = DispatchQueue(label: "active")
     pad.handlerQueue = old
     let button = pad.extendedGamepad!.rightShoulder
+    if held { button.setValue(1) }
     let center = NotificationCenter()
     let first = World()
     let second = World()
@@ -378,7 +379,7 @@ struct WorldGamepadsTests {
     let join: @MainActor @Sendable () -> Void = {
       if !prior { button.setValue(1) }
       two = connect(second, center, [pad])
-      if prior { button.setValue(1) }
+      if prior { button.setValue(held ? 0 : 1) }
     }
     let token = pad.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
       if note.isPrior == prior { MainActor.assumeIsolated { join() } }
@@ -1300,6 +1301,7 @@ struct WorldGamepadsTests {
     reclaimAfterMove(pending: false)
     reclaimAfterMove(pending: true)
     reclaimDuringMove(prior: true)
+    reclaimDuringMove(prior: true, held: true)
     reclaimDuringMove(prior: false)
     delayedTakeover()
     changeDuringSubmission()
