@@ -158,6 +158,11 @@ struct WorldGamepadsTests {
     precondition(first.taps == [true, true, false] && second.taps == [true, false, true, false])
   }
 
+  @MainActor private static func connect(_ pads: [GCController]) -> (World, WorldGamepads) {
+    let world = World()
+    return (world, connect(world, NotificationCenter(), pads))
+  }
+
   @MainActor private static func connect(
     _ world: World, _ center: NotificationCenter, _ pads: [GCController]
   ) -> WorldGamepads {
@@ -269,8 +274,7 @@ struct WorldGamepadsTests {
     pad.handlerQueue = queue
     let profile = pad.extendedGamepad!
     profile.buttonA.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     precondition(world.buttons == [0: [0]])
     for _ in 0..<32 {
       profile.rightShoulder.setValue(1)
@@ -316,8 +320,7 @@ struct WorldGamepadsTests {
     pad.handlerQueue = old
     let button = pad.extendedGamepad!.rightShoulder
     button.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     button.pressedChangedHandler = nil
     old.suspend()
     button.setValue(0)
@@ -473,8 +476,7 @@ struct WorldGamepadsTests {
     let new = DispatchQueue(label: "new")
     pad.handlerQueue = old
     let button = pad.extendedGamepad!.rightShoulder
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     old.suspend()
     button.setValue(1)
     pad.handlerQueue = new
@@ -493,8 +495,7 @@ struct WorldGamepadsTests {
     let releases = DispatchQueue(label: "releases")
     pad.handlerQueue = presses[0]
     let button = pad.extendedGamepad!.rightShoulder
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     for queue in presses {
       queue.suspend()
       pad.handlerQueue = queue
@@ -519,8 +520,7 @@ struct WorldGamepadsTests {
     a.handlerQueue = early
     b.handlerQueue = shared
     let button = a.extendedGamepad!.buttonA
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     early.suspend()
     button.setValue(1)
     a.handlerQueue = shared
@@ -552,8 +552,7 @@ struct WorldGamepadsTests {
     a.handlerQueue = old
     b.handlerQueue = shared
     second.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     old.suspend()
     first.setValue(1)
     a.handlerQueue = shared
@@ -587,8 +586,7 @@ struct WorldGamepadsTests {
       installed.setValue(earlyRelease ? 0 : 1)
       if earlyRelease { moved.sync {} }
     }
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     token.invalidate()
     delayed.resume()
     old.sync {}
@@ -608,8 +606,7 @@ struct WorldGamepadsTests {
     let new = DispatchQueue(label: "second")
     pad.handlerQueue = old
     let button = pad.extendedGamepad!.rightShoulder
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     old.suspend()
     if !pressInside { button.setValue(1) }
     // An observer can press on the old queue before the setter runs
@@ -645,8 +642,7 @@ struct WorldGamepadsTests {
     let new = DispatchQueue(label: "separate")
     a.handlerQueue = old
     b.handlerQueue = old
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     old.suspend()
     b.extendedGamepad!.buttonA.setValue(1)
     a.extendedGamepad!.buttonA.setValue(1)
@@ -674,8 +670,7 @@ struct WorldGamepadsTests {
     a.handlerQueue = shared
     b.handlerQueue = joinDuringMove ? separate : shared
     a.extendedGamepad!.buttonA.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     shared.suspend()
     let drained = DispatchSemaphore(value: 0)
     let resume = DispatchSemaphore(value: 0)
@@ -721,8 +716,7 @@ struct WorldGamepadsTests {
     let beforeRelease = join == .beforeRelease
     let held = beforeRelease ? a : b
     held.extendedGamepad!.buttonA.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     let second = World()
     var joined: WorldGamepads?
     let reclaim = join != .queue
@@ -765,8 +759,7 @@ struct WorldGamepadsTests {
     let right = DispatchQueue(label: "right")
     a.handlerQueue = left
     b.handlerQueue = swap ? right : left
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     if swap { right.suspend() }
     b.extendedGamepad!.buttonA.setValue(1)
     if !swap { left.sync {} }
@@ -800,8 +793,7 @@ struct WorldGamepadsTests {
     let right = DispatchQueue(label: "right")
     a.handlerQueue = left
     b.handlerQueue = right
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     right.suspend()
     if delayed { left.suspend() }
     b.extendedGamepad!.rightShoulder.setValue(1)
@@ -837,8 +829,7 @@ struct WorldGamepadsTests {
     let new = DispatchQueue(label: "new")
     pad.handlerQueue = old
     peer.handlerQueue = middle
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad, peer])
+    let (world, input) = connect([pad, peer])
     old.suspend()
     pad.extendedGamepad!.rightShoulder.setValue(1)
     let observation = pad.observe(\.handlerQueue, options: [.new]) { controller, _ in
@@ -860,8 +851,7 @@ struct WorldGamepadsTests {
     let old = DispatchQueue(label: "original")
     let middle = DispatchQueue(label: "temporary")
     pad.handlerQueue = old
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     old.suspend()
     middle.suspend()
     if pressOnOriginal { pad.extendedGamepad!.rightShoulder.setValue(1) }
@@ -889,8 +879,7 @@ struct WorldGamepadsTests {
     let middle = DispatchQueue(label: "middle")
     let new = DispatchQueue(label: "new")
     pad.handlerQueue = old
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     let button = pad.extendedGamepad!.rightShoulder
     old.suspend()
     button.setValue(1)
@@ -923,8 +912,7 @@ struct WorldGamepadsTests {
     a.handlerQueue = old
     b.handlerQueue = new
     b.extendedGamepad!.buttonA.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     old.suspend()
     new.suspend()
     // Both samples see A up. Only the deferred release reveals its press.
@@ -956,8 +944,7 @@ struct WorldGamepadsTests {
     a.handlerQueue = idle
     b.handlerQueue = other
     b.extendedGamepad!.buttonA.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [a, b])
+    let (world, input) = connect([a, b])
     idle.suspend()
     defer { idle.resume() }
     middle.suspend()
@@ -981,8 +968,7 @@ struct WorldGamepadsTests {
     let new = DispatchQueue(label: "new")
     pad.handlerQueue = idle
     pad.extendedGamepad!.rightShoulder.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     idle.suspend()
     defer { idle.resume() }
     middle.suspend()
@@ -1015,8 +1001,7 @@ struct WorldGamepadsTests {
     pad.handlerQueue = old
     let button = pad.extendedGamepad!.rightShoulder
     button.setValue(1)
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     old.suspend()
     middle.suspend()
     button.setValue(0)
@@ -1053,8 +1038,7 @@ struct WorldGamepadsTests {
     let first = DispatchQueue(label: "first")
     let second = DispatchQueue(label: "second")
     pad.handlerQueue = first
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     first.suspend()
     second.suspend()
     pad.extendedGamepad!.rightShoulder.setValue(1)
@@ -1151,8 +1135,7 @@ struct WorldGamepadsTests {
   @MainActor static func leaveMainQueue() {
     let pad = GCController.withExtendedGamepad()
     let button = pad.extendedGamepad!.rightShoulder
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     button.setValue(1)
     let moved = DispatchQueue(label: "after-main")
     pad.handlerQueue = moved
@@ -1171,8 +1154,7 @@ struct WorldGamepadsTests {
     let old = DispatchQueue(label: "idle")
     let active = DispatchQueue(label: "active")
     pad.handlerQueue = old
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     let observation = pad.observe(\.handlerQueue, options: [.prior]) { controller, note in
       guard note.isPrior else { return }
       if pressDuringMove {
@@ -1196,8 +1178,7 @@ struct WorldGamepadsTests {
     let active = DispatchQueue(label: "active")
     let button = pad.extendedGamepad!.rightShoulder
     pad.handlerQueue = old
-    let world = World()
-    let input = connect(world, NotificationCenter(), [pad])
+    let (world, input) = connect([pad])
     old.suspend()
     button.setValue(1)
     button.setValue(0)
@@ -1278,8 +1259,7 @@ struct WorldGamepadsTests {
       let third = DispatchQueue(label: "third")
       pad.handlerQueue = first
       let profile = pad.extendedGamepad!
-      let world = World()
-      let input = connect(world, NotificationCenter(), [pad])
+      let (world, input) = connect([pad])
       first.suspend()
       for i in 0..<count { profile.buttonA.setValue(i.isMultiple(of: 2) ? 1 : 0) }
       second.suspend()
