@@ -13,6 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn release_in(out_dir: PathBuf) -> MacosBuildOptions {
+    MacosBuildOptions {
+        release: true,
+        out_dir: Some(out_dir),
+        ..Default::default()
+    }
+}
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -54,6 +62,15 @@ fn run_with_probe_and_script(
     let text = fs::read_to_string(probe_path)
         .unwrap_or_else(|e| panic!("read probe {}: {e}", probe_path.display()));
     serde_json::from_str(&text).unwrap()
+}
+
+fn probe_texts(probe: &serde_json::Value) -> Vec<&str> {
+    probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect()
 }
 
 fn run_with_probe(exec: &Path, probe_path: &Path) -> serde_json::Value {
@@ -220,6 +237,27 @@ fn zip_bytes(bundle: &Path, out_zip: &Path) -> u64 {
 }
 
 #[test]
+#[ignore = "runs the macOS text normalizer with the Swift toolchain"]
+fn windows_line_endings_collapse_to_one_space() {
+    let source = include_str!("../swift/Text.swift");
+    let start = source.find("func collapseWhitespace(").unwrap();
+    let end = source.find("private func clampBaselineMac(").unwrap();
+    let program = format!(
+        r#"import Foundation
+{}
+precondition(collapseWhitespace("  Natural\r\n  spacing  ") == "Natural spacing")
+precondition(collapseWhitespace("\r\n🍰\t\tcafé\r\n") == "🍰 café")
+"#,
+        &source[start..end]
+    );
+    assert!(Command::new("swift")
+        .args(["-e", &program])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
 #[ignore = "compiles, signs, launches, and measures real macOS .app bundles on Apple hardware (P16)"]
 fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit_floor() {
     let ws = workspace_root();
@@ -238,11 +276,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     // 2. Build & verify release `no_std` `apps/hello`.
     let hello = build_app(
         &ws.join("apps/hello"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("hello-release")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("hello-release")),
     )
     .expect("build release apps/hello");
     assert!(hello.no_std, "release apps/hello must compile as no_std");
@@ -313,12 +347,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     let hello_warm = run_with_probe(&hello.executable, &out_root.join("hello-warm.json"));
     assert_eq!(hello_warm["tracking_areas"].as_u64(), Some(1));
     assert_eq!(hello_warm["key_loop_rebuilds"].as_u64(), Some(0));
-    let texts: Vec<_> = hello_warm["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let texts = probe_texts(&hello_warm);
     assert!(
         texts.iter().any(|t| t.contains("Hello world")),
         "apps/hello did not present Hello world: {texts:?}"
@@ -329,11 +358,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     // 3. Build & verify interactive `apps/apple-appearance` (buttons, opacity, pointer-events, scroll).
     let appearance = build_app(
         &ws.join("apps/apple-appearance"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-appearance")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-appearance")),
     )
     .expect("build release apps/apple-appearance");
     let app_probe = run_with_probe(&appearance.executable, &out_root.join("appearance.json"));
@@ -344,11 +369,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     // 4. Build & verify `apps/apple-text` (styled typography + horizontal scroll strip).
     let text_app = build_app(
         &ws.join("apps/apple-text"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-text")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-text")),
     )
     .expect("build release apps/apple-text");
     let text_probe = run_with_probe(&text_app.executable, &out_root.join("apple-text.json"));
@@ -400,11 +421,7 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     // 1. Tier-2 inline text (9 scripts + EXGL v3 + auto-promotion).
     let tier2 = build_app(
         &ws.join("apps/tier2-text"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("tier2-text")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("tier2-text")),
     )
     .expect("build release apps/tier2-text");
     let tier2_probe =
@@ -420,11 +437,7 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     // 2. Fields & placeholder hints (`apps/apple-fields`).
     let fields = build_app(
         &ws.join("apps/apple-fields"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-fields")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-fields")),
     )
     .expect("build release apps/apple-fields");
     let fields_probe = run_with_probe_and_script(
@@ -464,15 +477,8 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
 "##,
     )
     .unwrap();
-    let bench = build_app(
-        &bench_dir,
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("list-bench-build")),
-            ..Default::default()
-        },
-    )
-    .expect("build 1000-row virtualized list benchmark");
+    let bench = build_app(&bench_dir, &release_in(out_root.join("list-bench-build")))
+        .expect("build 1000-row virtualized list benchmark");
 
     // 40 cursor moves (non-Tab!) + incremental scrolls + dataset swap.
     let script = "bench-press:next:40;scroll:rows:2;scroll:rows:6;scroll:rows:12;scroll:rows:900;scroll:rows:1800;scroll-settle:rows;press:swap";
@@ -535,11 +541,7 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
     // 1. Baked SVG vectors (`apps/apple-vectors`) — verify CAShapeLayer views + dynamic paint press.
     let vec_app = build_app(
         &ws.join("apps/apple-vectors"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-vectors")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-vectors")),
     )
     .expect("build release apps/apple-vectors");
     assert!(
@@ -561,12 +563,7 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
         vec_views >= 10,
         "expected >= 10 SceneVectorView instances in apps/apple-vectors, got {vec_views}"
     );
-    let vec_texts: Vec<_> = vec_probe["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let vec_texts = probe_texts(&vec_probe);
     assert!(vec_texts.contains(&"Pressed"), "{vec_texts:?}");
     assert!(vec_texts.contains(&"1"), "{vec_texts:?}");
 
@@ -595,15 +592,8 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
 "##,
     )
     .unwrap();
-    let img_app = build_app(
-        &img_dir,
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("mac-images-build")),
-            ..Default::default()
-        },
-    )
-    .expect("build release mac-images-app");
+    let img_app = build_app(&img_dir, &release_in(out_root.join("mac-images-build")))
+        .expect("build release mac-images-app");
     let img_probe = run_with_probe_and_script(
         &img_app.executable,
         &out_root.join("images.json"),
@@ -616,12 +606,7 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
         img_views, 3,
         "expected 3 SceneImageView instances (SF Symbol + contain asset + cover asset), got {img_views}"
     );
-    let img_texts: Vec<_> = img_probe["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let img_texts = probe_texts(&img_probe);
     assert!(img_texts.contains(&"Tinted"), "{img_texts:?}");
 
     // 3. Transport + Router (`apps/notes`) against a live loopback HTTP server (real `URLCarrier`).
@@ -691,12 +676,7 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
     assert!(st.success(), "apps/notes exited with {st}");
     let notes_probe: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&notes_probe_path).unwrap()).unwrap();
-    let notes_texts: Vec<_> = notes_probe["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let notes_texts = probe_texts(&notes_probe);
     assert!(
         notes_texts.contains(&"Alpha note") && notes_texts.contains(&"Beta note"),
         "apps/notes did not render fetched notes via URLCarrier: {notes_texts:?}"
@@ -752,11 +732,7 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     // 1. Local-first Origin app (`apps/notebook`) persisting across process restarts (`Slice 2`).
     let notebook = build_app(
         &ws.join("apps/notebook"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("notebook")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("notebook")),
     )
     .expect("build release apps/notebook Origin app");
     assert!(
@@ -855,11 +831,7 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     // 3. Embedded 3D Metal World (`apps/plant-life`, `Slice 3`).
     let plant_life = build_app(
         &ws.join("apps/plant-life"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("plant-life")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("plant-life")),
     )
     .expect("build release apps/plant-life Metal 3D world");
     let pl_probe_path = out_root.join("plant-life.json");
@@ -896,16 +868,21 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     // 4. Release `.dmg` & `.dSYM` packaging (`Slice 3`, `hdiutil` + `dsymutil`).
     let hello = build_app(
         &ws.join("apps/hello"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("hello-pkg")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("hello-pkg")),
     )
     .expect("build release apps/hello for .dmg packaging");
     let pkg = exact_macos::package::package_release(&hello, &out_root.join("dist"), None)
         .expect("package release Hello.dmg");
     assert!(pkg.dmg.is_file() && pkg.dmg_bytes > 100_000);
+
+    let previous = fs::read(&pkg.dmg).unwrap();
+    let note = hello.bundle.join("Contents/Resources/note.txt");
+    fs::write(&note, "edited after signing").unwrap();
+    let error = exact_macos::package::package_release(&hello, &out_root.join("dist"), None)
+        .expect_err("a changed signed app must not replace the release");
+    fs::remove_file(note).unwrap();
+    assert!(error.contains("codesign"), "{error}");
+    assert!(fs::read(&pkg.dmg).unwrap() == previous);
 
     eprintln!(
         "\n=== LLP 1252 Slices 2 & 3 macOS Hardware Measurements ===\n\
@@ -928,6 +905,43 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
 }
 
 #[test]
+#[ignore = "builds and launches overlapping cards on macOS"]
+fn reversing_keyed_siblings_reorders_existing_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.contract"),
+        r##"component Cards:
+  state reverse = false
+  action flip:
+    reverse = !reverse
+  view:
+    column width="100%" height="100%" padding=12:
+      button testId="flip" press=flip:
+        text (reverse ? "Reversed" : "Original")
+      box width=240 height=240 position="relative" background-color="#ababab":
+        for i in range(3) key=(reverse ? 2 - i : i):
+          box width=150 height=150 position="absolute" top=16 left=16 background-color=((reverse ? 2 - i : i) == 0 ? "#ff8800" : "#123456")
+"##,
+    )
+    .unwrap();
+    let app = build_app(
+        root,
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(workspace_root().join("target/macos-keyed-cards")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let probe =
+        run_with_probe_and_script(&app.executable, &root.join("flip.json"), Some("press:flip"));
+    assert_eq!(probe["texts"][0], "Reversed");
+    assert_eq!(probe["created_views"], probe["view_count"]);
+    assert_eq!(probe["last_apply_reorder_parents"], 1);
+}
+
+#[test]
 #[ignore = "verifies dialogs (preventDefault cancel), href navigation, hover/key events, and full apps/shop on macOS hardware (P16)"]
 fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
     use std::io::{Read, Write};
@@ -936,29 +950,24 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
     let ws = workspace_root();
     let out_root = ws.join("target/macos-slice4-qual");
     fs::create_dir_all(&out_root).unwrap();
+    let build_dev = |source: &Path, name: &str| {
+        let options = MacosBuildOptions {
+            release: false,
+            out_dir: Some(out_root.join(name)),
+            ..Default::default()
+        };
+        build_app(source, &options).unwrap_or_else(|err| panic!("build {name}: {err}"))
+    };
 
     // 1. `apps/apple-alerts`: show-modal, action parts (`keep`/`remove`), `cancel=preventDefault()`,
     //    and modal sheet dismiss.
-    let alerts = build_app(
-        &ws.join("apps/apple-alerts"),
-        &MacosBuildOptions {
-            release: false,
-            out_dir: Some(out_root.join("apple-alerts")),
-            ..Default::default()
-        },
-    )
-    .expect("build apps/apple-alerts");
+    let alerts = build_dev(&ws.join("apps/apple-alerts"), "apple-alerts");
     let alerts_probe = run_with_probe_and_script(
         &alerts.executable,
         &out_root.join("alerts.json"),
         Some("press:open;press:keep;press:open;press:remove;press:open-guarded;request-close:guarded;press:open-sheet;press:close-sheet"),
     );
-    let alert_texts: Vec<_> = alerts_probe["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let alert_texts = probe_texts(&alerts_probe);
     assert!(
         alert_texts.contains(&"remove|3"),
         "expected chosen=remove and closes=3 in apps/apple-alerts: {alert_texts:?}"
@@ -975,26 +984,13 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
     assert_eq!(alerts_probe["dialogs_presented"].as_u64(), Some(4));
 
     // 2. `apps/apple-navigation`: real internal `href="/detail"` link navigation.
-    let nav = build_app(
-        &ws.join("apps/apple-navigation"),
-        &MacosBuildOptions {
-            release: false,
-            out_dir: Some(out_root.join("apple-navigation")),
-            ..Default::default()
-        },
-    )
-    .expect("build apps/apple-navigation");
+    let nav = build_dev(&ws.join("apps/apple-navigation"), "apple-navigation");
     let nav_probe = run_with_probe_and_script(
         &nav.executable,
         &out_root.join("nav.json"),
         Some("press:detail"),
     );
-    let nav_texts: Vec<_> = nav_probe["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let nav_texts = probe_texts(&nav_probe);
     assert!(
         nav_texts.contains(&"Detail screen"),
         "href='/detail' must navigate to Detail screen: {nav_texts:?}"
@@ -1021,26 +1017,13 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
 "##,
     )
     .unwrap();
-    let hk = build_app(
-        &hk_dir,
-        &MacosBuildOptions {
-            release: false,
-            out_dir: Some(out_root.join("hover-key-out")),
-            ..Default::default()
-        },
-    )
-    .expect("build hover-key test app");
+    let hk = build_dev(&hk_dir, "hover-key-out");
     let hk_probe = run_with_probe_and_script(
         &hk.executable,
         &out_root.join("hk.json"),
         Some("hover:target;key:Enter:36"),
     );
-    let hk_texts: Vec<_> = hk_probe["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let hk_texts = probe_texts(&hk_probe);
     assert!(
         hk_texts.iter().any(|t| t.contains("hover:1|key:Enter")),
         "hover and W3C keydown did not both deliver: {hk_texts:?}"
@@ -1050,15 +1033,7 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
 
     // 4. Full `apps/shop` (Alder & Spindle): GraphQL POST transport, Tier-2 balanced text,
     //    rounded images, SVG icons, multi-tab router, and live debounced Search.
-    let shop = build_app(
-        &ws.join("apps/shop"),
-        &MacosBuildOptions {
-            release: false,
-            out_dir: Some(out_root.join("shop")),
-            ..Default::default()
-        },
-    )
-    .expect("build apps/shop on macOS");
+    let shop = build_dev(&ws.join("apps/shop"), "shop");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let shop_data = ws.join("apps/shop/data");
@@ -1137,12 +1112,7 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
     drop(srv_thread);
     let shop_probe: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&shop_probe_path).unwrap()).unwrap();
-    let shop_texts: Vec<_> = shop_probe["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let shop_texts = probe_texts(&shop_probe);
     assert!(
         shop_texts.contains(&"Alder & Spindle")
             && shop_texts.contains(&"Hearthline Jacket")
@@ -1171,4 +1141,20 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
         shop_probe["script"]["vector_views"],
         shop_probe["tracking_areas"],
     );
+}
+
+#[test]
+#[ignore = "builds and signs a native macOS Origin app"]
+fn dev_host_keeps_build_products_outside_disposable_generations() {
+    let app = workspace_root().join("apps/notebook");
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let build =
+        |n| exact_macos::build::build_or_stamp_dev_host_generation(&app, dir, Some(n)).unwrap();
+    let first = build(1);
+    assert!(dir.join("work").is_dir());
+    let next = build(2);
+    assert_ne!(first.bundle, next.bundle);
+    assert!(first.executable.is_file() && next.executable.is_file());
+    assert!(!dir.join("app-gen-2/work").exists());
 }

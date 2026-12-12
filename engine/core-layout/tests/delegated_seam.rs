@@ -257,3 +257,28 @@ fn notes_abspos_and_button_box_lay_out_through_driver() {
     assert_eq!(btn_rect.width, 32 * 64);
     assert_eq!(btn_rect.height, 16 * 64);
 }
+
+#[test]
+fn changing_case_remeasures_the_displayed_text() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(driver_block_without_inline));
+    let bounds = Constraints::new(48 * 64, 100 * 64);
+    let id = s
+        .turn(|t| {
+            t.layout_node(
+                "straße",
+                None,
+                LayoutKind::Text,
+                bounds,
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let height = |s: &CoreSession| s.layout_output(id).unwrap().rect.height;
+    assert_eq!(height(&s), 16 * 64);
+    for (case, lines) in [(1, 2), (2, 1)] {
+        let style = site(&[rule(StylePropId::TEXT_TRANSFORM, StyleValue::Keyword(case))]);
+        s.turn(|t| t.set_layout_style(id, style)).unwrap();
+        assert_eq!(height(&s), lines * 16 * 64);
+    }
+}

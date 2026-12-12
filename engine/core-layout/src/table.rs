@@ -943,7 +943,7 @@ impl CoreLayoutDriver {
                 self.set_solver_children(key, &kids);
                 let meta = self.nodes.find(&slot_key(slot)).unwrap();
                 let (k, s) = (meta.kind, meta.style.clone());
-                let (_, box_style) = self.styled(k, &s)?;
+                let (_, box_style) = self.styled_for(slot, k, &s)?;
                 self.job.txn_set_shared_style(key, box_style);
             }
         }

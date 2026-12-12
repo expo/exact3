@@ -17,7 +17,7 @@ Object.defineProperty(r,'isConnected',{get(){reads++;return connected.call(r);}}
 Object.assign(trace,{
   mount:r, reads:()=>reads, connected:()=>connected.call(r),
   state:()=>({
-    tickets:[...book.values()].map(e=>e.status),
+    tickets:book instanceof WeakMap ? capabilities.map(c=>book.get(c).status) : [...book.values()].map(e=>e.status),
     resources:resources.map(row=>[row.value,row.pending,row.failed,row.failure,row.active?.capability?.ticket]),
     mutations:typeof mutations==='undefined'?[]:mutations.map(row=>[row.value,row.pending,row.failed,row.failure,row.active.map(e=>e.capability?.ticket),row.waiting.length]),
     dom:r.innerHTML,

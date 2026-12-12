@@ -29,6 +29,7 @@ pub(crate) struct Selection {
     dialog: bool,
     pub(crate) focus: bool,
     blur: bool,
+    prevent_default: bool,
     pub(crate) scheme: bool,
     pub window: bool,
     pub(crate) open_window: bool,
@@ -55,6 +56,7 @@ pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
 
 #[derive(Clone)]
 pub(crate) struct HandlerSite {
+    event: exact_plan::EventKind,
     node: usize,
     body: Code,
     captures_row: Rc<Cell<bool>>,
@@ -75,6 +77,7 @@ pub(crate) fn handler_body(
             scope.clone()
         };
         command_scope.command_site = Some(HandlerSite {
+            event: handler.event,
             node: node.0 as usize,
             body: plan.action(handler.action).body,
             captures_row: Rc::default(),
@@ -126,6 +129,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.dialog |= name == "showModal";
                     seen.focus |= name == "focus";
                     seen.blur |= name == "blur";
+                    seen.prevent_default |= name == "preventDefault";
                 }
             }
         }
@@ -184,6 +188,7 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
             let mut scope = scope.with_command_args(handler.args);
             let captures_row = Rc::new(Cell::new(false));
             scope.command_site = Some(HandlerSite {
+                event: handler.event,
                 node: site,
                 body,
                 captures_row: captures_row.clone(),
@@ -265,6 +270,11 @@ pub(crate) fn lower(
         ));
     }
     match (name, args) {
+        ("preventDefault", [])
+            if handler.is_some_and(|site| site.event == exact_plan::EventKind::Wheel) =>
+        {
+            return Ok("browserCommands.push([()=>e.preventDefault()]);".into());
+        }
         ("focus", [id]) => {
             if let Ok(name) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &name)?;
@@ -317,7 +327,7 @@ pub(crate) fn lower(
 
 impl Selection {
     fn ordered(&self) -> bool {
-        self.focus || self.blur
+        self.focus || self.blur || self.prevent_default
     }
 }
 
