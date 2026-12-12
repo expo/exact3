@@ -108,7 +108,7 @@ final class WorldView: UIView {
     repeating: ExactWorldHaptic(kind: 0, intensity: 0, sharpness: 0),
     count: 32
   )
-  private let feedback = HapticFeedback()
+  private var feedback: HapticFeedback?
   private var lastDrawableSize: CGSize = .zero
   private var lastScale: CGFloat = 0
 
@@ -276,7 +276,7 @@ final class WorldView: UIView {
     if ended {
       collectRefusals()
       audio.stop()
-      feedback.stop()
+      feedback?.stop()
       self.handle = nil
       lifecycleObservers = nil
       gamepadObservers = nil
@@ -335,10 +335,11 @@ final class WorldView: UIView {
       exact_world_take_haptics(handle, buf.baseAddress, buf.count)
     }
     guard count > 0, window != nil, !suspended else { return }
+    if feedback == nil { feedback = HapticFeedback() }
     for cue in hapticBuffer.prefix(count) {
       guard let kind = HapticCue(world: cue.kind) else { continue }
       let intensity = CGFloat(min(max(cue.intensity, 0), 1))
-      feedback.play(kind, in: self, intensity: intensity)
+      feedback?.play(kind, in: self, intensity: intensity)
     }
   }
 
@@ -367,7 +368,7 @@ final class WorldView: UIView {
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
-    if next { feedback.stop() }
+    if next { feedback?.stop() }
     if !next && memoryPressure > 0 {
       memoryPressure = 0
       pushPressure(force: true)
@@ -431,7 +432,7 @@ final class WorldView: UIView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window == nil { feedback.stop() }
+    if window == nil { feedback?.stop() }
     lifecycleObservers = nil
     if let window {
       mountIfNeeded()

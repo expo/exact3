@@ -1,4 +1,13 @@
+import ObjectiveC.runtime
 import UIKit
+
+@MainActor private let feedbackKey = UnsafeRawPointer(bitPattern: 0x6578_6863)!
+
+@MainActor
+func closeHapticCommands(_ view: SessionView) {
+  (objc_getAssociatedObject(view, feedbackKey) as? HapticFeedback)?.stop()
+  objc_setAssociatedObject(view, feedbackKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+}
 
 /// Play each cue once, using UIKit if the device or engine cannot play its pattern.
 @MainActor
@@ -12,6 +21,15 @@ final class HapticFeedback: NSObject {
   private lazy var heavy = UIImpactFeedbackGenerator(style: .heavy)
   private lazy var soft = UIImpactFeedbackGenerator(style: .soft)
   private lazy var rigid = UIImpactFeedbackGenerator(style: .rigid)
+
+  static func forSession(_ view: SessionView) -> HapticFeedback {
+    if let existing = objc_getAssociatedObject(view, feedbackKey) as? HapticFeedback {
+      return existing
+    }
+    let feedback = HapticFeedback()
+    objc_setAssociatedObject(view, feedbackKey, feedback, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return feedback
+  }
 
   private static func window(for view: UIView) -> UIWindow? {
     if let window = view.window { return window }

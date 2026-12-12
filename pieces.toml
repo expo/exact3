@@ -414,6 +414,7 @@ grow = [
   [32, "Check event and control times at playback precision (LLP 1226.002 D3.1)."],
   [47, "Publish committed worker cues and wake the host on turns without revisions (LLP 1250.001 D3)."],
   [2, "Reuse the haptic engine after an idle timeout (LLP 1226.002 D3.1)."],
+  [6, "Share session feedback and defer hardware checks until the first cue (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

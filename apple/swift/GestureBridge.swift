@@ -31,7 +31,7 @@ final class GestureSessionHost {
   private var autoScrollListId: UInt32?
   private var lastTickTime: Double = 0
   private var initialScrollReported: Set<UInt32> = []
-  private let feedback = HapticFeedback()
+  private var feedback: HapticFeedback?
 
   init() {
     raw = exact_gesture_session_create()
@@ -125,7 +125,10 @@ final class GestureSessionHost {
       if let cue = HapticCue(gesture: kinds[i]),
         let view = sessionView ?? bridges.values.first?.view
       {
-        feedback.play(cue, in: view)
+        if feedback == nil {
+          feedback = sessionView.map(HapticFeedback.forSession) ?? HapticFeedback()
+        }
+        feedback?.play(cue, in: view)
       }
     }
   }
@@ -424,7 +427,8 @@ final class GestureSessionHost {
   }
 
   func close() {
-    feedback.stop()
+    if sessionView == nil { feedback?.stop() }
+    feedback = nil
     deadlineTimer?.invalidate()
     deadlineTimer = nil
     setDisplayLink(false)
