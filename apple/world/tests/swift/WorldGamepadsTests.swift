@@ -1312,36 +1312,28 @@ struct WorldGamepadsTests {
     tiedQueueChanges()
     tiedTaps()
     displacedTap()
-    idleQueue(pressDuringMove: false)
-    idleQueue(pressDuringMove: true)
-    lateTap(duringSubmission: false)
-    lateTap(duringSubmission: true)
-    for pressInside in [false, true] {
-      for releaseInside in [false, true] {
-        changesInsideSetter(pressInside: pressInside, releaseInside: releaseInside)
+    for enabled in [false, true] {
+      idleQueue(pressDuringMove: enabled)
+      lateTap(duringSubmission: enabled)
+      nestedReturn(pressOnOriginal: enabled)
+      releaseBetweenMoves(nested: enabled)
+      earlyMarker(repress: enabled)
+      idleOuterQueue(repress: enabled)
+      moveDuringInstallation(earlyRelease: enabled)
+      overtakenTap(restoreQueue: enabled)
+      reclaimAfterMove(pending: enabled)
+      joinBeforeNextMove(releaseOnMiddle: enabled)
+      for other in [false, true] {
+        changesInsideSetter(pressInside: enabled, releaseInside: other)
+        handoffBeforeMarker(insideSetter: enabled, joinDuringMove: other)
+        nestedRepress(drainDuringPrior: enabled, pendingRelease: other)
       }
     }
     leaveSharedQueue()
-    for inside in [false, true] {
-      handoffBeforeMarker(insideSetter: inside, joinDuringMove: false)
-      handoffBeforeMarker(insideSetter: inside, joinDuringMove: true)
-    }
     for join in Join.allCases { handoffWithJoin(join) }
     nestedMove()
     for tap in PriorTap.allCases { nestedPriorTap(tap) }
-    nestedReturn(pressOnOriginal: false)
-    nestedReturn(pressOnOriginal: true)
     delayedSetterTap()
-    releaseBetweenMoves(nested: false)
-    releaseBetweenMoves(nested: true)
-    earlyMarker(repress: true)
-    earlyMarker(repress: false)
-    idleOuterQueue(repress: false)
-    idleOuterQueue(repress: true)
-    for drainDuringPrior in [false, true] {
-      nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: false)
-      nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: true)
-    }
     repeatedReturn()
     for change in QueueChange.allCases { stampedJoin(change) }
     overlappingMoves(swap: true, unchanged: false)
@@ -1354,20 +1346,12 @@ struct WorldGamepadsTests {
     }
     leaveMainQueue()
     delayedHandoff()
-    moveDuringInstallation(earlyRelease: false)
-    moveDuringInstallation(earlyRelease: true)
     consecutiveTaps()
     handoffAfterRepress()
-    overtakenTap(restoreQueue: false)
-    overtakenTap(restoreQueue: true)
     moveAfterTakeover()
-    reclaimAfterMove(pending: false)
-    reclaimAfterMove(pending: true)
     reclaimDuringMove(prior: true)
     reclaimDuringMove(prior: true, held: true)
     reclaimDuringMove(prior: false)
-    joinBeforeNextMove(releaseOnMiddle: true)
-    joinBeforeNextMove(releaseOnMiddle: false)
     delayedTakeover()
     changeDuringSubmission()
     overflow()
