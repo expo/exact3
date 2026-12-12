@@ -94,7 +94,7 @@ impl CoreLayoutDriver {
                     meta.placed_offset = LayoutPoint::default();
                     meta.placed_parent = None;
                     meta.baseline = LayoutUnit::ZERO;
-                    meta.scroll = None;
+                    meta.interior = None;
                 }
                 self.clear_inline_lines(slot);
                 self.set_abs(slot, false);
@@ -166,7 +166,7 @@ impl CoreLayoutDriver {
                     baseline: meta.baseline.raw().clamp(0, meta.size.height.raw()),
                     first_line: meta.first_baseline,
                     participates: true,
-                    scroll: meta.scroll.as_deref().copied(),
+                    interior: meta.interior.as_deref().copied(),
                 }
             } else {
                 LayoutDelta {
@@ -175,7 +175,7 @@ impl CoreLayoutDriver {
                     baseline: 0,
                     first_line: 0,
                     participates: false,
-                    scroll: None,
+                    interior: None,
                 }
             };
             if meta.last_delta != Some(delta) {

@@ -84,12 +84,14 @@ impl LayoutDriver for MockDriver {
                     baseline: h,
                     first_line: 0,
                     participates: true,
-                    scroll: border.map(|b| ScrollBounds {
-                        left: b,
-                        top: b,
-                        width: 6400 - 2 * b,
-                        height: h - 2 * b,
-                        overflow_bottom: h - b,
+                    interior: border.map(|b| {
+                        LayoutInterior::Scroll(ScrollBounds {
+                            left: b,
+                            top: b,
+                            width: 6400 - 2 * b,
+                            height: h - 2 * b,
+                            overflow_bottom: h - b,
+                        })
                     }),
                 })?;
             }

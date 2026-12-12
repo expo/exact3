@@ -174,6 +174,7 @@ grow = [
   [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
   [44, "Settle keyed TypeScript resources with the same member lifetime as declared HTTP sources."],
   [54, "Drive mounted web frame tasks from a shared display callback and cancel retired registrations."],
+  [328, "Publish app-local game bundles with their relative imports and bind each canvas to its game mount."],
 ]
 
 [[piece]]
@@ -454,11 +455,14 @@ grow = [
   [1, "Use the same plain text style check for UIKit build selection and plan admission."],
   [32, "Track independent residual content and indicator insets while preserving native scroll adjustment (LLP 1245.000 S3)."],
   [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
+  [96, "Apply the resolved content insets to single-line UIKit fields and select the editor with its plan."],
+  [16, "Keep keyboard resizes from settling field edits during a revision (LLP 1172.001 E14)."],
   [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
   [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
   [21, "Animate one visible push through UIKit and observe the transition before Back (LLP 1172.007 E7)."],
   [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
   [16, "Share standalone collection selection with the iOS source check."],
+  [4, "LLP 1263.002 D2. Reject partial-width keyboard notifications before computing shared bottom overlap."],
 ]
 
 [[piece]]
@@ -718,6 +722,8 @@ grow = [
   [5, "Check the page aggregate before continuation and project rows only after the cursor advances (LLP 1262)."],
   [91, "Check declared list bounds during native HTTP page projection and diagnose a refusal without expanding the reply again (LLP 1262)."],
   [18, "Pass the live page chain's remaining nodes and string bytes to the module reply decoder (LLP 1262)."],
+  [23, "Carry resolved single-line field insets through the layout receipt and native scene."],
+  [22, "Route settled native field observations to Change and compare both UTF-8 ranges (LLP 1172.015)."],
 ]
 
 [[piece]]
@@ -1523,6 +1529,7 @@ grow = [
   [5, "Record session placement alongside the raw keyboard height in the layout environment (LLP 1245.000 S3)."],
   [1, "Report the text child that needs the button caption alignment check (LLP 1190)."],
   [10, "Reuse body font subscriptions for root-relative lengths under fixed-size parents."],
+  [21, "Keep changed field content geometry alongside the existing scroll geometry."],
 ]
 
 [[piece]]
@@ -1821,6 +1828,7 @@ grow = [
   [9, "Include enclosing scroll containers in incremental placementSet in Applier.swift so dynamic child growth updates SceneScrollView document extent (LLP 1253.000)."],
   [2310, "Implement LLP 1258.000-1258.003 in host/macos: MacWorldView occlusion/focus-loss lifecycle and dev snapshot still layer, opt-in FormControls.swift (Select/Checkbox/Switch/Range), BoxShadow.swift multi-layer outer + inset presenter, Dialogs/Menus/Chrome/App/SessionView/Input/ControlServer popover/contextmenu/shortcut/ExactApp multi-window/host-command wiring, APFS CoW gen reload + pre-strip Swift+Rust dSYM + DMG packaging, pure admit_plan, and select.rs/links_desktop.rs splits."],
   [120, "Add opt-in NSView.displayLink(target:selector:) frame pacing with occlusion observation and background DispatchSourceTimer fallback in host/macos/swift/Wake.swift, SelectedPlan.frame_timers in select.rs/links.rs, and hostless P9 contract checks (LLP 1258.003 D3)."],
+  [122, "LLP 1252 D3. Sample the AppKit content view safe area for cover windows and keep plain sessions size-only."],
 ]
 
 [[piece]]

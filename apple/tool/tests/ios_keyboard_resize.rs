@@ -123,10 +123,11 @@ final class FakeSafeAreaGuide: UILayoutGuide {
 final class FakeRootView: UIView {
   let fakeKeyboard = FakeKeyboardGuide()
   let fakeSafeArea = FakeSafeAreaGuide()
+  var guideReady = true
   var overrideSafeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
   override var safeAreaInsets: UIEdgeInsets { overrideSafeAreaInsets }
   override var safeAreaLayoutGuide: UILayoutGuide {
-    fakeSafeArea.overrideFrame = bounds.inset(by: overrideSafeAreaInsets)
+    fakeSafeArea.overrideFrame = guideReady ? bounds.inset(by: overrideSafeAreaInsets) : .zero
     return fakeSafeArea
   }
   override var keyboardLayoutGuide: UIKeyboardLayoutGuide { fakeKeyboard }
@@ -323,6 +324,24 @@ struct KeyboardResizeMain {
       session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 844),
       "floating keyboard above bottom edge must leave viewport full-bleed; got \(session.lastResize)"
     )
+
+    // A floating keyboard can touch the bottom of a window without
+    // spanning it. Moving it there must not turn it into a bottom band.
+    let stableCount = session.resizeCount
+    for x: CGFloat in [-90, 70] {
+      root.guideReady = x > 0
+      postKeyboard(
+        UIResponder.keyboardWillChangeFrameNotification,
+        screenRect: CGRect(x: x, y: 604, width: 320, height: 240)
+      )
+      check(
+        session.lastResize == root.bounds && session.resizeCount == stableCount
+          && FoldHost.sampleKeyboardHeight(of: session) == 0,
+        "partial-width keyboard must leave the viewport and fold sample unchanged"
+      )
+    }
+
+    root.guideReady = true
 
     // 8. Offset window (Split View / Stage Manager): window sits at y=100..800, docked keyboard
     //    at y=700..1024 covers bottom 100pt -> SessionView shrinks from 700 to 600.
@@ -535,6 +554,14 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     let stale_hide_bin = compile_full(tmp.path(), &stale_hide_src, "ios_keyboard_stale_hide");
 
+    let partial = kb_src.replacen(
+        "      local.minX <= safe.minX + 1, local.maxX >= safe.maxX - 1,",
+        "",
+        1,
+    );
+    assert_ne!(partial, kb_src);
+    let partial_bin = compile_full(tmp.path(), &partial, "keyboard_partial_width");
+
     let sim = Simulator::fresh_named("keyboard-resize").expect("owned simulator");
     let res = run_on_sim(&sim, &bin);
     let stdout = String::from_utf8_lossy(&res.stdout);
@@ -542,6 +569,15 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     assert!(
         res.status.success() && stdout.contains("IOS_KEYBOARD_RESIZE_PASSED"),
         "ios keyboard resize test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    let partial_res = run_on_sim(&sim, &partial_bin);
+    assert!(!partial_res.status.success());
+    assert!(
+        String::from_utf8_lossy(&partial_res.stderr)
+            .contains("partial-width keyboard must leave the viewport and fold sample unchanged"),
+        "unexpected partial-width seed stderr: {}",
+        String::from_utf8_lossy(&partial_res.stderr)
     );
 
     let no_obs_res = run_on_sim(&sim, &no_observers_bin);

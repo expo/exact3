@@ -607,6 +607,23 @@ pub(super) struct FieldEntries {
     pub shown: bool,
 }
 
+pub(super) fn add_editor_sources(
+    sources: &mut Vec<PathBuf>,
+    keyboard: bool,
+    insets: bool,
+    textarea: bool,
+) {
+    for (selected, name) in [
+        (keyboard, "KeyboardHost"),
+        (insets, "InsetTextField"),
+        (textarea, "TextArea"),
+    ] {
+        if selected {
+            sources.push(crate::root().join(format!("apple/swift/{name}.swift")));
+        }
+    }
+}
+
 pub(super) fn emit_field_entries(
     sources: &mut Vec<PathBuf>,
     header: &mut String,

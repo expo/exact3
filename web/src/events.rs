@@ -234,7 +234,7 @@ pub(crate) fn arguments(
         Carried::MediaTime => &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"],
         Carried::MediaDuration => &["Number.isFinite(e.target?.duration)?e.target.duration:0"],
         Carried::ImageError => &["'error'"],
-        Carried::MediaError => &["e.mediaError??mediaErrorCode(e.target)"],
+        Carried::MediaError => &["e.message??e.mediaError??mediaErrorCode(e.target)"],
         Carried::MediaFullscreen => &["document.fullscreenElement===e.target"],
         Carried::Message => &["e.data==null?'':String(e.data)"],
         Carried::Pointer => &["pointerPayload(e)"],

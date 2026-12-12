@@ -2,6 +2,10 @@ import UIKit
 
 extension SessionView {
   func apply(_ revision: Revision) throws {
+    #if FIELD
+      applyingFieldRevision = true
+      defer { applyingFieldRevision = false }
+    #endif
     #if NAVIGATION && BACK_GUARDS
       defer { finishGuardedPops() }
     #endif
@@ -797,7 +801,7 @@ extension SessionView {
           if n.flags & SceneFlag.fieldMultiline != 0, let areaType = textAreaViewType(self) {
             type = areaType
           } else {
-            type = (views[id] as? UITextField).map { Swift.type(of: $0) } ?? UITextField.self
+            type = (views[id] as? UITextField).map { Swift.type(of: $0) } ?? PlatformTextField.self
           }
         }
       #endif

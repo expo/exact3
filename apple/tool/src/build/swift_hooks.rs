@@ -272,6 +272,7 @@ pub(super) struct SwiftHooks {
     pub typography: bool,
     pub button: bool,
     pub field: bool,
+    pub padded_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
     pub textarea: bool,
@@ -713,6 +714,9 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func captureViewportFrame(_ revision: UInt64) {}\n");
         }
         if self.field {
+            if !self.padded_fields {
+                out.push_str("  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n");
+            }
             let listens = self.field_input
                 || self.development
                 || self.navigation_acceptance

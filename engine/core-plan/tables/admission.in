@@ -356,6 +356,8 @@ admission! {
     // loader holds it.
     guards {
         (Display, Includes),
+        (Display, StartsWith),
+        (Display, EndsWith),
         (Display, Trim),
         (Display, IsEmpty),
         (Display, Top),

@@ -4,15 +4,23 @@ use crate::{plan::Plan, resource::quote};
 use exact_kernel_style::NodeType;
 use exact_plan::{NodesRow, ResourcesRow, TypeKind, TypesId};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+#[path = "world_bundle.rs"]
+mod bundle;
 
 /// Inline style for the world backing canvas inside its positioned wrapper.
 pub(crate) const CANVAS_STYLE: &str =
-    "position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;";
+    "position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;z-index:-1;";
 
 #[derive(Clone, Default)]
 pub(crate) struct Worlds {
     names: BTreeSet<String>,
+    bundles: BTreeMap<String, String>,
+    options: BTreeMap<usize, String>,
 }
 
 impl Worlds {
@@ -36,13 +44,20 @@ impl Worlds {
                 names.insert(name.clone());
             }
         }
-        Ok(Self { names })
+        Ok(Self {
+            names,
+            ..Self::default()
+        })
     }
 
     pub(crate) fn init(
         manifest: &Value,
         plan: &mut Plan,
         census: &mut crate::census::Census,
+        app: &Path,
+        inputs: &mut BTreeMap<String, Vec<u8>>,
+        assets: &mut BTreeMap<String, Vec<u8>>,
+        static_only: bool,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         plan.facts.worlds = Self::read(manifest.get("worlds"), plan).map_err(|why| {
             crate::diagnostic::refusal(
@@ -51,6 +66,26 @@ impl Worlds {
                 "Declare app.json \"worlds\" as an object mapping surface names to world crate names",
             )
         })?;
+        if let Some(rows) = manifest.get("web_worlds").and_then(Value::as_object) {
+            for (name, row) in rows {
+                let selection = bundle::select(plan, name, row, app, inputs, assets, static_only)
+                    .map_err(|why| {
+                    crate::diagnostic::refusal(
+                        crate::diagnostic::INPUT,
+                        format!("World {name}: {why}"),
+                        "Declare an app-local game delivery with its bridge.json and embed.mjs",
+                    )
+                })?;
+                let Some((site, options, url)) = selection else {
+                    continue;
+                };
+                if !options.is_empty() {
+                    plan.facts.worlds.options.insert(site, options);
+                }
+                plan.facts.worlds.names.insert(name.clone());
+                plan.facts.worlds.bundles.insert(name.clone(), url);
+            }
+        }
         census.worlds = plan.facts.worlds.clone();
         Ok(())
     }
@@ -120,8 +155,24 @@ pub(crate) fn cold_canvas_html(plan: &Plan, node: &NodesRow, site: usize, live: 
     } else {
         String::new()
     };
+    let attrs = plan
+        .facts
+        .worlds
+        .bundles
+        .contains_key(name)
+        .then(|| {
+            let options = plan
+                .facts
+                .worlds
+                .options
+                .get(&site)
+                .map(|s| format!(" data-world-options=\"{}\"", crate::projection::escape(s)))
+                .unwrap_or_default();
+            format!(" tabindex=\"0\"{options}")
+        })
+        .unwrap_or_default();
     format!(
-        "<canvas{key} data-exact-world=\"{}\" style=\"{CANVAS_STYLE}\"></canvas>",
+        "<canvas{key}{attrs} data-exact-world=\"{}\" style=\"{CANVAS_STYLE}\"></canvas>",
         crate::projection::escape(name)
     )
 }
@@ -131,8 +182,20 @@ pub(crate) fn children(plan: &Plan, node: &NodesRow, site: usize, children: Stri
     let Some(name) = plan.facts.worlds.surface_name(plan, node) else {
         return children;
     };
+    let attrs = if plan.facts.worlds.bundles.contains_key(name) {
+        let options = plan
+            .facts
+            .worlds
+            .options
+            .get(&site)
+            .map(|s| format!(",'data-world-options':{}", quote(s)))
+            .unwrap_or_default();
+        format!(",tabindex:'0'{options}")
+    } else {
+        String::new()
+    };
     format!(
-        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}}},children:[],world:{}}},...{children}]",
+        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}}},children:[],world:{}}},...{children}]",
         quote(name),
         quote(CANVAS_STYLE),
         quote(name),
@@ -262,10 +325,25 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     if !plan.facts.worlds.enabled() {
         return String::new();
     }
-    include_str!("world.js")
-        .lines()
-        .map(str::trim)
-        .collect::<String>()
+    let bundles = &plan.facts.worlds.bundles;
+    let mut js = String::new();
+    if !bundles.is_empty() {
+        let names: Vec<_> = bundles
+            .iter()
+            .map(|(name, url)| format!("[{},{}]", quote(name), quote(url)))
+            .collect();
+        js.push_str(&format!(
+            "const gameBundles=new Map([{}]);",
+            names.join(",")
+        ));
+        js.push_str(include_str!("world-mount.js"));
+    }
+    js.push_str(&crate::routes::select_template(
+        include_str!("world.js"),
+        "bundle",
+        !bundles.is_empty(),
+    ));
+    js.lines().map(str::trim).collect()
 }
 
 /// Wire `mutation.js` gates and `pagehide` so world resources are skipped by fetch gates and destroyed on hide.

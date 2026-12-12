@@ -47,7 +47,7 @@ impl CoreLayoutDriver {
         let mut id = slot;
         loop {
             let meta = self.nodes.find(&slot_key(id))?;
-            if id != slot && meta.scroll.is_some() {
+            if id != slot && matches!(meta.interior.as_deref(), Some(LayoutInterior::Scroll(_))) {
                 return Some([0; 5]);
             }
             let offset = self.dom_offset(id);
