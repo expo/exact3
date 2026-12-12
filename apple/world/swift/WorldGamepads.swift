@@ -142,8 +142,10 @@ final class WorldGamepads {
       for i in changes.indices.reversed() {
         let stamp = changes[i].edge.stamp
         guard let stream = stamp.stream else { continue }
-        if let end = deadlines[stream] { changes[i].at = min(end, stamp.at) }
-        if stamp.outgoing { deadlines[stream] = changes[i].at }
+        if let end = deadlines[stream] {
+          changes[i].at = max(stamp.start.nextUp, min(end, stamp.at))
+        }
+        if stamp.outgoing || deadlines[stream] != nil { deadlines[stream] = changes[i].at }
       }
     }
     changes.sort { ($0.at, $0.edge.stamp.order) < ($1.at, $1.edge.stamp.order) }
@@ -176,6 +178,7 @@ final class WorldGamepads {
     let at: TimeInterval
     let order: UInt64
     var stream: ObjectIdentifier?
+    var start: TimeInterval = 0
     var outgoing = false
 
     static func < (lhs: Stamp, rhs: Stamp) -> Bool {
@@ -238,11 +241,22 @@ final class WorldGamepads {
       // An unchanged profile timestamp can span several assignments.
       // The oldest undrained use of this queue owns the callback.
       let id = ObjectIdentifier(stream)
-      let move = input?.transfers.first { $0.stream == id }
-      let start = move?.start ?? input?.start ?? 0
-      let end = move?.at ?? .infinity
-      stream.last = min(max(stream.last, at, start.nextUp), end)
-      return Stamp(at: stream.last, order: order, stream: id, outgoing: move != nil)
+      var start = input?.start ?? 0
+      var end = TimeInterval.infinity
+      if let input, let i = input.transfers.firstIndex(where: { $0.stream == id }) {
+        let move = input.transfers[i]
+        start = move.start
+        if move.assigning && queue.getSpecific(key: key) === stream {
+          // The setter still names this queue. The move cannot precede
+          // this callback and may turn out to be a no-op.
+          input.transfers[i].at = max(move.at, stream.last, at)
+        } else {
+          end = move.at
+        }
+      }
+      stream.last = max(stream.last, min(at, end), start.nextUp)
+      return Stamp(
+        at: min(stream.last, end), order: order, stream: id, start: start, outgoing: end.isFinite)
     }
 
     deinit {
@@ -280,7 +294,7 @@ final class WorldGamepads {
     struct Move {
       let stream: ObjectIdentifier
       let start: TimeInterval
-      let at = ProcessInfo.processInfo.systemUptime
+      var at = ProcessInfo.processInfo.systemUptime
       var mask: UInt32
       var assigning = true
     }

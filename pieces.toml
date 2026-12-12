@@ -435,6 +435,7 @@ grow = [
   [6, "Bound shared controller time through both queue notifications (LLP 1226.002 D3)."],
   [16, "Order only earlier callbacks behind a departing controller on a shared queue (LLP 1226.002 D3)."],
   [-3, "Defer button changes only after ordering a shared queue handoff (LLP 1226.002 D3)."],
+  [14, "Keep gamepad callbacks within their own assignments when controllers swap queues (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

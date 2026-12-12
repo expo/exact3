@@ -652,6 +652,44 @@ struct WorldGamepadsTests {
     }
   }
 
+  @MainActor static func overlappingTap(unchanged: Bool, delayed: Bool, slots: Int) {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let left = DispatchQueue(label: "left")
+    let right = DispatchQueue(label: "right")
+    a.handlerQueue = left
+    b.handlerQueue = right
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    right.suspend()
+    if delayed { left.suspend() }
+    b.extendedGamepad!.rightShoulder.setValue(1)
+    // B joins A’s queue between notifications. Its release belongs
+    // after its press even if A leaves the queue before either runs.
+    let transfer: @MainActor @Sendable () -> Void = {
+      b.handlerQueue = left
+      b.extendedGamepad!.rightShoulder.setValue(0)
+      a.extendedGamepad!.rightShoulder.setValue(1)
+      if !delayed { left.sync {} }
+    }
+    let observation = a.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
+      if note.isPrior != unchanged { MainActor.assumeIsolated { transfer() } }
+    }
+    a.handlerQueue = unchanged ? left : right
+    observation.invalidate()
+    if delayed { left.resume() }
+    left.sync {}
+    right.resume()
+    right.sync {}
+    for _ in 0..<3 {
+      world.slots = slots
+      input.sample()
+    }
+    precondition(world.buttons == [0: [5], 1: []])
+    precondition(world.taps.count == 3 && world.stamps == world.stamps.sorted())
+    if !delayed { precondition(world.taps == [true, false, true]) }
+  }
+
   @MainActor static func leaveMainQueue() {
     let pad = GCController.withExtendedGamepad()
     let button = pad.extendedGamepad!.rightShoulder
@@ -814,6 +852,11 @@ struct WorldGamepadsTests {
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)
+    for slots in 1...2 {
+      overlappingTap(unchanged: true, delayed: false, slots: slots)
+      overlappingTap(unchanged: false, delayed: false, slots: slots)
+      overlappingTap(unchanged: false, delayed: true, slots: slots)
+    }
     leaveMainQueue()
     delayedHandoff()
     moveDuringInstallation(earlyRelease: false)
