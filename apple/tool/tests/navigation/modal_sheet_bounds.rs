@@ -235,6 +235,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(label.superview === outgoing.view, "outgoing contents must survive the pop")
         _ = await waitUntil { nav.transitionCoordinator == nil }
         check(nav.topViewController === host.controllers[home.visit], "pop must restore home")
+
+        // A pull can leave a spinner partway through its opacity animation in the large title.
+        let bar = nav.navigationBar
+        let refresh = UIRefreshControl()
+        let readout = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+        readout.tag = 42
+        host.views[42] = readout
+        let scroll = UIScrollView(frame: readout.bounds)
+        scroll.refreshControl = refresh
+        let item = nav.topViewController!.navigationItem
+        item.rightBarButtonItems = [UIBarButtonItem(customView: scroll), UIBarButtonItem(customView: readout)]
+        nav.setNavigationBarHidden(false, animated: false)
+        nav.view.layoutIfNeeded()
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.25
+        fade.toValue = 1
+        fade.duration = 30
+        for view in [refresh, readout] { view.layer.add(fade, forKey: "progress") }
+        let live = await waitUntil { (refresh.layer.presentation()?.opacity ?? 1) < 1 }
+        check(live, "expected the refresh animation to be visible")
+        let settled = await waitUntil(timeoutMs: 500) { !host.barsMoving() }
+        check(settled, "a control in the bar blocked publication after a pop")
+        bar.layer.add(fade, forKey: "transition")
+        let moving = await waitUntil { host.barsMoving() }
+        check(moving, "a navigation bar transition must still delay acknowledgement")
+        bar.layer.removeAnimation(forKey: "transition")
+        item.rightBarButtonItems = nil
+        host.views[42] = nil
       } else {
         check(false, "expected the home navigation controller")
       }
