@@ -61,7 +61,26 @@ fn gesture_dataset(plan: &Plan, code: Code) -> bool {
             | Op::Ge
             | Op::Concat => 2,
             Op::Return | Op::Send | Op::Command | Op::StoreSlot | Op::Refresh => return false,
-            _ => 0,
+            Op::Number
+            | Op::Bool
+            | Op::Str
+            | Op::None
+            | Op::Unit
+            | Op::LoadSlot
+            | Op::LoadDerive
+            | Op::LoadResource
+            | Op::LoadParam
+            | Op::LoadItem
+            | Op::LoadIndex
+            | Op::LoadBound
+            | Op::LoadLocal
+            | Op::PendingResource
+            | Op::FailedResource
+            | Op::CurrentResource
+            | Op::FailureResource
+            | Op::PendingMutation
+            | Op::FailedMutation
+            | Op::FailureMutation => 0,
         };
         let Some(start) = stack.len().checked_sub(pop) else {
             return false;
