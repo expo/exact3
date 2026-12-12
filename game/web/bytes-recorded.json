@@ -143,12 +143,12 @@
     "tierAllowance": {"bytes": 56320, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "starter-2d-stable": {
-    "total": 183716,
+    "total": 182069,
     "grow": [],
     "tierAllowance": {"bytes": 20480, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "starter-2d-nightly": {
-    "total": 161018,
+    "total": 159693,
     "grow": []
   },
   "greybox-nightly": {

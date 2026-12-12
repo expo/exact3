@@ -1089,6 +1089,7 @@ grow = [
     [123, "Glass Hall lighting, held image comparisons and stable edges for the pool and window grid (LLP 1232.007 D3)."],
     [191, "Glass Hall surface separation, facial features and reflected daylight (LLP 1232.007 D3)."],
     [324, "Glass Hall live material editing, reference views and held visual comparisons (LLP 1232.007 D3)."],
+    [42, "Frame both stops of the 2D starter in portrait and landscape and show the marker's path with a track, arrows and rings."],
 ]
 
 [[piece]]
