@@ -250,16 +250,19 @@ fn declarations_refuse_stage_overflow_and_aliases() {
 #[derive(Default)]
 struct Visible {
     batch: Option<Batch>,
-    previous: [u32; 2],
+    previous: Option<[u32; 2]>,
+    reports: Rc<std::cell::Cell<u32>>,
 }
 
-fn counts([width, height]: [u32; 2]) -> [u32; 2] {
-    [width / height, width / 32]
+fn counts(view: ViewId, [width, height]: [u32; 2]) -> [u32; 2] {
+    let glyph_width = if view == ViewId(2) { 64 } else { 32 };
+    [width / height, width / glyph_width]
 }
 
 impl Producer for Visible {
     fn register(&mut self, r: &mut Registrar<'_>) {
         r.name("visible");
+        r.report_rejections();
         r.look::<exact_game_2d::Sprite>();
         r.frame_buffer(5, 24, Stages::Fragment);
         r.back_to_front();
@@ -290,24 +293,35 @@ impl Producer for Visible {
     }
 
     fn draw(&self, _: Role, pass: &mut Pass<'_>) {
-        let [objects, glyphs] = self.previous;
+        assert_ne!(pass.records(), 0);
+        let [objects, glyphs] = self
+            .previous
+            .unwrap_or_else(|| counts(pass.view_id(), pass.view_pixels()));
         let batch = self.batch.as_ref().unwrap();
         if pass.view().is_none() {
             for i in 0..objects {
                 pass.draw(batch.clone().range(6 * i, 6));
             }
-        } else if glyphs != 0 {
-            pass.draw(batch.clone().range(0, 6 * glyphs));
+        } else {
+            assert_eq!(pass.view(), Some(pass.view_id()));
+            if glyphs != 0 {
+                pass.draw(batch.clone().range(0, 6 * glyphs));
+            }
         }
     }
 
     fn frame(&mut self, at: &FrameAt, out: &mut FrameData<'_>) {
-        self.previous = counts(at.pixels);
-        let items = self.previous.iter().sum::<u32>();
+        let current = counts(at.view, at.pixels);
+        if self.previous.is_some() {
+            self.previous = Some(current);
+        }
+        let items = current.iter().sum::<u32>();
         out.write(5, 4, &at.view.0.to_le_bytes().repeat(items as usize));
     }
 
-    fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+    fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {
+        self.reports.set(self.reports.get() + 1);
+    }
 }
 
 fn visible_view(id: u32, width: u32, height: u32) -> View {
@@ -364,7 +378,128 @@ fn first_capture(producer: Visible) -> Frame {
 
 #[test]
 fn seeded_planning_from_previous_upload_misses_first_capture() {
-    let frame = first_capture(Visible::default());
+    let frame = first_capture(Visible {
+        previous: Some([0, 0]),
+        ..Visible::default()
+    });
     assert_eq!(uploads(&frame), [1; 5]);
     assert!(ranges(&frame).is_empty());
+}
+
+#[test]
+fn first_capture_uses_current_view() {
+    let frame = first_capture(Visible::default());
+    assert_eq!(uploads(&frame), [1; 5]);
+    assert_eq!(ranges(&frame), [(0, 6), (6, 12), (0, 18)]);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn first_capture_reads_current_upload() -> crate::common::Check {
+    use crate::common::device;
+    let Some(mut gpu) = device::open("first_capture_reads_current_upload") else {
+        return Ok(());
+    };
+    device::attach(&mut gpu, 1, [96, 48])?;
+    let pixels = device::draw(&mut gpu, first_capture(Visible::default()), 1)?;
+    assert_eq!(pixels[24 * 96 + 48], [0, 255, 0, 255]);
+    Ok(())
+}
+
+#[test]
+fn reports_and_submissions_follow_each_view_without_a_tick() {
+    use crate::common::{advance, stage, target};
+    let mut sim = stage(1);
+    let mut a = visible_view(1, 96, 48);
+    let mut b = visible_view(2, 64, 96);
+    let mut r = Renderer::new(Capabilities::default(), 1, 1);
+    r.add(Visible::default());
+    advance(&mut r, &mut sim, &mut [&mut a, &mut b], 0);
+    let wide = &[(0, 6), (6, 12), (0, 18)][..];
+    let tall = &[(0, 6)][..];
+    for (view, expected) in [(&a, wide), (&b, tall), (&a, wide), (&a, wide), (&b, tall)] {
+        let n = expected.len() as u64;
+        let before = r.counters();
+        assert_eq!(r.report(&sim, view, 1.).totals.draws, n);
+        assert_eq!(r.counters(), before);
+        let frame = r.frame(&sim, view, 1., target(view.id().0, 1));
+        assert_eq!(ranges(&frame), expected);
+        assert_eq!(uploads(&frame), if n == 3 { vec![1; 5] } else { vec![2] });
+        assert_eq!(r.report(&sim, view, 1.).totals.draws, n);
+        assert!(!r.wants_frame(&sim, view));
+    }
+    assert_eq!(sim.tick(), Tick(0));
+}
+
+#[test]
+fn reporting_rejections_with_no_records_skips_draw() {
+    let mut sim = crate::common::stage(0);
+    let mut view = visible_view(1, 96, 48);
+    let mut r = Renderer::new(Capabilities::default(), 1, 1);
+    let producer = Visible::default();
+    let reports = producer.reports.clone();
+    r.add(producer);
+    crate::common::advance(&mut r, &mut sim, &mut [&mut view], 0);
+    assert_eq!(r.report(&sim, &view, 1.).totals.draws, 0);
+    assert_eq!(reports.get(), 2);
+}
+
+#[test]
+fn scheduled_ranges_follow_resize_and_retry() {
+    use crate::common::{advance, stage, target};
+    let mut sim = stage(1);
+    let mut view = visible_view(1, 96, 48);
+    let mut r = Renderer::new(Capabilities::default(), 1, 1);
+    r.add(Visible::default());
+    advance(&mut r, &mut sim, &mut [&mut view], 0);
+    let passes = [
+        ScheduledPass::color().target(PassTarget::Color("small", [8, 8])),
+        ScheduledPass::color().clear_only(),
+        ScheduledPass::color(),
+    ];
+    let wide = &[(0, 6), (6, 12), (0, 18)][..];
+    let small = &[(0, 6), (6, 12), (0, 12)][..];
+    for (width, height, expected) in [
+        (96, 48, wide),
+        (96, 48, wide),
+        (64, 32, small),
+        (32, 64, &[(0, 6)][..]),
+        (16, 64, &[][..]),
+        (96, 48, wide),
+    ] {
+        if view.size_pixels() != [width, height] {
+            r.retire_resized_view_target(target(1, 1), view.id());
+            view.resize(
+                Size {
+                    width: width as f32 / 2.,
+                    height: height as f32 / 2.,
+                },
+                2.,
+            );
+            advance(&mut r, &mut sim, &mut [&mut view], 0);
+            assert!(r.wants_frame(&sim, &view));
+        }
+        #[cfg(debug_assertions)]
+        let (settled, sorts) = (!r.wants_frame(&sim, &view), r.blended_work()[1]);
+        let report = r.report_scheduled(&sim, &view, 1., &passes);
+        let frame = r.frame_scheduled(&sim, &view, 1., target(1, 1), &passes);
+        #[cfg(debug_assertions)]
+        if settled {
+            assert!(sorts > 0);
+            assert_eq!(r.blended_work()[1], sorts);
+        }
+        assert_eq!(ranges(&frame), expected.repeat(2));
+        assert_eq!(report.totals.draws, 2 * expected.len() as u64);
+        let items = expected
+            .iter()
+            .map(|(start, end)| (end - start) / 6)
+            .sum::<u32>();
+        assert_eq!(uploads(&frame), vec![1; items as usize]);
+        assert!(!r.wants_frame(&sim, &view));
+    }
+    r.rebuild(2);
+    let retry = r.frame_scheduled(&sim, &view, 1., target(1, 2), &passes);
+    assert_eq!(ranges(&retry), wide.repeat(2));
+    assert_eq!(uploads(&retry), [1; 5]);
+    assert_eq!(sim.tick(), Tick(0));
 }

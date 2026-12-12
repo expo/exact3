@@ -110,18 +110,7 @@ impl Renderer {
     /// # Panics
     /// As [`Renderer::frame`].
     pub fn report(&self, sim: &Sim, view: &View, phase: f32) -> LookReport {
-        let (seat, _) = self.seat(sim, view);
-        let passes = seat
-            .schedule
-            .first()
-            .map_or(&SCHEDULE[..], |_| &seat.schedule);
-        self.count_schedule(
-            sim,
-            view,
-            phase,
-            passes,
-            self.post.is_some_and(|(_, h)| h.filter.is_some()),
-        )
+        self.count_schedule(sim, view, phase, None)
     }
 
     /// As [`Renderer::report`], of a frame through the passes given: its totals
@@ -134,7 +123,7 @@ impl Renderer {
         phase: f32,
         passes: &[ScheduledPass],
     ) -> LookReport {
-        self.count_schedule(sim, view, phase, passes, true)
+        self.count_schedule(sim, view, phase, Some(passes))
     }
 
     fn count_schedule(
@@ -142,11 +131,16 @@ impl Renderer {
         sim: &Sim,
         view: &View,
         phase: f32,
-        passes: &[ScheduledPass],
-        lit: bool,
+        schedule: Option<&[ScheduledPass]>,
     ) -> LookReport {
+        let (seat, facts) = self.seat(sim, view);
+        let lit = schedule.is_some() || self.post.is_some_and(|(_, h)| h.filter.is_some());
+        let passes = schedule.unwrap_or(match seat.schedule.as_slice() {
+            [] => &SCHEDULE,
+            passes => passes,
+        });
         let phased = lit && self.blended.is_some();
-        let (id, (_, facts)) = (self.id(view), self.seat(sim, view));
+        let id = self.id(view);
         let math = self.view_math(&facts, phase);
         if let Some((pixel, grid)) = self
             .pixel
@@ -173,18 +167,23 @@ impl Renderer {
                 ..Totals::default()
             },
         };
-        let scopes = self.scopes(id);
+        let current = [None, Some(id)];
+        let scopes = self.scopes(&current);
         for slot in &self.slots {
-            for scope in &scopes {
-                if slot.store.len(*scope) == 0 && !slot.registered.report_empty {
+            for scope in scopes.iter() {
+                let records = slot.store.len(*scope);
+                if records == 0 && !slot.registered.report_empty {
                     continue;
                 }
-                report.totals.records += slot.store.len(*scope) as u64;
-                for pass in passes
+                report.totals.records += u64::from(records);
+                let drawing = if records == 0 { &[] } else { passes };
+                for pass in drawing
                     .iter()
-                    .filter(|pass| slot.registered.draws(pass, all))
+                    .filter(|pass| !pass.clear_only && slot.registered.draws(pass, all))
                 {
                     let mut counted = Pass {
+                        view_id: id,
+                        view_pixels: facts.pixels,
                         filter: self.post.and_then(|(_, hooks)| hooks.filter),
                         collected: None,
                         store: &slot.store,

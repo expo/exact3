@@ -111,7 +111,7 @@ impl Renderer {
         &self,
         passes: &[ScheduledPass],
         scopes: &[Scope],
-        pixels: [u32; 2],
+        (view_id, pixels): (ViewId, [u32; 2]),
         lit: bool,
     ) -> Vec<Vec<Plan>> {
         let passes = if FIXED { &SCHEDULE } else { passes };
@@ -210,6 +210,8 @@ impl Renderer {
                 let (mut batches, mut draws) = (Vec::new(), 0);
                 for scope in scopes.iter().filter(|scope| slot.store.len(**scope) > 0) {
                     let mut collect = Pass {
+                        view_id,
+                        view_pixels: pixels,
                         filter: if LIT && lit {
                             self.post.and_then(|(_, hooks)| hooks.filter)
                         } else {
