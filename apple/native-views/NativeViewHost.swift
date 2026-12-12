@@ -173,8 +173,8 @@ public final class ExactNativeEvents {
   }
 
   public func press() { emit(.activate, "") }
-  public func change(_ value: String) { emit(.controlChange, value) }
-  public func hover(_ over: Bool) { emit(over ? .hoverEnter : .hoverLeave, "") }
+  public func change(_ value: String) { emit(.controlchange, value) }
+  public func hover(_ over: Bool) { emit(over ? .hoverenter : .hoverleave, "") }
   public func focus() { emit(.focus, "") }
   public func blur() { emit(.blur, "") }
   public func key(_ chord: String) { emit(.key, chord) }
@@ -490,11 +490,11 @@ extension SessionView {
     (views[id] as? SceneNativeViewContainer)?.clipCorners(from: layer, hasClipRect: hasClipRect)
   }
 
-  func retireNativeView(_ view: UIView) {
+  func retireNativeViewChild(_ view: UIView) {
     (view as? SceneNativeViewContainer)?.teardown()
   }
 
-  func resetRecycledNativeView(_ view: UIView) {
+  func resetRecycledNativeViewChild(_ view: UIView) {
     (view as? SceneNativeViewContainer)?.resetRecycledNativeView()
   }
 
