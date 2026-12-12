@@ -717,3 +717,21 @@ fn fit_sheet_keeps_owner_and_refreshes_its_measurement_only_on_selected_routes()
     assert!(output.contains("refreshFitDetents") && output.contains("invalidateDetents()"));
     assert!(output.contains("[3] as [UInt32]") && output.contains("Bool { route != 0 }"));
 }
+
+#[test]
+fn box_shadow_transform_hook_is_emitted_only_when_selected() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(!plain.contains("syncBoxShadowTransformHook"));
+    assert!(!plain.contains("BoxShadow"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        box_shadow: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(wired.contains(
+        "@MainActor @inline(__always) func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ transform: CATransform3D) { view.syncBoxShadowTransform(id, transform) }"
+    ));
+}
