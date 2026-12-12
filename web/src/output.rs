@@ -107,13 +107,7 @@ pub(crate) fn publish(
     out: &Path,
     files: BTreeMap<String, Vec<u8>>,
 ) -> Result<Outcome, Box<Diagnostic>> {
-    publish_recorded(
-        out,
-        files,
-        None,
-        &mut Default::default(),
-        Measure::ExactBrotli,
-    )
+    publish_with_measure(out, files, Measure::ExactBrotli)
 }
 
 #[cfg(test)]
@@ -132,6 +126,14 @@ pub(crate) fn folded(name: &str) -> String {
     let fold = icu_casemap::CaseMapper::new();
     nfd.normalize(&fold.fold_string(&nfd.normalize(name)))
         .into_owned()
+}
+
+fn overlap(previous: &str, name: &str) -> Box<Diagnostic> {
+    Box::new(refusal(
+        crate::diagnostic::INPUT,
+        format!("Publication paths overlap: {previous} and {name}"),
+        "Choose output paths that differ on a case-insensitive filesystem",
+    ))
 }
 
 /// Check before generated documents enter the file map or reach staging.
@@ -160,12 +162,7 @@ pub(crate) fn check_document_assets(
         let fdoc = folded(doc);
         for (end, _) in fdoc.match_indices('/') {
             if let Some(previous) = keys.get(&fdoc[..end]) {
-                return Err(refusal(
-                    crate::diagnostic::INPUT,
-                    format!("Publication paths overlap: {previous} and {doc}"),
-                    "Choose output paths that differ on a case-insensitive filesystem",
-                )
-                .into());
+                return Err(overlap(previous, doc));
             }
         }
     }
@@ -179,15 +176,13 @@ pub(crate) fn publish_recorded(
     assets: &mut crate::assets::Cache,
     measure: Measure,
 ) -> Result<Outcome, Box<Diagnostic>> {
+    let mut assets: BTreeMap<_, _> = assets
+        .values_mut()
+        .map(|fp| (fp.published_path.clone(), fp))
+        .collect();
     let names: BTreeSet<_> = files.keys().chain(assets.keys()).cloned().collect();
     let mut keys = BTreeMap::new();
-    let overlap = |previous, name| {
-        Box::new(refusal(
-            crate::diagnostic::INPUT,
-            format!("Publication paths overlap: {previous} and {name}"),
-            "Choose output paths that differ on a case-insensitive filesystem",
-        ))
-    };
+
     for name in &names {
         if let Some(previous) = keys.insert(folded(name), name) {
             return Err(overlap(previous, name));
@@ -234,19 +229,15 @@ pub(crate) fn publish_recorded(
     // skips Brotli compression altogether (`LLP 1243.001` D1).
     let mut revisions: BTreeMap<&str, String> = BTreeMap::new();
     let mut distinct_blobs: BTreeMap<String, &[u8]> = BTreeMap::new();
-    for name in &names {
-        if let Some(bytes) = files.get(name) {
-            let revision = assets.get(name).map_or_else(
-                || format!("{:x}", Sha256::digest(bytes)),
-                |asset| asset.digest.clone(),
-            );
-            if measure == Measure::ExactBrotli {
-                distinct_blobs
-                    .entry(revision.clone())
-                    .or_insert(bytes.as_slice());
-            }
-            revisions.insert(name.as_str(), revision);
+    for (name, bytes) in &files {
+        let revision = assets.get(name).map_or_else(
+            || format!("{:x}", Sha256::digest(bytes)),
+            |asset| asset.digest.clone(),
+        );
+        if measure == Measure::ExactBrotli {
+            distinct_blobs.entry(revision.clone()).or_insert(bytes);
         }
+        revisions.insert(name, revision);
     }
     let (compressed, compression_bytes) = match measure {
         Measure::ExactBrotli => measure_brotli_parallel(distinct_blobs.into_iter().collect())?,
@@ -278,14 +269,7 @@ pub(crate) fn publish_recorded(
             let revision = revisions
                 .remove(name.as_str())
                 .expect("precomputed revision for in-memory file");
-            let brotli = match measure {
-                Measure::ExactBrotli => Some(
-                    *compressed
-                        .get(&revision)
-                        .expect("measured Brotli for distinct digest"),
-                ),
-                Measure::RawOnly => None,
-            };
+            let brotli = (measure == Measure::ExactBrotli).then(|| compressed[&revision]);
             OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -298,15 +282,10 @@ pub(crate) fn publish_recorded(
                 .as_ref()
                 .expect("only a retained asset can lack file bytes");
             let (raw, cached_brotli) = asset.reuse(&path).map_err(write_refusal)?;
-            let brotli = match measure {
-                Measure::ExactBrotli => match cached_brotli {
-                    Some(size) => Some(size),
-                    None => {
-                        let bytes = std::fs::read(&path).map_err(write_refusal)?;
-                        Some(brotli_bytes(&bytes)?)
-                    }
-                },
-                Measure::RawOnly => None,
+            let brotli = match (measure, cached_brotli) {
+                (Measure::RawOnly, _) => None,
+                (_, Some(size)) => Some(size),
+                (_, None) => Some(brotli_bytes(&std::fs::read(&path).map_err(write_refusal)?)?),
             };
             (raw, brotli, asset.digest.clone())
         };

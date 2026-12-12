@@ -53,7 +53,7 @@ pub struct DevServer {
     port: u16,
     generation: u64,
     retained: Vec<PathBuf>,
-    session: contract::CompileSession,
+    session: exact_static_web::DevSession,
     state: Arc<RwLock<ActiveState>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -102,7 +102,7 @@ impl DevServer {
             port,
             generation: 0,
             retained: Vec::new(),
-            session: contract::CompileSession::new(),
+            session: Default::default(),
             state,
             stop,
             worker: Some(worker),
@@ -127,7 +127,7 @@ impl DevServer {
         let gen = self.generation;
         let revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let envelope = exact_static_web::build_in_session(
+        let envelope = exact_static_web::build_dev(
             &exact_static_web::Build {
                 app: self.app.clone(),
                 out: out.clone(),
@@ -135,7 +135,6 @@ impl DevServer {
                 fragment: None,
             },
             &mut self.session,
-            exact_static_web::Measure::RawOnly,
         );
         if envelope.verdict == Verdict::Pass {
             let routes = read_routes(&out);

@@ -124,25 +124,6 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-/// Build a view of `cache` keyed by `published_path` for `output::publish_recorded` /
-/// `output::check_document_assets`, avoiding key mismatches between authored and published paths.
-pub(crate) fn by_published_path(cache: &Cache) -> Cache {
-    cache
-        .values()
-        .map(|fp| (fp.published_path.clone(), fp.clone()))
-        .collect()
-}
-
-/// Sync updated `Emitted` hard-link metadata from a `published_path`-keyed map back to the
-/// authored-path incremental cache.
-pub(crate) fn sync_published_back(authored: &mut Cache, published: &Cache) {
-    for fp in authored.values_mut() {
-        if let Some(updated) = published.get(&fp.published_path) {
-            fp.emitted = updated.emitted.clone();
-        }
-    }
-}
-
 fn local_asset_literal(s: &str) -> bool {
     if s.starts_with("//") {
         return false;
