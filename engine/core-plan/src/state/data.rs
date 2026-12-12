@@ -39,15 +39,25 @@ pub(super) fn failure_readers(plan: &Plan) -> Vec<usize> {
     readers.into_iter().collect()
 }
 
-pub(super) fn sources(
+impl State {
+    // Failure readers occupy the last resource cells before the mutation rows.
+    pub(super) fn failure_cell(&self, index: usize) -> Option<usize> {
+        let readers = self.data.as_ref()?.failure_readers();
+        let offset = readers.binary_search(&index).ok()?;
+        Some(self.mutation_start - readers.len() + offset)
+    }
+}
+
+pub(super) fn sources<const SELECT: u32>(
     state: &mut State,
     core: &mut CoreSession,
+    pages: usize,
     mutations: usize,
 ) -> Result<(), String> {
     if let Some(data) = &state.data {
-        for index in 0..data.resources() {
+        for stand_in in data.resources().stand_ins() {
             for value in [
-                data.stand_in(index).clone(),
+                stand_in.clone(),
                 Value::Bool(false),
                 Value::Bool(false),
                 Value::Bool(false),
@@ -56,6 +66,22 @@ pub(super) fn sources(
                     .graph
                     .source(core, value)
                     .map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        if SELECT & crate::PAGINATED != 0 {
+            for _ in 0..pages {
+                for value in [
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::NONE,
+                ] {
+                    state
+                        .graph
+                        .source(core, value)
+                        .map_err(|e| format!("{e:?}"))?;
+                }
             }
         }
         for _ in data.failure_readers() {
@@ -112,7 +138,7 @@ pub(super) fn ask(
     state: &State,
     resource: usize,
     scope: &mut dyn Scope,
-    force: bool,
+    demand: Demand,
     prior: Option<&Question>,
 ) -> Result<Option<Question>, Trap> {
     let data = state.data.as_ref().ok_or(Trap::Malformed { pc: 0 })?;
@@ -121,12 +147,22 @@ pub(super) fn ask(
         plan,
         state.run.ok_or(Trap::Malformed { pc: 0 })?,
         scope,
-        force,
+        demand,
         prior,
     )
 }
 
-pub(super) fn boot_question(
+fn tail_flags<const SELECT: u32>(
+    question: &Question,
+) -> Option<[Value; exact_core_data::PAGE_CELLS]> {
+    if SELECT & crate::PAGINATED != 0 {
+        question.page_flags()
+    } else {
+        None
+    }
+}
+
+pub(super) fn boot_question<const SELECT: u32>(
     plan: &Plan,
     state: &mut State,
     changes: &BTreeMap<usize, Value>,
@@ -135,7 +171,7 @@ pub(super) fn boot_question(
 ) -> Result<(), String> {
     let mut scope = Image::<true>::new(state, changes);
     scope.questions = Some(questions);
-    let question = ask(plan, state, resource, &mut scope, false, None)
+    let question = ask(plan, state, resource, &mut scope, Demand::Observe, None)
         .map_err(|e| format!("resource {resource}: {e:?}"))?;
     let reads = scope.reads;
     if let Some(question) = question {
@@ -149,7 +185,13 @@ pub(super) fn boot_question(
         state.graph.slots[cell(plan, resource, Failed)].value = Value::Bool(question.failed());
         state.graph.slots[cell(plan, resource, Current)].value =
             Value::Bool(data.question_current(resource, &question));
-        if let Some(index) = data.failure_cell(resource) {
+        if let Some(flags) = tail_flags::<SELECT>(&question) {
+            let start = data.cell(resource, ResourcePart::HasMore);
+            for (offset, value) in flags.into_iter().enumerate() {
+                state.graph.slots[start + offset].value = value;
+            }
+        }
+        if let Some(index) = state.failure_cell(resource) {
             state.graph.slots[index].value =
                 exact_core_data::Failure::option(data.cause(resource, &question));
         }
@@ -199,7 +241,7 @@ pub(super) fn stage_flags(
     Ok(())
 }
 
-pub(super) fn stage_question(
+pub(super) fn stage_question<const SELECT: u32>(
     plan: &Plan,
     state: &State,
     turn: &mut Turn<'_>,
@@ -220,7 +262,20 @@ pub(super) fn stage_question(
         question.failed(),
         data.question_current(resource, question),
     )?;
-    if let Some(index) = data.failure_cell(resource) {
+    if let Some(flags) = tail_flags::<SELECT>(question) {
+        let start = data.cell(resource, ResourcePart::HasMore);
+        for (offset, value) in flags.into_iter().enumerate() {
+            candidate.stage(
+                &state.graph,
+                turn,
+                start + offset,
+                value,
+                affected,
+                exact_core_eval::equivalent,
+            )?;
+        }
+    }
+    if let Some(index) = state.failure_cell(resource) {
         candidate.stage(
             &state.graph,
             turn,
@@ -261,6 +316,20 @@ pub(super) fn stage_question(
     }
     if question.list_changed() {
         let index = cell(plan, resource, ResourcePart::Value);
+        if const { SELECT & crate::PAGINATED != 0 } {
+            if let Some(lengths) = question.page_lengths() {
+                // An empty append and an equal-length refresh also replace
+                // the page chain. Each landing owns a fresh set of lengths.
+                return candidate.stage(
+                    &state.graph,
+                    turn,
+                    index,
+                    lengths,
+                    affected,
+                    exact_core_eval::same,
+                );
+            }
+        }
         let turn_value = Value::Bool(state.graph.slots[index].value != Value::Bool(true));
         candidate.stage(
             &state.graph,
@@ -295,7 +364,7 @@ pub(super) fn stage_reply(
         answer.is_err(),
         current,
     )?;
-    if let Some(index) = state.data.as_ref().and_then(|d| d.failure_cell(resource)) {
+    if let Some(index) = state.failure_cell(resource) {
         candidate.stage(
             &state.graph,
             turn,
@@ -354,14 +423,6 @@ impl<const SELECT: u32> Session<true, SELECT> {
         data.aggregate(family, None)
     }
 
-    pub fn resource_value(&self, index: usize) -> Option<&Value> {
-        let state = self.state.as_ref()?;
-        self.plan.resources.get(index)?;
-        if let Some(value) = state.data.as_ref().and_then(|d| d.aggregate(index, None)) {
-            return Some(value);
-        }
-        Some(&state.graph.slots[cell(&self.plan, index, ResourcePart::Value)].value)
-    }
     /// The canonical asked arguments currently held for root resource `index`, if any.
     pub fn resource_asked(&self, index: usize) -> Option<&[Value]> {
         self.state.as_ref()?.data.as_ref()?.resource_asked(index)
@@ -410,31 +471,6 @@ impl<const SELECT: u32> Session<true, SELECT> {
             .is_some_and(|(data, target)| data.is_http(target))
     }
 
-    /// A reply decoded against the value its resource holds.
-    pub(super) fn decode_held(&self, cap: Capability, body: &[u8]) -> Option<Value> {
-        let target = self.work_target(cap)?;
-        let held = match target {
-            exact_core_data::Target::Resource(index) => self.resource_value(index),
-            exact_core_data::Target::Member { family, id } => {
-                self.state.as_ref()?.data.as_ref()?.member_value(family, id)
-            }
-            _ => None,
-        };
-        self.state
-            .as_ref()?
-            .data
-            .as_ref()?
-            .decode(&self.plan, target, body, held)
-    }
-
-    pub fn body_failure(&self, target: crate::WorkTarget, body: &[u8]) -> crate::WorkFailure {
-        self.state
-            .as_ref()
-            .and_then(|s| s.data.as_ref())
-            .expect("live ticket")
-            .body_failure(&self.plan, target, body)
-    }
-
     pub fn take_cancelled(&mut self) -> Vec<u64> {
         self.state
             .as_mut()
@@ -462,6 +498,15 @@ impl<const SELECT: u32> Session<true, SELECT> {
         let data = self.state.as_ref()?.data.as_ref()?;
         let target = data.target(cap)?;
         (!data.is_http(target)).then(|| data.reply_type(&self.plan, target))
+    }
+
+    /// A live module call can fill only the space left by the retained pages.
+    #[inline]
+    pub fn call_page_budget(&self, cap: Capability) -> Option<(u64, usize)> {
+        if SELECT & crate::PAGINATED == 0 {
+            return None;
+        }
+        self.state.as_ref()?.data.as_ref()?.page_budget(cap)
     }
 
     /// Waiting sends exclude the in-flight head.
@@ -586,6 +631,17 @@ impl<const SELECT: u32> Session<true, SELECT> {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn resource_value(&self, index: usize) -> Option<&Value> {
+        if !DATA {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        self.plan.resources.get(index)?;
+        if let Some(value) = state.data.as_ref().and_then(|d| d.aggregate(index, None)) {
+            return Some(value);
+        }
+        Some(&state.graph.slots[cell(&self.plan, index, ResourcePart::Value)].value)
+    }
     pub fn due(&self) -> Option<(f64, crate::Due)> {
         let state = self.state.as_ref()?;
         let data = if DATA {
@@ -743,7 +799,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     &Context::default(),
                     |_, _| {
                         Ok(ActionIntents {
-                            refresh: BTreeSet::from([resource]),
+                            demands: BTreeMap::from([(resource, Demand::Refresh)]),
                             ..Default::default()
                         })
                     },

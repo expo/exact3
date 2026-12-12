@@ -128,7 +128,12 @@ fn reads<'a>(plan: &'a Plan, code: &[u8]) -> Reads<'a> {
             | O::PendingResource
             | O::PendingMutation
             | O::FailedResource
-            | O::FailureResource => {
+            | O::FailureResource
+            | O::HasMoreResource
+            | O::CappedResource
+            | O::PendingMoreResource
+            | O::FailedMoreResource
+            | O::FailureMoreResource => {
                 stack.push(if pushed.is_some() || loaded.is_some() {
                     vec![i]
                 } else {

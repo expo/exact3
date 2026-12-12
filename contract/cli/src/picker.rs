@@ -220,7 +220,9 @@ fn missing_targets(file: &File) -> Vec<CompileError> {
                 | Stmt::Assign { .. }
                 | Stmt::Command { .. }
                 | Stmt::Send { .. }
-                | Stmt::Refresh { .. } => {}
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
             }
         }
     }

@@ -302,6 +302,9 @@ fn eval_ast_stmts(
                 let vs = eval_ast_list(arena, ctx, args)?;
                 eff.push((pc, EffectObs::Send(mid, source.clone(), vs)));
             }
+            Stmt::More { .. } | Stmt::Retry { .. } => {
+                return Err("resource pagination outside Stage 2".into())
+            }
             Stmt::Refresh { target, .. } => {
                 let &rid = ctx
                     .px

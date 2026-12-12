@@ -104,7 +104,9 @@ fn stmts(body: &[Stmt], targets: &Targets<'_>, ambiguous: &BTreeSet<Span>, sink:
             | Stmt::Assign { .. }
             | Stmt::Command { .. }
             | Stmt::Send { .. }
-            | Stmt::Refresh { .. } => {}
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }

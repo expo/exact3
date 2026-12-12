@@ -52,6 +52,8 @@ struct Table {
     component_extension: bool,
     #[serde(default)]
     component_frames_extension: bool,
+    #[serde(default)]
+    paginated_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -65,6 +67,7 @@ struct Field {
 struct Opcode {
     name: String,
     operands: Vec<String>,
+    format_extension: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -272,33 +275,15 @@ fn validate(schema: &Schema) {
         .iter()
         .position(|t| t.format_extension)
         .unwrap();
-    let comp = schema
-        .tables
-        .iter()
-        .position(|t| t.component_extension)
-        .unwrap();
-    let frames = schema
-        .tables
-        .iter()
-        .position(|t| t.component_frames_extension)
-        .unwrap_or(schema.tables.len());
-    assert_eq!(comp, base_len + 1, "format: one list_maxima extension");
     for (i, t) in schema.tables.iter().enumerate() {
         assert_eq!(
             t.format_extension,
             i >= base_len,
             "format: trailing extensions"
         );
-        assert_eq!(
-            t.component_extension,
-            i >= comp,
-            "format: component extensions"
-        );
-        assert_eq!(
-            t.component_frames_extension,
-            i >= frames,
-            "format: component frames extensions"
-        );
+        assert!(!t.component_frames_extension || t.component_extension);
+        assert!(!t.component_extension || t.format_extension);
+        assert!(!t.paginated_extension || (t.format_extension && !t.component_extension));
         assert!(
             !t.omit_empty_tail || i + 1 == base_len,
             "format: omit_empty_tail"
@@ -335,7 +320,21 @@ fn validate(schema: &Schema) {
         assert_eq!(set.len(), values.len(), "format: enum `{name}` duplicates");
     }
     let mut ops = BTreeSet::new();
+    let mut extensions = false;
     for op in &schema.opcodes {
+        if let Some(table) = &op.format_extension {
+            assert!(
+                schema
+                    .tables
+                    .iter()
+                    .any(|t| t.format_extension && t.name == *table),
+                "format: opcode {} names unknown extension {table}",
+                op.name
+            );
+            extensions = true;
+        } else {
+            assert!(!extensions, "format: extension opcodes must be trailing");
+        }
         assert!(
             ops.insert(&op.name),
             "format: duplicate opcode `{}`",
@@ -452,7 +451,7 @@ fn main() {
         .as_array()
         .expect("format declares tables")
         .iter()
-        .map(|t| format_digest::table_digest(t.clone()))
+        .map(|t| format_digest::table_digest(t, &value["opcodes"]))
         .collect();
 
     let mut w = String::new();
@@ -674,6 +673,17 @@ fn main() {
     let _ = writeln!(
         w,
         "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
+    );
+    let pages = schema
+        .opcodes
+        .iter()
+        .filter(|op| op.format_extension.as_deref() == Some("resource_pages"))
+        .map(|op| format!("Opcode::{}", op.name))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let _ = writeln!(
+        w,
+        "    fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
     );
     let _ = writeln!(w, "    /// The operand layout.");
     let _ = writeln!(

@@ -49,6 +49,8 @@ mod match_arms;
 mod media;
 mod mutations;
 mod owned;
+mod pages;
+pub use pages::page_status;
 mod payload;
 mod persist;
 /// Router declaration checking and compile-time path expansion (LLP 1038 D2/D3).
@@ -324,6 +326,7 @@ pub struct Scope {
     // Bare reads and status calls still use the ordinary frames.
     write_ids: Vec<(Span, u32)>,
     action_captures: Option<Arc<[usize]>>,
+    paginated: Arc<[u32]>,
 }
 
 impl Scope {
@@ -603,11 +606,8 @@ impl Types {
         }
         let mut scope = Scope {
             component: Arc::from(c.name.as_str()),
-            action_captures: c
-                .actions
-                .iter()
-                .any(|a| calls::capture_count(a) > 0)
-                .then(|| c.actions.iter().map(calls::capture_count).collect()),
+            action_captures: calls::captures(c),
+            paginated: pages::indices(c),
             ..Scope::default()
         };
         scope.push(names);

@@ -375,6 +375,21 @@ impl<'b, P: Numbers> Reader<'b, P> {
         }
     }
 
+    #[inline(always)]
+    fn child(
+        &mut self,
+        slot: usize,
+        shape: &Shape,
+        depth: usize,
+        held: Option<&Value>,
+    ) -> Result<Got, CoreFault> {
+        let parent = self.numbers;
+        self.numbers = parent.child(slot);
+        let value = self.project(shape, depth, held);
+        self.numbers = parent;
+        value
+    }
+
     /// The value at the cursor as `shape` selects it, as the current engine projects it;
     /// where it is identical to `held`, `held` itself.
     pub(crate) fn project(
@@ -390,7 +405,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
                 Some(Value::Option(Some(v))) => Some(&**v),
                 _ => None,
             };
-            let value = self.project(inner, depth, kept)?;
+            let value = self.child(0, inner, depth, kept)?;
             return Ok(match (value, held) {
                 (Some(v), Some(h @ Value::Option(Some(k)))) if identical(&v, k) => Some(h.clone()),
                 (v, _) => v.map(Value::some),
@@ -439,7 +454,8 @@ impl<'b, P: Numbers> Reader<'b, P> {
                     if failed {
                         return reader.skip(depth + 1);
                     }
-                    let Some(mut v) = reader.project(inner, depth + 1, kept.get(cursor))? else {
+                    reader.numbers.element(i)?;
+                    let Some(mut v) = reader.child(0, inner, depth + 1, kept.get(cursor))? else {
                         failed = true;
                         if P::FLAT_FAILURE {
                             let (slot, expected, actual) = reader.wrong_field.take().map_or(
@@ -540,6 +556,8 @@ impl<'b, P: Numbers> Reader<'b, P> {
             }
             (Shape::Record(fields), b'{') => {
                 self.open(depth)?;
+                // An absent optional field still occupies one slot in the record.
+                self.numbers.charge(fields.len(), 0)?;
                 // A record of up to eight fields reads its names and values in place.
                 let mut names: Vec<&str> = Vec::new();
                 let mut short = [""; 8];
@@ -570,7 +588,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
                     |reader, index| match index {
                         Some(i) => {
                             let k = kept.and_then(|k| k.get(i));
-                            let v = reader.project(&fields[i].1, depth + 1, k)?;
+                            let v = reader.child(i, &fields[i].1, depth + 1, k)?;
                             found[i] = Some(v.ok_or_else(|| reader.wrong_kind));
                             Ok(())
                         }
@@ -632,6 +650,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
         let limit = self.limit;
         let (mut len, mut out) = (0usize, None::<String>);
         self.json.string(|part| {
+            self.numbers.charge(0, part.len())?;
             if part.len() > limit - len {
                 return Err(Bad);
             }
@@ -860,7 +879,7 @@ fn json_kind(byte: u8) -> &'static str {
 
 mod bound;
 pub use bound::MappedFieldFailure;
-pub(crate) use bound::{conforms_spelled, select_mapped, Converted, Numbers, Spelled};
+pub(crate) use bound::{conforms_spelled, select_mapped, Converted, Limit, Numbers, Page, Spelled};
 
 #[cfg(all(test, debug_assertions))]
 mod tests;

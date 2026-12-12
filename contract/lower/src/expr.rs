@@ -538,6 +538,20 @@ fn compile_call(
         }
         return Ok(Ty::Option(Box::new(Ty::Record("Failure".into()))));
     }
+    if let Some(op) = contract_types::page_status(name) {
+        let [Expr::Ident(target, _)] = args else {
+            return err("lower-pages-status", "name one paginated resource", span);
+        };
+        let Some((Ref::Resource(i), _)) = scope.lookup(target) else {
+            return err("lower-pages-status", "name a paginated resource", span);
+        };
+        asm.op(op, &[exact_plan::asm::Arg::Idx(l.resources[i as usize].0)]);
+        return Ok(if op == Opcode::FailureMoreResource {
+            Ty::Option(Box::new(Ty::Record("Failure".into())))
+        } else {
+            Ty::Bool
+        });
+    }
     if name == "current" {
         // Typed already: one name, a resource (LLP 1161.001 D2).
         let [Expr::Ident(target, _)] = args else {

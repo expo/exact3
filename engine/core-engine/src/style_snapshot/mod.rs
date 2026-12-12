@@ -96,6 +96,7 @@ pub(super) struct EvalState {
     pub(super) slots: Vec<Value>,
     pub(super) resources: Vec<Option<Value>>,
     pub(super) resource_is_placeholder: Vec<bool>,
+    tail: HashMap<usize, [Value; 5]>,
     pub(super) pending_resources: Vec<bool>,
     pub(super) current_resources: Vec<bool>,
     pub(super) failed_resources: Vec<Option<String>>,
@@ -364,11 +365,35 @@ impl Scope for DevScope<'_> {
                 ResourcePart::Pending => Opcode::PendingResource,
                 ResourcePart::Failed => Opcode::FailedResource,
                 ResourcePart::Current => Opcode::CurrentResource,
+                ResourcePart::HasMore => Opcode::HasMoreResource,
+                ResourcePart::Capped => Opcode::CappedResource,
+                ResourcePart::PendingMore => Opcode::PendingMoreResource,
+                ResourcePart::FailedMore => Opcode::FailedMoreResource,
+                ResourcePart::FailureMore => Opcode::FailureMoreResource,
             };
             reads.push((op, u64::from(index)));
         }
         let i = index as usize;
         match part {
+            ResourcePart::HasMore
+            | ResourcePart::Capped
+            | ResourcePart::PendingMore
+            | ResourcePart::FailedMore
+            | ResourcePart::FailureMore => {
+                let cell = part as usize - ResourcePart::HasMore as usize;
+                Ok(self
+                    .state
+                    .tail
+                    .get(&i)
+                    .map(|flags| flags[cell].clone())
+                    .unwrap_or_else(|| {
+                        if matches!(part, ResourcePart::FailureMore) {
+                            Value::NONE
+                        } else {
+                            Value::Bool(false)
+                        }
+                    }))
+            }
             ResourcePart::Value => Ok(self
                 .state
                 .resources
@@ -1000,6 +1025,14 @@ where
             .is_some()
             .then(|| Routes::new(&authored).map(Rc::new))
             .transpose()?;
+        let tail = authored
+            .resource_pages
+            .iter()
+            .filter_map(|row| {
+                let name = authored.str(authored.resource(row.resource).name);
+                Some((row.resource.0 as usize, session.resource_tail(name)?))
+            })
+            .collect();
         let authored_arc = Arc::new(authored);
         let index = Rc::new(PlanIndex::new(Arc::clone(&authored_arc)));
         let mut eval = EvalState {
@@ -1007,6 +1040,7 @@ where
             resources,
             resource_is_placeholder,
             pending_resources,
+            tail,
             current_resources,
             failed_resources,
             pending_mutations,
@@ -1203,6 +1237,7 @@ pub fn project_static_snapshot_indexed(
         resource_is_placeholder,
         pending_resources,
         current_resources,
+        tail: HashMap::new(),
         failed_resources: vec![None; plan.resources.len()],
         pending_mutations: vec![false; plan.mutations.len()],
         mutation_failures: vec![Value::NONE; plan.mutations.len()],

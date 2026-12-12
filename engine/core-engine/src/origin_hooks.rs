@@ -36,6 +36,7 @@ impl CoreEngine {
             .with_viewport()
             .with_host_facts()
             .with_members()
+            .with_pages()
             .with_accounts();
         let property_mask = (base.property_mask & !TABS) | tabs(&plan) | IMAGES;
         let links = Links {

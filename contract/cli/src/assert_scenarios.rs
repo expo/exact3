@@ -665,11 +665,13 @@ fn check_stmts_purity<'a>(
                     span,
                 ));
             }
-            Stmt::Refresh { target: res, .. } => {
+            Stmt::Refresh { target: res, .. }
+            | Stmt::More { target: res, .. }
+            | Stmt::Retry { target: res, .. } => {
                 return Err(assert_err(
                     "assert-action-effectful",
                     format!(
-                        "action `{}.{action_name}` refreshes `{res}` and cannot run in pure `assert`",
+                        "action `{}.{action_name}` requests `{res}` and cannot run in pure `assert`",
                         target.name
                     ),
                     span,
@@ -831,7 +833,7 @@ fn stmts_use_route(stmts: &[Stmt], rslot: &str) -> bool {
         Stmt::MatchArms { subject, arms, .. } => {
             expr_uses_route(subject, rslot) || arms.iter().any(|a| stmts_use_route(&a.body, rslot))
         }
-        Stmt::Refresh { .. } => false,
+        Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => false,
     })
 }
 

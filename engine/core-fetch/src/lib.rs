@@ -1,7 +1,7 @@
 //! The declared HTTP source link for format-6 plans.
 #![forbid(unsafe_code)]
 
-use exact_core_data::{Failure, FetchLink, HttpRequest};
+use exact_core_data::{Answer, Failure, FetchLink, HttpRequest};
 use exact_js_value::{PlanShapes, Shape};
 
 mod select;
@@ -16,7 +16,7 @@ use std::fmt::Write;
 
 pub const FETCHES: FetchLink = FetchLink {
     request,
-    sealed_request: Some(request_sealed),
+    page: None,
     reply,
     failure: None,
 };
@@ -36,26 +36,11 @@ fn failure(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> exact_cor
     }
 }
 
-fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Result<HttpRequest, Failure> {
-    request_with_secrets(plan, row, args, |_| None)
-}
-
-fn request_sealed(
+fn request(
     plan: &Plan,
     row: &FetchesRow,
     args: &[Value],
-    seal: &str,
-) -> Result<HttpRequest, Failure> {
-    request_with_secrets(plan, row, args, |name| {
-        Some(format!("\u{1}{seal}{name}\u{1}"))
-    })
-}
-
-fn request_with_secrets(
-    plan: &Plan,
-    row: &FetchesRow,
-    args: &[Value],
-    secret: impl Fn(&str) -> Option<String>,
+    seal: Option<&str>,
 ) -> Result<HttpRequest, Failure> {
     let source = plan.str(plan.sources[row.source.0 as usize].name);
     let fields: Vec<_> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
@@ -78,7 +63,7 @@ fn request_with_secrets(
     let mut headers = Vec::new();
     for (name, expression) in plan.fetch_parts(row.headers) {
         let value = expand(expression, |part| match part.strip_prefix("secret:") {
-            Some(secret_name) => secret(secret_name),
+            Some(secret_name) => seal.map(|seal| format!("\u{1}{seal}{secret_name}\u{1}")),
             None => argument(part),
         })
         .ok_or_else(|| Failure::new("refused", &format!("{source}: the kept secret `` its header `{name}` names is absent or not granted, so nothing was sent"), ""))?;
@@ -184,6 +169,74 @@ fn encode_json(json: &Json, out: &mut String) {
             out.push('}');
         }
         value => out.push_str(&value.to_string()),
+    }
+}
+
+pub const fn with_pages(link: FetchLink) -> FetchLink {
+    FetchLink {
+        page: Some(if link.failure.is_some() {
+            page::<true>
+        } else {
+            page::<false>
+        }),
+        ..link
+    }
+}
+
+fn page<const REPORT: bool>(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+    budget: (u64, usize),
+) -> Answer {
+    let left = std::cell::Cell::new(Ok(budget));
+    let (value, _) = with_selection(plan, row, ty, None, |sel| {
+        select::select_with(
+            body,
+            sel,
+            select::Page {
+                plan,
+                ty,
+                left: &left,
+            },
+        )
+    });
+    let source = || plan.str(plan.sources[row.source.0 as usize].name);
+    let shape = |why: String| Failure::new("shape", &format!("{}: {why}", source()), "");
+    match (left.get(), value) {
+        (Err(select::Limit::Aggregate), _) => Err(Failure::page_limit()),
+        (Ok(_), Some(v)) if v.conforms(plan, ty) => Ok(v),
+        _ if !REPORT => Err(Failure::unspecified()),
+        (Err(select::Limit::List(maximum)), _) => Err(shape(format!(
+            "list exceeds the declared maximum {maximum}"
+        ))),
+        (Ok(_), Some(v)) => Err(shape(exact_plan::mismatch(plan, &v, ty))),
+        (Ok(_), None) => {
+            use exact_js_value::declared::{graphql_error, pointer};
+            let json: Json = serde_json::from_slice(body).map_err(|e| {
+                Failure::new(
+                    "error",
+                    &format!("{}: the reply is not JSON: {e}", source()),
+                    "",
+                )
+            })?;
+            if plan.str(row.body) == "graphql" {
+                if let Some((message, code)) = graphql_error(&json) {
+                    return Err(Failure::new(
+                        "error",
+                        &format!("{}: {message}", source()),
+                        &code,
+                    ));
+                }
+            }
+            let path = plan.str(row.pointer);
+            Err(shape(if pointer(&json, path).is_none() {
+                format!("the reply has nothing at `{path}`")
+            } else {
+                format!("the reply does not match {}", plan.str(plan.type_(ty).name))
+            }))
+        }
     }
 }
 

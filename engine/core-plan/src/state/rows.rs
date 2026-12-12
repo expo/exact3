@@ -121,6 +121,7 @@ pub(crate) struct Program<'a> {
         &'a dyn exact_core_data::Book,
         &'a BTreeMap<usize, exact_core_data::Question>,
     )>,
+    pub page_append: Option<append::Link>,
     pub theme: Option<crate::ThemeLink>,
     /// Some body of the plan reads an occurrence's index.
     pub positions: bool,
@@ -493,9 +494,7 @@ impl Program<'_> {
         positions: bool,
     ) -> Result<(Vec<Node<Value>>, Rows), Trap> {
         let (region, path, context) = at;
-        let (items, subject) = reading(scope, |scope| {
-            (self.links.occurrences)(self.program, p, region, scope, &Fresh)
-        })?;
+        let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &Fresh))?;
         let mut rows = Rows {
             region,
             path: path.into(),
@@ -560,29 +559,6 @@ impl Recurring<'_> {
     fn visit(&self) {
         #[cfg(debug_assertions)]
         self.1.set(self.1.get() + 1);
-    }
-}
-impl exact_core_regions::template::Kept for Recurring<'_> {
-    /// Reads the occurrence `stands` read at the same index, so it counts no visit.
-    fn identity(&self, index: usize, key: &Value) -> Option<String> {
-        let k = self.0.kept.get(index)?;
-        equivalent(&k.key, key).then(|| k.identity.clone())
-    }
-    fn stands(&self, index: usize, item: &Value) -> Option<usize> {
-        let k = self.0.kept.get(index)?;
-        self.visit();
-        (k.own && identical(&k.item, item)).then_some(k.key_bytes)
-    }
-    fn at(&self, index: usize) -> &str {
-        self.visit();
-        &self.0.kept[index].identity
-    }
-    fn unique_len(&self) -> Option<usize> {
-        (!self.0.duplicates && self.0.width == Some(1) && !self.0.positions)
-            .then_some(self.0.kept.len())
-    }
-    fn identity_index(&self, id: &str) -> Option<usize> {
-        self.0.at.get(id).copied()
     }
 }
 
@@ -925,7 +901,7 @@ impl Rows {
             }
             let kept = Recurring(self, Default::default());
             let (items, subject) = reading(scope, |scope| {
-                (program.links.occurrences)(program.program, p, self.region, scope, &kept)
+                program.occurrences(p, self.region, scope, &kept)
             })?;
             patch.subject = Some(subject);
             turn.table_work().count(|c| {

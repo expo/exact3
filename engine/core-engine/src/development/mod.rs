@@ -1109,9 +1109,16 @@ where
         Ok(edit.changed_lines())
     }
 
-    /// Observe whether any visible host node in `visible` evaluates `FailedResource`/
-    /// `FailureResource` (for `resource`) or `FailedMutation`/`FailureMutation` (for `mutation`)
-    /// while that target is currently failed.
+    /// Whether the current request is extending the committed page chain.
+    pub fn pending_more(&self, name: &str) -> bool {
+        self.session
+            .as_ref()
+            .and_then(|session| session.resource_tail(name))
+            .is_some_and(|[_, _, pending, _, _]| pending == exact_plan::Value::Bool(true))
+    }
+
+    /// Observe whether a visible node reads the active resource or mutation failure.
+    /// For a paginated resource, the read must match the failed head or tail.
     pub fn failure_read(
         &self,
         visible: &[u32],
@@ -1179,7 +1186,12 @@ fn subject_reads(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
-                | Opcode::CurrentResource => {
+                | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
                 Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {

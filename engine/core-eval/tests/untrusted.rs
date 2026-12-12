@@ -16,7 +16,9 @@ fn before(op: Opcode) -> &'static [u8] {
         | Le | Gt | Ge | Not | Jump | JumpIfFalse | JumpIfNone | Unwrap | Call | Pop
         | BindLocal | LoadLocal | DropLocal | Return | Refresh | PendingResource
         | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
-        | FailedMutation | FailureMutation | CurrentResource => &[],
+        | FailedMutation | FailureMutation | CurrentResource | HasMoreResource | CappedResource
+        | PendingMoreResource | FailedMoreResource | FailureMoreResource | MoreResource
+        | RetryResource => &[],
     }
 }
 
@@ -120,8 +122,8 @@ fn failures(lowering: impl Fn(&[u8]) -> Result<Vec<Step>, String>) -> (Vec<Strin
 fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // Seventeen indexed operands, three values each (includes LLP 1209/1240 CurrentResource).
-    assert_eq!(trapped, 51);
+    // Three invalid values per indexed operand.
+    assert_eq!(trapped, 24 * 3);
 }
 
 /// The accessor this check replaced indexed the strings table directly.

@@ -394,6 +394,25 @@ impl Cx<'_, '_> {
                 }
                 crate::record_source(self.ct, source, params, result, *span)?;
             }
+            Stmt::More { target, span } => {
+                if !scope.paginated_resource(target) {
+                    return err(
+                        "type-more-not-paginated",
+                        format!("`more {target}` needs a resource declared with `pages`"),
+                        *span,
+                    );
+                }
+            }
+            Stmt::Retry { target, span } => {
+                if !matches!(scope.lookup(target), Some((Ref::Resource(i), _)) if (i as usize) < c.resources.len())
+                {
+                    return err(
+                        "type-retry-not-resource",
+                        format!("name a resource after `retry` instead of `{target}`"),
+                        *span,
+                    );
+                }
+            }
             Stmt::Refresh { target, span } => {
                 let served = (self.shapes.collections.as_ref())
                     .and_then(|collections| collections.collection(target, *span))
@@ -531,7 +550,7 @@ fn read_too_early(stmt: &Stmt, scope: &Scope, lets: &Lets<'_>) -> Option<TypeErr
                 }
             }
         }
-        Stmt::Refresh { .. } => {}
+        Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
     }
     reads.into_iter().find_map(|(name, span)| {
         let (_, at) = lets.later.iter().find(|(n, _)| *n == name)?;

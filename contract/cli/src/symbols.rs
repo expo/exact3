@@ -847,6 +847,33 @@ impl<'a> Resolver<'a> {
                         self.expr(arg);
                     }
                     self.pop_local();
+                } else if let Some(pages) = &r.pages {
+                    self.ty(&pages.cursor_ty);
+                    let token = self.types.shapes.page_cursor(pages).unwrap_or(Ty::Unknown);
+                    let cursor = Ty::Option(Box::new(token));
+                    self.local(
+                        "local",
+                        &pages.cursor,
+                        self.file.names.name(pages.span),
+                        cursor.clone(),
+                    );
+                    for arg in &r.args {
+                        self.expr(arg);
+                    }
+                    self.pop_local();
+                    let page = match self.scope.lookup(&r.name) {
+                        Some((_, Ty::BoundedList(page, _))) => (**page).clone(),
+                        _ => Ty::Unknown,
+                    };
+                    self.local("local", &pages.page, pages.params[0], page);
+                    if let Some(prev) = &pages.prev {
+                        self.local("local", prev, pages.params[1], cursor);
+                    }
+                    self.expr(&pages.next);
+                    if pages.prev.is_some() {
+                        self.pop_local();
+                    }
+                    self.pop_local();
                 } else {
                     for arg in &r.args {
                         self.expr(arg);
@@ -988,7 +1015,9 @@ impl<'a> Resolver<'a> {
                         self.expr(arg);
                     }
                 }
-                Stmt::Refresh { target, span } => {
+                Stmt::Refresh { target, span }
+                | Stmt::More { target, span }
+                | Stmt::Retry { target, span } => {
                     self.target(&["resource"], target, self.file.names.name(*span))
                 }
                 Stmt::If {

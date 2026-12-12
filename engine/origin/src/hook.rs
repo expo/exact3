@@ -148,8 +148,13 @@ impl Scope for SnapshotScope<'_> {
     fn store(&mut self, slot: SlotsId, value: Value, pc: usize) -> Result<(), Trap> {
         self.inner.store(slot, value, pc)
     }
-    fn refresh(&mut self, resource: usize, pc: usize) -> Result<(), Trap> {
-        self.inner.refresh(resource, pc)
+    fn demand(
+        &mut self,
+        resource: usize,
+        demand: exact_core_eval::Demand,
+        pc: usize,
+    ) -> Result<(), Trap> {
+        self.inner.demand(resource, demand, pc)
     }
     fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
         self.inner.mutation(index, failed, pc)

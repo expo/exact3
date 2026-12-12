@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use crate::bytes::Reader;
 pub use crate::is_literal;
 pub use crate::strings::MAX_STRING;
-use crate::{Opcode, Operand, Plan, Stdlib};
+use crate::{Opcode, Operand, Plan, ResourcesId, Stdlib, TypeKind, TypesId};
 
 /// The most values a list, record or option the VM builds may hold, a shared
 /// one counted once per place it appears: that expanded tree is what
@@ -87,6 +87,63 @@ pub fn instructions(code: &[u8]) -> impl Iterator<Item = Result<Instruction, Dec
     })
 }
 
+/// The field concatenated by a complete `resource.map(page => page.items).flat()` expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageProjection {
+    /// Source of the page chain, indexed in the resource table.
+    pub resource: usize,
+    /// List field in each page record.
+    pub field: usize,
+    /// Element type of the flattened list.
+    pub item: TypesId,
+    /// Byte offset to report when the projection exceeds a limit.
+    pub pc: usize,
+}
+
+/// Accept only the complete expression. A callback that uses the index,
+/// captures another cell or applies any other operation runs in the VM.
+pub fn page_projection(p: &Plan, body: &[u8]) -> Option<PageProjection> {
+    let mut code = instructions(body);
+    let mut take = |op| {
+        let ins = code.next()?.ok()?;
+        (ins.op == op).then_some(ins)
+    };
+    let resource = ResourcesId(take(Opcode::LoadResource)?.args[0] as u32);
+    p.pagination(resource)?;
+    let end = take(Opcode::Map)?.args[0] as usize;
+    if take(Opcode::LoadLocal)?.args[0] != 0 {
+        return None;
+    }
+    let field = take(Opcode::Field)?.args[0] as usize;
+    let call = take(Opcode::Call)?;
+    take(Opcode::Return)?;
+    if call.pc != end || call.args[0] != Stdlib::Flat as u64 || code.next().is_some() {
+        return None;
+    }
+    let page = p.type_(p.type_(p.resource(resource).ty).elem?);
+    let list = p.type_(p.field(page.fields.iter().nth(field)?).ty);
+    if page.kind != TypeKind::Record || list.kind != TypeKind::List {
+        return None;
+    }
+    Some(PageProjection {
+        resource: resource.0 as usize,
+        field,
+        item: list.elem?,
+        pc: call.pc,
+    })
+}
+
+/// The projection of a settled root derive with a matching list element type.
+pub fn page_derive(p: &Plan, index: usize) -> Option<PageProjection> {
+    let row = p.derives.get(index)?;
+    if row.unsettled || row.owner.is_some() {
+        return None;
+    }
+    let view = page_projection(p, p.code(row.body))?;
+    let result = p.type_(row.ty);
+    (result.kind == TypeKind::List && result.elem == Some(view.item)).then_some(view)
+}
+
 /// Instructions reachable through at-read derive rows, each row scanned once.
 /// This is a dependency walk; nested offsets remain local to their bodies.
 pub fn transitive_instructions<'a>(
@@ -111,6 +168,89 @@ pub fn transitive_instructions<'a>(
         }
     }
     out.into_iter()
+}
+
+/// Assemble the canonical page identity or name the invalid input field (LLP 1262).
+/// Lowered bodies resolve shadowing and inline calls. Each reactive read contributes
+/// its value once, in first-use order, including a derive read as a single value.
+pub fn page_query_key(
+    plan: &Plan,
+    resource: crate::ResourcesId,
+    next: crate::Code,
+) -> Result<crate::asm::Asm, &'static str> {
+    use crate::asm::{Arg, Asm};
+    use Opcode::*;
+
+    let row = plan.resource(resource);
+    let args = row.args.iter().map(|id| ("args", plan.arg(id).expr, 1));
+    let gate = row.gate.iter().map(|id| ("gate", plan.arg(id).expr, 0));
+    let mut key = Asm::new();
+    let mut seen = BTreeSet::new();
+    let mut checked = BTreeSet::new();
+    for (field, code, params) in args.chain(gate).chain([("next_expr", next, 2)]) {
+        // Derives have no page parameters. Only their values enter the key.
+        let mut bodies = vec![(code, true)];
+        while let Option::Some((body, direct)) = bodies.pop() {
+            for step in instructions(plan.code(body)) {
+                let step = step.map_err(|_| field)?;
+                let index = step.args[0] as u32;
+                match step.op {
+                    LoadParam if !direct || index >= params => return Err(field),
+                    Call => {
+                        let call = Stdlib::from_wire(index as u8).ok_or(field)?;
+                        if !page_call_allowed(call, direct) {
+                            return Err(field);
+                        }
+                        continue;
+                    }
+                    LoadItem | LoadIndex | LoadBound | NativeProps | StoreSlot | Send | Command
+                    | Refresh | MoreResource | RetryResource => return Err(field),
+                    LoadSlot => {
+                        if plan.slots.get(index as usize).ok_or(field)?.owner.is_some() {
+                            return Err(field);
+                        }
+                    }
+                    LoadDerive => {
+                        if checked.insert(index) {
+                            let derive = plan.derives.get(index as usize).ok_or(field)?;
+                            if derive.owner.is_some() {
+                                return Err(field);
+                            }
+                            bodies.push((derive.body, false));
+                        }
+                    }
+                    LoadResource | CurrentResource | PendingResource | FailedResource
+                    | FailureResource | PendingMutation | FailedMutation | FailureMutation
+                    | HasMoreResource | CappedResource | PendingMoreResource
+                    | FailedMoreResource | FailureMoreResource => {}
+                    _ => continue,
+                }
+                if direct && seen.insert((step.op as u8, index)) {
+                    key.op(step.op, &[Arg::Idx(index)]);
+                }
+            }
+        }
+    }
+    key.list(seen.len() as u32);
+    Ok(key)
+}
+
+fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
+    use Stdlib::*;
+    match function {
+        // A derive exposes the current shared files as a reactive value.
+        SharedFiles => !direct,
+        PerformanceNow | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
+        | QuerySelectorAll => false,
+        // These callbacks have their own opcodes with inline bodies.
+        Map | Filter => false,
+        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
+        | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | ToLowerCase | ToUpperCase | T
+        | ToFixed | FormatNumber | FormatDecimal | FormatTime | Length | IsEmpty | ToString
+        | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam | Trim | First | At
+        | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | Open
+        | Push | Replace | Back | Select | Go | Reset | FormatDay | Sin | Cos | Fragment => true,
+    }
 }
 
 /// Whether `function` charges list steps on the evaluation's iteration budget

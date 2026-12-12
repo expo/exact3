@@ -274,6 +274,11 @@ impl<'a, 'b> Analyzer<'a, 'b> {
                 | Opcode::FailedResource
                 | Opcode::FailedMutation
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
+                | Opcode::PendingMoreResource
                 | Opcode::FailureResource
                 | Opcode::FailureMutation => stack.push(AbsTy::NonEntry),
                 Opcode::Some => {
@@ -422,7 +427,7 @@ impl<'a, 'b> Analyzer<'a, 'b> {
                         stack.pop();
                     }
                 }
-                Opcode::Refresh => {}
+                Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => {}
                 Opcode::Return => {
                     let top = stack.pop().unwrap_or(AbsTy::Unknown);
                     result = Some(result.map_or(top, |prev| join_ty(prev, top)));

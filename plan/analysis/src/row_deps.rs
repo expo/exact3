@@ -87,6 +87,12 @@ pub fn row_dependencies(plan: &Plan, region: RegionsId) -> RowDependencies {
                     Opcode::FailedResource | Opcode::FailureResource => {
                         inputs.insert(Input::FailedResource(idx));
                     }
+                    // A tail can change without changing the head or the page list.
+                    Opcode::HasMoreResource
+                    | Opcode::CappedResource
+                    | Opcode::PendingMoreResource
+                    | Opcode::FailedMoreResource
+                    | Opcode::FailureMoreResource => opaque = true,
                     Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
                         inputs.insert(Input::PendingMutation(idx));
                     }

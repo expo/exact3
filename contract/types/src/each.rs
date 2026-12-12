@@ -8,14 +8,19 @@
 use super::{infer, Ref, Scope, Shapes, Ty, TypeError};
 use contract_syntax::ResourceDecl;
 
-/// The scope `r`'s arguments read: `scope` with the element named, when `r`
-/// is over a list. A refusal of the list or the key comes back with it, and
-/// the element is then `?` so the arguments are still checked.
+/// Add the cursor or list element only to the request scope. A refused
+/// parameter still binds as `?` so the arguments can be checked.
 pub(crate) fn args_scope(
     r: &ResourceDecl,
     scope: &Scope,
     shapes: &Shapes,
 ) -> (Option<Scope>, Vec<TypeError>) {
+    if let Some(pages) = &r.pages {
+        return match shapes.page_cursor(pages) {
+            Ok(cursor) => (Some(scope.page_args(pages, &cursor)), Vec::new()),
+            Err(e) => (Some(scope.page_args(pages, &Ty::Unknown)), vec![e]),
+        };
+    }
     let Some(each) = &r.each else {
         return (None, Vec::new());
     };
@@ -70,17 +75,31 @@ pub(crate) fn args_scope(
     (Some(inner), errors)
 }
 
-/// What `r`'s source answers each request: the element of its list type
-/// when `r` is over a list, else the type `r` reads.
-pub(crate) fn answer(r: &ResourceDecl, read: &Ty) -> Ty {
-    match (&r.each, read) {
-        (Some(_), Ty::List(t) | Ty::BoundedList(t, _)) => (**t).clone(),
-        (_, t) => t.clone(),
+/// Both `for` and `pages` expose a list of source replies.
+pub(super) fn visible(r: &ResourceDecl, reply: Ty) -> Ty {
+    if reply == Ty::Unknown {
+        return reply;
+    }
+    if let Some(pages) = &r.pages {
+        Ty::BoundedList(Box::new(reply), pages.max_pages)
+    } else if r.each.is_some() {
+        Ty::List(Box::new(reply))
+    } else {
+        reply
     }
 }
 
-/// A resource's `when` (LLP 1161.002 D1): a `bool` over what its arguments
-/// may read.
+/// The source returns one reply even when the resource accumulates them.
+pub(crate) fn answer(r: &ResourceDecl, read: &Ty) -> Ty {
+    match read {
+        Ty::List(t) | Ty::BoundedList(t, _) if r.each.is_some() || r.pages.is_some() => {
+            (**t).clone()
+        }
+        _ => read.clone(),
+    }
+}
+
+/// A resource's `when` (LLP 1161.002 D1) sees no private cursor.
 pub(crate) fn gate(r: &ResourceDecl, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
     let Some(gate) = &r.gate else { return Ok(()) };
     match infer(gate, scope, shapes)? {

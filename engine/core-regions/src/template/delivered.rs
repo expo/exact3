@@ -181,7 +181,7 @@ impl Forest {
         match &landing[..] {
             [Value::List(reply), Value::List(places), _, _, Value::List(raw_runs)] => {
                 let row = &p.regions[region as usize];
-                let old_len = kept.unique_len()?;
+                let old_len = kept.unique_len(false)?;
                 if !Items::ptr_eq(&items, reply) || !own_item_only(p.code(row.key)) {
                     return None;
                 }
@@ -340,7 +340,7 @@ mod tests {
             assert!(!own(&outer), "{op:?} of an enclosing occurrence");
         }
     }
-    const REFUSED: [&str; 22] = [
+    const REFUSED: [&str; 29] = [
         "LoadSlot",
         "LoadDerive",
         "LoadResource",
@@ -363,6 +363,13 @@ mod tests {
         "FailedMutation",
         "FailureMutation",
         "CurrentResource",
+        "MoreResource",
+        "RetryResource",
+        "HasMoreResource",
+        "CappedResource",
+        "PendingMoreResource",
+        "FailedMoreResource",
+        "FailureMoreResource",
     ];
 
     /// Each library entry that answers from the router, the clock, the plan's words or the

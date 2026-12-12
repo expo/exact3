@@ -174,8 +174,30 @@ impl Parser<'_> {
         } else {
             None
         };
+        let mut continued = false;
+        let pages = if self.clause_ahead("pages", &mut continued) {
+            if each.is_some() {
+                return self.pages_for_error();
+            }
+            if identity.is_some() {
+                return self.err(
+                    "syntax-resource-pages-with",
+                    "remove `with` from a paginated resource. Put query inputs in the source call",
+                );
+            }
+            Some(self.resource_pages(&mut continued)?)
+        } else {
+            None
+        };
+        let mut clause = |p: &mut Self, word: &str| {
+            if pages.is_some() {
+                p.clause_ahead(word, &mut continued)
+            } else {
+                p.at_ident(word)
+            }
+        };
         // @ref LLP 1161.002 D1 — asked only while the condition holds.
-        let gate = if self.at_ident("when") {
+        let gate = if clause(self, "when") {
             if each.is_some() {
                 return self.err(
                     "syntax-resource-for-when",
@@ -187,7 +209,7 @@ impl Parser<'_> {
         } else {
             None
         };
-        let shape = if self.at_ident("as") {
+        let shape = if clause(self, "as") {
             self.next();
             if self.at_ident("remote") {
                 self.next();
@@ -219,7 +241,13 @@ impl Parser<'_> {
             TypeExpr::Infer(span)
         };
         // @ref LLP 1048.003 D6 — what shows until the source answers.
-        let placeholder = if self.at_ident("else") {
+        let placeholder = if clause(self, "else") {
+            if pages.is_some() {
+                return self.err(
+                    "syntax-resource-pages-else",
+                    "remove `else` from a paginated resource. Its unloaded value is an empty list",
+                );
+            }
             if each.is_some() {
                 return self.err(
                     "syntax-resource-for-else",
@@ -247,16 +275,16 @@ impl Parser<'_> {
             None
         };
         // @ref LLP 1156.005 D4 — an answer the device's store never keeps.
-        let transient = self.at_ident("transient");
+        let transient = clause(self, "transient");
         if transient {
             self.next();
         }
         let mut gate = gate;
-        let mut keep = self.at_ident("keep");
+        let mut keep = clause(self, "keep");
         if keep {
-            self.next();
+            self.resource_keep(pages.is_some())?;
         }
-        if gate.is_none() && self.at_ident("when") {
+        if gate.is_none() && clause(self, "when") {
             if each.is_some() {
                 return self.err(
                     "syntax-resource-for-when",
@@ -265,12 +293,24 @@ impl Parser<'_> {
             }
             self.next();
             gate = Some(self.expr()?);
-            if !keep && self.at_ident("keep") {
-                self.next();
+            if !keep && clause(self, "keep") {
+                self.resource_keep(pages.is_some())?;
                 keep = true;
             }
         }
+        if pages.is_some() && clause(self, "for") {
+            return self.pages_for_error();
+        }
         self.newline()?;
+        if continued {
+            if !matches!(self.peek_kind(), TokenKind::Dedent) {
+                return self.err(
+                    "syntax-expected",
+                    "expected the end of the resource declaration. Place each clause once in declaration order",
+                );
+            }
+            self.next();
+        }
         Ok(ResourceDecl {
             name,
             source,
@@ -279,11 +319,112 @@ impl Parser<'_> {
             shape,
             placeholder,
             each,
+            pages,
             transient,
             keep,
             gate,
             span,
         })
+    }
+
+    fn resource_keep(&mut self, paginated: bool) -> R<()> {
+        if paginated {
+            return self.err(
+                "syntax-resource-pages-keep",
+                "remove `keep` from a paginated resource. Pages live only in the current session",
+            );
+        }
+        self.next();
+        Ok(())
+    }
+
+    fn pages_for_error<T>(&self) -> R<T> {
+        self.err(
+            "syntax-resource-pages-for",
+            "choose `pages` for sequential requests or `for` for requests over a known list",
+        )
+    }
+
+    fn resource_pages(&mut self, continued: &mut bool) -> R<ResourcePages> {
+        let span = self.next().span;
+        let cursor = self.named_ident(span)?;
+        self.expect_punct(":")?;
+        let cursor_ty = self.type_expr()?;
+        if !self.clause_ahead("next", continued) {
+            return self.err(
+                "syntax-resource-pages-next",
+                "supply `next page => …` or `next (page, prev) => …` after the cursor type",
+            );
+        }
+        self.next();
+        let params = self.arrow_params()?;
+        let (page, prev) = match params.as_slice() {
+            [(page, _)] => (page.clone(), None),
+            [(page, _), (prev, _)] if page != prev => (page.clone(), Some(prev.clone())),
+            _ => return self.err(
+                "syntax-resource-pages-next",
+                "write `next page => …` or `next (page, prev) => …` with distinct parameter names",
+            ),
+        };
+        let next = self.next_page_expr()?;
+        let limit = "supply a positive integer literal for the page bound, as in `limit 16`";
+        if !self.clause_ahead("limit", continued) {
+            return self.err("syntax-resource-pages-limit", limit);
+        }
+        self.next();
+        let Some(max_pages) = self.positive_literal() else {
+            return self.err("syntax-resource-pages-limit", limit);
+        };
+        self.next();
+        if matches!(self.peek_kind(), TokenKind::Punct(_)) {
+            return self.err("syntax-resource-pages-limit", limit);
+        }
+        Ok(ResourcePages {
+            cursor,
+            cursor_ty,
+            page,
+            params: params.into_iter().map(|(_, span)| span).collect(),
+            prev,
+            next,
+            max_pages: max_pages.get(),
+            span,
+        })
+    }
+
+    // LLP 1262 allows the two arms of `next` to occupy an indented pair of lines.
+    fn next_page_expr(&mut self) -> R<Expr> {
+        let start = self.pos;
+        let mark = self.mark();
+        let condition = self.expr()?;
+        if !matches!(self.peek_kind(), TokenKind::Newline)
+            || !matches!(self.peek2(), TokenKind::Indent)
+            || !matches!(
+                self.tokens.get(self.pos + 2).map(|t| &t.kind),
+                Some(TokenKind::Punct("?"))
+            )
+        {
+            return Ok(condition);
+        }
+        self.next();
+        self.next();
+        self.next();
+        let depth = self.last;
+        let yes = self.expr()?;
+        let depth = depth.max(self.last);
+        self.newline()?;
+        self.expect_punct(":")?;
+        let no = self.expr()?;
+        let span = condition.span();
+        self.built(depth.max(self.last), span)?;
+        let mut next = Expr::Ternary(Box::new(condition), Box::new(yes), Box::new(no), span);
+        self.record_expression(start, &mut next);
+        self.finish(mark, crate::cst::SyntaxKind::TernaryExpr);
+        self.newline()?;
+        if !matches!(self.peek_kind(), TokenKind::Dedent) {
+            return self.err("syntax-expected", "dedent `limit` to align with `next`");
+        }
+        self.next();
+        Ok(next)
     }
 
     /// Whether the next clause is `word`, on this line or on a continued
@@ -389,6 +530,13 @@ impl Parser<'_> {
         })
     }
 
+    fn positive_literal(&mut self) -> Option<std::num::NonZeroU32> {
+        if !matches!(self.peek_kind(), TokenKind::Number(_)) {
+            return None;
+        }
+        self.number_spelling(self.peek().span).parse().ok()
+    }
+
     /// A written type. Its nesting is bounded so a deep one is refused
     /// before it builds a tree every later pass would walk.
     pub(super) fn type_expr(&mut self) -> R<TypeExpr> {
@@ -470,13 +618,7 @@ impl Parser<'_> {
                 TypeExpr::List(Box::new(ty), span)
             } else {
                 let at = self.peek().span;
-                let maximum = if matches!(self.peek_kind(), TokenKind::Number(_)) {
-                    self.number_spelling(at)
-                        .parse::<std::num::NonZeroU32>()
-                        .ok()
-                } else {
-                    None
-                };
+                let maximum = self.positive_literal();
                 let refusal = || {
                     SyntaxError {
                     id: "syntax-list-maximum",

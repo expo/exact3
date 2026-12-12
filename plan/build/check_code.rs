@@ -11,6 +11,9 @@ pub(super) fn write_check_code(
         r#"
     /// Validate one body, including its operands and final return.
     pub fn check_code(&self, c: Code) -> Result<(), CodeError> {
+        self.check_code_admitted::<{ table_id::ALL_MASK }>(c)
+    }
+    fn check_code_admitted<const ADMITTED: u128>(&self, c: Code) -> Result<(), CodeError> {
         let end = c.offset.checked_add(c.len).ok_or(CodeError::Truncated { pc: 0 })?;
         let bytes = self.code.get(c.offset as usize..end as usize).ok_or(CodeError::Truncated { pc: 0 })?;
         if bytes.is_empty() { return Err(CodeError::Empty); }
@@ -43,9 +46,14 @@ pub(super) fn write_check_code(
     for name in table_names {
         let _ = writeln!(w, "                    \"{name}\" => self.{name}.len(),");
     }
-    let _ = writeln!(w, "                    _ => 0 }}; if v as usize >= len {{ return Err(CodeError::BadIndex {{ pc, table, index: v }}); }} }}");
     w.push_str(
         r#"
+                    _ => 0 };
+                    if v as usize >= len { return Err(CodeError::BadIndex { pc, table, index: v }); }
+                    if op.requires_pages() && ((ADMITTED & table_id::PAGINATED_MASK) == 0 || self.pagination(ResourcesId(v)).is_none()) {
+                        return Err(CodeError::BadIndex { pc, table: "resource_pages", index: v });
+                    }
+                }
             } }
             // A forward jump can only target instruction ends from here on.
             if !jumps.is_empty() { boundaries.push(r.position()); }

@@ -12,6 +12,72 @@ pub struct MutationEffects {
     prepared: Box<dyn Any>,
 }
 
+type Project =
+    fn(&dyn Book, usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
+
+/// A borrowed view keeps optional page operations out of the book's vtable.
+/// Only a paginated product supplies a projection reader.
+pub struct ResourceRows<'a> {
+    rows: &'a [Resource],
+    slots: usize,
+    project: Option<Project>,
+}
+
+impl<'a> ResourceRows<'a> {
+    pub fn stand_ins(&self) -> impl Iterator<Item = &'a Value> {
+        self.rows.iter().map(|row| &row.placeholder)
+    }
+}
+
+impl dyn Book {
+    pub fn stand_in(&self, index: usize) -> &Value {
+        &self.resources().rows[index].placeholder
+    }
+
+    pub fn page_budget(&self, cap: Capability) -> Option<(u64, usize)> {
+        let Target::Resource(index) = self.target(cap)? else {
+            return None;
+        };
+        Some(self.resources().rows[index].pages()?.remaining())
+    }
+
+    pub fn page_answer(
+        &self,
+        index: usize,
+        plan: &Plan,
+        run: Run,
+        scope: &mut dyn Scope,
+        answer: Answer,
+    ) -> Result<Question, Trap> {
+        self.resources()
+            .rows
+            .get(index)
+            .and_then(Resource::pages)
+            .ok_or(Trap::Malformed { pc: 0 })?
+            .answer(plan, run, scope, answer)
+    }
+
+    pub fn page_projections(&self, index: usize) -> Option<&projection::Cache> {
+        Some(&self.resources().rows.get(index)?.pages()?.projection)
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn page_materialized(&self, index: usize) -> Option<bool> {
+        let pages = self.resources().rows.get(index)?.pages()?;
+        Some(pages.aggregate.get().is_some())
+    }
+
+    pub fn projected(
+        &self,
+        cell: usize,
+        derive: usize,
+        questions: Option<&BTreeMap<usize, Question>>,
+    ) -> Option<Value> {
+        let rows = self.resources();
+        (rows.project?)(self, rows.slots, cell, derive, questions)
+    }
+}
+
 /// The implementation is named only by a selected source link. Prepared
 /// work crosses back into the same book after the core seals the turn.
 pub trait Book: Any {
@@ -19,7 +85,7 @@ pub trait Book: Any {
     fn retained_work(&self) -> String;
     #[cfg(debug_assertions)]
     fn member_work(&self, family: usize) -> Option<(usize, usize)>;
-    fn resources(&self) -> usize;
+    fn resources(&self) -> ResourceRows<'_>;
     fn sampled_rows(&self) -> &[usize];
     fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]>;
     fn replace_viewport_sample(&mut self, sample: viewport::Sample) -> Option<viewport::Sample>;
@@ -52,14 +118,12 @@ pub trait Book: Any {
     fn set_follow(&mut self, index: usize, armed: bool, now: f64);
     fn defer(&mut self, index: usize, deferred: bool) -> bool;
     fn waiting(&self, index: usize) -> usize;
-    fn stand_in(&self, index: usize) -> &Value;
     fn binding(&self, index: usize) -> usize;
     fn bind(&mut self, index: usize, binding: usize);
     fn cell(&self, index: usize, part: ResourcePart) -> usize;
     fn is_current(&self, index: usize) -> bool;
     fn question_current(&self, index: usize, question: &Question) -> bool;
     fn failure_readers(&self) -> &[usize];
-    fn failure_cell(&self, index: usize) -> Option<usize>;
     #[cfg(not(exact_core_no_std))]
     fn failure_message(&self, index: usize) -> Option<&str>;
     fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure>;
@@ -69,7 +133,7 @@ pub trait Book: Any {
         plan: &Plan,
         run: Run,
         scope: &mut dyn Scope,
-        force: bool,
+        demand: Demand,
         prior: Option<&Question>,
     ) -> Result<Option<Question>, Trap>;
     fn state(&self, cap: Capability) -> TicketState;
@@ -81,13 +145,7 @@ pub trait Book: Any {
     /// The type a reply to this target settles: the resource's or the mutation's.
     fn reply_type(&self, plan: &Plan, target: Target) -> TypesId;
     /// The reply to `target`, decoded against `held`, the value a resource holds.
-    fn decode(
-        &self,
-        plan: &Plan,
-        target: Target,
-        body: &[u8],
-        held: Option<&Value>,
-    ) -> Option<Value>;
+    fn decode(&self, plan: &Plan, target: Target, body: &[u8], held: Option<&Value>) -> Answer;
     fn member_answer(
         &self,
         family: usize,
@@ -139,8 +197,8 @@ pub trait Book: Any {
     fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64>;
 }
 
-impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
-    for Data<SENDS, CALLS, MEMBERS>
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool> Book
+    for Data<SENDS, CALLS, MEMBERS, PAGINATED>
 {
     #[cfg(debug_assertions)]
     fn member_work(&self, index: usize) -> Option<(usize, usize)> {
@@ -202,8 +260,16 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
             0
         }
     }
-    fn resources(&self) -> usize {
-        self.resources.len()
+    fn resources(&self) -> ResourceRows<'_> {
+        ResourceRows {
+            rows: &self.resources,
+            slots: self.local_slots,
+            project: if PAGINATED {
+                Some(projection::read)
+            } else {
+                None
+            },
+        }
     }
 
     fn sampled_rows(&self) -> &[usize] {
@@ -266,10 +332,6 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         }
     }
 
-    fn stand_in(&self, index: usize) -> &Value {
-        &self.resources[index].placeholder
-    }
-
     fn binding(&self, index: usize) -> usize {
         self.resources[index].binding
     }
@@ -282,11 +344,6 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         &self.failure_readers
     }
 
-    fn failure_cell(&self, index: usize) -> Option<usize> {
-        let offset = self.failure_readers.binary_search(&index).ok()?;
-        Some(self.local_slots + self.resources.len() * 4 + offset)
-    }
-
     #[cfg(not(exact_core_no_std))]
     fn failure_message(&self, index: usize) -> Option<&str> {
         self.resources.get(index)?.held.failure.as_deref()
@@ -295,6 +352,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
     fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure> {
         match question {
             Question::Rejected { cause, .. } => Some(cause),
+            Question::Pages(update) if PAGINATED => update.get::<pages::Change>()?.cause(),
             Question::Family(update) if MEMBERS => {
                 update.cause(&self.resources[resource].family()?.live)
             }
@@ -320,7 +378,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         plan: &Plan,
         run: Run,
         scope: &mut dyn Scope,
-        force: bool,
+        demand: Demand,
         prior: Option<&Question>,
     ) -> Result<Option<Question>, Trap> {
         let sample = self
@@ -354,7 +412,8 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         };
         #[cfg(exact_core_no_std)]
         let seal: Option<&str> = None;
-        self.resources[index].ask::<MEMBERS>(plan, run, scope, force, prior, sample, seal)
+        self.resources[index]
+            .ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)
     }
 
     fn state(&self, cap: Capability) -> TicketState {
@@ -387,21 +446,16 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         }
     }
 
-    fn decode(
-        &self,
-        plan: &Plan,
-        target: Target,
-        body: &[u8],
-        held: Option<&Value>,
-    ) -> Option<Value> {
-        match target {
+    fn decode(&self, plan: &Plan, target: Target, body: &[u8], held: Option<&Value>) -> Answer {
+        let value = match target {
             Target::Resource(index) | Target::Member { family: index, .. } => {
-                self.resources[index].decode(plan, body, held)
+                self.resources[index].decode::<PAGINATED>(plan, body, held)?
             }
             Target::Mutation { index, fetch, .. } => {
-                self.decode_mutation(plan, index, fetch?, body)
+                self.decode_mutation(plan, index, fetch.ok_or_else(Failure::unspecified)?, body)
             }
-        }
+        };
+        value.ok_or_else(|| self.body_failure(plan, target, body))
     }
 
     fn member_answer(
@@ -422,7 +476,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
             _ => unreachable!("member answers precede reasks"),
         };
         land.add(&f.live, id, answer, self.resources[family].context);
-        members::Change::reply(land)
+        ListChange::reply(land)
     }
     fn indexed_changes(
         &self,
@@ -441,6 +495,11 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         Some(change.get::<members::Land>()?.positions(live))
     }
     fn aggregate<'a>(&'a self, family: usize, question: Option<&'a Question>) -> Option<&'a Value> {
+        if PAGINATED {
+            if let Some(pages) = self.resources[family].pages() {
+                return Some(pages.aggregate(question));
+            }
+        }
         if !MEMBERS {
             return None;
         }
@@ -630,7 +689,10 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
                     out.extend_from_slice(msg.as_bytes());
                 }
             }
-            if let Some(family) = row.family() {
+            if PAGINATED && row.pages().is_some() {
+                out.push(2);
+                row.pages().unwrap().canonical_encode(omit_cached, out);
+            } else if let Some(family) = row.family() {
                 out.push(1);
                 family
                     .live
@@ -666,7 +728,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
                     out.extend_from_slice(&(*index as u64).to_le_bytes());
                 }
             }
-            let bytes = failure.0.to_bytes();
+            let bytes = failure.report().to_bytes();
             out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             out.extend_from_slice(&bytes);
         }

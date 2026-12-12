@@ -101,6 +101,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::CENTERED_CAPTION
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
+        | exact_core_plan::PAGINATED
         | exact_core_plan::COMPONENTS
         | exact_core_plan::ROOT_FONT
         | exact_core_plan::HOST_COMMANDS,
@@ -140,11 +141,12 @@ pub const DYNAMIC: Links = Links {
     data: Some(
         &exact_core_plan::SOURCES
             .with_members()
+            .with_pages()
             .with_viewport()
             .with_host_facts(),
     ),
     fetches: Some(exact_core_fetch::listing(
-        exact_core_fetch::FAILURE_RECORDS,
+        exact_core_fetch::with_pages(exact_core_fetch::FAILURE_RECORDS),
         |p, row, ty, body, held| {
             exact_core_fetch::listed(p, row, ty, body, held, |p, resource| {
                 delivered(p).any(|fed| fed.1 == resource)
@@ -305,6 +307,7 @@ const TERMINAL_STYLES: StyleUnit = StyleUnit {
 
 const TERMINAL_DATA: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
     .with_members()
+    .with_pages()
     .with_viewport()
     .with_terminal_surface();
 
@@ -809,6 +812,9 @@ fn emit_for(
         if p.resources.iter().any(|r| r.each.len != 0) {
             selectors.push_str(".with_members()");
         }
+        if !p.resource_pages.is_empty() {
+            selectors.push_str(".with_pages()");
+        }
         if admission.used.contains_key("resource.exactViewport") {
             selectors.push_str(".with_viewport()");
         }
@@ -832,11 +838,18 @@ fn emit_for(
             format!("Some(exact_core_plan::{link})")
         };
     }
-    let failures = admission.used.contains_key("opcode.FailureMutation")
-        || admission.used.contains_key("opcode.FailureResource");
+    let failures = exact_core_plan::needs_failure_records(&admission.used);
     let link = match failures {
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
+    };
+    let link = if p.resource_pages.iter().any(|page| {
+        p.fetch_named(p.str(p.resources[page.resource.0 as usize].source))
+            .is_some()
+    }) {
+        format!("exact_core_fetch::with_pages({link})")
+    } else {
+        link.into()
     };
     let fetches = match (p.fetches.is_empty(), delivers) {
         (true, _) => "None".to_owned(),
@@ -913,6 +926,9 @@ fn emit_for(
     }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
+    }
+    if !p.resource_pages.is_empty() {
+        property_mask |= exact_core_plan::PAGINATED;
     }
     if p.uses_components_format() {
         property_mask |= exact_core_plan::DECODE_COMPONENTS;

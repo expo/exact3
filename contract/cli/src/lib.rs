@@ -1214,10 +1214,12 @@ pub fn bake_with_warnings<D: DataSource>(
     let mut b = PlanBuilder::from_plan(plan);
     let pending: Vec<String> = runner.pending();
     let dated = runner.resources_reading_clock();
-    // A resource over a list compiles nothing: its elements are the
-    // launch's to ask (LLP 1017.000 P4c), and they follow the plan's rows.
+    // A list member or page gets its request arguments at launch.
     for (i, row) in runner.plan().resources.iter().enumerate() {
-        if sources.get(i).is_some_and(|source| source.account_scoped()) || row.each.len != 0 {
+        if sources.get(i).is_some_and(|source| source.account_scoped())
+            || !row.each.is_empty()
+            || runner.plan().pagination(ResourcesId(i as u32)).is_some()
+        {
             continue;
         }
         let name = runner

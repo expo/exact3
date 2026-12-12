@@ -27,7 +27,7 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
     );
     for (i, t) in value["tables"].as_array().unwrap().iter().enumerate() {
         assert_eq!(
-            format_digest::table_digest(t.clone()),
+            format_digest::table_digest(t, &value["opcodes"]),
             exact_plan::table_id::table_digest(i as u8),
             "table {i} digest must ignore prose"
         );
@@ -42,7 +42,10 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
     assert_eq!(table_id::BASE_MASK & table_id::FRAMES_MASK, 0);
     assert_eq!(table_id::COMPONENT_MASK & table_id::FRAMES_MASK, 0);
     assert_eq!(
-        table_id::BASE_MASK | table_id::COMPONENT_MASK | table_id::FRAMES_MASK,
+        table_id::BASE_MASK
+            | table_id::COMPONENT_MASK
+            | table_id::FRAMES_MASK
+            | table_id::PAGINATED_MASK,
         table_id::ALL_MASK
     );
     assert_eq!(table_id::CORE_MASK & table_id::OPTIONAL_MASK, 0);
@@ -60,7 +63,7 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
         exact_plan::FORMAT_DIGEST
     );
     assert_ne!(
-        format_digest::table_digest(value["tables"][idx].clone()),
+        format_digest::table_digest(&value["tables"][idx], &value["opcodes"]),
         table_id::table_digest(table_id::LIST_MAXIMA)
     );
 }
@@ -71,6 +74,28 @@ fn a_row_edit_changes_the_digest() {
     value["tables"][0]["fields"][0]["codec"] = serde_json::json!("u16");
     assert_ne!(
         format_digest::core_abi_digest(value),
+        exact_plan::FORMAT_DIGEST
+    );
+}
+
+#[test]
+fn paginated_opcodes_negotiate_with_their_table() {
+    let mut value = table();
+    let opcode = value["opcodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|op| op["name"] == "MoreResource")
+        .expect("LLP 1262 must declare MoreResource");
+    assert_eq!(opcode["format_extension"], "resource_pages");
+    opcode["operands"][0] = serde_json::json!("idx:mutations");
+    let id = exact_plan::table_id::RESOURCE_PAGES;
+    assert_ne!(
+        format_digest::table_digest(&value["tables"][id as usize], &value["opcodes"]),
+        exact_plan::table_id::table_digest(id)
+    );
+    assert_eq!(
+        format_digest::core_abi_digest(value.clone()),
         exact_plan::FORMAT_DIGEST
     );
 }

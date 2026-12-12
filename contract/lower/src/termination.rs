@@ -805,6 +805,7 @@ impl<'a> Pass<'a> {
 
     fn requests(&mut self) {
         let plan = self.plan;
+        let mut pages = plan.resource_pages.iter().peekable();
         for (i, row) in plan.resources.iter().enumerate() {
             let id = ResourcesId(i as u32);
             self.visit_body(Kind::Resource, id.0);
@@ -824,6 +825,25 @@ impl<'a> Pass<'a> {
                 // repeated keys. A reply changes the item, not that count.
                 self.graph
                     .link(self.resources[i].size, instances, Input::Reply(id));
+            }
+            if let Some(page) = pages.next_if(|p| p.resource == id) {
+                let key = self.evaluate(page.query_key_expr, scope);
+                let reply = self.element(self.resources[i]);
+                let token = self.unknown(Form::Typed(page.cursor_ty), Input::Reply(id));
+                let cursor = self.option(token);
+                scope.member = Some((id, cursor));
+                let previous_cursor = Some(self.save(cursor));
+                let next = self.evaluate(
+                    page.next_expr,
+                    Scope {
+                        member: Some((id, reply)),
+                        previous_cursor,
+                        ..scope
+                    },
+                );
+                self.visit_expression(Kind::Pages, i as u64 * 2);
+                self.visit_expression(Kind::Pages, i as u64 * 2 + 1);
+                steps = self.graph.pair(Op::Maximum, key.steps, next.steps);
             }
             let args = self.argument_steps(row.args.iter().chain(row.gate.iter()), scope);
             steps = self.graph.pair(Op::Maximum, steps, args);
@@ -1026,10 +1046,10 @@ impl<'a> Pass<'a> {
 
     fn join_shape(&mut self, a: Value, b: Value, remaining: &mut usize) -> Value {
         self.graph.count(1);
-        if a.form == Form::EmptyItem {
+        if matches!(a.form, Form::EmptyItem | Form::Absent) {
             return b;
         }
-        if b.form == Form::EmptyItem {
+        if matches!(b.form, Form::EmptyItem | Form::Absent) {
             return a;
         }
         let form = if a.nonnegative() && b.nonnegative() {

@@ -22,6 +22,7 @@ pub(super) struct Scope<'a> {
     pub(super) action: Option<ActionsId>,
     pub(super) frames: &'a [Frame],
     pub(super) member: Option<(ResourcesId, Value)>,
+    pub(super) previous_cursor: Option<usize>,
     pub(super) code_offset: u32,
 }
 
@@ -37,6 +38,7 @@ enum ScopeKey {
     Row(RegionsId),
     Action(ActionsId),
     Member(ResourcesId),
+    Continuation(ResourcesId),
 }
 
 impl Scope<'_> {
@@ -44,7 +46,11 @@ impl Scope<'_> {
         if let Some(action) = self.action {
             ScopeKey::Action(action)
         } else if let Some((resource, _)) = self.member {
-            ScopeKey::Member(resource)
+            if self.previous_cursor.is_some() {
+                ScopeKey::Continuation(resource)
+            } else {
+                ScopeKey::Member(resource)
+            }
         } else if let Some(frame) = self.frames.last() {
             ScopeKey::Row(frame.region)
         } else {
@@ -372,7 +378,8 @@ impl Pass<'_> {
                 }
                 Opcode::Number => self.number(ins.number),
                 Opcode::Str => self.text(StrId(a)),
-                Opcode::Bool | Opcode::None | Opcode::Unit => self.other(),
+                Opcode::Bool | Opcode::Unit => self.other(),
+                Opcode::None => Value::measured(ZERO, Form::Absent, Input::PlanValue),
                 Opcode::Some => {
                     let v = work.stack.pop()?;
                     self.option(v)
@@ -394,9 +401,10 @@ impl Pass<'_> {
                 }
                 Opcode::LoadParam => {
                     *reads_scope = true;
-                    match scope.member.filter(|_| a == 0) {
-                        Some((_, value)) => value,
-                        None => self.parameter(scope.action, a as u16),
+                    match (a, scope.member, scope.previous_cursor) {
+                        (0, Some((_, value)), _) => value,
+                        (1, _, Some(i)) => self.values[i],
+                        _ => self.parameter(scope.action, a as u16),
                     }
                 }
                 Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
@@ -499,13 +507,19 @@ impl Pass<'_> {
                     work.locals.pop()?;
                     continue;
                 }
-                Opcode::Refresh => continue,
+                Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => continue,
                 Opcode::PendingResource
                 | Opcode::PendingMutation
                 | Opcode::FailedResource
                 | Opcode::FailedMutation
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
                 | Opcode::CurrentResource => self.other(),
-                Opcode::FailureResource => self.opaque(Input::Reply(ResourcesId(a))),
+                Opcode::FailureResource | Opcode::FailureMoreResource => {
+                    self.opaque(Input::Reply(ResourcesId(a)))
+                }
                 Opcode::FailureMutation => self.opaque(Input::Mutation(exact_plan::MutationsId(a))),
             };
             work.stack.push(value);

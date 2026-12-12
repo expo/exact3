@@ -68,7 +68,7 @@ impl Checks {
                     call.target,
                     facts::joined(&seen.path)
                 );
-                let run = || -> Result<Option<u64>, String> {
+                let run = || -> Result<Option<(Target, u64)>, String> {
                     let mut engine = make()?;
                     let mut released = walk::drive_calls(
                         &mut engine,
@@ -86,6 +86,7 @@ impl Checks {
                         self.work.0 += 1;
                         self.work.1 += seen.path.len() as u64;
                     }
+                    let target = target.at_release(&engine, &actual.target);
                     let before = engine.turns(0).len() as u64;
                     let verdict =
                         engine.deliver(&actual.capability, Failure::Call(kind).reply(&call.source));
@@ -105,12 +106,12 @@ impl Checks {
                     {
                         Ok(None)
                     } else {
-                        Ok(Some(walk::observe(&mut engine, released.key(), ctx)?.key))
+                        Ok(Some((target, walk::observe(&mut engine, released.key(), ctx)?.key)))
                     }
                 };
                 match ctx.probe(&at, run).and_then(|result| result) {
                     Ok(None) => {}
-                    Ok(Some(key)) => {
+                    Ok(Some((failed, key))) => {
                         let Call { capability, source, target, args } = call.clone();
                         let work = Candidate::call(&Call {
                             capability: E::info(&capability),
@@ -119,6 +120,7 @@ impl Checks {
                             args,
                         });
                         self.candidates.push(Candidate {
+                            target: failed,
                             path: seen.path.clone(),
                             base: seen.observed.key,
                             key,

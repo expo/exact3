@@ -219,6 +219,10 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
         }
         for r in &mut c.resources {
             rewrite(&mut r.shape);
+            if let Some(pages) = &mut r.pages {
+                rewrite(&mut pages.cursor_ty);
+                rewrite_expr_vocabs(&mut pages.next, vocabs);
+            }
         }
         for m in &mut c.mutations {
             rewrite(&mut m.shape);
@@ -325,7 +329,7 @@ fn rewrite_stmts_vocabs(
                     rewrite_stmts_vocabs(&mut arm.body, vocabs);
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
 }
@@ -700,6 +704,7 @@ fn ensure_reduced_motion_resource(file: &mut File) -> Option<String> {
             shape: TypeExpr::Named(EXACT_RM_SHAPE.into(), span),
             placeholder: None,
             each: None,
+            pages: None,
             transient: true,
             keep: false,
             gate: None,

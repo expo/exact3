@@ -59,6 +59,7 @@ pub struct SourceLinks {
     pub(crate) host_facts: Option<exact_core_data::host_facts::Project>,
     pub(crate) accounts: bool,
     pub(crate) members: bool,
+    pub(crate) paginated: bool,
     pub(crate) lower: exact_core_data::DataLink,
     pub(crate) sends: bool,
     pub(crate) calls: bool,
@@ -106,6 +107,7 @@ impl SourceLinks {
         Self {
             members: true,
             lower: match (self.sends, self.calls) {
+                _ if self.paginated => exact_core_data::paginated(self.sends, self.calls, true),
                 (false, _) => exact_core_data::MEMBER_READS,
                 (true, true) => exact_core_data::MEMBER_SOURCES,
                 (true, false) => exact_core_data::MEMBER_HTTP_SENDS,
@@ -113,6 +115,15 @@ impl SourceLinks {
             ..*self
         }
     }
+    /// Link cursor requests only when the plan selects the pagination table.
+    pub const fn with_pages(&self) -> Self {
+        Self {
+            paginated: true,
+            lower: exact_core_data::paginated(self.sends, self.calls, self.members),
+            ..*self
+        }
+    }
+
     pub const fn has_schedule(&self) -> bool {
         self.schedule
     }
@@ -124,6 +135,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     host_facts: None,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
@@ -135,6 +147,7 @@ pub const CALL_SENDS: &SourceLinks = &SourceLinks {
     host_facts: None,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::SOURCES,
     sends: true,
     calls: true,
@@ -146,6 +159,7 @@ pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
     host_facts: None,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
     calls: false,
@@ -413,6 +427,8 @@ pub const HOST_COMMANDS: u32 = 1 << 22;
 pub const ROOT_FONT: u32 = 1 << 30;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
+/// A product with cursor resources and tail status readers (LLP 1262).
+pub const PAGINATED: u32 = 1 << 31;
 /// A native button inherits a direction and its only caption declares centre alignment.
 pub const CENTERED_CAPTION: u32 = 1 << 28;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
@@ -438,52 +454,43 @@ pub const TABS: u32 = 1 << 13;
 pub const PAINT_ORDER: u32 = 1 << 12;
 /// Absolute children of a full viewport root with zero minimum dimensions.
 pub const VIEWPORT_MINIMA: u32 = 1 << 29;
-const _: () = assert!(
-    (UNREAD_ROWS
-        | GUARD_CALLS
-        | DISPLAY_TOGGLE
-        | OPTIONAL_DISPLAY
-        | NATIVE_BAR
-        | TABS
-        | PAINT_ORDER
-        | VIEWPORT_MINIMA
-        | WINDOWS
-        | IMAGES
-        | TIMERS
-        | DECODE_COMPONENTS
-        | COMPONENTS
-        | CONTROLS
-        | ROOT_FONT
-        | HOST_COMMANDS
-        | CENTERED_CAPTION
-        | LITERAL_COLOURS)
-        & (CARRIED
-            | SCHEDULED
-            | STATEFUL
-            | STYLED
-            | BOUND_STYLE
-            | MOUNTED_STYLE
-            | BORDERS
-            | PROPERTY_WORDS
-            | LISTS)
-        == 0
-        && (UNREAD_ROWS | crate::DELIVERED)
-            & (GUARD_CALLS
-                | DISPLAY_TOGGLE
-                | OPTIONAL_DISPLAY
-                | NATIVE_BAR
-                | TABS
-                | PAINT_ORDER
-                | VIEWPORT_MINIMA
-                | WINDOWS
-                | IMAGES
-                | TIMERS
-                | DECODE_COMPONENTS
-                | COMPONENTS
-                | ROOT_FONT
-                | CONTROLS
-                | CENTERED_CAPTION
-                | HOST_COMMANDS
-                | LITERAL_COLOURS)
-            == 0
-);
+
+const _: () = {
+    let flags = [
+        CARRIED,
+        SCHEDULED,
+        STATEFUL,
+        STYLED,
+        BOUND_STYLE,
+        MOUNTED_STYLE,
+        BORDERS,
+        PROPERTY_WORDS,
+        LISTS,
+        crate::DELIVERED,
+        PAINT_ORDER,
+        TABS,
+        NATIVE_BAR,
+        GUARD_CALLS,
+        WINDOWS,
+        IMAGES,
+        TIMERS,
+        DECODE_COMPONENTS,
+        COMPONENTS,
+        CONTROLS,
+        HOST_COMMANDS,
+        LITERAL_COLOURS,
+        DISPLAY_TOGGLE,
+        OPTIONAL_DISPLAY,
+        CENTERED_CAPTION,
+        VIEWPORT_MINIMA,
+        ROOT_FONT,
+        PAGINATED,
+    ];
+    let mut used = UNREAD_ROWS;
+    let mut i = 0;
+    while i < flags.len() {
+        assert!(used & flags[i] == 0, "product selection bits overlap");
+        used |= flags[i];
+        i += 1;
+    }
+};

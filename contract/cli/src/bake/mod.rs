@@ -334,6 +334,11 @@ impl Scope for BakeScope<'_> {
     fn resource(&mut self, index: u32, part: ResourcePart, _pc: usize) -> Result<Value, Trap> {
         let i = index as usize;
         match part {
+            ResourcePart::FailureMore => Ok(Value::NONE),
+            ResourcePart::HasMore
+            | ResourcePart::PendingMore
+            | ResourcePart::FailedMore
+            | ResourcePart::Capped => Ok(Value::Bool(false)),
             ResourcePart::Value => Ok(self
                 .state
                 .resources
@@ -556,9 +561,9 @@ impl BakedSession {
         let mut bake_warnings: Vec<String> = Vec::new();
         let mut settled = vec![false; n_res];
 
-        // Pre-populate each-over-list resources as empty lists (never baked).
+        // Per-member and cursor requests start at runtime.
         for (i, row) in plan.resources.iter().enumerate() {
-            if row.each.len != 0 {
+            if row.each.len != 0 || plan.pagination(exact_plan::ResourcesId(i as u32)).is_some() {
                 eval.resources[i] = Some(Value::list(Vec::new()));
                 settled[i] = true;
             }
@@ -839,9 +844,9 @@ impl BakedSession {
         // 5. Propagate store-reader provenance transitively through derives/resource args.
         loop {
             let mut changed = false;
-            for (i, row) in plan.resources.iter().enumerate() {
+            for i in 0..plan.resources.len() {
                 if !resource_reads_store[i]
-                    && resource_reads_store_dep(&plan, row, &resource_reads_store)
+                    && resource_reads_store_dep(&plan, i, &resource_reads_store)
                 {
                     resource_reads_store[i] = true;
                     changed = true;
@@ -1113,19 +1118,18 @@ fn check_finite_args(name: &str, args: &[Value]) -> Result<(), BakeRunError> {
     Ok(())
 }
 
-fn resource_reads_store_dep(
-    plan: &Plan,
-    row: &exact_plan::ResourcesRow,
-    reads_store: &[bool],
-) -> bool {
+fn resource_reads_store_dep(plan: &Plan, index: usize, reads_store: &[bool]) -> bool {
     let mut visited_derives = BTreeSet::new();
-    let mut stack: Vec<Code> = Vec::new();
-    for gate_id in row.gate.iter() {
-        stack.push(plan.arg(gate_id).expr);
-    }
-    for arg_id in row.args.iter() {
-        stack.push(plan.arg(arg_id).expr);
-    }
+    let row = &plan.resources[index];
+    let mut stack: Vec<Code> = match plan.pagination(exact_plan::ResourcesId(index as u32)) {
+        Some(page) => vec![page.query_key_expr],
+        None => row
+            .gate
+            .iter()
+            .chain(row.args.iter())
+            .map(|id| plan.arg(id).expr)
+            .collect(),
+    };
     while let Some(code) = stack.pop() {
         for inst in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
             match inst.op {
@@ -1133,6 +1137,11 @@ fn resource_reads_store_dep(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => {
                     let r = inst.args[0] as usize;
                     if reads_store.get(r).copied().unwrap_or(false) {
@@ -1168,6 +1177,11 @@ fn resource_deps_ready(plan: &Plan, row: &exact_plan::ResourcesRow, settled: &[b
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => {
                     let r = inst.args[0] as usize;
                     if r < settled.len() && !settled[r] {
@@ -1191,6 +1205,62 @@ fn resource_deps_ready(plan: &Plan, row: &exact_plan::ResourcesRow, settled: &[b
 mod tests {
     use super::*;
     use exact_kernel_style::PropId;
+
+    #[test]
+    fn bake_dependencies_follow_the_complete_page_key() {
+        for (next, gate) in [
+            ("some(page)", "time.seed > 0"),
+            ("some(time.seed.toString())", "true"),
+        ] {
+            let source = format!(
+                r#"type Time = {{ epochAtZero: number, seed: number, utcOffset: number }}
+component App:
+  resource time = exactTime() as shape Time
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => {next}
+    limit 3
+    when {gate}
+    as shape string
+  resource label = describe(hasMore(feed)) as shape string
+  view:
+    text label
+"#
+            );
+            let plan = crate::compile(&source).unwrap();
+            let mut readers = [true, false, false];
+            for index in 1..3 {
+                readers[index] = resource_reads_store_dep(&plan, index, &readers);
+            }
+            assert_eq!(readers, [true, true, true]);
+            assert_eq!(resources_reading_clock(&plan, &[]), [false, true, true]);
+        }
+    }
+
+    #[test]
+    fn page_demand_ends_the_clock_dependent_statement() {
+        let source = r#"type Time = { epochAtZero: number, seed: number, utcOffset: number }
+component App:
+  state count = 0
+  resource time = exactTime() as shape Time
+  resource feed = read(time.seed, cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  resource label = formatCount(count) as shape string
+  action advance:
+    if hasMore(feed):
+      more feed
+    count = 1
+  view:
+    text label
+"#;
+        for command in ["more feed", "retry feed"] {
+            let plan = crate::compile(&source.replace("more feed", command)).unwrap();
+            assert_eq!(resources_reading_clock(&plan, &[]), [false, true, false]);
+        }
+    }
 
     struct NoData;
     impl DataSource for NoData {

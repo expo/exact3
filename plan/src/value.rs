@@ -352,34 +352,71 @@ impl Value {
     /// Decode one value from `r`, bounded in depth so a hostile payload cannot
     /// exhaust the stack.
     pub fn decode(r: &mut Reader<'_>) -> Result<Value, PlanError> {
-        Self::decode_depth(r, 0, &mut Pool::default())
+        Self::decode_depth(r, 0, &mut Pool::default(), &mut Self::unbounded)
     }
 
-    /// Decode exactly one value from `bytes`; trailing bytes are a refusal.
+    /// Decode exactly one value from `bytes`. Trailing bytes are a refusal.
     pub fn from_bytes(bytes: &[u8]) -> Result<Value, PlanError> {
+        Self::decode_one(bytes, Self::unbounded)
+    }
+
+    /// Decode within the remaining node and UTF-8 byte budgets. Exhaustion
+    /// returns `Ok(None)` so a caller can distinguish it from malformed input.
+    pub fn from_bytes_bounded(
+        bytes: &[u8],
+        (mut nodes, mut text): (u64, usize),
+    ) -> Result<Option<Value>, PlanError> {
+        let charge = |count, len| -> Result<(), Option<PlanError>> {
+            nodes = nodes.checked_sub(count).ok_or(None)?;
+            text = text.checked_sub(len).ok_or(None)?;
+            Ok(())
+        };
+        match Self::decode_one(bytes, charge) {
+            Ok(value) => Ok(Some(value)),
+            Err(reason) => reason.map_or(Ok(None), Err),
+        }
+    }
+
+    fn unbounded(_: u64, _: usize) -> Result<(), PlanError> {
+        Ok(())
+    }
+
+    fn decode_one<E: From<PlanError>>(
+        bytes: &[u8],
+        mut charge: impl FnMut(u64, usize) -> Result<(), E>,
+    ) -> Result<Value, E> {
         let mut r = Reader::new(bytes);
-        let v = Value::decode(&mut r)?;
+        // Each container reserves its immediate children before allocation.
+        // A present option uses the node already reserved for its payload.
+        charge(1, 0)?;
+        let v = Self::decode_depth(&mut r, 0, &mut Pool::default(), &mut charge)?;
         if !r.is_empty() {
-            return Err(PlanError::TrailingBytes(r.remaining()));
+            return Err(PlanError::TrailingBytes(r.remaining()).into());
         }
         Ok(v)
     }
 
-    fn decode_depth(r: &mut Reader<'_>, depth: u32, pool: &mut Pool) -> Result<Value, PlanError> {
+    fn decode_depth<E: From<PlanError>>(
+        r: &mut Reader<'_>,
+        depth: u32,
+        pool: &mut Pool,
+        charge: &mut impl FnMut(u64, usize) -> Result<(), E>,
+    ) -> Result<Value, E> {
         if depth > 64 {
-            return Err(PlanError::ValueTooDeep);
+            return Err(PlanError::ValueTooDeep.into());
         }
         let value = match r.u8()? {
             0 => {
                 let n = r.f64()?;
                 if !n.is_finite() {
-                    return Err(PlanError::NonFiniteValue);
+                    return Err(PlanError::NonFiniteValue.into());
                 }
                 Value::Number(n)
             }
             1 => Value::Bool(r.u8()? != 0),
             2 => {
                 let s = r.str()?;
+                charge(0, s.len())?;
                 pool.unique = s.len() > Strings::SHORT;
                 return Ok(match InlineStr::new(s) {
                     Some(inline) => Value::InlineStr(inline),
@@ -389,12 +426,13 @@ impl Value {
             3 => Value::Unit,
             4 => Value::Option(None),
             5 => {
-                let inner = Rc::new(Self::decode_depth(r, depth + 1, pool)?);
+                let inner = Rc::new(Self::decode_depth(r, depth + 1, pool, charge)?);
                 pool.unique = true;
                 return Ok(Value::Option(Some(inner)));
             }
             tag @ (6 | 7) => {
                 let n = r.count()?;
+                charge(n as u64, 0)?;
                 // The items gather on the pool's stack, then move into
                 // their object: no vector of their own (an allocation and
                 // a free per object, most of a decode's cost).
@@ -408,12 +446,12 @@ impl Value {
                         r.u8()?;
                         let n = r.f64()?;
                         if !n.is_finite() {
-                            return Err(PlanError::NonFiniteValue);
+                            return Err(PlanError::NonFiniteValue.into());
                         }
                         pool.stack.push(Value::Number(n));
                         continue;
                     }
-                    let item = Self::decode_depth(r, depth + 1, pool)?;
+                    let item = Self::decode_depth(r, depth + 1, pool, charge)?;
                     pool.stack.push(item);
                     unique |= pool.unique;
                 }
@@ -426,7 +464,7 @@ impl Value {
                     Value::List(items)
                 });
             }
-            tag => return Err(PlanError::UnknownValueTag(tag)),
+            tag => return Err(PlanError::UnknownValueTag(tag).into()),
         };
         pool.unique = false;
         Ok(value)
@@ -676,6 +714,30 @@ mod debug_tests {
 mod decode_tests {
     use super::Value;
     use crate::{Items, Str};
+
+    #[test]
+    fn bounded_decode_reserves_children_and_counts_every_utf8_occurrence() {
+        let text = Value::str("é");
+        let page = Value::record(vec![
+            Value::list(vec![text.clone(), Value::some(text)]),
+            Value::NONE,
+            Value::Number(1.),
+        ]);
+        let bytes = page.to_bytes();
+        for room in [(5, 4), (6, 3), (0, 4)] {
+            assert_eq!(Value::from_bytes_bounded(&bytes, room), Ok(None));
+        }
+        assert_eq!(Value::from_bytes_bounded(&bytes, (6, 4)), Ok(Some(page)));
+        // The list's declared length must fail before the first element runs.
+        let invalid = [6, 2, 0, 0, 0, 255, 255];
+        assert_eq!(Value::from_bytes_bounded(&invalid, (2, 0)), Ok(None));
+        for bad in [&invalid[..], &[4, 3], &[2, 1, 0, 0, 0, 255]] {
+            assert_eq!(
+                Value::from_bytes_bounded(bad, (3, 4)),
+                Value::from_bytes(bad).map(Some)
+            );
+        }
+    }
 
     fn strs(v: &Value) -> Vec<Str> {
         let Value::List(items) = v else {

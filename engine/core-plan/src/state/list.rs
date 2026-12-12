@@ -429,7 +429,7 @@ impl exact_core_regions::template::Kept for Standing<'_> {
         self.visit();
         &self.0.row(index).identity
     }
-    fn unique_len(&self) -> Option<usize> {
+    fn unique_len(&self, _: bool) -> Option<usize> {
         (!self.0.duplicates).then_some(self.0.len())
     }
     fn identity_index(&self, id: &str) -> Option<usize> {
@@ -826,7 +826,7 @@ impl List {
             let kept = Standing(self, &index, Default::default());
             let found =
                 exact_core_regions::template::window_subject(&self.site.context, scope, |scope| {
-                    (program.links.occurrences)(program.program, p, self.site.region, scope, &kept)
+                    program.occurrences(p, self.site.region, scope, &kept)
                 })?;
             (found, kept.2.get())
         };

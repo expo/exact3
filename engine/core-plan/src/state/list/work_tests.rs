@@ -1417,6 +1417,7 @@ fn row_charge_rejects_overflow_and_keeps_the_exact_limit() {
 }
 
 mod ordered_turns_tests;
+mod page_tests;
 mod streaming_tests;
 
 #[test]

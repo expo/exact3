@@ -65,6 +65,18 @@ fn hello() -> Plan {
 }
 
 #[test]
+fn a_page_table_requires_explicit_admission_even_without_tail_opcodes() {
+    let plan = contract::compile(
+        "component App:\n  resource feed = fetch() pages c: string next p => none limit 3 as shape string\n  view:\n    text \"ready\"\n",
+    ).unwrap();
+    let links = Links {
+        property_mask: DYNAMIC.property_mask | CONTROLS,
+        ..DYNAMIC
+    };
+    assert!(links.admit(&plan).is_err());
+}
+
+#[test]
 fn seeded_opcode_claim_is_refused_by_translation() {
     let mut p = Plan::decode(
         &contract::compile(
@@ -271,6 +283,7 @@ type Reading = {
 component App:
   state count = 0
   resource reading = readClock() as shape Reading else empty()
+  resource label = readLabel() with count as shape string
   action tick:
     count = count + 1
   task changed key=1:
@@ -312,6 +325,7 @@ component App:
     poll_builder.set_resource_reader(exact_plan::generated::ResourcesId(0), true);
     let poll_plan = poll_builder.finish().unwrap();
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
+    assert_eq!(poll_adm.used.get("resources.context"), Some(&1));
     assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
     keys.extend(
         poll_adm

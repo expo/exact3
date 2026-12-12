@@ -4,9 +4,9 @@ use super::{Trap, Value};
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use alloc::collections::BTreeMap as HashMap;
-use exact_plan::strings::MAX_STRING;
+use exact_plan::bytecode::{MAX_STRING, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
 #[derive(Clone, Copy)]
-pub(crate) struct Size {
+pub struct Size {
     nodes: u64,
     bytes: usize,
     depth: usize,
@@ -19,14 +19,20 @@ impl Size {
             depth: 0,
         }
     }
+    pub fn remaining(&self) -> (u64, usize) {
+        (MAX_VALUE_NODES - self.nodes, MAX_STRING - self.bytes)
+    }
+    pub fn add_value(&mut self, child: &Value, pc: usize) -> Result<(), Trap> {
+        self.add(size(child, pc)?, pc)
+    }
     pub fn add(&mut self, child: Size, pc: usize) -> Result<(), Trap> {
         self.nodes += child.nodes;
         self.bytes = self.bytes.saturating_add(child.bytes);
         self.depth = self.depth.max(child.depth + 1);
-        if self.depth > 64 {
+        if self.depth > MAX_VALUE_DEPTH as usize {
             return Err(Trap::ValueTooDeep { pc });
         }
-        if self.nodes > 1 << 24 || self.bytes > MAX_STRING {
+        if self.nodes > MAX_VALUE_NODES || self.bytes > MAX_STRING {
             return Err(Trap::ValueTooLarge { pc });
         }
         Ok(())
@@ -39,7 +45,7 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
         seen: &mut HashMap<usize, Size>,
         pc: usize,
     ) -> Result<Size, Trap> {
-        if level > 64 {
+        if level > MAX_VALUE_DEPTH as usize {
             return Err(Trap::ValueTooDeep { pc });
         }
         let mut out = Size::container();

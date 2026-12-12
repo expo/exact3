@@ -1025,10 +1025,17 @@ fn a_computed_comma_may_begin_another_animation() {
 #[test]
 fn an_alias_never_turns_a_call_into_an_intrinsic() {
     let dir = Dir::new("alias-intrinsic");
-    dir.write("ui.contract", "fn pending(n: number) -> number = n\n");
+    dir.write(
+        "ui.contract",
+        "fn pending(n: number) -> number:\n  n\nfn hasMore(n: number) -> number:\n  n\n",
+    );
     let root = dir.write(
         "app.contract",
-        "use pending as identity from \"./ui.contract\"\ncomponent App\n  view\n    text `${identity(1)}`\n",
+        r#"use { pending as identity, hasMore as quantity } from "./ui.contract"
+component App:
+  view:
+    text `${identity(quantity(1))}`
+"#,
     );
     contract::compile_path(&root).unwrap();
 }

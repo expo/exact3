@@ -1101,3 +1101,85 @@ fn an_action_types_nesting_counts_its_parameters() {
     let error = parse(&source(128)).unwrap_err();
     assert_eq!(error.id, "syntax-type-depth", "{error:?}");
 }
+
+#[test]
+fn paginated_resources_round_trip_and_actions_are_contextual() {
+    let source = r#"component App:
+  resource feed = fetch(cursor ?? 0, kind)
+    pages cursor: number
+    next (page, prev) => page.hasMore ? some((prev ?? 0) + page.items.length) : none
+    limit 13
+    as shape Page
+  resource cards = fetchCards(Args(after=token))
+    pages token: string
+    next page => page.more
+      ? page.endCursor
+      : none
+    limit 4
+    when active
+    as shape Cards
+  action advance:
+    more feed
+    retry cards
+    more = false
+    retry()
+  view:
+    text "ready"
+"#;
+    let formatted = contract_syntax::fmt_slate::format_slate(source).unwrap();
+    let file = parse(&formatted).unwrap();
+    let component = &file.components[0];
+    let pages = component.resources[0].pages.as_ref().unwrap();
+    assert_eq!(pages.cursor, "cursor");
+    assert_eq!(pages.cursor_ty.to_string(), "number");
+    assert_eq!(pages.max_pages, 13);
+    assert_eq!(pages.page, "page");
+    assert_eq!(pages.prev.as_deref(), Some("prev"));
+    assert_eq!(
+        component.resources[0].request_reads(),
+        ["kind".to_owned()].into()
+    );
+    assert_eq!(
+        component.resources[1].request_reads(),
+        ["active".to_owned()].into()
+    );
+    assert!(matches!(&component.actions[0].body[0], Stmt::More { target, .. } if target == "feed"));
+    assert!(
+        matches!(&component.actions[0].body[1], Stmt::Retry { target, .. } if target == "cards")
+    );
+    assert!(matches!(component.actions[0].body[2], Stmt::Assign { .. }));
+    assert!(matches!(component.actions[0].body[3], Stmt::Command { .. }));
+}
+
+#[test]
+fn paginated_resources_reject_conflicting_clauses_and_invalid_limits() {
+    let check = |clauses: &str, expected: &str| {
+        let src = format!(
+            "component App:\n  resource feed = fetch(c) {clauses}\n  view:\n    text \"ready\"\n"
+        );
+        let err = parse(&src).unwrap_err();
+        assert_eq!(err.id, expected, "{clauses}: {err:?}");
+    };
+    let pages = "pages c: string next p => p.token limit 2";
+    for (extra, id) in [
+        ("for x in xs", "syntax-resource-pages-for"),
+        ("as shape Page else empty()", "syntax-resource-pages-else"),
+        ("keep", "syntax-resource-pages-keep"),
+    ] {
+        check(&format!("{pages} {extra}"), id);
+    }
+    check(&format!("for x in xs {pages}"), "syntax-resource-pages-for");
+    check(&format!("with token {pages}"), "syntax-resource-pages-with");
+    for invalid in ["0", "-1", "1.0", "n", "1 + 1", "4294967296"] {
+        check(
+            &format!("pages c: string next p => p.token limit {invalid}"),
+            "syntax-resource-pages-limit",
+        );
+    }
+    for invalid in ["()", "(p, p)", "(p, q, t)"] {
+        check(
+            &format!("pages c: string next {invalid} => none limit 1"),
+            "syntax-resource-pages-next",
+        );
+    }
+}

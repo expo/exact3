@@ -464,6 +464,11 @@ fn analyze_flow_range(
                 | Opcode::FailedResource
                 | Opcode::FailedMutation
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
+                | Opcode::PendingMoreResource
                 | Opcode::FailureResource
                 | Opcode::FailureMutation => stack.push(AssetFlow::default()),
                 Opcode::Str => {
@@ -617,7 +622,7 @@ fn analyze_flow_range(
                         stack.pop();
                     }
                 }
-                Opcode::Refresh => {}
+                Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => {}
                 Opcode::Return => {
                     if let Some(top) = stack.pop() {
                         returned.extend_from(&top);

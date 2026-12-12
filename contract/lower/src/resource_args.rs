@@ -48,6 +48,33 @@ impl Lowerer<'_> {
                 let key = self.expr_code(each.key.as_ref().unwrap_or(&element), &inner, 0)?;
                 self.b.set_resource_each(self.resources[i], list, key);
             }
+            let cursor = r
+                .pages
+                .as_ref()
+                .map(|pages| {
+                    if exact_plan::host_owned_source(&r.source) {
+                        return crate::err(
+                            "lower-pages-source",
+                            format!(
+                                "`{}` reports a host fact. Use a source that accepts a cursor.",
+                                r.source
+                            ),
+                            pages.span,
+                        );
+                    }
+                    let token = self
+                        .types
+                        .shapes
+                        .page_cursor(pages)
+                        .map_err(|e| LowerError {
+                            id: e.id,
+                            message: e.message,
+                            span: e.span,
+                        })?;
+                    inner = scope.page_args(pages, &token);
+                    Ok::<_, LowerError>(token)
+                })
+                .transpose()?;
             let declared_params = self.source_params.get(r.source.as_str()).cloned();
             let mut args = Vec::new();
             for (ai, a) in r.args.iter().enumerate() {
@@ -63,16 +90,20 @@ impl Lowerer<'_> {
             self.b.set_resource_args(self.resources[i], range);
             // @ref LLP 1161.002 D1 — read in the root's scope, as the arguments are.
             if let Some(gate) = &r.gate {
-                let code = self.expr_code(gate, &inner, 0)?;
+                let gate_scope = if r.pages.is_some() { scope } else { &inner };
+                let code = self.expr_code(gate, gate_scope, 0)?;
                 // @ref LLP 1191 S4b — and what mounts its owning instance.
                 let shown = owned.iter().find(|o| o.name == r.name);
                 match shown.and_then(|o| o.shown.as_ref()) {
                     Some(mounts) => {
-                        let mounts = self.expr_code(mounts, &inner, 0)?;
+                        let mounts = self.expr_code(mounts, gate_scope, 0)?;
                         self.b.set_resource_mount(self.resources[i], code, mounts);
                     }
                     None => self.b.set_resource_gate(self.resources[i], code),
                 }
+            }
+            if let (Some(pages), Some(cursor)) = (&r.pages, cursor) {
+                self.lower_pages(self.resources[i], &r.name, pages, &cursor, scope)?;
             }
             // @ref LLP 1027.005 D6 — declare first, install the full argument
             // list, then count its context tail. No `with` keeps the default 0.

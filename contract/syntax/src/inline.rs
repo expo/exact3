@@ -65,6 +65,7 @@ pub fn device_fact(r: &ResourceDecl) -> bool {
         && r.args.is_empty()
         && r.placeholder.is_none()
         && r.each.is_none()
+        && r.pages.is_none()
 }
 
 /// Whether `r` reads an ungated device fact, which every instance shares.

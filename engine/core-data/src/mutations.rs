@@ -99,7 +99,7 @@ impl Mutation {
             None => out.push(0),
             Some(f) => {
                 out.push(1);
-                let bytes = f.0.to_bytes();
+                let bytes = f.report().to_bytes();
                 out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
                 out.extend_from_slice(&bytes);
             }
@@ -133,9 +133,9 @@ impl MutationChanges {
 
     /// Each unsettled send is a writer of its declared refresh targets. A
     /// failure reconciles only targets whose last writer has gone.
-    fn adjust_refreshes<const S: bool, const C: bool, const M: bool>(
+    fn adjust_refreshes<const S: bool, const C: bool, const M: bool, const P: bool>(
         &mut self,
-        data: &Data<S, C, M>,
+        data: &Data<S, C, M, P>,
         plan: &Plan,
         index: usize,
         delta: isize,
@@ -160,7 +160,9 @@ impl MutationChanges {
     }
 }
 
-impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALLS, MEMBERS> {
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>
+    Data<SENDS, CALLS, MEMBERS, PAGINATED>
+{
     fn refresh_count(&self, resource: usize) -> usize {
         #[cfg(all(test, debug_assertions))]
         self.refresh_reads.set(self.refresh_reads.get() + 1);
@@ -307,13 +309,10 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                     return Err(CoreFault::InvalidPlan);
                 }
                 #[cfg(not(exact_core_no_std))]
-                let built = match (self.account.as_deref(), link.sealed_request) {
-                    (Some(acc), Some(req)) => req(plan, decl, &args, &acc.seal),
-                    _ => (link.request)(plan, decl, &args),
-                };
+                let seal = self.account_seal();
                 #[cfg(exact_core_no_std)]
-                let built = (link.request)(plan, decl, &args);
-                built.map(|request| {
+                let seal = None;
+                (link.request)(plan, decl, &args, seal).map(|request| {
                     Work::Http(HttpWork {
                         target: plan.str(row.name).into(),
                         request,
@@ -449,9 +448,9 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
 impl MutationChanges {
     /// A send starts: it is released, or, when its request cannot be assembled, it is a
     /// writer that ends failed in this turn, as a failed reply would end it.
-    fn start<const S: bool, const C: bool, const M: bool>(
+    fn start<const S: bool, const C: bool, const M: bool, const P: bool>(
         &mut self,
-        data: &Data<S, C, M>,
+        data: &Data<S, C, M, P>,
         plan: &Plan,
         index: usize,
         candidate: &mut Mutation,

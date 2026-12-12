@@ -452,7 +452,54 @@ impl Plan {
     /// plan has passed it.
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
         self.validate_base_semantics()?;
+        self.validate_resource_pages()?;
         self.validate_components()
+    }
+
+    /// The continuation and identity of a paginated resource (LLP 1262).
+    pub fn pagination(&self, resource: ResourcesId) -> Option<&ResourcePagesRow> {
+        self.resource_pages
+            .binary_search_by_key(&resource.0, |row| row.resource.0)
+            .ok()
+            .map(|i| &self.resource_pages[i])
+    }
+
+    fn validate_resource_pages(&self) -> Result<(), PlanError> {
+        let mut previous = None;
+        for (i, row) in self.resource_pages.iter().enumerate() {
+            let bad = |field| PlanError::BadReference {
+                table: "resource_pages",
+                row: i as u32,
+                field,
+            };
+            let resource = self.resource(row.resource);
+            if previous.is_some_and(|id| id >= row.resource.0)
+                || host_owned_source(self.str(resource.source))
+                || !resource.each.is_empty()
+                || resource.context != 0
+                || resource.keep
+                || resource.placeholder.is_some()
+                || resource.placeholder_value.len != 0
+                || resource.initial.len != 0
+            {
+                return Err(bad("resource"));
+            }
+            previous = Some(row.resource.0);
+            if !matches!(
+                self.type_(row.cursor_ty).kind,
+                TypeKind::String | TypeKind::Number | TypeKind::Bool | TypeKind::Record
+            ) {
+                return Err(bad("cursor_ty"));
+            }
+            let key = bytecode::page_query_key(self, row.resource, row.next_expr).map_err(bad)?;
+            if self.code(row.query_key_expr) != key.finish() {
+                return Err(bad("query_key_expr"));
+            }
+            if self.list_maximum(resource.ty).map(|n| n.get()) != Some(row.max_pages) {
+                return Err(bad("max_pages"));
+            }
+        }
+        Ok(())
     }
 
     fn validate_base_semantics(&self) -> Result<(), PlanError> {
