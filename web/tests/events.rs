@@ -541,6 +541,16 @@ fn cases() -> serde_json::Value {
             .iter()
             .map(|h| format!("{:?}", h.event)),
     );
+    let geometry = include_str!("fixtures/geometry.contract");
+    let (_, result) = build_source(geometry);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    actual.extend(
+        contract::compile(geometry)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
     let wheel = include_str!("fixtures/wheel.contract");
     let (wheel_site, wheel_result) = build_source(wheel);
     assert_eq!(wheel_result.exit_code, 0, "{:?}", wheel_result.findings);

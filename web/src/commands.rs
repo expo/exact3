@@ -30,6 +30,7 @@ pub(crate) struct Selection {
     pub(crate) focus: bool,
     select_text: bool,
     reveal: bool,
+    geometry: bool,
     blur: bool,
     prevent_default: bool,
     pub(crate) scheme: bool,
@@ -119,7 +120,21 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 .chain(plan.timers.iter().map(|t| plan.action(t.action).body))
                 .collect()
         };
-        for name in reached(plan, codes) {
+        for instruction in crate::active::walk(plan, codes) {
+            if instruction.op == Opcode::Call
+                && matches!(
+                    exact_plan::Stdlib::from_wire(instruction.args[0] as u8),
+                    Some(exact_plan::Stdlib::Frame | exact_plan::Stdlib::Measure)
+                )
+            {
+                seen.geometry = true;
+                seen.focus = true;
+                seen.browser = true;
+            }
+            if instruction.op != Opcode::Command {
+                continue;
+            }
+            let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
@@ -477,6 +492,7 @@ pub(crate) fn wire(
             development,
             selection.select_text,
             selection.reveal,
+            selection.geometry,
         )?);
     }
     if selection.blur {

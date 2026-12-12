@@ -34,7 +34,8 @@ pub(crate) fn script(
         events::kinds(plan)
     };
     let hover = kinds.contains(&exact_plan::EventKind::Hover);
-    let retire = if cold { hover } else { plan_hover };
+    let retire =
+        kinds.contains(&exact_plan::EventKind::Resize) || if cold { hover } else { plan_hover };
     let no_requests =
         plan.fetches.is_empty() && plan.resources.is_empty() && plan.mutations.is_empty();
     if let Some(why) = crate::admission::auth::refusal(plan, census, true) {
