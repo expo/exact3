@@ -1,4 +1,4 @@
-//! LLP 1245.000 Slice S1 integration tests on `CoreEngine`:
+//! LLP 1245.000 Slices S1–S3 integration tests on `CoreEngine`:
 //! - Ported behavioral assertions from `kernel/tests/it/env.rs` and `kernel/tests/it/regions.rs`
 //!   (safe-area insets, 5 layout regions with safe-area fallback & reset, fractional viewport
 //!   segments, undefined segments, `f64` cancellation & `2^25` clamping, non-finite & malformed
@@ -12,8 +12,8 @@
 
 use exact_core_engine::CoreEngine;
 use exact_engine_api::{
-    Acknowledgement, Answered, Engine, EnvViewport, LayoutRegions, Question, SafeAreaInsets,
-    SegmentRect, Verdict, Viewport, ViewportFold, ViewportSample,
+    Acknowledgement, Answered, ContentOwnerId, Engine, EnvViewport, LayoutRegions, OwnerSample,
+    Question, SafeAreaInsets, SegmentRect, Verdict, Viewport, ViewportFold, ViewportSample,
 };
 use exact_plan::Plan;
 use exact_scene::{Snapshot, Text};
@@ -67,7 +67,7 @@ fn sync_snapshot(engine: &mut CoreEngine, scene: &mut Snapshot) {
     }
 }
 
-fn node_frame(engine: &mut CoreEngine, scene: &Snapshot, test_id: &str) -> (f32, f32, f32, f32) {
+fn node_id(engine: &mut CoreEngine, test_id: &str) -> u32 {
     let Answered::Node(Some(id)) = engine
         .sync(Question::Find {
             test_id: test_id.into(),
@@ -76,6 +76,11 @@ fn node_frame(engine: &mut CoreEngine, scene: &Snapshot, test_id: &str) -> (f32,
     else {
         panic!("node `{test_id}` not found");
     };
+    id
+}
+
+fn node_frame(engine: &mut CoreEngine, scene: &Snapshot, test_id: &str) -> (f32, f32, f32, f32) {
+    let id = node_id(engine, test_id);
     let n = scene
         .item(id)
         .unwrap_or_else(|| panic!("node `{test_id}` ({id}) missing from snapshot"))
@@ -84,14 +89,7 @@ fn node_frame(engine: &mut CoreEngine, scene: &Snapshot, test_id: &str) -> (f32,
 }
 
 fn node_text(engine: &mut CoreEngine, scene: &Snapshot, test_id: &str) -> String {
-    let Answered::Node(Some(id)) = engine
-        .sync(Question::Find {
-            test_id: test_id.into(),
-        })
-        .expect("find")
-    else {
-        panic!("node `{test_id}` not found");
-    };
+    let id = node_id(engine, test_id);
     scene
         .row::<Text>(id)
         .unwrap_or_else(|| panic!("text row for `{test_id}` missing"))
@@ -901,3 +899,320 @@ component App:
         "absent loading must clear ImageNodeRow::lazy"
     );
 }
+
+#[test]
+fn duo_reading_body_tracks_the_strip_without_centering_the_opposite_margin() {
+    // Compile the actual app styles without its native hatches or data sources.
+    let app = include_str!("../../../apps/duo-lab/app.contract");
+    let start = app.find("style ReadingBody:").unwrap();
+    let end = start + app[start..].find("\nstyle ").unwrap();
+    let offsets =
+        &app[app.find("  derive gutter =").unwrap()..app.find("  action choose(").unwrap()];
+    let plan = compile(&format!(
+        r#"{}
+component App:
+  derive twoAcross = false
+{offsets}
+  view:
+    column width="100%":
+      column class=ReadingBody:
+        view testId="line" width="100%" height=20
+      column margin-left=paneLeft margin-right=paneRight padding-left=panePadLeft padding-right=panePadRight:
+        row testId="header" padding-left=16 padding-right=16:
+          view testId="note" width="100%" height=20
+"#,
+        &app[start..end]
+    ));
+    let mut sample = sample_at(466., 678.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (strip_left, strip_right, margin_left, margin_right, x) in
+        [(0., 84., 20., 84., 20.), (84., 0., 84., 20., 100.)]
+    {
+        let mut edges = [[0.; 4]; 5];
+        edges[0] = [0., strip_right, 0., strip_left];
+        edges[2] = [0., margin_right, 0., margin_left];
+        // Readable content centers the remaining width, losing the asymmetry.
+        edges[4] = [0., 52., 0., 52.];
+        sample.regions = LayoutRegions::some(edges);
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "line"), (x, 16., 346., 20.));
+        let header = node_frame(&mut engine, &scene, "header");
+        let note = node_frame(&mut engine, &scene, "note");
+        assert_eq!((header.0 + note.0, note.2), (x, 346.));
+    }
+}
+
+// Measured on the two orientations of the inner panel, iOS 27.1.
+fn duo_poses() -> (ViewportSample, ViewportSample) {
+    let mut book = sample_at(951., 669.);
+    book.fold = duo_fold();
+    let mut laptop = sample_at(669., 951.);
+    laptop.fold = ViewportFold {
+        posture: 1,
+        cols: 1,
+        rows: 2,
+        separating: true,
+        hinge_y: 455.5,
+        hinge_h: 40.,
+        segment_count: 2,
+        segments: [
+            SegmentRect::new(0., 0., 669., 455.5),
+            SegmentRect::new(0., 495.5, 669., 455.5),
+            SegmentRect::default(),
+            SegmentRect::default(),
+        ],
+        ..ViewportFold::continuous()
+    };
+    book.safe_area = SafeAreaInsets {
+        top: 0.,
+        right: 84.,
+        bottom: 34.,
+        left: 0.,
+    };
+    laptop.safe_area = SafeAreaInsets {
+        top: 82.,
+        right: 0.,
+        bottom: 34.,
+        left: 0.,
+    };
+    let mut corners = [[0.; 4]; 5];
+    corners[0] = [16., 84., 34., 16.];
+    book.regions = LayoutRegions::some(corners);
+    corners[0] = [82., 16., 34., 16.];
+    laptop.regions = LayoutRegions::some(corners);
+    (book, laptop)
+}
+
+#[test]
+fn duo_panes_stay_in_their_segments_when_the_document_is_taller_than_the_screen() {
+    let arrangement = include_str!("../../../apps/duo-lab/arrangement.contract");
+    let pane = &arrangement[arrangement.find("component Pane:").unwrap()..];
+    let plan = compile(&format!(
+        r#"type Pose = {{
+  horizontalViewportSegments: number,
+  verticalViewportSegments: number,
+}}
+
+component App:
+  resource viewport = exactViewport() as shape Pose
+  derive across = viewport.horizontalViewportSegments == 2
+  derive down = viewport.verticalViewportSegments == 2
+  view:
+    column width="100%" height="100%" position="relative":
+      Pane(name="Workspace", prefix="first", anchored=true, leading=true, across=across, down=down)
+      Pane(name="Activity", prefix="second", anchored=true, leading=false, across=across, down=down)
+
+{pane}
+"#
+    ));
+    let (book, laptop) = duo_poses();
+    let mut engine = CoreEngine::new(&plan, 1, host(book.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let draft = node_id(&mut engine, "first-draft");
+    let add = node_id(&mut engine, "second-increment");
+    for event in [
+        exact_engine_api::Event::Text {
+            node: draft,
+            text: "keep this".into(),
+        },
+        exact_engine_api::Event::Press { node: add },
+    ] {
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+    }
+    for sample in [book, laptop, book] {
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_id(&mut engine, "first-draft"), draft);
+        assert_eq!(node_text(&mut engine, &scene, "first-echo"), "keep this");
+        assert_eq!(node_text(&mut engine, &scene, "second-count"), "1");
+        assert_eq!(node_text(&mut engine, &scene, "first-count"), "0");
+        assert_eq!(
+            node_text(&mut engine, &scene, "second-row-40"),
+            "Activity 40"
+        );
+        // The top edge of the lower pane meets the hinge, clear of the 82pt top bar.
+        let first = node_frame(&mut engine, &scene, "first-draft");
+        let second = node_frame(&mut engine, &scene, "second-draft");
+        let top = if sample.fold.rows == 2 { 82. } else { 0. };
+        assert_eq!(first.1 - second.1, top);
+        for (id, rect) in ["first-pane", "second-pane"]
+            .into_iter()
+            .zip(sample.fold.segments)
+        {
+            assert_eq!(
+                node_frame(&mut engine, &scene, id),
+                (rect.x, rect.y, rect.width, rect.height),
+                "{id}"
+            );
+        }
+    }
+}
+
+fn mounted(engine: &mut CoreEngine, scene: &Snapshot, name: &str) -> ContentOwnerId {
+    let node = node_id(engine, name);
+    ContentOwnerId {
+        node,
+        generation: scene.item(node).unwrap().node.generation,
+    }
+}
+
+fn visual_keyboard_fixture() -> (CoreEngine, Snapshot, ViewportSample) {
+    let plan = compile(include_str!(
+        "../../../contract/cli/tests/fixtures/duo-lab/fixtures/keyboard-visual.contract"
+    ));
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area = SafeAreaInsets {
+        top: 62.,
+        right: 0.,
+        bottom: 34.,
+        left: 0.,
+    };
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    assert!(matches!(
+        engine.resize_with_sample(sample),
+        Verdict::Idle | Verdict::Accepted
+    ));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(engine.viewport_sample(), sample);
+    let route = mounted(&mut engine, &scene, "route");
+    let report = OwnerSample {
+        width: sample.width,
+        height: sample.height,
+        safe_area: sample.safe_area,
+        cover: 0,
+    };
+    assert_eq!(engine.update_owner(route, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(engine.update_owner(route, Some(report)), Verdict::Idle);
+    assert!(engine.take_revision().unwrap().is_none());
+    (engine, scene, sample)
+}
+
+#[test]
+fn duo_visual_list_ends_above_the_home_indicator() {
+    let (mut engine, scene, sample) = visual_keyboard_fixture();
+    let list = node_frame(&mut engine, &scene, "list");
+    let route = node_frame(&mut engine, &scene, "route");
+    assert_eq!(route, (0., 62., 402., 778.));
+    assert_eq!(
+        route.1 + list.1 + list.3,
+        sample.height - sample.safe_area.bottom
+    );
+    assert_eq!(node_frame(&mut engine, &scene, "root").3, 874.);
+    let id = mounted(&mut engine, &scene, "route");
+    assert_eq!(engine.update_owner(id, None), Verdict::Accepted);
+    let mut scene = scene;
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(
+        node_frame(&mut engine, &scene, "route"),
+        (0., 0., 402., 874.)
+    );
+}
+
+#[test]
+fn duo_visual_keyboard_keeps_list_frame_and_draft_across_dismissal() {
+    let (mut engine, mut scene, mut sample) = visual_keyboard_fixture();
+    let list = node_frame(&mut engine, &scene, "list");
+    let field = node_id(&mut engine, "field");
+    assert_eq!(
+        engine.post(exact_engine_api::Event::Text {
+            node: field,
+            text: "typed".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert!(list.2 > 0. && list.3 > 0.);
+    let scroller = node_id(&mut engine, "list");
+    assert!(engine.scroll_terms(scene.header.revision, field).is_none());
+    assert!(engine
+        .scroll_terms(scene.header.revision + 1, scroller)
+        .is_none());
+    for height in [328., 0.] {
+        sample.keyboard_height = height;
+        let verdict = engine.resize_with_sample(sample);
+        assert!(matches!(verdict, Verdict::Idle | Verdict::Accepted));
+        assert_eq!(engine.viewport_sample(), sample);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "list"), list);
+        let terms = engine
+            .scroll_terms(scene.header.revision, scroller)
+            .unwrap();
+        assert_eq!(terms.reach.bottom, 34.);
+        assert_eq!(terms.overlap.bottom, 0.);
+        assert_eq!(terms.keyboard.bottom, height);
+        assert_eq!(node_id(&mut engine, "field"), field);
+        assert_eq!(node_text(&mut engine, &scene, "field"), "typed");
+    }
+}
+
+#[test]
+fn duo_fold_tab_keeps_the_selected_detail_through_close_and_reopen() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/app.contract");
+    // Keep the real tab, actions and routes. Supply two items without the native data library.
+    let src = include_str!("../../../apps/duo-lab/app.contract").replace(
+        "resource items = items() as shape Item[]",
+        r#"derive items = [Item(id=1, title="First", summary="One", body=["Body"]), Item(id=3, title="Choice", summary="Three", body=["Text"])]"#,
+    );
+    let plan = contract::compile_path_source(&path, &src).unwrap();
+    let (book, laptop) = duo_poses();
+    let mut flat = book;
+    flat.fold = ViewportFold::continuous();
+    let mut closed = sample_at(466., 678.);
+    closed.safe_area = book.safe_area;
+    let mut corners = [[0.; 4]; 5];
+    corners[0] = [17.333334, 84., 34., 2.3333333];
+    closed.regions = LayoutRegions::some(corners);
+    let mut engine = CoreEngine::new(&plan, 1, host(flat.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let item = node_id(&mut engine, "item-3");
+    assert_eq!(
+        engine.post(exact_engine_api::Event::Press { node: item }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    for sample in [flat, book, closed, flat, laptop, flat] {
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        let list = node_frame(&mut engine, &scene, "pane-list");
+        let detail = node_frame(&mut engine, &scene, "pane-detail");
+        assert_eq!(node_text(&mut engine, &scene, "detail-title"), "Choice");
+        let title = node_frame(&mut engine, &scene, "detail-title");
+        let scroll = node_frame(&mut engine, &scene, "detail-scroll");
+        assert_eq!(list.0, 0.);
+        assert_eq!(list.1, 0.);
+        if sample.width == 951. {
+            let gap = sample.fold.hinge_w;
+            assert_eq!(list.0 + list.2, 475.5 - gap / 2.);
+            assert_eq!(detail.0, 475.5 + gap / 2.);
+            assert_eq!(detail.0 + detail.2, 951.);
+            assert_eq!(detail.0 + scroll.0 + title.0, 491.5 + gap / 2.);
+        } else if sample.fold.rows == 2 {
+            assert_eq!(list.3, 455.5);
+            assert_eq!(detail.1, 495.5);
+            assert_eq!(detail.1 + scroll.1 + title.1, 511.5);
+        } else {
+            assert_eq!(list.3, detail.1);
+            assert_eq!(detail.2, 466.);
+        }
+    }
+}
+
+#[path = "layout_env_1245/owners.rs"]
+mod owners;

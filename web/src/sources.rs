@@ -1110,13 +1110,10 @@ pub(crate) fn viewport_admit(
         }
         for field in plan.type_(row.ty).fields.iter() {
             let name = plan.str(plan.field(field).name);
-            if name == "accessibilityTextSize"
+            if matches!(name, "accessibilityTextSize" | "prefersReducedMotion")
                 && plan.type_(plan.field(field).ty).kind != TypeKind::Bool
             {
-                return Err((
-                    row.name,
-                    "declare viewport.accessibilityTextSize as bool".into(),
-                ));
+                return Err((row.name, format!("declare viewport.{name} as bool")));
             }
             if !viewport_field(name) {
                 return Err((

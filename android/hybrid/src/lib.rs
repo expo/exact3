@@ -1069,7 +1069,7 @@ impl Session {
             };
 
             if mask & MASK_GEOM != 0 {
-                let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
+                let role = wire_role(self.snapshot.role(id).unwrap_or(Role::None));
                 let parent = self.snapshot.parent(id).unwrap_or(0);
                 let ax = self
                     .snapshot
@@ -1430,6 +1430,16 @@ fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
         }
     }
     (mw, mh)
+}
+
+#[inline]
+pub fn wire_role(role: Role) -> u8 {
+    let raw = role as u8;
+    #[cfg(not(exact_canvas_images))]
+    if raw >= 6 {
+        return raw + 1;
+    }
+    raw
 }
 
 #[inline]

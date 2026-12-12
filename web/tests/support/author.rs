@@ -119,6 +119,9 @@ fn admission() -> String {
         let mut printed: Vec<_> = targets
             .iter()
             .map(|id| match styles::disposition(*id) {
+                _ if styles::part(*id).is_some() => {
+                    "Literal color on the control’s CSS state or part".into()
+                }
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
                 styles::Disposition::Print(_) => format!("`{}`", styles::css_name(*id)),
                 styles::Disposition::Behaviour(why) | styles::Disposition::NotYet(why) => {

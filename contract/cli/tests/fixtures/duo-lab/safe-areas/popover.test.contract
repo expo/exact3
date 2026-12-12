@@ -1,0 +1,34 @@
+// `popover`'s readouts (LLP 1123 C24b): a native popover, and one adapted to a sheet in compact width, each with its
+// own content root, presenter reads and presentation geometry.
+
+test "popover states its expectations"
+  at "/safe-areas/popover"
+  clock settle
+  expect tree has "popover-content-root"
+
+test "popover: each popover, or the sheet it adapts to, has its own content root and reads its presenter" on ios
+  at "/safe-areas/popover"
+  clock settle
+  tap "popover-open-adapts"
+  clock settle
+  expect text "popover-adapted-bottom-verdict" == "holds"
+  expect text "popover-content-root-top-verdict" == "holds"
+  expect text "popover-content-root-left-verdict" == "holds"
+  expect text "popover-content-root-right-verdict" == "holds"
+  expect text "popover-content-root-bottom-verdict" == "holds"
+  expect text "popover-content-presenter-top-read-verdict" == "holds"
+  expect text "popover-content-presenter-bottom-read-verdict" == "holds"
+  tap "popover-done"
+  clock settle
+  tap "popover-open-stays"
+  clock settle
+  expect text "popover-stays-width-verdict" == "holds"
+  expect text "popover-stays-bottom-verdict" == "holds"
+  expect text "popover-content-root-top-verdict" == "holds"
+  expect text "popover-content-root-left-verdict" == "holds"
+  expect text "popover-content-root-right-verdict" == "holds"
+  expect text "popover-content-root-bottom-verdict" == "holds"
+  expect text "popover-content-presenter-top-read-verdict" == "holds"
+  expect text "popover-content-presenter-bottom-read-verdict" == "holds"
+  tap "popover-done"
+  clock settle
