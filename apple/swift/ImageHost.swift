@@ -17,18 +17,21 @@ extension SessionView {
     for id in views.keys { imageFace(id) }
   }
 
+  func currentImageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
+    #if CANVAS
+      imageSource(snapshot, id)
+    #else
+      stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }
+    #endif
+  }
+
   func reportNaturalImageSize(
     id: UInt32, generation: UInt32, kind: UInt32, source: String, size: CGSize?
   ) {
     guard let applied = self.snapshot, let mounted = applied.node(id),
       mounted.generation == generation
     else { return }
-    #if CANVAS
-      guard self.imageSource(applied, id) == source else { return }
-    #else
-      let currentSource = stringBytes { exact_images_snapshot_source(applied.raw, id, $0) }
-      guard currentSource == source else { return }
-    #endif
+    guard self.currentImageSource(applied, id) == source else { return }
     let current: ExactSceneImageSource? = applied.row(id, .imagesource)
     guard current?.kind == kind else { return }
     let r = ExactSceneNaturalImageSize(
@@ -36,9 +39,14 @@ extension SessionView {
       generation: mounted.generation, width: Float(size?.width ?? 0),
       height: Float(size?.height ?? 0), source_offset: 0, source_count: 0)
     self.pendingImageSizes[id] = (r, source)
-    if self.imageSizePosted { return }
-    self.imageSizePosted = true
-    DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+    if !self.imageSizePosted {
+      self.imageSizePosted = true
+      DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+    }
+    syncImageLoadSourceHook(self, id, generation, kind, source)
+    if let size, size.width > 0, size.height > 0 {
+      notifyImageLoadedHook(self, id, generation, kind, source, nil)
+    }
   }
 
   func scheduleImagePriorityRebalance() {
@@ -62,6 +70,7 @@ extension SessionView {
 
   func resetRecycledImage(_ id: UInt32, _ view: UIView) {
     pendingImageSizes.removeValue(forKey: id)
+    resetImageLoadHook(self, id)
     (view as? SceneImageView)?.resetRecycledImage()
   }
 
@@ -74,12 +83,7 @@ extension SessionView {
       configuredImages.append(id)
     #endif
     configureImageMountProbe(view)
-    #if CANVAS
-      let source = row == nil ? "" : imageSource(snapshot, id)
-    #else
-      let source =
-        row == nil ? "" : stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }
-    #endif
+    let source = row == nil ? "" : currentImageSource(snapshot, id)
     let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)
     #if COLOUR_SCOPES
       let tint: UIColor? = style.flatMap { style in
@@ -109,6 +113,7 @@ extension SessionView {
       frame: frameInHost, contentRect: contentRect, inWindow: true)
     view.setImagePriority(
       lazy ? mountPriority : (mountPriority == .visible ? .visible : .lookahead))
+    syncImageLoadSourceHook(self, id, n.generation, row?.kind ?? 0, source)
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy
@@ -131,9 +136,13 @@ extension SessionView {
           source_count: 0)
       #endif
       self.pendingImageSizes[id] = (r, source)
-      if self.imageSizePosted { return }
-      self.imageSizePosted = true
-      DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+      if !self.imageSizePosted {
+        self.imageSizePosted = true
+        DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+      }
+      if let size, size.width > 0, size.height > 0 {
+        notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view)
+      }
     }
   }
   #if RESIDENT
@@ -183,3 +192,14 @@ extension SessionView {
     take()
   }
 }
+
+@MainActor @inline(__always)
+private func syncImageLoadSourceHook<T: UIView>(
+  _: T, _: UInt32, _: UInt32, _: UInt32, _: String
+) {}
+@MainActor @inline(__always)
+private func notifyImageLoadedHook<T: UIView>(
+  _: T, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+) {}
+@MainActor @inline(__always)
+private func resetImageLoadHook<T: UIView>(_: T, _: UInt32) {}
