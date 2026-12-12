@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
 
 export function assertNoPost(names, bytes) {
-  const forbidden = ['exact_game_post::', 'full_screen', 'exact_game_render_core::post::', 'exact_game_render_core::snippet::', '>::release_named', '>::ordered_ordinal', '>::ordered_instance'];
+  const forbidden = ['exact_game_post::', 'full_screen', 'exact_game_render_core::post::', 'exact_game_render_core::phases::resolved_post_depth', 'exact_game_render_core::snippet::', '>::release_named', '>::ordered_ordinal', '>::ordered_instance'];
   const linked = forbidden.filter(name => names.some(found => found.includes(name)));
   if (bytes.includes(Buffer.from('struct PostPayload'))) linked.push('post shader');
   assert.deepEqual(linked, [], 'effect-free wasm links post code');

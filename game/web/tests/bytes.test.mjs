@@ -129,7 +129,7 @@ describe('delivery byte table', () => {
   test('refuses post capability, shared post code and shader seeds in an effect-free page', () => {
     const bytes = Buffer.alloc(0);
     assertNoPost(['exact_game_render_core::renderer::Renderer::frame', '<alloc::raw_vec::RawVec<exact_game_render_core::frame::ParameterReport> as core::ops::drop::Drop>::drop'], bytes);
-    for (const name of ['exact_game_post::Post', 'exact_game_render_core::post::prepare', 'exact_game_render_core::snippet::ShaderSnippet', 'exact_game_render_core::snippet::unregistered_helper', '<exact_game_render_core::gpu::Gpu>::release_named', '<exact_game_core::Owner>::ordered_ordinal']) {
+    for (const name of ['exact_game_post::Post', 'exact_game_render_core::post::prepare', 'exact_game_render_core::phases::resolved_post_depth', 'exact_game_render_core::snippet::ShaderSnippet', 'exact_game_render_core::snippet::unregistered_helper', '<exact_game_render_core::gpu::Gpu>::release_named', '<exact_game_core::Owner>::ordered_ordinal']) {
       assert.throws(() => assertNoPost([name], bytes), /effect-free wasm links post code/);
     }
     assert.throws(() => assertNoPost([], Buffer.from('struct PostPayload')), /effect-free wasm links post code/);
