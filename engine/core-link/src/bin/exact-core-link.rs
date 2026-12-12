@@ -13,6 +13,8 @@ fn main() {
                 | "--has-font-typography"
                 | "--has-color-scheme"
                 | "--has-dialogs"
+                | "--has-transforms"
+                | "--has-hrefs"
         )
     {
         let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
@@ -31,6 +33,8 @@ fn main() {
             "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
             "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
             "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
+            "--has-transforms" => exact_core_link::plan_uses_standalone_translate(&plan),
+            "--has-hrefs" => exact_core_link::plan_uses_hrefs(&plan),
             _ => exact_core_link::plan_needs_tier2_text(&plan),
         };
         println!("{}", u8::from(flag));
@@ -79,7 +83,7 @@ fn main() {
     }
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --has-clock <app.plan> | --has-video <app.plan> | --has-fonts <app.plan> | --has-font-typography <app.plan> | --has-color-scheme <app.plan> | --has-dialogs <app.plan> | --tier2-text <app.plan>"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --has-clock <app.plan> | --has-video <app.plan> | --has-fonts <app.plan> | --has-font-typography <app.plan> | --has-color-scheme <app.plan> | --has-dialogs <app.plan> | --has-transforms <app.plan> | --has-hrefs <app.plan> | --tier2-text <app.plan>"
         );
         process::exit(2);
     }

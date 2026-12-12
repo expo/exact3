@@ -950,8 +950,8 @@ internal class ExactVideoHost(
                 val cgt = transformFor(child.id)
                 if (cgt != null && cgt.opacity <= 0f) continue
                 val colEntry = scene.columnOf(child.id)
-                val cxPx = (child.x + (colEntry?.colX ?: 0f)) * density
-                val cyPx = child.y * density
+                val cxPx = (child.x + (colEntry?.colX ?: 0f) + scene.transforms.dx(child)) * density
+                val cyPx = (child.y + scene.transforms.dy(child)) * density
                 val cwPx = child.width * density
                 val cEffH = if (cgt != null && !cgt.heightOverride.isNaN() && cgt.heightOverride > 0f) {
                     cgt.heightOverride
@@ -1109,7 +1109,10 @@ internal class ExactVideoHost(
                 } else {
                     p.height
                 }
-                m.preTranslate(p.x + (col?.colX ?: 0f) + (pgt?.tx ?: 0f), p.y + (pgt?.ty ?: 0f))
+                m.preTranslate(
+                    p.x + (col?.colX ?: 0f) + scene.transforms.dx(p) + (pgt?.tx ?: 0f),
+                    p.y + scene.transforms.dy(p) + (pgt?.ty ?: 0f),
+                )
                 if (pgt != null && pgt.hasNonIdentity()) {
                     if (pgt.rotateDeg != 0f) {
                         m.preRotate(pgt.rotateDeg, p.width * 0.5f, pH * 0.5f)
@@ -1142,7 +1145,10 @@ internal class ExactVideoHost(
 
             // Apply the video node's own placement, column offset, and gesture transform.
             val selfCol = scene.columnOf(node.id)
-            m.preTranslate(node.x + (selfCol?.colX ?: 0f) + (gtSelf?.tx ?: 0f), node.y + (gtSelf?.ty ?: 0f))
+            m.preTranslate(
+                node.x + (selfCol?.colX ?: 0f) + scene.transforms.dx(node) + (gtSelf?.tx ?: 0f),
+                node.y + scene.transforms.dy(node) + (gtSelf?.ty ?: 0f),
+            )
             if (gtSelf != null && gtSelf.hasNonIdentity()) {
                 if (gtSelf.rotateDeg != 0f) {
                     m.preRotate(gtSelf.rotateDeg, node.width * 0.5f, effH * 0.5f)

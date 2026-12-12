@@ -166,3 +166,107 @@ pub fn plan_uses_native_views(p: &Plan) -> bool {
     let native_view = exact_kernel_style::generated::NodeType::NativeView as u8;
     p.nodes.iter().any(|n| n.node_type == native_view)
 }
+
+/// Whether `p` declares any `href` property binding that can resolve to an external URL
+/// (matching `core-engine` `publication.rs`: non-empty and not a single-leading-slash app path).
+pub fn plan_uses_hrefs(p: &Plan) -> bool {
+    let href = exact_kernel_style::generated::PropId::Href as u16;
+    p.bindings.iter().any(|b| {
+        if b.kind != exact_plan::BindingKind::Prop || b.id != href {
+            return false;
+        }
+        let mut may_be_external = false;
+        let closed = exact_core_plan::closed_words(p, &b, |val| {
+            if !val.is_empty() && (!val.starts_with('/') || val.starts_with("//")) {
+                may_be_external = true;
+            }
+        });
+        !closed || may_be_external
+    })
+}
+
+fn dataset_has_unconditional_gesture(p: &Plan, b: &exact_plan::BindingsRow) -> bool {
+    use exact_plan::Opcode;
+    let Ok(ops) = exact_plan::bytecode::instructions(p.read_code(p.code(b.expr)).0)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let [key_op, val_op, build_op, ret_op] = ops.as_slice() else {
+        return false;
+    };
+    if ret_op.op != Opcode::Return
+        || build_op.op != Opcode::NativeProps
+        || build_op.args[0] != 1
+        || key_op.op != Opcode::Str
+        || val_op.op != Opcode::Str
+    {
+        return false;
+    }
+    let Some(key_id) = usize::try_from(key_op.args[0]).ok() else {
+        return false;
+    };
+    let Some(val_id) = usize::try_from(val_op.args[0]).ok() else {
+        return false;
+    };
+    let Some(key) = p.strings.get(key_id) else {
+        return false;
+    };
+    let Some(val) = p.strings.get(val_id) else {
+        return false;
+    };
+    key == "exact-gesture" && !val.trim().is_empty()
+}
+
+/// Whether `p` declares any non-`"none"` `translate` binding on a node not guaranteed to be
+/// gesture-owned (`PropId::Dataset` unconditionally setting only `"exact-gesture"`).
+///
+/// Mirrors `core-engine` `publication.rs`: gesture-owned nodes do not project into `Table::Transform`.
+pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
+    use exact_kernel_style::StyleId;
+    let tx = StyleId::Translate as u16;
+    let tx_pct = StyleId::TranslatePercent as u16;
+    let tx_z = StyleId::TranslateZ as u16;
+    let dataset = exact_kernel_style::generated::PropId::Dataset as u16;
+    let none_code = [
+        exact_plan::Opcode::None as u8,
+        exact_plan::Opcode::Return as u8,
+    ];
+    p.nodes.iter().any(|node| {
+        let has_gesture = node
+            .bindings
+            .iter()
+            .map(|bid| p.binding(bid))
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop && b.id == dataset)
+            .last()
+            .is_some_and(|b| dataset_has_unconditional_gesture(p, &b));
+        if has_gesture {
+            return false;
+        }
+        node.bindings.iter().any(|bid| {
+            let b = p.binding(bid);
+            if b.kind != exact_plan::BindingKind::Style
+                || (b.id != tx && b.id != tx_pct && b.id != tx_z)
+            {
+                return false;
+            }
+            if p.code(b.expr) == none_code {
+                return false;
+            }
+            if let Some(val) = exact_core_plan::literal_value(p, &b) {
+                if matches!(val, exact_plan::Value::Option(None)) {
+                    return false;
+                }
+                if let Some(text) = val.as_str() {
+                    let t = text.trim();
+                    return !t.is_empty()
+                        && !t.eq_ignore_ascii_case("none")
+                        && !t.eq_ignore_ascii_case("unset")
+                        && !t.eq_ignore_ascii_case("initial");
+                }
+                return true;
+            }
+            true
+        })
+    })
+}

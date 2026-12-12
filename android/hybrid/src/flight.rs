@@ -78,6 +78,8 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
+        #[cfg(all(exact_native, exact_transforms))]
+        self.live_transforms.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
     }
@@ -204,6 +206,10 @@ impl Session {
                             self.invalidate_encoder_caches();
                             self.need_whole_delta = true;
                             continue;
+                        }
+                        #[cfg(all(exact_native, exact_hrefs))]
+                        {
+                            self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
                         }
                         chosen = Some(rev);
                         break;

@@ -227,6 +227,12 @@ has_color_scheme=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profil
 has_dialogs=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-dialogs "$stage/assets/app.plan")
+has_transforms=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-transforms "$stage/assets/app.plan")
+has_hrefs=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-hrefs "$stage/assets/app.plan")
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -262,33 +268,40 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
+if [ "$has_transforms" = "1" ]; then
+    rustflags="--cfg exact_transforms $rustflags"
+fi
+if [ "$has_hrefs" = "1" ]; then
+    rustflags="--cfg exact_hrefs $rustflags"
+fi
 cargo_tier2_flags=""
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
     cargo_tier2_flags="--features tier2-text"
 fi
-jni_map_file="$root/target/android/jni.map"
-if [ "$has_dialogs" = "1" ]; then
+if [ "$has_dialogs" = "1" ] && [ "$has_hrefs" = "1" ]; then
+    jni_map_file="$root/target/android/jni-dialogs-hrefs.map"
+elif [ "$has_dialogs" = "1" ]; then
     jni_map_file="$root/target/android/jni-dialogs.map"
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-    Java_exact_android_DialogNative_*;
-  local:
-    *;
-};
-MAP
+elif [ "$has_hrefs" = "1" ]; then
+    jni_map_file="$root/target/android/jni-hrefs.map"
 else
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-  local:
-    *;
-};
-MAP
+    jni_map_file="$root/target/android/jni.map"
 fi
+{
+    echo "{"
+    echo "  global:"
+    echo "    Java_exact_android_Native_*;"
+    if [ "$has_dialogs" = "1" ]; then
+        echo "    Java_exact_android_DialogNative_*;"
+    fi
+    if [ "$has_hrefs" = "1" ]; then
+        echo "    Java_exact_android_HrefNative_*;"
+    fi
+    echo "  local:"
+    echo "    *;"
+    echo "};"
+} > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     mv "$stage/jni.map" "$jni_map_file"
 fi
@@ -488,8 +501,20 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_transforms" = "1" ] && [ "$base" = "ExactTransformsStub.kt" ]; then
+        continue
+    fi
+    if [ "$has_hrefs" = "1" ] && [ "$base" = "ExactExternalLinkStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
+if [ "$has_transforms" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/transforms/ExactTransforms.kt"
+fi
+if [ "$has_hrefs" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/links/ExactExternalLink.kt"
+fi
 if [ "$has_clock" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
 fi
@@ -542,11 +567,16 @@ fi
 echo "[4/6] Packaging DEX & APK..."
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 if [ -f "$r8_jar" ]; then
-    java -cp "$r8_jar" com.android.tools.r8.R8 \
+    set -- \
         --release \
         --min-api "$api_level" \
         --lib "$android_jar" \
-        --pg-conf "$root/android/hybrid/app/proguard-rules.pro" \
+        --pg-conf "$root/android/hybrid/app/proguard-rules.pro"
+    if [ "$has_hrefs" = "1" ]; then
+        set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
+    fi
+    java -cp "$r8_jar" com.android.tools.r8.R8 \
+        "$@" \
         --output "$stage/dex" \
         "$stage/app-classes.jar" \
         "$kotlin_stdlib"

@@ -651,6 +651,11 @@ where
         true
     }
 
+    /// Last `ExactApp.auth_epoch` observed by this window (`0` when single-window or before any fence).
+    pub fn seen_auth_epoch(&self) -> u64 {
+        self.window.seen_auth_epoch
+    }
+
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).
     pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
         if !ROUTES {

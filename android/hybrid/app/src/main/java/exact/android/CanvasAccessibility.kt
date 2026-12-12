@@ -102,7 +102,7 @@ internal class CanvasAccessibility(
             val root = scene.nodes[onlyRoot]
             if (root != null) {
                 val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
-                val shifted = Matrix().apply { preTranslate(-root.x - colX, -root.y) }
+                val shifted = Matrix().apply { preTranslate(-root.x - colX - scene.transforms.dx(root), -root.y - scene.transforms.dy(root)) }
                 collectAx(root, shifted, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, allowDialogRoot = true)
             }
         } else {
@@ -143,7 +143,10 @@ internal class CanvasAccessibility(
         val column = scene.columnOf(node.id)
         val h = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
         val nodeMatrix = Matrix(parentMatrix)
-        nodeMatrix.preTranslate(node.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), node.y + (gt?.ty ?: 0f))
+        nodeMatrix.preTranslate(
+            node.x + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f),
+            node.y + scene.transforms.dy(node) + (gt?.ty ?: 0f),
+        )
         if (gt != null) {
             if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, node.width * 0.5f, h * 0.5f)
             if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, node.width * 0.5f, h * 0.5f)
@@ -167,7 +170,8 @@ internal class CanvasAccessibility(
             ownR = minOf(ownR, (colBox.right * density).roundToInt())
             ownB = minOf(ownB, (colBox.bottom * density).roundToInt())
         }
-        if (r <= ownL || b <= ownT || l >= ownR || t >= ownB) return
+        val inOwnBounds = r > ownL && b > ownT && l < ownR && t < ownB
+        if (!inOwnBounds && (node.isScrollable || node.clipEnabled || node.children.isEmpty() || !scene.gestureAncestors.contains(node.id))) return
         // What a clip leaves on screen is the node's bounds; a node with nothing on screen,
         // or covered by a later opaque sibling, is not exposed, though its children may be.
         val vl = maxOf(l, ownL)
@@ -371,9 +375,9 @@ internal class CanvasAccessibility(
         return if (node.inert) null else node
     }
 
-    // A click or a move also needs a live control (an enabled pressable, an enabled handle).
+    // A click or a move also needs a live control (an enabled, pointer-eligible pressable or handle).
     private fun actionable(virtualViewId: Int): SceneNode? =
-        exposed(virtualViewId)?.takeIf { !it.isDisabled }
+        exposed(virtualViewId)?.takeIf { !it.isDisabled && !it.isPointerNone }
 
     private fun sendVirtual(id: Int, type: Int, fill: (AccessibilityEvent) -> Unit = {}) {
         if (!enabled) return
@@ -528,8 +532,8 @@ internal class CanvasAccessibility(
                     root,
                     xDp,
                     yDp,
-                    -root.x - colX,
-                    -root.y,
+                    -root.x - colX - scene.transforms.dx(root),
+                    -root.y - scene.transforms.dy(root),
                     0f,
                     0f,
                     viewW,
@@ -586,8 +590,8 @@ internal class CanvasAccessibility(
             if (effAlpha <= 0f) return HOST_VIEW_ID
             val column = scene.columnOf(node.id)
             val h = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
-            val l = originX + node.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f)
-            val t = originY + node.y + (gt?.ty ?: 0f)
+            val l = originX + node.x + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f)
+            val t = originY + node.y + scene.transforms.dy(node) + (gt?.ty ?: 0f)
             val r = l + node.width
             val b = t + h
             var ownL = clipL
@@ -604,7 +608,8 @@ internal class CanvasAccessibility(
             val vt = maxOf(t, ownT)
             val vr = minOf(r, ownR)
             val vb = minOf(b, ownB)
-            if (vr <= vl || vb <= vt || xDp < vl || xDp > vr || yDp < vt || yDp > vb) return HOST_VIEW_ID
+            val inOwnBounds = vr > vl && vb > vt && xDp >= vl && xDp <= vr && yDp >= vt && yDp <= vb
+            if (!inOwnBounds && (node.isScrollable || node.clipEnabled || node.children.isEmpty() || !scene.gestureAncestors.contains(node.id))) return HOST_VIEW_ID
 
             var nextL = ownL
             var nextT = ownT
@@ -641,13 +646,19 @@ internal class CanvasAccessibility(
                     hiddenReorderRowId,
                 )
                 if (childHit != HOST_VIEW_ID) {
-                    return if (childHit == OPAQUE_BARRIER_SENTINEL && isExposableNode(node)) {
+                    return if (
+                        childHit == OPAQUE_BARRIER_SENTINEL &&
+                        inOwnBounds &&
+                        isExposableNode(node) &&
+                        !node.isPointerNone
+                    ) {
                         node.id
                     } else {
                         childHit
                     }
                 }
             }
+            if (!inOwnBounds || node.isPointerNone) return HOST_VIEW_ID
             if (isExposableNode(node)) {
                 return node.id
             }
@@ -694,7 +705,7 @@ internal class CanvasAccessibility(
 
         fun applyNodeSemantics(info: AccessibilityNodeInfo, node: SceneNode) {
             info.isEnabled = !node.isDisabled
-            info.isClickable = node.isPressable && !node.isDisabled
+            info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
             info.isScrollable = isScrollableNode(node)
             info.className = classNameOf(node)
             info.isHeading = node.role == ROLE_HEADING

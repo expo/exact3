@@ -99,6 +99,30 @@ impl DialogHostState {
         self.open.iter().map(|&(id, _)| id).collect()
     }
 
+    /// True when `node` is inside a closed/non-top commanded `<dialog>`, or outside the topmost
+    /// open modal `<dialog>` while any modal dialog is open.
+    #[cfg(exact_hrefs)]
+    pub(crate) fn blocks_background_node(&self, snapshot: &Snapshot, node: u32) -> bool {
+        let top_open = self.open.last().map(|&(top, _)| top);
+        let mut cur = node;
+        for _ in 0..crate::MAX_SCENE_DEPTH {
+            if self.hidden_roots.contains(&cur) {
+                return top_open != Some(cur);
+            }
+            if top_open == Some(cur) {
+                return false;
+            }
+            let Some(parent) = snapshot.parent(cur) else {
+                break;
+            };
+            if parent == 0 {
+                break;
+            }
+            cur = parent;
+        }
+        top_open.is_some()
+    }
+
     pub fn clear_cache(&mut self) {
         self.hidden_roots.clear();
         self.last_tail = None;

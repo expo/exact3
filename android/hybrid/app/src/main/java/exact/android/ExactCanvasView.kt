@@ -311,7 +311,7 @@ class ExactCanvasView(
             if (root != null) {
                 val save = canvas.save()
                 val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
-                canvas.translate(-(root.x + colX) * density, -root.y * density)
+                canvas.translate(-(root.x + colX + scene.transforms.dx(root)) * density, -(root.y + scene.transforms.dy(root)) * density)
                 drawNode(canvas, root, canCache = false, cacheDepth = 0, allowDialogRoot = true)
                 canvas.restoreToCount(save)
             }
@@ -388,7 +388,7 @@ class ExactCanvasView(
         if (parentHasRadius || node.isScrollable || node.children.isEmpty()) return false
         for (cid in node.children) {
             val child = scene.nodes[cid] ?: continue
-            if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f) continue
+            if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id) || gestures.transformFor(child.id)?.hasNonIdentity() == true) continue
             if ((child.bgColor ushr 24) != 0xFF) continue
             if (child.radiusTL > 0f || child.radiusTR > 0f || child.radiusBR > 0f || child.radiusBL > 0f) {
                 continue
@@ -419,8 +419,8 @@ class ExactCanvasView(
         val gt = gestures.transformFor(node.id)
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
-        val xPx = node.x * density + colOffsetXPx
-        val yPx = node.y * density
+        val xPx = (node.x + scene.transforms.dx(node)) * density + colOffsetXPx
+        val yPx = (node.y + scene.transforms.dy(node)) * density
         val wPx = node.width * density
         val effHeightDp = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
         val hPx = effHeightDp * density
@@ -638,11 +638,11 @@ class ExactCanvasView(
                 val child = scene.nodes[cid] ?: continue
                 if (child.isCovered) continue
                 val cgt = gestures.transformFor(child.id)
-                val cdx = cgt?.tx ?: 0f
-                val cdy = cgt?.ty ?: 0f
+                val cdx = scene.transforms.dx(child) + (cgt?.tx ?: 0f)
+                val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
                 val ch = if (cgt != null && !cgt.heightOverride.isNaN() && cgt.heightOverride > 0f) cgt.heightOverride else child.height
-                if (child.x + cdx + child.width < visLeft || child.x + cdx > visRight) continue
-                if (child.y + cdy + ch < visTop || child.y + cdy > visBottom) continue
+                val canCull = child.clipEnabled || child.kind == KIND_SCROLL || !scene.gestureAncestors.contains(child.id)
+                if (canCull && (child.x + cdx + child.width < visLeft || child.x + cdx > visRight || child.y + cdy + ch < visTop || child.y + cdy > visBottom)) continue
                 drawNode(
                     canvas,
                     child,
@@ -706,11 +706,11 @@ class ExactCanvasView(
             for (cid in node.children) {
                 val child = scene.nodes[cid] ?: continue
                 val cgt = gestures.transformFor(child.id)
-                val cdx = cgt?.tx ?: 0f
-                val cdy = cgt?.ty ?: 0f
+                val cdx = scene.transforms.dx(child) + (cgt?.tx ?: 0f)
+                val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
                 val ch = if (cgt != null && !cgt.heightOverride.isNaN() && cgt.heightOverride > 0f) cgt.heightOverride else child.height
-                if (cullX && (child.x + cdx + child.width < clipLeftDp || child.x + cdx > clipRightDp)) continue
-                if (cullY && (child.y + cdy + ch < clipTopDp || child.y + cdy > clipBottomDp)) continue
+                val canCull = child.clipEnabled || child.kind == KIND_SCROLL || !scene.gestureAncestors.contains(child.id)
+                if (canCull && ((cullX && (child.x + cdx + child.width < clipLeftDp || child.x + cdx > clipRightDp)) || (cullY && (child.y + cdy + ch < clipTopDp || child.y + cdy > clipBottomDp)))) continue
                 drawNode(
                     canvas,
                     child,
@@ -1258,8 +1258,9 @@ class ExactCanvasView(
             val root = scene.nodes[onlyRoot]
             if (root != null) {
                 val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
-                val offX = root.x + colX
-                hitNode(root, xDp + offX, yDp + root.y, -offX, -root.y, result, allowDialogRoot = true)
+                val offX = root.x + colX + scene.transforms.dx(root)
+                val offY = root.y + scene.transforms.dy(root)
+                hitNode(root, xDp + offX, yDp + offY, -offX, -offY, result, allowDialogRoot = true)
             }
             return result
         }
@@ -1287,28 +1288,29 @@ class ExactCanvasView(
         val nx: Float
         val ny: Float
         val sx: Float
+        val tdx = scene.transforms.dx(node); val tdy = scene.transforms.dy(node)
         val sy: Float
         if (gt != null && gt.hasNonIdentity()) {
             val cx = node.width * 0.5f
             val cy = effH * 0.5f
-            val dx = localX - (node.x + colX + gt.tx + cx)
-            val dy = localY - (node.y + gt.ty + cy)
+            val dx = localX - (node.x + colX + tdx + gt.tx + cx)
+            val dy = localY - (node.y + tdy + gt.ty + cy)
             val rad = -gt.rotateDeg * (Math.PI / 180.0)
             val c = cos(rad).toFloat()
             val s = sin(rad).toFloat()
             val sc = gt.scale.coerceAtLeast(0.05f)
             nx = (dx * c - dy * s) / sc + cx
             ny = (dx * s + dy * c) / sc + cy
-            sx = screenOffsetX + node.x + colX + gt.tx
-            sy = screenOffsetY + node.y + gt.ty
+            sx = screenOffsetX + node.x + colX + tdx + gt.tx
+            sy = screenOffsetY + node.y + tdy + gt.ty
         } else {
-            nx = localX - node.x - colX
-            ny = localY - node.y
-            sx = screenOffsetX + node.x + colX
-            sy = screenOffsetY + node.y
+            nx = localX - node.x - colX - tdx
+            ny = localY - node.y - tdy
+            sx = screenOffsetX + node.x + colX + tdx
+            sy = screenOffsetY + node.y + tdy
         }
-        if (nx < 0f || ny < 0f || nx > node.width || ny > effH) return false
-        if (column != null && nx > column.colW) return false
+        val inOwnBounds = nx >= 0f && ny >= 0f && nx <= node.width && ny <= effH && (column == null || nx <= column.colW)
+        if (!inOwnBounds && (node.isScrollable || node.clipEnabled || node.children.isEmpty() || !scene.gestureAncestors.contains(node.id))) return false
 
         val childX = if (node.isScrollable) nx + node.scrollX else nx
         val childY = if (node.isScrollable) ny + node.scrollY else ny
@@ -1326,7 +1328,7 @@ class ExactCanvasView(
                     out.scrollables.add(node.id)
                     if (out.scrollId == 0) out.scrollId = node.id
                 }
-                if (out.pressableId == 0 && node.isPressable && !node.isDisabled) {
+                if (out.pressableId == 0 && node.isPressable && !node.isDisabled && !node.isPointerNone) {
                     out.pressableId = node.id
                     out.pressableGen = node.generation
                     out.pressableX = sx
@@ -1337,12 +1339,13 @@ class ExactCanvasView(
                 return true
             }
         }
+        if (!inOwnBounds || node.isPointerNone) return false
         if (node.gestureSpec.isNotEmpty() || node.isReorderHandle) out.gestures.add(node.id)
         if (node.isScrollable) {
             out.scrollables.add(node.id)
             if (out.scrollId == 0) out.scrollId = node.id
         }
-        if (node.isPressable && !node.isDisabled && out.pressableId == 0) {
+        if (node.isPressable && !node.isDisabled && !node.isPointerNone && out.pressableId == 0) {
             out.pressableId = node.id
             out.pressableGen = node.generation
             out.pressableX = sx

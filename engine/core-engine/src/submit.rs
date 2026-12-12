@@ -7,6 +7,18 @@ use exact_scene::flag;
 #[cfg(exact_native)]
 use exact_schema::{NodeType, PropId};
 
+/// Classification of a shown press target against live session state for external `href` dispatch.
+#[cfg(exact_native)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExternalHrefOutcome {
+    /// Target is live, interactive, and carries an external `href` destination.
+    External(String),
+    /// Target is stale, auth-fenced, disabled, inert, or `pointer-events="none"`.
+    Blocked,
+    /// Target is live and eligible and does not carry an external `href`.
+    NotExternal,
+}
+
 pub(super) struct Receiver {
     pub(super) epoch: reply_authority::ReplyEpoch,
     pub captured: bool,
@@ -239,6 +251,46 @@ where
             return None;
         }
         Some(id)
+    }
+
+    /// Sync any pending auth fence, validate `target` against live session state (including
+    /// unpublished dirty mutations on routed and unrouted plans), and return the authoritative
+    /// external `href` destination if present.
+    #[cfg(exact_native)]
+    pub fn live_external_href(&mut self, target: Target) -> ExternalHrefOutcome {
+        if self.sync_auth_fence() {
+            return ExternalHrefOutcome::Blocked;
+        }
+        let Some(id) = self.displayed(target, exact_scene::Snapshot::accepts_target) else {
+            return ExternalHrefOutcome::Blocked;
+        };
+        let Some(session) = self.session.as_ref() else {
+            return ExternalHrefOutcome::Blocked;
+        };
+        let reader = session.reader();
+        if self.view.slot_disabled(&reader, id)
+            || self.view.slot_inert(&reader, id)
+            || reader
+                .extended(id)
+                .is_some_and(|ext| ext.interactive == Some(false))
+        {
+            return ExternalHrefOutcome::Blocked;
+        }
+        let Some(row) = reader.get(id) else {
+            return ExternalHrefOutcome::Blocked;
+        };
+        if let Some(dest) = row
+            .properties
+            .owned(exact_core::scene_delta::StringProperty::Href)
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty())
+        {
+            if !dest.starts_with('/') || dest.starts_with("//") {
+                return ExternalHrefOutcome::External(dest);
+            }
+        }
+        ExternalHrefOutcome::NotExternal
     }
 
     /// Dispatch an input already checked against a companion scene publisher.

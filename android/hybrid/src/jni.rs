@@ -838,6 +838,32 @@ pub unsafe extern "C" fn Java_exact_android_Native_press(
     ))
 }
 
+#[cfg(all(exact_native, exact_hrefs))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_HrefNative_pressOrExternalHref(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+    now_ms: JLong,
+) -> JString {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut Session);
+    match session.press_or_external_href(
+        revision as u64,
+        node as u32,
+        generation as u32,
+        now_ms.max(0) as u64,
+    ) {
+        Some(url) => new_jstring(env, &url),
+        None => ptr::null_mut(),
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_text(
     env: JNIEnv,

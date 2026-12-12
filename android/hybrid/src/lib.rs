@@ -45,12 +45,16 @@ mod measure;
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(any(all(exact_native, exact_transforms), all(exact_native, exact_hrefs)))]
+pub mod transforms;
 #[cfg(all(exact_native, exact_video))]
 pub mod video;
 pub mod window;
+mod wire_prim;
 
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+use wire_prim::{push_f32, push_str, push_u16, push_u32, push_u64, rgba_to_argb, scroll_extent};
 
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub use deadlines::{ScheduledDeadline, WakeOutcome};
@@ -123,6 +127,10 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_transforms))]
+    pub(crate) live_transforms: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_hrefs))]
+    pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
     #[cfg(test)]
@@ -224,6 +232,8 @@ impl Session {
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
         #[cfg(all(exact_native, exact_dialogs))]
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
+        #[cfg(all(exact_native, exact_hrefs))]
+        let snapshot_auth_epoch = engine.seen_auth_epoch();
         #[cfg(any(not(exact_core_product), exact_clock))]
         let deadline = {
             let mut d = deadlines::DeadlineState::default();
@@ -269,6 +279,10 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_transforms))]
+            live_transforms: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_hrefs))]
+            snapshot_auth_epoch,
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,
@@ -1276,9 +1290,14 @@ impl Session {
                         }
                     }
                 }
+                #[allow(unused_mut)]
+                let mut pointer_none: u8 = 0;
                 #[cfg(exact_native)]
                 if let Some((ef, _)) = self.snapshot.row::<Effect>(id) {
                     opacity = ef.opacity;
+                    if ef.interactive == 0 {
+                        pointer_none = 1;
+                    }
                 }
                 if text_color == 0 && (n.kind == Kind::Text as u32 || n.kind == Kind::Field as u32)
                 {
@@ -1290,7 +1309,7 @@ impl Session {
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
                 buf.push(text_align);
-                buf.push(tabular_nums | (italic << 1));
+                buf.push(tabular_nums | (italic << 1) | (pointer_none << 2));
                 push_f32(&mut buf, opacity);
                 buf.push(object_fit);
                 push_u16(&mut buf, font_family);
@@ -1414,6 +1433,15 @@ impl Session {
             &node_entries,
             &mut self.live_videos,
         );
+        #[cfg(all(exact_native, exact_transforms))]
+        crate::transforms::encode_transform_tail(
+            &mut buf,
+            whole,
+            _rev,
+            &self.snapshot,
+            &node_entries,
+            &mut self.live_transforms,
+        );
         #[cfg(all(exact_native, exact_dialogs))]
         {
             let force_emit = self.dialogs.pending_tail_sync;
@@ -1430,62 +1458,6 @@ impl Session {
 
         self.delta_buf = buf;
     }
-}
-
-fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
-    let mut mw = 0.0f32;
-    let mut mh = 0.0f32;
-    for &id in ids {
-        let Some(item) = snap.item(id) else {
-            continue;
-        };
-        let x = ox + item.node.x;
-        let y = oy + item.node.y;
-        mw = mw.max(x + item.node.width);
-        mh = mh.max(y + item.node.height);
-        if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
-            let (iw, ih) = scroll_extent(snap, &item.children, x, y);
-            mw = mw.max(iw);
-            mh = mh.max(ih);
-        }
-    }
-    (mw, mh)
-}
-
-#[inline]
-fn rgba_to_argb(rgba: u32) -> u32 {
-    if rgba == 0 {
-        0
-    } else {
-        ((rgba & 0xFF) << 24) | (rgba >> 8)
-    }
-}
-
-#[inline]
-fn push_u16(buf: &mut Vec<u8>, v: u16) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u32(buf: &mut Vec<u8>, v: u32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u64(buf: &mut Vec<u8>, v: u64) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_f32(buf: &mut Vec<u8>, v: f32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_str(buf: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    push_u32(buf, bytes.len() as u32);
-    buf.extend_from_slice(bytes);
 }
 
 #[cfg(test)]

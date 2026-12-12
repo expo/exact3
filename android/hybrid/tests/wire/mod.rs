@@ -16,6 +16,7 @@ const MASK_META_STR: u8 = 1 << 7;
 const ENTRIES_MAGIC: u32 = 0x454E_5452;
 const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
+const TRANSFORM_TAIL_MAGIC: u32 = 0x4558_5446;
 const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 
 pub const PRESSABLE: u32 = 1 << 0;
@@ -40,6 +41,7 @@ pub struct Node {
     pub content_height: f32,
     pub background: u32,
     pub opacity: Option<f32>,
+    pub pointer_none: bool,
     pub children: Vec<u32>,
     pub text: String,
     pub label: String,
@@ -158,8 +160,10 @@ impl Mirror {
                 r.take(48);
             }
             if mask & MASK_TEXT_STYLE != 0 {
-                // Colour, size, weight, line height, alignment, flags (numerals|italic), opacity, fit, font_family.
-                r.take(4 + 4 + 2 + 4 + 1 + 1);
+                // Colour, size, weight, line height, alignment, flags (numerals|italic|pointer_none), opacity, fit, font_family.
+                r.take(4 + 4 + 2 + 4 + 1);
+                let text_flags = r.u8();
+                node.pointer_none = (text_flags & 4) != 0;
                 node.opacity = Some(r.f32());
                 r.take(1 + 2);
             }
@@ -268,6 +272,21 @@ impl Mirror {
                 let _flags = r.u32();
                 let _fit = r.u8();
                 let _src = r.string();
+            }
+        }
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == TRANSFORM_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let _whole_tf = r.u8();
+            let rems = r.u32() as usize;
+            for _ in 0..rems {
+                let _ = r.u32();
+            }
+            let upserts = r.u32() as usize;
+            for _ in 0..upserts {
+                let _id = r.u32();
+                let _ = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32());
             }
         }
         #[cfg(all(exact_native, exact_dialogs))]

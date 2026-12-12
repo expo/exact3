@@ -68,6 +68,7 @@ class ExactActivity : Activity() {
     private lateinit var fonts: ExactFontRegistry
     private lateinit var images: ImageStore
     private val scene = SceneState()
+    private val externalLink = ExactExternalLink()
 
     @Volatile private var sessionHandle: Long = 0L
     @Volatile private var appHandle: Long = 0L
@@ -612,11 +613,9 @@ class ExactActivity : Activity() {
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         owner.execute {
-            val h = sessionHandle
-            if (h != 0L) {
-                Native.press(h, rev, node, gen, nowMs())
-                drainOwner()
-            }
+            val h = sessionHandle; if (h == 0L) return@execute
+            externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())
+            drainOwner()
         }
     }
 

@@ -38,6 +38,7 @@ const val FLAG_AX_EXPANDED = 1 shl 23
 const val FLAG_AX_HIDDEN = 1 shl 24
 const val FLAG_COVERED = 1 shl 25
 const val FLAG_DIALOG_ROOT = 1 shl 26
+const val FLAG_POINTER_NONE = 1 shl 27
 
 // Maximum scene depth supported across Android traversals and ancestor walks,
 // matching the Contract parser's 256-level nesting ceiling.
@@ -208,6 +209,7 @@ class SceneNode(var id: Int) {
     val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
     val isCovered: Boolean get() = (flags and FLAG_COVERED) != 0
     val isDialogRoot: Boolean get() = (flags and FLAG_DIALOG_ROOT) != 0
+    val isPointerNone: Boolean get() = (flags and FLAG_POINTER_NONE) != 0
     val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
@@ -273,6 +275,7 @@ class SceneState {
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
     val gestureNodeIds = HashSet<Int>(8)
+    internal val transforms = ExactTransforms()
     val gestureAncestors = HashSet<Int>(32)
     val reorderLists = ArrayList<ReorderListMeta>(4)
     val reorderHandles = ArrayList<ReorderHandleMeta>(32)
@@ -320,6 +323,7 @@ class SceneState {
         scrollableIds.clear()
         scrollAncestors.clear()
         gestureNodeIds.clear()
+        transforms.clear()
         gestureAncestors.clear()
         reorderLists.clear()
         reorderHandles.clear()
@@ -361,6 +365,7 @@ class SceneState {
             scrollableIds.clear()
             scrollAncestors.clear()
             gestureNodeIds.clear()
+            transforms.clear()
             gestureAncestors.clear()
             reorderLists.clear()
             reorderHandles.clear()
@@ -373,6 +378,7 @@ class SceneState {
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
+                if (transforms.removeNode(id)) gesturesChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
                 if (old != null) {
                     if (old.imageUrl.isNotEmpty()) {
@@ -457,7 +463,7 @@ class SceneState {
                 node.generation = buf.int
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
-                node.flags = buf.int
+                node.flags = (buf.int and FLAG_POINTER_NONE.inv()) or (node.flags and FLAG_POINTER_NONE)
                 node.parentId = buf.int
                 node.x = buf.float
                 node.y = buf.float
@@ -491,6 +497,11 @@ class SceneState {
                 val textFlags = buf.get().toInt() and 0xFF
                 node.tabularNums = (textFlags and 1) != 0
                 node.italic = (textFlags and 2) != 0
+                node.flags = if ((textFlags and 4) != 0) {
+                    node.flags or FLAG_POINTER_NONE
+                } else {
+                    node.flags and FLAG_POINTER_NONE.inv()
+                }
                 node.opacity = buf.float
                 node.objectFit = buf.get().toInt() and 0xFF
                 node.fontFamily = buf.short.toInt() and 0xFFFF
@@ -831,7 +842,9 @@ class SceneState {
         entriesChanged = true
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
+        if (transforms.applyTail(buf, this)) rebuildGestureAncestors()
         dialogTailHook?.invoke(buf)
+        check(!buf.hasRemaining()) { "unconsumed scene delta tail bytes: ${buf.remaining()}" }
     }
 
     private fun rebuildGestureAncestors() {
@@ -846,6 +859,7 @@ class SceneState {
             }
         }
         for (gid in gestureNodeIds) markAncestors(gid)
+        transforms.forEachNodeId { tid -> markAncestors(tid) }
         for (list in reorderLists) {
             markAncestors(list.node)
             for (slot in list.slots) markAncestors(slot.rowNode)
@@ -930,7 +944,10 @@ class SceneState {
             val rootNode = nodes[rootOverride] ?: return false
             if (chain[topIdx] != rootOverride) return false
             val rootColX = columnOf(rootOverride)?.colX ?: 0f
-            parentMatrix.preTranslate(-rootNode.x - rootColX, -rootNode.y)
+            parentMatrix.preTranslate(
+                -rootNode.x - rootColX - transforms.dx(rootNode),
+                -rootNode.y - transforms.dy(rootNode),
+            )
         }
         for (i in topIdx downTo 0) {
             val childId = chain[i]
@@ -962,7 +979,10 @@ class SceneState {
             val curH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else cur.height
             parentAlpha *= cur.opacity * (gt?.opacity ?: 1f)
             if (parentAlpha <= 0f) return false
-            parentMatrix.preTranslate(cur.x + (columnOf(childId)?.colX ?: 0f) + (gt?.tx ?: 0f), cur.y + (gt?.ty ?: 0f))
+            parentMatrix.preTranslate(
+                cur.x + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f),
+                cur.y + transforms.dy(cur) + (gt?.ty ?: 0f),
+            )
             if (gt != null) {
                 if (gt.rotateDeg != 0f) parentMatrix.preRotate(gt.rotateDeg, cur.width * 0.5f, curH * 0.5f)
                 if (gt.scale != 1f) parentMatrix.preScale(gt.scale, gt.scale, cur.width * 0.5f, curH * 0.5f)
@@ -1017,7 +1037,10 @@ class SceneState {
         if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
         val column = columnOf(id)
         val nodeMatrix = Matrix(parentMatrix)
-        nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), n.y + (gt?.ty ?: 0f))
+        nodeMatrix.preTranslate(
+            n.x + (column?.colX ?: 0f) + transforms.dx(n) + (gt?.tx ?: 0f),
+            n.y + transforms.dy(n) + (gt?.ty ?: 0f),
+        )
         if (gt != null) {
             if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.width * 0.5f, effH * 0.5f)
             if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, n.width * 0.5f, effH * 0.5f)

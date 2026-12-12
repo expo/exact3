@@ -57,6 +57,28 @@ fn refuse_unlinked_dialogs(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(all(not(exact_core_product), not(exact_transforms)))]
+fn refuse_unlinked_transforms(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_standalone_translate(plan) {
+        return Err(
+            "plan uses translate transforms, which requires --cfg exact_native --cfg exact_transforms on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(all(not(exact_core_product), not(exact_hrefs)))]
+fn refuse_unlinked_hrefs(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_hrefs(plan) {
+        return Err(
+            "plan uses href links, which requires --cfg exact_native --cfg exact_hrefs on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
@@ -74,6 +96,10 @@ pub(crate) fn boot_with_plan(
     refuse_unlinked_video(&plan)?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(&plan)?;
+    #[cfg(all(not(exact_core_product), not(exact_transforms)))]
+    refuse_unlinked_transforms(&plan)?;
+    #[cfg(all(not(exact_core_product), not(exact_hrefs)))]
+    refuse_unlinked_hrefs(&plan)?;
     let retained_plan = plan.clone();
     let host = HostInputs {
         viewport,
@@ -118,6 +144,10 @@ pub(crate) fn boot_in_app(
     refuse_unlinked_video(app.plan())?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(app.plan())?;
+    #[cfg(all(not(exact_core_product), not(exact_transforms)))]
+    refuse_unlinked_transforms(app.plan())?;
+    #[cfg(all(not(exact_core_product), not(exact_hrefs)))]
+    refuse_unlinked_hrefs(app.plan())?;
     let host = HostInputs {
         viewport,
         platform,
