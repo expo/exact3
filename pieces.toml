@@ -697,6 +697,7 @@ grow = [
   [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
   [7, "Check literal zero-percent vertical padding in virtualized rows against the theme (LLP 1190)."],
   [217, "Select setRootFontSize for plans that use it and commit the app's preference with layout and inherited scene fonts."],
+  [-11, "Lower keyboard overlap directly and remove the local edge rewrite in the Core linker."],
 ]
 
 [[piece]]

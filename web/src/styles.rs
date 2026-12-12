@@ -144,7 +144,7 @@ pub(crate) fn local_insets(css: &mut String, selector: &str) {
     for edge in Edge::ALL.map(Edge::name) {
         write!(css, "{LOCAL_PREFIX}{edge}:env(safe-area-inset-{edge});").unwrap();
     }
-    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height);}}").unwrap();
+    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
 }
 
 pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {

@@ -84,6 +84,8 @@ pub enum EnvTerm {
     /// owner, so it resolves per node ([`Env::local_inset`]). A
     /// substitution, as `env()` is; always a tree.
     Local(Edge),
+    /// Transient owner operand. Only Core knows the reading box's keyboard overlap.
+    KeyboardBottom,
 }
 
 impl EnvTerm {
@@ -96,6 +98,7 @@ impl EnvTerm {
             EnvTerm::Region(region, edge) => Some(f64::from(env.region_inset(region, edge))),
             EnvTerm::TitleBar(var) => env.titlebar(var).map(f64::from),
             EnvTerm::Local(edge) => Some(f64::from(env.local_inset(edge))),
+            EnvTerm::KeyboardBottom => None,
         }
     }
 }
@@ -308,7 +311,7 @@ fn env_dimension(term: EnvTerm, plus: f32) -> Option<Dimension> {
         EnvTerm::Inset(edge) => Dimension::Env(edge, plus),
         EnvTerm::Segment(var, x, y) => Dimension::Segment(var, x, y, plus),
         EnvTerm::Region(region, edge) => Dimension::Region(region, edge, plus),
-        EnvTerm::TitleBar(_) | EnvTerm::Local(_) => return None,
+        EnvTerm::TitleBar(_) | EnvTerm::Local(_) | EnvTerm::KeyboardBottom => return None,
     })
 }
 
@@ -426,9 +429,9 @@ impl Comparison {
         }
     }
 
-    /// Bind the keyboard variable to a free operand in this expression only.
-    /// The returned operand must be lowered to keyboard overlap before use.
-    pub fn owner_expression(&self) -> Option<(Dimension, Option<Edge>)> {
+    /// Parse the authored substitution for Core without interning a keyboard
+    /// operand in the kernel's persistent dimension trees.
+    pub fn owner_expression(&self) -> Option<Node> {
         let Entry::Text { text, .. } = &self.0.value else {
             return None;
         };
@@ -464,8 +467,8 @@ impl Comparison {
             None => Some(Dimension::Compare(self.clone())),
             Some((text, row)) => {
                 let text = substitute::substitute(&text, env)?;
-                if let Some((dim, _)) = owner::expression(&text, false) {
-                    return Some(dim);
+                if let Some(tree) = owner::expression(&text, false) {
+                    return Some(dimension(tree));
                 }
                 // Read as an author's value of the row is, by the one
                 // conversion `set_dynamic` makes (`ch`, `in`, `auto` and the

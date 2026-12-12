@@ -56,6 +56,9 @@ fn node_out(n: &Node, w: &mut Writer) {
         Node::Env(term) => {
             w.u8(1);
             match term {
+                EnvTerm::KeyboardBottom => {
+                    unreachable!("owner expressions travel as authored text")
+                }
                 EnvTerm::Inset(edge) => w.u8(*edge as u8),
                 // A local inset (LLP 1123 D5): 4 + edge
                 EnvTerm::Local(edge) => w.u8(4 + *edge as u8),
