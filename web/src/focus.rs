@@ -129,15 +129,20 @@ pub(crate) fn row(plan: &Plan, site: usize) -> String {
     format!(",focus:[{alias},k]")
 }
 
-pub(crate) fn runtime(development: bool, select_text: bool) -> Result<String, String> {
+pub(crate) fn runtime(
+    development: bool,
+    select_text: bool,
+    reveal: bool,
+) -> Result<String, String> {
+    let custom = select_text || reveal;
     let mut script = crate::control_emission::parts(
         include_str!("focus-target.js"),
         &[
-            ("select-arg", if select_text { ",select" } else { "" }),
+            ("target-arg", if custom { ",apply" } else { "" }),
             (
-                "select-action",
-                if select_text {
-                    "if(select){node.select?.();return;}"
+                "target-action",
+                if custom {
+                    "if(apply)return apply(node);"
                 } else {
                     ""
                 },
@@ -176,8 +181,13 @@ pub(crate) fn runtime(development: bool, select_text: bool) -> Result<String, St
             ),
         ],
     )?;
+    if reveal {
+        script.push_str("function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
+    }
     if select_text {
-        script.push_str("function selectTextById(id,key){focusById(id,key,true);}\n");
+        script.push_str(
+            "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",
+        );
     }
     if development {
         script.push_str("function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");

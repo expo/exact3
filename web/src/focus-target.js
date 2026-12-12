@@ -72,7 +72,7 @@ function focusRowTargets(rows,key){
   }
 }
 
-function focusById(id,key/*control.select-arg*/){
+function focusById(id,key/*control.target-arg*/){
   refreshFocusRecords(focusObserver.takeRecords());
   const group=focusTargets.get(id);
   if(!group||!r.isConnected){/*control.focus-missing*/}
@@ -84,5 +84,5 @@ function focusById(id,key/*control.select-arg*/){
     if(parent.getAttribute('aria-hidden')==='true'){/*control.focus-hidden*/}
     if(parent===r)break;
   }
-  /*control.select-action*/node.focus?.();
+  /*control.target-action*/node.focus?.();
 }

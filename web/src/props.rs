@@ -502,16 +502,41 @@ pub(crate) fn omitted(id: PropId, value: &str) -> bool {
         _ => false,
     }
 }
-pub(crate) fn live(plan: &Plan) -> bool {
+// Compare with the last request, since user scrolling changes the DOM value.
+pub(crate) const SCROLL_OFFSETS: &str = r#"
+function scrollOffsets(node,attrs){
+  for(const axis of ['scrollLeft','scrollTop']){
+    const value=attrs[axis];
+    if(value===undefined||node._offsets?.[axis]===value)continue;
+    (node._offsets??={})[axis]=value;
+    if(node.isConnected){
+      if(node[axis]!==value)node[axis]=value;
+    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)node[axis]=value;});
+  }
+}
+"#;
+
+pub(crate) fn offsets(plan: &Plan) -> bool {
     plan.view_bindings().any(|b| {
-        (b.kind == exact_plan::BindingKind::Prop
+        b.kind == exact_plan::BindingKind::Prop
             && matches!(
                 PropId::from_wire(b.id),
-                Some(PropId::Editable | PropId::RetainFocus)
+                Some(PropId::ScrollTop | PropId::ScrollLeft)
             )
-            && crate::active::reads_state(plan, b.expr))
-            || (dataset(&b) && crate::active::depends(plan, b.expr))
     })
+}
+
+pub(crate) fn live(plan: &Plan) -> bool {
+    offsets(plan)
+        || plan.view_bindings().any(|b| {
+            (b.kind == exact_plan::BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::Editable | PropId::RetainFocus)
+                )
+                && crate::active::reads_state(plan, b.expr))
+                || (dataset(&b) && crate::active::depends(plan, b.expr))
+        })
 }
 
 pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
@@ -579,6 +604,9 @@ fn attribute_with_plan(
     namespace: &str,
     ids: &[String],
 ) -> Result<String, String> {
+    if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
+        return Ok(String::new());
+    }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
             value
@@ -874,6 +902,9 @@ pub(crate) fn expression_scoped(
     scope: &crate::expr::Scope,
     retained: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
+    if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
+        return Ok(format!("'{}':{}", id.name(), retained()?));
+    }
     if let Disposition::AtSite(name, printer) = disposition(id) {
         return printer
             .present(plan, site, value.parse().ok())?
