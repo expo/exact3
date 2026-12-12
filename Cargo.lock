@@ -1117,6 +1117,7 @@ dependencies = [
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
+ "libc",
  "serde_json",
  "toml",
 ]

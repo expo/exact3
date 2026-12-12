@@ -785,3 +785,29 @@ fn exact_session_text_accepts_null_empty_utf8_buffer_and_rejects_null_nonempty()
     );
     assert!(unsafe { crate::captured_session::read(ptr::null(), 1) }.is_err());
 }
+
+#[cfg(all(feature = "ibex-carrier", unix))]
+#[test]
+fn bundled_session_supplies_wall_time_before_open() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            * 1000.
+    };
+    let plan = contract::compile("component App\n  view\n    text \"Clock\"\n").unwrap();
+    let before = now();
+    let engine = core_product::engine(
+        &plan.encode(),
+        1,
+        Box::new(Measured),
+        DEFAULT_VIEWPORT,
+        core_product::COLUMN,
+    )
+    .unwrap();
+    let (epoch, offset) = engine.wall_time();
+    assert!((before..=now()).contains(&epoch));
+    assert!(offset.abs() <= 18. * 60.);
+}

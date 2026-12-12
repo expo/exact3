@@ -110,6 +110,8 @@ pub(super) fn engine(
     let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(feature = "ibex-carrier", unix))]
+    supply_launch_time(&mut engine)?;
     #[cfg(exact_host_appkit)]
     engine.set_native_button_sizing(true);
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
@@ -135,6 +137,8 @@ pub(super) fn engine_in_app(
     };
     #[allow(unused_mut)]
     let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(all(feature = "ibex-carrier", unix))]
+    supply_launch_time(&mut engine)?;
     #[cfg(exact_host_appkit)]
     engine.set_native_button_sizing(true);
     #[cfg(not(exact_apple_world))]
@@ -160,6 +164,8 @@ pub(super) fn engine_styled_in_app(
     };
     #[allow(unused_mut)]
     let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(all(feature = "ibex-carrier", unix))]
+    supply_launch_time(&mut engine)?;
     #[cfg(exact_host_appkit)]
     engine.set_native_button_sizing(true);
     #[cfg(not(exact_apple_world))]
@@ -191,6 +197,8 @@ pub(super) fn engine_styled(
     let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(feature = "ibex-carrier", unix))]
+    supply_launch_time(&mut engine)?;
     #[cfg(exact_host_appkit)]
     engine.set_native_button_sizing(true);
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
@@ -198,4 +206,32 @@ pub(super) fn engine_styled(
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     crate::tier2_text::install(&mut engine, &has_plan);
     Ok(engine)
+}
+
+// Sample at construction so the first source request and subsequent clock ticks share an epoch
+#[cfg(all(feature = "ibex-carrier", unix))]
+fn supply_launch_time(engine: &mut Interim) -> Result<(), String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "The system clock predates 1970. Correct the date and reopen the app.")?;
+    let seconds = libc::time_t::try_from(epoch.as_secs()).map_err(|_| {
+        "The system date is outside the supported range. Correct it and reopen the app."
+    })?;
+    let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // localtime_r initializes the supplied record on success
+    let offset = unsafe {
+        if libc::localtime_r(&seconds, local.as_mut_ptr()).is_null() {
+            return Err(
+                "Local time is unavailable. Check the time zone and reopen the app.".into(),
+            );
+        }
+        local.assume_init().tm_gmtoff as f64 / 60.
+    };
+    if engine.set_time(epoch.as_secs_f64() * 1000., offset) != exact_engine_api::Verdict::Accepted {
+        return Err(
+            "The app rejected the launch time. Check the system date and time zone.".into(),
+        );
+    }
+    Ok(())
 }
