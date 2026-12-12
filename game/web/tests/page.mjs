@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
-import { selectGame, serve } from '../build.mjs';
+import { NIGHTLY, selectGame, serve } from '../build.mjs';
 import { Steps, limits } from './steps.mjs';
 import { Owner } from '../../scripts/check-owner.mjs';
 import { ownedDirectory, ownedServer, runCommand, reportCleanup } from '../../scripts/check-resources.mjs';
 
 /** The page builds a browser check runs, by profile. */
-const BUILDS = { development: ['--development'], nightly: [], stable: ['--toolchain', 'stable'] };
+const BUILDS = { development: ['--development'], nightly: ['--toolchain', NIGHTLY], stable: ['--toolchain', 'stable'] };
 /** A profile's build of a page with its check, and the seed, if any, on every profile. */
 export const pageBuild = (name, profile, seed) => [process.execPath, 'game/web/build.mjs', '--game', name, ...BUILDS[profile], '--check', ...(seed ? ['--seed', seed] : [])];
 
