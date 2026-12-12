@@ -1150,6 +1150,9 @@ fn numeric_grid_lines_admit_literals_and_closed_choices() {
     }
 }
 
+#[path = "hello/grid_columns.rs"]
+mod grid_columns;
+
 #[test]
 fn review_grid_track_limit_counts_axes_separately() {
     let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;

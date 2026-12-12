@@ -56,6 +56,63 @@ component App:
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
     (
+        "grid-choice-only",
+        "component App:\n  state wide = false\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"1fr 1fr\" : \"1fr\"):\n      view height=4\n",
+        "1fr 1fr",
+        "2fr 1fr",
+    ),
+    (
+        "grid-between",
+        r#"component App:
+  state shown = true
+  state wide = false
+  state panel = "flex"
+  action flip:
+    panel = (panel == "flex" ? "none" : "flex")
+  action toggle:
+    wide = !wide
+  view:
+    view:
+      if shown:
+        view height=2
+      view display=panel height=24
+      view:
+        view display="grid" width=100 grid-template-columns=(wide ? "1fr 1fr" : "1fr"):
+          view height=4
+          view height=4
+      if shown:
+        view height=2
+      button "Flip" press=flip testId="flip"
+      button "Move" press=toggle testId="apply"
+"#,
+        "!wide",
+        "wide",
+    ),
+    (
+        "grid-region",
+        r#"component App:
+  state shown = true
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    view:
+      if shown:
+        view display="grid" width=100 grid-template-columns=(wide ? "1fr 1fr" : "1fr"):
+          view height=4
+          view height=4
+      button "Move" press=toggle testId="apply"
+"#,
+        "!wide",
+        "wide",
+    ),
+    (
+        "grid-columns",
+        include_str!("../../../core-plan/tests/fixtures/grid-columns.contract"),
+        "100px 60px",
+        "80px 80px",
+    ),
+    (
         "grid-lines",
         include_str!("../../../core-plan/tests/fixtures/grid-lines.contract"),
         "grid-column=(right ? 2 : 1)",

@@ -322,8 +322,9 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, measures_typography, needs_paint_order, plain_text_style,
-    style_operand, unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
+    grid_column_count, grid_guard_in_scope, grid_style_links, grid_template_id, grid_templates,
+    measures_typography, needs_paint_order, plain_text_style, style_operand, unread_rows,
+    unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -671,6 +672,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         mapped(key.clone(), *n);
     }
     let mut bindings = Vec::with_capacity(p.bindings.len());
+    let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
+    let mut refused_grids = 0;
+    let mut duplicate_grid = false;
     let mut need_typography = styles.and_then(|unit| unit.typography).is_none();
     let mut need_stacking = SELECT & links.property_mask & PAINT_ORDER == 0;
     let (mut missing_typography, mut missing_stacking) = (false, false);
@@ -816,6 +820,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     let without_insets =
                         styles.filter(|unit| rule.style().is_some() && unit.insets.is_none());
                     let mut inset = false;
+                    // Explicit lines and spans can leave holes in an automatic row.
+                    let placed = |id| rules.contains_key(&(BindingKind::Style, id as u16));
+                    let grid_missing = SELECT & BOUND_STYLE != 0
+                        && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
+                        && (grid_guard.is_none()
+                            || placed(crate::vocab::StyleId::GridColumn)
+                            || placed(crate::vocab::StyleId::GridRow)
+                            || styles
+                                .and_then(|unit| (unit.grid?.columns)(p, &b))
+                                .is_none());
                     let closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             inset |= without_insets.is_some_and(|unit| {
@@ -833,6 +847,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         mapped("style.inset-unlinked".into(), 1);
                     }
                     computed_style = !edge_missing
+                        && !grid_missing
                         && SELECT & BOUND_STYLE != 0
                         && (rule.style().is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
@@ -843,6 +858,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         && links.selected_columns::<SELECT>().is_some()
                         && theme::dynamic_text_input_type(p, &b);
                     if !computed_style
+                        && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
+                        && links.property_mask & CONTROLS != 0
+                    {
+                        refused_grids += 1;
+                    } else if !computed_style
                         && !dynamic_field_type
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
@@ -1108,6 +1128,28 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             {
                 mapped(format!("value.{}", bindings[id.0 as usize].0), 1);
             }
+            if SELECT & BOUND_STYLE != 0
+                && bindings[id.0 as usize].3
+                && b.kind == BindingKind::Style
+                && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
+            {
+                duplicate_grid = duplicate_grid
+                    || n.bindings.iter().any(|other| {
+                        let row = p.binding(other);
+                        other != id && row.kind == b.kind && row.id == b.id
+                    });
+                // A wire binding may be shared by nodes in different arms.
+                scan.walk(p.code(b.expr), |step| {
+                    if step.op == Opcode::LoadSlot {
+                        let owner = p.slot(SlotsId(step.operand as u32)).owner;
+                        if owner
+                            .is_some_and(|id| !grid_guard.is_some_and(|check| check(p, n.arm, id)))
+                        {
+                            refused_grids += 1;
+                        }
+                    }
+                });
+            }
             if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
                 bindings[id.0 as usize].2
             {
@@ -1187,9 +1229,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         |key| mapped(key.into(), 1),
     );
     for (key, &n) in &a.used {
-        if !links.supports::<DATA>(key, &lookup, p.router.is_some()) {
+        if (duplicate_grid && key == "style-binding.duplicate-computed")
+            || !links.supports::<DATA>(key, &lookup, p.router.is_some())
+        {
             a.missing.insert(key.clone(), n);
         }
+    }
+    // Host controls can supply style rows, but cannot prove a grid's placement or scope.
+    if refused_grids != 0 {
+        a.count("style-binding.computed".into(), refused_grids, false);
     }
     // Only unproved children count as missing. The generator also needs the proved uses.
     if zero_minima != 0 {
