@@ -890,6 +890,10 @@ component App:
         "$image runtime must rewrite local assets/sunrise.png to hashed asset URL"
     );
 
+    let (setup, lookup) = img_html.split_once("function $image(").unwrap();
+    assert!(setup.contains("const $imageAssets="));
+    assert!(lookup.starts_with("s)") && lookup.contains("$imageAssets[k]"));
+
     // 4. Root `state ... persist` hydrates and saves fail-closed via localStorage (verified in Bun).
     let persist_app = tmp.path().join("persist-app");
     let persist_out = tmp.path().join("persist-dist");
