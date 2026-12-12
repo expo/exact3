@@ -561,6 +561,7 @@ routes nav:
   home "/" render=build
   recipe "/recipes/:slug" render=build pages=recipes.map(r => r.slug)
   notfound render=build
+  redirect "/old/:slug" -> recipe status=301
 
 component App:
   state scale = 1
@@ -601,6 +602,8 @@ component App:
     let check = format!(
         r#"import {{ staticPublication }} from {mod_path};
 const resolveRoute = staticPublication({dist});
+const old = await resolveRoute('/old/miso-ramen?q=1');
+if (old.status !== 301 || old.redirect !== '/recipes/miso-ramen?q=1') throw Error('expected recipe redirect, got ' + old.status + ' ' + old.redirect);
 const hit = await resolveRoute('/recipes/miso-ramen');
 if (!hit || hit.status !== 200 || hit.found?.route !== '/recipes/miso-ramen/index.html') throw Error('expected 200 for /recipes/miso-ramen: ' + JSON.stringify(hit));
 const miss = await resolveRoute('/recipes/nonexistent');

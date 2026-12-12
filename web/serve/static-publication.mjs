@@ -3,49 +3,31 @@ import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {readFile, realpath} from 'node:fs/promises';
 import {isAbsolute, normalize, resolve, sep} from 'node:path';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
-import {canonical, dec} from './route-pattern.js';
+import {canonical, dec, enc} from './route-pattern.js';
 
 const HTML = /\.html?$/i;
 const POLICY = /^script-src 'self'( 'sha256-[A-Za-z0-9+/]{43}=')+( blob:)?; worker-src 'none'(?![\s\S])/;
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed']);
 const segments = path => path.slice(1).split('/');
-const decodedPath = path => segments(path).map(part => {
+function decode(part) {
   try {
     return decodeURIComponent(part);
   } catch {
     return null;
   }
-});
-const pathKey = parts => parts.includes(null) ? null : JSON.stringify(parts);
-
-// The location codec's strict escape: two hexadecimal digits after each percent sign,
-// visible ASCII otherwise, and valid UTF-8 once decoded.
-function strictText(text) {
-  const bytes = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c === 37) {
-      if (!/^[0-9a-f]{2}$/i.test(text.substr(i + 1, 2))) return null;
-      bytes.push(parseInt(text.substr(i + 1, 2), 16));
-      i += 2;
-    } else if (c < 0x21 || c > 0x7e) return null;
-    else bytes.push(c);
-  }
-  try {
-    return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(new Uint8Array(bytes));
-  } catch {
-    return null;
-  }
 }
+const decodedPath = path => segments(path).map(decode);
+const pathKey = parts => parts.includes(null) ? null : JSON.stringify(parts);
 
 // A query as the codec reads it: each pair is name=value, each name appears once, and
 // names order by their UTF-8 bytes. Null when the codec would refuse the query.
 function queryKey(query) {
+  if (/[^\x21-\x7e]/.test(query)) return null;
   const values = new Map();
   for (const pair of query ? query.split('&') : []) {
     const at = pair.indexOf('=');
-    const name = at < 0 ? null : strictText(pair.slice(0, at)), value = at < 0 ? null : strictText(pair.slice(at + 1));
+    const name = at < 0 ? null : decode(pair.slice(0, at)), value = at < 0 ? null : decode(pair.slice(at + 1));
     if (name === null || value === null || values.has(name)) return null;
     values.set(name, value);
   }
@@ -289,7 +271,7 @@ export function staticPublication(dist) {
       if (row.head_path) paths.set(key, row);
     } else {
       const path = canonical(row.pattern);
-      if (row.redirect) {
+      if (row.redirect && !path.includes('/:')) {
         if (path !== canonical(row.redirect)) redirects.set(path, row);
         continue;
       }
@@ -396,7 +378,19 @@ export function staticPublication(dist) {
     if (!row && (path === '/' || !path.endsWith('/'))) row = selectRow(shapes, parts);
     row ??= missing;
     const status = row.status ?? 200;
-    if (row.redirect) return {status: row.status ?? 308, redirect: canonical(row.redirect) + search};
+    if (row.redirect) {
+      if (redirect) return {status: row.status ?? 308, redirect: canonical(row.redirect) + search};
+      if (parts.some(part => part === null || part.includes('/'))) return {status: 404};
+      const source = segments(row.pattern);
+      const names = new Map(row.param_map?.split(',').map(pair => pair.split('=')));
+      const target = segments(row.redirect).map(part => {
+        if (!part.startsWith(':')) return part;
+        const value = parts[source.indexOf(':' + names.get(part.slice(1)))];
+        if (value === undefined) throw Error('Missing redirect mapping for ' + part);
+        return enc(value, b => !/[A-Za-z0-9._~-]/.test(String.fromCharCode(b)));
+      });
+      return {status: row.status ?? 308, redirect: canonical('/' + target.join('/')) + search};
+    }
     const {document: file} = row;
     if (!files.has(file)) {
       if (row === missing) return {status: 404};
