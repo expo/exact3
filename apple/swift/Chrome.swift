@@ -92,9 +92,14 @@ extension SessionView {
   func chrome(_ id: UInt32) -> ExactSceneChrome? { snapshot?.row(id, .chrome) }
   func chromeTitle(_ id: UInt32) -> String {
     guard let s = snapshot else { return "" }
-    return stringBytes {
+    let title = stringBytes {
       exact_snapshot_side_text(s.raw, SceneTable.chrome.rawValue, UInt64(id), $0)
     }
+    // Give UIKit an empty title for a heading of only white space or default-ignorable
+    // characters, such as U+200B: UIKit shows such a title between quotes
+    return title.unicodeScalars.allSatisfy {
+      $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint
+    } ? "" : title
   }
   func chromeRect(_ entry: ExactSceneEntry) -> CGRect {
     guard let c = controllers[entry.visit] else { return bounds }
