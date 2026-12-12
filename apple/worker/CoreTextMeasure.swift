@@ -1,7 +1,7 @@
 import CoreGraphics
 import CoreText
 import Foundation
-import UIKit
+import ObjectiveC
 
 /// Pure session-owned off-main CoreText measurer (`LLP 1250.001` D1, `P11`, `P12`).
 /// Zero UIKit view calls (`UILabel`), zero `DispatchQueue.main.sync`, zero global mutable state.
@@ -345,6 +345,7 @@ final class WorkerSessionHost {
   private let wakeBox: Unmanaged<WorkerWakeTarget>
 
   private final class WorkerWakeTarget {
+    weak var host: WorkerSessionHost?
     weak var view: SessionView?
     init(_ view: SessionView) { self.view = view }
   }
@@ -353,6 +354,7 @@ final class WorkerSessionHost {
     self.owner = owner
     let target = WorkerWakeTarget(owner)
     self.wakeBox = Unmanaged.passRetained(target)
+    target.host = self
     let ctx = self.wakeBox.toOpaque()
     exact_worker_set_wake(
       rawSession,
@@ -363,6 +365,8 @@ final class WorkerSessionHost {
         let retained = Unmanaged<WorkerWakeTarget>.fromOpaque(rawCtx).retain()
         DispatchQueue.main.async {
           let target = retained.takeRetainedValue()
+          // The same view can acquire a different session before this wake runs.
+          guard target.host != nil else { return }
           target.view?.take()
         }
       },

@@ -10,6 +10,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Settle an initial or resized virtualized viewport on its engine owner,
+    /// before freezing the revision. No additional host input or action fires.
+    pub fn prepare_list_viewports(&mut self) -> Result<(), Verdict> {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return Ok(());
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Ok(());
+        };
+        if !self.view.status.ready(session.core()) {
+            return Ok(());
+        }
+        for id in session.virtualized_list_slots() {
+            let Some(offset) = self
+                .session
+                .as_ref()
+                .and_then(|s| s.unmeasured_window_offset(id))
+            else {
+                continue;
+            };
+            self.scroll_window(id, ScrollMotion::Offset(offset), offset, &mut Vec::new())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn scroll(
         &mut self,
         node: u32,

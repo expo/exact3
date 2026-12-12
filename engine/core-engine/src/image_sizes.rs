@@ -47,6 +47,68 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    // A bundled document belongs to a plan declaration. List instances can share the
+    // bytes, but only a live instance can authorize a load or change its layout.
+    fn webview_target(&self, session: u64, target: Target) -> Option<(exact_core::SlotId, u32)> {
+        if self.view.scene.session() != session {
+            return None;
+        }
+        let slot = self.displayed(target, |scene, t| {
+            t.revision > 0
+                && t.revision <= scene.header.revision
+                && scene
+                    .item(t.node)
+                    .is_some_and(|item| item.node.generation == t.generation)
+        })?;
+        let (_, site) = self.view.sites.site(self.session.as_ref()?.core(), slot)?;
+        (site.node_type == NodeType::WebView as u8).then_some((slot, site.declaration + 1))
+    }
+
+    /// Only the initial local load can request a document. Zero denotes cancellation on the wire.
+    pub fn webview_policy(&self, session: u64, target: Target) -> Option<u32> {
+        self.webview_target(session, target)
+            .map(|(_, resource)| resource)
+    }
+
+    /// Accept an isolated height observation at the width of this frame (LLP 1253.002 D3).
+    pub fn webview_size(
+        &mut self,
+        session: u64,
+        target: Target,
+        resource: u32,
+        width: f32,
+        height: f32,
+    ) -> bool {
+        let Some((slot, current)) = self.webview_target(session, target) else {
+            return false;
+        };
+        if current != resource
+            || !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.
+            || height <= 0.
+            || self
+                .view
+                .scene
+                .snapshot()
+                .item(target.node)
+                .is_none_or(|item| item.node.width != width)
+        {
+            return false;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if session
+            .set_intrinsic_size(slot, Some((width, height)))
+            .is_err()
+        {
+            return false;
+        }
+        self.view.status.changed(false);
+        true
+    }
+
     /// Whether any currently mounted node is an `Image`.
     pub fn has_image_nodes(&self) -> bool {
         let Some(session) = self.session.as_ref() else {

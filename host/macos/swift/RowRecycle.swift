@@ -111,3 +111,38 @@ extension SessionView {
     retireAppBoxShadow(self, oldId)
   }
 }
+
+// Only immutable glyph pixels are shared. Each row still owns its layer,
+// accessibility label, hit testing and selection state.
+@MainActor final class MacRowImages {
+  private struct Key: Hashable {
+    let label: MacLabel
+    let ink: CGColor
+    let size: CGSize
+    let scale: CGFloat
+  }
+
+  private var images: [Key: CGImage] = [:]
+  private var order: [Key] = []
+  private var oldest = 0
+
+  func image(
+    _ label: MacLabel, _ ink: CGColor, _ size: CGSize, _ scale: CGFloat, _ draw: () -> CGImage?
+  ) -> CGImage? {
+    let key = Key(label: label, ink: ink, size: size, scale: scale)
+    if let image = images[key] { return image }
+    guard let image = draw() else { return nil }
+    // At most 2 MiB per scroll view. Large paragraphs bypass the cache.
+    if image.bytesPerRow * image.height <= 65536 {
+      if order.count < 32 {
+        order.append(key)
+      } else {
+        images.removeValue(forKey: order[oldest])
+        order[oldest] = key
+        oldest = (oldest + 1) % order.count
+      }
+      images[key] = image
+    }
+    return image
+  }
+}

@@ -190,6 +190,8 @@ fn appkit_host_inherits_uikit_and_presents_desktop_controls_while_uikit_refuses(
     assert!(Kind::Switch.presented(Host::Appkit));
     assert!(Kind::Range.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
+    assert!(!Kind::WebView.presented(Host::Uikit));
+    assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
     assert!(Role::Checkbox.presented(Host::Appkit) && !Role::Checkbox.presented(Host::Uikit));
     assert!(Role::Switch.presented(Host::Appkit) && !Role::Switch.presented(Host::Uikit));
     assert!(Role::Slider.presented(Host::Appkit) && !Role::Slider.presented(Host::Uikit));

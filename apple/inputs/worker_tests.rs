@@ -758,3 +758,51 @@ component Search:
         exact_clock_shown_free(session);
     }
 }
+
+#[test]
+fn published_identifiers_come_from_the_taken_worker_revision() {
+    extern "C" fn receive(ctx: *mut c_void, _slot: u32, id: u32, bytes: *const u8, len: usize) {
+        if !bytes.is_null() {
+            let output = unsafe { &mut *ctx.cast::<Vec<(u32, String)>>() };
+            let text = unsafe { slice::from_raw_parts(bytes, len) };
+            output.push((id, String::from_utf8_lossy(text).into_owned()));
+        }
+    }
+    let bytes = contract::compile("component App:\n  view:\n    text \"Hello\" testId=\"ready\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let s = exact_worker_create_inputs(
+            bytes.as_ptr(),
+            bytes.len(),
+            10,
+            390.,
+            700.,
+            16.,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        let wake = attach_wake(s);
+        let rev = wait_revision(s, &wake);
+        {
+            let session = &*s.cast::<WorkerSession>();
+            let mut meta = session.meta.0.lock().unwrap();
+            let frame = meta.appkit.visible.as_ref().unwrap();
+            assert!(frame.shown.is_some());
+            assert!(frame.quiet.is_empty(), "static text has no scroll interval");
+            // A newer, empty frame must not leak into the current projection.
+            meta.appkit.pending = Some(Arc::new(mac::Frame::default()));
+        }
+        let mut names = Vec::<(u32, String)>::new();
+        let ctx = ptr::from_mut(&mut names).cast();
+        let cursor = exact_worker_identifiers(s, ptr::null_mut(), ctx, receive);
+        let initial = std::mem::take(&mut names);
+        let cursor = exact_worker_identifiers(s, cursor, ctx, receive);
+        exact_apple_session::identifiers::exact_identifier_cursor_free(cursor.cast());
+        exact_worker_free(s);
+        assert!(initial
+            .iter()
+            .any(|(id, name)| name == "ready" && rev.nodes.iter().any(|n| n.node == *id)));
+        assert!(names.is_empty(), "repeated an unchanged projection");
+    }
+}

@@ -126,7 +126,7 @@ pub mod account_origin;
 mod ahap;
 mod auth;
 mod canvas;
-mod delivery;
+pub mod delivery;
 pub(crate) mod haptics;
 pub mod native_views;
 mod sdui;
@@ -175,6 +175,7 @@ use publication::{plist, plist_for_world};
 pub use scene_headers::scene_headers;
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, TIER2_TEXT_C_HEADER,
+    WORKER_ENGINE_C_HEADER,
 };
 pub mod resident;
 pub mod seed_patches;

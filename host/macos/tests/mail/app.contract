@@ -1,0 +1,110 @@
+type Thread = {
+  id: number,
+  sender: string,
+  subject: string,
+  snippet: string,
+  unread: bool,
+}
+
+component Mail:
+  state box = 0
+  state start = 0
+  state cursor = 0
+  state checked: number[200] = []
+  state done: number[200] = []
+  state previous: number[200] = []
+  state mode = "list"
+  state query = ""
+  state body = ""
+  resource page = mailWindow(box, start) as shape Thread[] else empty()
+  derive rows = page.slice(0, 200)
+  derive inbox = done.length == 0 ? rows : rows.filter(t => !done.includes(t.id))
+  derive visible = mode == "search" && query != "" ? inbox.filter(t => t.subject.toLowerCase().includes(query.toLowerCase())) : inbox
+  derive active = match visible.at(cursor) { case some(t) => t.id, case none => -1 }
+  derive subject = match visible.at(cursor) { case some(t) => t.subject, case none => "" }
+
+  action switchBox:
+    box = 1 - box
+    start = 0
+    cursor = 0
+    checked = []
+    done = []
+    previous = []
+
+  action openPalette:
+    mode = "palette"
+    query = ""
+
+  action onKey(keyName: string):
+    if keyName == "Escape":
+      mode = "list"
+      query = ""
+    elif mode == "list":
+      if keyName == "j" && cursor < 199:
+        cursor = cursor + 1
+      elif keyName == "k" && cursor > 0:
+        cursor = cursor - 1
+      elif keyName == "x":
+        checked = checked.includes(active) ? checked.filter(id => id != active) : checked.concat([active])
+      elif keyName == "e":
+        previous = done
+        done = checked.length == 0 ? [active] : checked
+      elif keyName == "z":
+        done = previous
+      elif keyName == "Tab":
+        switchBox()
+      elif keyName == "Enter":
+        mode = "conversation"
+      elif keyName == "/":
+        mode = "search"
+        query = ""
+      elif keyName == "c":
+        mode = "compose"
+        body = ""
+      elif keyName == "End":
+        start = 49800
+        cursor = 199
+      elif keyName == "Home":
+        start = 0
+        cursor = 0
+
+  view:
+    column(width="100%", height="100%", keydown=onKey, testId="mail"):
+      row(height=42, gap=18, align-items="center", padding="0 12px"):
+        button(press=switchBox):
+          text(box == 0 ? "Inbox" : "Updates")
+        button(press=openPalette, aria-keyshortcuts="Meta+K", aria-label="Commands"):
+          text("Commands")
+        text(`Thread ${active}`, testId="cursor")
+        text(`${visible.length} loaded`, testId="count")
+        text(`${checked.length} selected`, testId="checked")
+        text(`${done.length} done`, testId="done")
+        text(mode, testId="mode")
+      if mode == "palette" || mode == "search":
+        row(height=44, gap=12, align-items="center"):
+          input(bind=query, placeholder="Filter", aria-label="Filter", testId="query", width="17.5rem")
+          if mode == "palette":
+            for cmd in ["Archive", "Compose", "Move", "Search", "Undo"] key=cmd:
+              if cmd.toLowerCase().includes(query.toLowerCase()):
+                text(cmd)
+          text(query, testId="filter-value")
+      if mode == "compose":
+        column(height=120):
+          textarea(bind=body, aria-label="Message body", height=80, testId="body")
+          text(body, testId="body-value")
+      if mode == "conversation":
+        column(height=112, padding=12):
+          text(subject, testId="subject", font-weight=700)
+          text("The meeting agenda and follow-up notes are ready to review.")
+      list(virtualized=true, flex=1, min-height=0, width="100%", estimated-item-height=36, testId="rows"):
+        for t in visible key=t.id:
+          row(
+            height=36, box-sizing="border-box", padding="0px 10px", gap=12, align-items="center",
+            background-color=(t.id == active ? "-exact-fill" : checked.includes(t.id) ? "-exact-secondary-fill" : "-exact-background"),
+            testId=`thread-${t.id}`
+          ):
+            text(checked.includes(t.id) ? "✓" : "□", width="1rem")
+            text(t.sender, font-weight=(t.unread ? 700 : 400), width="7.25rem")
+            text(t.subject, font-weight=(t.unread ? 700 : 400), width="15rem")
+            text(t.snippet, flex=1, color="-exact-secondary-label")
+            text(t.unread ? "New" : "", width="3.25rem")

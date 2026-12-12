@@ -1494,3 +1494,6 @@ fn viewport_zero_minima_keep_an_absolute_child_at_the_resized_corner() {
         assert_eq!((child.width, child.height), (20., 20.));
     }
 }
+
+#[path = "contract/reader.rs"]
+mod reader;

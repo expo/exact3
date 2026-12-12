@@ -7,6 +7,7 @@ mod define;
 mod snapshot;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use define::{define_args, PublicEnv};
+pub use snapshot::watch_hoisted_inputs;
 
 use exact_js_admit::GrantedCapabilities;
 use serde::{Deserialize, Serialize};
@@ -218,7 +219,32 @@ pub fn build_with_public_env(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
-    let snapshot = snapshot::copy(req)?;
+    build_snapshot(tools, req, public_env, output, None)
+}
+
+/// Opt in to one application-level installation per package, searching the
+/// app and then its ancestors. Other build paths retain their explicit root.
+pub fn build_with_hoisted_packages(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
+    build_snapshot(
+        &Tools::resolve()?,
+        req,
+        &PublicEnv::default(),
+        &|command| command.output(),
+        Some(snapshot::PackageRoots::default()),
+    )
+}
+
+fn build_snapshot(
+    tools: &Tools,
+    req: &BuildRequest<'_>,
+    public_env: &PublicEnv,
+    output: &ToolOutput<'_>,
+    mut roots: Option<snapshot::PackageRoots>,
+) -> Result<BuiltBundle, BuildError> {
+    let snapshot = match &mut roots {
+        Some(roots) => snapshot::copy_hoisted(req, roots)?,
+        None => snapshot::copy(req)?,
+    };
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let source = fs::read_to_string(&entry)?;
@@ -230,7 +256,7 @@ pub fn build_with_public_env(
             skip_typecheck: true,
         });
     let checker = (!skip)
-        .then(|| check::types(&tools.checker, &stage, req, &source, output))
+        .then(|| check::types(&tools.checker, &stage, req, &source, output, roots.as_ref()))
         .transpose()?;
     bundle(tools, &stage, req, public_env, grants, checker, output)
 }

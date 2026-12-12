@@ -321,7 +321,8 @@ mod tests {
                 let (_, args) =
                     core_product::command(out.path(), options, ("rust", piece), &product).unwrap();
                 assert_eq!(
-                    args.iter().any(|arg| arg == "--features=worker-haptics"),
+                    args.windows(2).any(|pair| pair[0] == "--features"
+                        && pair[1].split(',').any(|name| name == "worker-haptics")),
                     commands && worker
                 );
             }
