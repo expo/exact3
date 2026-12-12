@@ -227,14 +227,16 @@ fn rod(m: &mut MeshBuilder, a: V, b: V, r: f32, c: C) {
 }
 
 fn rafters(m: &mut MeshBuilder, g: &mut MeshBuilder, l: &mut MeshBuilder, brass: &mut MeshBuilder) {
-    for (y, h, c) in [
-        (0.66, 0.66, BONE),
-        (1.28, 0.09, IRON),
-        (1.44, 0.07, WOOD),
-        (9.59, 0.16, IRON),
+    // The iron band overlaps the dado's top: stand it 1 cm proud so their
+    // faces are never coplanar.
+    for (y, h, depth, c) in [
+        (0.66, 0.66, 0.23, BONE),
+        (1.28, 0.09, 0.24, IRON),
+        (1.44, 0.07, 0.23, WOOD),
+        (9.59, 0.16, 0.23, IRON),
     ] {
         for z in [-14., 14.] {
-            g.add_box(V::new(13.02, y, z), V::new(35.34, h, 0.23), c);
+            g.add_box(V::new(13.02, y, z), V::new(35.34, h, depth), c);
         }
     }
     for j in -5..=11 {
