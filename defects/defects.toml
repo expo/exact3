@@ -668,8 +668,7 @@ class = "web-control-writer-and-publication-parity"
 platform = "web-chrome"
 unit = "web-focus-controls-browser"
 seed = "rewrite moves the caret to the end"
-expect = ""
-awaited = "The unit printed the caret witness and exited 1 (110 passed, 3 failed: base publisher digest comparison and both finite dialog ID cases)."
+expect = "caret (release)"
 
 [[defect]]
 id = "web-control-writer-and-publication-parity-web-safari"

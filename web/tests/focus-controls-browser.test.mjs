@@ -809,7 +809,7 @@ test('publication selects only the requested helpers and records their bytes', a
       ['focus', focus, focus.replace('    focus("entry")\n', ''), 'function focusById('],
       ['blur', blur, blur.replaceAll('blur()', 'events = events'), 'function blurActive('],
       ['retainFocus', retain, editorSource('input', false), 'button[data-exact-retain-focus]'],
-      ['textarea', textarea, editorSource('input', false), 'function writeTextarea('],
+      ['textarea', textarea, textarea.replace(' value=draft', ''), 'function writeTextarea('],
       ['scopedDialog', dialog, dialogControl, 'r.getRootNode().getElementById(id)'],
     ]) {
       const enabled = (await publish(mode, yes)).html;
@@ -821,6 +821,9 @@ test('publication selects only the requested helpers and records their bytes', a
       if (name === 'scopedDialog') scopedBytes.push(reading);
       console.info('FOCUS_BYTES=' + JSON.stringify(reading));
     }
+    const controlledInput = editorSource('input', false);
+    expect((await publish(mode, controlledInput)).html).toContain('function writeTextarea(');
+    expect((await publish(mode, controlledInput.replace(' value=draft', ''))).html).not.toContain('function writeTextarea(');
   }
   expect(scopedBytes, 'both modes record raw and Brotli bytes for the scoped dialog and its control')
     .toEqual(modes.map(mode => ({
@@ -837,12 +840,12 @@ test('publications without focus helpers match the base publisher digests', asyn
     // The development surface reads own properties and cleared styles.
     ['apps/hello', [
       '1b505d8423e461b2cda5ff2b4399579b8d153c9f496e790a19f3391fc96c6070',
-      'facf9004af5e292eafede43cb903089dd5738eff3ae581535e1dd7a7287ee7d5',
+      'f75aaba99eb43544be5e7ce6f0836aa285f1c952cec2dab7bc958bd40140f495',
     ]],
     // The dialog document records clicks at the root and delivers its bound press actions at activation.
     ['apps/web-fixture/dialog-command', [
-      '1cf12b738ec64185eda49c05f4c0028b04210cff53b030d9ad347a46ca0a4e7f',
-      'c2b5e9fbed3207be5981d706ce70f9139088de2f1653214ce8ff29bfb147a804',
+      'd17c8eb3fd9d4ce522abcde2f5cc9ec801e020f9c0c91f11a959facf815ce5be',
+      'b53e954ce5a0af45c4cdd1795c4a93a6b64a83f1265368e2f6f0039789c9770b',
     ]],
   ];
   for (const [fixture, expected] of fixtures) {
@@ -1029,9 +1032,15 @@ for (const mode of modes) {
   });
 
   test(`${mode} a refused native focus listener preserves the inner verdict`, async () => {
-    const source = focusSource('input')
-      .replace('  action enter\n    events = events + "focus;"', '  state zero = 0\n  state count = 1\n  action enter\n    events = "changed"\n    count = count / zero')
-      .replace('      text events', '      text `${count}` testId="count"\n      text events');
+    const source = replaceOnce(
+      replaceOnce(
+        focusSource('input'),
+        '  action enter:\n    events = events + "focus;"',
+        '  state zero = 0\n  state count = 1\n  action enter:\n    events = "changed"\n    count = count / zero',
+      ),
+      '      text events',
+      '      text `${count}` testId="count"\n      text events',
+    );
     for (const seeded of mode === 'development' ? [false,true] : [false]) await page(mode, source, async p => {
       const frame = await move(p);
       expect(frame).toMatchObject({active:'entry', events:''});
@@ -1321,12 +1330,12 @@ for (const mode of modes) {
   }
 
   test(`${mode} open, popover and missing targets keep the prior turn`, async () => {
-    const source = replaceOnce(dialogCopySource, '  action clear\n', `  state divisor = 0
-  action abort
+    const source = replaceOnce(dialogCopySource, '  action clear:\n', `  state divisor = 0
+  action abort:
     count = count + 1
     showModal(\`${'${prefix}'}-confirmation\`)
     count = 1 / divisor
-  action clear
+  action clear:
 `);
     const withAbort = replaceOnce(source, '      button "Open"', `      button "Abort" press=abort testId=\`${'${prefix}'}-abort\`
       button "Open"`);
