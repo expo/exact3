@@ -10,7 +10,7 @@ import { cargoEnv, Refusal } from './line.mjs';
 
 const PNG_SIG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const INSPECT_USAGE =
-  './game inspect [--ticks 1,45] [--input FILE] [--shot NAME:TICKS[:INPUT]] [--size WxH] [--scale S] [--out DIR] [--bin NAME] [--report] [--json]';
+  './game inspect [--playtest REPLIES.jsonl | --ticks 1,45] [--input FILE] [--shot NAME:TICKS[:INPUT]] [--size WxH] [--scale S] [--out DIR] [--bin NAME | --example NAME] [--report] [--json]';
 const MAX_REPORT_SEEN = 4096;
 
 const u32be = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
@@ -106,6 +106,7 @@ const round3 = n => Math.round(n * 1000) / 1000;
 export function analyzeImage(rgba, width, height, { prevRgba = null, hadInput = false } = {}) {
   const pixels = width * height;
   if (!pixels || rgba.length < pixels * 4) throw new Error('invalid RGBA buffer');
+  let left = width, top = height, right = 0, bottom = 0;
   const hist = new Uint32Array(256);
   const buckets = new Uint32Array(4096); // 16x16x16 quantized RGB bins
   let lumaSum = 0, satSum = 0, crushed = 0, clipped = 0, changed = 0;
@@ -127,7 +128,14 @@ export function analyzeImage(rgba, width, height, { prevRgba = null, hadInput = 
       const dr = Math.abs(r - prevRgba[o]);
       const dg = Math.abs(g - prevRgba[o + 1]);
       const db = Math.abs(b - prevRgba[o + 2]);
-      if (dr >= 2 || dg >= 2 || db >= 2) changed++;
+      if (dr >= 2 || dg >= 2 || db >= 2) {
+        changed++;
+        const x = i % width, y = Math.floor(i / width);
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + 1);
+        bottom = y + 1;
+      }
     }
   }
 
@@ -171,13 +179,15 @@ export function analyzeImage(rgba, width, height, { prevRgba = null, hadInput = 
     dominant_color_pct,
     mean_saturation: round3(satSum / pixels),
     changed_pct,
+    changed_pixels: compare ? changed : null,
+    changed_bounds: changed ? [left, top, right, bottom] : null,
     warnings,
   };
 }
 
 /** Parses `./game inspect` CLI options and resolves the list of shots to capture. */
 export function parseInspectArgs(argv, gameDir) {
-  let ticks = null, input = null, size = null, scale = null, out = null, bin = null, json = false, report = false;
+  let playtest = null, ticks = null, input = null, size = null, scale = null, out = null, bin = null, example = null, json = false, report = false;
   const explicitShots = [];
   const need = (flag, i) => {
     if (i + 1 >= argv.length) throw new Refusal(`${flag} needs a value`, INSPECT_USAGE);
@@ -192,6 +202,7 @@ export function parseInspectArgs(argv, gameDir) {
     const arg = argv[i];
     if (arg === '--json') json = true;
     else if (arg === '--report') report = true;
+    else if (arg === '--playtest') playtest = resolve(gameDir, need(arg, i++));
     else if (arg === '--ticks') {
       const raw = need(arg, i++);
       ticks = raw.split(',').filter(Boolean).map(t => parseTicksInt(t.trim(), '--ticks'));
@@ -206,8 +217,12 @@ export function parseInspectArgs(argv, gameDir) {
       if (!Number.isFinite(Number(scale)) || Number(scale) <= 0) throw new Refusal(`--scale ${JSON.stringify(scale)} must be positive`, INSPECT_USAGE);
     } else if (arg === '--out') {
       out = resolve(gameDir, need(arg, i++));
-    } else if (arg === '--bin') {
-      bin = need(arg, i++);
+    } else if (arg === '--bin' || arg === '--example') {
+      if (bin !== null || example !== null) throw new Refusal('choose one inspect target', INSPECT_USAGE);
+      const name = need(arg, i++);
+      if (!name || name.startsWith('-')) throw new Refusal(`${arg} needs a target name`, INSPECT_USAGE);
+      if (arg === '--example') example = name;
+      else bin = name;
     } else if (arg === '--shot') {
       const raw = need(arg, i++);
       const parts = raw.split(':');
@@ -238,7 +253,13 @@ export function parseInspectArgs(argv, gameDir) {
   }
 
   let shots;
-  if (explicitShots.length) {
+  if (playtest) {
+    if (ticks || input || explicitShots.length) {
+      throw new Refusal('--playtest supplies its own shots, ticks and inputs', INSPECT_USAGE);
+    }
+    shots = playtestShots(playtest);
+    report = true;
+  } else if (explicitShots.length) {
     shots = explicitShots;
   } else if (ticks) {
     shots = ticks.map((t, idx) => ({
@@ -264,10 +285,36 @@ export function parseInspectArgs(argv, gameDir) {
     }
   }
 
-  return { shots, size, scale, out: out ?? join(gameDir, 'target', 'inspect'), bin, json, report };
+  return { shots, size, scale, out: out ?? join(gameDir, 'target', 'inspect'), bin, example, json, report };
 }
 
 const normalizeHash = value => typeof value === 'string' ? value.trim().toLowerCase().replace(/^0x/, '') : '';
+
+/** One frame per export_save reply, including different branches at the same tick. */
+function playtestShots(path) {
+  const fix = 'capture a JSONL playtest session with export_save at each desired frame';
+  if (!existsSync(path)) throw new Refusal(`no playtest transcript at ${path}`, fix);
+  const shots = [];
+  for (const [index, line] of readFileSync(path, 'utf8').split('\n').entries()) {
+    if (!line.trim()) continue;
+    let reply;
+    try { reply = JSON.parse(line); }
+    catch { throw new Refusal(`invalid JSON on playtest line ${index + 1}`, fix); }
+    if (reply?.ok !== true) throw new Refusal(`unsuccessful playtest reply on line ${index + 1}`, fix);
+    const { save_b64, bytes, world_hash } = reply.data ?? {};
+    if (save_b64 === undefined) continue;
+    const ticks = Number(reply.tick);
+    const expected = normalizeHash(world_hash);
+    const save = typeof save_b64 === 'string' ? Buffer.from(save_b64, 'base64') : null;
+    if (!/^\d+$/.test(reply.tick) || !Number.isSafeInteger(ticks) || !/^[0-9a-f]{16}$/.test(expected)
+        || !save?.length || save.length !== bytes || save.toString('base64') !== save_b64) {
+      throw new Refusal(`invalid save, tick or world hash on playtest line ${index + 1}`, fix);
+    }
+    shots.push({ name: `save${shots.length + 1}-t${ticks}`, ticks, input: null, expected, save });
+  }
+  if (!shots.length) throw new Refusal('playtest transcript contains no exported saves', fix);
+  return shots;
+}
 
 /** Verifies a native `--report` JSON artifact against the shot's PNG dimensions, tick, and `--hash`. */
 export function verifyLookReport(rawText, { width, height, tick, hash, name = 'shot' }) {
@@ -363,12 +410,12 @@ export function binaryName(game, override = null) {
 }
 
 /** Builds the game's native binary once via Cargo and returns its executable path. */
-async function defaultBuildBin(game, binName, env) {
+async function defaultBuildBin(game, binName, env, target) {
   const cargoOf = game.own
     ? ['--locked', '--manifest-path', game.file]
     : ['--manifest-path', join(game.engine, 'game/Cargo.toml'), '-p', game.name];
   const proc = Bun.spawn(
-    ['cargo', 'build', ...cargoOf, '--bin', binName, '--message-format=json-render-diagnostics'],
+    ['cargo', 'build', ...cargoOf, target, binName, '--message-format=json-render-diagnostics'],
     {
       cwd: game.dir,
       stdout: 'pipe',
@@ -378,19 +425,19 @@ async function defaultBuildBin(game, binName, env) {
   );
   const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   if (code !== 0) {
-    throw new Refusal(`cargo build --bin ${binName} failed`, 'read the compiler output above');
+    throw new Refusal(`cargo build ${target} ${binName} failed`, 'read the compiler output above');
   }
   let executable = null;
   for (const line of stdout.split('\n')) {
     if (!line.startsWith('{')) continue;
     let msg;
     try { msg = JSON.parse(line); } catch { continue; }
-    if (msg.reason === 'compiler-artifact' && msg.target?.name === binName && msg.executable) {
+    if (msg.reason === 'compiler-artifact' && msg.target?.name === binName && msg.target.kind?.includes(target.slice(2)) && msg.executable) {
       executable = msg.executable;
     }
   }
   if (!executable) {
-    throw new Refusal(`cargo build produced no executable for --bin ${binName}`, 'check [[bin]] or src/main.rs in Cargo.toml');
+    throw new Refusal(`cargo build produced no executable for ${target} ${binName}`, 'check the target name in Cargo.toml or the game directory');
   }
   return executable;
 }
@@ -417,7 +464,8 @@ export function formatReport(report, cwd) {
   const lines = [`inspect: ${report.game} (${report.shots.length} shot${report.shots.length === 1 ? '' : 's'} -> ${rel(report.out)})`];
   for (const s of report.shots) {
     const m = s.metrics;
-    const delta = m.changed_pct === null ? '' : ` delta=${m.changed_pct.toFixed(1)}%`;
+    const pct = m.changed_pixels && m.changed_pct === 0 ? '<0.1' : m.changed_pct?.toFixed(1);
+    const delta = m.changed_pct === null ? '' : ` delta=${m.changed_pixels}px (${pct}%)`;
     const hash = s.hash ? ` hash=${s.hash}` : '';
     const looks = s.look_report ? ` looks=${s.look_report.on_screen_entries}/${s.look_report.total_entries}${s.look_report.truncated ? '+' : ''}` : '';
     const warn = m.warnings.length ? ` WARN=[${m.warnings.join(',')}]` : ' ok';
@@ -436,13 +484,15 @@ export function formatReport(report, cwd) {
 export async function inspect(game, argv = [], seams = {}) {
   const { env = process.env, buildBin = defaultBuildBin, runShot = defaultRunShot, print = console.log } = seams;
   const opts = parseInspectArgs(argv, game.dir);
-  const binName = binaryName(game, opts.bin);
+  const reportPath = join(opts.out, 'report.json');
+  rmSync(reportPath, { force: true });
+  const binName = opts.example ?? binaryName(game, opts.bin);
   const cargo = cargoEnv(game, [], env);
-  const executable = await buildBin(game, binName, cargo);
+  const executable = await buildBin(game, binName, cargo, opts.example ? '--example' : '--bin');
 
   mkdirSync(opts.out, { recursive: true });
   const results = [];
-  let prevRgba = null;
+  let previous = null;
   const runId = `${process.pid}-${randomUUID().slice(0, 8)}`;
 
   for (const shot of opts.shots) {
@@ -453,17 +503,30 @@ export async function inspect(game, argv = [], seams = {}) {
       rmSync(shotReportPath, { force: true });
       rmSync(tmpReportPath, { force: true });
     }
-    const args = ['--held', '--ticks', String(shot.ticks), '--hash', '--screenshot', pngPath];
+    const tmpSave = shot.save ? join(opts.out, `.${shot.name}.${runId}.save`) : null;
+    const args = ['--held', '--ticks', tmpSave ? '0' : String(shot.ticks), '--hash', '--screenshot', pngPath];
     if (tmpReportPath) args.push('--report', tmpReportPath);
     if (shot.input) args.push('--input', shot.input);
     if (opts.size) args.push('--size', opts.size);
     if (opts.scale) args.push('--scale', opts.scale);
     let shotOut;
+    rmSync(pngPath, { force: true });
+    if (tmpSave) {
+      writeFileSync(tmpSave, shot.save, { flag: 'wx', mode: 0o600 });
+      args.push('--load', tmpSave);
+    }
     try {
       shotOut = await runShot(executable, args, game.dir, env);
+      if (shot.expected && normalizeHash(shotOut.hash) !== shot.expected) {
+        rmSync(pngPath, { force: true });
+        throw new Refusal(`shot ${shot.name} world hash ${shotOut.hash} differs from playtest ${shot.expected}`,
+          'use a game and build compatible with the saved state');
+      }
     } catch (err) {
       if (tmpReportPath) rmSync(tmpReportPath, { force: true });
       throw err;
+    } finally {
+      if (tmpSave) rmSync(tmpSave, { force: true });
     }
     const { hash } = shotOut;
     if (!existsSync(pngPath)) {
@@ -472,7 +535,7 @@ export async function inspect(game, argv = [], seams = {}) {
     }
     const decoded = decodePng(readFileSync(pngPath));
     const metrics = analyzeImage(decoded.rgba, decoded.width, decoded.height, {
-      prevRgba,
+      prevRgba: previous?.width === decoded.width && previous.height === decoded.height ? previous.rgba : null,
       hadInput: Boolean(shot.input),
     });
     let lookReport = null;
@@ -501,7 +564,7 @@ export async function inspect(game, argv = [], seams = {}) {
         throw err;
       }
     }
-    prevRgba = decoded.rgba;
+    previous = decoded;
     results.push({
       name: shot.name,
       ticks: shot.ticks,
@@ -513,8 +576,7 @@ export async function inspect(game, argv = [], seams = {}) {
     });
   }
 
-  const reportPath = join(opts.out, 'report.json');
-  const report = { game: game.name, out: opts.out, reportPath, shots: results };
+  const report = { game: game.name, ...(opts.example ? { example: opts.example } : {}), out: opts.out, reportPath, shots: results };
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   print(opts.json ? JSON.stringify(report, null, 2) : formatReport(report, game.dir));
   return report;
