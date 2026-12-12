@@ -35,10 +35,11 @@ fn grid_binding(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
 }
 
-/// Static nodes hold their own bound choices. Regional nodes publish through
-/// the same mounted table that stores literal templates.
+/// The keyed forest publishes through the same mounted table as literal
+/// templates. Nodes outside it hold their own bound choices.
 pub fn grid_style_links(p: &Plan) -> (bool, bool) {
     let (mut choices, mut mounted) = (false, false);
+    let span = exact_core_regions::template::interval(p);
     for node in p.nodes.iter() {
         for b in node
             .bindings
@@ -48,7 +49,7 @@ pub fn grid_style_links(p: &Plan) -> (bool, bool) {
         {
             let literal = crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_some();
             choices |= !literal;
-            mounted |= literal || node.arm.is_some();
+            mounted |= literal || crate::regions::in_forest(p, span, node);
         }
     }
     (choices, mounted)

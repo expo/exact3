@@ -47,6 +47,28 @@ component App:
         "2fr 1fr",
     ),
     (
+        "grid-between",
+        r#"component App:
+  state shown = true
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    view:
+      if shown:
+        view height=2
+      view:
+        view display="grid" width=100 grid-template-columns=(wide ? "1fr 1fr" : "1fr"):
+          view height=4
+          view height=4
+      if shown:
+        view height=2
+      button "Move" press=toggle testId="apply"
+"#,
+        "!wide",
+        "wide",
+    ),
+    (
         "grid-region",
         r#"component App:
   state shown = true

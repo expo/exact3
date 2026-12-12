@@ -122,9 +122,11 @@ fn route_text_colour_tracks_the_selected_tab() {
 }
 
 #[test]
-fn grid_choices_only_need_the_mounted_table_in_a_region() {
+fn grid_choices_only_need_the_mounted_table_in_the_keyed_forest() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/grid-choice-only.with.rs"));
     const REGION: Links = include!(concat!(env!("OUT_DIR"), "/grid-region.with.rs"));
+    const BETWEEN: Links = include!(concat!(env!("OUT_DIR"), "/grid-between.with.rs"));
+    assert_ne!(BETWEEN.selection() & MOUNTED_STYLE, 0);
     assert_ne!(REGION.selection() & MOUNTED_STYLE, 0);
     assert_eq!(
         LINKS.selection() & (BOUND_STYLE | MOUNTED_STYLE),
@@ -249,6 +251,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("grid", 0, "layout.solver.grid");
     pair!("grid-choice-only", 0, "style.value-unlinked");
     pair!("grid-region", 0, "evaluator.body-unlinked");
+    pair!("grid-between", 0, "evaluator.body-unlinked");
     pair!("grid-columns", 0, "style.value-unlinked");
     pair!("grid-lines", 0, "style.value-unlinked");
     pair!("style-value", 0, "style.value-unlinked");
