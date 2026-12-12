@@ -59,11 +59,7 @@ struct Header {
     colour: u8,
 }
 
-impl Header {
-    fn channels(&self) -> u64 {
-        [1, 0, 3, 1, 2, 0, 4][self.colour as usize]
-    }
-}
+const CHANNELS: [usize; 7] = [1, 0, 3, 1, 2, 0, 4];
 
 const NOT_PNG: &str = "is not a PNG file: its first eight bytes are not PNG's signature";
 
@@ -91,15 +87,14 @@ pub fn decode(bytes: &[u8], seeds: Seeds) -> Result<Image, String> {
         return Err(NOT_PNG.into());
     }
     let (mut at, mut header, mut idat) = (8, None, Vec::new());
-    let (mut palette, mut alpha, mut key): (Vec<[u8; 3]>, Vec<u8>, Option<Vec<u8>>) =
-        (Vec::new(), Vec::new(), None);
+    let (mut palette, mut alpha, mut key) = (&[][..], &[][..], None);
     loop {
         if bytes.len() < at + 12 {
             return Err("ends before its last chunk (IEND)".into());
         }
         let len = be(bytes, at) as usize;
         let kind = &bytes[at + 4..at + 8];
-        let name = String::from_utf8_lossy(kind).into_owned();
+        let name = String::from_utf8_lossy(kind);
         if len > 0x7fff_ffff || bytes.len() - at - 12 < len {
             return Err(format!(
                 "has a chunk ({name}) whose length runs past the end of the file"
@@ -120,14 +115,14 @@ pub fn decode(bytes: &[u8], seeds: Seeds) -> Result<Image, String> {
             (b"PLTE", _) if !len.is_multiple_of(3) || len > 768 || len == 0 => {
                 return Err("has a palette (PLTE) that is not whole entries of three bytes".into())
             }
-            (b"PLTE", _) => palette = data.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(),
+            (b"PLTE", _) => palette = data.as_chunks::<3>().0,
             (b"tRNS", Some(h)) => match h.colour {
-                3 => alpha = data.to_vec(),
-                0 | 2 if data.len() == 2 * h.channels() as usize => key = Some(data.to_vec()),
+                3 => alpha = data,
+                0 | 2 if data.len() == 2 * CHANNELS[h.colour as usize] => key = Some(data),
                 _ => return Err("has transparency (tRNS) its colour type does not allow".into()),
             },
             (b"IDAT", _) => idat.extend_from_slice(data),
-            (b"IEND", Some(h)) => return pixels(h, &idat, &palette, &alpha, key, seeds),
+            (b"IEND", Some(h)) => return pixels(h, &idat, palette, alpha, key, seeds),
             _ if kind[0].is_ascii_uppercase() => {
                 return Err(format!(
                     "has a critical chunk ({name}) this decoder does not read"
@@ -152,12 +147,7 @@ fn read_header(data: &[u8], seeds: Seeds) -> Result<Header, String> {
         0 => &[1, 2, 4, 8, 16],
         3 => &[1, 2, 4, 8],
         2 | 4 | 6 => &[8, 16],
-        _ => {
-            return Err(format!(
-                "has colour type {}, which PNG does not define",
-                h.colour
-            ))
-        }
+        c => return Err(format!("has colour type {c}, which PNG does not define")),
     };
     if !depths.contains(&h.depth) {
         let (d, c) = (h.depth, h.colour);
@@ -174,15 +164,11 @@ fn read_header(data: &[u8], seeds: Seeds) -> Result<Header, String> {
                 .into(),
         );
     }
-    let zero = h.width == 0 || h.height == 0;
-    if zero && !seeds.has(Seed::ZeroDimension) {
+    let (w, ht) = (h.width, h.height);
+    if (w == 0 || ht == 0) && !seeds.has(Seed::ZeroDimension) {
         return Err("has a zero width or height".into());
     }
-    let size = u64::from(h.width)
-        .checked_mul(h.height.into())
-        .and_then(|n| n.checked_mul(4));
-    if size.is_none_or(|n| n > exact_game_asset::PICTURE_BYTES) {
-        let (w, ht) = (h.width, h.height);
+    if u64::from(w) * u64::from(ht) > exact_game_asset::PICTURE_BYTES / 4 {
         return Err(format!(
             "is {w} by {ht} pixels, more than the 16,384-pixel square a picture may hold"
         ));
@@ -195,46 +181,53 @@ fn pixels(
     idat: &[u8],
     palette: &[[u8; 3]],
     alpha: &[u8],
-    key: Option<Vec<u8>>,
+    key: Option<&[u8]>,
     seeds: Seeds,
 ) -> Result<Image, String> {
     if h.colour == 3 && (palette.is_empty() || alpha.len() > palette.len()) {
         return Err("has a palette colour type and no palette, or more alphas than colours".into());
     }
-    let bits = h.channels() * u64::from(h.depth);
+    let channels = CHANNELS[h.colour as usize];
+    let bits = channels as u64 * u64::from(h.depth);
     let stride = (u64::from(h.width) * bits).div_ceil(8) as usize;
     let size = (stride + 1) * h.height as usize;
     let mut raw = zlib(idat, size, seeds).map_err(|e| format!("cannot be read: {e}"))?;
     let bpp = (bits as usize).div_ceil(8);
-    let mut prior = vec![0u8; stride];
+    let blank = vec![0u8; stride];
+    let mut prior = blank.as_slice();
+    let direct = h.colour == 6 && h.depth == 8;
     let mut rgba = Vec::new();
-    rgba.try_reserve_exact(h.width as usize * h.height as usize * 4)
-        .map_err(|_| "does not fit in memory".to_string())?;
+    if !direct {
+        rgba.try_reserve_exact(h.width as usize * h.height as usize * 4)
+            .map_err(|_| "does not fit in memory".to_string())?;
+    }
     let max = (1u32 << h.depth) - 1;
     for row in raw.chunks_exact_mut(stride + 1) {
         let (filter, line) = row.split_first_mut().expect("a row of one byte at least");
-        unfilter(*filter, line, &prior, bpp)?;
+        unfilter(*filter, line, prior, bpp)?;
+        prior = line;
+        if direct {
+            continue;
+        }
         for x in 0..h.width as usize {
-            let sample = |c: usize| -> u32 {
-                let i = x * h.channels() as usize + c;
-                match h.depth {
+            let mut v = [0u32; 4];
+            for (c, sample) in v[..channels].iter_mut().enumerate() {
+                let i = x * channels + c;
+                *sample = match h.depth {
                     16 => u32::from(line[2 * i]) << 8 | u32::from(line[2 * i + 1]),
                     8 => line[i].into(),
                     d => {
                         let (bit, d) = (i * d as usize, d as usize);
                         u32::from(line[bit / 8] >> (8 - d - bit % 8)) & max
                     }
-                }
-            };
+                };
+            }
             let to8 = |v: u32| match h.depth == 16 && seeds.has(Seed::SixteenTruncated) {
                 true => (v >> 8) as u8,
                 false => ((v * 255 + max / 2) / max) as u8,
             };
-            let n = h.channels() as usize;
-            let mut v = [0u32; 4];
-            (0..n).for_each(|c| v[c] = sample(c));
-            let keyed = key.as_ref().is_some_and(|k| {
-                (0..n).all(|c| u32::from(k[2 * c]) << 8 | u32::from(k[2 * c + 1]) == v[c])
+            let keyed = key.is_some_and(|k| {
+                (0..channels).all(|c| u32::from(k[2 * c]) << 8 | u32::from(k[2 * c + 1]) == v[c])
             });
             let opaque = 255 * u8::from(!keyed);
             let pixel = match h.colour {
@@ -250,7 +243,16 @@ fn pixels(
             };
             rgba.extend_from_slice(&pixel);
         }
-        prior.copy_from_slice(line);
+    }
+    if direct {
+        // RGBA8 already has the output layout apart from each row's filter byte.
+        for y in 0..h.height as usize {
+            let start = y * (stride + 1) + 1;
+            raw.copy_within(start..start + stride, y * stride);
+        }
+        raw.truncate(h.height as usize * stride);
+        raw.shrink_to_fit();
+        rgba = raw;
     }
     Ok(Image {
         width: h.width,
@@ -260,11 +262,13 @@ fn pixels(
 }
 
 fn unfilter(filter: u8, line: &mut [u8], prior: &[u8], bpp: usize) -> Result<(), String> {
+    if filter == 0 {
+        return Ok(());
+    }
     for i in 0..line.len() {
         let (a, b) = (if i >= bpp { line[i - bpp] } else { 0 }, prior[i]);
         let c = if i >= bpp { prior[i - bpp] } else { 0 };
         let add = match filter {
-            0 => 0,
             1 => a,
             2 => b,
             3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
@@ -282,11 +286,8 @@ fn unfilter(filter: u8, line: &mut [u8], prior: &[u8], bpp: usize) -> Result<(),
 
 pub fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = i16::from(a) + i16::from(b) - i16::from(c);
-    let (pa, pb, pc) = (
-        (p - i16::from(a)).abs(),
-        (p - i16::from(b)).abs(),
-        (p - i16::from(c)).abs(),
-    );
+    let distance = |v: u8| (p - i16::from(v)).abs();
+    let (pa, pb, pc) = (distance(a), distance(b), distance(c));
     match (pa <= pb && pa <= pc, pb <= pc) {
         (true, _) => a,
         (false, true) => b,
