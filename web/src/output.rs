@@ -128,6 +128,9 @@ pub(crate) fn publish_with_measure(
 /// The name a case-insensitive filesystem that ignores canonical Unicode equivalence
 /// compares: the canonical caseless key, NFD(case fold(NFD(name))).
 pub(crate) fn folded(name: &str) -> String {
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
     let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
     let fold = icu_casemap::CaseMapper::new();
     nfd.normalize(&fold.fold_string(&nfd.normalize(name)))
