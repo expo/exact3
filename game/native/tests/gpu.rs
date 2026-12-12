@@ -261,7 +261,7 @@ fn seeded_held_shader_refusal_points_into_the_producers_own_wgsl() {
     struct Ripples;
     impl Producer for Ripples {
         fn register(&mut self, r: &mut Registrar<'_>) {
-            r.name("device lost overlay / rain-ripples");
+            r.name("device lost overlay\r\nrain-ripples");
             r.displayed_tick();
             r.shader(
                 "@vertex fn v() -> @builtin(position) vec4f { return vec4f(0.0); }
@@ -295,7 +295,7 @@ fn seeded_held_shader_refusal_points_into_the_producers_own_wgsl() {
     let summary = reason.lines().last().unwrap();
     for detail in [
         "the device refuses command",
-        "device lost overlay / rain-ripples:3:16",
+        r"device lost overlay\r\nrain-ripples:3:16",
         "active",
         "reserved",
         "fix:",

@@ -345,7 +345,16 @@ fn verify_mixed_batch_replies(replies: &[Reply]) -> Result<(), String> {
 
 #[test]
 fn seeded_wgsl_errors_name_the_refused_module_and_source_position() {
-    let mut dev = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let mut dev = match pollster::block_on(WgpuDevice::new(Capabilities::default())) {
+        Ok(dev) => dev,
+        Err(e) if pollster::block_on(exact_gpu_wgpu::find_adapter()).is_none() => {
+            eprintln!(
+                "NOT RUN: seeded_wgsl_errors_name_the_refused_module_and_source_position: {e}"
+            );
+            return;
+        }
+        Err(e) => panic!("could not open the available GPU: {e}"),
+    };
     for (index, source, label, detail) in [
         (
             2,

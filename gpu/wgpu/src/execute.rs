@@ -122,9 +122,9 @@ pub(crate) fn diagnostic(
     let location = error.location.and_then(|at| position(source, at));
     let label = match (origin(source), location) {
         (Some((name, start)), Some((line, column))) if line > start => {
-            format!("{name}:{}:{column}", line - start)
+            format!("{}:{}:{column}", name.escape_debug(), line - start)
         }
-        (Some((name, _)), None) => name.to_owned(),
+        (Some((name, _)), None) => name.escape_debug().to_string(),
         (_, Some((line, column))) => format!("module {index}:{line}:{column}"),
         _ => format!("module {index}"),
     };
