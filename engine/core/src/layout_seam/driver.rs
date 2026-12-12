@@ -124,6 +124,15 @@ pub struct ScrollBounds {
     pub overflow_bottom: i32,
 }
 
+/// Additional geometry for a scroll container or a measured single-line editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutInterior {
+    Scroll(ScrollBounds),
+    /// Top, right, bottom and left distances from the border box to the content, in 1/64 px.
+    #[cfg(exact_native)]
+    FieldInsets([i32; 4]),
+}
+
 /// One node's settled geometry emitted by `LayoutDriver::flush` when it changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutDelta {
@@ -134,7 +143,7 @@ pub struct LayoutDelta {
     /// it; zero for any other box. The box's `baseline` is held inside its height.
     pub first_line: i32,
     pub participates: bool,
-    pub scroll: Option<ScrollBounds>,
+    pub interior: Option<LayoutInterior>,
 }
 
 /// Counted solver work from one `LayoutDriver::flush` call.

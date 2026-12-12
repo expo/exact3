@@ -130,13 +130,14 @@ extension SessionView {
       }
       // `O(changed)` incremental touched list — never scan `snapshot.all` (`LLP 1253.000` D1).
       touched = set
-      // Include direct children of any touched node whose parent container may have moved or
-      // had its child list altered, plus enclosing scroll containers whose content extent changed.
+      // A paint change can add or remove a parent view. The first mounted
+      // descendants move with it, even through several layout-only boxes.
       var placementSet = set
       placementSet.formUnion(dirtyScrollIds)
-      for id in set {
-        for cid in snapshot.children(id) {
-          placementSet.insert(cid)
+      var parents = Array(set)
+      while let id = parents.popLast() {
+        for child in snapshot.children(id) where placementSet.insert(child).inserted {
+          if views[child] == nil { parents.append(child) }
         }
       }
       placementIds = Array(placementSet)
