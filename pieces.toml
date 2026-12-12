@@ -147,6 +147,10 @@ grow = [
   [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
   [8, "Keep the focused element local when specializing the cold patch cursor."],
   [10, "Deliver image errors without linking the playback runtime."],
+  [21, "Share focus target resolution and committed command ordering with selectText."],
+  [-9, "Use the shared CSS writer for ordered outer and inset box shadows."],
+  [10, "Validate live RGB backgrounds before emitting a declaration (LLP 1172.011)."],
+  [66, "Resolve element scroll commands after commit and apply changes to bound offsets (LLP 1172.011)."],
 ]
 
 [[piece]]
@@ -446,6 +450,8 @@ grow = [
   [1, "Check scene activity for each cue before dispatch (LLP 1226.002 D3.1)."],
   [-1, "Use the generated foreground hook for routed launches too (LLP 1240.002 D3)."],
   [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
+  [6, "Track synthesized UIAccessibilityElement containers in containerAccess so reused elements clear stale accessibilityElements and automationElements, update accessibility probe stubs, and align Simulator::boot first-boot bootstatus deadline to 240s."],
+  [24, "Embed Simulator Keychain entitlements when linking app-owned Swift native views without an origin.account product."],
 ]
 
 [[piece]]
@@ -673,6 +679,7 @@ grow = [
   [-7, "Preserve committed haptics when a dialog handles cancellation (LLP 1226.002 D3.1)."],
   [12, "Coalesce host output with revisions and transport work in one worker wake (LLP 1250.001 D3)."],
   [-6, "Read the gesture dataset key and its separator in a single pass (LLP 1215.002 D2)."],
+  [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
 ]
 
 [[piece]]

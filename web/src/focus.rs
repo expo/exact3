@@ -73,7 +73,12 @@ fn mounted_count(plan: &Plan, site: usize, within: bool) -> usize {
     })
 }
 
-pub(crate) fn validate(plan: &Plan, from: Option<usize>, id: &str) -> Result<(), String> {
+pub(crate) fn validate(
+    plan: &Plan,
+    from: Option<usize>,
+    id: &str,
+    command: &str,
+) -> Result<(), String> {
     if from.is_some_and(|site| !reachable(plan, site)) {
         return Ok(());
     }
@@ -106,7 +111,7 @@ pub(crate) fn validate(plan: &Plan, from: Option<usize>, id: &str) -> Result<(),
         mounted > 1
     };
     if ambiguous {
-        return Err(format!("browser Command focus target {id:?} is ambiguous; use an id unique to the mount or call focus from its keyed row"));
+        return Err(format!("browser Command {command} target {id:?} is ambiguous; use an id unique to the mount or call {command} from its keyed row"));
     }
     Ok(())
 }
@@ -124,10 +129,24 @@ pub(crate) fn row(plan: &Plan, site: usize) -> String {
     format!(",focus:[{alias},k]")
 }
 
-pub(crate) fn runtime(development: bool) -> Result<String, String> {
+pub(crate) fn runtime(
+    development: bool,
+    select_text: bool,
+    reveal: bool,
+) -> Result<String, String> {
+    let custom = select_text || reveal;
     let mut script = crate::control_emission::parts(
         include_str!("focus-target.js"),
         &[
+            ("target-arg", if custom { ",apply" } else { "" }),
+            (
+                "target-action",
+                if custom {
+                    "if(apply)return apply(node);"
+                } else {
+                    ""
+                },
+            ),
             (
                 "focus-missing",
                 if development {
@@ -162,6 +181,14 @@ pub(crate) fn runtime(development: bool) -> Result<String, String> {
             ),
         ],
     )?;
+    if reveal {
+        script.push_str("function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
+    }
+    if select_text {
+        script.push_str(
+            "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",
+        );
+    }
     if development {
         script.push_str("function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");
     }
