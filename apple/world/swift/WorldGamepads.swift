@@ -193,16 +193,29 @@ final class WorldGamepads {
     }
     private let key = DispatchSpecificKey<Stream>()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
+    fileprivate final class Setter: @unchecked Sendable {
+      weak var controller: GCController?
+      weak var input: Buttons?
+    }
+    private let setters = NSHashTable<Setter>.weakObjects()
     private var order: UInt64 = 0
 
     // A new assignment does not move callbacks already on the old queue.
     // Register even a temporary assignment before its callbacks run.
     func watch(_ controller: GCController, input: Buttons? = nil) -> NSKeyValueObservation {
       controller.observe(\.handlerQueue, options: [.initial, .prior, .old, .new]) {
-        [weak self, weak input] _, change in
+        [weak self, weak input] pad, change in
         guard let self else { return }
+        // A nested setter can run on either side of the actual queue change.
+        // Read the outer assignments before the nested change can affect them.
+        let active = change.isPrior ? self.lock.withLock { self.setters.allObjects } : []
+        let assignments = active.map { ($0, $0.controller?.handlerQueue) }
         let actual = change.oldValue == nil ? nil : input?.readLevels()
         self.lock.withLock {
+          for (setter, queue) in assignments {
+            guard let queue, self.setters.contains(setter) else { continue }
+            setter.input?.confirmMove(to: self.observe(queue))
+          }
           let destination = change.newValue.map(self.observe)
           guard let old = change.oldValue, let input, let actual,
             let stream = old.getSpecific(key: self.key)
@@ -210,14 +223,19 @@ final class WorldGamepads {
           // Timestamp the change before observers can use the new queue.
           // Append the marker after their last press on the old queue.
           if change.isPrior {
-            input.beginMove(from: stream, levels: actual)
+            let setter = Setter()
+            setter.controller = pad
+            setter.input = input
+            self.setters.add(setter)
+            input.beginMove(setter, from: stream, levels: actual)
             return
           }
-          guard let destination, let start = input.finishMove(to: destination, levels: actual)
+          guard let destination, let setter = input.finishMove(to: destination, levels: actual)
           else { return }
+          self.setters.remove(setter)
           old.async { [weak self, weak input] in
             self?.lock.withLock {
-              input?.transfers.removeAll { $0.start == start }
+              input?.transfers.removeAll { $0.setter === setter }
             }
           }
         }
@@ -298,6 +316,7 @@ final class WorldGamepads {
     fileprivate private(set) var checkpoint: TimeInterval = 0
     fileprivate struct Move {
       enum Phase { case prior, changed, draining }
+      let setter: ButtonClock.Setter
       let stream: ButtonClock.Stream
       let start: TimeInterval
       var at = ProcessInfo.processInfo.systemUptime
@@ -319,9 +338,12 @@ final class WorldGamepads {
       return value
     }
 
-    fileprivate func beginMove(from stream: ButtonClock.Stream, levels actual: UInt32) {
+    fileprivate func beginMove(
+      _ setter: ButtonClock.Setter, from stream: ButtonClock.Stream, levels actual: UInt32
+    ) {
       guard accepting else { return }
-      transfers.append(Move(stream: stream, start: checkpoint, mask: expected ^ actual))
+      transfers.append(
+        Move(setter: setter, stream: stream, start: checkpoint, mask: expected ^ actual))
     }
 
     // Reserve room before the new assignment for callbacks that another
@@ -335,7 +357,7 @@ final class WorldGamepads {
     }
 
     fileprivate func finishMove(to destination: ButtonClock.Stream, levels actual: UInt32)
-      -> TimeInterval?
+      -> ButtonClock.Setter?
     {
       guard let i = assigning else { return nil }
       guard transfers[i].stream !== destination else {
@@ -346,7 +368,7 @@ final class WorldGamepads {
       transfers[i].phase = .draining
       transfers[i].mask |= expected ^ actual
       expected = actual
-      return transfers[i].start
+      return transfers[i].setter
     }
 
     func listen(_ index: UInt8, to source: Source) {

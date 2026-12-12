@@ -731,6 +731,66 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false, true] && world.stamps == world.stamps.sorted())
   }
 
+  @MainActor static func nestedMove() {
+    let pad = GCController.withExtendedGamepad()
+    let peer = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let middle = DispatchQueue(label: "middle")
+    let new = DispatchQueue(label: "new")
+    pad.handlerQueue = old
+    peer.handlerQueue = middle
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad, peer])
+    old.suspend()
+    pad.extendedGamepad!.rightShoulder.setValue(1)
+    let observation = pad.observe(\.handlerQueue, options: [.new]) { controller, _ in
+      if controller.handlerQueue === middle { controller.handlerQueue = new }
+    }
+    pad.handlerQueue = middle
+    observation.invalidate()
+    // Draining the intermediate queue cannot retire the first move.
+    middle.sync {}
+    pad.extendedGamepad!.rightShoulder.setValue(0)
+    new.sync {}
+    old.resume()
+    old.sync {}
+    input.sample()
+    precondition(world.taps == [true, false])
+  }
+
+  @MainActor static func stampedJoin() {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let new = DispatchQueue(label: "new")
+    a.handlerQueue = old
+    b.handlerQueue = DispatchQueue(label: "other")
+    let clock = WorldGamepads.ButtonClock()
+    let first = WorldGamepads.Buttons(clock, [])
+    let second = WorldGamepads.Buttons(clock, [])
+    let one = clock.watch(a, input: first)
+    let two = clock.watch(b, input: second)
+    defer {
+      withExtendedLifetime(second) {}
+      one.invalidate()
+      two.invalidate()
+    }
+    // The profile timestamps a press on A’s new queue before B joins
+    // A’s old queue. B’s assignment cannot advance the press.
+    var time = 0.0
+    let press: @MainActor @Sendable () -> Void = {
+      time = ProcessInfo.processInfo.systemUptime
+      b.handlerQueue = old
+    }
+    let observation = a.observe(\.handlerQueue, options: [.new]) { _, _ in
+      MainActor.assumeIsolated { press() }
+    }
+    a.handlerQueue = new
+    observation.invalidate()
+    let stamp = new.sync { clock.lock.withLock { clock.record(time, on: new, input: first) } }
+    precondition(stamp.at == time)
+  }
+
   @MainActor static func leaveMainQueue() {
     let pad = GCController.withExtendedGamepad()
     let button = pad.extendedGamepad!.rightShoulder
@@ -893,6 +953,8 @@ struct WorldGamepadsTests {
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: true)
     }
     joinAfterHandoff()
+    nestedMove()
+    stampedJoin()
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)
