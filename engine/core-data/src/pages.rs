@@ -31,7 +31,7 @@ pub(super) struct Pages {
     next: Vec<Step>,
     state: State,
     chunks: Vec<Value>,
-    aggregate: OnceCell<Value>,
+    pub(super) aggregate: OnceCell<Value>,
     // Charge release of an old materialized list to the next full read.
     previous: RefCell<Option<Value>>,
     pub projection: projection::Cache,
@@ -177,12 +177,16 @@ impl Pages {
         self.state.committed.is_some()
     }
 
-    fn stage(&self, state: State, delta: Delta, answered: bool) -> Change {
-        let count = match &delta {
+    fn count(&self, delta: &Delta) -> usize {
+        match delta {
             Delta::Keep => self.chunks.len(),
             Delta::Clear => 0,
             Delta::Put { index, .. } => index + 1,
-        };
+        }
+    }
+
+    fn stage(&self, state: State, delta: Delta, answered: bool) -> Change {
+        let count = self.count(&delta);
         let more = state.continuation().is_some();
         Change {
             has_more: more && count < self.max,
@@ -269,10 +273,11 @@ impl Pages {
                 cursor: Value::NONE,
             }
         } else {
+            let index = self.count(&delta);
             if !open
                 || state.pending.is_some()
                 || state.head_failure.is_some()
-                || self.chunks.len() >= self.max
+                || index >= self.max
                 || !(retry || more && state.tail_failure.is_none())
             {
                 return Ok(None);
@@ -283,7 +288,7 @@ impl Pages {
             state.tail_failure = None;
             Request {
                 generation: state.committed.as_ref().unwrap().generation,
-                index: self.chunks.len(),
+                index,
                 cursor,
             }
         };

@@ -673,6 +673,7 @@ grow = [
   [85, "Read projected page counts from the staged resource cell in root bindings and settled derives (LLP 1262)."],
   [5, "Distinguish signed zero in page identity when it changes a request argument (LLP 1262)."],
   [-7, "Share active head and tail failure lookup between verification and reporting (LLP 1262)."],
+  [25, "Read a page count from the staged lengths without copying committed pages (LLP 1262)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
   [12, "Retain computed safe-area styles on static descendants mounted between keyed regions (LLP 1245.000 S4)."],
   [139, "Apply per-route content bounds transactionally with split and modal sizing and measure local safe areas (LLP 1245.000 S3)."],

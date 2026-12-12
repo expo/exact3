@@ -479,11 +479,11 @@ impl Step {
         Trap::TypeMismatch { pc: self.pc, op }
     }
 
-    /// Replace the load in a direct projected-list length read. Leave the
+    /// Replace the load in a direct page or projected-list length read. Leave the
     /// call in place for branches that reach it with another list.
-    pub fn projected_length(&mut self, slot: SlotsId, field: u16) {
+    pub fn projected_length(&mut self, slot: SlotsId, index: u32) {
         fn read(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-            let slot = SlotsId((s.operand >> 16) as u32);
+            let slot = SlotsId((s.operand >> 32) as u32);
             let Value::List(lengths) = f.scope.slot(slot, s.pc)? else {
                 return Err(Trap::Malformed { pc: s.pc });
             };
@@ -491,7 +491,7 @@ impl Step {
                 0.
             } else {
                 lengths
-                    .get(s.operand as u16 as usize)
+                    .get(s.operand as u32 as usize)
                     .and_then(Value::as_number)
                     .ok_or(Trap::Malformed { pc: s.pc })?
             };
@@ -499,7 +499,7 @@ impl Step {
             f.next += 1;
             Ok(())
         }
-        self.operand = (u64::from(slot.0) << 16) | u64::from(field);
+        self.operand = (u64::from(slot.0) << 32) | u64::from(index);
         self.run = read;
     }
 }

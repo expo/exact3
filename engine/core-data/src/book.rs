@@ -54,6 +54,12 @@ impl dyn Book {
         Some(&self.resources().rows.get(index)?.pages()?.projection)
     }
 
+    #[cfg(debug_assertions)]
+    pub fn page_materialized(&self, index: usize) -> Option<bool> {
+        let pages = self.resources().rows.get(index)?.pages()?;
+        Some(pages.aggregate.get().is_some())
+    }
+
     pub fn projected(
         &self,
         cell: usize,

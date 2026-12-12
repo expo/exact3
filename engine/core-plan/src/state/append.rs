@@ -22,8 +22,7 @@ pub(super) fn lengths(p: &Plan, bytes: &[u8], steps: &mut [Step], deriving: u32)
         if matches!(load.op, Opcode::Map | Opcode::Filter) {
             ends.insert(load.args[0] as usize);
         }
-        // A forward alias must still record the wait in Image::derive.
-        if load.op != Opcode::LoadDerive || load.args[0] > u64::from(deriving) {
+        if !matches!(load.op, Opcode::LoadDerive | Opcode::LoadResource) {
             continue;
         }
         let Some(Ok(call)) = code.peek() else { return };
@@ -34,12 +33,23 @@ pub(super) fn lengths(p: &Plan, bytes: &[u8], steps: &mut [Step], deriving: u32)
         {
             continue;
         }
-        let Some(flat) = exact_plan::bytecode::page_derive(p, load.args[0] as usize) else {
-            continue;
+        let id = load.args[0] as u32;
+        let (resource, field) = match load.op {
+            Opcode::LoadResource if p.pagination(exact_plan::ResourcesId(id)).is_some() => {
+                (id as usize, None)
+            }
+            // A forward alias must still record the wait in Image::derive.
+            Opcode::LoadDerive if id <= deriving => {
+                let Some(flat) = exact_plan::bytecode::page_derive(p, id as usize) else {
+                    continue;
+                };
+                (flat.resource, Some(flat.field))
+            }
+            _ => continue,
         };
-        let cell = exact_core_data::cell(p, flat.resource, ResourcePart::Value);
+        let cell = exact_core_data::cell(p, resource, ResourcePart::Value);
         if let Ok(cell) = u32::try_from(cell) {
-            step.projected_length(SlotsId(cell), flat.field as u16);
+            step.projected_length(SlotsId(cell), projection::length_index(field) as u32);
         }
     }
 }

@@ -59,9 +59,16 @@ pub struct Costs {
     keys: KeyCharges,
 }
 
+/// Page count comes first, then cumulative list lengths in record field order.
+pub fn length_index(field: Option<usize>) -> usize {
+    field.map_or(0, |i| i + 1)
+}
+
 impl Costs {
     fn length(&self, field: usize) -> usize {
-        self.lengths[field].as_number().expect("page length") as usize
+        self.lengths[length_index(Some(field))]
+            .as_number()
+            .expect("page length") as usize
     }
 }
 
@@ -111,6 +118,7 @@ impl Cache {
         let mut size = prefix.map_or_else(ValueSize::container, |costs| costs.size);
         size.add_value(page, 0)?;
         let mut lengths = Vec::new();
+        lengths.push(Value::Number((previous + 1) as f64));
         if let Value::Record(fields) = page {
             for (i, field) in fields.iter().enumerate() {
                 let old = prefix.map_or(0, |costs| costs.length(i));
@@ -124,7 +132,7 @@ impl Cache {
         for view in self.views.values() {
             let flat = &view.flat;
             let n = lengths
-                .get(flat.field)
+                .get(length_index(Some(flat.field)))
                 .and_then(Value::as_number)
                 .ok_or(Trap::Malformed { pc: flat.pc })? as usize;
             if !within_steps(previous + 1, n) {

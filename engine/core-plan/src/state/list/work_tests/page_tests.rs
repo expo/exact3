@@ -137,29 +137,30 @@ fn page_counts_follow_the_selected_list_and_clear_with_the_query() {
         .replace("  view:", "  action close:\n    enabled = false\n  view:")
         .replace(
             "${rows.length}",
-            "${size} ${(size > 2 ? [0, 1] : rows).length} ${[1, 2, 3].map(i => rows).length}",
+            "${size} ${(size > 2 ? [0, 1] : rows).length} ${[1, 2, 3].map(i => rows).length} ${feed.length}",
         );
     let p = contract::compile(&source).unwrap();
     let mut s = boot_feed(&p);
-    assert_eq!(count(&s), "0 0 3");
+    assert_eq!(count(&s), "0 0 3 0");
     deliver(&mut s, 0..1, 1);
-    assert_eq!(count(&s), "1 1 3");
+    assert_eq!(count(&s), "1 1 3 1");
     s.action(ActionsId(0), &[]).unwrap();
     deliver(&mut s, 1..5, 2);
-    assert_eq!(count(&s), "5 2 3");
+    assert_eq!(count(&s), "5 2 3 2");
     s.action(ActionsId(1), &[]).unwrap();
     deliver(&mut s, 10..15, 1);
+    assert_eq!(count(&s), "5 2 3 1");
     assert!(s.target("row-10").is_some());
     assert!(s.target("row-0").is_none());
     s.action(ActionsId(2), &[]).unwrap();
-    assert_eq!(count(&s), "0 0 3");
+    assert_eq!(count(&s), "0 0 3 0");
 
     // The gate closure and the first answer settle in the same turn.
     let mut s = boot_feed(&p);
     s.set_slots_direct(&[(exact_plan::SlotsId(0), Value::Bool(false))]);
     deliver(&mut s, 0..1, 1);
     assert_eq!(s.list(s.target("list").unwrap()).unwrap().len(), 0);
-    assert_eq!(count(&s), "0 0 3");
+    assert_eq!(count(&s), "0 0 3 0");
 }
 
 #[test]
@@ -242,7 +243,9 @@ fn a_visible_failure_read_must_match_the_failed_end_of_the_feed() {
 
 #[test]
 fn appending_a_page_preserves_indices_in_a_window_of_whole_pages() {
-    let source = FEED.replace("for i in rows", "for page, i in feed");
+    let source = FEED
+        .replace("for i in rows", "for page, i in feed")
+        .replace("rows.length", "feed.length");
     let p = contract::compile(&source).unwrap();
     let mut s = boot_feed(&p);
     let id = s.target("list").unwrap();
@@ -254,6 +257,12 @@ fn appending_a_page_preserves_indices_in_a_window_of_whole_pages() {
         deliver(&mut s, 0..3, page + 1);
         let after = s.core().table_work().read();
         assert_eq!(s.list(id).unwrap().len(), page as usize + 1);
+        assert_eq!(count(&s), (page + 1).to_string());
+        #[cfg(debug_assertions)]
+        {
+            let book = s.state.as_ref().unwrap().data.as_ref().unwrap();
+            assert_eq!(book.page_materialized(0), Some(false), "page {page}");
+        }
         assert_eq!(s.target("row-0"), Some(first));
         if cfg!(debug_assertions) {
             assert_eq!(after.keys_compared - before.keys_compared, 3);
