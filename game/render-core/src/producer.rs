@@ -126,8 +126,9 @@ pub trait Producer: 'static {
     /// to choose ranges. A report never calls this method.
     fn frame(&mut self, _at: &FrameAt, _out: &mut crate::FrameData<'_>) {}
     /// Fits the declared depth passes ([`Registrar::depth_passes`]) to the lit
-    /// view's camera before [`Self::draw`] plans the merged schedule. If no
-    /// cameras are fitted, the scene pass reads no depth passes.
+    /// view's camera before [`Self::draw`] plans the merged schedule. The scene
+    /// reads non-tiled targets only when fitted. It always reads tiled targets,
+    /// which get a clear-only pass when no tiles are fitted.
     fn fit(&mut self, _at: &FrameAt, _out: &mut Fitted<'_>) {}
     /// Plans batches for one pass and role ([`Registrar::passes`]) before any
     /// producer's [`Self::frame`]. Frames and reports skip clear-only passes

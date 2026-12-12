@@ -105,7 +105,8 @@ impl Renderer {
     /// The look report's first stage: what a frame of the view at `phase` would
     /// draw, as numbers, with no GPU. It reads what the shaders read (the pose
     /// buffers' two generations, the records, the payloads and the view's matrix)
-    /// and changes nothing.
+    /// and changes nothing. Totals cover the stored schedule. A lit frame can
+    /// add depth passes when it fits cameras for this view.
     ///
     /// # Panics
     /// As [`Renderer::frame`].

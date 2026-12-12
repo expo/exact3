@@ -255,8 +255,8 @@ struct Visible {
 }
 
 fn counts(view: ViewId, [width, height]: [u32; 2]) -> [u32; 2] {
-    let glyph_width = if view == ViewId(2) { 64 } else { 32 };
-    [width / height, width / glyph_width]
+    let zoom = if view == ViewId(2) { 3 } else { 1 };
+    [width / height / zoom, width / (32 * zoom)]
 }
 
 impl Producer for Visible {
@@ -411,13 +411,19 @@ fn reports_and_submissions_follow_each_view_without_a_tick() {
     use crate::common::{advance, stage, target};
     let mut sim = stage(1);
     let mut a = visible_view(1, 96, 48);
-    let mut b = visible_view(2, 64, 96);
+    let mut b = visible_view(2, 96, 48);
     let mut r = Renderer::new(Capabilities::default(), 1, 1);
     r.add(Visible::default());
     advance(&mut r, &mut sim, &mut [&mut a, &mut b], 0);
     let wide = &[(0, 6), (6, 12), (0, 18)][..];
-    let tall = &[(0, 6)][..];
-    for (view, expected) in [(&a, wide), (&b, tall), (&a, wide), (&a, wide), (&b, tall)] {
+    let zoomed = &[(0, 6)][..];
+    for (view, expected) in [
+        (&a, wide),
+        (&b, zoomed),
+        (&a, wide),
+        (&a, wide),
+        (&b, zoomed),
+    ] {
         let n = expected.len() as u64;
         let before = r.counters();
         assert_eq!(r.report(&sim, view, 1.).totals.draws, n);
