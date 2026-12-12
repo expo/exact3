@@ -111,6 +111,43 @@ fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_param
 }
 
 #[test]
+fn admission_requires_the_exact_page_query_tuple() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, PlanError, SlotsId};
+
+    let source = FEED.replace("when visible", "when visible && term != \"\"");
+    let plan = contract::compile(&source).unwrap();
+    let mut builder = PlanBuilder::from_plan(plan);
+    for (slots, wrap) in [
+        (&[][..], false),
+        (&[0, 1], false),
+        (&[0, 2, 1], false),
+        (&[0, 1, 0, 2], false),
+        (&[0, 1, 2], true),
+    ] {
+        let mut key = Asm::new();
+        for &slot in slots {
+            key.load_slot(SlotsId(slot));
+        }
+        key.list(slots.len() as u32);
+        if wrap {
+            key.list(1);
+        }
+        let code = builder.code(key);
+        let mut bad = builder.plan().clone();
+        bad.resource_pages[0].query_key_expr = code;
+        assert_eq!(
+            Plan::decode(&bad.encode()).err(),
+            Some(PlanError::BadReference {
+                table: "resource_pages",
+                row: 0,
+                field: "query_key_expr",
+            }),
+            "slots {slots:?}, wrap {wrap}"
+        );
+    }
+}
+
+#[test]
 fn page_limit_bounds_list_work() {
     let src = FEED.replace(
         "feed.map(p => p.items).flat()",

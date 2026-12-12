@@ -113,6 +113,48 @@ pub fn transitive_instructions<'a>(
     out.into_iter()
 }
 
+/// Assemble the canonical page identity or name the invalid input field (LLP 1262).
+/// Lowered bodies resolve shadowing and inline calls. Each reactive read contributes
+/// its value once, in first-use order, including a derive read as a single value.
+pub fn page_query_key(
+    plan: &Plan,
+    resource: crate::ResourcesId,
+    next: crate::Code,
+) -> Result<crate::asm::Asm, &'static str> {
+    use crate::asm::{Arg, Asm};
+    use Opcode::*;
+
+    let row = plan.resource(resource);
+    let args = row.args.iter().map(|id| ("args", plan.arg(id).expr, 1));
+    let gate = row.gate.iter().map(|id| ("gate", plan.arg(id).expr, 0));
+    let mut key = Asm::new();
+    let mut seen = BTreeSet::new();
+    for (field, code, params) in args.chain(gate).chain([("next_expr", next, 2)]) {
+        for step in instructions(plan.code(code)) {
+            let step = step.map_err(|_| field)?;
+            let index = step.args[0] as u32;
+            match step.op {
+                LoadParam if index >= params => return Err(field),
+                Call if index == Stdlib::SharedFiles as u32 => return Err(field),
+                StoreSlot | Send | Command | Refresh | MoreResource | RetryResource => {
+                    return Err(field);
+                }
+                LoadSlot | LoadDerive | LoadResource | CurrentResource | PendingResource
+                | FailedResource | FailureResource | PendingMutation | FailedMutation
+                | FailureMutation | HasMoreResource | CappedResource | PendingMoreResource
+                | FailedMoreResource | FailureMoreResource => {
+                    if seen.insert((step.op as u8, index)) {
+                        key.op(step.op, &[Arg::Idx(index)]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    key.list(seen.len() as u32);
+    Ok(key)
+}
+
 /// Whether `function` charges list steps on the evaluation's iteration budget
 /// (`MAX_LIST_STEPS`, LLP 1088 §9.1). Exhaustive over [`Stdlib`] so new
 /// entries must declare their budget behaviour.
