@@ -804,15 +804,38 @@ pub fn ancestor_nodes(
 /// crossing conditional arms, `component_uses`, and `component_slots`.
 pub fn vector_sites(plan: &Plan) -> BTreeSet<u32> {
     let (records, _) = exact_vector::lower::lower_plan(plan, None);
-    let roots: BTreeSet<_> = records.iter().map(|r| r.site).collect();
-    if roots.is_empty() {
-        return BTreeSet::new();
+    let mut sites: BTreeSet<_> = records.into_iter().map(|r| r.site).collect();
+    if sites.is_empty() {
+        return sites;
+    }
+    // Propagate in plan order. An arm can only enter a marked subtree
+    // through a region, a component use or a slot rooted in that subtree.
+    let mut ordered = true;
+    for (i, node) in plan.nodes.iter().enumerate() {
+        if let Some(parent) = node.parent {
+            if parent.0 as usize >= i {
+                ordered = false;
+                break;
+            }
+            if sites.contains(&parent.0) {
+                sites.insert(i as u32);
+            }
+        }
+    }
+    let mut boundaries = plan
+        .regions
+        .iter()
+        .filter_map(|r| r.parent)
+        .chain(plan.component_uses.iter().filter_map(|u| u.parent))
+        .chain(plan.component_slots.iter().filter_map(|s| s.parent));
+    if ordered && !boundaries.any(|p| sites.contains(&p.0)) {
+        return sites;
     }
     (0..plan.nodes.len() as u32)
         .filter(|id| {
             ancestor_nodes(plan, Some(NodesId(*id)), None)
                 .into_iter()
-                .any(|nid| roots.contains(&nid.0))
+                .any(|nid| sites.contains(&nid.0))
         })
         .collect()
 }
