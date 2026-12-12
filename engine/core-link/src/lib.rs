@@ -891,7 +891,7 @@ fn emit_for(
     }
     if admission
         .used
-        .contains_key("layout.positioned-viewport-geometry")
+        .contains_key(exact_core_plan::POSITIONED_VIEWPORT_GEOMETRY)
     {
         property_mask |= exact_core_plan::VIEWPORT_MINIMA;
     }

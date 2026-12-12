@@ -190,6 +190,8 @@ fn is_terminal_dialog(p: &Plan, links: crate::Links, declaration: exact_plan::No
         })
 }
 
+pub const POSITIONED_VIEWPORT_GEOMETRY: &str = "layout.positioned-viewport-geometry";
+
 fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
     use crate::vocab::{NodeType, PropId, StyleId};
     let root = p.node(id);
@@ -199,13 +201,19 @@ fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
         && root.node_type == NodeType::View as u8
         && root.bindings.iter().all(|id| {
             let b = p.binding(id);
-            // Semantic tags can add margins or cell padding after admission.
+            // Tags can add margins or cell padding. A popover enters the top layer.
             if b.kind == BindingKind::Prop {
-                return b.id != PropId::SemanticTag as u16;
+                return !matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::SemanticTag | PropId::Popover)
+                );
             }
             match StyleId::from_bit(u32::from(b.id)) {
                 Some(StyleId::Display) => {
                     crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("block"))
+                }
+                Some(StyleId::PositionType) => {
+                    crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("static"))
                 }
                 Some(StyleId::MinWidth | StyleId::MinHeight) => crate::literal_value(p, &b)
                     .is_some_and(|v| v.as_number() == Some(0.) || v.as_str() == Some("0px")),
@@ -214,6 +222,47 @@ fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
                 _ => true,
             }
         })
+}
+
+fn viewport_roots(p: &Plan, boxes: &[exact_core::layout_seam::eligibility::BoxStyle]) -> Vec<bool> {
+    use crate::vocab::{PropId, StyleId};
+    // A descendant's block margin can collapse through its ancestors and move the
+    // root. A region or component can supply different descendants on each mount.
+    let mut fixed = vec![true; boxes.len()];
+    let margins = p.nodes.iter().filter_map(|n| {
+        let parent = n.parent?;
+        n.bindings
+            .iter()
+            .any(|id| {
+                let b = p.binding(id);
+                match b.kind {
+                    BindingKind::Prop => b.id == PropId::SemanticTag as u16,
+                    BindingKind::Style => matches!(
+                        StyleId::from_bit(u32::from(b.id)),
+                        Some(StyleId::MarginTop | StyleId::MarginBottom)
+                    ),
+                }
+            })
+            .then_some(parent)
+    });
+    for parent in margins
+        .chain(p.regions.iter().filter_map(|r| r.parent))
+        .chain(p.component_uses.iter().filter_map(|u| u.parent))
+    {
+        let mut at = Some(parent);
+        while let Some(id) = at {
+            if !core::mem::replace(&mut fixed[id.0 as usize], false) {
+                break;
+            }
+            at = p.node(id).parent;
+        }
+    }
+    for (i, candidate) in fixed.iter_mut().enumerate() {
+        *candidate = *candidate
+            && boxes[i].viewport_with_zero_minima()
+            && plain_viewport_root(p, exact_plan::NodesId(i as u32));
+    }
+    fixed
 }
 
 pub(super) fn positioned_gaps<const SELECT: u32>(
@@ -226,7 +275,7 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
 ) -> usize {
     use exact_core::layout_seam::eligibility::{paint_gaps, PositionedGap};
     let mut zero_minima = 0;
-    let mut roots = alloc::collections::BTreeMap::new();
+    let mut roots = None;
     paint_gaps(boxes, layout_parent, |node, reason| {
         let declaration = exact_plan::NodesId(node as u32);
         // Terminal and native modal dialogs are anchored against the viewport
@@ -243,16 +292,13 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
         ) {
             if SELECT & links.property_mask & crate::VIEWPORT_MINIMA != 0
                 && p.node(declaration).parent.is_some_and(|id| {
-                    *roots.entry(id.0).or_insert_with(|| {
-                        boxes[id.0 as usize].viewport_with_zero_minima()
-                            && plain_viewport_root(p, id)
-                    })
+                    roots.get_or_insert_with(|| viewport_roots(p, boxes))[id.0 as usize]
                 })
             {
                 zero_minima += 1;
                 return;
             }
-            gap("layout.positioned-viewport-geometry");
+            gap(POSITIONED_VIEWPORT_GEOMETRY);
             return;
         }
         // Along a chain of only children a positioned box has no box outside its
@@ -281,7 +327,7 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
             }
         }
         let key = match reason {
-            PositionedGap::ViewportGeometry { .. } => "layout.positioned-viewport-geometry",
+            PositionedGap::ViewportGeometry { .. } => POSITIONED_VIEWPORT_GEOMETRY,
             PositionedGap::PaintOrder => paint_order_key::<SELECT>(links),
         };
         gap(key)

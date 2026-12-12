@@ -309,7 +309,7 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 
 pub use style_selection::{
     grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style,
+    unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -1164,11 +1164,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     }
     // Only unproved children count as missing. The generator also needs the proved uses.
     if zero_minima != 0 {
-        a.count(
-            "layout.positioned-viewport-geometry".into(),
-            zero_minima,
-            true,
-        );
+        a.count(POSITIONED_VIEWPORT_GEOMETRY.into(), zero_minima, true);
     }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);

@@ -631,6 +631,7 @@ grow = [
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [74, "Check zero minimum dimensions on a full viewport root only in products whose absolute children need that proof (LLP 1190)."],
+  [38, "Exclude changing containing blocks and descendant margins that can move the viewport root (LLP 1190)."],
 ]
 
 [[piece]]

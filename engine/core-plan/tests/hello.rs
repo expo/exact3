@@ -280,6 +280,7 @@ fn viewport_zero_minima_require_a_full_static_root() {
         "min-height=0",
         "min-width=0 min-height=0",
         r#"display="block" min-height="0px""#,
+        r#"position="static" min-width=0"#,
     ] {
         let gaps = missing(&format!("{full} {limits}"));
         assert!(gaps.is_empty(), "{limits}: {gaps:?}");
@@ -300,6 +301,8 @@ fn viewport_zero_minima_require_a_full_static_root() {
         format!(r#"{root} border-top-width=1 border-top-style="solid""#),
         format!("{root} display=\"none\""),
         format!(r#"{root} display=(wide ? "flex" : "none")"#),
+        format!(r#"{root} position=(wide ? "relative" : "static") top=10"#),
+        format!(r#"{root} popover="auto""#),
     ] {
         let gaps = missing(&seed);
         assert_eq!(
@@ -331,6 +334,55 @@ fn viewport_zero_minima_require_a_full_static_root() {
     let key = "layout.positioned-viewport-geometry";
     assert_eq!(admission.used.get(key), Some(&2));
     assert_eq!(admission.missing.get(key), Some(&1));
+}
+
+#[test]
+fn viewport_zero_minima_require_a_document_root_with_a_fixed_origin() {
+    let key = "layout.positioned-viewport-geometry";
+    let gaps = |s: &str| admit(&compile(s)).unwrap().missing.get(key).copied();
+    let arm = r#"component App:
+  state wide = false
+  view:
+    view max-width=100:
+      if wide:
+        view width="100%" height="100%" min-width=0:
+          view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    assert_eq!(gaps(arm), Some(1));
+    for first in [
+        "view height=10 margin-top=8",
+        "view:\n        view margin-top=(wide ? 8 : 0)",
+        "view margin-bottom=8",
+        "dl:\n        dt\n        dd",
+        "if wide:\n        view height=10 margin-top=8",
+    ] {
+        let source = format!(
+            r#"component App:
+  state wide = false
+  view:
+    view width="100%" height="100%" min-width=0:
+      {first}
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#
+        );
+        assert_eq!(gaps(&source), Some(1), "{first}");
+    }
+    let component = compile(
+        r#"component App:
+  state wide = false
+  view:
+    view width="100%" height="100%" min-width=0:
+      Card(active=wide)
+      Card(active=wide)
+      view position="absolute" right=0 bottom=0 width=20 height=20
+component Card(active: bool):
+  view:
+    view margin-top=(active ? 8 : 0):
+      text "Card"
+"#,
+    );
+    assert_eq!(component.component_uses.len(), 2);
+    assert_eq!(admit(&component).unwrap().missing.get(key), Some(&1));
 }
 
 #[test]

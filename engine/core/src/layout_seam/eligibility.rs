@@ -140,6 +140,7 @@ impl BoxStyle {
         matches!(self.style.width, V::Length(_)) && matches!(self.style.height, V::Length(_))
     }
 
+    // Keep the existing check in place in products without the zero-minimum rule.
     #[inline(always)]
     fn fills_viewport(&self) -> bool {
         self.style.width == V::Percent(10_000)
