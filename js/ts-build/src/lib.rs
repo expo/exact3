@@ -306,6 +306,7 @@ fn bundle(
             .arg(format!("./{}", req.entry_file))
             .args([
                 "--bundle",
+                "--minify-syntax",
                 "--format=esm",
                 "--platform=neutral",
                 "--main-fields=module,main",

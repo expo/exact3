@@ -751,6 +751,7 @@ export function probe(): boolean { return typeof process === "undefined"; }
     assert!(built.bundle_mjs.contains("https://api.example"));
     assert!(!built.bundle_mjs.contains("process.env"));
     assert!(!built.bundle_mjs.contains("process.exit"));
+    exact_js_ts_build::compile_to_ibc(&built).unwrap();
     assert!(built.bundle_mjs.contains("typeof process"));
     assert_eq!(built.manifest.defined_env, ["NODE_ENV", "PUBLIC_API_URL"]);
     let err = build_public_env(
