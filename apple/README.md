@@ -43,6 +43,59 @@ recognizer is disabled in this pass. Entry content uses its outlet's visible saf
 area. UIKit's pushed controllers extend beneath the bar by default; the applier
 places content in their safe area and resizes the engine to that content rectangle.
 
+## Core Haptics patterns on iOS
+
+Bind a cue to an [Apple Haptic and Audio Pattern (AHAP)](https://developer.apple.com/documentation/corehaptics/representing-haptic-patterns-in-ahap-files)
+to control its timing, intensity, sharpness and audio. For example, copy
+[harvest.ahap](../apps/plant-life/haptics/harvest.ahap) to `haptics/harvest.ahap` beside your
+`app.contract` and add this binding to `app.json`.
+
+```json
+{
+  "app": { "name": "Harvest", "id": "org.exact.harvest" },
+  "apple": {
+    "haptics": { "success": "haptics/harvest.ahap" }
+  }
+}
+```
+
+Call the cue in a Contract action. The two pulses play once the action commits, even if
+the action leaves the screen unchanged.
+
+```contract
+component App:
+  action play:
+    haptic("success")
+  view:
+    button "Play harvest" press=play
+```
+
+The keys are `selection`, `impact-light`, `impact-medium`, `impact-heavy`, `impact-soft`,
+`impact-rigid`, `success`, `warning` and `error`. The alias `impact` means `impact-medium`.
+Bind either spelling once. The same bindings apply to gesture and game cues. See the
+[rigid snap](../apps/apple-gestures/haptics/snap.ahap) and Plant Life’s
+[continuous pulse with an intensity curve](../apps/plant-life/haptics/plant.ahap).
+
+Use AHAP version 1. Events may overlap. Each `HapticContinuous` event lasts more than zero
+and at most 30 seconds. Combine it with `HapticTransient`, `AudioContinuous` or `AudioCustom`
+events. Set envelopes in `EventParameters`, schedule changes with `Parameter` and interpolate
+between time-ordered points with `ParameterCurve`. Curve times are relative to the curve start.
+Core Haptics applies device defaults and clamps values at playback.
+
+Keep patterns and custom audio under `haptics/` without symlinks. An `AudioCustom` event’s
+`EventWaveformPath` starts at the bundle root, for example `haptics/audio/chime.caf`.
+Only the bound files and their referenced waveforms enter the app. Run `exact check ios`
+from the app directory to check the bindings, pattern structure and paths. Test decoding,
+timing and feel on a supported iPhone.
+
+Bindings require a per-app native build. From the repository root, build Plant Life with
+`cargo run -p exact-apple-tool -- build device core --app plant-life`. Use `simulator` in
+place of `device` to inspect the bundle on a Mac. Simulator has no haptic hardware.
+Unbound cues, unsupported hardware and playback failures use the corresponding UIKit
+feedback generator, which can be silent. The host stops patterns when the scene deactivates.
+Apple’s [file playback guide](https://developer.apple.com/documentation/corehaptics/playing-a-custom-haptic-pattern-from-a-file)
+includes more examples.
+
 ## Build and checks
 
 ```sh
