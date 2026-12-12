@@ -117,6 +117,58 @@ async function visit(html, run, answer) {
 }
 
 const read = (page, id) => page.getByTestId(id).textContent();
+test('modal backdrop tint and blur stay behind the dialog across Escape and reopen', async () => {
+  const source = `component App:
+  action show:
+    showModal("library")
+  view:
+    column:
+      button "Open" press=show
+      view backdrop-filter="blur(4px)" testId="preview":
+        text "Preview"
+      dialog id="library":
+        ::backdrop:
+          background-color="#33333380"
+          backdrop-filter="blur(6px)"
+        input aria-label="Search"
+`;
+  const html = publish('backdrop', source, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const open = page.getByRole('button');
+    const dialog = page.getByRole('dialog');
+    await page.getByTestId('preview').evaluate(n => {
+      n.style.backgroundImage = 'repeating-linear-gradient(90deg, black 0 1px, white 1px 3px)';
+      n.animate({ backgroundPositionX: ['0px', '30px'] }, { duration: 1000, iterations: Infinity });
+    });
+    const field = page.getByRole('textbox');
+    expect(await page.getByTestId('preview').evaluate(n => getComputedStyle(n).backdropFilter)).toBe('blur(4px)');
+    for (let i = 0; i < 2; i++) {
+      await open.click();
+      expect(await dialog.evaluate(n => {
+        const part = getComputedStyle(n, '::backdrop');
+        return [n.matches(':modal'), part.backgroundColor, part.backdropFilter,
+          getComputedStyle(n).filter, getComputedStyle(n).backdropFilter];
+      })).toEqual([true, 'rgba(51, 51, 51, 0.5)', 'blur(6px)', 'none', 'none']);
+      await open.evaluate(n => n.focus());
+      expect(await field.evaluate(n => document.activeElement === n)).toBe(true);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      expect(await open.evaluate(n => document.activeElement === n)).toBe(true);
+    }
+  });
+  const invalid = [
+    source.replace('dialog id="library"', 'view id="library"'),
+    source.replace('#33333380', '#333333;opacity:0'),
+    ...['blur(-1px)', 'blur(10000px)', 'url(/filter)'].map(value => source.replace('blur(6px)', value)),
+  ];
+  for (const [i, bad] of invalid.entries()) {
+    const { result } = build('invalid-backdrop-' + i, bad, false);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toContain('::backdrop');
+  }
+});
+
 const comparisons = page => page.evaluate(() => {
   const host = [...document.querySelectorAll('*')].find(node => node.turnWork);
   return host.turnWork.maxima ?? 0;

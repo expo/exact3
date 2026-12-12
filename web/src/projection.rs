@@ -64,6 +64,7 @@ pub(crate) struct Page {
     pub covered: bool,
     pub split_style: String,
     pub grouped_style: String,
+    pub backdrop_style: String,
     pub paired_paint: bool,
     pub destructive_ink: bool,
     pub head: exact_plan_kernel_helpers::head::Head,
@@ -506,6 +507,7 @@ pub(crate) fn project_plan<'p>(
     }
     page.html.push_str(&page.activation);
     page.control_needs = crate::control::needs(plan, context.map, context.app);
+    page.backdrop_style = plan.facts.backdrop_rules.borrow().iter().cloned().collect();
     context.census.local_insets |= plan.facts.local_insets.get();
     Ok(page)
 }
