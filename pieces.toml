@@ -146,6 +146,7 @@ grow = [
   [1027, "Implement pay-for-use Web <video>/<audio> playback and gallery transition controller (web/src/media.{rs,js}, UrlSink::MediaSrc, media events, asset hashing) and Web app-owned native views & modules (modules/web/index.js bundling, NativeProps lowering, mountView/unmountView, load/message events) at +0 B on apps/hello (LLP 1042, LLP 1024)."],
   [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
   [8, "Keep the focused element local when specializing the cold patch cursor."],
+  [10, "Deliver image errors without linking the playback runtime."],
 ]
 
 [[piece]]
@@ -463,6 +464,7 @@ grow = [
   [10, "Resolve a sampled button change only from controller queues assigned by the time of the sample (LLP 1226.002 D3)."],
   [9, "Snapshot each pending button change so a peer release at the first timestamp on the new queue waits for the press (LLP 1226.002 D3)."],
   [12, "Track the first time blocked by a button change separately from the queue assignment start so an earlier release can proceed (LLP 1226.002 D3)."],
+  [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
 ]
 
 [[piece]]
