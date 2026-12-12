@@ -279,8 +279,13 @@ pub struct Physical {
 pub fn pad_resume(s: &mut Session) -> u32 {
     let sample = data::decode::<Physical>(&s.bytes).map_err(refusal::decode_error);
     let done = sample.and_then(|sample| {
-        let mut held: Vec<_> = sample.keys.into_iter().map(Held::Key).collect();
-        held.extend(sample.actions.into_iter().map(Held::Action));
+        let mut held = Vec::new();
+        for key in sample.keys {
+            held.push(Held::Key(key));
+        }
+        for action in sample.actions {
+            held.push(Held::Action(action));
+        }
         for button in sample.buttons {
             held.push(Held::Button(pointer_button(s, button)?));
         }
