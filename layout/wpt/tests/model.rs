@@ -1035,14 +1035,7 @@ fn css_whitespace(text: &str) -> bool {
         .all(|c| matches!(c, b' ' | b'\n' | b'\t' | b'\r'))
 }
 
-fn break_run(run: &str) -> bool {
-    let bytes = run.as_bytes();
-    bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        && bytes.last().is_some_and(u8::is_ascii_alphabetic)
-        && bytes
-            .iter()
-            .all(|ch| ch.is_ascii_alphabetic() || *ch == b' ')
-}
+mod breaks;
 
 impl Build<'_, '_, '_> {
     fn record_hidden_subtree(&mut self, index: usize, parent: NodeKey) {
@@ -1088,109 +1081,6 @@ impl Build<'_, '_, '_> {
             })
             .next()
             .unwrap_or(false)
-    }
-
-    fn break_text(
-        &mut self,
-        node_name: &str,
-        children: &[Child],
-        key: NodeKey,
-        style: &Resolved,
-        white_space: WhiteSpace,
-    ) -> Result<Option<String>, String> {
-        let is_break = |id: usize| self.doc.elements[id].name == "br";
-        let has_break = children
-            .iter()
-            .any(|child| matches!(child, Child::Element(id) if is_break(*id)));
-        if !has_break {
-            return Ok(None);
-        }
-        if let Some(id) = children.iter().find_map(|c| match c {
-            Child::Element(id) if is_break(*id) => Some(*id),
-            _ => None,
-        }) {
-            let _ = id;
-        }
-        // Check if every `<br>` in this container has `clear != None` and stands between
-        // non-inline content (blocks, floats, positioned boxes, collapsible whitespace) —
-        // in that case the production block solver handles each clearing `<br>` natively!
-        let all_clearing_between_blocks = children.iter().all(|child| match child {
-            Child::Text(t) => css_whitespace(t) && white_space == WhiteSpace::Normal,
-            Child::Element(id) if is_break(*id) => self.styles[*id].clear != ClearSide::None,
-            Child::Element(id) => {
-                let s = &self.styles[*id];
-                s.hidden || s.positioned || s.float != FloatSide::None || !inline(s.display)
-            }
-        });
-        if all_clearing_between_blocks {
-            return Ok(None);
-        }
-        // Check if `<br>` separates ONLY top-level `display: inline-block` / `inline-grid` /
-        // `inline-flex` layout containers whose children are separated by `<br>` row dividers
-        // (e.g., `css-align` test harnesses where `<body>` holds `.container` inline-blocks
-        // separated by `<br>`). Exclude containers inside flex/grid items where `<br>` divides
-        // lines of inline-block spans (whose synthesized baselines depend on `<br>` line boxes!).
-        let br_between_atomics = node_name == "body"
-            && children.iter().all(|child| match child {
-                Child::Text(t) => css_whitespace(t) && white_space == WhiteSpace::Normal,
-                Child::Element(id) if is_break(*id) => true,
-                Child::Element(id) => {
-                    let s = &self.styles[*id];
-                    s.hidden
-                        || s.positioned
-                        || s.float != FloatSide::None
-                        || !inline(s.display)
-                        || s.display != Display::Inline
-                }
-            });
-        if br_between_atomics {
-            // Convert each `<br>` in this container into a zero-height block break (handled in
-            // the child emission loop below so it stays in source order between the atomic boxes!).
-            return Ok(None);
-        }
-        if !matches!(style.display, Display::Block | Display::InlineBlock)
-            || white_space != WhiteSpace::Normal
-        {
-            return Err("br context".into());
-        }
-        let mut text = String::new();
-        let mut needs_text = true;
-        const OUTER_SPACE: [char; 4] = [' ', '\n', '\r', '\t'];
-        for (i, child) in children.iter().enumerate() {
-            match child {
-                Child::Text(run) if needs_text => {
-                    let mut run = run.as_str();
-                    if i == 0 {
-                        run = run.trim_start_matches(OUTER_SPACE);
-                    }
-                    if i + 1 == children.len() {
-                        run = run.trim_end_matches(OUTER_SPACE);
-                    }
-                    if !break_run(run) {
-                        return Err("br context".into());
-                    }
-                    text.push_str(run);
-                }
-                Child::Element(id) if !needs_text && is_break(*id) => {
-                    // The text engine consumes a forced-break item at U+2028.
-                    // The DOM element stays selectable and admits no box observations.
-                    text.push('\u{2028}');
-                    self.nodes[*id] = self.tree.insert(
-                        Some(key),
-                        BoxStyle {
-                            display: Display::None,
-                            ..Default::default()
-                        },
-                    );
-                }
-                _ => return Err("br context".into()),
-            }
-            needs_text = !needs_text;
-        }
-        if needs_text {
-            return Err("br context".into());
-        }
-        Ok(Some(text))
     }
 
     fn node(&mut self, index: usize, parent: Option<NodeKey>) -> Result<(), String> {
@@ -1305,9 +1195,7 @@ impl Build<'_, '_, '_> {
                 Child::Text(_) => (),
             }
         }
-        if let Some(text) =
-            self.break_text(&node.name, &children, key, style, computed.text.white_space)?
-        {
+        if let Some(text) = self.break_text(index, &mut children, key)? {
             children = vec![Child::Text(text)];
         }
         let rendered_children = children
@@ -1329,7 +1217,17 @@ impl Build<'_, '_, '_> {
                     );
                     self.nodes[*id] = bkey;
                 }
-                Child::Element(id) => self.node(*id, Some(key))?,
+                Child::Element(id) => {
+                    self.node(*id, Some(key))?;
+                    if self.doc.elements[*id].name == "br"
+                        && self.styles[*id].clear == ClearSide::None
+                    {
+                        let control = '\u{2028}';
+                        self.glyphs
+                            .insert(control, self.font.glyph(control).unwrap());
+                        self.tree.set_text(self.nodes[*id], control.to_string());
+                    }
+                }
                 Child::Text(text) => {
                     let collapsible = css_whitespace(text) && !maintained_space;
                     let body_atomic_gap = node.name == "body"

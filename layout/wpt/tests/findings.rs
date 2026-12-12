@@ -451,3 +451,95 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
         "writing mode",
     );
 }
+
+#[test]
+fn seeded_forced_breaks_between_atomic_inlines_preserve_lines() {
+    let page = r#"<style>
+        #t {position:relative; font-size:20px; line-height:0}
+        span {display:inline-block; width:20px; height:20px}
+        </style><div id="t" data-expected-height="40">
+        <span data-offset-y="0"></span><br><span data-offset-y="20"></span>
+        </div>"#;
+    admit(page, CHECK);
+    for replacement in ["<br><br>", "<br clear=both>", "X<br>"] {
+        refuse(&page.replace("<br>", replacement), CHECK, "br context");
+    }
+    refuse(
+        &page.replace("font-size:20px", "font-size:0.5px"),
+        CHECK,
+        "br context",
+    );
+    refuse(
+        &page.replace("line-height:0", "line-height:1"),
+        CHECK,
+        "br context",
+    );
+    refuse(
+        &page.replace("height:20px", "height:5px"),
+        CHECK,
+        "br context",
+    );
+}
+
+#[test]
+fn seeded_horizontal_baseline_groups_use_parallel_lines_or_border_boxes() {
+    for (layout, axis, vertical) in [
+        ("display:flex", "align-items", false),
+        (
+            "display:grid;grid-auto-flow:column;grid-template-rows:100px",
+            "align-items",
+            false,
+        ),
+        ("display:flex;flex-direction:column", "align-items", true),
+        (
+            "display:grid;grid-template-columns:100px",
+            "justify-items",
+            true,
+        ),
+    ] {
+        let (parent, child, synthesized) = if vertical {
+            ("vertical-lr", "vertical-lr", 8)
+        } else {
+            ("horizontal-tb", "vertical-rl", 16)
+        };
+        for (preference, top, shared) in [("first", 0, 20), ("last", 40, 80)] {
+            let other = shared - synthesized;
+            let page = format!(
+                r#"<style>
+                #t {{{layout};{axis}:{preference} baseline;position:relative;writing-mode:{parent};height:100px;width:200px;line-height:0}}
+                span {{display:inline-block;width:1em;height:1em}}
+                </style><div id="t">
+                <div style="writing-mode:horizontal-tb;font-size:20px;padding-bottom:10px;margin-bottom:10px" data-offset-y="{top}"><span></span><br><span></span></div>
+                <div style="writing-mode:{child};font-size:16px" data-offset-y="{other}"><span></span><br><span></span></div>
+                </div>"#
+            );
+            admit(&page, CHECK);
+            admit(
+                &page.replace("position:relative", "position:relative;direction:rtl"),
+                CHECK,
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_grid_horizontal_baseline_sizes_auto_rows_and_excludes_cycles() {
+    for (height, align, second, row, top, other) in [
+        ("60px", "first", "first", 100, 40, 0),
+        ("auto", "last", "last", 80, 20, 0),
+        ("50%", "first", "first", 60, 0, 0),
+        ("50%", "last", "last", 60, 0, 30),
+        ("60px", "first", "last", 60, 0, 0),
+    ] {
+        let page = format!(
+            r#"<style>
+            #t {{display:grid;position:relative;align-items:{align} baseline;grid-template-columns:150px 150px;line-height:0}}
+            span {{display:inline-block;width:1em;height:1em}}
+            </style><div id="t" data-expected-height="{row}">
+            <div style="font-size:20px;padding-bottom:10px;margin-bottom:10px" data-offset-y="{top}"><span></span><br><span></span></div>
+            <div style="writing-mode:vertical-lr;font-size:60px;height:{height};align-self:{second} baseline" data-offset-y="{other}"><span></span><br><span></span></div>
+            </div>"#
+        );
+        admit(&page, CHECK);
+    }
+}
