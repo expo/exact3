@@ -1,0 +1,23 @@
+use ContentRoot, Reading, Route, OwnerChain, insetsSaid from "./readouts.contract"
+
+// `status-bar` (LLP 1123 C3): the route hides the status bar and shows it again (`system-bars-hidden`, LLP 1105). The
+// top of the band changes by the status bar's height; the owner republishes (D2) and its content root follows in the
+// same commit, so the content moves once, with no snap after the change settles.
+component StatusBarScreen
+  props
+    routeKey: string
+  state hidden = false
+  resource chain = exactNativeChain("status-bar-root") as shape OwnerChain
+  action toggle
+    hidden = not hidden
+  view
+    column navigationKey=routeKey id="status-bar-root" class=Route system-bars-hidden=hidden testId="status-bar-root"
+      header testId="status-bar-header"
+        text "Status bar" role="heading" aria-level=2
+      scroll flex=1 min-height=0 testId="status-bar-scroll"
+        column padding=16 gap=8
+          text "Hide the status bar, then show it again. The band's top changes by the status bar's height, and the route's content root follows it in the same commit, so the content moves once."
+          button press=toggle buttonStyle=(hidden ? "filled" : "tinted") aria-pressed=hidden align-self="flex-start" testId="status-bar-toggle"
+            text (hidden ? "Show the status bar" : "Hide the status bar")
+          Reading(id="status-bar-state", label="Status bar", value=(hidden ? "hidden" : "shown"))
+          ContentRoot(id="status-bar-root", name="status-bar")

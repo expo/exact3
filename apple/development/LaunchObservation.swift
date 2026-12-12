@@ -13,13 +13,10 @@ class LaunchScreen: TransportScreen {
   var foreground: Double?
 }
 
-extension SceneDelegate {
-  func sceneWillEnterForeground(_ scene: UIScene) {
-    guard let screen = window?.rootViewController as? ScreenController, screen.foreground == nil
-    else { return }
-    screen.foreground = sinceProcessStart()
-    for view in screen.sessions { writeLaunch(view) }
-  }
+func observeLaunchForeground(_ screen: ScreenController) {
+  guard screen.foreground == nil else { return }
+  screen.foreground = sinceProcessStart()
+  for view in screen.sessions { writeLaunch(view) }
 }
 
 final class LaunchObservation {

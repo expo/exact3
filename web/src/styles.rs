@@ -160,6 +160,64 @@ pub(crate) fn local_inset_name(id: StyleId) -> Option<String> {
     Some(format!("{LOCAL_PREFIX}{}", edge.name()))
 }
 
+pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
+    match id {
+        StyleId::PressBackgroundColor => Some((":active", StyleId::BackgroundColor)),
+        StyleId::PressColor => Some((":active", StyleId::TextColor)),
+        StyleId::PlaceholderColor => Some(("::placeholder", StyleId::TextColor)),
+        _ => None,
+    }
+}
+
+pub(crate) fn control_paint(
+    plan: &crate::plan::Plan,
+    census: &mut crate::census::Census,
+) -> Result<(), (usize, String)> {
+    let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
+    let mut paint = |site: usize, selector: &str, b: exact_plan::BindingsRow| {
+        let value = crate::expr::constant(plan, b.expr, &Default::default())
+            .ok_or_else(|| (site, format!("a literal {selector} style")))?;
+        let (css, _) =
+            crate::mode::leaf(plan, &b, &value, &tuples, census).map_err(|why| (site, why))?;
+        census.paired_paint |= css.paired;
+        let rule = census.control_paint.entry(site).or_default();
+        let target = format!("[data-exact-control=\"{site}\"]");
+        if selector == "::placeholder" {
+            rule.push_str(&format!("{target}{selector}{{{}opacity:1}}", css.text));
+        } else {
+            // State paint wins over inline base declarations. Plan order puts
+            // keyboard focus above hover, then press above both.
+            let declaration = css.text.trim_end_matches(';');
+            rule.push_str(&format!(
+                "{target}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"
+            ));
+        }
+        Ok(())
+    };
+    for look in plan.looks.iter() {
+        let selector = match look.state {
+            1 => ":hover",
+            2 => ":focus-visible",
+            _ => return Err((look.node.0 as usize, "a supported control state".into())),
+        };
+        for id in look.bindings.iter() {
+            paint(look.node.0 as usize, selector, plan.binding(id))?;
+        }
+    }
+    for (site, node) in plan.view_nodes() {
+        for id in node.bindings.iter() {
+            let mut b = plan.binding(id);
+            if b.kind == exact_plan::BindingKind::Style {
+                if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
+                    b.id = property as u16;
+                    paint(site, selector, b)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn node_styles(
     node: &exact_core_engine::SsrNode<'_>,
     site: u32,
@@ -186,7 +244,7 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if census.pointer.style(site, id) {
+        if part(id).is_some() || census.pointer.style(site, id) {
             census.record(key, "markup");
             continue;
         }
@@ -403,7 +461,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
-        S::CornerShape | S::BoxShadow => Print(Text),
+        S::CornerShape | S::BoxShadow | S::BackdropFilter => Print(Text),
         S::FontFamily => Print(FontStack),
 
         S::TintColor => Print(Color),
@@ -448,13 +506,13 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),
         S::Zoom => NotYet("zoom is admitted only on WebView, whose navigation and message policy is not projected"),
         S::VerticalAlign | S::BaselineShift | S::OutlineWidth | S::OutlineColor | S::OutlineOffset => NotYet("inline image and atom paint rows need the paragraph atom projection"),
-        S::PlaceholderColor => NotYet("needs a ::placeholder rule, not an element declaration"),
+        S::PlaceholderColor => Behaviour("the field paints its hint through ::placeholder"),
         S::FontSmoothing => NotYet("-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux"),
         S::Rotate | S::RotateAxis => NotYet("rotation needs the axis and angle rows combined with a deg unit"),
         S::Translate | S::TranslatePercent | S::TranslateZ => NotYet("translation needs its pixel and percentage rows combined"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::AnimationTrigger
         | S::ScrollTimelineName | S::ViewTimelineName | S::ViewTimelineInset => NotYet("timeline values need an animated target and scroll-driven browser cases"),
-        S::BackdropFilter | S::ClipPath | S::ShapeOutside | S::Filter | S::BackgroundImage
+        S::ClipPath | S::ShapeOutside | S::Filter | S::BackgroundImage
         | S::TextShadow | S::MaskImage | S::PositionTryFallbacks
         | S::FontVariationSettings | S::FontFeatureSettings => NotYet(UNUSED),
     }
@@ -524,7 +582,13 @@ pub(crate) fn declaration(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     let Disposition::Print(printer) = disposition(id) else {
-        if plan.facts.motion.enabled() {
+        let pixels = match (id, style.get(id)) {
+            (StyleId::Translate, _) => true,
+            (StyleId::TranslatePercent, RowValue::Vec2(v)) => v.x == 0.0 && v.y == 0.0,
+            (StyleId::TranslateZ, RowValue::Number(0.0)) => true,
+            _ => false,
+        };
+        if pixels || plan.facts.motion.enabled() {
             if let Some(css) = motion_style_declaration(style, id) {
                 return Ok(css);
             }
@@ -628,17 +692,9 @@ pub(crate) fn value(
         }
         (Printer::LineHeight, RowValue::LineHeight(line)) => line.css(),
         (Printer::Bits, RowValue::Number(bits)) => bits_text(id, bits).ok_or_else(refused)?,
+        (Printer::Text, RowValue::BackdropFilter(v)) => v.css(),
         (Printer::Text, RowValue::BoxShadow(v)) => {
-            if v.shadows().len() > 1 {
-                return Err(
-                    "box-shadow: more than one shadow is not projected; use one outer shadow"
-                        .into(),
-                );
-            }
             for shadow in v.shadows() {
-                if shadow.inset {
-                    return Err("box-shadow: inset is not projected; use one outer shadow".into());
-                }
                 if ![shadow.offset.x, shadow.offset.y, shadow.blur, shadow.spread]
                     .iter()
                     .all(|n| n.is_finite())

@@ -1,0 +1,134 @@
+// What the safe-area screens read of a box (LLP 1123 D6): `exactGeometry(id)` answers with its frame in its owner's
+// space, what it observes of each family (D9, D10) and its keyboard facts (D7), a quantity the host does not have
+// `none`; `exactNativeChain(id)` with the raw insets of each controller above it (D9). A screen prints these readouts
+// beside the values it expects, and its verdict says whether they agree, so a screenshot and a test read the same line.
+
+shape Rect
+  x: number
+  y: number
+  width: number
+  height: number
+shape Insets
+  top: number
+  right: number
+  bottom: number
+  left: number
+shape Edges
+  top: bool
+  right: bool
+  bottom: bool
+  left: bool
+shape Observed
+  safeArea: option<Insets>
+  safeAreaCorners: option<Insets>
+  layoutMargins: option<Insets>
+  layoutMarginsCorners: option<Insets>
+  readableContent: option<Insets>
+  readableContentGuide: option<Insets>
+  systemMinimumLayoutMargins: option<Insets>
+  keyboard: option<Insets>
+  keyboardUndocked: option<Insets>
+  bar: option<Insets>
+shape KeyboardFact
+  guide: option<Rect>
+  occupancy: option<Rect>
+  docked: option<bool>
+  near: option<Edges>
+  away: option<Edges>
+shape ScrollFact
+  adjustedContentInset: Insets
+shape Chrome
+  verticalBarEdge: option<string>
+  sidebarAvailable: option<bool>
+  overscan: option<string>
+shape Box
+  available: bool
+  generation: number
+  frame: option<Rect>
+  observations: option<Observed>
+  keyboard: option<KeyboardFact>
+  scroll: option<ScrollFact>
+  chrome: option<Chrome>
+shape ChainEntry
+  number: option<number>
+  relation: option<string>
+  kinds: string[]
+  frame: option<Rect>
+  insets: option<Insets>
+shape Chain
+  available: bool
+  entries: option<ChainEntry[]>
+shape Unsettled
+  available: bool
+  count: number
+  ids: string[]
+
+// A length as a readout prints it: to a tenth of a point
+fn pt(n: number): string = `${round(n * 10) / 10}`
+// Four insets as CSS lists them, top right bottom left
+fn four(i: Insets): string = `${pt(i.top)} ${pt(i.right)} ${pt(i.bottom)} ${pt(i.left)}`
+fn insetsSaid(o: option<Insets>): string = match o { case some(i) => four(i), case none => "unavailable" }
+fn rectSaid(o: option<Rect>): string = match o { case some(r) => `${pt(r.x)} ${pt(r.y)} ${pt(r.width)}×${pt(r.height)}`, case none => "unavailable" }
+
+// Whether two lengths agree within half a point, D9's tolerance at a device pixel's scale or finer
+fn near(a: number, b: number): bool = max(a - b, b - a) <= 0.5
+fn nearInsets(a: Insets, b: Insets): bool = near(a.top, b.top) and near(a.right, b.right) and near(a.bottom, b.bottom) and near(a.left, b.left)
+fn verdict(ok: bool): string = ok ? "as expected" : "differs"
+fn sameInsets(a: option<Insets>, b: option<Insets>): bool = match a { case some(x) => match b { case some(y) => nearInsets(x, y), case none => false }, case none => false }
+
+// A box's observation of one family, `none` while the box or the family is unavailable
+fn safeOf(b: Box): option<Insets> = match b.observations { case some(o) => o.safeArea, case none => none }
+fn keyboardOf(b: Box): option<Insets> = match b.observations { case some(o) => o.keyboard, case none => none }
+fn undockedOf(b: Box): option<Insets> = match b.observations { case some(o) => o.keyboardUndocked, case none => none }
+fn marginsOf(b: Box): option<Insets> = match b.observations { case some(o) => o.layoutMargins, case none => none }
+fn marginsCornersOf(b: Box): option<Insets> = match b.observations { case some(o) => o.layoutMarginsCorners, case none => none }
+fn cornersOf(b: Box): option<Insets> = match b.observations { case some(o) => o.safeAreaCorners, case none => none }
+fn readableOf(b: Box): option<Insets> = match b.observations { case some(o) => o.readableContent, case none => none }
+fn readableGuideOf(b: Box): option<Insets> = match b.observations { case some(o) => o.readableContentGuide, case none => none }
+fn minimumOf(b: Box): option<Insets> = match b.observations { case some(o) => o.systemMinimumLayoutMargins, case none => none }
+
+// One edge of an observation, or -1 while it is unavailable, which no observation is
+fn topOf(o: option<Insets>): number = match o { case some(i) => i.top, case none => -1 }
+fn rightOf(o: option<Insets>): number = match o { case some(i) => i.right, case none => -1 }
+fn bottomOf(o: option<Insets>): number = match o { case some(i) => i.bottom, case none => -1 }
+fn leftOf(o: option<Insets>): number = match o { case some(i) => i.left, case none => -1 }
+
+// A box's frame in its owner's space, or the empty rectangle where it has none
+fn frameOf(b: Box): Rect = match b.frame { case some(r) => r, case none => Rect(x=0, y=0, width=0, height=0) }
+fn bottomEdge(b: Box): number = frameOf(b).y + frameOf(b).height
+fn rightEdge(b: Box): number = frameOf(b).x + frameOf(b).width
+
+// The top of the keys in a box's owner's space while a docked keyboard occupies the owner, else `otherwise`
+fn keysTopOr(b: Box, otherwise: number): number = match b.keyboard { case some(k) => match k.occupancy { case some(o) => (o.height > 0 ? o.y : otherwise), case none => otherwise }, case none => otherwise }
+
+// The raw insets of the owner's own controller, the first entry of its native chain: what UIKit gives the route's
+// view as its `safeAreaInsets`
+fn ownerRaw(c: Chain): option<Insets> = match c.entries { case some(list) => match list.at(0) { case some(e) => e.insets, case none => none }, case none => none }
+
+// The entries of a native chain, none where it is unavailable
+fn entriesOf(c: Chain): ChainEntry[] = match c.entries { case some(list) => list, case none => [] }
+// The top inset of the nearest entry of `kind`, or of the relational target `kind`, or -1 where there is none
+fn topOfKind(c: Chain, kind: string): number = match entriesOf(c).filter(e => e.kinds.includes(kind) or (match e.relation { case some(r) => r == kind, case none => false })).at(0) { case some(e) => match e.insets { case some(i) => i.top, case none => -1 }, case none => -1 }
+// What a box reads in CSS for that target: its top, or the fallback of 1 where the chain has none
+fn cssTop(c: Chain, kind: string): number = topOfKind(c, kind) < 0 ? 1 : topOfKind(c, kind)
+fn topOfNumber(c: Chain, n: number): number = match entriesOf(c).filter(e => match e.number { case some(m) => m == n, case none => false }).at(0) { case some(e) => match e.insets { case some(i) => i.top, case none => -1 }, case none => -1 }
+
+// A failing expectation stands out
+style Differs
+  color="-exact-system-red"
+
+// A line of a screen: what it reads, the readout, and, when it says what it expects, whether they agree
+component Readout
+  props
+    label: string
+    value: string
+    expected: string
+    ok: bool
+    testId: string
+  view
+    column gap=2 padding-top=6 padding-bottom=6
+      text label font-weight=600
+      text value font-variant-numeric="tabular-nums" testId=`${testId}-value`
+      if expected != ""
+        text `expects ${expected}` font-variant-numeric="tabular-nums" testId=`${testId}-expected`
+        text verdict(ok) class=(ok ? none : Differs) testId=`${testId}-verdict`

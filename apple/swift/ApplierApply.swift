@@ -670,7 +670,9 @@ extension SessionView {
       if let view = views[id] { retireTextArea(self, id, view) }
     #endif
     #if ACCESSIBILITY
-      accessObjects.removeValue(forKey: id)
+      if let element = accessObjects.removeValue(forKey: id)?.1 {
+        containerAccess.remove(ObjectIdentifier(element))
+      }
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
     #endif
@@ -902,7 +904,8 @@ extension SessionView {
     #if NAVIGATION
       func entryPlacement(_ node: UInt32) {
         guard let entry = entryByNode[node], let c = controllers[entry.visit] else { return }
-        let rect = entryContent(entry)
+        // The reported root already carries the controller's offset.
+        let rect: CGRect = acceptsOwner(self, entry.route) ? .zero : entryContent(entry)
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
@@ -1167,3 +1170,4 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func applyTransformDeltaHook<T: UIView>(_: T, _: SceneRevision) {}
 @inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func acceptsOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }

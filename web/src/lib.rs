@@ -21,8 +21,8 @@ pub(crate) mod bindings;
 mod build_entry;
 pub(crate) use build_entry::build_for;
 pub use build_entry::{
-    build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
-    build_with_cold_entries, build_with_page_drawer_for_lab,
+    build_dev, build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
+    build_with_cold_entries, build_with_page_drawer_for_lab, DevSession,
 };
 pub mod build_record;
 pub(crate) mod census;
@@ -1165,7 +1165,11 @@ fn prepare_inner(
             !census.sites.is_empty(),
             census.paint.is_some(),
         );
+        for rule in census.control_paint.values() {
+            layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
+        }
         layout_css.push_str(html_css(&census.pointer.css, HtmlCss::StyleElement).as_ref());
+        layout_css.push_str(html_css(&page.backdrop_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
         if page.destructive_ink {

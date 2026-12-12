@@ -1,3 +1,4 @@
+import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -348,6 +349,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
+  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
     for (const kind of kinds) {
@@ -480,6 +483,37 @@ for (const mode of modes) {
 }
 
 for (const mode of modes) {
+  test(`${mode} keeps the focused editor across the 48-node cold patch threshold`, async () => {
+    for (const labels of [44, 45]) {
+      const source = `component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      if draft != "":
+        text draft testId="echo"
+      input id="entry" value=draft input=edit aria-label="Name"
+` + '      text "x"\n'.repeat(labels);
+      const product = await publish(mode, source);
+      expect(product.html.includes('let coldPatch=false')).toBe(mode === 'release' && labels === 45);
+      await page(mode, product, async p => {
+        await press(p, '#entry');
+        for (const [name, code, number, value] of [
+          ['a', 'KeyA', 65, 'a'], ['b', 'KeyB', 66, 'ab'],
+          ['Backspace', 'Backspace', 8, 'a'], ['Backspace', 'Backspace', 8, ''],
+        ]) {
+          await key(p, name, code, number);
+          expect(await p.evaluate(`(() => {
+            const field = document.getElementById('entry');
+            return [document.activeElement === field, field.value, field.selectionStart,
+              field.selectionEnd, document.querySelector('[data-testid=echo]')?.textContent ?? null];
+          })()`)).toEqual([true, value, value.length, value.length, value || null]);
+        }
+      });
+    }
+  }, 20000);
+
   test(`${mode} cold textarea is a native editor with its complete initial value`, async () => {
     const value = '\nfirst\n<&</textarea>\nlast';
     const source = app + column + `      textarea id="entry" aria-label="Draft" value=${JSON.stringify(value)}\n` +

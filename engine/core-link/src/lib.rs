@@ -35,7 +35,8 @@ pub use tier2::{
     Tier2Promotion,
 };
 
-const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | exact_core_plan::OPTIONAL_DISPLAY;
+const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
+const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | DISPLAY_CHOICES;
 
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
@@ -94,6 +95,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
+        | exact_core_plan::VIEWPORT_MINIMA
         | exact_core_plan::TIMERS
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
@@ -876,7 +878,7 @@ fn emit_for(
         "None"
     };
     let edges: Vec<_> = edges.into_iter().collect();
-    let mut property_mask = choices & exact_core_plan::OPTIONAL_DISPLAY;
+    let mut property_mask = choices & DISPLAY_CHOICES;
     if exact_core_plan::needs_property_words(p) {
         property_mask |= exact_core_plan::PROPERTY_WORDS;
     }
@@ -896,6 +898,12 @@ fn emit_for(
     property_mask |= rows | exact_core_plan::native_bar(p) | exact_core_plan::tabs(p);
     if exact_core_plan::needs_paint_order(&admission.used) {
         property_mask |= exact_core_plan::PAINT_ORDER;
+    }
+    if admission
+        .used
+        .contains_key(exact_core_plan::POSITIONED_VIEWPORT_GEOMETRY)
+    {
+        property_mask |= exact_core_plan::VIEWPORT_MINIMA;
     }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
@@ -918,7 +926,9 @@ fn emit_for(
 }
 
 fn style_choices(p: &Plan) -> u32 {
-    exact_core_plan::guard_calls(p) | exact_core_plan::optional_displays(p)
+    exact_core_plan::guard_calls(p)
+        | exact_core_plan::display_toggles(p)
+        | exact_core_plan::optional_displays(p)
 }
 
 /// The styles reached by the plan's computed bindings, lowered before product link.
@@ -1280,8 +1290,8 @@ fn style_entries(
     } else {
         "bind_style"
     };
-    let optional = choices & exact_core_plan::OPTIONAL_DISPLAY != 0;
-    if painted_edges.is_empty() && !optional {
+    let selected_display = choices & DISPLAY_CHOICES != 0;
+    if painted_edges.is_empty() && !selected_display {
         if computed {
             write!(out, "Some(exact_core_plan::{bind})").unwrap();
         } else {
@@ -1302,7 +1312,7 @@ fn style_entries(
         if !fields.is_empty() {
             write!(out, "{fields} => exact_core_plan::{edge}(p,b,parse), ").unwrap();
         }
-        if optional {
+        if selected_display {
             let display = exact_kernel_style::StyleId::Display as u16;
             write!(
                 out,

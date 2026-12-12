@@ -1,14 +1,12 @@
 //! The page's schema: arguments, input, the publications and messages a page reads
 //! and sends, the actions it presses, and the names a delivery does not carry.
-use exact_game_plant_life::{Args, Drawn as Drift};
-mod exact_game_drift {
-    pub const SEED: u64 = exact_game_plant_life::SEED;
-}
 mod schema {
-    use super::*;
-    include!("../../../web/fixture/examples/schema/body.rs");
     use exact_game_core::Publication;
-    use exact_game_plant_life::{published, Command, Note};
+    use exact_game_plant_life::{
+        self as exact_game_drift, drawn, host, published, Args, Command, Drawn as Drift, Note,
+        AWAY, COMMAND, NOTE, PAGE,
+    };
+    include!("../../../web/fixture/examples/schema/body.rs");
 
     fn row<T: Data>(p: Publication<T>) -> String {
         let (name, value) = p.shape();
@@ -25,26 +23,23 @@ mod schema {
             row(published::CATALOGUE),
             row(published::BACKPACK),
             row(published::SHOWING),
+            row(published::STYLE),
         ];
         println!("export const publications = {{{}}};", rows.join(","));
         let commands = [
-            row(Publication::<u64>::named(exact_game_plant_life::AWAY)),
-            row(Publication::<Command>::named(
-                exact_game_plant_life::COMMAND,
-            )),
-            row(Publication::<u32>::named(exact_game_plant_life::PAGE)),
+            row(Publication::<u64>::named(AWAY)),
+            row(Publication::<Command>::named(COMMAND)),
+            row(Publication::<u32>::named(PAGE)),
+            row(Publication::<drawn::ViewStyle>::named(drawn::STYLE)),
         ];
         println!("export const messagesIn = {{{}}};", commands.join(","));
-        let notes = row(Publication::<Note>::named(exact_game_plant_life::NOTE.name));
+        let notes = row(Publication::<Note>::named(NOTE.name));
         println!("export const messagesOut = {{{notes}}};");
         println!(
             "export const bridgeWire = {};",
             shape(&Vec::<exact_game_web::HostRecord>::shape())
         );
-        println!(
-            "export const actions = {:?};",
-            exact_game_plant_life::host::ACTIONS
-        );
+        println!("export const actions = {:?};", host::ACTIONS);
         main();
     }
 }
