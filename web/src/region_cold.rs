@@ -368,7 +368,9 @@ fn emit(
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
         bridge.push_str(&crate::admission::clock::handoff(timers));
-        retire.push_str("c.clear(h);");
+        retire.push_str(crate::admission::clock::retire(
+            timers.iter().any(|&i| plan.timers[i].frame),
+        ));
     }
     if let Some(hooks) = &page.control_hooks {
         retire.push_str(hooks.retire());
