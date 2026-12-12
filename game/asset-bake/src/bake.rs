@@ -64,7 +64,7 @@ pub struct Work {
 
 /// What a bake writes.
 pub struct Baked {
-    /// Simulation clips, paired by name with curves in model records.
+    /// Simulation clips from model animations and tagged sprite sheets.
     pub clips: Vec<exact_game_clips::Clip>,
     /// Every record the catalogue names, by digest, in digest order.
     pub records: Vec<(u64, Rc<[u8]>)>,
@@ -163,6 +163,7 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
         .filter_map(|(p, b)| kind_of(p).map(|k| (p.as_str(), (k, &b[..]))))
         .collect();
     let mut set: BTreeMap<&str, (Settings, String)> = BTreeMap::new();
+    let mut sheets = BTreeMap::new();
     for (p, b) in inputs.files.iter().filter(|(p, _)| p.ends_with(".import")) {
         let target = &p[..p.len() - ".import".len()];
         let Some((kind, _)) = assets.get(target) else {
@@ -181,7 +182,8 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
             Ok(Err(f)) => faults_at(p, f, &mut refused),
             Ok(Ok(s))
                 if (*kind == Kind::Sound || *kind == Kind::Model)
-                    && (s.grid.is_some()
+                    && (s.aseprite.is_some()
+                        || s.grid.is_some()
                         || !s.rects.is_empty()
                         || s.filter.is_some()
                         || s.whole.is_some()) =>
@@ -202,7 +204,32 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
                     Fault::new("A-setting", message, "remove its `group` setting").at(at(p), 0),
                 );
             }
-            Ok(Ok(s)) => drop(set.insert(target, (s, p.clone()))),
+            Ok(Ok(mut s)) => {
+                if let Some((path, group)) = &s.aseprite {
+                    if s.grid.is_some() || !s.rects.is_empty() || s.whole.is_some() {
+                        refused.push(
+                            Fault::new(
+                                "A-setting",
+                                "Aseprite supplies the picture rectangles".into(),
+                                "keep one rectangle source",
+                            )
+                            .at(at(p), 0),
+                        );
+                        continue;
+                    }
+                    let loaded = file(path)
+                        .ok_or_else(|| "missing JSON export".to_string())
+                        .and_then(|bytes| crate::aseprite::read(bytes, assets[target].1, seeds));
+                    match loaded {
+                        Ok(mut sheet) => {
+                            s.rects = std::mem::take(&mut sheet.rects);
+                            sheets.insert(target, (path.clone(), group.clone(), sheet));
+                        }
+                        Err(why) => refused.push(crate::aseprite::fault(why).at(at(path), 0)),
+                    }
+                }
+                set.insert(target, (s, p.clone()));
+            }
         }
     }
     let kind = |k: u8| {
@@ -480,6 +507,12 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
                 made
             }
         };
+        if let Some((file, _, sheet)) = sheets.get_mut(p) {
+            if let Err(why) = sheet.bind_cells(&made.record) {
+                refused.push(crate::aseprite::fault(why).at(at(file), 0));
+                continue;
+            }
+        }
         memo_out.0.insert(key, made.clone());
         held.push(((*p).to_string(), kind, s, made));
     }
@@ -851,7 +884,14 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
     records.sort_unstable_by_key(|r| r.0);
     records.dedup_by_key(|r| r.0);
     notes.sort_unstable();
-    let mut clips = Vec::<exact_game_clips::Clip>::new();
+    let mut clips = crate::aseprite::clips(
+        sheets
+            .into_iter()
+            .filter(|(picture, _)| named.contains(picture))
+            .map(|(_, row)| row),
+        inputs.hz,
+    )
+    .map_err(|(file, why)| vec![crate::aseprite::fault(why).at(at(&file), 0)])?;
     for (path, _, _, made) in &held {
         for clip in &made.clips {
             if let Some(prior) = clips.iter().find(|c| c.id() == clip.id()) {
