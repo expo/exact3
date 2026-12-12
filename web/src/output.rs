@@ -147,20 +147,17 @@ pub(crate) fn check_document_assets(
         keys.insert(folded(authored), authored.as_str());
         keys.insert(folded(&fp.published_path), fp.published_path.as_str());
     }
-    if let Some(file) = documents
-        .iter()
-        .find_map(|(_, file)| keys.get(&folded(file)))
-    {
-        return Err(refusal(
-            crate::diagnostic::INPUT,
-            format!("Generated document overlaps referenced asset {file}"),
-            "Move the asset or choose a route with a different output path",
-        )
-        .into());
-    }
-    // Also refuse routes whose directory prefix collides with any authored asset file name.
     for (_, doc) in documents {
         let fdoc = folded(doc);
+        if let Some(file) = keys.get(&fdoc) {
+            return Err(refusal(
+                crate::diagnostic::INPUT,
+                format!("Generated document overlaps referenced asset {file}"),
+                "Move the asset or choose a route with a different output path",
+            )
+            .into());
+        }
+        // Also refuse routes whose directory prefix collides with any authored asset file name.
         for (end, _) in fdoc.match_indices('/') {
             if let Some(previous) = keys.get(&fdoc[..end]) {
                 return Err(refusal(
