@@ -47,6 +47,9 @@ export function mount(canvas, options = {}) {
     if (!scheduled) { scheduled = true; requestAnimationFrame(deliver); }
   };
   const { keyTarget, onRecord: _, onError: __, onRefused: ___, ...args } = options;
+  if (options.onMessage) args.onMessage = (topic, value) => {
+    if (!closed && !failed) options.onMessage(topic, value);
+  };
   const opening = open(canvas, { ...args, keyTarget, signal: controller.signal, onPacket: packet, onError: options.onError && report });
   opening.then(opened => { game = opened; started = true; settle(); }, error => { if (!closed) { failed = true; if (!error.reported) report(error); rejectReady(error); } });
   const post = text => {
@@ -64,5 +67,14 @@ export function mount(canvas, options = {}) {
     if (!calling) acknowledge = undefined;
     resolveReady(false);
   };
-  return { ready, post, close };
+  const live = () => {
+    if (closed) throw Error('the world is closed; fix: mount a world before using it');
+    if (!started || !delivered) throw Error('the world is not ready; fix: wait for ready');
+    return game;
+  };
+  return {
+    ready, post, close,
+    async send(topic, payload) { return live().send(topic, payload); },
+    async renderScale(next) { return live().renderScale(next); },
+  };
 }
