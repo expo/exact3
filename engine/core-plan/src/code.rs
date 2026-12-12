@@ -392,12 +392,18 @@ pub(crate) fn string_choice<'a>(
     // A branch inside the guard could bypass these arms with a component prop.
     let (slot, kind) = match guard {
         [(_, Opcode::LoadSlot, slot)] => (slot, exact_plan::TypeKind::Bool),
-        [(_, Opcode::LoadSlot, slot), (_, Opcode::Str, _), (_, Opcode::Eq | Opcode::Ne, _)] => {
+        [(_, Opcode::LoadSlot, slot), (_, Opcode::Str, _), (_, Opcode::Eq | Opcode::Ne, _)]
+        | [(_, Opcode::Str, _), (_, Opcode::LoadSlot, slot), (_, Opcode::Eq | Opcode::Ne, _)] => {
             (slot, exact_plan::TypeKind::String)
         }
         _ => return None,
     };
-    if target != no || *end != ret || p.type_(p.slots.get(*slot as usize)?.ty).kind != kind {
+    let slot = p.slots.get(*slot as usize)?;
+    // Settled derives run before late initialization and outside component instances.
+    if ty.is_some() && (slot.late || slot.owner.is_some()) {
+        return None;
+    }
+    if target != no || *end != ret || p.type_(slot.ty).kind != kind {
         return None;
     }
     let literal = |pc: u64, id: u64| {

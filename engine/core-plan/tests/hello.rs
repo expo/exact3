@@ -660,6 +660,48 @@ fn grid_column_choices_require_a_boolean_guard() {
 }
 
 #[test]
+fn grid_column_choices_read_an_initialized_slot() {
+    let mut plan = compile(include_str!("fixtures/grid-columns.contract"));
+    plan.slots[0].late = true;
+    let wire = Plan::decode(&plan.encode()).unwrap();
+    let missing = admit(&wire).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn grid_column_choices_compare_strings_in_either_order() {
+    for guard in [
+        r#"mode == "wide""#,
+        r#"mode != "wide""#,
+        r#""wide" == mode"#,
+        r#""wide" != mode"#,
+    ] {
+        let mut plan = compile(&format!(
+            r#"component App:
+  state mode = "wide"
+  state other = false
+  view:
+    view display="grid" grid-template-columns=({guard} ? "1fr" : "2fr")
+"#
+        ));
+        let missing = admit(&plan).unwrap().missing;
+        assert!(missing.is_empty(), "{guard}: {missing:?}");
+        plan.slots[0].ty = plan.slots[1].ty;
+        let wire = Plan::decode(&plan.encode()).unwrap();
+        let missing = admit(&wire).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{guard}: {missing:?}"
+        );
+    }
+}
+
+#[test]
 fn grid_column_choices_check_the_derive_type() {
     let plan = compile(include_str!("fixtures/grid-columns.contract"));
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
