@@ -309,3 +309,38 @@ component App
         );
     }
 }
+
+#[test]
+fn request_context_reasks_without_changing_resource_identity() {
+    let plan = contract::compile(include_str!(
+        "../../tests/fixtures/request-context.contract"
+    ))
+    .unwrap();
+    let mut session = crate::tests::boot(&plan, 7, Constraints::new(20480, 40960)).unwrap();
+    let mut ask = |action: Option<&str>, key, rev, current| {
+        if let Some(name) = action {
+            let index = plan
+                .actions
+                .iter()
+                .position(|a| plan.str(a.name) == name)
+                .unwrap();
+            session.action(ActionsId(index as u32), &[]).unwrap();
+        }
+        assert_eq!(session.is_resource_current(0), current);
+        let [work] = session.take_calls().try_into().ok().expect("one request");
+        assert_eq!(
+            Value::from_bytes(&work.call.args).unwrap(),
+            Value::list(vec![Value::Number(key), Value::Number(rev)])
+        );
+        session
+            .settle_work(work.capability, Some(Value::Number(7.)))
+            .unwrap();
+        assert!(session.is_resource_current(0));
+        while let Some(revision) = session.take_revision() {
+            session.acknowledge(revision.epoch).unwrap();
+        }
+    };
+    ask(None, 1., 0., false);
+    ask(Some("reload"), 1., 1., true);
+    ask(Some("next"), 2., 1., false);
+}

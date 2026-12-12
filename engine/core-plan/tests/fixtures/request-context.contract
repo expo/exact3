@@ -1,0 +1,10 @@
+component App:
+  state key = 1
+  state rev = 0
+  resource item = read(key) with rev as shape number
+  action reload:
+    rev = rev + 1
+  action next:
+    key = key + 1
+  view:
+    text item.toString()

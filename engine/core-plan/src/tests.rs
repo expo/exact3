@@ -190,6 +190,12 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
             })
             .filter(|key| support::keys().any(|name| name == key)),
     );
+    let plan =
+        contract::compile(include_str!("../tests/fixtures/request-context.contract")).unwrap();
+    let report = admit(&plan).unwrap();
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
+    assert_eq!(report.used.get("resources.context"), Some(&1));
+    keys.insert("resources.context".into());
     let source = include_str!("../tests/fixtures/declared-source.contract");
     let plan = contract::compile(source).unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
