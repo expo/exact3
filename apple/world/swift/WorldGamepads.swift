@@ -131,7 +131,9 @@ final class WorldGamepads {
           changes.append((pad, .init(stamp: Stamp(at: at, order: .max), kind: .left), at))
         }
       }
-      return pads.flatMap { $0.inbox.transfers.map { (at: $0.at, mask: $0.mask) } }
+      return pads.flatMap {
+        $0.inbox.transfers.map { (at: $0.at, unseen: $0.unseen, observed: $0.observed) }
+      }
     }
     // A callback left on its former queue may predate another pad’s
     // profile time. Only callbacks ahead of it on that queue inherit
@@ -152,7 +154,13 @@ final class WorldGamepads {
       switch edge.kind {
       case .button(let index, let down):
         let bit = UInt32(1) << index
-        if pad.controller != nil, transfers.contains(where: { $0.at < time && $0.mask & bit != 0 })
+        if pad.controller != nil,
+          transfers.contains(where: { move in
+            guard move.at < time else { return false }
+            if move.unseen & bit != 0 { return true }
+            guard let level = move.observed[index] else { return false }
+            return level.pending && level.at < time
+          })
         {
           continue
         }
@@ -202,10 +210,8 @@ final class WorldGamepads {
       let start: TimeInterval
       var at = ProcessInfo.processInfo.systemUptime
       var before: UInt32 = 0
-      var first: [UInt8: TimeInterval] = [:]
+      var observed: [UInt8: (at: TimeInterval, pending: Bool)] = [:]
       var unseen: UInt32 = 0
-      var uncertain: UInt32 = 0
-      var mask: UInt32 { unseen | uncertain }
       var nextStart: TimeInterval?
       var depth = 1
       weak var controller: GCController?
@@ -260,10 +266,12 @@ final class WorldGamepads {
             input.registration = nil
             // Setters nested before a departure share the outgoing queue.
             // Each return leaves the next setter on the queue just installed.
-            if let outer = input.assignments.last, outer.nextStart == nil {
-              input.observeLevels(actual, for: outer)
-              outer.depth += 1
-              return
+            if let outer = input.assignments.last {
+              input.observeLevels(actual, for: outer, at: ProcessInfo.processInfo.systemUptime)
+              if outer.nextStart == nil {
+                outer.depth += 1
+                return
+              }
             }
           } else {
             guard let current = input.assignments.last else { return }
@@ -398,10 +406,22 @@ final class WorldGamepads {
       finishMove(to: stream, levels: levels ?? captured)
     }
 
-    fileprivate func observeLevels(_ actual: UInt32, for move: ButtonClock.Move) {
-      // A nested setter can be the only observer of a pending press.
-      move.before = actual
-      move.unseen |= parity ^ actual
+    fileprivate func observeLevels(
+      _ actual: UInt32, for move: ButtonClock.Move, at: TimeInterval? = nil
+    ) {
+      if move.nextStart == nil {
+        move.before = actual
+        move.unseen |= parity ^ actual
+        return
+      }
+      // A nested sample can reveal another change after earlier callbacks
+      // drained. It cannot hold back a peer event from before that sample.
+      var unresolved = (parity ^ actual) & ~move.unseen
+      while unresolved != 0 {
+        let index = UInt8(unresolved.trailingZeroBitCount)
+        unresolved &= unresolved - 1
+        if move.observed[index] == nil { move.observed[index] = (at ?? checkpoint.nextUp, true) }
+      }
     }
 
     fileprivate func beginMove(_ move: ButtonClock.Move, levels actual: UInt32) {
@@ -429,21 +449,16 @@ final class WorldGamepads {
         transfers.removeAll { $0 === move }
         return
       }
-      // A change between notifications can belong to either queue.
-      // The first callback after the move settles which one.
-      var unresolved = (parity ^ actual) & ~move.unseen
-      for index in move.first.keys { unresolved &= ~(1 << index) }
-      move.uncertain |= unresolved
+      observeLevels(actual, for: move)
     }
 
     // A polled or reclaimed button no longer waits for callbacks from
     // the old handler. Other buttons keep their own pending changes.
-    private func retireHandler(_ index: UInt8, at time: TimeInterval) {
+    private func retireHandler(_ index: UInt8) {
       let bit = UInt32(1) << index
       for move in transfers {
-        if move.nextStart != nil { move.first[index] = time }
+        if move.nextStart != nil { move.observed[index] = (0, false) }
         move.unseen &= ~bit
-        move.uncertain &= ~bit
       }
     }
 
@@ -452,7 +467,7 @@ final class WorldGamepads {
         let start = clock.record(ProcessInfo.processInfo.systemUptime, on: nil)
         let subscription = Subscription(source: source, start: start)
         if subscriptions.updateValue(subscription, forKey: index) != nil {
-          retireHandler(index, at: start.at)
+          retireHandler(index)
         }
         late &= ~(1 << index)
         // Mark the subscription on the queue itself. A pending press keeps
@@ -492,7 +507,7 @@ final class WorldGamepads {
           // subscription even if the profile still has an older timestamp.
           let time = max(at, subscription?.start.at ?? activated)
           stamp = clock.record(time, on: queue, input: self)
-          if source == nil { retireHandler(index, at: stamp.at) }
+          if source == nil { retireHandler(index) }
         }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
@@ -508,17 +523,12 @@ final class WorldGamepads {
             } else if move.nextStart == nil {
               move.unseen &= ~bit
               move.before = (move.before & ~bit) | (captured & bit)
-            } else if move.nextStart == stamp.start || move.uncertain & bit != 0,
-              stamp.at > move.at, stamp.at < move.first[index, default: .infinity]
+            } else if move.nextStart == stamp.start || move.observed[index]?.pending == true,
+              stamp.at > move.at, stamp.start < (move.observed[index]?.at ?? .infinity)
             {
-              // Only the immediate successor can reveal a missed change
-              // on this queue. Later assignments can settle an existing wait.
-              move.first[index] = stamp.at
-              if down == (move.before & bit != 0) {
-                move.uncertain |= bit
-              } else {
-                move.uncertain &= ~bit
-              }
+              // Each queue is serial. Only a callback from an earlier
+              // assignment can supersede its first report for this button.
+              move.observed[index] = (stamp.start, down == (move.before & bit != 0))
             }
           }
         }

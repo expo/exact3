@@ -456,6 +456,7 @@ grow = [
   [10, "Keep each button subscription’s start so an unchanged profile timestamp cannot hide a release in a new view (LLP 1226.002 D3)."],
   [14, "Count nested setters so each controller departure starts on the queue the last setter installed (LLP 1226.002 D3)."],
   [7, "Keep pending button changes seen by nested setters until their callbacks arrive (LLP 1226.002 D3)."],
+  [10, "Resolve a sampled button change only from controller queues assigned by the time of the sample (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

@@ -680,7 +680,7 @@ struct WorldGamepadsTests {
     world.expectOnePerTick(input, [[0: [], 1: [0]]])
   }
 
-  enum Join { case queue, afterRelease, beforeRelease, unchangedAfterRelease }
+  enum Join: CaseIterable { case queue, afterRelease, beforeRelease, unchangedAfterRelease }
 
   @MainActor static func handoffWithJoin(_ join: Join) {
     let old = DispatchQueue(label: "old")
@@ -816,7 +816,9 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false])
   }
 
-  @MainActor static func nestedPriorTap(drain: Bool) {
+  enum PriorTap: CaseIterable { case pending, drained, repress }
+
+  @MainActor static func nestedPriorTap(_ tap: PriorTap) {
     let old = DispatchQueue(label: "old")
     let middle = DispatchQueue(label: "middle")
     let temporary = DispatchQueue(label: "temporary")
@@ -830,20 +832,27 @@ struct WorldGamepadsTests {
       if note.isPrior && controller.handlerQueue === old && !button.isPressed {
         button.setValue(1)
         controller.handlerQueue = middle
-      } else if drain && note.isPrior && controller.handlerQueue === old {
+      } else if tap != .pending && note.isPrior && controller.handlerQueue === old {
         resumeAndDrain(old)
         old.suspend()
+        if tap == .repress { button.setValue(0) }
       } else if !note.isPrior && controller.handlerQueue === middle {
         controller.handlerQueue = temporary
-        button.setValue(0)
+        button.setValue(tap == .repress ? 1 : 0)
       }
     }
     pad.handlerQueue = .init(label: "final")
     token.invalidate()
     middle.sync {}
     resumeAndDrain(temporary)
-    defer { if drain { old.resume() } }
-    if !drain {
+    if tap == .repress {
+      world.expectOnePerTick(input, [[0: [5]]])
+      resumeAndDrain(old)
+      world.expectOnePerTick(input, [[0: []], [0: [5]]])
+      return
+    }
+    defer { if tap == .drained { old.resume() } }
+    if tap == .pending {
       input.sample()
       precondition(world.taps.isEmpty)
       resumeAndDrain(old)
@@ -935,7 +944,7 @@ struct WorldGamepadsTests {
       ])
   }
 
-  @MainActor static func releaseBetweenMoves() {
+  @MainActor static func releaseBetweenMoves(nested: Bool) {
     let idle = DispatchQueue(label: "idle")
     let middle = DispatchQueue(label: "middle")
     let active = DispatchQueue(label: "active")
@@ -947,12 +956,19 @@ struct WorldGamepadsTests {
     idle.suspend()
     defer { idle.resume() }
     middle.suspend()
+    let change: @MainActor @Sendable () -> Void = {
+      b.extendedGamepad!.buttonA.setValue(0)
+      other.sync {}
+      a.extendedGamepad!.buttonA.setValue(1)
+      a.handlerQueue = active
+      a.extendedGamepad!.buttonA.setValue(0)
+    }
+    let token = a.observe(\.handlerQueue, options: [.new]) { controller, _ in
+      if nested && controller.handlerQueue === middle { MainActor.assumeIsolated { change() } }
+    }
     a.handlerQueue = middle
-    b.extendedGamepad!.buttonA.setValue(0)
-    other.sync {}
-    a.extendedGamepad!.buttonA.setValue(1)
-    a.handlerQueue = active
-    a.extendedGamepad!.buttonA.setValue(0)
+    token.invalidate()
+    if !nested { change() }
     active.sync {}
     // Only A’s release depends on the press waiting on the middle queue.
     world.expectOnePerTick(input, [[1: []]])
@@ -1056,7 +1072,7 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false, true, false])
   }
 
-  enum QueueChange {
+  enum QueueChange: CaseIterable {
     case subscribeBeforePress, nestedBeforePress, subscribeAfterPress, joinAfterPress
   }
 
@@ -1306,19 +1322,16 @@ struct WorldGamepadsTests {
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: false)
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: true)
     }
-    handoffWithJoin(.queue)
-    handoffWithJoin(.afterRelease)
-    handoffWithJoin(.unchangedAfterRelease)
-    handoffWithJoin(.beforeRelease)
+    for join in Join.allCases { handoffWithJoin(join) }
     nestedMove()
-    nestedPriorTap(drain: false)
-    nestedPriorTap(drain: true)
+    for tap in PriorTap.allCases { nestedPriorTap(tap) }
     nestedReturn(pressOnOriginal: false)
     nestedReturn(pressOnOriginal: true)
     earlyMarker(repress: true)
     earlyMarker(repress: false)
     delayedSetterTap()
-    releaseBetweenMoves()
+    releaseBetweenMoves(nested: false)
+    releaseBetweenMoves(nested: true)
     idleOuterQueue(repress: false)
     idleOuterQueue(repress: true)
     for drainDuringPrior in [false, true] {
@@ -1326,10 +1339,7 @@ struct WorldGamepadsTests {
       nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: true)
     }
     repeatedReturn()
-    stampedJoin(.joinAfterPress)
-    stampedJoin(.subscribeBeforePress)
-    stampedJoin(.nestedBeforePress)
-    stampedJoin(.subscribeAfterPress)
+    for change in QueueChange.allCases { stampedJoin(change) }
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)
