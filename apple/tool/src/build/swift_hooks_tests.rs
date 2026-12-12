@@ -602,3 +602,24 @@ component App
         assert_eq!(out.contains("keepsViewportHeight"), keeps, "{attribute}");
     }
 }
+
+#[test]
+fn fit_sheet_keeps_owner_and_refreshes_its_measurement_only_on_selected_routes() {
+    let mut hooks = SwiftHooks {
+        window_host: true,
+        modal_sheets: true,
+        route_detents: vec![(2, vec!["large".into()])],
+        ..Default::default()
+    };
+    hooks.owner.enabled = true;
+    let mut output = String::new();
+    hooks.emit(&mut output);
+    assert!(!output.contains("refreshFitDetents"));
+    hooks
+        .route_detents
+        .push((3, vec!["fit-content".into(), "large".into()]));
+    output.clear();
+    hooks.emit(&mut output);
+    assert!(output.contains("refreshFitDetents") && output.contains("invalidateDetents()"));
+    assert!(output.contains("[3] as [UInt32]") && output.contains("Bool { route != 0 }"));
+}

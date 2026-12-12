@@ -161,6 +161,8 @@ grow = [
   [2, "Publish checked background images and select the development CSS name where used."],
   [71, "Publish SVG pattern geometry as checked length attributes during first paint and live updates."],
   [19, "Observe the reduced-motion media query for selected viewport reads."],
+  [-20, "Publish inherited owner lengths and typed keyboard fallbacks (LLP 1245.000 S3)."],
+  [4, "Include development CSS names only for owner edges used by the page (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -428,6 +430,8 @@ grow = [
   [59, "Expose mounted route allocations through the navigation C ABI (LLP 1245.000 S3)."],
   [262, "Report controller allocations and apply keyboard and scroll clearance on selected plans (LLP 1245.000 S3)."],
   [5, "Refresh cover insets without a scene and deduct clearance below the session (LLP 1245.000 S3)."],
+  [20, "Refresh fit detents after content geometry changes and select keyboard readers (LLP 1245.000 S3)."],
+  [32, "Carry the gap below the session into the same resize as keyboard height (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -662,6 +666,8 @@ grow = [
   [104, "Prove the literal display choices of a conditional slot assignment and select the proof in products that use it (LLP 1190)."],
   [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
   [88, "Link both grid templates, retain their bindings across token edits and bound automatic rows by the fewest columns (LLP 1190 C7)."],
+  [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
+  [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -1461,6 +1467,7 @@ grow = [
   [48, "Share mounted owner bounds with the transactional layout driver (LLP 1245.000 S3)."],
   [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
   [-4, "Ask for the grid node’s column count without retaining a single template ID on each box (LLP 1190 C7)."],
+  [5, "Record session placement alongside the raw keyboard height in the layout environment (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -1617,6 +1624,8 @@ grow = [
   [887, "Implement P9-gated (--cfg exact_dialogs) native <dialog> / alertdialog closed-state hiding (FLAG_DIALOG_ROOT), incremental EXDG dialog tail with projection dirty tracking, declarative invokers, imperative showModal/close with Close events, stacked modal chains, P9 ExactDialogHost/ExactDialogHostStub with DialogNative JNI isolation, AlertDialog list+message/prompt-field/outside-touch interception, sheet ExactFieldHost, API 33+ predictive Back, and hostless dialog tests in android/hybrid."],
   [172, "Fix Android hybrid P0/P1 dialog refusal/stale-snapshot invokers, UTF-16 JNI strings, session-owned Tier2Shaper JNI wiring, and empty EXGL glyph removal."],
   [217, "Fix Android P2 video stack Z-order/position/error redaction, ExactWorldHost boot-order postMessage state, and RAII ScopedEnv/JniWakeBox exception guards."],
+  [100, "Apply the declared keyboard policy to system bars and IME samples in one turn (LLP 1245.000 S3)."],
+  [5, "Report bottom clearance from native placement and content resize (LLP 1245.000 S3)."],
 ]
 
 [[piece]]

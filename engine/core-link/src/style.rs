@@ -308,7 +308,8 @@ fn set(
             || (box_property.is_some()
                 && lower.contains("-exact-")
                 && !lower.contains("env(-exact-")
-                && !lower.contains("var(--exact-safe-area-inset-"))
+                && !lower.contains("var(--exact-safe-area-inset-")
+                && !lower.contains(exact_kernel_style::style::env::KEYBOARD_BOTTOM))
             || (!fixed_family_token
                 && exact_kernel_style::style::theme::names(text.trim())
                 && exact_kernel_style::style::roles::role(text).is_none())
