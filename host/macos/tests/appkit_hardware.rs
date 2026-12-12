@@ -1487,5 +1487,8 @@ mod mail;
 #[path = "reader/mod.rs"]
 mod reader;
 
+#[path = "menus/mod.rs"]
+mod menus;
+
 #[path = "tabs/mod.rs"]
 mod tabs;

@@ -1840,6 +1840,7 @@ grow = [
   [8, "Restrict menu actions to attached commands of the key window (LLP 1253.001)."],
   [225, "Present plain single-selection tab rows as native segmented controls (LLP 1258.001)."],
   [48, "Show choice state on AppKit buttons and report it to accessibility (LLP 1258.001)."],
+  [-26, "Share shortcut decoding and reuse existing AppKit menus (LLP 1253.001)."],
 ]
 
 [[piece]]

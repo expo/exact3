@@ -1,0 +1,19 @@
+component Commands:
+  state flag = false
+  action toggle:
+    flag = !flag
+  view:
+    column width=400 height=400:
+      button -exact-menu="edit" aria-label="Mark read" aria-keyshortcuts="Meta+Enter" press=toggle testId="mark":
+        text "Read"
+      button -exact-menu="app" aria-label="Mailboxes" press=toggle:
+        text "Mailboxes"
+      button -exact-menu="window" aria-label="Next message" aria-keyshortcuts="Alt+ArrowDown F12" press=toggle:
+        text "Next message"
+      button -exact-menu="dock file" aria-label="Export" press=toggle:
+        text "Export"
+      button -exact-menu="help" aria-label="Commands" press=toggle:
+        text "Commands"
+      button -exact-menu="view" aria-label="Show unread" aria-checked=flag press=toggle:
+        text "Unread"
+      text (flag ? "Flagged" : "Unflagged")

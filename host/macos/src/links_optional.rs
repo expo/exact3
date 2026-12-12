@@ -405,50 +405,12 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
   }
   return (nextPart(), nextPart(), nextPart())
 }
-private func parseAriaShortcutChord(_ raw: String) -> (MacKeyChord, String, NSEvent.ModifierFlags)? {
-  let first = raw.split(separator: " ").first.map(String.init) ?? ""
-  guard !first.isEmpty else { return nil }
-  let parts = first.split(separator: "+").map(String.init)
-  guard let keyPart = parts.last, !keyPart.isEmpty else { return nil }
-  var cmd = false
-  var shift = false
-  var opt = false
-  var ctrl = false
-  var mods: NSEvent.ModifierFlags = []
-  for mod in parts.dropLast() {
-    switch mod.lowercased() {
-    case "meta", "cmd", "command":
-      cmd = true
-      mods.insert(.command)
-    case "shift":
-      shift = true
-      mods.insert(.shift)
-    case "alt", "option":
-      opt = true
-      mods.insert(.option)
-    case "control", "ctrl":
-      ctrl = true
-      mods.insert(.control)
-    default:
-      break
-    }
-  }
-  let key = keyPart.lowercased()
-  let chord = MacKeyChord(key: key, command: cmd, shift: shift, option: opt, control: ctrl)
-  return (chord, key, mods)
-}
 private func macMenuTitleForPlacement(_ raw: String) -> String? {
-  let first = raw.split(separator: " ").first.map(String.init) ?? ""
-  switch first.lowercased() {
-  case "", "none", "dock", "status": return nil
-  case "file": return "File"
-  case "edit": return "Edit"
-  case "view": return "View"
-  case "go": return "Go"
-  case "window": return "Window"
-  case "help": return "Help"
-  case "app", "about": return ProcessInfo.processInfo.processName
-  default: return first
+  guard let id = raw.split(whereSeparator: \.isWhitespace).first(where: { $0 != "dock" }) else { return nil }
+  switch id {
+  case "none", "status": return nil
+  case "app", "about": return ""
+  default: return id.capitalized
   }
 }
 @MainActor func syncAppMenuCommands(
@@ -477,30 +439,26 @@ private func macMenuTitleForPlacement(_ raw: String) -> String? {
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
     let enabled = (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
       && ((menu?.flags ?? 0) & 1) == 0
-    var item: MacProjectedMenuItem?
-    var keys = ""
-    if let menu {
-      let spec = stringBytes {
+    let spec = menu.map { _ in
+      decodeLenPrefixed3(stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.menucommand.rawValue, UInt64(id), $0)
-      }
-      let (placement, keyStr, title) = decodeLenPrefixed3(spec)
-      keys = keyStr
-      if let menuTitle = macMenuTitleForPlacement(placement) {
-        let parsed = parseAriaShortcutChord(keyStr)
-        let label = title.isEmpty ? snapshot.name(id) : title
-        item = MacProjectedMenuItem(
-          menuTitle: menuTitle, title: label.isEmpty ? "Command" : label, nodeId: id,
-          keyEquivalent: parsed?.1 ?? "", modifiers: parsed?.2 ?? [], enabled: enabled,
-          checked: (menu.flags & 2) != 0, isSeparator: false, toolTip: "")
-      }
+      })
     }
-    if shortcut != nil {
-      keys = stringBytes {
+    let keys = shortcut.map { _ in
+      stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.shortcut.rawValue, UInt64(id), $0)
       }
+    } ?? spec?.1 ?? ""
+    let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) }
+    var item: MacProjectedMenuItem?
+    if let menu, let (placement, _, title) = spec, let menuTitle = macMenuTitleForPlacement(placement) {
+      let label = title.isEmpty ? snapshot.name(id) : title
+      item = MacProjectedMenuItem(
+        menuTitle: menuTitle, title: label.isEmpty ? "Command" : label, nodeId: id,
+        keyEquivalent: chords.first?.key ?? "", modifiers: chords.first?.modifiers ?? [], enabled: enabled,
+        checked: (menu.flags & 2) != 0, isSeparator: false, toolTip: "")
     }
-    let chords = enabled ? keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) } : []
-    return MacMenuHost.Command(nodeId: id, item: item, chords: chords)
+    return MacMenuHost.Command(nodeId: id, item: item, chords: enabled ? chords : [])
   }
   if updated { menuHost.publishCommands() }
 }
