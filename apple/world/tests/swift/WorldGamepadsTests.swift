@@ -115,8 +115,7 @@ struct WorldGamepadsTests {
     let center = NotificationCenter()
     let background = DispatchQueue(label: "controller-events")
     let pad = controller(on: background)
-    let world = World()
-    let input = connect(world, center, [pad])
+    let (world, input) = connect([pad], center: center)
     defer { withExtendedLifetime(input) {} }
     let button = pad.extendedGamepad!.rightShoulder
     button.setValue(1)
@@ -134,10 +133,8 @@ struct WorldGamepadsTests {
     button.setValue(1)
     var previous: [Bool] = []
     button.pressedChangedHandler = { _, _, down in previous.append(down) }
-    let first = World()
-    let second = World()
-    let one = connect(first, center, [pad])
-    let two = connect(second, center, [pad])
+    let (first, one) = connect([pad], center: center)
+    let (second, two) = connect([pad], center: center)
     queue.suspend()
     button.setValue(0)
     button.setValue(1)
@@ -162,9 +159,11 @@ struct WorldGamepadsTests {
     return pad
   }
 
-  @MainActor private static func connect(_ pads: [GCController]) -> (World, WorldGamepads) {
+  @MainActor private static func connect(
+    _ pads: [GCController], center: NotificationCenter = NotificationCenter()
+  ) -> (World, WorldGamepads) {
     let world = World()
-    return (world, connect(world, NotificationCenter(), pads))
+    return (world, connect(world, center, pads))
   }
 
   @MainActor private static func connect(
@@ -210,14 +209,11 @@ struct WorldGamepadsTests {
     let independent = DispatchQueue(label: "independent")
     precondition(independent.sync { clock.record(2, on: independent).at } == 2)
 
-    let center = NotificationCenter()
-    let a = GCController.withExtendedGamepad()
+    let a = Self.controller(on: DispatchQueue(label: "original"))
     let b = GCController.withExtendedGamepad()
-    a.handlerQueue = DispatchQueue(label: "original")
     let south = a.extendedGamepad!.buttonA
     south.setValue(1)
-    let world = World()
-    let input = connect(world, center, [a, b])
+    let (world, input) = connect([a, b])
     a.handlerQueue = queue
     b.handlerQueue = queue
     precondition(world.buttons == [0: [0]])
@@ -260,13 +256,11 @@ struct WorldGamepadsTests {
     let pad = GCController.withExtendedGamepad()
     let button = pad.extendedGamepad!.rightShoulder
     button.setValue(1)
-    let first = World()
-    let second = World()
-    let one = connect(first, center, [pad])
+    let (first, one) = connect([pad], center: center)
     precondition(first.taps == [true])
     button.pressedChangedHandler = nil
     button.setValue(0)
-    let two = connect(second, center, [pad])
+    let (second, two) = connect([pad], center: center)
     one.sample()
     two.sample()
     precondition(first.taps == [true, false] && second.taps.isEmpty)
@@ -350,17 +344,15 @@ struct WorldGamepadsTests {
     let active = DispatchQueue(label: "active")
     let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
-    let first = World()
-    let second = World()
     let center = NotificationCenter()
-    let one = connect(first, center, [pad])
+    let (first, one) = connect([pad], center: center)
     old.suspend()
     defer { old.resume() }
     if pending { button.setValue(1) }
     pad.handlerQueue = active
     button.pressedChangedHandler = nil
     if !pending { button.setValue(1) }
-    let two = connect(second, center, [pad])
+    let (second, two) = connect([pad], center: center)
     one.sample()
     precondition(first.taps == [true] && second.taps == [true])
     button.setValue(0)
@@ -377,9 +369,8 @@ struct WorldGamepadsTests {
     let button = pad.extendedGamepad!.rightShoulder
     if held { button.setValue(1) }
     let center = NotificationCenter()
-    let first = World()
+    let (first, one) = connect([pad], center: center)
     let second = World()
-    let one = connect(first, center, [pad])
     var two: WorldGamepads?
     button.pressedChangedHandler = nil
     old.suspend()
@@ -411,9 +402,8 @@ struct WorldGamepadsTests {
     let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     let center = NotificationCenter()
-    let first = World()
+    let (first, one) = connect([pad], center: center)
     let second = World()
-    let one = connect(first, center, [pad])
     var two: WorldGamepads?
     old.suspend()
     middle.suspend()
@@ -449,14 +439,12 @@ struct WorldGamepadsTests {
     let pad = controller(on: queue)
     let center = NotificationCenter()
     let button = pad.extendedGamepad!.buttonA
-    let first = World()
-    let second = World()
-    let one = connect(first, center, [pad])
+    let (first, one) = connect([pad], center: center)
     queue.suspend()
     button.setValue(1)
     button.pressedChangedHandler = nil
     button.setValue(0)
-    let two = connect(second, center, [pad])
+    let (second, two) = connect([pad], center: center)
     resumeAndDrain(queue)
     one.sample()
     two.sample()
