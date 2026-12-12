@@ -1097,13 +1097,13 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false, true, false])
   }
 
-  @MainActor static func stampedJoin() {
+  @MainActor static func stampedJoin(shared: Bool) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let new = DispatchQueue(label: "new")
     a.handlerQueue = old
-    b.handlerQueue = DispatchQueue(label: "other")
+    b.handlerQueue = shared ? old : DispatchQueue(label: "other")
     let clock = WorldGamepads.ButtonClock()
     let first = WorldGamepads.Buttons(clock, [])
     let second = WorldGamepads.Buttons(clock, [])
@@ -1113,6 +1113,31 @@ struct WorldGamepadsTests {
       withExtendedLifetime(second) {}
       one.invalidate()
       two.invalidate()
+    }
+    if shared {
+      // B marks a subscription before A’s press. A’s release on the
+      // next queue must follow that press even with one profile time.
+      let time = ProcessInfo.processInfo.systemUptime
+      let source = WorldGamepads.Buttons.Source()
+      first.listen(0, to: source)
+      old.suspend()
+      let join = b.observe(\.handlerQueue, options: [.prior]) { _, note in
+        if note.isPrior { second.listen(1, to: .init()) }
+      }
+      let move: @MainActor @Sendable () -> Void = { b.handlerQueue = .init(label: "peer") }
+      let press = a.observe(\.handlerQueue, options: [.prior]) { _, note in
+        guard note.isPrior else { return }
+        MainActor.assumeIsolated { move() }
+        old.async { first.capture(0, down: true, at: time, from: source, on: new) }
+      }
+      a.handlerQueue = new
+      press.invalidate()
+      join.invalidate()
+      new.sync { first.capture(0, down: false, at: time, from: source, on: new) }
+      old.resume()
+      old.sync {}
+      precondition(first.snapshot().count == 2 && first.held == 0)
+      return
     }
     // The profile timestamps a press on A’s new queue before B joins
     // A’s old queue. B’s assignment cannot advance the press.
@@ -1317,7 +1342,8 @@ struct WorldGamepadsTests {
       nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: true)
     }
     repeatedReturn()
-    stampedJoin()
+    stampedJoin(shared: false)
+    stampedJoin(shared: true)
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)

@@ -189,7 +189,9 @@ final class WorldGamepads {
     // to the timestamp and queue registrations hold that view’s lock.
     fileprivate final class Stream: @unchecked Sendable {
       var last: TimeInterval = 0
-      var joined: TimeInterval = 0
+      // A departure must allow for every earlier assignment or subscription
+      // on this queue. Only the ones that have run affect a callback.
+      var reserved: TimeInterval = 0
       var floor: TimeInterval = 0
     }
     private let key = DispatchSpecificKey<Stream>()
@@ -200,7 +202,6 @@ final class WorldGamepads {
       let start: TimeInterval
       var at = ProcessInfo.processInfo.systemUptime
       var before: UInt32 = 0
-      var subscribed: TimeInterval = 0
       var first: [UInt8: TimeInterval] = [:]
       var unseen: UInt32 = 0
       var uncertain: UInt32 = 0
@@ -379,14 +380,12 @@ final class WorldGamepads {
       transfers.append(move)
     }
 
-    // Reserve room before the new assignment for callbacks that another
-    // controller could have queued while this setter was in progress.
     fileprivate func confirmMove(to destination: ButtonClock.Stream) {
       guard let move = assignments.last, move.nextStart == nil, move.stream !== destination
       else { return }
-      checkpoint = max(move.at, move.stream.joined.nextUp, move.subscribed)
+      checkpoint = max(move.at, move.stream.reserved)
       move.nextStart = checkpoint
-      destination.joined = max(destination.joined, checkpoint)
+      destination.reserved = max(destination.reserved, checkpoint.nextUp)
       clock.mark(move)
     }
 
@@ -424,7 +423,7 @@ final class WorldGamepads {
         // Mark the subscription on the queue itself. A pending press keeps
         // its deadline, and a later callback on any button follows the sample.
         for move in transfers where move.nextStart == nil {
-          move.subscribed = start.at
+          move.stream.reserved = max(move.stream.reserved, start.at)
           move.old.async { [weak clock, stream = move.stream] in
             clock?.lock.withLock { stream.floor = max(stream.floor, start.at) }
           }
