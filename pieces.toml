@@ -416,6 +416,7 @@ grow = [
   [7, "Restore button levels in freed Apple input slots after a burst (LLP 1226.002 D3)."],
   [2, "Keep Apple button sampling independent of later axis reads (LLP 1226.002 D3)."],
   [12, "Retire stale Apple controller callbacks when a shared handler changes owners (LLP 1226.002 D3)."],
+  [19, "Preserve button order across controllers sharing an Apple handler queue (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

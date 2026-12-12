@@ -156,6 +156,14 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func handoff() {
+    // Writable profiles may report zero. Exercise the profile times for a
+    // press at 1, a release at 2 and a stick update at 3 before callbacks.
+    let clock = WorldGamepads.ButtonClock()
+    let press = clock.record(3)
+    let release = clock.record(2)
+    precondition(press.at == 3 && release.at == 3 && press < release)
+    precondition(clock.record(4).at == 4)
+
     let center = NotificationCenter()
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
@@ -167,9 +175,11 @@ struct WorldGamepadsTests {
     let world = World()
     let input = connect(world, center, [a, b])
     precondition(world.buttons == [0: [0]])
+    queue.suspend()
     b.extendedGamepad!.buttonA.setValue(1)
-    queue.sync {}
     south.setValue(0)
+    b.extendedGamepad!.leftThumbstick.xAxis.setValue(0.5)
+    queue.resume()
     queue.sync {}
     // The earlier press must use the only slot. A release first would
     // let the action go up for one tick and turn a handoff into a jump.
@@ -178,7 +188,7 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: [0], 1: [0]])
     world.slots = 1
     input.sample()
-    precondition(world.buttons == [0: [], 1: [0]])
+    precondition(world.buttons == [0: [], 1: [0]] && world.axes[1]?[0] == 0.5)
 
     // Both callbacks run on one queue. A sample can see any prefix of
     // that queue, but never the later release alone.

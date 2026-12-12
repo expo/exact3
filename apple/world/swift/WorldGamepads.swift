@@ -87,7 +87,9 @@ final class WorldGamepads {
     guard let profile = controller.extendedGamepad,
       !pads.contains(where: { $0.controller === controller })
     else { return }
-    pads.append(Pad(controller, profile, nextID, captureLock))
+    let sibling = pads.first { $0.controller?.handlerQueue === controller.handlerQueue }
+    let inbox = Buttons(captureLock, sibling?.inbox.clock ?? ButtonClock())
+    pads.append(Pad(controller, profile, nextID, inbox))
     nextID &+= 1
   }
 
@@ -127,14 +129,14 @@ final class WorldGamepads {
         let captured = pad.inbox.pending
         for edge in captured { changes.append((pad, edge)) }
         if pad.controller == nil {
-          let at = max(pad.leftAt, captured.last?.at ?? 0)
-          changes.append((pad, .init(at: at, kind: .left)))
+          let at = max(pad.leftAt, captured.last?.stamp.at ?? 0)
+          changes.append((pad, .init(stamp: (at, .max), kind: .left)))
         }
       }
     }
-    changes.sort { $0.edge.at < $1.edge.at }
+    changes.sort { $0.edge.stamp < $1.edge.stamp }
     for (pad, edge) in changes {
-      let at = max(edge.at, focusAt)
+      let at = max(edge.stamp.at, focusAt)
       switch edge.kind {
       case .button(let index, let down):
         guard exact_world_gamepad_button(handle, pad.id, index, down, at) else { return }
@@ -147,12 +149,28 @@ final class WorldGamepads {
     for pad in pads { pad.sendAxes(handle, now, focusAt) }
   }
 
+  // lastEventTimestamp covers the whole profile. A stick can advance it
+  // before a queued press runs. Keep the order of callbacks on the same
+  // handler queue, even when the next profile reports an earlier time.
+  typealias Stamp = (at: TimeInterval, order: UInt64)
+  final class ButtonClock {
+    private var last: TimeInterval = 0
+    private var order: UInt64 = 0
+
+    // Each view protects all of its clocks with its capture lock.
+    func record(_ at: TimeInterval) -> Stamp {
+      last = max(at, last)
+      order &+= 1
+      return (last, order)
+    }
+  }
+
   private struct Edge {
     enum Kind {
       case button(UInt8, Bool)
       case left
     }
-    let at: TimeInterval
+    let stamp: Stamp
     let kind: Kind
   }
 
@@ -163,13 +181,17 @@ final class WorldGamepads {
     private var sources: [UInt8: Source] = [:]
     let activated = ProcessInfo.processInfo.systemUptime
     private let lock: NSLock
+    let clock: ButtonClock
     private var accepting = true
     private var held: UInt32 = 0
     private(set) var pending: [Edge] = []
     // Once full, coalesce further changes to the final level of each button.
-    private var changed: [(index: UInt8, at: TimeInterval)] = []
+    private var changed: [(index: UInt8, stamp: Stamp)] = []
 
-    init(_ lock: NSLock) { self.lock = lock }
+    init(_ lock: NSLock, _ clock: ButtonClock) {
+      self.lock = lock
+      self.clock = clock
+    }
 
     func listen(_ index: UInt8, to source: Source) {
       lock.withLock { sources[index] = source }
@@ -182,21 +204,18 @@ final class WorldGamepads {
         guard accepting, at >= activated, down != (held & bit != 0) else { return }
         held ^= bit
         if pending.count < 64 {
-          append(index, at)
+          append(index, clock.record(at))
         } else if let i = changed.firstIndex(where: { $0.index == index }) {
           // A second change returns to the level already in the queue.
           changed.remove(at: i)
         } else {
-          changed.append((index, at))
+          changed.append((index, clock.record(at)))
         }
       }
     }
 
-    private func append(_ index: UInt8, _ at: TimeInterval) {
-      // The merge consumes a prefix of each queue, even when a profile
-      // reports an older timestamp after a resampled level.
-      let time = max(at, pending.last?.at ?? activated)
-      pending.append(Edge(at: time, kind: .button(index, held & (1 << index) != 0)))
+    private func append(_ index: UInt8, _ stamp: Stamp) {
+      pending.append(Edge(stamp: stamp, kind: .button(index, held & (1 << index) != 0)))
     }
 
     func close(cancel: Bool) {
@@ -213,7 +232,7 @@ final class WorldGamepads {
         pending.removeFirst()
         if accepting && !changed.isEmpty {
           let level = changed.removeFirst()
-          append(level.index, level.at)
+          append(level.index, level.stamp)
         }
       }
     }
@@ -230,8 +249,8 @@ final class WorldGamepads {
     private var edges: ButtonEdges?
     private var axisStamp: TimeInterval?
 
-    init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ lock: NSLock) {
-      inbox = Buttons(lock)
+    init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ inbox: Buttons) {
+      self.inbox = inbox
       self.controller = controller
       self.id = id
       profile = pad
