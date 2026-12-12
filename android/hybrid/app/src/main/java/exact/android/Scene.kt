@@ -310,6 +310,18 @@ class SceneState {
         revision = 0L
         generation = 0
         roots = SceneNode.EMPTY_INTS
+        entries.clear()
+        entryByNode.clear()
+        dirtyVisual.clear()
+        dirtyPos.clear()
+        clearNodes(hardReset = true)
+        editableChanged = true
+        gesturesChanged = true
+        gesturesVersion++
+        entriesChanged = true
+    }
+
+    private fun clearNodes(hardReset: Boolean) {
         for (old in nodes.values) recycleNode(old)
         nodes.clear()
         imageNodesByUrl.clear()
@@ -320,15 +332,9 @@ class SceneState {
         gestureAncestors.clear()
         reorderLists.clear()
         reorderHandles.clear()
-        dirtyVisual.clear()
-        dirtyPos.clear()
         tier2.clear()
-        videoClearHook?.invoke(true)
+        videoClearHook?.invoke(hardReset)
         dialogClearHook?.invoke()
-        editableChanged = true
-        gesturesChanged = true
-        gesturesVersion++
-        entriesChanged = true
     }
 
     fun applyDelta(bytes: ByteArray) {
@@ -351,19 +357,7 @@ class SceneState {
         var scrollableTopologyChanged = whole
 
         if (whole) {
-            for (old in nodes.values) recycleNode(old)
-            nodes.clear()
-            imageNodesByUrl.clear()
-            editableIds.clear()
-            scrollableIds.clear()
-            scrollAncestors.clear()
-            gestureNodeIds.clear()
-            gestureAncestors.clear()
-            reorderLists.clear()
-            reorderHandles.clear()
-            tier2.clear()
-            videoClearHook?.invoke(false)
-            dialogClearHook?.invoke()
+            clearNodes(hardReset = false)
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
