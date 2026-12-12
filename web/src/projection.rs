@@ -695,6 +695,13 @@ fn emit_checked(
     if node.is_root {
         page.root_height |= styles::root_value(node.style);
     }
+    if !*live
+        && !*split
+        && node.props.str(PropId::NavigationKey).is_some()
+        && runner.inactive(node.id)
+    {
+        return Ok(());
+    }
     if census.native {
         let row = plan.node(site);
         for key in row
@@ -977,21 +984,17 @@ fn emit_checked(
                         NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
                     ) => {}
                 PropId::NavigationKey if namespace == nodes::HTML => {
-                    let covered = outlet.covers(plan, site, value.as_str(), census.pattern_cover);
-                    let list = if split_root.as_deref() == value.as_str() {
-                        crate::routes::split::width(plan, site.0 as usize)
-                    } else {
-                        None
-                    };
-                    let decl_info = if *split && !plan.route_splits.is_empty() {
-                        value.as_str().and_then(|k| {
-                            crate::routes::split::cold_decl_split_info(plan, runner, k)
-                        })
-                    } else {
-                        None
-                    };
+                    use crate::routes::split;
+                    let key = value.as_str();
+                    let covered = outlet.covers(plan, site, key, census.pattern_cover);
+                    let list = (split_root.as_deref() == key)
+                        .then(|| split::width(plan, site.0 as usize))
+                        .flatten();
+                    let decl_info = key
+                        .filter(|_| *split && !plan.route_splits.is_empty())
+                        .and_then(|k| split::cold_decl_split_info(plan, runner, k));
                     let decl_list = decl_info.and_then(|(spec, _)| spec);
-                    if *split && crate::routes::split::pane(plan, site.0 as usize) {
+                    if *split && split::pane(plan, site.0 as usize) {
                         attrs.push_str(if covered {
                             " data-route-top=\"false\""
                         } else {
@@ -1007,23 +1010,18 @@ fn emit_checked(
                         if let Some((_, col)) = decl_info {
                             attrs.push_str(&format!(" data-route-col=\"{col}\""));
                         }
-                        if crate::routes::split::modal(plan, site.0 as usize) {
+                        if split::modal(plan, site.0 as usize) {
                             attrs.push_str(" data-route-modal");
                         }
                     }
                     if !*split {
-                        crate::routes::split::append_cold_modal_attrs(
-                            plan,
-                            site.0 as usize,
-                            &node,
-                            &mut attrs,
-                        );
+                        split::append_cold_modal_attrs(plan, site.0 as usize, &node, &mut attrs);
                     }
                     if covered {
                         page.covered = true;
                         collect_links = false;
                         if (list.is_none() && decl_list.is_none())
-                            || crate::routes::split::cold_modal(plan, &node, runner)
+                            || split::cold_modal(plan, &node, runner)
                         {
                             if !*split && list.is_none() {
                                 attrs.push_str(" data-route-pane");
