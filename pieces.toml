@@ -163,6 +163,7 @@ grow = [
   [19, "Observe the reduced-motion media query for selected viewport reads."],
   [-20, "Publish inherited owner lengths and typed keyboard fallbacks (LLP 1245.000 S3)."],
   [4, "Include development CSS names only for owner edges used by the page (LLP 1245.000 S3)."],
+  [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
 ]
 
 [[piece]]
