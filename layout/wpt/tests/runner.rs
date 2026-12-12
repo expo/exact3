@@ -166,6 +166,10 @@ pub fn evaluate_scripted(
             if new_ts != *laid.job.tree().text_style(key) {
                 laid.job.txn_set_text_style(key, new_ts);
             }
+            let text = updated.tree().text(new_key);
+            if text != laid.job.tree().text(key) {
+                laid.job.txn_set_text(key, text.to_owned());
+            }
         }
         *hidden = updated.hidden;
         *rtl = updated.rtl;

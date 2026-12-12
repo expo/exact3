@@ -590,6 +590,20 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
 }
 
 #[test]
+fn seeded_revealed_atomic_lines_keep_the_forced_break() {
+    let page = r#"<style>
+        #t {display:none;position:relative;font-size:20px;line-height:0}
+        span {display:inline-block;width:20px;height:20px}
+        </style><div id="t" data-expected-height="40">
+        <span data-offset-y="0"></span><br><span data-offset-y="20"></span>
+        </div>"#;
+    let script = r#"<script>document.body.offsetTop;
+        document.getElementById('t').style.display = 'block';
+        checkLayout('#t');</script>"#;
+    admit(page, script);
+}
+
+#[test]
 fn seeded_forced_breaks_between_atomic_inlines_preserve_lines() {
     let page = r#"<style>
         #t {position:relative; font-size:20px; line-height:0}
