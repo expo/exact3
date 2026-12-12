@@ -191,10 +191,8 @@ fn set(
         }
     }
     if id == K::GridTemplateColumns {
-        let (offset, word) = super::grid_literal(plan, binding)?;
-        if value.as_str()? != word {
-            return None;
-        }
+        let word = value.as_str()?;
+        let offset = exact_core_plan::grid_template_id::<true>(plan, binding, word)?;
         super::grid::tracks(word)?;
         return Some(Declaration::Set(StyleValue::GridColumns(offset)));
     }

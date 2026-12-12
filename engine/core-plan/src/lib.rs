@@ -306,8 +306,8 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style,
+    grid_column_count, grid_template_id, grid_templates, has_grid_choices, measures_typography,
+    needs_paint_order, style_operand, unread_rows, unread_style,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -795,6 +795,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     let without_insets =
                         styles.filter(|unit| rule.style().is_some() && unit.insets.is_none());
                     let mut inset = false;
+                    let grid_missing = SELECT & BOUND_STYLE != 0
+                        && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
+                        && styles
+                            .and_then(|unit| (unit.grid?.columns)(p, &b))
+                            .is_none();
                     let closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             inset |= without_insets.is_some_and(|unit| {
@@ -812,6 +817,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         mapped("style.inset-unlinked".into(), 1);
                     }
                     computed_style = !edge_missing
+                        && !grid_missing
                         && SELECT & BOUND_STYLE != 0
                         && (rule.style().is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)

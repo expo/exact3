@@ -146,7 +146,7 @@ mod domain {
 
     type Step = (u64, Opcode, u64);
 
-    fn decode(code: &[u8]) -> Option<(Vec<Step>, u64)> {
+    pub(super) fn decode(code: &[u8]) -> Option<(Vec<Step>, u64)> {
         let mut r = exact_plan::bytes::Reader::new(code);
         let mut steps = Vec::new();
         while !r.is_empty() {
@@ -368,6 +368,33 @@ mod domain {
         Some(())
     }
 }
+
+/// The offsets of the two result literals of a closed choice. Strings in the
+/// condition do not name results, even when they would parse as styles.
+pub(crate) fn string_choice<'a>(
+    p: &'a exact_plan::Plan,
+    b: &exact_plan::BindingsRow,
+) -> Option<[(u32, &'a str); 2]> {
+    let expr = match crate::direct(p.code(b.expr), Opcode::LoadDerive) {
+        Some(id) => p.derives.get(id as usize)?.body,
+        None => b.expr,
+    };
+    let (steps, ret) = domain::decode(p.code(expr))?;
+    let [.., (_, Opcode::JumpIfFalse, target), (yes, Opcode::Str, left), (_, Opcode::Jump, end), (no, Opcode::Str, right)] =
+        steps.as_slice()
+    else {
+        return None;
+    };
+    if target != no || *end != ret {
+        return None;
+    }
+    let literal = |pc: u64, id: u64| {
+        let offset = expr.offset.checked_add(u32::try_from(pc).ok()?)?;
+        Some((offset.checked_add(1)?, p.str(StrId(id as u32))))
+    };
+    Some([literal(*yes, *left)?, literal(*no, *right)?])
+}
+
 pub(crate) fn closed_values(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,

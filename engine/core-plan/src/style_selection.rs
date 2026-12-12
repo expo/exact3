@@ -31,20 +31,51 @@ pub fn unread_rows(p: &Plan) -> u32 {
     styles.fold(0, |rows, b| rows | support::unread_row(b.id).unwrap_or(0))
 }
 
-/// The descriptor and driver agree on the byte offset of the template’s literal.
-pub fn grid_literal<'a>(p: &'a Plan, b: &BindingsRow) -> Option<(u32, &'a str)> {
-    if b.kind != BindingKind::Style || b.id != crate::vocab::StyleId::GridTemplateColumns as u16 {
-        return None;
-    }
-    let crate::code::Value::Str(id) = crate::code::Scan::default().literal(p.code(b.expr)).ok()?
-    else {
-        return None;
-    };
-    Some((b.expr.offset.checked_add(1)?, p.str(id)))
+fn grid_binding(b: &BindingsRow) -> bool {
+    b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
 }
 
-pub fn grid_literals(p: &Plan) -> impl Iterator<Item = (u32, &str)> {
-    p.bindings.iter().filter_map(|b| grid_literal(p, &b))
+pub fn has_grid_choices(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| {
+        grid_binding(&b) && crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_none()
+    })
+}
+
+/// Resolve IDs against the loaded plan. A product can receive the same words
+/// at different offsets from the ones seen by the generator.
+pub fn grid_templates<'a, const CHOICES: bool>(
+    p: &'a Plan,
+    b: &BindingsRow,
+) -> impl Iterator<Item = (u32, &'a str)> + use<'a, CHOICES> {
+    let mut templates = [None, None];
+    if !grid_binding(b) {
+        return templates.into_iter().flatten();
+    }
+    if let Some(id) = crate::direct(p.code(b.expr), exact_plan::Opcode::Str) {
+        let word = p.str(exact_plan::StrId(id));
+        templates[0] = b.expr.offset.checked_add(1).map(|offset| (offset, word));
+    } else if CHOICES {
+        let fixed = |&(_, word): &(u32, &str)| crate::theme::any_token(p, word).is_none();
+        if let Some(arms) = crate::code::string_choice(p, b).filter(|arms| arms.iter().all(fixed)) {
+            templates = arms.map(Some);
+        }
+    }
+    templates.into_iter().flatten()
+}
+
+pub fn grid_template_id<const CHOICES: bool>(p: &Plan, b: &BindingsRow, word: &str) -> Option<u32> {
+    grid_templates::<CHOICES>(p, b).find_map(|(id, s)| (s == word).then_some(id))
+}
+
+/// The fewest columns need the most rows. Every alternative must be linked.
+pub fn grid_column_count<const CHOICES: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    columns: fn(&str) -> Option<usize>,
+) -> Option<usize> {
+    let mut templates = grid_templates::<CHOICES>(p, b);
+    let first = columns(templates.next()?.1)?;
+    templates.try_fold(first, |count, (_, word)| Some(count.min(columns(word)?)))
 }
 
 pub(super) fn solver_gaps(
@@ -54,18 +85,20 @@ pub(super) fn solver_gaps(
     parent: impl Fn(usize) -> Option<usize>,
     gap: impl FnMut(&'static str),
 ) {
-    let tracks: alloc::collections::BTreeMap<_, _> = styles
-        .and_then(|unit| unit.grid)
-        .into_iter()
-        .flat_map(|grid| {
-            grid_literals(plan)
-                .filter_map(move |(id, literal)| (grid.columns)(literal).map(|count| (id, count)))
-        })
-        .collect();
     exact_core::layout_seam::eligibility::solver_gaps(
         boxes,
         parent,
-        |id| tracks.get(&id).copied(),
+        |node| {
+            let grid = styles?.grid?;
+            let binding = plan
+                .node(exact_plan::NodesId(node as u32))
+                .bindings
+                .iter()
+                .map(|id| plan.binding(id))
+                .filter(grid_binding)
+                .last()?;
+            (grid.columns)(plan, &binding)
+        },
         gap,
     );
 }

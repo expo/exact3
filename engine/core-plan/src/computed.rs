@@ -57,7 +57,7 @@ pub struct GridLink {
         &Plan,
         Box<dyn exact_core::layout_seam::LayoutDriver>,
     ) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>,
-    pub columns: fn(&str) -> Option<usize>,
+    pub columns: fn(&Plan, &BindingsRow) -> Option<usize>,
 }
 
 /// All declarations use the scalar layout operands. No parser or mount table is needed.

@@ -11,9 +11,7 @@ use exact_core_plan::{
 use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
-use exact_core_plan::{
-    grid_literal, grid_literals, paint, style_operand, theme_fixed_literal, THEME,
-};
+use exact_core_plan::{paint, style_operand, theme_fixed_literal, THEME};
 mod fonts;
 mod grid;
 mod predicates;
@@ -968,6 +966,7 @@ fn style_entries(
     // A product whose plan has a guard that calls reads each binding's alternatives, and
     // bakes them, by the links that admit the call.
     let guarded = exact_core_plan::guard_calls(p) != 0;
+    let grid_choices = exact_core_plan::has_grid_choices(p);
     for b in p.bindings.iter() {
         named |= exact_core_plan::names_text_style(p, &b, base_links);
         if b.kind != exact_plan::BindingKind::Style {
@@ -975,10 +974,13 @@ fn style_entries(
                 && b.id == exact_kernel_style::PropId::FontShorthand as u16;
             continue;
         }
-        if let Some((_, word)) = exact_core_plan::grid_literal(p, &b) {
-            let tracks = grid::tracks(word)?;
-            templates.insert(format!("{word:?} => Some(&{tracks:?}),"));
-            arms.insert(format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_literal(p, b).map(|(id, _)| Set(GridColumns(id))),", b.id, b.written));
+        if b.id == exact_kernel_style::StyleId::GridTemplateColumns as u16 {
+            for (_, word) in exact_core_plan::grid_templates::<true>(p, &b) {
+                let tracks = grid::tracks(word)?;
+                templates.insert(format!("{word:?} => Some(&{tracks:?}),"));
+                arms.insert(format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_template_id::<{grid_choices}>(p, b, {word:?}).map(|id| Set(GridColumns(id))),", b.id, b.written));
+            }
+            computed |= grid_choices;
             baked = true;
             styled = true;
             continue;
@@ -1334,7 +1336,7 @@ fn style_entries(
         }
         write!(
             out,
-            "_ => None, }} }}; exact_core_plan::GridLink {{ columns: |word| TRACKS(word).map(|t| t.len()), configure: |p, driver| {{ let rows = exact_core_plan::grid_literals(p).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
+            "_ => None, }} }}; exact_core_plan::GridLink {{ columns: |p, b| exact_core_plan::grid_column_count::<{grid_choices}>(p, b, |word| TRACKS(word).map(|t| t.len())), configure: |p, driver| {{ let rows = p.bindings.iter().flat_map(|b| exact_core_plan::grid_templates::<{grid_choices}>(p, &b)).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
         )
         .unwrap();
     }

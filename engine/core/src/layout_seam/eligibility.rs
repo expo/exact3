@@ -24,7 +24,6 @@ pub struct BoxStyle {
     /// A size, margin, padding or border that can change after mount: a root carrying
     /// one cannot be proven to keep the viewport's geometry.
     computed_root_edge: bool,
-    grid_columns: Option<u32>,
 }
 
 pub struct BindingUse<'a> {
@@ -127,9 +126,6 @@ impl BoxStyle {
     }
 
     pub fn apply(&mut self, property: P, value: V) {
-        if let (P::GRID_COLUMNS, V::GridColumns(id)) = (property, value) {
-            self.grid_columns = Some(id);
-        }
         if matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT) {
             self.style.insets[usize::from(property.0 - P::TOP.0)] = value;
         }
@@ -252,7 +248,7 @@ fn viewport_containing_block(
 pub fn solver_gaps(
     boxes: &[BoxStyle],
     layout_parent: impl Fn(usize) -> Option<usize>,
-    grid_columns: impl Fn(u32) -> Option<usize>,
+    grid_columns: impl Fn(usize) -> Option<usize>,
     mut gap: impl FnMut(&'static str),
 ) {
     use super::driver::LayoutRefusalKey as Key;
@@ -280,7 +276,7 @@ pub fn solver_gaps(
     for (node, b) in boxes.iter().enumerate() {
         if b.style.display == Display::Grid {
             // The admitted grid subset auto-flows in rows and can declare columns.
-            let columns = b.grid_columns.and_then(&grid_columns).unwrap_or(0);
+            let columns = grid_columns(node).unwrap_or(0);
             if grid_track_limit(in_flow[node], [columns, 0], 0) {
                 gap(Key::GridTrackLimit.key());
             }

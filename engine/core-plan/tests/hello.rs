@@ -603,6 +603,53 @@ fn numeric_grid_lines_admit_literals_and_closed_choices() {
 }
 
 #[test]
+fn grid_column_choices_require_every_template() {
+    let plan = compile(include_str!("fixtures/grid-columns.contract"));
+    let missing = admit(&plan).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    for value in [
+        r#"(right ? "[start] 1fr" : "40px 120px")"#,
+        r#"(right ? "repeat(4097, 1fr)" : "40px 120px")"#,
+        r#"(right ? input : "40px 120px")"#,
+    ] {
+        let source = format!(
+            r#"component App:
+  state right = false
+  state input = "1fr"
+  view:
+    view display="grid" grid-template-columns={value}
+"#
+        );
+        let missing = admit(&compile(&source)).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{value}: {missing:?}"
+        );
+    }
+}
+
+#[test]
+fn grid_column_choices_bound_rows_by_the_fewest_columns() {
+    let children = "      view height=1\n".repeat(exact_core::layout_seam::GRID_TRACK_LIMIT + 1);
+    for (columns, refused) in [("1fr", true), ("repeat(2, 1fr)", false)] {
+        let source = format!(
+            "component App:\n  state wide = false\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"{columns}\" : \"1fr 1fr 1fr\"):\n{children}"
+        );
+        let missing = admit(&compile(&source)).unwrap().missing;
+        if refused {
+            assert_eq!(
+                missing.get("layout.grid-track-limit"),
+                Some(&1),
+                "{missing:?}"
+            );
+        } else {
+            assert!(missing.is_empty(), "{missing:?}");
+        }
+    }
+}
+
+#[test]
 fn review_grid_track_limit_counts_axes_separately() {
     let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;
     for (columns, children, refused) in [
