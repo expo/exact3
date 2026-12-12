@@ -735,6 +735,11 @@ for i in 0..<20 {
 precondition(group.wait(timeout: .now() + 5) == .success, "lookupAsync timed out")
 precondition(!sawMain, "lookupAsync callback ran on main thread!")
 precondition(hits == 10, "expected 10 cache hits, got \(hits)")
+let small = ImageDiskCache(partition: "small", maxBytes: 1024, baseDirectory: base)
+for i in 0..<2 {
+  small.storeSync(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
+}
+precondition((480...1024).contains(small.currentDiskUsage()), "second image breached the disk budget")
 try? FileManager.default.removeItem(at: base)
 
 // 2. Verify ImageDecodeScheduler.updatePriority promotes a queued .lookahead job ahead of peers.
