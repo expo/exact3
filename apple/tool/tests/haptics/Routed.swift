@@ -9,7 +9,7 @@ final class AppDelegate: NSObject {
 
 struct UIApplication {
   static let current = TaskLocal<AppDelegate?>(wrappedValue: nil)
-  static var shared: Self { Self() }
+  static let shared = Self()
   var delegate: AnyObject? { Self.current.get() }
 }
 
@@ -115,7 +115,7 @@ private struct Routed {
     #if CARRIER
       guard let host = DeliveryHost.attached(to: delegate) else { return }
       let windows = [
-        WindowDelivery.current!.makeCarrier()!, WindowDelivery.current!.makeCarrier()!,
+        WindowDelivery.current()!.makeCarrier()!, WindowDelivery.current()!.makeCarrier()!,
       ]
       for expected in [Data([2]), nil] {
         host.onDemoted?(Data())
@@ -125,7 +125,7 @@ private struct Routed {
         precondition(windows.allSatisfy { $0.bytecode == expected })
         host.recovered["hello.plan"] = Data([9])
       }
-      precondition(WindowDelivery.current!.makeCarrier() == nil)
+      precondition(WindowDelivery.current()!.makeCarrier() == nil)
     #endif
   }
 }

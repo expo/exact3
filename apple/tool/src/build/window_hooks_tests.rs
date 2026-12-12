@@ -38,7 +38,7 @@ static inline void exact_app_destroy(void *app) {}
         assert!(links.contains(&hooks));
         assert!(!links.contains("DeliveryHost.transfer(from: screen"));
         assert_eq!(
-            links.contains("WindowDelivery.current?.makeCarrier()"),
+            links.contains("WindowDelivery.current()?.makeCarrier()"),
             ibex_carrier
         );
         std::fs::write(&source, format!("{fixture}\n{hooks}")).unwrap();

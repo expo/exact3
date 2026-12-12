@@ -1183,7 +1183,7 @@ impl SwiftHooks {
         out.push_str("extension ScreenController {\n");
         if self.ibex_carrier {
             if shared_delivery {
-                out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current?.makeCarrier() }\n");
+                out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current()?.makeCarrier() }\n");
             } else if self.delivery != DeliveryHooks::None {
                 let plan_name = match self.delivery {
                     DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",

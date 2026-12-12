@@ -19,13 +19,13 @@ private final class WindowDelivery {
     return selected
   }
 
-  static var current: WindowDelivery? {
+  static func current() -> WindowDelivery? {
     (UIApplication.shared.delegate as? AppDelegate).map { selected(for: $0) }
   }
 }
 
 @MainActor func prepareScreenDeliveryPlan(_ screen: ScreenController) -> Data? {
-  WindowDelivery.current?.plan
+  WindowDelivery.current()?.plan
 }
 
 @MainActor func prepareDeliveryHost(_ view: SessionView) {
@@ -34,7 +34,7 @@ private final class WindowDelivery {
 }
 
 @MainActor func loadDeliveryPlan(_ view: SessionView) -> Data? {
-  WindowDelivery.current?.plan
+  WindowDelivery.current()?.plan
 }
 
 func markDeliveryFirstPixel(_ view: SessionView) {
