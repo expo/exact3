@@ -48,6 +48,15 @@ async function onePage(name,width,check,seed=s=>s,options={}){
 function exposeDoor(html){return once(html,'platformFirst();',"platformFirst();r.viewportDoor={deliver:complete,capabilities:[platformCapability],get verdict(){return verdict},get latest(){return Array.from(platformLatest.values())},get observation(){return {sequence:platformEntry.sequence,values:resources.filter(row=>row.platform).map(row=>row.value),observed:resources.filter(row=>row.platform).map(row=>row.platform.observed)}}};");}
 const frames=e=>e('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
 const visible=`id=>[...document.querySelectorAll('[data-testid="'+id+'"]')].filter(n=>n.getClientRects().length)`;
+test('the reduced motion preference updates the declared transition and viewport value together', async () => {
+ for (const name of ['motion','motion-dev']) await onePage(name,800,async (evaluate,send) => {
+  for (const [value,text,property] of [['reduce','Still','none'],['no-preference','Moving','background-color']]) {
+   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value}]});
+   await fixtureReady({evaluate},name,`document.querySelector('[data-testid="preference"]').textContent===${JSON.stringify(text)}`);
+   expect(await evaluate("getComputedStyle(document.querySelector('[data-testid=action]')).transitionProperty")).toBe(property);
+  }
+ });
+});
 async function cold(name,width,seed){return page(name,width,async e=>{
  const value=await e(`(()=>{const q=${visible};return {content:q('content').map(n=>n.textContent),sidebar:q('sidebar').length,style:q('style').map(n=>getComputedStyle(n).color),size:q('size').map(n=>n.textContent),first:viewportFirstFrame,cls:viewportCLS,errors:viewportErrors};})()`);
  expect(value.errors).toEqual([]);expect(value.cls).toBe(0);

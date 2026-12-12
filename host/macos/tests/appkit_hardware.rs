@@ -1,6 +1,6 @@
 //! Real macOS hardware qualification & AppKit floor measurement suite (`LLP 1252` D4/D5, `P16`).
 //!
-//! Marked `#[ignore]` so `cargo test -p exact-macos` stays a fast cross-platform blocking gate unit.
+//! The offscreen window check runs by default on macOS. Full bundle measurements are ignored.
 //! Run on macOS via:
 //! `cargo test --locked -p exact-macos --test appkit_hardware -- --ignored --nocapture --test-threads=1`
 #![cfg(target_os = "macos")]
@@ -1157,4 +1157,29 @@ fn dev_host_keeps_build_products_outside_disposable_generations() {
     assert_ne!(first.bundle, next.bundle);
     assert!(first.executable.is_file() && next.executable.is_file());
     assert!(!dir.join("app-gen-2/work").exists());
+}
+
+#[test]
+fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.swift");
+    fs::write(
+        &source,
+        concat!(
+            include_str!("../swift/Viewport.swift"),
+            "\n",
+            include_str!("Viewport.swift")
+        ),
+    )
+    .unwrap();
+    let output = Command::new("xcrun")
+        .arg("swift")
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

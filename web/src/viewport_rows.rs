@@ -381,7 +381,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     if pointer.is_some() {
         runtime.push_str("for(const [,list]of platformPointer)list.removeEventListener('change',platformChanged);");
     }
-    topology.close(&mut runtime);
+    topology.close(&mut runtime, "platformTopologyChanged");
     runtime.push_str(if plan.facts.development {
         PLATFORM_LIFETIME
     } else {

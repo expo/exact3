@@ -55,7 +55,7 @@ Shipping `exact-cli` and `session/web/` have zero dependencies on `exact-web`, `
 ### D2. Wave 2 — Embedded Game World Surface Bridge in `web/` (`apps/plant-life`)
 
 1. Admit `canvas surface=<name>()` for manifest-declared `"worlds"` (distinct from Canvas 2D `web_drawers`), `exactSurface("<name>")` shape resources, and `postMessage(cmd, "<name>")` commands in `web/src/{admission,commands,drawing,resource}.rs`.
-2. Emit a minimal opt-in surface bridge chunk (loaded only when a plan declares a world surface, **0 B** otherwise) implementing the single-source `embed.mjs` (`mount` / `post` / `onRecord`) contract of `LLP 1225.003`.
+2. Emit a minimal opt-in surface bridge chunk (loaded only when a plan declares a world surface, **0 B** otherwise) implementing the single-source `embed.mjs` (`mount` / `post` / `onRecord`) contract of `LLP 1225.003`. A canvas owns its pending mount and posts until a provider attaches. Retiring the canvas discards both, including while activation is pending.
 3. Switch `apps/plant-life/web/build.mjs` from `bun host/web-js/build.mjs` to `exact --static-web build` (preserving `verifyCombinedDist`, strict CSP/COOP/COEP, and `loop/tables/units/plant-life-web.toml`).
 
 ### D3. Wave 3 — Beta Native-Module Web Loader in `web/` (`LLP 1209.003`)

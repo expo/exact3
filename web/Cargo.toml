@@ -6,6 +6,7 @@ license.workspace = true
 description = "Static Contract routes as documents and scoped fragments"
 
 [dependencies]
+exact-filesystem = { path = "../filesystem" }
 exact-style = { path = "../engine/style" }
 exact-markdown = { path = "../markdown" }
 url = "2"

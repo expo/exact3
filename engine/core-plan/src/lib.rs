@@ -17,15 +17,15 @@ pub use catalog::CATALOGUE;
 pub use catalog::IMAGE_NODES;
 pub mod baked;
 mod code;
-pub use code::closed_words;
+pub use code::{closed_words, display_toggles, optional_displays};
 mod computed;
 pub mod paint;
 mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
-    bind_style, display_forms, flex_columns, forms, guard_calls, guarded_forms, literal_value,
-    open_style_supported, parse_scalar_open, solvers, BoundStyle, Declaration, GridLink, StyleLink,
-    StyleUnit, SCALAR_STYLES,
+    bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
+    guarded_forms, literal_value, open_style_supported, parse_scalar_open, solvers, BoundStyle,
+    Declaration, GridLink, StyleLink, StyleUnit, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -42,7 +42,8 @@ mod queries;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
-    list_seek_required, needs_dialogs, never_wakes, surface_resource_reads,
+    list_seek_required, needs_dialogs, never_wakes, root_font_command_required,
+    surface_resource_reads,
 };
 mod regions;
 mod sites;
@@ -54,7 +55,8 @@ pub use sites::{button_box, needs_clips, Site};
 pub use state::hooks::{ActionHook, CanonicalPlanOptions};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, types_compatible, ActionError,
-    Admitted, CarryReport, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    Admitted, CarryReport, OwnerBlock, Session, TabGuardVerdict, TerminalCarry, WindowFeedback,
+    MAX_CLOCK,
 };
 pub use vocab::Column as StyleColumn;
 
@@ -70,10 +72,11 @@ pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
-    HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
-    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS,
+    DISPLAY_TOGGLE, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED,
+    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAINT_ORDER,
+    PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES,
+    STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -87,9 +90,9 @@ pub struct Links {
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
-    /// table with no unit, has a guard that calls, sets a native bar, or declares a tab: the
-    /// bits [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`], [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`],
-    /// [`NATIVE_BAR`] and [`TABS`].
+    /// table with no unit, makes a call in a guard, toggles display or matches an option, sets a
+    /// native bar, or declares a tab. The bits are [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`],
+    /// [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`], [`DISPLAY_TOGGLE`], [`OPTIONAL_DISPLAY`], [`NATIVE_BAR`] and [`TABS`].
     pub property_mask: u32,
     pub body: BodyLink,
     /// The opcode names admission accepts: the evaluator's own table where admission is
@@ -131,6 +134,10 @@ pub fn needs_property_words(p: &Plan) -> bool {
     p.bindings.iter().any(|b| word_property(&b))
 }
 
+pub fn sets_root_font(used: &Counts) -> bool {
+    used.contains_key(support::ROOT_FONT_KEY)
+}
+
 impl Links {
     /// The Format-7 admitted-table mask for this product (`LLP 1248` D4).
     /// Admits `BASE_MASK` on plain products and adds `COMPONENT_MASK | FRAMES_MASK`
@@ -169,15 +176,20 @@ impl Links {
                 & (PROPERTY_WORDS
                     | LISTS
                     | WINDOWS
+                    | CENTERED_CAPTION
                     | IMAGES
+                    | ROOT_FONT
                     | TIMERS
                     | CONTROLS
                     | HOST_COMMANDS
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
+                    | DISPLAY_TOGGLE
+                    | OPTIONAL_DISPLAY
                     | NATIVE_BAR
                     | PAINT_ORDER
+                    | VIEWPORT_MINIMA
                     | TABS
                     | DECODE_COMPONENTS
                     | COMPONENTS))
@@ -206,6 +218,10 @@ impl Links {
     fn lookup<const SELECT: u32>(self) -> impl Fn(&str) -> Option<Lower> {
         move |key| {
             support::lookup(key)
+                .or_else(|| {
+                    (SELECT & self.property_mask & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY)
+                        .then_some(Lower::Metadata)
+                })
                 .or_else(|| {
                     (self.style_column == Some(StyleColumn::Terminal))
                         .then(|| terminal::lookup(key))
@@ -306,8 +322,9 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style,
+    grid_column_count, grid_guard_in_scope, grid_style_links, grid_template_id, grid_templates,
+    measures_typography, needs_paint_order, plain_text_style, style_operand, unread_rows,
+    unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -472,8 +489,13 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if let Some(f) = i.function {
                 calls[f as usize] += 1;
             }
-            if i.op == exact_plan::Opcode::Command && (links.property_mask & CONTROLS == 0) {
-                mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
+            if i.op == exact_plan::Opcode::Command {
+                let name = p.str(i.string.unwrap());
+                if SELECT & links.property_mask & CONTROLS == 0
+                    || name == support::ROOT_FONT_COMMAND
+                {
+                    mapped(format!("command.{name}"), 1);
+                }
             }
             if DATA
                 && i.op == Opcode::StoreSlot
@@ -650,6 +672,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         mapped(key.clone(), *n);
     }
     let mut bindings = Vec::with_capacity(p.bindings.len());
+    let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
+    let mut refused_grids = 0;
+    let mut duplicate_grid = false;
     let mut need_typography = styles.and_then(|unit| unit.typography).is_none();
     let mut need_stacking = SELECT & links.property_mask & PAINT_ORDER == 0;
     let (mut missing_typography, mut missing_stacking) = (false, false);
@@ -795,6 +820,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     let without_insets =
                         styles.filter(|unit| rule.style().is_some() && unit.insets.is_none());
                     let mut inset = false;
+                    // Explicit lines and spans can leave holes in an automatic row.
+                    let placed = |id| rules.contains_key(&(BindingKind::Style, id as u16));
+                    let grid_missing = SELECT & BOUND_STYLE != 0
+                        && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
+                        && (grid_guard.is_none()
+                            || placed(crate::vocab::StyleId::GridColumn)
+                            || placed(crate::vocab::StyleId::GridRow)
+                            || styles
+                                .and_then(|unit| (unit.grid?.columns)(p, &b))
+                                .is_none());
                     let closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             inset |= without_insets.is_some_and(|unit| {
@@ -812,6 +847,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         mapped("style.inset-unlinked".into(), 1);
                     }
                     computed_style = !edge_missing
+                        && !grid_missing
                         && SELECT & BOUND_STYLE != 0
                         && (rule.style().is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
@@ -822,6 +858,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         && links.selected_columns::<SELECT>().is_some()
                         && theme::dynamic_text_input_type(p, &b);
                     if !computed_style
+                        && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
+                        && links.property_mask & CONTROLS != 0
+                    {
+                        refused_grids += 1;
+                    } else if !computed_style
                         && !dynamic_field_type
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
@@ -1081,6 +1122,34 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
+            if const { SELECT & support::PLAIN_TEXT_NONE != 0 }
+                && bindings[id.0 as usize].1.is_some()
+                && plain_text_style(p, &n, &b) == Some(false)
+            {
+                mapped(format!("value.{}", bindings[id.0 as usize].0), 1);
+            }
+            if SELECT & BOUND_STYLE != 0
+                && bindings[id.0 as usize].3
+                && b.kind == BindingKind::Style
+                && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
+            {
+                duplicate_grid = duplicate_grid
+                    || n.bindings.iter().any(|other| {
+                        let row = p.binding(other);
+                        other != id && row.kind == b.kind && row.id == b.id
+                    });
+                // A wire binding may be shared by nodes in different arms.
+                scan.walk(p.code(b.expr), |step| {
+                    if step.op == Opcode::LoadSlot {
+                        let owner = p.slot(SlotsId(step.operand as u32)).owner;
+                        if owner
+                            .is_some_and(|id| !grid_guard.is_some_and(|check| check(p, n.arm, id)))
+                        {
+                            refused_grids += 1;
+                        }
+                    }
+                });
+            }
             if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
                 bindings[id.0 as usize].2
             {
@@ -1123,15 +1192,24 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let n = p.node(exact_plan::NodesId(i as u32));
         exact_core_regions::template::layout_parent(p, &n).map(|id| id.0 as usize)
     };
-    style_selection::positioned_gaps::<SELECT>(p, links, &boxes, &children, layout_parent, |key| {
-        mapped(key.into(), 1)
-    });
+    let zero_minima = style_selection::positioned_gaps::<SELECT>(
+        p,
+        links,
+        &boxes,
+        &children,
+        layout_parent,
+        |key| mapped(key.into(), 1),
+    );
     if missing_stacking {
         mapped(style_selection::paint_order_key::<SELECT>(links).into(), 1);
     }
-    caption_gaps(&boxes, layout_parent, |_| {
-        mapped("layout.button-text-direction".into(), 1)
-    });
+    // Keep the ordinary refusal separate so products without the caption check
+    // share the existing row lookup and link none of the alignment proof.
+    if SELECT & CENTERED_CAPTION == 0 {
+        caption_gaps(&boxes, layout_parent, |_, _| {
+            mapped("layout.button-text-direction".into(), 1)
+        });
+    }
     style_selection::solver_gaps(p, styles, &boxes, layout_parent, |key| {
         mapped(key.into(), 1)
     });
@@ -1151,9 +1229,31 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         |key| mapped(key.into(), 1),
     );
     for (key, &n) in &a.used {
-        if !links.supports::<DATA>(key, &lookup, p.router.is_some()) {
+        if (duplicate_grid && key == "style-binding.duplicate-computed")
+            || !links.supports::<DATA>(key, &lookup, p.router.is_some())
+        {
             a.missing.insert(key.clone(), n);
         }
+    }
+    // Host controls can supply style rows, but cannot prove a grid's placement or scope.
+    if refused_grids != 0 {
+        a.count("style-binding.computed".into(), refused_grids, false);
+    }
+    // Only unproved children count as missing. The generator also needs the proved uses.
+    if zero_minima != 0 {
+        a.count(POSITIONED_VIEWPORT_GEOMETRY.into(), zero_minima, true);
+    }
+    if SELECT & CENTERED_CAPTION != 0 {
+        caption_gaps(&boxes, layout_parent, |button, text| {
+            let centered = links.property_mask & CENTERED_CAPTION != 0
+                && boxes[button].button
+                && children[button] == 1
+                && children[text] == 0
+                && style_selection::centered_caption(p, button, text, |id| {
+                    bindings[id.0 as usize].2.as_ref()
+                });
+            a.count("layout.button-text-direction".into(), 1, centered);
+        });
     }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);

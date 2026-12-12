@@ -52,8 +52,8 @@ fn selected(source: &str) -> (CollectionPlan, Vec<u8>) {
 /// a served collection was declarable: a program with no served collection keeps its
 /// envelope's bytes and digest.
 const ORIGIN_ENVELOPES: &str = "\
-origin-collection 2429 0xa37941eec83b5cef f940ec827d5f9fd0
-origin-collection-set 2429 0xa37941eec83b5cef aa801c597be06937
+origin-collection 2429 0xa37941eec83b5cef c34abe6613735bb8
+origin-collection-set 2429 0xa37941eec83b5cef dcc713d6e521de7e
 ";
 
 fn origin_envelope_rows() -> String {
@@ -335,6 +335,28 @@ fn a_paged_source_is_refused_at_each_single_reply_use() {
             ("lower-source-paged-resource", *line, *col)
         );
         assert!(error.message.contains("collection") && error.message.contains("remove `next`"));
+    }
+}
+
+#[test]
+fn a_json_source_cannot_request_only_event_streams() {
+    let with_header = |value| {
+        PRODUCTS.replace(
+            "collection items:",
+            &format!("  header \"aCcEpT\" \"{value}\"\ncollection items:"),
+        )
+    };
+    for value in ["text/event-stream", " Text/Event-Stream; charset=utf-8 "] {
+        let (_, line, message) = refusal(&with_header(value)).expect("incompatible response");
+        assert_eq!(line, 6);
+        assert!(message.contains("one JSON response"), "{message}");
+    }
+    for value in [
+        "application/json",
+        "application/json, text/event-stream",
+        "text/event-streaming",
+    ] {
+        assert!(lower(&with_header(value)).is_ok(), "{value}");
     }
 }
 

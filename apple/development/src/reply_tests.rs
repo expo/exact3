@@ -248,7 +248,15 @@ fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String>
     use sha2::{Digest, Sha256};
 
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-list/app.contract");
-    let plan = Compiled::new(&fixture).unwrap().plan().encode();
+    let mut compiled = Compiled::new(&fixture).unwrap().plan().clone();
+    let first = compiled.strings.len();
+    compiled.strings.push("one");
+    compiled.strings.push("two");
+    let plan = compiled.encode();
+    compiled.strings.set(first, "two");
+    compiled.strings.set(first + 1, "one");
+    let reordered = compiled.encode();
+    assert_ne!(plan, reordered);
     let raw = resident_image_session(SESSION, || {
         exact_apple_session::core_engine(&plan, SESSION, Box::new(Measure), DEFAULT_VIEWPORT)
     })
@@ -307,7 +315,7 @@ fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String>
         range: None,
     })
     .unwrap();
-    wire["set_token"]["publication"] = json!(plan);
+    wire["set_token"]["publication"] = json!(reordered);
     let wire = serde_json::to_vec(&wire).unwrap();
     let mut len = 0;
     let started = std::time::Instant::now();
@@ -336,6 +344,10 @@ fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String>
     }) {
         return Err("replacement reached the head before its queued edits".into());
     }
+    e.engine
+        .style_trace_from(node, "height", &listener.selections()?)?;
+    let live = e.engine.plan().encode();
+    listener.bound_selections(&live, &plan, false)?;
     assert!(matches!(
         e.sync(Question::Text { node }),
         Ok(Asked::Texts(texts)) if texts == [values.last().unwrap().clone()]

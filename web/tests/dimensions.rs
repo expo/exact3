@@ -75,6 +75,11 @@ fn finite_sheet_stops_publish_in_both_modes() {
                 SHEET.replace("? 200 : 400", "? 240 : 400"),
             ),
             ("limit".into(), sheet_with_alternatives(16)),
+            ("continuous".into(), sheet_with_alternatives(17)),
+            (
+                "computed".into(),
+                SHEET.replace(SHEET_ASSIGNMENT, "sheetPx = height + velocity * 0.15"),
+            ),
             ("imported".into(), imported.clone()),
         ];
         for shell in ["standalone", "scroller", "one-route", "two-routes"] {
@@ -147,7 +152,7 @@ fn sheet_with_rows(shell: &str, size: usize) -> String {
 }
 
 #[test]
-fn finite_sheet_stops_refuse_open_producers_at_the_length_site() {
+fn finite_stops_still_bound_padding() {
     let writer = "value needs finite constant alternatives; assign the result of a pure function with two constant numeric arms";
     let mut cases = [
         "height + velocity * 0.15",
@@ -204,13 +209,15 @@ fn finite_sheet_stops_refuse_open_producers_at_the_length_site() {
     let mut failures = Vec::new();
     for development in [false, true] {
         for (case, source, expected) in &cases {
-            let (app, result) = publish(source, development);
-            let at = source.find(SHEET_NODE).expect("the length site is present");
+            let padding = SHEET_NODE.replace("height=", "padding-top=");
+            let source = source.replace(SHEET_NODE, &padding);
+            let (app, result) = publish(&source, development);
+            let at = source.find(&padding).expect("the length site is present");
             let file = format!(
                 "{}/app.contract",
                 app.path().file_name().unwrap().to_str().unwrap()
             );
-            let range = exact_diag::Range::in_text(file, source, at, at + SHEET_NODE.len());
+            let range = exact_diag::Range::in_text(file, &source, at, at + padding.len());
             let diagnostics = result
                 .findings
                 .iter()
@@ -393,7 +400,7 @@ fn excluded(field: &str) -> Option<&'static str> {
     if field.starts_with("hit_slop_") {
         Some("host hit testing has no CSS property")
     } else if field.starts_with("local_inset_") {
-        Some("local inset overrides need an inherited content-owner projection")
+        Some("custom properties use the separate inherited owner test")
     } else if field == "baseline_shift" {
         Some("inline atoms need the paragraph atom projection")
     } else if field == "contain_intrinsic_height" {
@@ -1102,9 +1109,9 @@ fn generated_length_contexts() {
                 "--external",
             ),
             (
-                "local-with-default",
-                "var(--exact-safe-area-inset-left, 41px)",
-                "--exact-safe-area-inset-left",
+                "invalid-local-edge",
+                "var(--exact-safe-area-inset-middle, 41px)",
+                "--exact-safe-area-inset-middle",
             ),
         ] {
             for bound in [false, true] {
@@ -1407,20 +1414,67 @@ fn unknown_inset_in_a_comparison_names_the_variable() {
 }
 
 #[test]
-fn a_local_inset_override_is_refused_by_its_custom_property_name() {
+fn local_inset_owners_publish_inherited_edges_and_keep_siblings_independent() {
     let source = fixture_start()
-        + r#"      box --exact-safe-area-inset-left="41px" padding-left="calc(var(--exact-safe-area-inset-left) + 8px)"
+        + r#"      column --exact-safe-area-inset-left="41px" --exact-safe-area-inset-bottom="0px":
+        box padding-left="calc(var(--exact-safe-area-inset-left) + 8px)"
+      column --exact-safe-area-inset-top="0px" --exact-safe-area-inset-right="12px":
+        box padding-top="var(--exact-safe-area-inset-top)"
 "#;
     for development in [false, true] {
         let (dir, result) = publish(&source, development);
-        assert_eq!(result.exit_code, 1);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = html(dir.path());
+        for token in [
+            "--exact-safe-area-inset-left:41px",
+            "--exact-safe-area-inset-right:12px",
+            "--exact-safe-area-inset-top:0px",
+            "--exact-safe-area-inset-bottom:0px",
+            "var(--exact-safe-area-inset-left)",
+            "--exact-safe-area-inset-top:env(safe-area-inset-top)",
+        ] {
+            assert!(html.contains(token), "{token} missing in {html}");
+        }
+    }
+}
+
+#[test]
+fn local_inset_owners_accept_typed_fallbacks() {
+    let source = fixture_start()
+        + r#"      box height="var(--exact-safe-area-inset-top, 1px)" padding-bottom="var(--exact-keyboard-inset-bottom, 0px)"
+"#;
+    let (dir, result) = publish(&source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = html(dir.path());
+    for token in [
+        "var(--exact-safe-area-inset-top, 1px)",
+        "var(--exact-keyboard-inset-bottom, 0px)",
+        "--exact-keyboard-inset-bottom:env(keyboard-inset-height,0px)",
+    ] {
+        assert!(html.contains(token), "{token} missing in {html}");
+    }
+}
+
+#[test]
+fn local_inset_owners_preserve_mixed_geometry() {
+    let value = "calc(env(safe-area-inset-top) + var(--exact-safe-area-inset-top, 9px) + var(--exact-safe-area-inset-right) * 2 + var(--exact-safe-area-inset-bottom) * 3 + var(--exact-safe-area-inset-left) * 4 + max(1px, var(--exact-keyboard-inset-bottom, 7px)))";
+    let source = fixture_start() + &format!("      box height=\"{value}\"\n");
+    let (dir, result) = publish(&source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    assert!(html(dir.path()).contains(value));
+}
+
+#[test]
+fn local_inset_owners_refuse_untyped_or_unknown_fallbacks() {
+    for value in [
+        "var(--exact-safe-area-inset-left, nonsense)",
+        "var(--exact-keyboard-inset-bottom, var(--exact-missing))",
+        "var(--exact-keyboard-inset-bottom, 0px 4px)",
+        "(var(--exact-keyboard-inset-bottom, 0px))",
+    ] {
+        let source = fixture_start() + &format!("      box height=\"{value}\"\n");
+        let (dir, result) = publish(&source, false);
+        assert_eq!(result.exit_code, 1, "{value}");
         assert!(!dir.path().join("site").exists());
-        assert!(
-            result.findings.iter().any(|d| {
-                d.message.contains("--exact-safe-area-inset-left") && !d.fixes.is_empty()
-            }),
-            "{:?}",
-            result.findings
-        );
     }
 }

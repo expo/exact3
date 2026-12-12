@@ -435,6 +435,9 @@ where
                     exact_scene::NativeEvent::Contextmenu => EventKind::Contextmenu,
                     exact_scene::NativeEvent::ControlInput => EventKind::Input,
                     exact_scene::NativeEvent::ControlChange => EventKind::Change,
+                    exact_scene::NativeEvent::Load => EventKind::Load,
+                    exact_scene::NativeEvent::Message => EventKind::Message,
+                    exact_scene::NativeEvent::Submit => EventKind::Submit,
                 },
             ),
             Event::Press { node } => (*node, EventKind::Press),
@@ -1013,10 +1016,10 @@ where
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
+        // Development tables use the exact compiler publication as their identity.
         let shared = exact_core_plan::PlanRef::new(plan);
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
         let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
-        sites.roots = core::mem::take(&mut self.view.sites.roots);
         sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_canvas_images)]
         {
@@ -1024,8 +1027,9 @@ where
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
-            session.replace_design_plan(shared.clone(), self.links, &sites.roots)?;
+            session.replace_design_plan(shared.clone(), self.links, &self.view.sites.roots)?;
         }
+        sites.roots = core::mem::take(&mut self.view.sites.roots);
         self.plan = shared;
         self.admitted = admitted;
         self.view.sites = sites;

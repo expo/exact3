@@ -71,29 +71,45 @@ pub(super) fn compile_for_build_in(
     contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
     match compiled {
         PortCompiled::Ordinary(plan, map) => Ok(((plan, map), None)),
-        PortCompiled::Collection(compiled) => {
-            // An account product qualifies by its manifest; an account partition without a
-            // sign-in is refused at its declaration.
-            let app = source.parent().unwrap_or(Path::new("."));
-            let (manifest, kept) = (
-                contract::Manifest::read(app),
-                contract::kept_secret_names(app),
-            );
-            let account = super::account_origin::select_in(
-                manifest,
-                &kept,
-                &compiled.plan,
-                app.join("app.ibc").is_file(),
-            )
-            .map_err(|why| refusal(source, declaration_range(source, &compiled.map), why))?;
-            let (plan, mut origin) = Origin::select(source, target, compiled, declaration_range)?;
-            origin.account = account;
-            if qualify || origin.account.is_some() {
-                Ok((plan, Some(origin)))
-            } else {
-                Err(origin.window_refusal(source))
-            }
-        }
+        PortCompiled::Collection(compiled) => select_collection(source, target, compiled, qualify)
+            .map(|(mapped, origin)| (mapped, Some(origin))),
+    }
+}
+
+/// Apply the ordinary standalone iOS build's collection selection to the editor's compiled source.
+pub fn admit_ios_collection(
+    source: &Path,
+    compiled: CompiledCollection,
+) -> Result<(Plan, SourceMap)> {
+    let app = source.parent().unwrap_or(Path::new("."));
+    select_collection(source, Target::Standalone(app, false), compiled, false)
+        .map(|(mapped, _)| mapped)
+}
+
+fn select_collection(
+    source: &Path,
+    target: Target<'_>,
+    compiled: CompiledCollection,
+    qualify: bool,
+) -> Result<((Plan, SourceMap), Origin)> {
+    let app = source.parent().unwrap_or(Path::new("."));
+    let (manifest, kept) = (
+        contract::Manifest::read(app),
+        contract::kept_secret_names(app),
+    );
+    let account = super::account_origin::select_in(
+        manifest,
+        &kept,
+        &compiled.plan,
+        app.join("app.ibc").is_file(),
+    )
+    .map_err(|why| refusal(source, declaration_range(source, &compiled.map), why))?;
+    let (plan, mut origin) = Origin::select(source, target, compiled, declaration_range)?;
+    origin.account = account;
+    if qualify || origin.account.is_some() {
+        Ok((plan, origin))
+    } else {
+        Err(origin.window_refusal(source))
     }
 }
 

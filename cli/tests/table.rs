@@ -17,6 +17,39 @@ fn run(line: &str, files: &[(&str, &[u8])]) -> (Envelope, Scratch) {
 }
 
 #[test]
+fn migration_checklist_inspects_the_named_project_without_writing() {
+    let old = b"shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hello\"\n";
+    let (out, dir) = run(
+        "exact migrate port --from-exact2",
+        &[
+            ("port/views/welcome.contract", old),
+            ("port/broken.contract", b"component :\n"),
+            (
+                "port/current.contract",
+                b"component App:\n  view:\n    text \"Hi\"\n",
+            ),
+            ("port/node_modules/old.contract", old),
+            ("outside.contract", old),
+        ],
+    );
+    let steps = out.result["checklist"].as_array().unwrap();
+    let steps = steps
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
+    assert!(steps.contains("broken.contract:1:"), "{steps}");
+    for absent in ["current.contract", "outside.contract", "node_modules"] {
+        assert!(!steps.contains(absent), "{steps}");
+    }
+    assert_eq!(
+        std::fs::read(dir.0.join("port/views/welcome.contract")).unwrap(),
+        old
+    );
+}
+
+#[test]
 fn ios_flags_overflow_wrap_only_on_the_unsupported_node() {
     let app = b"component App:\n  view:\n    column:\n      input aria-label=\"Name\" value=\"\" overflow-wrap=\"anywhere\"\n      text \"Blocked\" overflow-wrap=\"anywhere\"\n";
     let (checked, _) = run("exact check ios", &[("app.contract", app)]);
@@ -369,7 +402,7 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     // `exact check <host>` reports plan-admission refusals with source ranges across ios/macos/android.
     let unsupported: &[(&str, &[u8])] = &[(
         "app.contract",
-        b"component App:\n  view:\n    text \"Hello\" user-select=\"none\"\n",
+        b"component App:\n  view:\n    text \"Hello\" user-select=\"text\"\n",
     )];
     for cmd in [
         "exact check ios app.contract",
@@ -381,14 +414,50 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
         let finding = checked
             .findings
             .iter()
-            .find(|f| f.actual.as_deref() == Some("style.user_select"))
-            .unwrap_or_else(|| panic!("{cmd} missing style.user_select: {:?}", checked.findings));
+            .find(|f| f.actual.as_deref() == Some("value.style.user_select"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{cmd} missing value.style.user_select: {:?}",
+                    checked.findings
+                )
+            });
         let range = finding
             .range
             .as_ref()
             .unwrap_or_else(|| panic!("{cmd} finding must carry a source range: {finding:?}"));
         assert_eq!(range.line, 3, "{cmd}: {range:?}");
     }
+}
+
+#[test]
+fn ios_collection_preflight_selects_the_standalone_product() {
+    let source = include_bytes!("../../apps/notebook-auth/app.contract").as_slice();
+    let manifest = include_bytes!("../../apps/notebook-auth/app.json").as_slice();
+    let unsigned = include_bytes!("../../apps/notebook/app.json").as_slice();
+    let local = include_bytes!("../../apps/notebook/app.contract").as_slice();
+    let account = [("app.contract", source), ("app.json", manifest)];
+    let bundled = [account[0], account[1], ("app.ibc", &b"fixture"[..])];
+    let local_app = [("app.contract", local), ("app.json", unsigned)];
+    for (files, reason) in [
+        (
+            local_app.as_slice(),
+            "Ordinary Apple builds do not yet carry origin collections",
+        ),
+        (bundled.as_slice(), "bundled `app.ibc`"),
+    ] {
+        let (out, _) = run("exact check ios", files);
+        let finding = out
+            .findings
+            .iter()
+            .find(|d| d.message.contains(reason))
+            .unwrap_or_else(|| panic!("{reason}: {:?}", out.findings));
+        assert_eq!(out.verdict, Verdict::Findings);
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(range.file, "app.contract");
+        assert!(files[0].1[range.start..].starts_with(b"collection notes"));
+    }
+    let (supported, _) = run("exact check ios", &account);
+    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
 }
 
 #[test]
@@ -413,4 +482,55 @@ fn ios_geometry_refusal_shows_the_release_only_gesture() {
     assert!(handle.findings[0].message.contains(gesture));
     let release = check(&format!(" {gesture} transformrelease=receive"));
     assert_eq!(release.verdict, Verdict::Pass);
+}
+
+#[test]
+fn ios_and_web_admit_one_height_drag_in_a_keyed_route_stack() {
+    let app = [
+        (
+            "app.json",
+            br#"{"name":"Sheets","app":{"id":"dev.exact.sheets","name":"Sheets"}}"#.as_slice(),
+        ),
+        (
+            "app.contract",
+            br#"routes nav:
+  tab home "/" render=build:
+    detail "/detail" render=build
+  notfound render=build
+component App:
+  state sheetPx = 320
+  action follow(url: string):
+    nav = go(nav, url)
+  action goBack:
+    nav = back(nav)
+  action openSheet:
+    nav = push(nav, "/detail")
+  action release(height: number, velocity: number):
+    sheetPx = height < 300 ? 200 : 400
+  view:
+    column navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow:
+      button "Back" id="back" press=goBack
+      button "Open" press=openSheet
+      for tab in nav.tabs key=tab.name:
+        for entry in tab.stack key=entry.id:
+          column navigationKey=`${entry.id}`:
+            if entry.name == "detail":
+              column id="sheet" width=160 height=sheetPx:
+                column heightDragFor="sheet" heightrelease=release height=40 width=160
+"#
+            .as_slice(),
+        ),
+    ];
+    for command in [
+        "exact check ios app.contract",
+        "exact check web app.contract",
+    ] {
+        let (result, _) = run(command, &app);
+        assert_eq!(
+            result.verdict,
+            Verdict::Pass,
+            "{command}: {:?}",
+            result.findings
+        );
+    }
 }

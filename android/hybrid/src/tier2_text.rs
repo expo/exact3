@@ -225,7 +225,7 @@ pub(crate) fn encode_glyph_lines_tail(
         // Newly mounted or renewed nodes (`mask == MASK_ALL`) must receive their initial
         // glyph lines even if the snapshot row already existed before this delta.
         for &(id, mask) in node_entries {
-            if mask == crate::MASK_ALL && seen.insert(id) {
+            if mask == crate::delta::MASK_ALL && seen.insert(id) {
                 if let Some((_, wire)) = snapshot.row::<GlyphLines>(id) {
                     if !wire.is_empty() {
                         updates.push((id, wire.clone()));

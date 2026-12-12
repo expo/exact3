@@ -9,7 +9,7 @@
 
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
-use exact_kernel_style::style::env::{Edge, LOCAL_PREFIX};
+use exact_kernel_style::style::env::{Edge, KEYBOARD_BOTTOM, LOCAL_PREFIX};
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
@@ -57,15 +57,13 @@ impl LengthReads {
                 if var {
                     let invalid = match nested.try_parse(|p| p.expect_ident_cloned()) {
                         Ok(name)
-                            if name
+                            if name == KEYBOARD_BOTTOM || name
                                 .strip_prefix(LOCAL_PREFIX)
                                 .and_then(Edge::from_name)
                                 .is_some() =>
                         {
                             self.local_inset = true;
-                            (!nested.is_exhausted()).then(|| {
-                                format!("{name} is always defined; remove its var() fallback")
-                            })
+                            None
                         }
                         Ok(name) => Some(format!(
                             "unmapped custom property {name}; use a declared token or an Exact local inset"
@@ -146,18 +144,73 @@ pub(crate) fn local_insets(css: &mut String, selector: &str) {
     for edge in Edge::ALL.map(Edge::name) {
         write!(css, "{LOCAL_PREFIX}{edge}:env(safe-area-inset-{edge});").unwrap();
     }
-    css.push('}');
+    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
 }
 
-pub(crate) fn local_inset_name(id: StyleId) -> Option<String> {
-    let edge = match id {
-        StyleId::LocalInsetTop => Edge::Top,
-        StyleId::LocalInsetRight => Edge::Right,
-        StyleId::LocalInsetBottom => Edge::Bottom,
-        StyleId::LocalInsetLeft => Edge::Left,
-        _ => return None,
+pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
+    match id {
+        StyleId::PressBackgroundColor => Some((":active", StyleId::BackgroundColor)),
+        StyleId::PressColor => Some((":active", StyleId::TextColor)),
+        StyleId::PlaceholderColor => Some(("::placeholder", StyleId::TextColor)),
+        _ => None,
+    }
+}
+
+pub(crate) fn control_paint(
+    plan: &crate::plan::Plan,
+    census: &mut crate::census::Census,
+) -> Result<(), (usize, String)> {
+    let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
+    let mut paint = |site: usize, selector: &str, b: exact_plan::BindingsRow| {
+        let value = crate::expr::constant(plan, b.expr, &Default::default())
+            .ok_or_else(|| (site, format!("a literal {selector} style")))?;
+        let (css, _) =
+            crate::mode::leaf(plan, &b, &value, &tuples, census).map_err(|why| (site, why))?;
+        census.paired_paint |= css.paired;
+        let rule = census.control_paint.entry(site).or_default();
+        let target = format!("[data-exact-control=\"{site}\"]");
+        if selector == "::placeholder" {
+            rule.push_str(&format!("{target}{selector}{{{}opacity:1}}", css.text));
+        } else {
+            // State paint wins over inline base declarations. Plan order puts
+            // keyboard focus above hover, then press above both.
+            let declaration = css.text.trim_end_matches(';');
+            rule.push_str(&format!(
+                "{target}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"
+            ));
+        }
+        Ok(())
     };
-    Some(format!("{LOCAL_PREFIX}{}", edge.name()))
+    for look in plan.looks.iter() {
+        let selector = match look.state {
+            1 => ":hover",
+            2 => ":focus-visible",
+            _ => return Err((look.node.0 as usize, "a supported control state".into())),
+        };
+        for id in look.bindings.iter() {
+            paint(look.node.0 as usize, selector, plan.binding(id))?;
+        }
+    }
+    for (site, node) in plan.view_nodes() {
+        for id in node.bindings.iter() {
+            let mut b = plan.binding(id);
+            if b.kind == exact_plan::BindingKind::Style {
+                if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
+                    b.id = property as u16;
+                    paint(site, selector, b)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// SVG pattern tiles take geometry from XML length attributes.
+pub(crate) fn pattern_length(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::X | StyleId::Y | StyleId::Width | StyleId::Height
+    )
 }
 
 pub(crate) fn node_styles(
@@ -186,7 +239,10 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if census.pointer.style(site, id) {
+        if part(id).is_some()
+            || census.pointer.style(site, id)
+            || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
+        {
             census.record(key, "markup");
             continue;
         }
@@ -403,9 +459,10 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
-        S::CornerShape | S::BoxShadow => Print(Text),
+        S::CornerShape | S::BoxShadow | S::BackdropFilter | S::BackgroundImage => Print(Text),
         S::FontFamily => Print(FontStack),
 
+        S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft => Print(Length),
         S::TintColor => Print(Color),
         S::PositionArea => NotYet(POPOVER),
         S::Transition => Print(Text),
@@ -413,8 +470,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressHaptic => Behaviour(PRESS),
         S::HoverEffect | S::ScrollEdgeEffect | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
         | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolValue
-        | S::SymbolEffect | S::Mode | S::SafeArea | S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom
-        | S::LocalInsetLeft | S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour(NATIVE),
+        | S::SymbolEffect | S::Mode | S::SafeArea
+        | S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour(NATIVE),
         S::Fill | S::Stroke | S::StopColor | S::FloodColor | S::LightingColor
         | S::StrokeDasharray | S::PaintOrder | S::MarkerStart | S::MarkerMid | S::MarkerEnd | S::SvgMask
         | S::AspectRatio | S::GridTemplateColumns | S::GridTemplateRows | S::GridColumn | S::GridRow
@@ -448,13 +505,13 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),
         S::Zoom => NotYet("zoom is admitted only on WebView, whose navigation and message policy is not projected"),
         S::VerticalAlign | S::BaselineShift | S::OutlineWidth | S::OutlineColor | S::OutlineOffset => NotYet("inline image and atom paint rows need the paragraph atom projection"),
-        S::PlaceholderColor => NotYet("needs a ::placeholder rule, not an element declaration"),
+        S::PlaceholderColor => Behaviour("the field paints its hint through ::placeholder"),
         S::FontSmoothing => NotYet("-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux"),
         S::Rotate | S::RotateAxis => NotYet("rotation needs the axis and angle rows combined with a deg unit"),
         S::Translate | S::TranslatePercent | S::TranslateZ => NotYet("translation needs its pixel and percentage rows combined"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::AnimationTrigger
         | S::ScrollTimelineName | S::ViewTimelineName | S::ViewTimelineInset => NotYet("timeline values need an animated target and scroll-driven browser cases"),
-        S::BackdropFilter | S::ClipPath | S::ShapeOutside | S::Filter | S::BackgroundImage
+        S::ClipPath | S::ShapeOutside | S::Filter
         | S::TextShadow | S::MaskImage | S::PositionTryFallbacks
         | S::FontVariationSettings | S::FontFeatureSettings => NotYet(UNUSED),
     }
@@ -493,7 +550,7 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         let (name, from, target) = &STYLE_NAMES[at];
         let css = matches!(from.as_bytes(), [b'c', b's', b's', b' ', ..]);
         if let AttrTarget::Styles([row]) = target {
-            if css && *row as u8 == id as u8 {
+            if (css || matches!(name.as_bytes(), [b'-', b'-', ..])) && *row as u8 == id as u8 {
                 return name;
             }
         }
@@ -524,16 +581,18 @@ pub(crate) fn declaration(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     let Disposition::Print(printer) = disposition(id) else {
-        if plan.facts.motion.enabled() {
+        let pixels = match (id, style.get(id)) {
+            (StyleId::Translate, _) => true,
+            (StyleId::TranslatePercent, RowValue::Vec2(v)) => v.x == 0.0 && v.y == 0.0,
+            (StyleId::TranslateZ, RowValue::Number(0.0)) => true,
+            _ => false,
+        };
+        if pixels || plan.facts.motion.enabled() {
             if let Some(css) = motion_style_declaration(style, id) {
                 return Ok(css);
             }
         }
-        let name = local_inset_name(id);
-        return Err(format!(
-            "style {} projection",
-            name.as_deref().unwrap_or(id.name())
-        ));
+        return Err(format!("style {} projection", id.name()));
     };
     let text = value(style, id, printer, plan)?;
     // Symbol ink already reads the computed colour; currentcolor must not reset it.
@@ -628,6 +687,7 @@ pub(crate) fn value(
         }
         (Printer::LineHeight, RowValue::LineHeight(line)) => line.css(),
         (Printer::Bits, RowValue::Number(bits)) => bits_text(id, bits).ok_or_else(refused)?,
+        (Printer::Text, RowValue::BackdropFilter(v)) => v.css(),
         (Printer::Text, RowValue::BoxShadow(v)) => {
             for shadow in v.shadows() {
                 if ![shadow.offset.x, shadow.offset.y, shadow.blur, shadow.spread]
@@ -647,6 +707,7 @@ pub(crate) fn value(
             v.css()
         }
         (Printer::Text, RowValue::Transitions(v)) => crate::height_drag::transition_css(v, plan)?,
+        (Printer::Text, RowValue::BackgroundImage(image)) => image.css(),
         (Printer::Text, RowValue::Paint(v)) => v.css(),
         (Printer::Text, RowValue::DashArray(v)) => v.css(),
         (Printer::Text, RowValue::PaintOrder(v)) => v.css(),

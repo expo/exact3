@@ -8,14 +8,16 @@
 //! during layout against their basis.
 //! @ref LLP 1001 §2
 
+mod owner;
 mod parse;
 mod simplify;
 mod substitute;
 mod text;
 mod wire;
 
+pub(crate) use owner::substitutes;
 pub use parse::nonnegative_row;
-pub(crate) use parse::{grid, is_env, names_math, refusal, signed, substitutes};
+pub(crate) use parse::{grid, is_env, names_math, refusal, signed};
 #[doc(hidden)]
 pub use parse::{parse, Refused};
 
@@ -82,6 +84,8 @@ pub enum EnvTerm {
     /// owner, so it resolves per node ([`Env::local_inset`]). A
     /// substitution, as `env()` is; always a tree.
     Local(Edge),
+    /// Transient owner operand. Only Core knows the reading box's keyboard overlap.
+    KeyboardBottom,
 }
 
 impl EnvTerm {
@@ -94,6 +98,7 @@ impl EnvTerm {
             EnvTerm::Region(region, edge) => Some(f64::from(env.region_inset(region, edge))),
             EnvTerm::TitleBar(var) => env.titlebar(var).map(f64::from),
             EnvTerm::Local(edge) => Some(f64::from(env.local_inset(edge))),
+            EnvTerm::KeyboardBottom => None,
         }
     }
 }
@@ -306,7 +311,7 @@ fn env_dimension(term: EnvTerm, plus: f32) -> Option<Dimension> {
         EnvTerm::Inset(edge) => Dimension::Env(edge, plus),
         EnvTerm::Segment(var, x, y) => Dimension::Segment(var, x, y, plus),
         EnvTerm::Region(region, edge) => Dimension::Region(region, edge, plus),
-        EnvTerm::TitleBar(_) | EnvTerm::Local(_) => return None,
+        EnvTerm::TitleBar(_) | EnvTerm::Local(_) | EnvTerm::KeyboardBottom => return None,
     })
 }
 
@@ -424,8 +429,26 @@ impl Comparison {
         }
     }
 
-    /// Substitute `env()` fallbacks under `env` and re-parse as a `Dimension`.
+    /// Parse the authored substitution for Core without interning a keyboard
+    /// operand in the kernel's persistent dimension trees.
+    pub fn owner_expression(&self) -> Option<Node> {
+        let Entry::Text { text, .. } = &self.0.value else {
+            return None;
+        };
+        owner::expression(text, true)
+    }
+
+    /// Resolve document fallbacks for Core before binding the reading box.
     pub fn resolve_substituted(&self, env: &Env) -> Option<Dimension> {
+        if let Entry::Text { text, row } = &self.0.value {
+            if text.contains(env::KEYBOARD_BOTTOM) {
+                let resolved = substitute::substitute(text, env)?;
+                // A keyboard read must stay live until Core knows the box's frame.
+                if resolved.contains(env::KEYBOARD_BOTTOM) {
+                    return Some(Dimension::Compare(Self::substitution(&resolved, *row)));
+                }
+            }
+        }
         self.substituted(env)
     }
 
@@ -444,6 +467,9 @@ impl Comparison {
             None => Some(Dimension::Compare(self.clone())),
             Some((text, row)) => {
                 let text = substitute::substitute(&text, env)?;
+                if let Some(tree) = owner::expression(&text, false) {
+                    return Some(dimension(tree));
+                }
                 // Read as an author's value of the row is, by the one
                 // conversion `set_dynamic` makes (`ch`, `in`, `auto` and the
                 // rest); a fallback refuses `rem` and `em`

@@ -24,6 +24,7 @@ mod list;
 pub use list::WindowFeedback;
 pub(crate) use list::Windows;
 mod mount;
+mod root_font;
 mod selection;
 pub use selection::{direct, needs_session};
 mod terminal_reload;
@@ -140,13 +141,15 @@ impl<const SELECT: u32> MountedState<SELECT> {
         if SELECT & crate::STATEFUL == 0 {
             return None;
         }
-        self.0.as_deref()?.downcast_ref()
+        let state = self.0.as_deref()?;
+        if const { SELECT & crate::ROOT_FONT != 0 } {
+            Some(&state.downcast_ref::<root_font::WithFont>()?.0)
+        } else {
+            state.downcast_ref()
+        }
     }
     fn as_mut(&mut self) -> Option<&mut State> {
-        if SELECT & crate::STATEFUL == 0 {
-            return None;
-        }
-        self.0.as_deref_mut()?.downcast_mut()
+        Some(self.parts_mut()?.0)
     }
 }
 
@@ -174,6 +177,7 @@ pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
+pub use splits::OwnerBlock;
 mod timers;
 mod turns;
 

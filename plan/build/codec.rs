@@ -316,7 +316,14 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         w,
         "    /// A dev loop compares structures to send value-only edits as batches."
     );
-    let _ = writeln!(w, "    pub fn structure(&self) -> Vec<u8> {{");
+    let _ = writeln!(
+        w,
+        "    pub fn structure(&self) -> Vec<u8> {{ self.structure_parts().0 }}"
+    );
+    let _ = writeln!(
+        w,
+        "    pub(super) fn structure_parts(&self) -> (Vec<u8>, Vec<bool>) {{"
+    );
     let _ = writeln!(
         w,
         "        let design = |r: &ThemeRow| !self.str(r.value).contains(\"(--\");"
@@ -349,7 +356,9 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         r#"        let mut r = Reader::new(&self.code);
         let mut whole = true;
         let mut code_strings = Vec::new();
+        let mut starts = vec![false; self.code.len()];
         'code: while !r.is_empty() {
+            starts[r.position()] = true;
             let Some(op) = r.u8().ok().and_then(Opcode::from_wire) else {
                 whole = false;
                 break;
@@ -378,6 +387,16 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
                     break 'code;
                 }
             }
+        }
+        // Table-only comparisons omit the code pool but retain body offsets.
+        if !self.code.is_empty() {
+            // A separately validated body can start inside an operand and
+            // read a string that the pooled scan did not see.
+            self.each_code(&mut |c| {
+                if c.len != 0 && starts.get(c.offset as usize) != Some(&true) {
+                    whole = false;
+                }
+            });
         }
 "#,
     );
@@ -520,7 +539,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         let _ = writeln!(w, "        }}");
         let _ = writeln!(w, "        }}");
     }
-    let _ = writeln!(w, "        w.into_vec()");
+    let _ = writeln!(w, "        (w.into_vec(), values)");
     let _ = writeln!(w, "    }}");
 }
 

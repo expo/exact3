@@ -24,7 +24,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
         }
-        let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
+        let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
+        let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let publish_row =
             crate::field::repeated::<SELECT>(&self.plan, state.columns::<SELECT>(), paint_rows);
@@ -84,7 +85,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 mut journal,
                 mut refresh,
                 sends,
-                commands,
+                mut commands,
                 head,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
@@ -154,10 +155,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Some(disjoint)
                     })
                     .unwrap_or(false);
+            if const { SELECT & crate::ROOT_FONT != 0 } {
+                if let Some(font) = font.as_deref() {
+                    next_size = font.stage(turn, &mut commands, &mut journal)?;
+                }
+            }
             // Pre-commit `openWindow` validation (`LLP 1212.000` D3, P13): canonicalize and
             // refuse invalid URLs before commit; drop `openWindow` in the same turn as a
             // fencing `reset` (`!route_guards.is_empty()`).
-            let mut commands = commands;
             if let Some(routes) = state.routes.as_ref() {
                 for (cmd, args) in &mut commands {
                     if cmd == "openWindow" {
@@ -843,6 +848,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             hook.borrow_mut().commit_concluded(result.is_err());
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
+        if const { SELECT & crate::ROOT_FONT != 0 } {
+            if let (Some(font), Some(size)) = (font, next_size) {
+                font.size = size;
+            }
+        }
         #[cfg(not(exact_core_no_std))]
         {
             state.pending_direct_slots.clear();

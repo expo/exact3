@@ -167,7 +167,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
     let cross_platform = staging.join("app.contract");
     fs::write(
         &cross_platform,
-        "component Hello:\n  view:\n    column cursor=\"pointer\" box-shadow=\"0 1px 3px rgba(0,0,0,0.08)\" content-visibility=\"auto\" contain-intrinsic-height=\"auto 320px\":\n      text \"Hello\" text-transform=\"uppercase\"\n",
+        "component Hello:\n  view:\n    column cursor=\"pointer\" box-shadow=\"0 1px 3px rgba(0,0,0,0.08)\" content-visibility=\"auto\" contain-intrinsic-height=\"auto 320px\":\n      text \"Hello\" text-transform=\"uppercase\" user-select=\"none\" outline-style=\"none\"\n",
     )
     .unwrap();
     let admitted = build_request_from(&request, &cross_platform, prebuild_probe);

@@ -293,6 +293,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             regions: LayoutRegions::none(),
             fold: ViewportFold::continuous(),
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         },
         // 2x1 folded duo with fractional segments and explicit regions.
         LayoutEnv {
@@ -301,6 +302,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             regions: present_regions,
             fold: duo_fold,
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         },
     ];
 
@@ -374,28 +376,34 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
 }
 
 #[test]
-fn env_term_local_fails_closed_in_s1_static_lowering() {
-    // Seeded P13 check: `var(--exact-safe-area-inset-top)` (`EnvTerm::Local`) is deferred
-    // until S3 (`OwnerId`) and must fail closed at both parse/emit and lowering rather than
-    // silently aliasing document `safe_area`.
+fn local_insets_have_their_own_static_math_operand() {
     let plan = contract::compile(
-        "component App\n  view\n    view padding-top=\"calc(var(--exact-safe-area-inset-top) + 4px)\"\n      text \"Local\"\n",
+        r#"
+component App
+  view
+    view padding-top="calc(var(--exact-safe-area-inset-top, 1px) + 4px)" padding-bottom="max(var(--exact-safe-area-inset-top), var(--exact-keyboard-inset-bottom, 7px))"
+      text "Local"
+"#,
     )
     .unwrap();
-    for b in plan.bindings.iter() {
-        if b.kind != exact_plan::BindingKind::Style {
-            continue;
-        }
-        let Some(v) = exact_core_plan::literal_value(&plan, &b) else {
-            continue;
-        };
-        assert!(
-            exact_core_link::parse_style(&plan, &b, &v).is_none(),
-            "EnvTerm::Local must fail closed at parse_style in S1"
-        );
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    assert!(emitted.contains("Op::LocalInset(0)"));
+    assert!(emitted.contains("Op::KeyboardBottom"));
+    assert!(!emitted.contains("Op::LocalInset(1)"));
+    assert!(!emitted.contains("Op::EnvInset(0)"));
+}
+
+#[test]
+fn keyboard_and_all_four_local_edges_emit_separate_operands() {
+    let plan = contract::compile(r#"
+component App
+  view
+    view padding-top="calc(env(safe-area-inset-top) + var(--exact-safe-area-inset-top, 9px) + var(--exact-safe-area-inset-right) * 2 + var(--exact-safe-area-inset-bottom) * 3 + var(--exact-safe-area-inset-left) * 4 + max(1px, var(--exact-keyboard-inset-bottom, 7px)))"
+      text "Insets"
+"#).unwrap();
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    for edge in 0..4 {
+        assert!(emitted.contains(&format!("Op::LocalInset({edge})")));
     }
-    assert!(
-        exact_core_link::emit(&plan).is_err(),
-        "emit must refuse EnvTerm::Local in S1"
-    );
+    assert!(emitted.contains("Op::KeyboardBottom"));
 }

@@ -110,6 +110,7 @@ mod tab_bar;
 mod viewport;
 pub use refusal::ActionRefusal;
 use state::*;
+pub use viewport::KeyboardPolicy;
 use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
 pub use routing::checked as session_routes;
@@ -195,7 +196,8 @@ pub struct CoreEngine<
     const ROUTES: bool = true,
     const SELECT: u32 = { u32::MAX },
 > {
-    /// Shared with the session and the sites: the engine borrows nothing from its caller.
+    /// The compiler publication. After a design edit, string IDs held by the
+    /// running session must be resolved in that session's own plan.
     plan: exact_core_plan::PlanRef,
     links: Links,
     /// The plan as construction admitted it under `links`, which open boots.

@@ -271,6 +271,7 @@ where
             return Ok(false);
         };
         let cmds_before = session.commands().len();
+        let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
         let changed = session
@@ -293,6 +294,7 @@ where
             );
         }
         let acted = !changed.is_empty()
+            || session.root_font_preference() != font_before
             || session.commands().len() > cmds_before
             || session.open_modals().map(<[String]>::to_vec) != modals_before
             || session.queued_terminal_work_count() > work_before;

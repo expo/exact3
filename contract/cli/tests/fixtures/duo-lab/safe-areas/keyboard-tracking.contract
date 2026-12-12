@@ -1,0 +1,56 @@
+use Box, Chain, Edges, Readout, frameOf, bottomEdge, keysTopOr, ownerRaw, rectSaid, near, bottomOf, pt from "./facts.contract"
+
+// The `keyboard-tracking` screen (LLP 1123 C29a, D6, D7): layout that follows the keyboard's position. The route takes
+// the keyboard region (`-exact-safe-area-ignore: keyboard bottom`), so its content root does not end at the keys, and
+// the composer at its foot pads by its reading of them, `var(--exact-keyboard-inset-bottom)`, as a UIKit view pins its
+// field to its `keyboardLayoutGuide`: the field rests on the keys while they show and above the home indicator while
+// they are down. The keyboard's rectangle, its docked state and its tracking state per edge are facts (D6); the tip
+// above the composer is laid out by them, as UIKit's near and away constraint sets lay a view out, standing in a row
+// while the keys are near the bottom edge and in a column otherwise.
+
+fn edgesSaid(o: option<Edges>): string = match o { case some(e) => `top ${e.top}, right ${e.right}, bottom ${e.bottom}, left ${e.left}`, case none => "unavailable" }
+fn nearBottom(b: Box): bool = match b.keyboard { case some(k) => match k.near { case some(e) => e.bottom, case none => false }, case none => false }
+fn awayTop(b: Box): bool = match b.keyboard { case some(k) => match k.away { case some(e) => e.top, case none => false }, case none => false }
+fn tracked(b: Box): bool = match b.keyboard { case some(k) => match k.near { case some(e) => true, case none => false }, case none => false }
+
+component KeyboardTrackingScreen
+  props
+    routeKey: string
+    autoEdit: bool
+  state note = ""
+  action write(value: string)
+    note = value
+  resource chain = exactNativeChain("sa-tracking-probe") as shape Chain
+  resource probe = exactGeometry("sa-tracking-probe") as shape Box
+  resource field = exactGeometry("sa-tracking-field") as shape Box
+  resource composer = exactGeometry("sa-tracking-composer") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  derive keysTop = keysTopOr(probe, allocation.height)
+  derive up = keysTop < allocation.height
+  derive safeBottom = allocation.height - bottomOf(raw)
+  derive guideRect = match probe.keyboard { case some(k) => rectSaid(k.guide), case none => "unavailable" }
+  derive docked = match probe.keyboard { case some(k) => (match k.docked { case some(d) => d, case none => false }), case none => false }
+  derive nearEdges = match probe.keyboard { case some(k) => k.near, case none => none }
+  derive awayEdges = match probe.keyboard { case some(k) => k.away, case none => none }
+  view
+    column navigationKey=routeKey navigationScroll="sa-tracking-scroll" position="absolute" inset=0 display="flex" flex-direction="column" -exact-safe-area-ignore="keyboard bottom" testId="screen-sa-keyboard-tracking"
+      header
+        text "Keyboard Tracking" role="heading" aria-level=1
+      column id="sa-tracking-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-tracking-probe"
+      scroll id="sa-tracking-scroll" flex=1 min-height=0 testId="sa-tracking-scroll"
+        column padding=16 gap=4
+          text "The composer follows the keyboard so its field rests on the keys. The readings below show the keyboard's position."
+          Readout(label="The keyboard's guide in the route", value=guideRect, expected="", ok=true, testId="sa-tracking-guide")
+          Readout(label="Docked", value=`${docked}`, expected=(native and up ? "true, as an iPhone's keys always are" : ""), ok=(native and up ? docked : true), testId="sa-tracking-docked")
+          Readout(label="Near each edge", value=edgesSaid(nearEdges), expected=(native and up ? "bottom true, as UIKit's tracking guide reports a docked keyboard" : ""), ok=(native and up ? nearBottom(probe) : true), testId="sa-tracking-near")
+          Readout(label="Away from each edge", value=edgesSaid(awayEdges), expected=(native and up ? "top true" : ""), ok=(native and up ? awayTop(probe) : true), testId="sa-tracking-away")
+          Readout(label="The field's bottom", value=pt(bottomEdge(field)), expected=(native ? (up ? `${pt(keysTop)}, the keys' top` : `${pt(safeBottom - 8)}, 8 points above the safe area's bottom`) : ""), ok=(native ? near(bottomEdge(field), up ? keysTop : safeBottom - 8) : true), testId="sa-tracking-field")
+          // Near the bottom edge the tip stands in a row with its words beside the label, else in a column, as a view
+          // switches between UIKit's near and away constraint sets
+          column flex-direction=(nearBottom(probe) ? "row" : "column") gap=4 padding-top=8 testId="sa-tracking-tip"
+            text (tracked(probe) ? (nearBottom(probe) ? "Near the bottom:" : "Away from the bottom:") : "Tracking unreported:") font-weight=600
+            text "this tip follows the tracking facts"
+      row id="sa-tracking-composer" padding-top=8 padding-left=16 padding-right=16 padding-bottom="max(8px, var(--exact-keyboard-inset-bottom, 0px))" testId="sa-tracking-composer"
+        input id="sa-tracking-field" value=note input=write autofocus=autoEdit placeholder="Type here" aria-label="Composer" flex=1 testId="sa-tracking-field"

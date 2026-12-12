@@ -75,8 +75,8 @@ pub(crate) fn wire_runtime(
         "const req=r.request();r.active={resource:index,request:req,forced:forced.has(index)||before[index]===false};keptHydrate(index,r,req);",
     );
     rt = rt.replace(
-        "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;changed=true;",
-        "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);changed=true;",
+        "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;",
+        "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);",
     );
     rt = rt.replace(
         "if(success)row.value=answer.value;",

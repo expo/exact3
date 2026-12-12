@@ -1,14 +1,7 @@
-# Each row is the SHA-256 of a file the test publishes, under release/ or development/.
-# development/index.html is this tree's publication: a page with no control carries no text
-# input writer, and the development surface reads own properties and cleared styles.
-# Every other row equals the publication of 58e9909ee, reproduced as follows.
-# Export 58e9909ee with git archive and build exact-cli in that source directory.
-# In an app directory named plain-lengths, use plain-lengths.contract as app.contract and MANIFEST from dimensions.rs as app.json.
-# Run the exported exact --static-web build APP --out OUT twice, adding --dev the second time.
-# In each output, run find . -type f -printf '%P\n' | LC_ALL=C sort | xargs sha256sum.
-# Prefix each file with release/ or development/ for the corresponding output.
+# SHA-256 of the complete publications for plain-lengths.contract.
+# Development output includes the source ranges and request reader for the published page.
 eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265  release/404.html
 bcbbf6f6c8de2913e4b05b847443c7c3e38d0d32828969056472467dbd644362  release/index.html
 eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265  development/404.html
-4d8a50b433e07347850191d4711c03ca2b1db70f1b979323ac8b9f6eed9feb46  development/index.html
-0be89dad54102a4c5afd22e06cef0ab14319f4ecef7f5851276666a6b3bffc3a  development/provenance.json
+ac09d61ebe33efea1a38856b322a5a36ed3e79cf11ba5c3cf4c87858db13a75d  development/index.html
+52bb580138bf5b695ff181414d86ce636a468647c261c8e1d8f167ef76476fc0  development/provenance.json

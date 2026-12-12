@@ -356,6 +356,7 @@ const DATA_MARKERS: &[&str] = &[
     "selection",
     "submit",
     "window-item",
+    "world-options",
     ACTIVE_SITE_WORD,
 ];
 
@@ -480,12 +481,55 @@ fn publisher_data_names_are_reserved() {
     assert_eq!(unreserved(&seeded), [ACTIVE_SITE_WORD]);
 }
 
+pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), String> {
+    let Some(&(part, _, property)) = contract_lower::dataset::PAINT_PARTS
+        .iter()
+        .find(|&&(_, key, _)| name.strip_prefix("data-") == Some(key))
+    else {
+        return Ok(());
+    };
+    if !contract_lower::dataset::part_value(property, value) {
+        return Err(format!("invalid {part}"));
+    }
+    let mut rules = plan.facts.part_rules.borrow_mut();
+    if part.starts_with("::slider-") {
+        let scalar = if matches!(property, "height" | "width") {
+            format!("{}px", value.strip_suffix("px").unwrap_or(value))
+        } else {
+            value.to_owned()
+        };
+        rules.insert(format!(
+            "input[{name}=\"{value}\"]{{--{}:{scalar}}}",
+            &name[5..]
+        ));
+        rules.insert(include_str!("slider.css").trim().to_owned());
+    } else if part.starts_with("::color-swatch ") {
+        let input = format!("input[type=color][{name}=\"{value}\"]");
+        let size = value.strip_suffix("px").unwrap_or(value);
+        rules.insert(format!(
+            "{input}::-webkit-color-swatch-wrapper{{padding:0}}"
+        ));
+        for pseudo in ["::-webkit-color-swatch", "::-moz-color-swatch"] {
+            rules.insert(format!("{input}{pseudo}{{{property}:{size}px}}"));
+        }
+    } else {
+        rules.insert(format!(
+            "dialog[{name}=\"{value}\"]::backdrop{{{property}:{value}}}"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn data_name(word: &str) -> Result<String, String> {
     let name = format!("data-{word}");
     if !contract_lower::dataset::is_word(word) {
         return Err(format!("{name} needs lowercase words separated by hyphens"));
     }
-    if reserved_data(word, DATA_MARKERS) {
+    if reserved_data(word, DATA_MARKERS)
+        && !contract_lower::dataset::PAINT_PARTS
+            .iter()
+            .any(|&(_, key, _)| word == key)
+    {
         return Err(format!(
             "{name} is reserved by the web host; choose another data word"
         ));
@@ -621,6 +665,9 @@ fn attribute_with_plan(
             } else {
                 data_name(&word)?
             };
+            if let Some(plan) = plan {
+                part_rule(plan, &name, &value)?;
+            }
             if value.contains('\0') {
                 return Err(format!("{name} needs text without NUL"));
             }

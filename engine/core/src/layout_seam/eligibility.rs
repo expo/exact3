@@ -24,7 +24,6 @@ pub struct BoxStyle {
     /// A size, margin, padding or border that can change after mount: a root carrying
     /// one cannot be proven to keep the viewport's geometry.
     computed_root_edge: bool,
-    grid_columns: Option<u32>,
 }
 
 pub struct BindingUse<'a> {
@@ -127,9 +126,6 @@ impl BoxStyle {
     }
 
     pub fn apply(&mut self, property: P, value: V) {
-        if let (P::GRID_COLUMNS, V::GridColumns(id)) = (property, value) {
-            self.grid_columns = Some(id);
-        }
         if matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT) {
             self.style.insets[usize::from(property.0 - P::TOP.0)] = value;
         }
@@ -139,27 +135,48 @@ impl BoxStyle {
     pub fn sized_image(&self) -> bool {
         matches!(self.style.width, V::Length(_)) && matches!(self.style.height, V::Length(_))
     }
+
+    // Inlining keeps products without the zero-minimum rule at their existing size.
+    #[inline(always)]
+    fn fills_viewport(&self) -> bool {
+        self.style.width == V::Percent(10_000)
+            && self.style.height == V::Percent(10_000)
+            && self.style.margin == [V::Length(0); 4]
+            && self.style.padding == [V::Length(0); 4]
+            && self.style.painted_border() == [0.; 4]
+    }
+
+    /// A zero minimum cannot enlarge a block that already fills the viewport.
+    pub fn viewport_with_zero_minima(&self) -> bool {
+        let [min, max] = self.style.limits;
+        !self.computed_limit
+            && !self.computed_root_edge
+            && self.style.display == crate::style_ir::Display::Block
+            && max == [V::Auto; 2]
+            && min.iter().all(|v| matches!(v, V::Auto | V::Length(0)))
+            && self.fills_viewport()
+    }
 }
 
-/// The buttons whose caption the core would align wrongly. The host centres a
-/// button's caption unless the button declares its own direction or alignment; the
-/// core resolves a direction the button inherits to its start.
+/// Report the button and its first text child when inherited direction could
+/// resolve the caption to start instead of the host's default centre.
 pub fn caption_gaps(
     boxes: &[BoxStyle],
     layout_parent: impl Fn(usize) -> Option<usize>,
-    mut gap: impl FnMut(usize),
+    mut gap: impl FnMut(usize, usize),
 ) {
     for (id, b) in boxes.iter().enumerate() {
         if !b.captioned || b.directed || b.aligned {
             continue;
         }
-        let holds_text = (0..boxes.len()).any(|t| boxes[t].text && layout_parent(t) == Some(id));
         let mut at = layout_parent(id);
         for _ in 0..=super::MAX_LAYOUT_DEPTH {
             let Some(j) = at else { break };
             if boxes[j].directed {
-                if holds_text {
-                    gap(id);
+                if let Some(text) =
+                    (0..boxes.len()).find(|&t| boxes[t].text && layout_parent(t) == Some(id))
+                {
+                    gap(id, text);
                 }
                 break;
             }
@@ -199,7 +216,7 @@ pub fn paint_gaps(
 }
 
 /// The declarations the viewport geometry test reads of a root.
-fn viewport_edge(p: P) -> bool {
+pub fn viewport_edge(p: P) -> bool {
     matches!(p, P::WIDTH | P::HEIGHT | P::PADDING | P::BORDER)
         || p.margin_side().is_some()
         || p.padding_side().is_some()
@@ -232,12 +249,7 @@ fn viewport_containing_block(
             // the viewport's geometry, even along a chain of only children.
             let constrained =
                 root.computed_limit || root.computed_root_edge || style.limits != [[V::Auto; 2]; 2];
-            let viewport = !constrained
-                && style.width == V::Percent(10_000)
-                && style.height == V::Percent(10_000)
-                && style.margin == [V::Length(0); 4]
-                && style.padding == [V::Length(0); 4]
-                && style.painted_border() == [0.; 4];
+            let viewport = !constrained && root.fills_viewport();
             return (!viewport).then_some(PositionedGap::ViewportGeometry { constrained });
         }
     }
@@ -252,7 +264,7 @@ fn viewport_containing_block(
 pub fn solver_gaps(
     boxes: &[BoxStyle],
     layout_parent: impl Fn(usize) -> Option<usize>,
-    grid_columns: impl Fn(u32) -> Option<usize>,
+    grid_columns: impl Fn(usize) -> Option<usize>,
     mut gap: impl FnMut(&'static str),
 ) {
     use super::driver::LayoutRefusalKey as Key;
@@ -280,7 +292,7 @@ pub fn solver_gaps(
     for (node, b) in boxes.iter().enumerate() {
         if b.style.display == Display::Grid {
             // The admitted grid subset auto-flows in rows and can declare columns.
-            let columns = b.grid_columns.and_then(&grid_columns).unwrap_or(0);
+            let columns = grid_columns(node).unwrap_or(0);
             if grid_track_limit(in_flow[node], [columns, 0], 0) {
                 gap(Key::GridTrackLimit.key());
             }
