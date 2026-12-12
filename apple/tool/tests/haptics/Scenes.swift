@@ -82,6 +82,12 @@ private struct Scenes {
       trace.resolve()
       precondition(trace.selections == 1)
       owner.play(.selection, in: view)
+      scene.activationState = .foregroundInactive
+      trace.resolve()
+      precondition(trace.selections == 1, "fallback played in an inactive scene")
+      scene.activationState = .foregroundActive
+
+      owner.play(.selection, in: view)
       let inactive = UIWindowScene()
       inactive.activationState = .foregroundInactive
       view.window = UIWindow(inactive)
