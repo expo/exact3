@@ -5,6 +5,7 @@
 //!
 //! Builds a probe `.app` bundle compiling production `Navigation.swift`, `ModalPresent.swift`,
 //! and `SceneContent` inside a real `UIWindowScene` on an owned simulator and verifies:
+//! A separate push case checks initial installation, split collapse, live pushes and late callbacks.
 //! 1. Presenting a `.pageSheet` modal triggers `exact_session_set_modal_bounds` with the actual
 //!    presented sheet content bounds, followed by `take()`.
 //! 2. Resizing the modal `SceneContent` (simulating a detent drag / container resize) reports
@@ -96,7 +97,8 @@ final class SessionView: UIView {
   var refused: String?
 
   func take() { takeCount += 1 }
-  func runPosted() {}
+  var posts = 0
+  func runPosted() { posts += 1 }
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) { refused = msg }
   func worked(_ name: String, _ id: UInt32) {}
@@ -111,7 +113,8 @@ final class SessionView: UIView {
     _ build: (ExactSceneEntry) -> UIViewController,
     _ makeNav: (UInt32) -> UINavigationController
   ) -> Bool { false }
-  func splitColumnCount(_ outlet: UInt32) -> Int { 0 }
+  var columns = 1
+  func splitColumnCount(_ outlet: UInt32) -> Int { columns }
   func layoutSplitColumns(_ outlet: UInt32) {}
   func splitColumnNavs() -> [UINavigationController] { [] }
   func splitColumnOwner(_ nav: UINavigationController) -> (outlet: UInt32, column: UInt32)? { nil }
@@ -202,6 +205,38 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       visit: 3, node: 30, outlet: 100, order: 1,
       presentation: ScenePresentation.fullscreen.rawValue, route: 3, modal_group: 3, column: 0)
 
+    if shouldRun("push") && !shouldRun("present") {
+      let snap = Snapshot()
+      let detail = ExactSceneEntry(visit: 4, node: 40, outlet: 100, order: 1)
+      let next = ExactSceneEntry(visit: 5, node: 50, outlet: 100, order: 2)
+      host.snapshot = snap
+      snap.all = [100, 10, 40, 50]
+      func install(_ stack: [ExactSceneEntry]) {
+        snap.entries = stack
+        host.entryByNode = Dictionary(uniqueKeysWithValues: stack.map { ($0.node, $0) })
+        UIView.performWithoutAnimation { try! host.presentEntries(animatePush: true) }
+      }
+      install([home])
+      let nav = host.navigation[100]!
+      check(nav.transitionCoordinator == nil, "initial installation animated")
+      host.columns = 2
+      install([home, detail])
+      check(nav.transitionCoordinator == nil, "split collapse animated an existing detail")
+      _ = await waitUntil { nav.transitionCoordinator == nil }
+      host.columns = 1
+      let previous = nav.topViewController!
+      install([home, detail, next])
+      let transition = nav.transitionCoordinator
+      check(transition?.isAnimated == true && transition?.viewController(forKey: .from) === previous
+        && transition?.viewController(forKey: .to) === nav.topViewController,
+        "missing native push between retained and new controllers")
+      host.navigationController(nav, didShow: previous, animated: true)
+      check(host.posts == 0 && host.refused == nil, "late push completion posted Back")
+      let finished = await waitUntil { nav.transitionCoordinator == nil }
+      check(finished && nav.viewControllers.count == 3, "push failed to settle")
+      writeReport(failures: failures)
+      return
+    }
     if shouldRun("present") || shouldRun("detent_layout") {
       let snap = Snapshot()
       snap.all = [100, 10, 20]
@@ -487,8 +522,29 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         &[&nav_path, &modal_path, &layout_seed_path, &harness_path],
     )?;
 
+    // Exercise the original unanimated installation without modifying the shipping host.
+    let push_seed_src = nav_src.replace(
+        "nav.pushViewController(destination, animated: true)",
+        "nav.pushViewController(destination, animated: false)",
+    );
+    assert_ne!(push_seed_src, nav_src);
+    let push_path = tmp.path().join("PushSeed.swift");
+    fs::write(&push_path, push_seed_src).unwrap();
+    let push_seed = build_probe_app(
+        tmp.path(),
+        "push-seed",
+        &[&push_path, &modal_path, &content_path, &harness_path],
+    )?;
+
     let mut device = Simulator::named(&format!("modal-sheet-bounds-{}", std::process::id()))?;
     let outcome = (|| -> exact_apple_tool::Result<()> {
+        let push = run_probe(&mut device, &control, &["--only=push"])?;
+        assert!(push.is_empty(), "push failures: {push:?}");
+        let missing = run_probe(&mut device, &push_seed, &["--only=push"])?;
+        assert!(
+            missing.iter().any(|f| f.contains("missing native push")),
+            "{missing:?}"
+        );
         let failures = run_probe(&mut device, &control, &[])?;
         assert!(
             failures.is_empty(),

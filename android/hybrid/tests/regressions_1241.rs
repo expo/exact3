@@ -118,11 +118,27 @@ fn authored_aria_roles_and_states_project_over_hybrid_wire_and_refuse_seed() {
     let disclosure = mirror.by_test_id("btn-disclosure").expect("disclosure");
     let slider = mirror.by_test_id("vol-slider").expect("slider node");
 
-    assert_eq!(mirror.nodes[&hdr].role, exact_scene::Role::Heading as u8);
-    assert_eq!(mirror.nodes[&tab_home].role, exact_scene::Role::Tab as u8);
-    assert_eq!(mirror.nodes[&chk].role, exact_scene::Role::Checkbox as u8);
-    assert_eq!(mirror.nodes[&sw].role, exact_scene::Role::Switch as u8);
-    assert_eq!(mirror.nodes[&slider].role, exact_scene::Role::Slider as u8);
+    assert_eq!(mirror.nodes[&hdr].role, 2);
+    assert_eq!(mirror.nodes[&tab_home].role, 78);
+    assert_eq!(mirror.nodes[&chk].role, 15);
+    assert_eq!(mirror.nodes[&sw].role, 77);
+    assert_eq!(mirror.nodes[&slider].role, 70);
+    assert_eq!(
+        mirror.nodes[&chk].role,
+        exact_android::wire_role(exact_scene::Role::Checkbox)
+    );
+    assert_eq!(
+        mirror.nodes[&sw].role,
+        exact_android::wire_role(exact_scene::Role::Switch)
+    );
+    assert_eq!(
+        mirror.nodes[&tab_home].role,
+        exact_android::wire_role(exact_scene::Role::Tab)
+    );
+    assert_eq!(
+        mirror.nodes[&slider].role,
+        exact_android::wire_role(exact_scene::Role::Slider)
+    );
     assert_eq!(mirror.nodes[&chk].flags & WIRE_AX_CHECKED, 0);
     assert_ne!(mirror.nodes[&sw].flags & WIRE_AX_CHECKED, 0);
 

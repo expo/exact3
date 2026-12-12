@@ -31,6 +31,32 @@ pub fn unread_rows(p: &Plan) -> u32 {
     styles.fold(0, |rows, b| rows | support::unread_row(b.id).unwrap_or(0))
 }
 
+/// Whether a selection or outline declaration already matches a plain native label.
+/// Other styles have their own admission rules.
+pub fn plain_text_style(p: &Plan, node: &exact_plan::NodesRow, b: &BindingsRow) -> Option<bool> {
+    use crate::vocab::{NodeType, PropId};
+    if b.kind != BindingKind::Style || !support::unread_style::<{ support::PLAIN_TEXT_NONE }>(b.id)
+    {
+        return None;
+    }
+    Some(
+        node.node_type == NodeType::Text as u8
+            && node.handlers.len == 0
+            && crate::direct(p.code(b.expr), exact_plan::Opcode::Str)
+                .is_some_and(|id| p.str(exact_plan::StrId(id)) == "none")
+            && !node.bindings.iter().any(|id| {
+                let prop = p.binding(id);
+                prop.kind == BindingKind::Prop
+                    && matches!(
+                        PropId::from_wire(prop.id),
+                        Some(
+                            PropId::TabIndex | PropId::Href | PropId::Focusable | PropId::Autofocus
+                        )
+                    )
+            }),
+    )
+}
+
 fn grid_binding(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
 }

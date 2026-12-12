@@ -12,8 +12,8 @@ use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
 use exact_core_plan::{
-    grid_column_count, grid_guard_in_scope, grid_template_id, grid_templates, paint, style_operand,
-    theme_fixed_literal, THEME,
+    grid_column_count, grid_guard_in_scope, grid_template_id, grid_templates, paint,
+    root_font_command_required, style_operand, theme_fixed_literal, THEME,
 };
 mod fonts;
 mod grid;
@@ -102,6 +102,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
         | exact_core_plan::COMPONENTS
+        | exact_core_plan::ROOT_FONT
         | exact_core_plan::HOST_COMMANDS,
     style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
@@ -921,6 +922,9 @@ fn emit_for(
     }
     if plan_uses_host_commands(p) {
         property_mask |= exact_core_plan::HOST_COMMANDS;
+    }
+    if exact_core_plan::sets_root_font(&admission.used) {
+        property_mask |= exact_core_plan::ROOT_FONT;
     }
     writeln!(
         out,

@@ -19,9 +19,7 @@ pub(crate) fn requirement(plan: &Plan, snapshot: bool) -> Option<&'static str> {
         return Some("a timer in a build-time snapshot");
     }
     plan.timers.iter().find_map(|t| {
-        if t.frame {
-            Some("an animation clock")
-        } else if t.change {
+        if t.change {
             Some("a change task")
         } else if t.wait != 0 {
             Some("a timer with a wait policy")
@@ -81,6 +79,7 @@ pub(crate) fn wire(
     let mut rows = Vec::new();
     let mut keys = Vec::new();
     let mut reads_clock = false;
+    let frames = plan.timers.iter().any(|t| t.frame);
     for t in &plan.timers {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
@@ -89,10 +88,22 @@ pub(crate) fn wire(
         scope.timer_clock = timer_clock;
         rows.push(format!(
             "{{d:{},{}k:null,at:Infinity,f:({})=>{{{}{}}}}}",
-            t.interval_ms,
-            if t.once { "" } else { "repeat:true," },
+            if t.frame {
+                "Infinity".into()
+            } else {
+                t.interval_ms.to_string()
+            },
+            if t.frame {
+                "frame:true,epoch:0,"
+            } else if t.once {
+                ""
+            } else {
+                "repeat:true,"
+            },
             crate::window_mode::argument(plan),
-            if timer_clock {
+            if timer_clock && t.frame {
+                "const $clockAt=frameNow-$clockOrigin;"
+            } else if timer_clock {
                 "const $clockAt=c.now()-$clockOrigin;"
             } else {
                 ""
@@ -125,13 +136,19 @@ pub(crate) fn wire(
                 "tick(timing);"
             },
         )
-        .replace(HOOKS[3], "c.clear(h);")
+        .replace(HOOKS[3], retire(frames))
         .replace(HOOKS[1], &format!("const timing={timing};"));
-    let helper = if plan.timers.iter().any(|t| !t.once) {
+    let mut helper = if plan.timers.iter().any(|t| !t.once && !t.frame) {
         interval(include_str!("clock.js"))?
     } else {
         include_str!("clock.js").into()
     };
+    if frames {
+        let replace = crate::active::events::replace_once;
+        helper = replace(&helper, "t.k=k;", "if(t.frame)t.epoch++;t.k=k;")?;
+        helper = replace(&helper, "const t=T.reduce", "syncFrames();const t=T.reduce")?;
+        helper.push_str(include_str!("clock-frame.js"));
+    }
     let origin = if reads_clock {
         format!(
             concat!(
@@ -156,6 +173,14 @@ pub(crate) fn wire(
         "const T=[{}];{helper}{origin}{bridge}{runtime}",
         rows.join(",")
     ))
+}
+
+pub(crate) fn retire(frames: bool) -> &'static str {
+    if frames {
+        "c.clear(h);retireFrames();"
+    } else {
+        "c.clear(h);"
+    }
 }
 
 fn interval(source: &str) -> Result<String, String> {

@@ -82,6 +82,28 @@ fn received(engine: &mut impl Engine, scene: &mut Snapshot) -> Acknowledgement {
     receipt(revision.header)
 }
 
+#[test]
+fn plain_text_with_selection_and_outline_disabled_keeps_its_scene() {
+    let render = |style: &str| {
+        let source =
+            format!("component App:\n  view:\n    text \"Hello\" testId=\"hello\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        received(&mut engine, &mut scene);
+        assert_eq!(
+            scene.row::<Text>(scene.tables().roots[0]).unwrap().1,
+            "Hello"
+        );
+        scene
+    };
+    let bare = render("");
+    for style in ["outline-style=\"none\"", "user-select=\"none\""] {
+        assert_eq!(render(style).tables(), bare.tables(), "{style}");
+    }
+}
+
 fn receipt(h: exact_scene::Header) -> Acknowledgement {
     Acknowledgement::new(h.session, h.revision, h.generation)
 }
@@ -830,6 +852,89 @@ fn the_hosts_body_font_sizes_hello_and_a_change_restyles_it() {
     assert_eq!(font(&scene, "x"), 28.);
 }
 
+#[test]
+fn root_font_command_can_pin_the_current_size_from_a_key() {
+    let plan = contract::compile(
+        r#"component App:
+  action pin(k: string):
+    setRootFontSize(16)
+  view:
+    column keydown=pin:
+      text "Sample"
+"#,
+    )
+    .unwrap();
+    let mut engine: exact_core_engine::CoreEngine = exact_core_engine::CoreEngine::open_terminal(
+        plan,
+        1,
+        host(VIEWPORT).platform,
+        VIEWPORT,
+        exact_core_link::terminal(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    assert!(engine.dispatch_terminal_key(None, None, "p").unwrap());
+    assert!(!engine.dispatch_terminal_key(None, None, "p").unwrap());
+    assert!(engine.drain_terminal_commands().is_empty());
+}
+
+#[test]
+fn root_font_command_resizes_inherited_text_and_relative_lengths_in_one_revision() {
+    use exact_engine_api::{Answered, Event, Question, ViewportSample};
+    let plan = contract::compile(
+        r#"component App:
+  action larger:
+    setRootFontSize("135%")
+  action overflow:
+    setRootFontSize(3000000)
+  view:
+    column:
+      text "abcdefghijkl"
+      column font-size=10:
+        text "Fixed" width="2rem"
+      button "Larger" testId="larger" press=larger
+      button "Overflow" testId="overflow" press=overflow
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let check = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot, body: f32| {
+        let ack = received(engine, scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        assert_eq!(font(scene, "abcdefghijkl"), body);
+        assert_eq!(font(scene, "Fixed"), 10.);
+        let row = text_row(scene, "Fixed");
+        assert!(
+            (row.width - 2. * body).abs() < 1. / 64.,
+            "width {} for body {body}",
+            row.width
+        );
+    };
+    let press = |engine: &mut exact_core_engine::CoreEngine, id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id} button")
+        };
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        engine.run()
+    };
+    check(&mut engine, &mut scene, 16.);
+    assert_eq!(press(&mut engine, "larger"), Verdict::Accepted);
+    check(&mut engine, &mut scene, 21.6);
+    assert_eq!(press(&mut engine, "overflow"), Verdict::CommitRefused);
+    assert!(engine.take_revision().unwrap().is_none());
+    let next = ViewportSample::from_viewport(Viewport {
+        font: 20.,
+        ..VIEWPORT
+    });
+    assert_eq!(engine.resize_with_sample(next), Verdict::Accepted);
+    check(&mut engine, &mut scene, 27.);
+    assert_eq!(engine.resize_with_sample(next), Verdict::Idle);
+    assert!(engine.take_revision().unwrap().is_none());
+}
+
 /// A plan whose text "x" is sized by the named style `-exact-title1`, alone or under the
 /// `holder` lines. The kernel's row gives the style 27 points at the 16-point body and
 /// 28 at 17: no other size of the plan is either.
@@ -838,15 +943,19 @@ fn titled(holder: &str) -> String {
     format!("component App\n  view\n{holder}{indent}text \"x\" font-size=\"-exact-title1\"\n")
 }
 
-/// The size the scene holds for the text that reads `text`.
-fn font(scene: &Snapshot, text: &str) -> f32 {
+fn text_row(scene: &Snapshot, text: &str) -> exact_scene::Node {
     let shows = |item: &&exact_scene::Item| {
         scene
             .row::<Text>(item.node.node)
             .is_some_and(|(_, shown)| shown == text)
     };
     let tables = scene.tables();
-    let node = tables.items.iter().find(shows).expect("the text").node.node;
+    tables.items.iter().find(shows).expect("the text").node
+}
+
+/// The size the scene holds for the text that reads `text`.
+fn font(scene: &Snapshot, text: &str) -> f32 {
+    let node = text_row(scene, text).node;
     scene
         .row::<exact_scene::Font>(node)
         .expect("its font")

@@ -48,6 +48,10 @@ pub fn needs_dialogs(plan: &Plan) -> bool {
         })
 }
 
+pub fn root_font_command_required(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == crate::support::ROOT_FONT_COMMAND)
+}
+
 /// Select the native dialog action carrier from executable plan rows.
 pub fn dialog_commands_required(plan: &Plan) -> bool {
     any_command(plan, |name, argc| {
