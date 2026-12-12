@@ -48,10 +48,9 @@ fn resolve_tools_or_skip(test_name: &str) -> Option<Tools> {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for b in digest {
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(2 * bytes.len());
+    for b in bytes {
         use std::fmt::Write as _;
         let _ = write!(out, "{b:02x}");
     }
@@ -111,7 +110,7 @@ fn corpus_web_fixture_and_repo_fixture_build_identically() {
     assert_eq!(built.manifest.modules[0].origin, "app");
     assert_eq!(
         built.manifest.bundle_sha256,
-        sha256_hex(built.bundle_mjs.as_bytes())
+        hex(&Sha256::digest(built.bundle_mjs.as_bytes()))
     );
     assert!(!built.manifest.tools.bundler.version.is_empty());
     assert_eq!(built.manifest.tools.bundler.sha256.len(), 64);
@@ -144,17 +143,13 @@ fn corpus_web_fixture_and_repo_fixture_build_identically() {
         .unwrap();
     let response = driver.wait_with_output().unwrap();
     assert!(response.status.success());
-    let files: Result<[String; 2], serde_json::Value> =
+    let files: Result<[String; 3], serde_json::Value> =
         serde_json::from_slice(&response.stdout).unwrap();
-    let [module, manifest] = files.unwrap();
-    assert_eq!(
-        module, &*built.bundle_mjs,
-        "driver did not publish module bytes first"
-    );
-    assert_eq!(
-        manifest, built.manifest_json,
-        "driver did not publish manifest bytes second"
-    );
+    let [module, manifest, bytecode] = files.unwrap();
+    assert_eq!(module, &*built.bundle_mjs);
+    assert_eq!(manifest, built.manifest_json);
+    let ibc = exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    assert_eq!(bytecode, hex(&ibc));
 
     let repo_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-fixture/data");
     let (repo_dts, repo_sources) = compile_contract_seam(&repo_dir.join("app.contract"));
@@ -682,7 +677,7 @@ fn corpus_checker_and_bundler_read_one_snapshot() {
     for entry in fs::read_dir(real_lib).unwrap() {
         let entry = entry.unwrap();
         if entry.file_name().to_string_lossy().ends_with(".d.ts") {
-            std::os::unix::fs::symlink(entry.path(), lib.join(entry.file_name())).unwrap();
+            fs::copy(entry.path(), lib.join(entry.file_name())).unwrap();
         }
     }
     let checker = lib.join("tsc");
