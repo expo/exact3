@@ -164,6 +164,7 @@ grow = [
   [-20, "Publish inherited owner lengths and typed keyboard fallbacks (LLP 1245.000 S3)."],
   [4, "Include development CSS names only for owner edges used by the page (LLP 1245.000 S3)."],
   [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
+  [24, "Check a compiled editor buffer with the release publisher."],
 ]
 
 [[piece]]
@@ -199,6 +200,7 @@ grow = [
   [80, "Wire exact build web to exact_static_web::build_recorded with --plan dry-run support and expand exact migrate --from-exact2 checklist (#385, #387, #388)."],
   [82, "Add per-construct plan-admission diagnostics with source ranges to exact check ios/macos/android in cli/src/ops/check{,_admit}.rs (#408)."],
   [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
+  [18, "Report web publication refusals for the selected editor entry."],
 ]
 
 [[piece]]
