@@ -118,8 +118,8 @@ function stamp(url,push){
 /*startup{*/function routeOpen(){const start=current();routeScope=start.scope||scopeKey+crypto.randomUUID();/*}else{*//*}startup*/try{
   const d=routeURL(/*continuation{*/regionState.entry||location.pathname+location.search/*}else{*/routeAddress()/*}continuation*/,true),router=start.router;
   /*development{*/routeEntry={status:d.row.notfound?404:200,url:d.url};/*}else{*//*}development*/
-  const I=Number.isSafeInteger,Q=new Set();
-  if(router&&I(router.next)&&router.next>=0&&router.next<9007199254740991&&(/*tabs{*/router.tabs instanceof Array&&router.tabs.map(t=>t?.[1])/*}else{*/router.stack instanceof Array&&[router.stack]/*}tabs*/||[]).every(s=>s instanceof Array&&s.length&&s.every(e=>e instanceof Array&&I(e[0])&&e[0]>=0&&e[0]<router.next&&!Q.has(e[0])&&Q.add(e[0])))&&Q.size&&/*tabs{*/routeTab(router.tabs,router.tab)?.[1]?.at(-1)?.[2]===d.url/*}else{*/router.stack.at(-1)?.[2]===d.url/*}tabs*//*auth-fence{*/&&typeof start.authGen==='string'&&start.authGen===routeAuthGen/*}else{*//*}auth-fence*/)nav=/*tabs{*/routeShape(router)/*}else{*/router/*}tabs*/;
+  const I=Number.isSafeInteger,A=Array.isArray,Q=new Set();
+  if(router&&I(router.next)&&router.next>=0&&router.next<9007199254740991&&(/*tabs{*/A(router.tabs)&&router.tabs.map(t=>t?.[1])/*}else{*/A(router.stack)&&[router.stack]/*}tabs*/||[]).every(s=>A(s)&&s.length&&s.every(e=>A(e)&&I(e[0])&&e[0]>=0&&e[0]<router.next&&!Q.has(e[0])&&Q.add(e[0])))&&Q.size&&/*tabs{*/routeTab(router.tabs,router.tab)?.[1]?.at(-1)?.[2]===d.url/*}else{*/router.stack.at(-1)?.[2]===d.url/*}tabs*//*auth-fence{*/&&typeof start.authGen==='string'&&start.authGen===routeAuthGen/*}else{*//*}auth-fence*/)nav=/*tabs{*/routeShape(router)/*}else{*/router/*}tabs*/;
   /*redo{*/if(start.scope){
     const at=historyEntry().index;
     for(const entry of navigation.entries()){

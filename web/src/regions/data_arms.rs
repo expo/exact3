@@ -32,12 +32,13 @@ const VISIT: &str = "routeTop";
 pub(super) const ARM_BYTES: usize = 1_024;
 const HEAD: &str = "function regionLibrary($c){";
 /// The names the moved views add to the library and read from the runtime module.
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 8] = [
     "regionTurn",
     "regionArm",
     "regionArms",
     "regionScope",
     "regionVisit",
+    "regionEntry",
     "regionLoaded",
     "regionModule",
 ];
@@ -312,9 +313,9 @@ pub(super) fn split(
         if i + 1 == a.statements.len() {
             out.push_str(concat!(
                 "function turn(...a){const o=routeTop(),v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;",
-                "if(routeTop()!==o)regionVisit++;if(!p)return v;const t=++regionVisit,u=location.href;",
-                "p.then(()=>t===regionVisit&&u===location.href&&turn(...a),e=>console.error(e));return 'Deferred'}",
-                "let regionScope,regionVisit=0;addEventListener('popstate',()=>regionVisit++);",
+                "if(routeTop()!==o)regionVisit++;if(!p)return v;const t=++regionVisit,u=location.href,tr=traversing;regionEntry=historyEntry().key;",
+                "p.then(()=>t===regionVisit&&u===location.href&&(tr?(traversing=tr,(()=>{try{turn(...a);}finally{traversing=false;}routeRestore();})()):turn(...a)),e=>console.error(e));return 'Deferred'}",
+                "let regionScope,regionVisit=0,regionEntry;addEventListener('popstate',()=>{const k=historyEntry().key;if(!globalThis.navigation||k!==regionEntry){regionEntry=k;regionVisit++;}});",
                 "const regionArms=new Map();",
                 "function regionArm(name){let f=regionArms.get(name);if(!f){const m=regionLoaded.get(name);",
                 "if(!m)throw{regionPending:regionModule(name)};",

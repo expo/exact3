@@ -6,29 +6,105 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 
 type SlotKey<'p> = (Vec<&'p str>, &'p str, [u8; 32]);
-type OwnSlot<'p> = (usize, SlotKey<'p>);
+struct OwnSlot<'p> {
+    index: usize,
+    depth: usize,
+    key: SlotKey<'p>,
+}
 
-fn frame(plan: &Plan, slot: SlotsId) -> Option<RegionsId> {
-    let mut arm = plan.slot(slot).owner?;
-    loop {
-        let id = plan.arm(arm).region;
-        let region = plan.region(id);
-        if region.kind == RegionKind::Each {
-            let tabs = entry_tabs(plan, id)?;
-            let mut allowed = tabs;
-            let mut parent = region.arm;
-            while let Some(arm) = parent {
-                let id = plan.arm(arm).region;
-                let ancestor = plan.region(id);
-                if ancestor.kind == RegionKind::Each && allowed.take() != Some(id) {
-                    return None;
-                }
-                parent = ancestor.arm;
+fn frame_paths(plan: &Plan, start_arm: ArmsId) -> Vec<Vec<ArmsId>> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(Option<exact_plan::NodesId>, Option<ArmsId>, Vec<ArmsId>)> =
+        vec![(None, Some(start_arm), Vec::new())];
+    while let Some((mut node, mut arm, mut path)) = stack.pop() {
+        loop {
+            if let Some(n) = node {
+                let row = plan.node(n);
+                (node, arm) = (row.parent, row.arm);
+                continue;
             }
-            return Some(id);
+            let Some(a) = arm else {
+                out.push(path);
+                break;
+            };
+            path.push(a);
+            let region_id = plan.arm(a).region;
+            if let Some((def_idx, _)) = plan
+                .component_defs
+                .iter()
+                .enumerate()
+                .find(|(_, d)| plan.arm(d.arm).region == region_id)
+            {
+                let def_id = exact_plan::ComponentDefsId(def_idx as u32);
+                for u in plan.component_uses.iter().filter(|u| u.def == def_id) {
+                    stack.push((u.parent, u.arm, path.clone()));
+                }
+                break;
+            }
+            if let Some(uf) = plan.component_use_frames.iter().find(|uf| {
+                uf.slot_arm
+                    .is_some_and(|sa| plan.arm(sa).region == region_id)
+            }) {
+                let u = plan.component_use(uf.use_id);
+                (node, arm) = (u.parent, u.arm);
+                continue;
+            }
+            let region = plan.region(region_id);
+            (node, arm) = (region.parent, region.arm);
         }
-        arm = region.arm?;
     }
+    out
+}
+
+fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str>)> {
+    let mut idx = 0;
+    let stack = loop {
+        let a = *path.get(idx)?;
+        let id = plan.arm(a).region;
+        if plan.region(id).kind == RegionKind::Each {
+            break id;
+        }
+        idx += 1;
+    };
+    let tabs = entry_tabs(plan, stack)?;
+    let mut allowed = tabs;
+    for &a in &path[idx + 1..] {
+        let id = plan.arm(a).region;
+        if plan.region(id).kind == RegionKind::Each && allowed.take() != Some(id) {
+            return None;
+        }
+    }
+    let depth = 1 + usize::from(tabs.is_some());
+    let mut routes: Vec<_> = plan.routes.iter().map(|r| plan.str(r.name)).collect();
+    for &a in &path[..idx] {
+        if let Some((name, equal)) = route_guard(plan, a, stack) {
+            routes.retain(|&route| (route == name) == equal);
+        }
+    }
+    routes.sort_unstable();
+    Some((depth, routes))
+}
+
+fn slot_frame<'p>(plan: &'p Plan, slot: SlotsId) -> Option<(usize, Vec<&'p str>)> {
+    let owner = plan.slot(slot).owner?;
+    let paths = frame_paths(plan, owner);
+    if paths.is_empty() {
+        return None;
+    }
+    let mut depth = None;
+    let mut routes = Vec::new();
+    for path in &paths {
+        let (path_depth, path_routes) = path_frame(plan, path)?;
+        if *depth.get_or_insert(path_depth) != path_depth {
+            return None;
+        }
+        if path_routes.iter().any(|r| routes.contains(r)) {
+            return None;
+        }
+        routes.extend(path_routes);
+    }
+    routes.sort_unstable();
+    Some((depth?, routes))
 }
 
 fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p str, bool)> {
@@ -62,22 +138,6 @@ fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p
                 yes == (compare.op == Opcode::Eq),
             )
         })
-}
-
-fn owning_routes<'p>(plan: &'p Plan, mut arm: Option<ArmsId>, stack: RegionsId) -> Vec<&'p str> {
-    let mut routes: Vec<_> = plan.routes.iter().map(|r| plan.str(r.name)).collect();
-    while let Some(owner) = arm {
-        let region = plan.arm(owner).region;
-        if region == stack {
-            break;
-        }
-        if let Some((name, equal)) = route_guard(plan, owner, stack) {
-            routes.retain(|&route| (route == name) == equal);
-        }
-        arm = plan.region(region).arm;
-    }
-    routes.sort_unstable();
-    routes
 }
 
 fn type_key(
@@ -131,32 +191,33 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
     let slots: Vec<_> = reached
         .iter()
         .enumerate()
-        .filter_map(|(i, &id)| frame(plan, SlotsId(id)).map(|stack| (i, SlotsId(id), stack)))
+        .filter_map(|(i, &id)| {
+            slot_frame(plan, SlotsId(id)).map(|(depth, routes)| (i, SlotsId(id), depth, routes))
+        })
         .collect();
     if slots.is_empty() || check_sensitive && visit_writes::first_sensitive_field(plan).is_some() {
         return Ok(Vec::new());
     }
     let mut keys = BTreeMap::new();
     let mut types = BTreeMap::new();
-    for (index, id, stack) in slots {
+    for (index, id, depth, routes) in slots {
         let slot = plan.slot(id);
         let name = plan.str(slot.name);
         // Lifted states append the expansion number to the authored identifier.
         let name = name.split_once('#').map_or(name, |(name, _)| name);
-        let key = (
-            owning_routes(plan, slot.owner, stack),
-            name,
-            type_key(plan, slot.ty, 0, &mut types)?,
-        );
+        let key = (routes, name, type_key(plan, slot.ty, 0, &mut types)?);
         // Equal declarations on disjoint routes remain distinct. Ambiguous
         // declarations within a route retain their instance keys.
         keys.entry(key)
-            .and_modify(|index| *index = None)
-            .or_insert(Some(index));
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some((index, depth)));
     }
     Ok(keys
         .into_iter()
-        .filter_map(|(key, index)| Some((index?, key)))
+        .filter_map(|(key, entry)| {
+            let (index, depth) = entry?;
+            Some(OwnSlot { index, depth, key })
+        })
         .collect())
 }
 
@@ -196,7 +257,7 @@ fn restore_bounds(plan: &Plan, slots: &[OwnSlot<'_>]) -> String {
         .iter()
         .enumerate()
         .filter_map(|(position, slot)| {
-            let ty = plan.slot(SlotsId(reached[slot.0])).ty;
+            let ty = plan.slot(SlotsId(reached[slot.index])).ty;
             if !crate::list_maximum::contains(plan, ty) {
                 return None;
             }
@@ -220,7 +281,10 @@ pub(super) fn session(
     if own {
         key.as_array_mut()
             .expect("route scope key")
-            .push(json!(slots.iter().map(|(_, key)| key).collect::<Vec<_>>()));
+            .push(json!(slots
+                .iter()
+                .map(|slot| &slot.key)
+                .collect::<Vec<_>>()));
     }
     let fingerprint = format!("{:x}", Sha256::digest(key.to_string()));
     let source = super::select_template(source, "kept-prune", dev && own);
@@ -261,6 +325,13 @@ impl<'p> InstanceSlots<'p> {
     pub(crate) fn keeps(&self) -> bool {
         !self.kept.is_empty()
     }
+
+    pub(crate) fn kept_depth(&self, reached_index: usize) -> Option<usize> {
+        self.kept
+            .iter()
+            .find(|slot| slot.index == reached_index)
+            .map(|slot| slot.depth)
+    }
 }
 
 pub(super) fn instances(
@@ -274,7 +345,7 @@ pub(super) fn instances(
         .kept
         .iter()
         .enumerate()
-        .map(|(position, slot)| (slot.0, position))
+        .map(|(position, slot)| (slot.index, position))
         .collect::<BTreeMap<_, _>>();
     let source = super::select_template(
         include_str!("route-instances.js"),

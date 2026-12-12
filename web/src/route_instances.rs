@@ -21,6 +21,10 @@ pub(crate) fn instances(
     let mut framed_slots = false;
     for (i, id) in reached.iter().enumerate() {
         let mut arm = plan.slots[*id as usize].owner;
+        if let Some(depth) = slots.kept_depth(i) {
+            depths[i] = depth as isize;
+            continue;
+        }
         if arm.is_some_and(|owner| {
             plan.component_def_frames
                 .iter()
