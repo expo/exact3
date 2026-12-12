@@ -227,9 +227,9 @@ int32_t exact_session_resize_with_insets(void *s, float w, float h, float font, 
     return 1;
 }
 
-int32_t exact_session_resize_with_sample(void *s, const ExactViewportSample *sample) {
+int32_t exact_session_resize_placed(void *s, const ExactViewportSample *sample, float gap) {
     (void)s;
-    if (!sample) return -1;
+    if (!sample || gap < 0 || gap > sample->keyboard_height) return -1;
     g_last_sample = *sample;
     g_sample_calls++;
     return 1;
@@ -644,14 +644,14 @@ struct FoldHostProbeMain {
       print("IOS_27_1_APIS_EXECUTED=true")
     }
 
-    // 7. End-to-end Viewport.swift + FoldHost.swift plumbing through exact_session_resize_with_sample.
+    // 7. End-to-end Viewport.swift + FoldHost.swift plumbing through exact_session_resize_placed.
     // Attach FoldHost (installing UIHingeInteraction on iOS 27.1+) on a real UIWindow-backed view.
     let hostWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
     hostWindow.addSubview(view)
     hostWindow.layoutIfNeeded()
     let err = view.prepareOpeningViewport()
     check(err == nil, "prepareOpeningViewport failed: \(String(describing: err))")
-    check(probe_sample_calls() == 1, "FoldHost must route through exact_session_resize_with_sample; got \(probe_sample_calls())")
+    check(probe_sample_calls() == 1, "FoldHost must route through exact_session_resize_placed; got \(probe_sample_calls())")
     check(probe_insets_calls() == 0, "FoldHost must bypass legacy resize_with_insets; got \(probe_insets_calls())")
     let sent = probe_last_sample()
     check(sent.width == 951 && sent.height == 669, "sent dimensions mismatch: \(sent.width)x\(sent.height)")
@@ -698,6 +698,12 @@ struct FoldHostProbeMain {
       FoldHost.sampleKeyboardHeight(of: kbChild) == 336,
       "open keyboard must report 336; got \(FoldHost.sampleKeyboardHeight(of: kbChild))"
     )
+    for paid in [0, 34, 336, 400] {
+      kbChild.frame = CGRect(x: 0, y: 62, width: 390, height: 844 - 62 - CGFloat(paid))
+      let height = FoldHost.sampleKeyboardHeight(of: kbChild)
+      check(height == 336 && FoldHost.keyboardGap(of: kbChild, height: height) == min(336, Float(paid)),
+        "only the keyboard overlap inside the placed session reaches readers")
+    }
     kbHost.overrideSafeAreaInsets = .zero
     kbHost.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 844, width: 390, height: 0)
     check(

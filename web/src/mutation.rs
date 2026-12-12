@@ -1151,6 +1151,10 @@ pub(crate) fn script(
             .filter(|(id, ..)| match id {
                 exact_kernel_style::StyleId::BoxShadow => false,
                 exact_kernel_style::StyleId::BackdropFilter
+                | exact_kernel_style::StyleId::LocalInsetTop
+                | exact_kernel_style::StyleId::LocalInsetRight
+                | exact_kernel_style::StyleId::LocalInsetBottom
+                | exact_kernel_style::StyleId::LocalInsetLeft
                 | exact_kernel_style::StyleId::BackgroundImage => plan
                     .view_bindings()
                     .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == *id as u16),

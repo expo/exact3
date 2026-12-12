@@ -55,6 +55,61 @@ pub(crate) fn url_named(url: &str) -> String {
 mod url_tests;
 
 impl Session {
+    /// Apply one window sample and return the padding used by the native view.
+    /// The IME and system bars overlap at the bottom rather than stacking.
+    pub(crate) fn resize_window(
+        &mut self,
+        window: Viewport,
+        bars: SafeAreaInsets,
+        keyboard: f32,
+        safe: bool,
+        now_ms: u64,
+    ) -> Option<f32> {
+        use exact_core_engine::KeyboardPolicy;
+        use exact_engine_api::Verdict;
+        let policy = self.engine().keyboard_policy();
+        let bottom = match policy {
+            Some(KeyboardPolicy::ResizeVisual | KeyboardPolicy::Overlay) => bars.bottom,
+            _ => bars.bottom.max(keyboard),
+        };
+        let mut viewport = window;
+        let mut edges = bars;
+        if safe {
+            viewport.width -= bars.left + bars.right;
+            viewport.height -= bars.top + bottom;
+            edges = SafeAreaInsets::default();
+        } else if policy.is_none() {
+            edges.bottom = bottom;
+        } else if policy == Some(KeyboardPolicy::ResizeContent) && keyboard > 0. {
+            viewport.height -= keyboard;
+            edges.bottom = (bars.bottom - keyboard).max(0.);
+        }
+        if viewport.width <= 0. || viewport.height <= 0. {
+            return None;
+        }
+        if policy.is_none() {
+            self.resize(viewport, edges, now_ms);
+        } else {
+            let mut sample = self.engine().viewport_sample();
+            sample.width = viewport.width;
+            sample.height = viewport.height;
+            sample.font = viewport.font;
+            sample.safe_area = edges;
+            sample.keyboard_height = keyboard;
+            let gap = if safe {
+                bottom
+            } else {
+                window.height - viewport.height
+            };
+            let verdict = self.engine_mut().resize_placed(sample, gap);
+            self.pump_loader(now_ms);
+            if !matches!(verdict, Verdict::Accepted | Verdict::Idle) {
+                return None;
+            }
+        }
+        Some(bottom)
+    }
+
     /// Boot a multi-window session attached to a shared `AndroidApp` instance (`LLP 1212.003` D3).
     /// A refusal names which step refused: the plan at boot, or the window opening its URL.
     #[allow(clippy::too_many_arguments)]
@@ -412,6 +467,54 @@ mod tests {
             let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
             let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
             Metrics::new(chars as f32 * size * 0.5, size * 1.2, size * 0.8)
+        }
+    }
+
+    #[test]
+    fn keyboard_policy_keeps_ime_separate_and_counts_safe_placement_once() {
+        let window = Viewport {
+            width: 402.,
+            height: 874.,
+            font: 16.,
+        };
+        let bars = exact_engine_api::SafeAreaInsets {
+            top: 62.,
+            bottom: 34.,
+            ..Default::default()
+        };
+        for (widget, shrinks) in [
+            ("resizes-content", true),
+            ("resizes-visual", false),
+            ("overlays-content", false),
+        ] {
+            let source = format!("component App\n  view\n    main interactive-widget=\"{widget}\" width=\"100%\" height=\"100%\"\n      text \"Keys\"\n");
+            let plan = contract::compile(&source).unwrap().encode();
+            for safe in [true, false] {
+                let mut host =
+                    crate::Session::boot(&plan, 1, window, bars, crate::FixedMeasure).unwrap();
+                for keyboard in [0., 328., 328., 0.] {
+                    let padding = host.resize_window(window, bars, keyboard, safe, 0).unwrap();
+                    assert_eq!(padding, if shrinks { keyboard.max(34.) } else { 34. });
+                    let sample = host.engine().viewport_sample();
+                    let keyboard_up = shrinks && keyboard > 0.;
+                    assert_eq!(sample.keyboard_height, keyboard, "{widget}");
+                    let expected = match (safe, keyboard_up) {
+                        (true, true) => 484.,
+                        (true, false) => 778.,
+                        (false, true) => 546.,
+                        (false, false) => 874.,
+                    };
+                    assert_eq!(sample.height, expected, "{widget} safe={safe}");
+                    assert_eq!(
+                        sample.safe_area.bottom,
+                        if safe || keyboard_up { 0. } else { 34. }
+                    );
+                    assert_eq!(sample.safe_area.top, if safe { 0. } else { 62. });
+                }
+                let before = host.engine().viewport_sample();
+                assert_eq!(host.resize_window(window, bars, -1., safe, 0), None);
+                assert_eq!(host.engine().viewport_sample(), before);
+            }
         }
     }
 

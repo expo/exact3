@@ -378,6 +378,9 @@ fn product_text_build_presents_each_qualified_style() {
 #[path = "typography/line_height.rs"]
 mod typography;
 
+#[path = "typography/multiline.rs"]
+mod multiline;
+
 #[path = "typography/paragraph.rs"]
 mod paragraph;
 
