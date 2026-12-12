@@ -143,7 +143,9 @@ pub(crate) fn live_node_markup(
 /// True when `route` is a build-time statically enumerated parameterized route
 /// (`render=build pages="@static"`).
 pub(crate) fn is_static_pages_route(plan: &Plan, route: &RoutesRow) -> bool {
-    route.render == RenderPolicy::Build && plan.route_static_pages(route).is_some()
+    // Plan validation already checked every page argument. Reading the list here
+    // would decode and copy every slug for every link in each document.
+    route.render == RenderPolicy::Build && plan.str(route.pages) == exact_plan::STATIC_PAGES
 }
 pub(crate) fn has_static_pages(plan: &Plan) -> bool {
     plan.routes.iter().any(|r| is_static_pages_route(plan, r))
@@ -161,27 +163,19 @@ pub(crate) fn expand_route_documents(
     };
     let mut out = Vec::with_capacity(values.len());
     for value in values {
-        let encoded = exact_route::encode_route_segment(&value).map_err(|e| {
-            refusal(
-                INPUT,
-                format!(
-                    "Invalid static page segment {value:?} on route {pattern}: {}",
-                    e.message
-                ),
-                "Produce non-empty, non-dot URL segments in `pages=`",
-            )
-        })?;
-        let raw_url: String = pattern
-            .split('/')
-            .map(|seg| {
-                if seg.starts_with(':') {
-                    encoded.as_str()
-                } else {
-                    seg
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("/");
+        let raw_url = plan
+            .route_table()
+            .path(plan.str(route.name), &[&value])
+            .map_err(|e| {
+                refusal(
+                    INPUT,
+                    format!(
+                        "Invalid static page segment {value:?} on route {pattern}: {}",
+                        e.message
+                    ),
+                    "Produce non-empty, non-dot URL segments in `pages=`",
+                )
+            })?;
         let canonical = exact_route::canonical(&raw_url);
         let file = format!("{}/index.html", canonical.trim_matches('/'));
         out.push((canonical, file));

@@ -68,7 +68,7 @@ Because `exact3` is in active bring-up, security controls fall into three distin
 
 | Tier | Subsystems | Exact status |
 |---|---|---|
-| **1. Active in hosts or tools today** | `grants/`, `fs/`, `session/`, `markdown/`, `runner/` (`BuildAuthority::PRODUCTION`), `web/src/chunk_api.rs`, `trust/` + `toolchain/`, `studio/server/`, `js/admit/` | Enforced in code that runs today. Note specific scope limits below (for example, `web/src/chunk_api.rs` emits `script-src` and `worker-src` only; `js/admit/` is an interim static check). |
+| **1. Active in hosts or tools today** | `grants/`, `fs/`, `session/`, `markdown/`, `runner/` (`BuildAuthority::PRODUCTION`), `web/src/chunk_api.rs`, `trust/` + `toolchain/`, `studio/server/`, `js/admit/` | Enforced in code that runs today. Note specific scope limits below (for example, `js/admit/` is an interim static check). |
 | **2. Implemented and tested in-tree, not yet wired into app hosts** | `delivery/` (`exact-delivery`), `secrets/` (`exact-secrets`), `semantics/vm-extract/` | Built and tested inside their own crates (including 80 seeded-defect mutation patches in `delivery/tests/seeds/`), but `delivery/` and `secrets/` currently have **zero callers** in `apple/`, `android/`, `engine/`, or `session/`. `semantics/vm-extract/` covers the copied `runner/src/machine.rs`, not `engine/core-eval/`. |
 | **3. Planned / in bring-up (RFC or sibling repo)** | `ibex3` integration ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md)), grant-derived web `connect-src` / `default-src` / `Permissions-Policy`, host wiring for `delivery/` and `secrets/`, coverage-guided fuzzing | `ibex3` is developed in [`expo/ibex3`](https://github.com/expo/ibex3) and is not yet integrated into `exact3` hosts or verified against full Test262 and unmodified JS SDK suites. In-tree `js/ibex/` wraps the stopped `js/vm` prototype ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md)). |
 
@@ -92,8 +92,8 @@ Because `exact3` is in active bring-up, security controls fall into three distin
 
 ### Web CSP today vs. planned (`web/src/chunk_api.rs`)
 
-- **What `web/src/chunk_api.rs` emits today:** Per-document `Content-Security-Policy` containing **`script-src`** (`'self'` plus exact SHA-256 hashes of emitted inline boot/import-map scripts, zero `'unsafe-inline'`, zero `'unsafe-eval'`, and `'wasm-unsafe-eval'` added **only** when WebAssembly chunks are linked) and **`worker-src`** (`blob:` only when self-contained workers are linked, otherwise `'none'`).
-- **What is not emitted yet:** `web/src/chunk_api.rs` does **not** yet emit `default-src`, grant-derived `connect-src`, `object-src 'none'`, `frame-ancestors`, or `Permissions-Policy`. Deriving `connect-src` and companion headers from `grants` is part of the confinement work in [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md).
+- The split publication policy names each inline script by hash and limits workers to verified blobs. Both document builders in `web/src/chunk_policy.rs` set `object-src 'none'`, `base-uri 'none'` and `frame-ancestors 'self'`. Rebuild older split publications before serving them with the updated host.
+- `build_document_csp_with_connect` takes explicit connection origins. [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md) covers deriving them from grants.
 
 ---
 
@@ -187,7 +187,7 @@ Organizations evaluating or adopting Exact should account for this model directl
 ## Known boundaries and pre-1.0 caveats
 
 1. **Unwired security crates.** `delivery/` and `secrets/` are implemented and tested in-tree but are not yet called by `apple/`, `android/`, `engine/`, or `session/`. Do not evaluate `exact3` hosts as already shipping TUF OTA delivery or OS keychain brokering until host wiring lands.
-2. **Incomplete web CSP.** `web/src/chunk_api.rs` currently emits only `script-src` and `worker-src`. Deploying `exact3` web apps behind a reverse proxy or CDN should still configure `default-src`, `connect-src`, `frame-ancestors`, and `Permissions-Policy` until [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md) ships.
+2. **Incomplete web CSP.** Deployments should set `default-src`, `connect-src` and `Permissions-Policy` to match their grants. Also configure framing rules for documents without a generated policy.
 3. **Single-process native TCB and custom VM risk.** Native apps share one address space with linked C/C++ libraries and platform frameworks, and `ibex3` is a new bespoke VM not yet integrated or audited. Desktop Linux and Windows hosts have no OS process sandbox.
 4. **Native escape hatches.** Custom Rust, Swift, or Kotlin code runs with process privileges outside Exact's grant checker; review it at the same bar as a hand-built native app.
 5. **Formal proof scope.** Lean 4 proofs cover Contract language/compiler correctness and the copied `runner/src/machine.rs` (with modeled `Val`/`Host`, no panic-freedom proof); `engine/core-eval/` and the security-enforcing crates (`grants/`, `fs/`, `trust/`, `delivery/`, `secrets/`) are tested rather than formally proved. `expo/ibex3`'s Aristotle runs are archived point-in-time release-binary audits, not continuous CI gates.

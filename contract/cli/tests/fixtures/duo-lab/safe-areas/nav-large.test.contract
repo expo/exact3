@@ -1,0 +1,38 @@
+// `nav-large`'s readouts (LLP 1123 C8, C9): a large title collapsing with the route's scroller, and a push.
+
+test "nav-large states its expectations"
+  at "/safe-areas/nav-large"
+  clock settle
+  expect tree has "nav-large-content-root"
+  expect tree has "nav-large-first-top"
+
+test "nav-large: the content root follows the band as the title collapses, and a pushed route has its own" on ios
+  at "/safe-areas/nav-large"
+  clock settle
+  expect text "nav-large-root-top-verdict" == "holds"
+  expect text "nav-large-root-left-verdict" == "holds"
+  expect text "nav-large-root-right-verdict" == "holds"
+  expect text "nav-large-root-bottom-verdict" == "holds"
+  expect text "nav-large-first-top-verdict" == "holds"
+  expect text "nav-large-first-observes-verdict" == "holds"
+  expect layout "nav-large-header" bottom == layout "nav-large-root" top within 0.5
+  tap "nav-large-scroll" wheel 0 400
+  clock settle
+  expect text "nav-large-root-top-verdict" == "holds"
+  expect text "nav-large-root-left-verdict" == "holds"
+  expect text "nav-large-root-right-verdict" == "holds"
+  expect text "nav-large-root-bottom-verdict" == "holds"
+  expect layout "nav-large-header" bottom == layout "nav-large-root" top within 0.5
+  tap "nav-large-next"
+  clock settle
+  expect text "nav-large-pushed-root-top-verdict" == "holds"
+  expect text "nav-large-pushed-root-left-verdict" == "holds"
+  expect text "nav-large-pushed-root-right-verdict" == "holds"
+  expect text "nav-large-pushed-root-bottom-verdict" == "holds"
+  expect text "nav-large-pushed-first-top-verdict" == "holds"
+  back
+  clock settle
+  expect text "nav-large-root-top-verdict" == "holds"
+  expect text "nav-large-root-left-verdict" == "holds"
+  expect text "nav-large-root-right-verdict" == "holds"
+  expect text "nav-large-root-bottom-verdict" == "holds"

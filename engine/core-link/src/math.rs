@@ -36,7 +36,7 @@ pub fn dimension(id: u32) -> Option<Dimension> {
 }
 
 pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
-    exact_core_layout::with_math(driver, resolve)
+    exact_core_layout::with_math(driver, resolve_at)
 }
 
 /// Convert `LayoutEnv` into a `kernel_style::Env` solely for dynamic CSS `env()` fallback
@@ -76,6 +76,15 @@ pub fn resolve(
     signed: bool,
     intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
 ) -> Option<LengthValue> {
+    resolve_at(id, env.into(), signed, intern_calc)
+}
+
+fn resolve_at(
+    id: u32,
+    env: exact_core_layout::math::MathEnv<'_>,
+    signed: bool,
+    intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
+) -> Option<LengthValue> {
     let dim = dimension(id)?;
     let mut ops = Vec::new();
     if let Some(root) = lower_dimension(&dim, &mut ops) {
@@ -89,7 +98,7 @@ pub fn resolve(
     if comp.node().is_some() {
         return None;
     }
-    let kenv = to_kernel_env(env);
+    let kenv = to_kernel_env(&env);
     let sub = comp.resolve_substituted(&kenv)?;
     ops.clear();
     let root = lower_dimension(&sub, &mut ops)?;
@@ -142,9 +151,8 @@ fn lower_node(node: &Node, ops: &mut Vec<MathOp>) -> Option<u16> {
             push(ops, Op::Region(*region as u8, *edge as u8))
         }
         Node::Env(EnvTerm::Segment(var, x, y)) => push(ops, Op::Segment(*var as u8, *x, *y)),
-        // `EnvTerm::Local` (`var(--exact-safe-area-inset-*)`) is deferred to Slice S3 alongside
-        // per-container `OwnerId` tracking; fail closed rather than aliasing document safe_area.
-        Node::Env(EnvTerm::Local(_) | EnvTerm::TitleBar(_)) => None,
+        Node::Env(EnvTerm::Local(edge)) => push(ops, Op::LocalInset(*edge as u8)),
+        Node::Env(EnvTerm::TitleBar(_)) => None,
         Node::Negate(inner) => {
             let child = lower_node(inner, ops)?;
             push(ops, Op::Negate(child))
@@ -218,6 +226,8 @@ fn emit_sub_into(ops: &mut Vec<MathOp>, sub_ops: &[MathOp], sub_root: u16) -> Op
         | Op::PercentF64(_)
         | Op::ViewportF64(..)
         | Op::EnvInset(_)
+        | Op::KeyboardBottom
+        | Op::LocalInset(_)
         | Op::Region(..)
         | Op::RegionPlus(..)
         | Op::Segment(..)
@@ -307,7 +317,22 @@ pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
             }
         }
         Dimension::Viewport(unit, n) => push(ops, Op::Viewport(lower_viewport_unit(*unit), *n)),
-        Dimension::Compare(comp) => lower_node(comp.node()?, ops),
+        Dimension::Compare(comp) => match comp.node() {
+            Some(node) => lower_node(node, ops),
+            None => {
+                let (dimension, keyboard) = comp.owner_expression()?;
+                let start = ops.len();
+                let root = lower_dimension(&dimension, ops)?;
+                if let Some(edge) = keyboard {
+                    for op in &mut ops[start..] {
+                        if *op == Op::LocalInset(edge as u8) {
+                            *op = Op::KeyboardBottom;
+                        }
+                    }
+                }
+                Some(root)
+            }
+        },
     }
 }
 
@@ -320,6 +345,8 @@ pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
             op,
             MathOp::Env(..)
                 | MathOp::EnvInset(_)
+                | MathOp::KeyboardBottom
+                | MathOp::LocalInset(_)
                 | MathOp::Region(..)
                 | MathOp::RegionPlus(..)
                 | MathOp::Segment(..)
@@ -352,6 +379,8 @@ pub(crate) fn format_op(op: MathOp) -> String {
         Op::Px(v) => format!("Op::Px({})", f64_lit(v)),
         Op::PercentF64(v) => format!("Op::PercentF64({})", f64_lit(v)),
         Op::ViewportF64(a, v) => format!("Op::ViewportF64({}, {})", axis(a), f64_lit(v)),
+        Op::KeyboardBottom => "Op::KeyboardBottom".into(),
+        Op::LocalInset(e) => format!("Op::LocalInset({e})"),
         Op::EnvInset(e) => format!("Op::EnvInset({e})"),
         Op::Region(r, e) => format!("Op::Region({r}, {e})"),
         Op::RegionPlus(r, e, v) => format!("Op::RegionPlus({r}, {e}, {})", f32_lit(v)),

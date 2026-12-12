@@ -68,90 +68,81 @@ pub fn cluster_cols(g: &str) -> usize {
 /// When `preserve_ws` is true (`pre` / `pre-wrap`), leading/trailing spaces are kept;
 /// otherwise runs of spaces collapse at wrap boundaries.
 pub fn wrap_text(text: &str, max_cols: Option<usize>, preserve_ws: bool) -> Vec<Line> {
-    let mut lines: Vec<Line> = Vec::new();
-    let mut byte_cursor = 0usize;
+    rows(text, max_cols, preserve_ws)
+        .map(|(start, row, _)| Line {
+            glyphs: glyphs(start, row).collect(),
+        })
+        .collect()
+}
 
-    for raw_line in text.split('\n') {
-        let line_start = byte_cursor;
-        byte_cursor += raw_line.len() + 1;
-        let raw_line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+pub(crate) fn glyphs(start: usize, row: &str) -> impl Iterator<Item = Glyph> + '_ {
+    row.grapheme_indices(true).filter_map(move |(i, g)| {
+        let cols = cluster_cols(g);
+        (cols != 0).then(|| Glyph {
+            text: if g == "\t" { "    ".into() } else { g.into() },
+            cols,
+            byte_start: start + i,
+            byte_end: start + i + g.len(),
+        })
+    })
+}
 
-        let mut clusters: Vec<Glyph> = Vec::new();
-        for (rel, g) in raw_line.grapheme_indices(true) {
-            let cols = cluster_cols(g);
-            if cols == 0 {
-                continue;
-            }
-            let text_val: SmolStr = if g == "\t" { "    ".into() } else { g.into() };
-            clusters.push(Glyph {
-                text: text_val,
-                cols,
-                byte_start: line_start + rel,
-                byte_end: line_start + rel + g.len(),
-            });
-        }
-
-        let Some(limit) = max_cols else {
-            lines.push(Line { glyphs: clusters });
-            continue;
-        };
-        let limit = limit.max(1);
-        if clusters.is_empty() {
-            lines.push(Line::default());
-            continue;
-        }
-
-        let mut i = 0;
-        while i < clusters.len() {
-            if !preserve_ws {
-                while i < clusters.len() && clusters[i].text == " " && !lines.is_empty() && i > 0 {
-                    i += 1;
+// Measure spans without building glyphs. Only a painted row needs owned text.
+pub(crate) fn rows(
+    text: &str,
+    max_cols: Option<usize>,
+    preserve_ws: bool,
+) -> impl Iterator<Item = (usize, &str, usize)> {
+    let limit = max_cols.unwrap_or(usize::MAX).max(1);
+    let trim = max_cols.is_some() && !preserve_ws;
+    let mut offset = 0;
+    text.split('\n').flat_map(move |raw| {
+        let base = offset;
+        offset += raw.len() + 1;
+        // LF has already been split out, so each ASCII byte is a cluster.
+        let ascii = raw.is_ascii();
+        let mut next_row = Some(0);
+        std::iter::from_fn(move || {
+            let mut start = next_row.take()?;
+            let first = start == 0;
+            let mut cols = 0;
+            let mut ink = (start, 0);
+            let mut space = None;
+            let mut clusters = raw[start..].graphemes(true);
+            let mut end = start;
+            while end < raw.len() {
+                let pos = end;
+                let g = if ascii {
+                    &raw[pos..pos + 1]
+                } else {
+                    clusters.next().unwrap()
+                };
+                end += g.len();
+                let width = cluster_cols(g);
+                if width == 0 {
+                    continue;
                 }
-                if i >= clusters.len() {
-                    break;
+                if trim && !first && cols == 0 && g == " " {
+                    start = end;
+                    continue;
                 }
-            }
-            let mut cols = 0usize;
-            let mut end = i;
-            let mut last_space: Option<usize> = None;
-            while end < clusters.len() {
-                let g = &clusters[end];
-                if cols > 0 && cols + g.cols > limit {
-                    break;
+                if cols > 0 && cols + width > limit {
+                    let (next, (end, width)) = space.unwrap_or((pos, ink));
+                    let row = (base + start, &raw[start..end], width);
+                    next_row = Some(next);
+                    return Some(row);
                 }
-                if g.text == " " {
-                    last_space = Some(end);
+                cols += width;
+                if !trim || g != " " {
+                    ink = (end, cols);
                 }
-                cols += g.cols;
-                end += 1;
-            }
-            let mut next = end;
-            if end < clusters.len() {
-                if let Some(sp) = last_space {
-                    if preserve_ws {
-                        end = sp + 1;
-                        next = sp + 1;
-                    } else if sp > i {
-                        end = sp;
-                        next = sp + 1;
-                    }
-                }
-            }
-            let mut slice = clusters[i..end].to_vec();
-            if !preserve_ws {
-                while slice.last().is_some_and(|g| g.text == " ") {
-                    slice.pop();
+                if g == " " && (!trim || cols > 1) {
+                    space = Some((end, ink));
                 }
             }
-            lines.push(Line { glyphs: slice });
-            i = next;
-        }
-    }
-
-    if lines.is_empty() {
-        lines.push(Line::default());
-    }
-    lines
+            (first || cols != 0).then(|| (base + start, &raw[start..ink.0], ink.1))
+        })
+    })
 }
 
 /// [`StyledPlatform`] implementation for `CoreEngine` on a fixed `8×16` cell grid.
@@ -181,20 +172,27 @@ impl StyledPlatform for CellPlatform {
             }
         };
 
-        if joined.is_empty() {
-            return Metrics::new(0.0, ROW, ROW);
+        let mut max_w_cols = 0;
+        let mut count = 0usize;
+        for (_, _, cols) in rows(&joined, max_cols, preserve_ws) {
+            max_w_cols = max_w_cols.max(cols);
+            count += 1;
         }
-
-        let lines = wrap_text(&joined, max_cols, preserve_ws);
-        let max_w_cols = lines.iter().map(Line::cols).max().unwrap_or(0);
-        let rows = lines.len().max(1);
-        Metrics::new(max_w_cols as f32 * COLUMN, rows as f32 * ROW, ROW)
+        Metrics::new(max_w_cols as f32 * COLUMN, count as f32 * ROW, ROW)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_rows_keep_source_offsets_after_collapsed_spaces_and_crlf() {
+        let text = "ab   界\r\n\tX\n";
+        let spans = rows(text, Some(3), false).collect::<Vec<_>>();
+        assert_eq!(&spans[..2], &[(0, "ab", 2), (5, "界", 2)]);
+        assert_eq!(&spans[2..], &[(10, "\t", 4), (11, "X", 1), (13, "", 0)]);
+    }
 
     #[test]
     fn wrap_respects_wide_graphemes_and_word_breaks() {
