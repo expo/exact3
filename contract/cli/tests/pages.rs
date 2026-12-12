@@ -44,6 +44,23 @@ fn ops(plan: &Plan, code: Code) -> Vec<(Opcode, u64)> {
 }
 
 #[test]
+fn baking_leaves_page_zero_for_launch() {
+    let source = r#"component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  view:
+    text feed.length.toString()
+"#;
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
+    let feed = plan.resource(plan.resource_pages[0].resource);
+    assert_eq!(feed.initial.len, 0);
+    assert_eq!(feed.initial_args.len, 0);
+}
+
+#[test]
 fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_parameters() {
     let plan = contract::compile(FEED).unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
@@ -91,6 +108,43 @@ fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_param
         assert!(derives.contains(&(op, 0)), "{op:?}");
     }
     assert!(contract_lower::termination::plan_warnings(&plan).is_empty());
+}
+
+#[test]
+fn admission_requires_the_exact_page_query_tuple() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, PlanError, SlotsId};
+
+    let source = FEED.replace("when visible", "when visible && term != \"\"");
+    let plan = contract::compile(&source).unwrap();
+    let mut builder = PlanBuilder::from_plan(plan);
+    for (slots, wrap) in [
+        (&[][..], false),
+        (&[0, 1], false),
+        (&[0, 2, 1], false),
+        (&[0, 1, 0, 2], false),
+        (&[0, 1, 2], true),
+    ] {
+        let mut key = Asm::new();
+        for &slot in slots {
+            key.load_slot(SlotsId(slot));
+        }
+        key.list(slots.len() as u32);
+        if wrap {
+            key.list(1);
+        }
+        let code = builder.code(key);
+        let mut bad = builder.plan().clone();
+        bad.resource_pages[0].query_key_expr = code;
+        assert_eq!(
+            Plan::decode(&bad.encode()).err(),
+            Some(PlanError::BadReference {
+                table: "resource_pages",
+                row: 0,
+                field: "query_key_expr",
+            }),
+            "slots {slots:?}, wrap {wrap}"
+        );
+    }
 }
 
 #[test]
