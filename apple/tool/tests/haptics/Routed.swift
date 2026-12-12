@@ -79,11 +79,11 @@ func loadBundledPlan() throws -> Data { Data([8]) }
 
 @main @MainActor
 private struct Routed {
-  static func main() async {
+  static func main() {
     for update in [Data([7]), nil] {
       let delegate = AppDelegate()
       delegate.selected = update
-      await UIApplication.current.withValue(delegate) {
+      UIApplication.current.withValue(delegate) {
         var app: UnsafeMutableRawPointer?
         if update != nil {
           precondition(prepareScreenDeliveryPlan(ScreenController()) == update)
@@ -101,7 +101,7 @@ private struct Routed {
         precondition(loadDeliveryPlan(b) == update)
         markDeliveryFirstPixel(b)
         precondition(delegate.firstPixels == (update == nil ? 0 : 1))
-        await checkCarriers(delegate)
+        checkCarriers(delegate)
         closeDeliveryHost(b)
         precondition(delegate.closes == (update == nil ? 1 : 0))
         precondition(delegate.launches == 1)
@@ -111,20 +111,20 @@ private struct Routed {
     }
   }
 
-  static func checkCarriers(_ delegate: AppDelegate) async {
+  static func checkCarriers(_ delegate: AppDelegate) {
     #if CARRIER
       guard let host = DeliveryHost.attached(to: delegate) else { return }
-      let windows = [ScreenController(), ScreenController()].compactMap {
+      var windows = [ScreenController(), ScreenController()].compactMap {
         $0.prepareIbexCarrier() as? IbexCarrierHost
       }
       precondition(windows.count == 2 && windows[0] !== windows[1])
       precondition(windows.allSatisfy { $0.bytecode == Data([1]) })
       for expected in [Data([2]), nil] {
         host.onDemoted?(Data())
-        await withCheckedContinuation { continuation in
-          DispatchQueue.main.async { continuation.resume() }
-        }
-        precondition(windows.allSatisfy { $0.bytecode == expected })
+        precondition(windows.allSatisfy { $0.bytecode == expected }, "stale window after rollback")
+        let next = ScreenController().prepareIbexCarrier() as? IbexCarrierHost
+        precondition(next?.bytecode == expected, "new window used a demoted release")
+        if let next { windows.append(next) }
         host.recovered["hello.plan"] = Data([9])
       }
       precondition(ScreenController().prepareIbexCarrier() == nil)

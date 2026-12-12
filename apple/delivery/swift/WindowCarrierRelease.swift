@@ -1,6 +1,6 @@
-@MainActor
 private final class WindowRelease {
   let plan: Data
+  private let lock = NSLock()
   private var bytecode: Data?
   private let carriers = NSHashTable<IbexCarrierHost>.weakObjects()
 
@@ -9,12 +9,12 @@ private final class WindowRelease {
     else { return nil }
     plan = pair.plan
     bytecode = pair.asset
-    // The launch has one rollback handler, but each window has its own carrier.
+    // Rollback can run off main. It must retire the old bytecode before returning.
     guard let host = DeliveryHost.attached(to: delegate) else { return nil }
     host.onDemoted = { [weak self, weak host] _ in
-      let files = try? host?.openAssets(["hello.plan", "app.ibc"])
-      DispatchQueue.main.async {
-        guard let self else { return }
+      guard let self else { return }
+      self.lock.withLock {
+        let files = try? host?.openAssets(["hello.plan", "app.ibc"])
         // A different plan needs a new ExactApp before it can run its bytecode.
         self.bytecode = files?["hello.plan"] == self.plan ? files?["app.ibc"] : nil
         for carrier in self.carriers.allObjects {
@@ -29,10 +29,12 @@ private final class WindowRelease {
   }
 
   func makeCarrier() -> IbexCarrierHost? {
-    guard let bytecode else { return nil }
-    let carrier = IbexCarrierHost(plan: plan, ibc: bytecode)
-    carriers.add(carrier)
-    return carrier
+    lock.withLock {
+      guard let bytecode else { return nil }
+      let carrier = IbexCarrierHost(plan: plan, ibc: bytecode)
+      carriers.add(carrier)
+      return carrier
+    }
   }
 }
 
