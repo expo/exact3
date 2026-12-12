@@ -401,6 +401,13 @@ for (const mode of modes) {
     expect(accepted).toBe(16);
   }, 120000);
 
+  test(`${mode} input rewrites carry the caret past visible changes only`, async () => {
+    const source = editorSource('input', true).replace('abcXYZdef', 'a\\u{d}\\nbcXYZdef');
+    await page(mode, source, async p => {
+      expect(rewriteFailures(await rewrite(p))).toEqual([]);
+    });
+  });
+
   test(`${mode} textarea rewrites preserve selection and defer writes during composition`, async () => {
     const rewritten = await page(mode, editorSource('textarea', true), async p => {
       expect(rewriteFailures(await rewrite(p))).toEqual([]);
