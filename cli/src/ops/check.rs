@@ -103,13 +103,28 @@ pub fn run(request: &Request) -> Outcome {
     };
 
     // Admission needs the same entry the editor checked, even before the first save.
+    let mut target_findings = Vec::new();
     let native = match request.host.as_deref() {
         Some(host @ ("ios" | "macos" | "android")) if report.ok => {
             let mut session = contract::CompileSession::new();
             session.set_contract_overlay(&path, report.files[&report.file].as_str());
             let platform = if host == "macos" { "ios" } else { host };
             match session.compile_path_ported_for_target(&path, platform) {
-                Ok(ported) => Some((host, ported)),
+                Ok(ported) => match ported {
+                    contract::PortCompiled::Ordinary(plan, map) => Some((host, plan, map, false)),
+                    contract::PortCompiled::Collection(coll) if host == "ios" => {
+                        match exact_apple_tool::build::admit_ios_collection(&path, coll) {
+                            Ok((plan, map)) => Some((host, plan, map, true)),
+                            Err(failure) => {
+                                target_findings = failure.outcome().findings;
+                                None
+                            }
+                        }
+                    }
+                    contract::PortCompiled::Collection(coll) => {
+                        Some((host, coll.plan.into_plan(), coll.map, true))
+                    }
+                },
                 Err(errors) => {
                     report.ok = false;
                     report.diagnostics.extend(errors.into_iter().map(|error| {
@@ -189,29 +204,26 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     if overall_ok && request.host.as_deref() == Some("web") {
-        let diagnostics = exact_static_web::check_source(&path, &report.files[&report.file]);
-        error_count += diagnostics.len();
-        overall_ok = diagnostics.is_empty();
-        for mut diagnostic in diagnostics {
-            if let Some(range) = &mut diagnostic.range {
-                let file = path.parent().unwrap_or(&request.cwd).join(&range.file);
-                range.file = rel_display(&request.cwd, &file.to_string_lossy());
-                text_lines.push(format!(
-                    "{}:{}: {}",
-                    range.file, range.line, diagnostic.message
-                ));
-            } else {
-                text_lines.push(format!("{target} (web): {}", diagnostic.message));
-            }
-            findings.push(diagnostic);
-        }
+        target_findings = exact_static_web::check_source(&path, &report.files[&report.file]);
     }
-    if let Some((host, ported)) = native {
+    for mut diagnostic in target_findings {
+        error_count += 1;
+        overall_ok = false;
+        if let Some(range) = &mut diagnostic.range {
+            let file = path.parent().unwrap_or(&request.cwd).join(&range.file);
+            range.file = rel_display(&request.cwd, &file.to_string_lossy());
+            text_lines.push(format!(
+                "{}:{}: {}",
+                range.file, range.line, diagnostic.message
+            ));
+        } else {
+            let host = request.host.as_deref().unwrap_or_default();
+            text_lines.push(format!("{target} ({host}): {}", diagnostic.message));
+        }
+        findings.push(diagnostic);
+    }
+    if let Some((host, plan, map, is_origin)) = native {
         let app_dir = path.parent().unwrap_or(&request.cwd);
-        let (plan, map, is_origin) = match ported {
-            contract::PortCompiled::Ordinary(plan, map) => (plan, map, false),
-            contract::PortCompiled::Collection(coll) => (coll.plan.into_plan(), coll.map, true),
-        };
         let ctx = admit::AdmissionContext {
             plan: &plan,
             map: &map,
