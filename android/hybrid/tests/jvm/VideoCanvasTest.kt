@@ -434,7 +434,7 @@ object VideoCanvasTest {
 
     // Paint-order walk must NOT descend into unrelated sibling subtrees; visited count stays O(1).
     private fun testPrunedPaintOrderTraversalConstantInUnrelatedSubtreeSize() {
-        fun buildAndMeasure(unrelatedLeaves: Int): Pair<Int, Boolean> {
+        for (unrelatedLeaves in listOf(50, 500, 2000)) {
             val scene = SceneState()
             // Root (1) -> [VideoWrapper (2) -> Video (3), UnrelatedBranch (4) -> unrelatedLeaves, LaterOverlay (5)]
             addNode(scene, 1, w = 400f, h = 800f, children = intArrayOf(2, 4, 5))
@@ -445,8 +445,8 @@ object VideoCanvasTest {
             for (i in 0 until unrelatedLeaves) {
                 addNode(scene, 100 + i, parentId = 4, kind = KIND_TEXT, y = i.toFloat(), w = 200f, h = 20f)
             }
-            // Transparent later sibling by default (does not cover video).
-            addNode(scene, 5, parentId = 1, x = 0f, y = 0f, w = 200f, h = 120f, bgColor = 0)
+            addNode(scene, 5, parentId = 1, w = 200f, h = 120f, children = intArrayOf(6))
+            val panel = addNode(scene, 6, parentId = 5, w = 200f, h = 120f)
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(3)
@@ -455,23 +455,15 @@ object VideoCanvasTest {
             val visited = ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(3), order, "video discovered with $unrelatedLeaves unrelated leaves")
 
-            // Verify covered-by-later-sibling occlusion still works when sibling 5 turns opaque!
-            requireTrue(!scene.coveredByLaterSibling(3, 0f, 0f, 200f, 120f)) {
-                "transparent sibling 5 must not cover video"
-            }
-            scene.nodes[5]!!.bgColor = 0xFF000000.toInt()
-            val covered = scene.coveredByLaterSibling(3, 0f, 0f, 200f, 120f)
-            return visited to covered
+            requireEquals(3, visited, "visited nodes with $unrelatedLeaves unrelated leaves")
+            fun covered() = scene.coveredByLaterSibling(3, 0f, 0f, 200f, 120f, transformFor = {
+                check(it < 100) { "Transparent leaf requested a transform" }
+                null
+            })
+            requireTrue(!covered()) { "Transparent siblings must not cover the video" }
+            panel.bgColor = 0xFF000000.toInt()
+            requireTrue(covered()) { "Overlay inherited the previous sibling's translation" }
         }
-
-        val (v50, cov50) = buildAndMeasure(50)
-        val (v500, cov500) = buildAndMeasure(500)
-        val (v2000, cov2000) = buildAndMeasure(2000)
-        requireTrue(cov50 && cov500 && cov2000) { "opaque later sibling must still occlude video" }
-        // Only root (1), wrapper (2), and video (3) are visited => exact count = 3 regardless of unrelated subtree size!
-        requireEquals(3, v50, "visited nodes with 50 unrelated leaves")
-        requireEquals(3, v500, "visited nodes with 500 unrelated leaves")
-        requireEquals(3, v2000, "visited nodes with 2000 unrelated leaves")
     }
 
     // Whole deltas (e.g., Dark Mode toggle) must NOT clear saved playback positions of
@@ -496,25 +488,26 @@ object VideoCanvasTest {
         buf.putLong(2L) // revision
         buf.putInt(1) // generation
         buf.put(1.toByte()) // whole = true
-        buf.putInt(0) // rootCount
-        buf.putInt(0) // removedCount
-        buf.putInt(0) // renewedCount
-        buf.putInt(0) // nodeCount
-        buf.putInt(0) // gestureCount
-        buf.putInt(0) // removedGestureCount
-        buf.putInt(0) // styleCount
-        buf.putInt(0) // reorderCount
-        val bytes = ByteArray(buf.position())
-        buf.flip()
-        buf.get(bytes)
-
-        scene.applyDelta(bytes)
+        repeat(3) { buf.putInt(0) } // roots, removed nodes, renewed nodes
+        buf.putInt(1) // nodes
+        val caption = "音声 🎧".toByteArray()
+        buf.putInt(1).put((MASK_GEOM or MASK_TEXT_STR).toByte())
+        buf.putInt(1).put(KIND_TEXT.toByte()).put(ByteArray(26)) // role, flags, parent, bounds, inert
+        buf.putInt(caption.size).put(caption)
+        repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
+        scene.applyDelta(buf.array().copyOf(buf.position()))
+        requireEquals("音声 🎧", scene.nodes[1]?.text, "multibyte caption in whole delta")
         requireEquals(1, clearCalls, "whole delta invokes non-destructive video clear")
         requireEquals(0, resetCalls, "whole delta must not invoke hard reset")
         requireEquals(1, store.size(), "saved playback position survives whole delta")
 
         // Decode failure hard reset invokes hardReset=true and wipes saved positions.
+        val modal = SceneEntry(1, 10, 0, 0f, 0f, 0, 1, 0, 0, true, false, false)
+        scene.entries.add(modal)
+        scene.entryByNode[10] = modal
+        check(scene.predictiveBackEnabled())
         scene.resetOnDecodeFailure()
+        check(!scene.predictiveBackEnabled() && scene.entryByNode.isEmpty())
         requireEquals(1, resetCalls, "decode failure triggers hard reset")
         requireEquals(0, store.size(), "hard reset clears saved playback positions")
     }

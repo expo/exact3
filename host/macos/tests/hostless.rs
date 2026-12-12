@@ -742,7 +742,7 @@ component Detail:
     assert!(drag_drop.contains("view.superview.map"));
     assert!(input.contains("!view.isHiddenOrHasHiddenAncestor"));
     assert!(snapshot.contains("func isAccessibilityHidden(_ id: UInt32)"));
-    assert!(text.contains("collapsePreLineWhitespace"));
+    assert!(text.contains("macWhitespaceIsPreLine(whitespace)"));
     assert!(text.contains("resolveMacCustomFont("));
     assert!(text.contains("override func viewDidChangeEffectiveAppearance()"));
     assert!(text.contains("func macViewIsDark(_ view: NSView) -> Bool"));
@@ -984,9 +984,11 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     // 1. `O(changed)` incremental apply: no `snapshot.all.filter`, no unconditional `for id in snapshot.all` placement.
     assert!(!applier.contains("snapshot.all.filter { set.contains($0) }"));
     assert!(applier.contains("for id in placementIds {"));
+    assert!(applier.contains("touched: Set<UInt32>"));
     assert!(applier.contains("reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)"));
     assert!(applier.contains("dirtyScrollIds.insert(aid)"));
     assert!(applier.contains("placementSet.formUnion(dirtyScrollIds)"));
+    assert!(!read("swift/Dialogs.swift").contains("snapshot.all"));
     assert!(session.contains("\"last_apply_placements\": lastApplyPlacementCount"));
     assert!(session.contains("\"last_apply_reorder_parents\": lastApplyReorderParentCount"));
 
@@ -1369,6 +1371,8 @@ fn llp_1258_000_macos_world_lifecycle_and_snapshot_links_hold() {
 
     assert!(session_swift.contains("\"world_snapshot_captured\""));
     assert!(session_swift.contains("cleanupMacWorldSnapshot"));
+    // A snapshot must yield the main queue for pending image completions.
+    assert!(!session_swift.contains("RunLoop.main.run("));
 }
 
 #[test]

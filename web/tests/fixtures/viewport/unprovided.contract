@@ -26,6 +26,5 @@ type Window = {
   verticalViewportSegments: number,
   hover: string,
   gpuTier: string,
-  accessibilityTextSize: bool,
   update: string,
 }

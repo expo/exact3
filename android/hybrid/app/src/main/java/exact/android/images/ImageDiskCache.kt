@@ -2,6 +2,7 @@ package exact.android.images
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -70,8 +71,7 @@ class ImageDiskCache(
         val file = entryFile(url)
         if (!file.isFile) return null
         return try {
-            val raw = file.readBytes()
-            val entry = decodeExic(raw) ?: return null
+            val entry = RandomAccessFile(file, "r").use { decodeExic(it) } ?: return null
             if (entry.meta.url != url) return null
             val now = System.currentTimeMillis()
             if (now - file.lastModified() > 60_000L) {
@@ -189,10 +189,13 @@ class ImageDiskCache(
     private fun writeAtomic(url: String, meta: EntryMeta, body: ByteArray) {
         try {
             dir.mkdirs()
-            val payload = encodeExic(meta, body)
+            val header = encodeHeader(meta)
             val target = entryFile(url)
             val tmp = File(dir, "${target.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
-            FileOutputStream(tmp).use { it.write(payload) }
+            FileOutputStream(tmp).use {
+                it.write(header)
+                it.write(body)
+            }
             if (!tmp.renameTo(target)) {
                 target.delete()
                 if (!tmp.renameTo(target)) {
@@ -224,7 +227,7 @@ class ImageDiskCache(
     private fun entryFile(url: String): File = File(dir, "${sha256Hex(url)}.exic")
 
     companion object {
-        private val MAGIC = byteArrayOf('E'.code.toByte(), 'X'.code.toByte(), 'I'.code.toByte(), 'C'.code.toByte())
+        private const val MAGIC = 0x43495845 // EXIC, little endian
         private const val VERSION: Short = 1
         private const val MAX_DELTA_SECONDS = Long.MAX_VALUE / 1000L
 
@@ -388,7 +391,7 @@ class ImageDiskCache(
             return if (diff < 0L) Long.MAX_VALUE else diff
         }
 
-        private fun encodeExic(meta: EntryMeta, body: ByteArray): ByteArray {
+        private fun encodeHeader(meta: EntryMeta): ByteArray {
             require(isSafeExicField(meta.url)) { "EXIC url contains forbidden control character" }
             require(meta.etag == null || isSafeExicField(meta.etag)) { "EXIC etag contains forbidden control character" }
             require(meta.lastModified == null || isSafeExicField(meta.lastModified)) { "EXIC lastModified contains forbidden control character" }
@@ -407,32 +410,23 @@ class ImageDiskCache(
                 append('\n').append(meta.staleRemainingMs)
             }
             val metaBytes = metaStr.toByteArray(Charsets.UTF_8)
-            val buf = ByteBuffer.allocate(10 + metaBytes.size + body.size).order(ByteOrder.LITTLE_ENDIAN)
-            buf.put(MAGIC)
-            buf.putShort(VERSION)
-            buf.putInt(metaBytes.size)
-            buf.put(metaBytes)
-            buf.put(body)
-            return buf.array()
+            return ByteBuffer.allocate(10 + metaBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(MAGIC).putShort(VERSION).putInt(metaBytes.size).put(metaBytes).array()
         }
 
-        private fun decodeExic(raw: ByteArray): CachedEntry? {
-            if (raw.size < 10) return null
-            if (raw[0] != MAGIC[0] || raw[1] != MAGIC[1] || raw[2] != MAGIC[2] || raw[3] != MAGIC[3]) return null
-            val buf = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
-            buf.position(4)
-            if (buf.short != VERSION) return null
+        private fun decodeExic(file: RandomAccessFile): CachedEntry? {
+            val size = file.length()
+            if (size < 10 || size > Int.MAX_VALUE) return null
+            val buf = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
+            file.readFully(buf.array())
+            if (buf.int != MAGIC || buf.short != VERSION) return null
             val metaLen = buf.int
-            if (metaLen <= 0 || 10 + metaLen > raw.size) return null
-            val metaStr = String(raw, 10, metaLen, Charsets.UTF_8)
-            val lines = metaStr.split('\n')
+            if (metaLen <= 0 || metaLen > size - 10) return null
+            val lines = ByteArray(metaLen).also(file::readFully).toString(Charsets.UTF_8).split('\n')
             if (lines.size != 7 && lines.size != 10) return null
             if (lines[0].isEmpty() || !isSafeExicField(lines[0])) return null
             if (!isSafeExicField(lines[1]) || !isSafeExicField(lines[2])) return null
             if (lines[6].length != 3) return null
-            val bodyLen = raw.size - (10 + metaLen)
-            val body = ByteArray(bodyLen)
-            System.arraycopy(raw, 10 + metaLen, body, 0, bodyLen)
             val flags = lines[6]
             val maxAge = (lines[4].toLongOrNull() ?: return null).coerceAtLeast(0L)
             val swr = (lines[5].toLongOrNull() ?: return null).coerceAtLeast(0L)
@@ -450,12 +444,12 @@ class ImageDiskCache(
                 mustRevalidate = flags[0] == '1',
                 noCache = flags[1] == '1',
                 immutable = flags[2] == '1',
-                byteLen = bodyLen,
+                byteLen = size.toInt() - 10 - metaLen,
                 policyMaxAgeMs = policyMaxAge,
                 policySwrMs = policySwr,
                 staleRemainingMs = staleRemaining,
             )
-            return CachedEntry(meta, body)
+            return CachedEntry(meta, ByteArray(meta.byteLen).also(file::readFully))
         }
     }
 }

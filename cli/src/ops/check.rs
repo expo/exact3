@@ -87,7 +87,7 @@ pub fn run(request: &Request) -> Outcome {
         .unwrap_or("app.contract");
     let path = request.cwd.join(target);
 
-    let report = if request.flag("stdin") {
+    let mut report = if request.flag("stdin") {
         let buf = match read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES) {
             Ok(s) => s,
             Err(e) => {
@@ -102,6 +102,29 @@ pub fn run(request: &Request) -> Outcome {
         contract::check_path(&path)
     };
 
+    // Admission needs the same entry the editor checked, even before the first save.
+    let native = match request.host.as_deref() {
+        Some(host @ ("ios" | "macos" | "android")) if report.ok => {
+            let mut session = contract::CompileSession::new();
+            session.set_contract_overlay(&path, report.files[&report.file].as_str());
+            let platform = if host == "macos" { "ios" } else { host };
+            match session.compile_path_ported_for_target(&path, platform) {
+                Ok(ported) => Some((host, ported)),
+                Err(errors) => {
+                    report.ok = false;
+                    report.diagnostics.extend(errors.into_iter().map(|error| {
+                        contract::CheckDiagnostic {
+                            error,
+                            hole: None,
+                            fixes: Vec::new(),
+                        }
+                    }));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
     let mut error_count = report.error_count();
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut holes = Vec::new();
@@ -165,152 +188,73 @@ pub fn run(request: &Request) -> Outcome {
         findings.push(diag);
     }
 
-    // When an explicit target host is supplied (`exact check macos` / `exact check ios` /
-    // `exact check android` / `exact check web`), also run that host's shared pure
-    // target-admission check with source ranges without spawning Cargo or platform SDKs
-    // (`LLP 1258.003` D4.2/D4.3).
-    if overall_ok {
-        if let Some(host) = request.host.as_deref() {
-            let app_dir = path.parent().unwrap_or(&request.cwd);
-            let target_key = match host {
-                "ios" | "macos" => "ios",
-                other => other,
-            };
-            let compiled = if request.flag("stdin") {
-                None
+    if let Some((host, ported)) = native {
+        let app_dir = path.parent().unwrap_or(&request.cwd);
+        let (plan, map, is_origin) = match ported {
+            contract::PortCompiled::Ordinary(plan, map) => (plan, map, false),
+            contract::PortCompiled::Collection(coll) => (coll.plan.into_plan(), coll.map, true),
+        };
+        let ctx = admit::AdmissionContext {
+            plan: &plan,
+            map: &map,
+            cwd: &request.cwd,
+            target,
+            host,
+        };
+        if !is_origin {
+            let column = if host == "ios" {
+                exact_core_plan::StyleColumn::Ios
             } else {
-                Some(contract::compile_path_ported_for_target(&path, target_key))
+                exact_core_plan::StyleColumn::Web
             };
-            if let Some(Ok(ported)) = compiled {
-                let (plan, map, is_origin) = match ported {
-                    contract::PortCompiled::Ordinary(plan, map) => (plan, map, false),
-                    contract::PortCompiled::Collection(coll) => {
-                        (coll.plan.into_plan(), coll.map, true)
+            match exact_core_link::dynamic_images(column).admit(&plan) {
+                Ok(adm) if !adm.missing.is_empty() => admit::push_admission_missing(
+                    &ctx,
+                    &adm.missing,
+                    |k| exact_macos::format_refusal_guidance(k).1,
+                    &mut findings,
+                    &mut text_lines,
+                    &mut error_count,
+                ),
+                Err(err) => {
+                    error_count += 1;
+                    text_lines.push(format!("{target} ({host}): {err}"));
+                    findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string()));
+                }
+                _ => {}
+            }
+        }
+        if error_count == 0 {
+            let mut refuse = |message: String, key: Option<String>, hint: Option<String>| {
+                error_count += 1;
+                text_lines.push(format!("{target} ({host}): {message}"));
+                let mut diag = Diagnostic::new(ids::CHECK_FINDING, message);
+                if let Some(key) = key {
+                    if let Some((_, range)) = admit::range_for_refusal_key(&ctx, &key) {
+                        diag = diag.range(range);
                     }
-                };
-                let ctx = admit::AdmissionContext {
-                    plan: &plan,
-                    map: &map,
-                    cwd: &request.cwd,
-                    target,
-                    host,
-                };
-                let guidance = |k: &str| exact_macos::format_refusal_guidance(k).1;
-                match host {
-                    "macos" => {
-                        if !is_origin {
-                            if let Ok(adm) =
-                                exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
-                                    .admit(&plan)
-                            {
-                                if !adm.missing.is_empty() {
-                                    overall_ok = false;
-                                    admit::push_admission_missing(
-                                        &ctx,
-                                        &adm.missing,
-                                        guidance,
-                                        &mut findings,
-                                        &mut text_lines,
-                                        &mut error_count,
-                                    );
-                                }
-                            }
-                        }
-                        if overall_ok {
-                            if let Err(refusals) =
-                                exact_macos::admit_plan(&plan, app_dir, is_origin)
-                            {
-                                overall_ok = false;
-                                for r in refusals {
-                                    error_count += 1;
-                                    let mut diag =
-                                        Diagnostic::new(ids::CHECK_FINDING, r.message.clone());
-                                    if let Some(key) = r.key.as_deref() {
-                                        if let Some((_, range)) =
-                                            admit::range_for_refusal_key(&ctx, key)
-                                        {
-                                            diag = diag.range(range);
-                                        }
-                                        diag = diag.actual(key);
-                                    }
-                                    if let Some(hint) = r.guidance {
-                                        diag = diag.expected(hint);
-                                    }
-                                    text_lines.push(format!("{target} ({host}): {}", r.message));
-                                    findings.push(diag);
-                                }
-                            }
-                        }
+                    diag = diag.actual(key);
+                }
+                if let Some(hint) = hint {
+                    diag = diag.expected(hint);
+                }
+                findings.push(diag);
+            };
+            if host == "macos" {
+                if let Err(refusals) = exact_macos::admit_plan(&plan, app_dir, is_origin) {
+                    for r in refusals {
+                        refuse(r.message, r.key, r.guidance);
                     }
-                    "ios" => {
-                        if !is_origin {
-                            if let Ok(adm) =
-                                exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Ios)
-                                    .admit(&plan)
-                            {
-                                if !adm.missing.is_empty() {
-                                    overall_ok = false;
-                                    admit::push_admission_missing(
-                                        &ctx,
-                                        &adm.missing,
-                                        guidance,
-                                        &mut findings,
-                                        &mut text_lines,
-                                        &mut error_count,
-                                    );
-                                }
-                            }
-                        }
-                        if overall_ok {
-                            if let Err(refusals) =
-                                exact_apple_tool::admit_ios_plan(&plan, app_dir, is_origin)
-                            {
-                                overall_ok = false;
-                                for r in refusals {
-                                    error_count += 1;
-                                    let mut diag =
-                                        Diagnostic::new(ids::CHECK_FINDING, r.message.clone());
-                                    if let Some(key) = r.key.as_deref() {
-                                        if let Some((_, range)) =
-                                            admit::range_for_refusal_key(&ctx, key)
-                                        {
-                                            diag = diag.range(range);
-                                        }
-                                        diag = diag.actual(key);
-                                    }
-                                    if let Some(hint) = r.guidance {
-                                        diag = diag.expected(hint);
-                                    }
-                                    text_lines.push(format!("{target} ({host}): {}", r.message));
-                                    findings.push(diag);
-                                }
-                            }
-                        }
+                }
+            } else if host == "ios" {
+                if let Err(refusals) = exact_apple_tool::admit_ios_plan(&plan, app_dir, is_origin) {
+                    for r in refusals {
+                        refuse(r.message, r.key, r.guidance);
                     }
-                    "android" => {
-                        if !is_origin {
-                            if let Ok(adm) =
-                                exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
-                                    .admit(&plan)
-                            {
-                                if !adm.missing.is_empty() {
-                                    overall_ok = false;
-                                    admit::push_admission_missing(
-                                        &ctx,
-                                        &adm.missing,
-                                        guidance,
-                                        &mut findings,
-                                        &mut text_lines,
-                                        &mut error_count,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
                 }
             }
         }
+        overall_ok = error_count == 0;
     }
 
     let text = if overall_ok && findings.is_empty() {

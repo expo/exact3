@@ -100,7 +100,13 @@ fn a_generated_route_cannot_replace_a_referenced_asset() {
 
 #[test]
 fn a_route_directory_cannot_overlap_a_referenced_file() {
-    for (asset, route) in [("icon", "ICON"), ("É", "é")] {
+    for (asset, route) in [
+        ("icon", "ICON"),
+        ("É", "é"),
+        ("ς", "σ/bar"),
+        ("e\u{301}", "é/bar"),
+        ("k", "K"),
+    ] {
         refuse_asset_overlap(
             asset,
             &format!("  item \"/assets/{route}\" render=build\n"),
@@ -108,18 +114,6 @@ fn a_route_directory_cannot_overlap_a_referenced_file() {
             &format!("Publication paths overlap: assets/{asset} and assets/{route}/index.html"),
         );
     }
-    refuse_asset_overlap(
-        "ς",
-        "  item \"/assets/σ/bar\" render=build\n",
-        None,
-        "Publication paths overlap: assets/ς and assets/σ/bar/index.html",
-    );
-    refuse_asset_overlap(
-        "e\u{301}",
-        "  item \"/assets/\u{e9}/bar\" render=build\n",
-        None,
-        "Publication paths overlap: assets/e\u{301} and assets/\u{e9}/bar/index.html",
-    );
 }
 
 #[test]

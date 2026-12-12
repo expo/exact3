@@ -11,7 +11,7 @@ const NAMES: [&str; 4] = ["a", "b", "o", "p"];
 
 #[test]
 fn a_repeated_computed_prop_is_evaluated_once_per_binding() {
-    let file = crate::parse(
+    let evaluations = range_calls(
         r#"component App
   state n = 3
   view
@@ -22,14 +22,7 @@ component Counted
   view
     text `${values.length}/${values.length > 0}`
 "#,
-    )
-    .unwrap();
-
-    let view = super::inline(&file).unwrap();
-    let evaluations: usize = crate::Node::walk(&view)
-        .flat_map(crate::Node::exprs)
-        .map(|e| call_count(e, "range"))
-        .sum();
+    );
     assert_eq!(evaluations, 1, "the two reads share their computed value");
 }
 
@@ -53,12 +46,9 @@ fn sharing_past_the_placement_budget_is_refused_not_dropped() {
         errors.iter().any(|err| err.id == "syntax-derive-size"),
         "{errors:?}"
     );
-    let copies: usize = crate::Node::walk(&expanded.root.view)
-        .flat_map(crate::Node::exprs)
-        .map(|e| call_count(e, "range"))
-        .sum();
     assert_eq!(
-        copies, 0,
+        count_calls(&expanded.root.view, "range"),
+        0,
         "a refused prop must not expand into unshared copies"
     );
 
@@ -77,10 +67,15 @@ fn sharing_past_the_placement_budget_is_refused_not_dropped() {
 
 fn range_calls(src: &str) -> usize {
     let view = super::inline(&crate::parse(src).unwrap()).unwrap();
-    crate::Node::walk(&view)
+    count_calls(&view, "range")
+}
+
+fn count_calls(view: &[crate::Node], name: &str) -> usize {
+    crate::Node::walk(view)
         .flat_map(crate::Node::exprs)
-        .map(|e| call_count(e, "range"))
-        .sum()
+        .flat_map(Expr::walk)
+        .filter(|e| matches!(e, Expr::Call(f, _, _) if f == name))
+        .count()
 }
 
 #[test]
@@ -107,13 +102,23 @@ component Counted
 
 #[test]
 fn an_inject_read_twice_in_one_binding_is_evaluated_once() {
+    // Only the fill sees the range. The next sibling reads the wrapper's list.
     let calls = range_calls(
         r#"component App
   state n = 3
   provide
     values = range(n)
   view
-    Counted()
+    Wrapper()
+      Counted()
+component Wrapper
+  slot
+  provide
+    values = []
+  view
+    column
+      children
+      Counted()
 component Counted
   inject
     values: number[]
@@ -124,22 +129,19 @@ component Counted
     assert_eq!(calls, 1);
 }
 
-fn call_count(e: &Expr, wanted: &str) -> usize {
-    usize::from(matches!(e, Expr::Call(name, _, _) if name == wanted))
-        + e.operands().map(|e| call_count(e, wanted)).sum::<usize>()
-}
-
 #[test]
 fn prop_sharing_keeps_handlers_and_clock_readers_inline() {
     let file = crate::parse(
         r#"fn stamp() -> number = performanceNow()
 component App:
   state n = 3
-  derive time = performanceNow()
+  derive stamp = n
+  derive time = later
+  derive later = stamp()
   action save(value: number):
     n = value
   view:
-    Cell(value=n * 2, direct=performanceNow() + 0, indirect=stamp() + 0, derived=time + 0, go=save)
+    Cell(value=stamp * 2, direct=performanceNow() + 0, indirect=stamp() + 0, derived=time + 0, go=save)
 component Cell:
   props:
     value: number
@@ -158,23 +160,8 @@ component Cell:
     )
     .unwrap();
     let view = super::inline(&file).unwrap();
-    let expressions: Vec<_> = crate::Node::walk(&view)
-        .flat_map(crate::Node::exprs)
-        .collect();
-    assert_eq!(
-        expressions
-            .iter()
-            .map(|e| call_count(e, "performanceNow"))
-            .sum::<usize>(),
-        2
-    );
-    assert_eq!(
-        expressions
-            .iter()
-            .map(|e| call_count(e, "stamp"))
-            .sum::<usize>(),
-        2
-    );
+    assert_eq!(count_calls(&view, "performanceNow"), 2);
+    assert_eq!(count_calls(&view, "stamp"), 2);
     let handler = crate::Node::walk(&view)
         .find_map(|node| match node {
             crate::Node::Element { tag, attrs, .. } if tag == "button" => {
@@ -188,10 +175,13 @@ component Cell:
     };
     assert!(matches!(&args[0], Expr::Binary(BinOp::Add, a, b, _)
         if matches!(**a, Expr::Binary(BinOp::Mul, ..)) && matches!(**b, Expr::Binary(BinOp::Mul, ..))));
-    assert!(expressions.iter().any(|e| matches!(e, Expr::Let { .. })));
-    let clock = expressions
-        .iter()
-        .find(|e| call_count(e, "performanceNow") > 0)
+    let expressions = || crate::Node::walk(&view).flat_map(crate::Node::exprs);
+    assert!(expressions().any(|e| matches!(e, Expr::Let { .. })));
+    let clock = expressions()
+        .find(|e| {
+            e.walk()
+                .any(|e| matches!(e, Expr::Ident(n, _) if n == "time"))
+        })
         .unwrap();
     assert!(!clock.walk().any(|e| matches!(e, Expr::Let { .. })));
 }
@@ -614,6 +604,7 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
 /// element ascribed, and is still the literal `"tabpanel"`.
 #[test]
 fn a_tab_panel_is_one_arm_in_both_expansions() {
+    use crate::Node;
     let src = "routes nav
   tab a \"/\"
   tab b \"/b\"
@@ -636,25 +627,26 @@ component Editor
   state draft = \"\"
   view
     text draft
+    Label()
+
+component Label
+  view
+    text \"edit\"
 ";
     let file = crate::parse(src).unwrap();
     let plain = super::expand(&file).unwrap();
     let (typed, errors) = super::expand_typed(&file);
     assert!(errors.is_empty(), "{errors:?}");
-    fn whens(nodes: &[crate::ast::Node]) -> usize {
-        use crate::ast::Node;
-        nodes
-            .iter()
-            .map(|n| match n {
-                Node::Element { children, .. } => whens(children),
-                Node::When {
-                    then, otherwise, ..
-                } => 1 + whens(then) + whens(otherwise),
-                Node::Each { body, .. } => whens(body),
-                Node::Match { some, none, .. } => whens(&some.1) + whens(none),
-                _ => 0,
-            })
-            .sum()
+    let (app, bodies, errors) = super::expand_selective(&file, &["Editor".into()].into(), false);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(app.root.name, "App");
+    assert_eq!(app.root.states[0].name, "nav");
+    assert!(matches!(&bodies[2].view[1], Node::Element { tag, instance: 1, .. } if tag == "text"));
+
+    fn whens(nodes: &[Node]) -> usize {
+        Node::walk(nodes)
+            .filter(|n| matches!(n, Node::When { .. }))
+            .count()
     }
     assert_eq!(whens(&plain.root.view), 1);
     assert_eq!(whens(&typed.root.view), 1);
