@@ -1101,6 +1101,8 @@ fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
     let root = scene.item(scene.tables().roots[0]).unwrap();
     let marker = root.children[3];
     assert_eq!(scene.item(marker).unwrap().node.height, 17.);
+    let different = contract::compile("component App:\n  view:\n    text \"other\"\n").unwrap();
+    assert!(engine.replace_design_plan(&different.encode()).is_err());
     engine.replace_design_plan(&edited.encode()).unwrap();
     assert_eq!(engine.plan().encode(), edited.encode());
     let ack = received(&mut engine, &mut scene);
