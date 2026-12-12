@@ -353,3 +353,11 @@ fn a_state_block_keeps_its_rows_when_a_press_moves() {
     );
     assert_eq!(migrate(&after).unwrap(), after);
 }
+
+#[test]
+fn scroll_attributes_migrate_as_expressions() {
+    let src = "component App\n  view\n    scroll width=(true or not false ? \"100%\" : \"10px\")\n      text \"or not\"\n";
+    let slate = migrate(src).unwrap();
+    assert!(slate.contains("true || !false") && slate.contains("\"or not\""));
+    assert_eq!(migrate(&slate).unwrap(), slate);
+}

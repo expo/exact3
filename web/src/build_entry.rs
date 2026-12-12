@@ -17,6 +17,22 @@ pub fn build_unmeasured(options: &Build) -> Envelope {
     build_recorded_with_measure(options, None, Measure::RawOnly)
 }
 
+/// Only the publisher owns these files, under one run on one filesystem.
+#[derive(Default)]
+pub struct DevSession {
+    compiler: contract::CompileSession,
+    assets: std::sync::Arc<crate::assets::Cache>,
+}
+
+pub fn build_dev(options: &Build, dev: &mut DevSession) -> Envelope {
+    build_cached(
+        options,
+        &mut dev.compiler,
+        Measure::RawOnly,
+        &mut dev.assets,
+    )
+}
+
 /// Build inside an explicit [`contract::CompileSession`] so `exact dev` reuses Layer 1
 /// parsed-file, design, and static-data caches across rebuilds (`LLP 1243.003` D2/D3).
 pub fn build_in_session(
@@ -24,18 +40,23 @@ pub fn build_in_session(
     session: &mut contract::CompileSession,
     measure: Measure,
 ) -> Envelope {
+    build_cached(options, session, measure, &mut Default::default())
+}
+
+fn build_cached(
+    options: &Build,
+    session: &mut contract::CompileSession,
+    measure: Measure,
+    assets: &mut std::sync::Arc<crate::assets::Cache>,
+) -> Envelope {
     let mut census = census::Census::default();
-    let app = match options.app.canonicalize() {
-        Ok(app) => app,
-        Err(_) => return build_recorded_with_measure(options, None, measure),
-    };
-    let entry = app.join("app.contract");
-    census.development = options.development;
-    let compiled = match session.compile_path_mapped_with_omissions(&entry, options.development) {
-        Ok(pair) => Some(pair),
-        Err(_) => None,
-    };
-    build_for_checked(
+    census.asset_cache = Some(std::mem::take(assets));
+    let compiled = options.app.canonicalize().ok().and_then(|app| {
+        session
+            .compile_path_mapped_with_omissions(&app.join("app.contract"), options.development)
+            .ok()
+    });
+    let result = build_for_checked(
         options,
         None,
         ColdEntries::Automatic,
@@ -43,7 +64,11 @@ pub fn build_in_session(
         measure,
         &mut census,
         compiled.as_ref(),
-    )
+    );
+    if result.exit_code == 0 {
+        *assets = census.asset_cache.unwrap_or_default();
+    }
+    result
 }
 
 /// Build a recorded publication with explicit measurement policy (`LLP 1243.001` D1).
@@ -77,14 +102,7 @@ pub fn build_recorded(
     options: &Build,
     recording: Option<&build_record::Recording<'_>>,
 ) -> Envelope {
-    build_for(
-        options,
-        recording,
-        ColdEntries::Automatic,
-        drawing::Transport::Worker,
-        Measure::ExactBrotli,
-        &mut Default::default(),
-    )
+    build_recorded_with_measure(options, recording, Measure::ExactBrotli)
 }
 
 /// Builds the page-thread comparison publication for the drawer lab.
@@ -139,17 +157,15 @@ fn build_for_checked(
     );
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
-            let mut published_assets = crate::assets::by_published_path(&prepared.assets);
             match output::publish_recorded(
                 &options.out,
                 prepared.files,
                 prepared.receipt,
-                &mut published_assets,
+                &mut prepared.assets,
                 measure,
             ) {
                 Ok(mut outcome) => {
-                    crate::assets::sync_published_back(&mut prepared.assets, &published_assets);
-                    if census.paint.is_some() && !prepared.assets.is_empty() {
+                    if census.asset_cache.is_some() || census.paint.is_some() {
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));
                     }
                     outcome.result["closure"] = prepared.closure;

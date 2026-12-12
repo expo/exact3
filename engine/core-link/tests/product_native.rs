@@ -525,36 +525,10 @@ fn named_text_style_headline_publishes_semibold_scene_weight_and_scroll_flex_end
     let headline = reader.node_at(3).unwrap();
     let body = reader.node_at(4).unwrap();
     let medium = reader.node_at(5).unwrap();
-    assert_eq!(
-        session
-            .core()
-            .computed_style(headline.id)
-            .unwrap()
-            .text
-            .scene_weight(false),
-        600,
-        "font=\"-exact-headline\" must publish Semibold (600) scene_weight"
-    );
-    assert_eq!(
-        session
-            .core()
-            .computed_style(body.id)
-            .unwrap()
-            .text
-            .scene_weight(false),
-        0,
-        "font=\"-exact-body\" stays regular (0)"
-    );
-    assert_eq!(
-        session
-            .core()
-            .computed_style(medium.id)
-            .unwrap()
-            .text
-            .scene_weight(false),
-        500,
-        "explicit font-weight=500 overrides headline weight"
-    );
+    for (node, weight) in [(headline.id, 600), (body.id, 0), (medium.id, 500)] {
+        let style = session.core().computed_style(node).unwrap();
+        assert_eq!(style.text.scene_weight(false), weight);
+    }
     // Inside a bounded flex parent (`column height="100%" > scroll flex=1 min-height=0`),
     // `min-height="100%"` + `justify-content="flex-end"` places children near the bottom.
     assert!(
@@ -562,4 +536,28 @@ fn named_text_style_headline_publishes_semibold_scene_weight_and_scroll_flex_end
         "justify-content=flex-end under bounded scroll should place content near bottom, got y={}",
         headline.frame()[1]
     );
+}
+
+#[test]
+fn a_capped_body_size_tracks_the_host_below_a_fixed_size_parent() {
+    for size in [
+        r#""min(-exact-body, 19px)""#,
+        r#"(on ? "min(19px, -exact-body)" : "14px")"#,
+    ] {
+        let src = format!("component App:\n  state on = true\n  view:\n    column font-size=12:\n      text \"Body\" font-size={size}\n");
+        let plan = contract::compile(&src).unwrap();
+        let links = exact_core_link::emit_native(&plan, false, false, false, false).unwrap();
+        assert!(links.contains("NAMED_STYLES") && links.contains("CappedFont("));
+        let space = exact_core::layout_seam::Constraints::new(402 * 64, 800 * 64);
+        let mut session =
+            exact_core_link::boot(plan, 1, space, exact_core_plan::StyleColumn::Ios).unwrap();
+        let root = session.reader().node_at(0).unwrap().id;
+        let text = session.reader().node_at(1).unwrap().id;
+        for size in [24., 17.6] {
+            let body = exact_core::style_ir::BodyFont::from_points(size).unwrap();
+            session.resize_session(&[root], space, body).unwrap();
+            let style = session.core().computed_style(text).unwrap();
+            assert_eq!(style.text.size(style.font_size), size.min(19.));
+        }
+    }
 }

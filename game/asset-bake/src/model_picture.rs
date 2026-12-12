@@ -2,6 +2,7 @@
 
 use crate::{compress, png, Fault, Seeds};
 use exact_game_asset::model_picture::{self, Encoding, CLASSES};
+use exact_game_asset::AssetBundle;
 use exact_game_core::math;
 
 /// Decodes a PNG once, refusing its dimensions before allocating its pixels,
@@ -46,19 +47,38 @@ pub(crate) fn build_rgba_chain(
     srgb: bool,
     seeds: Seeds,
 ) -> Result<(u32, Vec<u8>), Fault> {
-    let fault = |why| {
-        Fault::new(
-            "A-model-picture",
-            why,
-            "export a PNG of at most 1024 pixels on either side",
-        )
-    };
-    let [width, height] = png::size(bytes, seeds).map_err(fault)?;
+    let (size, mut all, linear) = first_level(bytes, srgb, seeds)?;
+    all.reserve_exact(Encoding::Rgba8.chain_bytes(size) - all.len());
+    let mut start = 0;
+    let mut side = size;
+    while side > 1 {
+        let next = resample(&all[start..], [side, side], side / 2, &linear);
+        start = all.len();
+        all.extend(next);
+        side /= 2;
+    }
+    Ok((size, all))
+}
+
+fn picture_fault(why: String) -> Fault {
+    Fault::new(
+        "A-model-picture",
+        why,
+        "export a PNG of at most 1024 pixels on either side",
+    )
+}
+
+fn first_level(
+    bytes: &[u8],
+    srgb: bool,
+    seeds: Seeds,
+) -> Result<(u32, Vec<u8>, [f32; 256]), Fault> {
+    let [width, height] = png::size(bytes, seeds).map_err(picture_fault)?;
     let size = CLASSES
         .into_iter()
         .find(|n| width.max(height) <= *n)
-        .ok_or_else(|| fault("picture exceeds the largest size class".into()))?;
-    let img = png::decode(bytes, seeds).map_err(fault)?;
+        .ok_or_else(|| picture_fault("picture exceeds the largest size class".into()))?;
+    let img = png::decode(bytes, seeds).map_err(picture_fault)?;
     let linear: [f32; 256] = std::array::from_fn(|i| {
         let s = i as f32 / 255.0;
         if !srgb {
@@ -69,55 +89,45 @@ pub(crate) fn build_rgba_chain(
             math::powf((s + 0.055) / 1.055, 2.4)
         }
     });
-    let mut level = resample(&img.rgba, [width, height], size, &linear);
-    let mut all = level.clone();
-    let mut side = size;
-    while side > 1 {
-        level = resample(&level, [side, side], side / 2, &linear);
-        all.extend(&level);
-        side /= 2;
-    }
-    Ok((size, all))
+    let level = if [width, height] == [size; 2] {
+        img.rgba
+    } else {
+        resample(&img.rgba, [width, height], size, &linear)
+    };
+    Ok((size, level, linear))
 }
 
 fn resample(pixels: &[u8], source: [u32; 2], size: u32, linear: &[f32; 256]) -> Vec<u8> {
     let encode = |f: f32| {
-        let i = linear.partition_point(|v| *v < f);
-        if i == 0 {
-            0
-        } else if i >= 256 {
-            255
-        } else if f - linear[i - 1] < linear[i] - f {
-            (i - 1) as u8
+        let hi = linear.partition_point(|v| *v < f).clamp(1, 255);
+        if f - linear[hi - 1] < linear[hi] - f {
+            (hi - 1) as u8
         } else {
-            i as u8
+            hi as u8
         }
     };
+    let axis = |extent: u32| {
+        (0..size).map(move |i| {
+            let at = (i as f32 + 0.5) * extent as f32 / size as f32 - 0.5;
+            let base = math::floor(at) as i32;
+            let f = at - base as f32;
+            let index = |x: i32| x.clamp(0, extent as i32 - 1) as usize;
+            [(index(base), 1.0 - f), (index(base + 1), f)]
+        })
+    };
+    let columns: Vec<_> = axis(source[0]).collect();
     let mut out = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let xy = [x, y];
-            let at: [f32; 2] = std::array::from_fn(|i| {
-                (xy[i] as f32 + 0.5) * source[i] as f32 / size as f32 - 0.5
-            });
-            let base = at.map(|v| math::floor(v) as i32);
-            let f: [f32; 2] = std::array::from_fn(|i| at[i] - base[i] as f32);
+    for rows in axis(source[1]) {
+        for &column in &columns {
             let mut value = [0.0f32; 4];
-            for j in 0..2 {
-                for i in 0..2 {
-                    let px = (base[0] + i).clamp(0, source[0] as i32 - 1) as u32;
-                    let py = (base[1] + j).clamp(0, source[1] as i32 - 1) as u32;
-                    let p = &pixels[((py * source[0] + px) * 4) as usize..][..4];
-                    let weight = (if i == 0 { 1.0 - f[0] } else { f[0] })
-                        * (if j == 0 { 1.0 - f[1] } else { f[1] });
-                    for k in 0..4 {
-                        value[k] += weight
-                            * if k == 3 {
-                                p[k] as f32 / 255.0
-                            } else {
-                                linear[p[k] as usize]
-                            };
+            for (y, wy) in rows {
+                for (x, wx) in column {
+                    let p = &pixels[(y * source[0] as usize + x) * 4..][..4];
+                    let weight = wx * wy;
+                    for k in 0..3 {
+                        value[k] += weight * linear[p[k] as usize];
                     }
+                    value[3] += weight * (p[3] as f32 / 255.0);
                 }
             }
             out.extend(value[..3].iter().map(|v| encode(*v)));
@@ -130,30 +140,7 @@ fn resample(pixels: &[u8], source: [u32; 2], size: u32, linear: &[f32; 256]) -> 
 /// Decodes a PNG once, generates a linear-light mip chain, and encodes every mip
 /// level as deterministic pure-integer ASTC 4x4 LDR (`Encoding::Astc4x4`, LLP 1226.001 D2).
 pub fn bake_astc4x4(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, Fault> {
-    let fault = |why| {
-        Fault::new(
-            "A-model-picture",
-            why,
-            "export a PNG of at most 1024 pixels on either side",
-        )
-    };
-    let [width, height] = png::size(bytes, seeds).map_err(fault)?;
-    let size = CLASSES
-        .into_iter()
-        .find(|n| width.max(height) <= *n)
-        .ok_or_else(|| fault("picture exceeds the largest size class".into()))?;
-    let img = png::decode(bytes, seeds).map_err(fault)?;
-    let linear: [f32; 256] = std::array::from_fn(|i| {
-        let s = i as f32 / 255.0;
-        if !srgb {
-            s
-        } else if s <= 0.04045 {
-            s / 12.92
-        } else {
-            math::powf((s + 0.055) / 1.055, 2.4)
-        }
-    });
-    let mut level = resample(&img.rgba, [width, height], size, &linear);
+    let (size, mut level, linear) = first_level(bytes, srgb, seeds)?;
     let mut all_blocks = Vec::with_capacity(model_picture::Encoding::Astc4x4.chain_bytes(size));
     let mut side = size;
     loop {
@@ -165,7 +152,7 @@ pub fn bake_astc4x4(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, F
         side /= 2;
     }
     model_picture::write_encoded(size, srgb, model_picture::Encoding::Astc4x4, &all_blocks)
-        .map_err(|_| fault("invalid ASTC 4x4 mip chain".into()))
+        .map_err(|_| picture_fault("invalid ASTC 4x4 mip chain".into()))
 }
 
 /// Transcodes a baked uncompressed RGBA8 `ModelPicture` record directly into a
@@ -204,11 +191,14 @@ pub fn transcode_record_to_astc4x4(rgba_record: &[u8]) -> Result<Vec<u8>, Fault>
 /// fallback plus pure-integer `Astc4x4` LDR) from a [`crate::Baked`] output
 /// (LLP 1226.001 D2/D3). Shared non-picture records (such as `Kind::Model`) are
 /// stored once in the bundle's record store.
-pub fn build_dual_family_bundle(
-    baked: &crate::Baked,
-) -> Result<exact_game_asset::AssetBundle, Fault> {
+pub fn build_dual_family_bundle(baked: &crate::Baked) -> Result<AssetBundle, Fault> {
+    bake_dual_family(baked).map(|(bundle, _)| bundle)
+}
+
+/// Returns the verified bundle and the exact bytes to deliver.
+pub fn bake_dual_family(baked: &crate::Baked) -> Result<(AssetBundle, Vec<u8>), Fault> {
     use exact_game_asset::catalogue::{self, Catalogue, Cells};
-    use exact_game_asset::{AssetBundle, AssetFamily, Kind};
+    use exact_game_asset::{AssetFamily, Kind};
     use exact_game_core::data::Hasher;
     use std::collections::BTreeMap;
 
@@ -273,23 +263,20 @@ pub fn build_dual_family_bundle(
     }
 
     let astc_catalogue = catalogue::write(cat.layer, cat.pools, &astc_entries, &astc_rects);
-    let bundle = AssetBundle {
+    let family = |encoding, catalogue| AssetFamily {
+        encoding,
+        catalogue,
+    };
+    let wire = AssetBundle {
         families: vec![
-            AssetFamily {
-                encoding: model_picture::Encoding::Rgba8,
-                catalogue: baked.catalogue.clone(),
-            },
-            AssetFamily {
-                encoding: model_picture::Encoding::Astc4x4,
-                catalogue: astc_catalogue,
-            },
+            family(Encoding::Rgba8, baked.catalogue.clone()),
+            family(Encoding::Astc4x4, astc_catalogue),
         ],
         records: by_digest.into_iter().collect(),
-    };
-    let wire = bundle
-        .encode()
-        .map_err(|e| fault(format!("asset bundle encode refused: {}", e.code())))?;
-    AssetBundle::decode(&wire)
+    }
+    .encode()
+    .map_err(|e| fault(format!("asset bundle encode refused: {}", e.code())))?;
+    let decoded = AssetBundle::decode(&wire)
         .map_err(|e| fault(format!("asset bundle decode refused: {}", e.code())))?;
-    Ok(bundle)
+    Ok((decoded, wire))
 }

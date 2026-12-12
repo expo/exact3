@@ -20,6 +20,7 @@ exact-static-web = { path = "../web" }
 exact-toolchain = { path = "../toolchain" }
 exact-toolchain-api = { path = "../toolchain/api" }
 exact-diag = { path = "../diag" }
+exact-location = { path = "../location" }
 exact-governs = { path = "governs" }
 exact-op = { path = "op" }
 exact-session = { path = "../session" }
@@ -38,6 +39,7 @@ exact-schema = { path = "../kernel/schema" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.3"
+rustix = { version = "1", features = ["event"] }
 sha2 = "0.10"
 
 # toml and serde_json: the operation table is TOML, with each output schema

@@ -1,51 +1,27 @@
 //! Admission row accounting and source-kind classification.
 
 use crate::support::{self, Lower};
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use alloc::collections::BTreeMap;
-use exact_core::vm::Admission;
 use exact_plan::Plan;
 
-/// What admission counts a key against: the table's rows and the links' opcode names.
-pub(crate) struct Rows<'a, L> {
-    pub(crate) admission: &'a mut Admission,
-    pub(crate) lookup: &'a L,
-    pub(crate) opcodes: fn(&str) -> bool,
-    /// The mutation work book's keys have rows.
-    pub(crate) work: bool,
-    /// The viewport's resource and completion have rows.
-    pub(crate) viewport: bool,
-    /// The terminal surface resource and completion have rows.
-    pub(crate) terminal_surface: bool,
-    /// Host-owned fact resources and activity mutations have rows.
-    pub(crate) host_facts: bool,
-    /// Account sources (`exactAccount`, `exactSignIn`, `exactSignOut`) have rows.
-    pub(crate) accounts: bool,
-    /// Plan declares `routes`, admitting routed commands like `openWindow` (`LLP 1212.000` D3).
-    pub(crate) routed: bool,
-    /// Opt-in hostless/SSR/difftest admission (`CONTROLS` bit).
-    pub(crate) hostless: bool,
-}
-
-impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
-    /// An instruction's opcode is admitted by the links' names, any other key by its
-    /// row. One call for each key, so that no call site holds a copy of the rule.
-    #[inline(never)]
-    pub(crate) fn count(&mut self, key: String, n: usize) {
-        let supported = match key.strip_prefix("opcode.") {
+impl crate::Links {
+    pub(super) fn supports<const DATA: bool>(
+        &self,
+        key: &str,
+        lookup: &impl Fn(&str) -> Option<Lower>,
+        routed: bool,
+    ) -> bool {
+        let data = self.data.filter(|_| DATA);
+        let host_facts = data.is_some_and(|d| d.host_facts.is_some());
+        match key.strip_prefix("opcode.") {
             Some(name) => (self.opcodes)(name),
             None => {
-                (self.lookup)(&key).is_some()
-                    || (self.work && support::MUTATION_WORK.contains(&key.as_str()))
-                    || (self.viewport
-                        && matches!(
-                            key.as_str(),
-                            "resource.exactViewport" | "completion.exactViewport"
-                        ))
-                    || (self.routed && key == "command.openWindow")
-                    || (self.hostless
+                lookup(key).is_some()
+                    || (DATA && support::MUTATION_WORK.contains(&key))
+                    || (data.is_some_and(|d| d.viewport.is_some())
+                        && matches!(key, "resource.exactViewport" | "completion.exactViewport"))
+                    || (routed && key == "command.openWindow")
+                    || (self.property_mask & crate::CONTROLS != 0
                         && (key.starts_with("style.")
                             || key.starts_with("value.style.")
                             || key.starts_with("style-binding.")
@@ -61,14 +37,11 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                             || key.starts_with("resources.")
                             || key.starts_with("table.")
                             || key.starts_with("theme.")))
-                    || (self.terminal_surface
+                    || (data.is_some_and(|d| d.terminal_surface.is_some())
+                        && matches!(key, "resource.exactSurface" | "completion.exactSurface"))
+                    || (host_facts
                         && matches!(
-                            key.as_str(),
-                            "resource.exactSurface" | "completion.exactSurface"
-                        ))
-                    || (self.host_facts
-                        && matches!(
-                            key.as_str(),
+                            key,
                             "resource.exactSurface"
                                 | "completion.exactSurface"
                                 | "resource.exactTime"
@@ -80,10 +53,9 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                                 | "resource.exactPage"
                                 | "completion.exactPage"
                         ))
-                    || (self.host_facts
-                        && self.work
+                    || (host_facts
                         && matches!(
-                            key.as_str(),
+                            key,
                             "send.startActivity"
                                 | "completion.startActivity"
                                 | "send.updateActivity"
@@ -91,9 +63,9 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                                 | "send.endActivity"
                                 | "completion.endActivity"
                         ))
-                    || (self.accounts
+                    || (data.is_some_and(|d| d.accounts)
                         && matches!(
-                            key.as_str(),
+                            key,
                             "resource.exactAccount"
                                 | "completion.exactAccount"
                                 | "send.exactSignIn"
@@ -102,8 +74,7 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                                 | "completion.exactSignOut"
                         ))
             }
-        };
-        self.admission.count(key, n, supported);
+        }
     }
 }
 

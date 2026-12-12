@@ -170,6 +170,7 @@ fn fx_dither_discard(pos_xy: vec2f, world: vec3f, m: array<vec4f, 8>, over: u32)
 }
 
 fn fx_grid_factor(world: vec3f, m: array<vec4f, 8>) -> f32 {
+    let footprint = fwidth(world.xz);
     if (m[6].x <= 0.0 || m[6].z <= 0.0) {
         return 1.0;
     }
@@ -177,7 +178,7 @@ fn fx_grid_factor(world: vec3f, m: array<vec4f, 8>) -> f32 {
     let width = m[6].y;
     let strength = m[6].z;
     let coord = world.xz / cell;
-    let fw = max(fwidth(coord), vec2f(1e-4));
+    let fw = max(footprint / cell, vec2f(1e-4));
     let half_w = 0.5 * (width / cell);
     let g = abs(fract(coord - 0.5) - 0.5);
     let line_xy = vec2f(1.0) - smoothstep(max(half_w - fw, vec2f(0.0)), half_w + fw, g);

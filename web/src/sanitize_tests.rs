@@ -61,6 +61,11 @@ fn seeded_script_and_style_breakout_escaped_preserving_css_combinators() {
         assert!(!s.contains(bad), "unstripped {bad:?}");
     }
     assert!(s.contains("a > b"));
+    assert_eq!(escape_inline_script("é-->🙂<"), "é--\\u003e🙂\\u003c");
+    assert_eq!(
+        escape_inline_style("</STYLE<!--é<"),
+        "<\\2f style\\3c !--é<"
+    );
     let st = escape_inline_style(
         "div > p { content: \"<😀😀\"; color: red } </StYlE><script>alert(1)</script><!--",
     );
