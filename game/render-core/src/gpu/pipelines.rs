@@ -207,7 +207,7 @@ impl Gpu {
     fn pipeline_samples(&self, registered: &Registered, pipeline: &Pipeline) -> SampleCount {
         if pipeline.role == Role::DepthOnly
             || registered.name == "post"
-            || (self.has_lit_post && !pipeline.linear)
+            || (!Self::NO_POST && self.has_lit_post && !pipeline.linear)
         {
             SampleCount::One
         } else {

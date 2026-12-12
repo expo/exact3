@@ -13,6 +13,7 @@
 //! texture no attachment holds, and matches nothing.
 
 use super::*;
+use crate::{frame::Plan, PassTarget, Renderer, ScheduledPass};
 
 /// A multisampled attachment, and the views that acquired it.
 struct Sampled {
@@ -36,24 +37,23 @@ pub(crate) struct Ops {
     /// Follows a target of a size retiring, a named target of a view when one
     /// is given: see [`retired`].
     pub(super) retired: fn(&mut Gpu, &mut Writer, [u32; 2], Option<u32>),
-    /// The depth the encoded pass after a lit post binds, which only a
-    /// multisampled scene needs chosen: see [`crate::phases::resolved_post_depth`].
+    /// Even an unused pointer to the lit depth resolver links the WGSL lexer.
+    /// A web delivery with no post list keeps the pass's declared depth.
     post_depth: PostDepth,
     /// This multisampling made empty for the next generation.
     renew: fn(&Msaa) -> Box<Msaa>,
 }
 
-type PostDepth = fn(
-    &mut crate::Renderer,
-    &[crate::ScheduledPass],
-    &[Vec<crate::frame::Plan>],
-) -> Option<(usize, crate::PassTarget)>;
+type PostDepth = fn(&mut Renderer, &[ScheduledPass], &[Vec<Plan>]) -> Option<(usize, PassTarget)>;
 
 static OPS: Ops = Ops {
     attach,
     release,
     retired,
-    post_depth: crate::phases::resolved_post_depth,
+    post_depth: match Gpu::NO_POST {
+        true => |_, _, _| None,
+        false => crate::phases::resolved_post_depth,
+    },
     renew: |msaa| Msaa::new(msaa.samples, msaa.ops),
 };
 
@@ -338,10 +338,12 @@ impl Gpu {
     }
 
     pub fn samples(&self) -> SampleCount {
-        self.msaa
-            .as_ref()
-            .map_or(SampleCount::One, |msaa| msaa.samples)
+        self.msaa.as_ref().map_or(SampleCount::One, |m| m.samples)
     }
+
+    /// Only a web delivery has a schema that can rule out post at compile time.
+    pub(super) const NO_POST: bool = cfg!(target_arch = "wasm32")
+        && matches!(option_env!("EXACT_GAME_WEB_POST"), Some(v) if matches!(v.as_bytes(), b"0"));
 }
 
 #[cfg(debug_assertions)]

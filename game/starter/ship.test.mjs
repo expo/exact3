@@ -6,9 +6,9 @@
 // copy is made in a directory this check makes, and no other directory is removed.
 import { afterAll, describe, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { BODIES, main } from '../dev/tool.mjs';
+import { BODIES, main, run } from '../dev/tool.mjs';
 import { scaffold } from '../dev/new.mjs';
 import { ship, stableAllowance } from '../dev/ship.mjs';
 import { ENGINE, git, scratch, stateOf, withMember } from '../dev/tests/games.mjs';
@@ -38,6 +38,14 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ship
       const manifest = read(skiff, 'Cargo.toml'), lock = read(skiff, 'Cargo.lock');
       await main(['--dir', skiff, 'engine', commit], { state, commands });
       assert.deepEqual([read(skiff, 'Cargo.toml'), read(skiff, 'Cargo.lock')], [manifest, lock], 'a move to the commit a game is at writes what `new` wrote');
+      if (kind === '2d') {
+        // Reuse the copy's release build to check the compiler links with MSAA alone.
+        const source = read(skiff, 'src/lib.rs');
+        const msaa = source.replace('renderer.add(', 'renderer.msaa(exact_game_render_core::SampleCount::Four);\n        renderer.add(');
+        assert.notEqual(msaa, source, 'enable MSAA in the scratch game');
+        writeFileSync(join(skiff, 'src/lib.rs'), msaa);
+        await run([process.execPath, 'game/web/build.mjs', '--game', skiff, '--toolchain', 'stable'], { cwd: ENGINE });
+      }
       await main(['--dir', heron, 'prove'], { state, commands });
       const page = Bun.spawn([process.execPath, 'game/web/build.mjs', '--game', heron, '--development'], { cwd: ENGINE, stdout: 'inherit', stderr: 'inherit' });
       assert.equal(await page.exited, 0, 'the development page of a copy builds');
