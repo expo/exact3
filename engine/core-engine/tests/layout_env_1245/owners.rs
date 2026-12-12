@@ -385,3 +385,253 @@ component App
         );
     }
 }
+
+#[test]
+fn fit_sheet_measures_children_while_owner_updates_edges_and_width() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+    edit "/edit" modal detents="fit-content,large"
+component App
+  state extent = 140
+  action present
+    nav = push(nav, "/edit")
+  action expand
+    extent = 220
+  action dismiss
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="dismiss" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="deck"
+            button "Open" press=present testId="open"
+        else
+          column navigationKey=`${e.id}` width="100%" position="absolute" left=0 top=0 testId="fit"
+            column height=extent padding-top="var(--exact-safe-area-inset-top)"
+              button "Grow" press=expand testId="grow"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let node = node_id(&mut engine, "open");
+    engine.post(exact_engine_api::Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    let fit = mounted(&mut engine, &scene, "fit");
+    let group = scene
+        .entries()
+        .into_iter()
+        .find(|(e, _)| e.node == fit.node)
+        .unwrap()
+        .0
+        .modal_group;
+    let mut report = OwnerSample {
+        width: 350.,
+        height: 700.,
+        safe_area: SafeAreaInsets {
+            top: 47.,
+            right: 10.,
+            bottom: 34.,
+            left: 20.,
+        },
+        cover: 0,
+    };
+    assert_eq!(engine.update_owner(fit, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(
+        node_frame(&mut engine, &scene, "fit"),
+        (20., 47., 320., 140.)
+    );
+    assert_eq!(node_frame(&mut engine, &scene, "grow").1, 0.);
+    let node = node_id(&mut engine, "grow");
+    engine.post(exact_engine_api::Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    report.width = 330.;
+    report.height = 320.;
+    report.safe_area.top = 36.;
+    assert_eq!(engine.update_owner(fit, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(
+        node_frame(&mut engine, &scene, "fit"),
+        (20., 36., 300., 220.)
+    );
+    assert_eq!(
+        node_frame(&mut engine, &scene, "deck"),
+        (0., 0., 402., 874.)
+    );
+    engine.set_modal_container_bounds(group, 275., 600.);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(
+        node_frame(&mut engine, &scene, "fit"),
+        (20., 36., 300., 220.)
+    );
+    assert_eq!(engine.update_owner(fit, None), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_frame(&mut engine, &scene, "fit"), (0., 0., 275., 220.));
+}
+
+#[test]
+fn overlay_composer_tracks_only_keyboard_overlap_inside_the_route() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main interactive-widget="overlays-content" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column flex=1
+          column padding-bottom="var(--exact-keyboard-inset-bottom, 7px)" testId="composer"
+            column height=36 testId="field"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "owner");
+    let report = OwnerSample {
+        width: 402.,
+        height: 874.,
+        cover: 0,
+        safe_area: SafeAreaInsets {
+            top: 62.,
+            bottom: 34.,
+            ..Default::default()
+        },
+    };
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    for (keyboard, edge) in [(0., 840.), (328., 546.), (200., 674.), (0., 840.)] {
+        sample.keyboard_height = keyboard;
+        assert!(matches!(
+            engine.resize_with_sample(sample),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let (_, y, _, h) = node_frame(&mut engine, &scene, "composer");
+        assert_eq!(62. + y + h, 840.);
+        assert_eq!(62. + y + 36., edge);
+    }
+}
+
+#[test]
+fn nested_padding_only_charges_the_strip_a_child_reenters() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column padding-left="max(16px, var(--exact-safe-area-inset-left))"
+            column testId="cleared" padding-left="var(--exact-safe-area-inset-left)"
+              column height=36 testId="inner"
+            column margin-left=-20 testId="bleed" padding-left="var(--exact-safe-area-inset-left)"
+              column height=36 testId="restored"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(951., 669.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "owner");
+    // At x = -4 the portion outside the owner adds nothing to the eight-point strip.
+    for (left, start, overlap) in [(84., 84., 20.), (8., 16., 8.), (84., 84., 20.)] {
+        let report = OwnerSample {
+            width: 951.,
+            height: 669.,
+            cover: 1,
+            safe_area: SafeAreaInsets {
+                left,
+                ..Default::default()
+            },
+        };
+        assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "cleared").0, start);
+        assert_eq!(node_frame(&mut engine, &scene, "inner").0, 0.);
+        assert_eq!(node_frame(&mut engine, &scene, "bleed").0, start - 20.);
+        assert_eq!(node_frame(&mut engine, &scene, "restored").0, overlap);
+    }
+}
+
+#[test]
+fn host_placement_clears_the_keyboard_once_without_changing_its_reported_height() {
+    for (policy, height, gap, remaining) in [
+        ("overlays-content", 778., 34., 294.),
+        ("resizes-visual", 778., 34., 294.),
+        ("resizes-content", 484., 328., 0.),
+        ("resizes-content", 546., 328., 0.),
+    ] {
+        let plan = compile(&format!(
+            r#"
+component App
+  view
+    main interactive-widget="{policy}" width="100%" height="100%"
+      column position="absolute" inset=0
+        column flex=1
+        column padding-bottom="var(--exact-keyboard-inset-bottom)" testId="composer"
+          column height=36 testId="field"
+"#
+        ));
+        let mut sample = sample_at(402., height);
+        let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        sample.keyboard_height = 328.;
+        for (paid, due) in [(gap, remaining), (0., 328.), (gap, remaining)] {
+            assert!(matches!(
+                engine.resize_placed(sample, paid),
+                Verdict::Accepted | Verdict::Idle
+            ));
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(engine.viewport_sample().keyboard_height, 328.);
+            assert_eq!(
+                node_frame(&mut engine, &scene, "composer").3,
+                36. + due,
+                "{policy} paid={paid}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keyboard_remains_live_after_environment_fallback_substitution() {
+    let plan = compile(
+        r#"
+component App
+  view
+    main interactive-widget="overlays-content" width="100%" height="100%"
+      column position="absolute" inset=0
+        column flex=1
+        column padding-bottom="max(env(safe-area-inset-bottom, 0px), var(--exact-keyboard-inset-bottom, 7px))" testId="composer"
+          column height=36
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.bottom = 34.;
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (keyboard, padding) in [(0., 34.), (328., 328.), (18., 34.), (0., 34.)] {
+        sample.keyboard_height = keyboard;
+        assert!(matches!(
+            engine.resize_with_sample(sample),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "composer").3, 36. + padding);
+    }
+}

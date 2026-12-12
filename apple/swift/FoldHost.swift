@@ -17,6 +17,7 @@ final class FoldHost {
   private var lastRegions = ExactLayoutRegions()
   private var lastFold = FoldHost.continuousFold()
   private var lastKeyboardHeight: Float = 0
+  private var lastKeyboardGap: Float = 0
   private var lastVerticalBarEdgeRaw: Int = 0
   private var hasCommittedSample = false
   private var hinge = Hinge()
@@ -241,6 +242,11 @@ final class FoldHost {
     return 0
   }
 
+  static func keyboardGap(of view: UIView, height: Float) -> Float {
+    guard let host = view.superview else { return 0 }
+    return min(height, Float(max(0, host.bounds.maxY - view.frame.maxY)))
+  }
+
   static func verticalBarEdgeRaw(of view: UIView) -> Int {
     if #available(iOS 27.1, *) {
       return view.traitCollection.verticalBarEdge.rawValue
@@ -272,9 +278,10 @@ final class FoldHost {
     let regions = Self.sampleRegions(of: view)
     let fold = sampleFold(of: view)
     let kb = Self.sampleKeyboardHeight(of: view)
+    let gap = Self.keyboardGap(of: view, height: kb)
     let barEdge = Self.verticalBarEdgeRaw(of: view)
     return !Self.sameRegions(regions, lastRegions) || !Self.sameFold(fold, lastFold)
-      || kb != lastKeyboardHeight || barEdge != lastVerticalBarEdgeRaw
+      || kb != lastKeyboardHeight || gap != lastKeyboardGap || barEdge != lastVerticalBarEdgeRaw
   }
 
   func sendSample(
@@ -287,6 +294,7 @@ final class FoldHost {
     let regions = Self.sampleRegions(of: view)
     let fold = sampleFold(of: view)
     let kb = Self.sampleKeyboardHeight(of: view)
+    let gap = Self.keyboardGap(of: view, height: kb)
     let barEdge = Self.verticalBarEdgeRaw(of: view)
     var sample = ExactViewportSample(
       width: Float(size.width),
@@ -297,11 +305,12 @@ final class FoldHost {
       keyboard_height: kb,
       fold: fold
     )
-    let result = exact_session_resize_with_sample(session, &sample)
+    let result = exact_session_resize_placed(session, &sample, gap)
     if result >= 0 {
       lastRegions = regions
       lastFold = fold
       lastKeyboardHeight = kb
+      lastKeyboardGap = gap
       lastVerticalBarEdgeRaw = barEdge
       hasCommittedSample = true
     }

@@ -3,6 +3,14 @@ use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };
 
+/// Layout policy declared by the document's first interactive-widget binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardPolicy {
+    ResizeContent,
+    ResizeVisual,
+    Overlay,
+}
+
 fn to_core_segment(s: exact_engine_api::SegmentRect) -> exact_core::layout_seam::SegmentRect {
     exact_core::layout_seam::SegmentRect {
         x: s.x,
@@ -51,6 +59,7 @@ pub(super) fn to_core_env(sample: &ViewportSample) -> exact_core::layout_seam::L
         regions: to_core_regions(sample.regions),
         fold: to_core_fold(sample.fold),
         keyboard_height: sample.keyboard_height,
+        keyboard_gap: 0.,
     }
 }
 
@@ -148,13 +157,34 @@ where
             return Verdict::AppRefused;
         }
         let epoch = reader.epoch();
-        match session.update_owner(slot, next) {
+        let modal_route = self
+            .view
+            .scene
+            .snapshot()
+            .rows::<exact_scene::Entry>()
+            .values()
+            .find(|(entry, _)| entry.node == owner.node && entry.modal_group != 0)
+            .map(|(entry, _)| entry.route);
+        match session.update_owner(slot, next, modal_route) {
             Ok(true) if session.reader().epoch() != epoch => {
                 self.view.status.changed(false);
                 Verdict::Accepted
             }
             Ok(_) => Verdict::Idle,
             Err(_) => Verdict::CommitRefused,
+        }
+    }
+
+    pub fn keyboard_policy(&self) -> Option<KeyboardPolicy> {
+        let binding = self.plan.bindings.iter().find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_core_plan::vocab::PropId::InteractiveWidget as u16
+        })?;
+        match exact_core_plan::literal_value(&self.plan, &binding)?.as_str()? {
+            "resizes-content" => Some(KeyboardPolicy::ResizeContent),
+            "resizes-visual" => Some(KeyboardPolicy::ResizeVisual),
+            "overlays-content" => Some(KeyboardPolicy::Overlay),
+            _ => None,
         }
     }
 
@@ -180,17 +210,7 @@ where
         )?;
         let (overlap, reach, gap) = session.port_observation(slot, Some(document))?;
         let mut keyboard = SafeAreaInsets::default();
-        if env.keyboard_height > 0.
-            && self
-                .plan
-                .bindings
-                .iter()
-                .find(|b| {
-                    b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_core_plan::vocab::PropId::InteractiveWidget as u16
-                })
-                .and_then(|b| exact_core_plan::literal_value(&self.plan, &b))
-                .is_some_and(|v| v.as_str() == Some("resizes-visual"))
+        if env.keyboard_height > 0. && self.keyboard_policy() == Some(KeyboardPolicy::ResizeVisual)
         {
             keyboard.bottom = (env.keyboard_height - gap as f32 / 64.).max(0.);
         }
@@ -432,8 +452,18 @@ where
     /// rolling back all copies (`LayoutEnv`, `exactViewport()`, and split geometry) on refusal
     /// (`LLP 1245.000` S1).
     pub fn resize_with_sample(&mut self, sample_in: ViewportSample) -> Verdict {
+        let gap = self
+            .window
+            .env
+            .as_deref()
+            .map_or(0., |b| b.env.keyboard_gap);
+        self.resize_placed(sample_in, gap)
+    }
+
+    /// Commit the host measurement and the clearance already supplied by placement together.
+    pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
         self.log.resize_refused = None;
-        if sample_in.validate().is_err() {
+        if !gap.is_finite() || gap < 0. || sample_in.validate().is_err() {
             return Verdict::AppRefused;
         }
         let viewport = sample_in.viewport();
@@ -445,7 +475,8 @@ where
                 return Verdict::AppRefused;
             }
         };
-        let core_env = to_core_env(&sample_in);
+        let mut core_env = to_core_env(&sample_in);
+        core_env.keyboard_gap = gap.min(sample_in.keyboard_height);
         let Some(next_insets) = core_env.safe_area_units() else {
             return Verdict::AppRefused;
         };
