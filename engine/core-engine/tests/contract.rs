@@ -471,6 +471,72 @@ fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
 }
 
 #[test]
+fn zero_list_radius_tracks_paint_without_changing_scroll_extent() {
+    use exact_engine_api::{Cause, Event, ScrollMotion};
+    for background in ["", r#"background-color="light-dark(#eef2f6, #224466)""#] {
+        let source = format!(
+            r#"component App:
+  state rounded = false
+  action toggle:
+    rounded = !rounded
+  view:
+    column:
+      list listStyle="none" height=48 overflow-y="auto" {background} border-radius=(rounded ? "8px" : "0%"):
+        for i in range(4) key=i:
+          view height=24
+      button "Toggle" press=toggle
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let mut check = |engine: &mut exact_core_engine::CoreEngine, width, radius| {
+            let ack = received(engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            let list = root.children[0];
+            let frame = &scene.item(list).unwrap().node;
+            assert_eq!((frame.width, frame.height), (width, 48.));
+            let corners = scene.row::<exact_scene::Paint>(list).map(|(paint, _)| {
+                [
+                    (paint.top_left_x, paint.top_left_y),
+                    (paint.top_right_x, paint.top_right_y),
+                    (paint.bottom_right_x, paint.bottom_right_y),
+                    (paint.bottom_left_x, paint.bottom_left_y),
+                ]
+            });
+            let drawn = !background.is_empty() || radius != 0.;
+            assert_eq!(corners, drawn.then_some([(radius, radius); 4]));
+            let end = Event::Scroll {
+                node: list,
+                motion: ScrollMotion::End,
+                position: None,
+            };
+            assert_eq!(engine.post(end), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let Cause::Event(Event::Scroll {
+                position: Some(pos),
+                ..
+            }) = engine.turns(0).last().unwrap().cause
+            else {
+                panic!("missing scroll position");
+            };
+            assert_eq!((pos.offset, pos.maximum), (48., 48.));
+            root.children[1]
+        };
+        check(&mut engine, VIEWPORT.width, 0.);
+        assert_eq!(engine.resize(sample(237.)), Verdict::Accepted);
+        let node = check(&mut engine, 237., 0.);
+        for radius in [8., 0.] {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            check(&mut engine, 237., radius);
+        }
+    }
+}
+
+#[test]
 fn a_receipt_another_construction_issued_is_refused() {
     let plan = hello();
     let mut first = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();

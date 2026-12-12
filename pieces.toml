@@ -669,6 +669,7 @@ grow = [
   [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
   [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
+  [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
 ]
 
 [[piece]]
