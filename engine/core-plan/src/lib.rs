@@ -43,7 +43,7 @@ mod queries;
 pub use queries::{
     app_source_names, app_sources, back_guards_required, dialog_commands_required,
     haptic_commands_required, has_app_sources, list_seek_required, needs_dialogs, never_wakes,
-    surface_resource_reads,
+    root_font_command_required, surface_resource_reads,
 };
 mod regions;
 mod sites;
@@ -75,8 +75,8 @@ pub use links::{
     CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS,
     DISPLAY_TOGGLE, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED,
     LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAINT_ORDER,
-    PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
-    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
+    PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES,
+    STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -134,6 +134,10 @@ pub fn needs_property_words(p: &Plan) -> bool {
     p.bindings.iter().any(|b| word_property(&b))
 }
 
+pub fn sets_root_font(used: &Counts) -> bool {
+    used.contains_key(support::ROOT_FONT_KEY)
+}
+
 impl Links {
     /// The Format-7 admitted-table mask for this product (`LLP 1248` D4).
     /// Admits `BASE_MASK` on plain products and adds `COMPONENT_MASK | FRAMES_MASK`
@@ -174,6 +178,7 @@ impl Links {
                     | WINDOWS
                     | CENTERED_CAPTION
                     | IMAGES
+                    | ROOT_FONT
                     | TIMERS
                     | CONTROLS
                     | HOST_COMMANDS
@@ -213,6 +218,10 @@ impl Links {
     fn lookup<const SELECT: u32>(self) -> impl Fn(&str) -> Option<Lower> {
         move |key| {
             support::lookup(key)
+                .or_else(|| {
+                    (SELECT & self.property_mask & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY)
+                        .then_some(Lower::Metadata)
+                })
                 .or_else(|| {
                     (self.style_column == Some(StyleColumn::Terminal))
                         .then(|| terminal::lookup(key))
@@ -313,8 +322,8 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
+    grid_literal, grid_literals, measures_typography, needs_paint_order, plain_text_style,
+    style_operand, unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -479,8 +488,13 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if let Some(f) = i.function {
                 calls[f as usize] += 1;
             }
-            if i.op == exact_plan::Opcode::Command && (links.property_mask & CONTROLS == 0) {
-                mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
+            if i.op == exact_plan::Opcode::Command {
+                let name = p.str(i.string.unwrap());
+                if SELECT & links.property_mask & CONTROLS == 0
+                    || name == support::ROOT_FONT_COMMAND
+                {
+                    mapped(format!("command.{name}"), 1);
+                }
             }
             if DATA
                 && i.op == Opcode::StoreSlot
@@ -1088,6 +1102,12 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
+            if const { SELECT & support::PLAIN_TEXT_NONE != 0 }
+                && bindings[id.0 as usize].1.is_some()
+                && plain_text_style(p, &n, &b) == Some(false)
+            {
+                mapped(format!("value.{}", bindings[id.0 as usize].0), 1);
+            }
             if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
                 bindings[id.0 as usize].2
             {

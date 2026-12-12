@@ -1,8 +1,6 @@
 package exact.android
 
 import android.app.Activity
-import android.app.ActivityManager
-import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -19,10 +17,6 @@ import android.window.OnBackInvokedDispatcher
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -30,13 +24,6 @@ import kotlin.math.roundToInt
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
 class ExactActivity : Activity() {
-    private data class PreloadKey(
-        val method: String,
-        val url: String,
-        val headers: List<String>,
-        val bodyDigest: String,
-    )
-
     private enum class DrainOutcome {
         IDLE,
         WITHHELD,
@@ -55,7 +42,8 @@ class ExactActivity : Activity() {
     @Volatile private var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     private lateinit var httpCoordinator: OwnerHttpCoordinator
-    private val preloads = ConcurrentHashMap<PreloadKey, CompletableFuture<HttpReply>>()
+    private lateinit var keptStore: ExactKeptStore
+    private lateinit var preloadCache: ExactPreloadCache
     private val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
 
@@ -76,8 +64,7 @@ class ExactActivity : Activity() {
     private var isRootedWindow: Boolean = false
     @Volatile private var foldBridge: ExactFoldBridge? = null
     private val worldHost = ExactWorldHost()
-    private val pendingWorldPosts = ArrayDeque<Pair<String, String>>(16)
-    private var worldRetryScheduled: Boolean = false
+    private val worldPostQueue = ExactWorldPostQueue()
     private var backCallback: OnBackInvokedCallback? = null
     private var backCallbackRegistered: Boolean = false
     private var bootStartMs: Long = 0L
@@ -208,42 +195,14 @@ class ExactActivity : Activity() {
             },
         )
 
+        keptStore = ExactKeptStore(cacheDir)
+        preloadCache = ExactPreloadCache(assets)
+
         // Fire route-independent, guard-safe launch requests from baked `assets/launch.exls`
         // BEFORE `Native.ensureLoaded()` runs `System.loadLibrary` (`LLP 1240.002` D3).
         // Decode & dispatch on a background worker so `onCreate()` never blocks UI display on
         // asset I/O or `HttpEngine` initialization.
-        val exlsFuture = CompletableFuture<ExlsReader.Manifest?>()
-        if (!executeKeptIo {
-                val manifest = try {
-                    assets.open("launch.exls").use { input ->
-                        ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
-                    }
-                } catch (_: Throwable) {
-                    null
-                }
-                if (manifest != null) {
-                    for (r in manifest.preUrlRows) {
-                        val key = preloadKey(r.method, r.url, r.headers, r.body)
-                        preloads.computeIfAbsent(key) {
-                            val future = CompletableFuture<HttpReply>()
-                            httpTransport.execute(
-                                id = 0L,
-                                method = r.method,
-                                url = rewriteOrigin(r.url),
-                                headers = r.headers,
-                                body = r.body,
-                                maxBytes = API_BODY_CEILING_BYTES,
-                                priority = HTTP_PRIORITY_NORMAL,
-                            ) { reply -> future.complete(reply) }
-                            future
-                        }
-                    }
-                }
-                exlsFuture.complete(manifest)
-            }
-        ) {
-            exlsFuture.complete(null)
-        }
+        val exlsFuture = preloadCache.startExlsPreload(httpTransport, keptStore::execute)
 
         owner.post {
             if (owner.isClosed()) return@post
@@ -251,34 +210,10 @@ class ExactActivity : Activity() {
             val plan = assets.open("app.plan").use { it.readBytes() }
             val exlsManifest = try { exlsFuture.get() } catch (_: Throwable) { null }
             if (owner.isClosed()) return@post
-            if (exlsManifest == null || exlsManifest.hasRouteDependent) {
-                val launchFrame = try {
-                    Native.launchRequests(plan, initialUrl)
-                } catch (_: UnsatisfiedLinkError) {
-                    null
-                }
-                if (launchFrame != null) {
-                    for (r in HttpTransport.decodeRequestsFrame(launchFrame)) {
-                        val key = preloadKey(r.method, r.url, r.headers, r.body)
-                        preloads.computeIfAbsent(key) {
-                            val future = CompletableFuture<HttpReply>()
-                            httpTransport.execute(
-                                id = 0L,
-                                method = r.method,
-                                url = rewriteOrigin(r.url),
-                                headers = r.headers,
-                                body = r.body,
-                                maxBytes = API_BODY_CEILING_BYTES,
-                                priority = HTTP_PRIORITY_NORMAL,
-                            ) { reply -> future.complete(reply) }
-                            future
-                        }
-                    }
-                }
-            }
+            preloadCache.enqueueLaunchRequests(plan, initialUrl, exlsManifest, httpTransport)
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
             appHandle = sharedApp
-            val keptBytes = if (primaryArg && !rootedArg) readKeptFile() else null
+            val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
             val h = if (sharedApp != 0L) {
                 try {
                     Native.createInApp(
@@ -354,7 +289,7 @@ class ExactActivity : Activity() {
             }
         }
 
-        images = ImageStore(this, assets, httpTransport, ::rewriteOrigin) {
+        images = ImageStore(this, assets, httpTransport, preloadCache::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
 
@@ -390,7 +325,7 @@ class ExactActivity : Activity() {
                             changed = Native.setSurfaceRecord(h, target, json)
                         } catch (_: UnsatisfiedLinkError) {
                         }
-                        if (changed || pendingWorldPosts.isNotEmpty()) {
+                        if (changed || worldPostQueue.isNotEmpty()) {
                             drainOwner()
                         }
                     }
@@ -398,7 +333,7 @@ class ExactActivity : Activity() {
             },
             onWake = {
                 owner.execute {
-                    if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
+                    if (sessionHandle != 0L && worldPostQueue.isNotEmpty()) {
                         drainOwner()
                     }
                 }
@@ -411,7 +346,7 @@ class ExactActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
-        videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, ::rewriteOrigin)
+        videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
         scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
         scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
         dialogHost = ExactDialogHost(
@@ -773,68 +708,6 @@ class ExactActivity : Activity() {
         }
     }
 
-    private fun handleWindowIntents(intents: Array<String>) {
-        var i = 0
-        while (i + 3 < intents.size) {
-            val kind = intents[i]
-            val url = intents[i + 1]
-            val target = intents[i + 2]
-            val flag = intents[i + 3] == "1"
-            i += 4
-            if (kind == "open" && url.isNotEmpty()) {
-                val sharedApp = appHandle
-                val appHost = application as? ExactAppHost
-                var reused = false
-                if (flag && target.isNotEmpty() && sharedApp != 0L && appHost != null) {
-                    val existingSid = try {
-                        Native.appFindWindowByTarget(sharedApp, target)
-                    } catch (_: UnsatisfiedLinkError) {
-                        0L
-                    }
-                    val sibling = if (existingSid != 0L) appHost.findActivity(existingSid) else null
-                    if (sibling != null) {
-                        reused = true
-                        runOnUiThread {
-                            raiseTaskToFront(sibling.taskId)
-                            sibling.deliverReuseUrl(url)
-                        }
-                    }
-                }
-                if (!reused) {
-                    runOnUiThread { launchSecondaryWindow(url) }
-                }
-            } else if (kind == "close" && !isPrimaryWindow) {
-                runOnUiThread { finishAndRemoveTask() }
-            }
-        }
-    }
-
-    private fun raiseTaskToFront(targetTaskId: Int) {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
-        for (task in am.appTasks) {
-            if (task.taskInfo?.taskId == targetTaskId) {
-                task.moveToFront()
-                return
-            }
-        }
-    }
-
-    private fun launchSecondaryWindow(url: String) {
-        val appHost = application as? ExactAppHost ?: return
-        val token = appHost.mintInternalLaunchToken() ?: return
-        val launch = Intent(this, ExactActivity::class.java).apply {
-            putExtra(EXTRA_INTERNAL_TOKEN, token)
-            putExtra(EXTRA_EXACT_URL, url)
-            putExtra(EXTRA_EXACT_ROOTED, true)
-            var flags = Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-            if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
-                flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
-            }
-            addFlags(flags)
-        }
-        startActivity(launch)
-    }
-
     private fun isNightMode(config: Configuration): Boolean =
         (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
@@ -1019,70 +892,21 @@ class ExactActivity : Activity() {
                 null
             }
             if (kept != null && kept.isNotEmpty()) {
-                writeKeptFileAsync(kept)
+                keptStore.writeAsync(windowSessionId, kept)
             }
         }
         if (intents != null) {
-            handleWindowIntents(intents)
+            dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
         }
-        var worldBackpressured = false
-        while (pendingWorldPosts.isNotEmpty()) {
-            val (target, body) = pendingWorldPosts.first()
-            when (worldHost.postMessage(target, body)) {
-                ExactWorldHost.POST_ACCEPTED -> pendingWorldPosts.removeFirst()
-                ExactWorldHost.POST_FULL -> {
-                    worldBackpressured = true
-                    break
-                }
-                ExactWorldHost.POST_OVERSIZED -> {
-                    android.util.Log.w("Exact", "world postMessage refused (oversized): target=$target bytes=${body.length}")
-                    pendingWorldPosts.removeFirst()
-                }
-                else -> {
-                    android.util.Log.e("Exact", "world postMessage refused (world closed): target=$target")
-                    pendingWorldPosts.clear()
-                    worldBackpressured = true
-                    break
-                }
-            }
-        }
-        while (!worldBackpressured) {
-            val msg = try {
-                Native.takeSurfaceMessage(h)
-            } catch (_: UnsatisfiedLinkError) {
-                null
-            } ?: break
-            if (msg.size >= 2) {
-                when (worldHost.postMessage(msg[0], msg[1])) {
-                    ExactWorldHost.POST_ACCEPTED -> {}
-                    ExactWorldHost.POST_FULL -> {
-                        if (pendingWorldPosts.size < 16) {
-                            pendingWorldPosts.addLast(msg[0] to msg[1])
-                        } else {
-                            android.util.Log.w("Exact", "world postMessage retry slot full: target=${msg[0]}")
-                        }
-                        worldBackpressured = true
-                    }
-                    ExactWorldHost.POST_OVERSIZED -> {
-                        android.util.Log.w("Exact", "world postMessage refused (oversized): target=${msg[0]} bytes=${msg[1].length}")
-                    }
-                    else -> {
-                        android.util.Log.e("Exact", "world postMessage refused (world closed): target=${msg[0]}")
-                        worldBackpressured = true
-                    }
-                }
-            }
-        }
-        if (pendingWorldPosts.isNotEmpty() && !worldRetryScheduled) {
-            worldRetryScheduled = true
+        worldPostQueue.drainOnOwner(h, worldHost) {
             runOnUiThread {
                 if (activityDestroyed || !::canvasView.isInitialized) {
-                    owner.execute { worldRetryScheduled = false }
+                    owner.execute { worldPostQueue.clearRetryScheduled() }
                 } else {
                     canvasView.postOnAnimation {
                         owner.execute {
-                            worldRetryScheduled = false
-                            if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) drainOwner()
+                            worldPostQueue.clearRetryScheduled()
+                            if (sessionHandle != 0L && worldPostQueue.isNotEmpty()) drainOwner()
                         }
                     }
                 }
@@ -1191,21 +1015,6 @@ class ExactActivity : Activity() {
         return if (withheld) DrainOutcome.WITHHELD else DrainOutcome.IDLE
     }
 
-    // A build given `--origin FROM=TO` carries the asset; other builds read nothing.
-    private val originRewrite: Pair<String, String>? by lazy {
-        try {
-            val lines = assets.open("exact-origin.txt").use { it.readBytes() }.toString(Charsets.UTF_8).lines()
-            if (lines.size >= 2 && lines[0].isNotEmpty()) lines[0] to lines[1] else null
-        } catch (_: java.io.IOException) {
-            null
-        }
-    }
-
-    private fun rewriteOrigin(url: String): String {
-        val rewrite = originRewrite ?: return url
-        return if (url.startsWith(rewrite.first)) rewrite.second + url.substring(rewrite.first.length) else url
-    }
-
     private fun syncSceneImages() {
         val density = resources.displayMetrics.density
         val vpW = if (lastWindow.width > 0f) lastWindow.width else resources.displayMetrics.widthPixels / density
@@ -1214,27 +1023,6 @@ class ExactActivity : Activity() {
         syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
 
-    private fun preloadKey(
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ): PreloadKey = PreloadKey(
-        method = method.uppercase(),
-        url = url,
-        headers = headers.mapNotNull { (k, v) ->
-            val lower = k.lowercase()
-            if (lower == "if-none-match" || lower == "if-modified-since") null else "$lower:${v.trim()}"
-        }.sorted(),
-        bodyDigest = if (body.isEmpty()) {
-            ""
-        } else {
-            java.security.MessageDigest.getInstance("SHA-256")
-                .digest(body)
-                .joinToString("") { "%02x".format(it) }
-        },
-    )
-
     private fun dispatchHttp(
         id: Long,
         method: String,
@@ -1242,8 +1030,7 @@ class ExactActivity : Activity() {
         headers: List<Pair<String, String>>,
         body: ByteArray,
     ) {
-        val key = preloadKey(method, url, headers, body)
-        val preloaded = preloads.remove(key)
+        val preloaded = preloadCache.take(method, url, headers, body)
         if (preloaded != null) {
             httpCoordinator.dispatchPreloaded(
                 id = id,
@@ -1269,7 +1056,7 @@ class ExactActivity : Activity() {
         httpCoordinator.dispatch(
             id = id,
             method = method,
-            url = rewriteOrigin(url),
+            url = preloadCache.rewriteOrigin(url),
             headers = headers,
             body = body,
             maxBytes = API_BODY_CEILING_BYTES,
@@ -1297,44 +1084,6 @@ class ExactActivity : Activity() {
         }
     }
 
-    private val keptWriteSeq = AtomicInteger(0)
-    private val keptIoLock = Any()
-    private val keptIo = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "exact-kept-io").apply { isDaemon = true }
-    }
-
-    private fun executeKeptIo(block: () -> Unit): Boolean {
-        synchronized(keptIoLock) {
-            if (activityDestroyed || keptIo.isShutdown) return false
-            return try {
-                keptIo.execute(block)
-                true
-            } catch (_: java.util.concurrent.RejectedExecutionException) {
-                false
-            }
-        }
-    }
-
-    private fun readKeptFile(): ByteArray? {
-        val file = java.io.File(cacheDir, "exact-kept.bin")
-        if (!file.isFile || file.length() <= 0L || file.length() > 512L * 1024L) return null
-        return try { file.readBytes() } catch (_: Throwable) { null }
-    }
-
-    private fun writeKeptFileAsync(bytes: ByteArray) {
-        val seq = keptWriteSeq.incrementAndGet()
-        val pid = android.os.Process.myPid()
-        val sid = windowSessionId
-        val target = java.io.File(cacheDir, "exact-kept.bin")
-        executeKeptIo {
-            val tmp = java.io.File(cacheDir, "exact-kept.$pid.$sid.$seq.tmp")
-            try {
-                tmp.writeBytes(bytes)
-                if (!tmp.renameTo(target) && (!target.delete() || !tmp.renameTo(target))) tmp.delete()
-            } catch (_: Throwable) { tmp.delete() }
-        }
-    }
-
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
@@ -1352,6 +1101,7 @@ class ExactActivity : Activity() {
             (application as? ExactAppHost)?.unregisterActivity(windowSessionId)
         }
         activityDestroyed = true
+        if (::keptStore.isInitialized) keptStore.markDestroyed()
         canvasView.destroyGestures()
         owner.close {
             if (::httpCoordinator.isInitialized) httpCoordinator.tracker.clear()
@@ -1359,9 +1109,7 @@ class ExactActivity : Activity() {
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
         }
-        synchronized(keptIoLock) {
-            keptIo.shutdown()
-        }
+        if (::keptStore.isInitialized) keptStore.shutdown()
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()
         super.onDestroy()

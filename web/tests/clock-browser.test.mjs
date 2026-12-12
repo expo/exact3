@@ -162,3 +162,52 @@ test('clock chunks delays around signed 32-bit timer max (2147483647 ms) on real
     }
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
+
+test('a frame task fires once per visible frame and releases its callback when retired', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-frame-task-'));
+  let browser, server;
+  try {
+    copyFileSync(resolve(root, 'apps/web-fixture/clock/app.json'), resolve(dir, 'app.json'));
+    copyFileSync(resolve(root, 'web/tests/clock-frame.contract'), resolve(dir, 'app.contract'));
+    await command(['cargo', 'run', '-q', '-p', 'exact-cli', '--bin', 'exact', '--', '--static-web',
+      'build', dir, '--out', resolve(dir, 'site'), '--json']);
+    const html = readFileSync(resolve(dir, 'site/index.html'), 'utf8');
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0,
+      fetch: () => new Response(html, { headers: { 'content-type': 'text/html' } }) });
+    browser = await cdpBrowser();
+    const { sessionId } = await browser.page();
+    const call = (method, params) => browser.cdp.send(method, params, sessionId);
+    const evaluate = async expression => {
+      const reply = await call('Runtime.evaluate', { expression, returnByValue: true });
+      if (reply.exceptionDetails) throw Error(JSON.stringify(reply.exceptionDetails));
+      return reply.result.value;
+    };
+    await call('Page.enable');
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: `
+      let at = 50, serial = 0, asleep = false;
+      const frames = new Map(), cancelled = [];
+      globalThis.exactClock = { now: () => at, clear: clearTimeout.bind(), set: setTimeout.bind() };
+      globalThis.requestAnimationFrame = f => { frames.set(++serial, f); return serial; };
+      globalThis.cancelAnimationFrame = id => { if (frames.has(id)) cancelled.push(frames.get(id)); frames.delete(id); };
+      Object.defineProperty(document, 'hidden', { get: () => asleep });
+      globalThis.visible = value => { asleep = !value; document.dispatchEvent(new Event('visibilitychange')); };
+      globalThis.present = time => { at = time; const callbacks = [...frames.values()]; frames.clear(); for (const f of callbacks) f(at); };
+      globalThis.late = () => { for (const f of cancelled.splice(0)) f(at); };
+      globalThis.result = () => ['frames', 'time'].map(id => Number(document.querySelector('[data-testid='+id+']').textContent)).concat(frames.size);
+      globalThis.toggle = () => document.querySelector('[data-testid=toggle]').click();
+    ` });
+    await call('Page.navigate', { url: server.url.href });
+    await fixtureReady({ evaluate }, 'frame task', 'typeof result==="function" && !!document.querySelector("[data-testid=toggle]")?.onclick');
+    expect(await evaluate('result()')).toEqual([0, 0, 1]);
+    expect(await evaluate('present(66); result()')).toEqual([1, 16, 1]);
+    expect(await evaluate('visible(false); present(8000); late(); result()')).toEqual([1, 16, 0]);
+    expect(await evaluate('visible(true); present(9000); result()')).toEqual([2, 8950, 1]);
+    expect(await evaluate('toggle(); late(); result()')).toEqual([2, 8950, 0]);
+    expect(await evaluate('toggle(); present(9016); result()')).toEqual([3, 8966, 1]);
+    expect(await evaluate('dispatchEvent(new PageTransitionEvent("pagehide")); late(); visible(true); result()')).toEqual([3, 8966, 0]);
+  } finally {
+    if (browser) await browser.close();
+    server?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 180000);

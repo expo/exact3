@@ -1,0 +1,17 @@
+component App:
+  state running = true
+  state frames = 0
+  state time = 0
+  action sample:
+    frames = frames + 1
+    time = performanceNow()
+  action toggle:
+    running = !running
+  task display when running:
+    every(frame, sample)
+  view:
+    column:
+      text frames.toString() testId="frames"
+      text time.toString() testId="time"
+      button press=toggle testId="toggle":
+        text "Toggle"

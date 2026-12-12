@@ -133,10 +133,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        body: exact_core::style_ir::BodyFont,
+        host: exact_core::style_ir::BodyFont,
         points: [f32; 2],
         change: impl FnOnce(&mut exact_core::Turn<'_>) -> Result<(), exact_core::CoreFault>,
     ) -> Result<(), super::ActionError> {
+        let body = self.state.effective(host)?;
         let edit = move |turn: &mut exact_core::Turn<'_>| {
             change(turn)?;
             turn.set_body_font(roots, body)?;
@@ -201,7 +202,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            return result;
+            return self.state.resized(host, result);
         };
         let result = self.settle(
             &Default::default(),
@@ -231,7 +232,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .expect("viewport source")
                 .replace_viewport(previous);
         }
-        result.map(drop)
+        self.state.resized(host, result.map(drop))
     }
 
     /// Atomically apply a complete viewport, `LayoutEnv`, `exactViewport()` sample, and
@@ -242,11 +243,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        body: exact_core::style_ir::BodyFont,
+        host: exact_core::style_ir::BodyFont,
         viewport_sample: exact_core_data::viewport::Sample,
         env: Option<exact_core::layout_seam::LayoutEnv>,
         split_geom: Option<exact_core_eval::routes::ViewportGeometry>,
     ) -> Result<(), super::ActionError> {
+        let body = self.state.effective(host)?;
         let edit = move |turn: &mut exact_core::Turn<'_>| {
             if let Some(env) = env {
                 turn.set_layout_env(env)?;
@@ -299,7 +301,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            return result;
+            return self.state.resized(host, result);
         };
         let result = self.settle(
             &Default::default(),
@@ -329,7 +331,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .expect("viewport source")
                 .replace_viewport_sample(previous);
         }
-        result.map(drop)
+        self.state.resized(host, result.map(drop))
     }
 
     /// Update the synchronous `exactSurface("terminal")` sample without triggering a layout

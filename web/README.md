@@ -45,7 +45,10 @@ border-box `height` bound to numeric state and, for animated settling, a quoted
 `transition` on properties the web publisher supports. Omit it to settle immediately.
 Place the handle inside the target, with `heightDragFor` set to the same quoted
 id and `heightrelease` set to an action of `(height: number, velocity: number)`.
-In tab or stack loops, bind the pane's `navigationKey` to the visit ID. By default
+For a sheet shared by iOS and web, use the same source with immediate settling.
+In a tab’s stack, bind the pane’s `navigationKey` to the visit ID. The route root
+binds its own `navigationKey` to the active visit, and its `navigationBack`
+names the Back control’s ID. By default
 the handle reserves vertical motion and allows horizontal pan and pinch zoom.
 
 A primary pointer with the main button takes over after more than four CSS

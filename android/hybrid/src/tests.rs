@@ -1,4 +1,12 @@
 use super::*;
+#[cfg(all(exact_native, exact_scene_admission))]
+use crate::delta::{
+    MASK_CHILDREN, MASK_CLIP, MASK_GEOM, MASK_META_STR, MASK_PAINT, MASK_SCROLL, MASK_TEXT_STR,
+    MASK_TEXT_STYLE,
+};
+use exact_scene::flag;
+#[cfg(all(exact_native, exact_scene_admission))]
+use exact_scene::Material;
 
 fn find_scroll(snap: &Snapshot, id: u32) -> Option<u32> {
     let item = snap.item(id)?;
@@ -250,7 +258,7 @@ component App
         }
     }
     let glass = exact_core_plan::vocab::material("glass").expect("glass vocab");
-    let glass_light_argb = rgba_to_argb(u32::from_be_bytes(glass.light));
+    let glass_light_argb = crate::delta::rgba_to_argb(u32::from_be_bytes(glass.light));
     assert_eq!(
         glass_bg_after,
         Some(glass_light_argb),

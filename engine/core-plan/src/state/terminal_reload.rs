@@ -347,7 +347,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
                 } else {
                     None
                 },
-                links.styles.and_then(|s| s.named),
+                super::root_font::readers::<SELECT>(links, used),
             ),
             styles: None,
             state: MountedState::default(),
