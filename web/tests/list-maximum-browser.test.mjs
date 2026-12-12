@@ -231,6 +231,47 @@ test('scroll offsets apply after resizing and preserve user movement on unchange
   });
 });
 
+test('captured pointers stay on the pressed row and finish once', async () => {
+  const html = publish('pointer-rows', readFileSync(new URL('./fixtures/pointer-rows.contract', import.meta.url), 'utf8'), false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const row = page.getByRole('button').last();
+    const node = await row.elementHandle();
+    const { x, y } = await row.boundingBox();
+    const border = await row.evaluate(n => n.clientLeft);
+    await page.mouse.move(x + border + 10, y + 20);
+    expect(await read(page, 'sample')).toBe('mouse/0/10');
+    await page.mouse.down();
+    await page.keyboard.down('Shift');
+    await page.mouse.move(x + border + 130, y + 20);
+    await page.keyboard.up('Shift');
+    await node.evaluate(n => n.dispatchEvent(new PointerEvent('pointermove', { pointerId: 23 })));
+    expect(await read(page, 'sample')).toBe('mouse/1/130/shift');
+    await page.mouse.move(x + 10, y + 20);
+    await page.mouse.up();
+    expect(await read(page, 'counts')).toBe('1/1/0');
+    await row.click();
+    expect(await read(page, 'counts')).toBe('2/2/1');
+    await page.mouse.down();
+    await node.evaluate(n => n.releasePointerCapture(1));
+    await page.mouse.move(x + 18, y + 20);
+    await page.mouse.up();
+    expect(await read(page, 'counts')).toBe('3/3/1');
+    await row.press('Space');
+    expect(await read(page, 'counts')).toBe('3/3/2');
+    await page.mouse.down();
+    await node.evaluate(n => n.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 })));
+    await page.mouse.up();
+    expect(await read(page, 'counts')).toBe('4/4/2');
+    await page.mouse.down();
+    await page.getByText('Remove').evaluate(n => n.click());
+    await page.mouse.up();
+    expect(await node.evaluate(n => n.isConnected)).toBe(false);
+    await row.click();
+    expect(await read(page, 'counts')).toBe('6/5/3');
+  });
+});
+
 function replaceOne(html, anchor, replacement) {
   expect(html.split(anchor)).toHaveLength(2);
   return html.replace(anchor, replacement);

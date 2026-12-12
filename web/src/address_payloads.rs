@@ -185,6 +185,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Checked
                 | Carried::Number
                 | Carried::Key
+                | Carried::Pointer
                 | Carried::Wheel
                 | Carried::Hover
                 | Carried::Intersection
