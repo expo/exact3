@@ -876,6 +876,8 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-js-api",
+ "exact-js-ibex-compile",
  "exact-layout",
  "exact-loader",
  "exact-motion",
@@ -935,10 +937,15 @@ dependencies = [
 name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
+ "contract",
+ "exact-core-plan",
  "exact-delivery",
+ "exact-js-ibex",
+ "exact-js-ibex-compile",
  "exact-loader",
  "exact-module-schema",
  "exact-pkg-notifications",
+ "exact-plan",
  "libc",
  "ring",
  "serde",

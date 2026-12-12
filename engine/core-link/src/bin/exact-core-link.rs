@@ -13,6 +13,7 @@ fn main() {
                 | "--has-font-typography"
                 | "--has-color-scheme"
                 | "--has-dialogs"
+                | "--has-app-sources"
         )
     {
         let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
@@ -31,6 +32,7 @@ fn main() {
             "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
             "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
             "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
+            "--has-app-sources" => exact_core_plan::has_app_sources(&plan),
             _ => exact_core_link::plan_needs_tier2_text(&plan),
         };
         println!("{}", u8::from(flag));

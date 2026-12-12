@@ -147,6 +147,7 @@ if [ -n "$world_game" ]; then
     api_level="33"
 fi
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
+ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 
 kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
@@ -197,6 +198,20 @@ if ! cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p 
     build "$app_dir/app.contract" -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
     cat "$stage/contract.json" >&2
     exit 1
+fi
+rm -f "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
+has_app_sources=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-app-sources "$stage/assets/app.plan")
+has_ibc="0"
+if [ "$has_app_sources" = "1" ]; then
+    if [ ! -s "$stage/assets/app.ibc" ]; then
+        echo "error: plan declares app sources but compiler emitted no non-empty assets/app.ibc" >&2
+        exit 1
+    fi
+    has_ibc="1"
+elif [ -f "$stage/assets/app.ibc" ]; then
+    rm -f "$stage/assets/app.ibc"
 fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
@@ -262,39 +277,51 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
-cargo_tier2_flags=""
+cargo_features=""
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
-    cargo_tier2_flags="--features tier2-text"
+    cargo_features="tier2-text"
 fi
-jni_map_file="$root/target/android/jni.map"
-if [ "$has_dialogs" = "1" ]; then
+if [ "$has_ibc" = "1" ]; then
+    if [ -n "$cargo_features" ]; then
+        cargo_features="$cargo_features,ibex-carrier"
+    else
+        cargo_features="ibex-carrier"
+    fi
+fi
+cargo_feature_flags=""
+if [ -n "$cargo_features" ]; then
+    cargo_feature_flags="--features $cargo_features"
+fi
+if [ "$has_dialogs" = "1" ] && [ "$has_ibc" = "1" ]; then
+    jni_map_file="$root/target/android/jni-dialogs-ibc.map"
+elif [ "$has_dialogs" = "1" ]; then
     jni_map_file="$root/target/android/jni-dialogs.map"
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-    Java_exact_android_DialogNative_*;
-  local:
-    *;
-};
-MAP
+elif [ "$has_ibc" = "1" ]; then
+    jni_map_file="$root/target/android/jni-ibc.map"
 else
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-  local:
-    *;
-};
-MAP
+    jni_map_file="$root/target/android/jni.map"
 fi
+{
+    echo "{"
+    echo "  global:"
+    echo "    Java_exact_android_Native_*;"
+    if [ "$has_dialogs" = "1" ]; then
+        echo "    Java_exact_android_DialogNative_*;"
+    fi
+    if [ "$has_ibc" = "1" ]; then
+        echo "    Java_exact_android_IbexNative_*;"
+    fi
+    echo "  local:"
+    echo "    *;"
+    echo "};"
+} > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     mv "$stage/jni.map" "$jni_map_file"
 fi
 rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_ibc=$has_ibc has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
     link_extra_flags=""
     if [ "$has_images" = "1" ]; then
         link_extra_flags="$link_extra_flags --images"
@@ -363,10 +390,11 @@ if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src
         export RUSTC_BOOTSTRAP=1 \
             CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
             CC_aarch64_linux_android="$clang" \
+            AR_aarch64_linux_android="${ar_bin:-llvm-ar}" \
             RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
         run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
             cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-            --config "profile.${profile}.strip=false" -p exact-android $cargo_tier2_flags \
+            --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
             --target aarch64-linux-android --message-format=json-render-diagnostics \
             -Z build-std=std,panic_abort
     )
@@ -375,10 +403,11 @@ else
         # shellcheck disable=SC2086
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
             CC_aarch64_linux_android="$clang" \
+            AR_aarch64_linux_android="${ar_bin:-llvm-ar}" \
             RUSTFLAGS="$rustflags"
         run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
             cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-            --config "profile.${profile}.strip=false" -p exact-android $cargo_tier2_flags \
+            --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
             --target aarch64-linux-android --message-format=json-render-diagnostics
     )
 fi
@@ -488,8 +517,14 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_ibc" = "1" ] && [ "$base" = "ExactIbexBootStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
+if [ "$has_ibc" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+fi
 if [ "$has_clock" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
 fi
@@ -542,11 +577,12 @@ fi
 echo "[4/6] Packaging DEX & APK..."
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 if [ -f "$r8_jar" ]; then
-    java -cp "$r8_jar" com.android.tools.r8.R8 \
-        --release \
-        --min-api "$api_level" \
-        --lib "$android_jar" \
-        --pg-conf "$root/android/hybrid/app/proguard-rules.pro" \
+    set -- --release --min-api "$api_level" --lib "$android_jar" \
+        --pg-conf "$root/android/hybrid/app/proguard-rules.pro"
+    if [ "$has_ibc" = "1" ]; then
+        set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-ibex.pro"
+    fi
+    java -cp "$r8_jar" com.android.tools.r8.R8 "$@" \
         --output "$stage/dex" \
         "$stage/app-classes.jar" \
         "$kotlin_stdlib"
@@ -611,6 +647,7 @@ fi
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
     -0 .plan \
+    -0 .ibc \
     -0 .shaders \
     -0 .assets \
     -0 .name \
