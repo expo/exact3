@@ -151,6 +151,7 @@ grow = [
   [-9, "Use the shared CSS writer for ordered outer and inset box shadows."],
   [10, "Validate live RGB backgrounds before emitting a declaration (LLP 1172.011)."],
   [66, "Resolve element scroll commands after commit and apply changes to bound offsets (LLP 1172.011)."],
+  [36, "Carry keyboard records and commit scoped shortcut commands during dispatch (LLP 1172.011)."],
 ]
 
 [[piece]]

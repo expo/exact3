@@ -125,6 +125,78 @@ function settled(page, id, value) {
   return fixtureReady(page, id, `document.querySelector('[data-testid=${id}]')?.textContent===${JSON.stringify(value)}`);
 }
 
+test('keyboard records work on capture without commands and preserve scalar keyup', async () => {
+  const html = publish('key-capture', `component App:
+  state down = ""
+  state up = ""
+  action record(key: string, e: KeyboardEvent):
+    down = e.code
+  action release(key: string):
+    up = key
+  view:
+    column keycapture=record:
+      input aria-label="Field" keyup=release
+      text down testId="down"
+      text up testId="up"
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    await page.getByRole('textbox').press('a');
+    expect(await read(page, 'down')).toBe('KeyA');
+    expect(await read(page, 'up')).toBe('a');
+  });
+});
+
+test('keyboard records preserve native defaults except for handled shortcuts', async () => {
+  const html = publish('shortcuts', `component App:
+  state last = ""
+  state count = 0
+  action shortcut(key: string, e: KeyboardEvent):
+    if !e.isComposing:
+      last = key + e.key + e.code
+      if e.ctrlKey || e.metaKey:
+        preventDefault()
+        stopPropagation()
+        if e.shiftKey:
+          count = count + 10
+      elif e.repeat && e.altKey:
+        count = count + 1
+  action click:
+    count = count + 1
+  view:
+    column:
+      view tabindex=0 keydown=shortcut testId="canvas":
+        text "Canvas"
+      input aria-label="Edit"
+      button "Apply" press=click
+      text last testId="last"
+      text count.toString() testId="count"
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const canvas = page.getByTestId('canvas');
+    const key = options => canvas.evaluate((node, options) => {
+      let heard = false;
+      const listen = () => { heard = true; };
+      document.addEventListener('keydown', listen);
+      const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options });
+      node.dispatchEvent(e);
+      document.removeEventListener('keydown', listen);
+      return [e.defaultPrevented, heard];
+    }, options);
+    expect(await key({ key: 'z', code: 'KeyZ', ctrlKey: true, shiftKey: true })).toEqual([true, false]);
+    expect(await read(page, 'last')).toBe('zzKeyZ');
+    expect(await key({ key: 'Enter', isComposing: true, metaKey: true })).toEqual([false, true]);
+    expect(await read(page, 'last')).toBe('zzKeyZ');
+    expect(await key({ key: 'ArrowRight', repeat: true, altKey: true })).toEqual([false, true]);
+    expect(await read(page, 'count')).toBe('11');
+    await page.getByRole('textbox').press('z');
+    expect(await page.getByRole('textbox').inputValue()).toBe('z');
+    await page.getByRole('button').press('Space');
+    expect(await read(page, 'count')).toBe('12');
+  });
+});
+
 test('keyed swatches accept only six hexadecimal digits after the hash', async () => {
   const { result, out } = build('swatches', `type Item = { color: string }
 component App:
