@@ -12,8 +12,8 @@ const BELOW_ONE: f32 = 1.0 - f32::EPSILON / 2.0;
 ///
 /// It plays the time since its last reading. A reading adds at most `cap` ticks'
 /// time, so after a stall `cap` ticks run and the fraction owed before it is kept.
-/// A reading earlier than the last adds nothing. After `stop` (rest, suspension, a
-/// change of clock) the next reading starts from then: time away is not played
+/// A reading earlier than the last adds nothing. After rest or suspension, the
+/// next reading starts from then and excludes the interval between readings
 /// (LLP 1183.000 F8). A held run reads no clock: its script runs the ticks.
 #[derive(Clone, Debug, Default)]
 pub struct Clock {
@@ -119,9 +119,15 @@ impl Clock {
         Duration::from_nanos(SECOND / u64::from(self.hz.max(1)))
     }
 
-    /// The time until the next reading is not played: the next reading starts then.
+    /// Starts the next reading at phase zero, discarding any fraction earned.
     pub fn stop(&mut self) {
-        (self.last, self.owed) = (None, 0);
+        self.suspend();
+        self.owed = 0;
+    }
+
+    /// A live session keeps the partial tick earned before its last reading.
+    pub(crate) fn suspend(&mut self) {
+        self.last = None;
     }
 
     /// Rests when nothing is `moving`: the clock stops until a reading, and the
@@ -149,5 +155,34 @@ impl Clock {
     /// Whether the clock rests, since a `rest` that found nothing moving.
     pub fn resting(&self) -> bool {
         self.resting
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Clock;
+    use crate::Session;
+
+    fn phase_after_switch(stop: fn(&mut Session)) -> (u64, f32) {
+        let mut session = Session::new(1, 1);
+        session.clock = Clock::live(60, 4);
+        session.clock.due(0);
+        session.clock.due(8_000_000);
+        stop(&mut session);
+        assert_eq!(session.clock.due(12_000_000_000).0, 0);
+        session.clock.due(12_009_000_000)
+    }
+
+    #[test]
+    fn suspension_preserves_active_time_on_both_sides_of_a_partial_tick() {
+        assert_eq!(phase_after_switch(Session::stop), (1, 0.02));
+    }
+
+    #[test]
+    fn seeded_resetting_the_partial_tick_loses_active_time() {
+        assert_ne!(
+            phase_after_switch(|session| session.clock.stop()),
+            (1, 0.02)
+        );
     }
 }

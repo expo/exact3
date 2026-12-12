@@ -185,11 +185,11 @@ impl<V: ViewStorage> Session<V> {
         self.nudged = true;
     }
 
-    /// Stops the live clock: suspension, or a change of clock. The time until the
-    /// next reading is not played.
+    /// Suspends wall-time sampling. The next reading resumes at the same tick and
+    /// phase, regardless of how much time elapsed between readings.
     #[inline]
     pub fn stop(&mut self) {
-        self.clock.stop();
+        self.clock.suspend();
     }
 
     /// The frame that draws view `id` at `phase` between the last two ticks, after
