@@ -250,7 +250,7 @@ impl MacosAppConfig {
 }
 
 /// Options for building a native macOS `.app` bundle.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct MacosBuildOptions {
     pub release: bool,
     pub unsigned: bool,
@@ -260,20 +260,6 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
-}
-
-impl Default for MacosBuildOptions {
-    fn default() -> Self {
-        Self {
-            release: false,
-            unsigned: false,
-            out_dir: None,
-            bundle_id_override: None,
-            version_override: None,
-            build_number_override: None,
-            signing_identity: None,
-        }
-    }
 }
 
 /// Output record of a completed macOS `.app` build.
