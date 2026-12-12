@@ -605,10 +605,9 @@ awaited = "Add a seeded stale capability or partial commit caught on the shippin
 id = "capability-door-and-transactional-refusal-android"
 class = "capability-door-and-transactional-refusal"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a seeded stale capability or partial commit caught on the shipping path on android."
+unit = "android-capability-door-defect"
+seed = "android-stale-completion-and-refused-turn"
+expect = "refused turn left changed state or effects"
 
 [[defect]]
 id = "store-crash-cut-and-flush-durability-web-chrome"
