@@ -197,8 +197,13 @@ export async function servePublication(args = process.argv.slice(2)) {
     return argv.splice(at, 2)[1];
   };
   const published = value('--publication'), portFlag = value('--port');
-  const named = argv.filter((a) => !a.startsWith('--'));
-  if (!published && named.length !== 1) {
+  const named = argv.filter(a => a !== '--lan' && a !== '--loopback');
+  const unsupported = named.find(a => a.startsWith('--'));
+  if (unsupported) {
+    console.error(`serve: unexpected option ${unsupported}. Use --publication <dir> for a recorded build`);
+    return 2;
+  }
+  if (named.length !== (published ? 0 : 1)) {
     console.error('serve: pass --publication <dir> or one static directory');
     return 2;
   }
