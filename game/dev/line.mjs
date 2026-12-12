@@ -109,30 +109,33 @@ export function cargoEnv(game, flags = [], env = process.env) {
  * setting but its debug information, a build's or a target's but the job count, a compiler. */
 const changes = name => !STATED.includes(name) && name !== 'CARGO_BUILD_JOBS' && (/^CARGO_(?:BUILD|TARGET|UNSTABLE)_|^RUSTC(?:$|_)/.test(name) || (/^CARGO_PROFILE_/.test(name) && !/^CARGO_PROFILE_\w+_DEBUG$/.test(name)));
 
-/** The first key of a Cargo configuration that changes what is built and that no command
- * states over it; undefined where it holds none. */
-function changing(stated) {
-  for (const table of ['env', 'patch', 'paths', 'profile', 'unstable']) if (stated[table] !== undefined) return table;
-  const key = Object.keys(stated.build ?? {}).find(key => !['jobs', 'rustflags', 'rustdocflags', 'target-dir'].includes(key));
-  if (key) return `build.${key}`;
-  for (const [target, table] of Object.entries(stated.target ?? {})) for (const key of Object.keys(table ?? {})) if (key !== 'rustflags') return `target.${target}.${key}`;
+/** Configuration keys that affect a build and that no command overrides. */
+function* changing(stated) {
+  for (const key of ['env', 'patch', 'paths', 'profile', 'unstable']) if (stated[key] !== undefined) yield key;
+  for (const key of Object.keys(stated.build ?? {})) if (!['jobs', 'rustflags', 'rustdocflags', 'target-dir'].includes(key)) yield `build.${key}`;
+  for (const [target, table] of Object.entries(stated.target ?? {})) for (const key of Object.keys(table ?? {})) if (key !== 'rustflags') yield `target.${target}.${key}`;
 }
 
-/** Refuses what would make Cargo build `game` otherwise than its line says and that a command
- * cannot set back (`cargoEnv`): a variable of the environment, or a key of a configuration
- * file in the game's directory, a directory above it or Cargo's home. */
-function configured(game, env, home = env.CARGO_HOME || join(env.HOME ?? homedir(), '.cargo')) {
-  const name = Object.keys(env).sort().find(changes);
-  if (name) throw new Refusal(`the environment sets ${name}, which changes what Cargo builds for this game`, `unset ${name}`);
+/** Check even before seeding a lock. Cargo reads these settings during metadata resolution. */
+export function checkCargo(dir, env = process.env, home = env.CARGO_HOME || join(env.HOME ?? homedir(), '.cargo')) {
+  const causes = [], fixes = [], names = Object.keys(env).filter(changes).sort();
+  if (names.length) {
+    causes.push(`the environment sets ${names.join(', ')}`);
+    fixes.push(`unset ${names.join(' ')}`);
+  }
   const above = [];
-  for (let at = game.dir; above.at(-1) !== join(at, '.cargo'); at = dirname(at)) above.push(join(at, '.cargo'));
-  for (const dir of [...above, ...(above.includes(home) ? [] : [home])]) for (const file of [join(dir, 'config.toml'), join(dir, 'config')]) {
+  for (let at = dir; above.at(-1) !== join(at, '.cargo'); at = dirname(at)) above.push(join(at, '.cargo'));
+  for (const folder of new Set([...above, home])) for (const file of [join(folder, 'config.toml'), join(folder, 'config')]) {
     if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
     let stated;
     try { stated = toml(file); } catch (error) { throw new Refusal(`${file} is not read as TOML (${String(error.message ?? error).split('\n')[0]}), so what it changes in a build is not known`, 'write it as Cargo reads it, or remove it'); }
-    const key = changing(stated);
-    if (key) throw new Refusal(`${file} states ${key}, which changes what Cargo builds for this game`, `remove ${key} from ${file}, or ${above.includes(dir) ? `move the game out from under ${dirname(dir)}` : 'give CARGO_HOME a directory whose configuration states none'}`);
+    const keys = [...changing(stated)].join(', ');
+    if (!keys) continue;
+    causes.push(`${file} states ${keys}`);
+    fixes.push(`remove ${keys} from ${file}, or ${above.includes(folder) ? `move the game out from under ${dirname(folder)}` : 'give CARGO_HOME a directory whose configuration states none'}`);
   }
+  if (causes.length === 1) throw new Refusal(`${causes[0]}, which changes what Cargo builds for this game`, fixes[0]);
+  if (causes.length) throw new Refusal(`Cargo build settings conflict with the game (${causes.join(' / ')})`, fixes.join('. Then '));
 }
 
 /** Refuses unless the engine line holds for `game` (what `readGame` gave). A member's engine is
@@ -143,7 +146,7 @@ export function holds(game, state = engineState, { env = process.env, home } = {
   if (!game.own) return;
   const { dir, engine, line, manifest } = game, root = join(engine, 'game/Cargo.toml'), at = game.at ?? 'engine';
   if (!existsSync(root)) throw new Refusal(`${engine} leads to no engine checkout`, './game engine --at <an engine checkout>');
-  configured(game, env, home);
+  checkCargo(dir, env, home);
   const { commit, changed } = state(engine);
   if (commit !== line) throw new Refusal(`the engine checkout is at ${commit}, and Cargo.toml names ${line}`, game.at ? `git -C ${at} checkout ${line}, then ./game engine --at ${at}` : `git -C engine checkout ${line}, or move the game to that commit with ./game engine ${commit}`);
   if (changed.length) throw new Refusal(`${changed.length} of the engine's build inputs differ from its commit (${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ', …' : ''})`, `put them back with git -C ${at} restore --source HEAD --staged --worktree -- ${INPUTS.join(' ')} (an untracked file is removed by hand), or commit them there and run ./game engine <that commit>`);

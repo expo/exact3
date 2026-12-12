@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { inspect } from './inspect.mjs';
-import { cargoEnv, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
+import { cargoEnv, checkCargo, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
 import { movedManifest, relink, scaffold, seedLock } from './new.mjs';
 
 /** The engine checkout this tool is in. */
@@ -62,6 +62,7 @@ async function engine(game, [first, path], seams) {
   const { state, resolved = resolvedPackages, commands, lock = seedLock, env, home } = seams;
   if (first === '--at' && path) return console.log(`engine: engine -> ${relink(game, path, { ...seams, lock })}`);
   if (!/^[0-9a-f]{40}$/.test(first ?? '') || !game.own) throw new Refusal('engine takes --at <an engine checkout>, or the 40 hex digits of the commit a game of its own workspace moves to', './game engine --at <path>, or ./game engine $(git -C engine rev-parse HEAD)');
+  checkCargo(game.dir, env, home);
   const kept = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'].map(name => [join(game.dir, name), existsSync(join(game.dir, name)) ? readFileSync(join(game.dir, name)) : null]);
   const restore = () => { for (const [file, bytes] of kept) if (bytes) writeFileSync(file, bytes); else rmSync(file, { force: true }); };
   try {
