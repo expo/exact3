@@ -186,7 +186,9 @@ pub fn page_query_key(
     let gate = row.gate.iter().map(|id| ("gate", plan.arg(id).expr, 0));
     let mut key = Asm::new();
     let mut seen = BTreeSet::new();
+    let mut checked = BTreeSet::new();
     for (field, code, params) in args.chain(gate).chain([("next_expr", next, 2)]) {
+        let mut derives = Vec::new();
         for step in instructions(plan.code(code)) {
             let step = step.map_err(|_| field)?;
             let index = step.args[0] as u32;
@@ -197,7 +199,8 @@ pub fn page_query_key(
                 {
                     return Err(field)
                 }
-                StoreSlot | Send | Command | Refresh | MoreResource | RetryResource => {
+                LoadItem | LoadIndex | LoadBound | NativeProps | StoreSlot | Send | Command
+                | Refresh | MoreResource | RetryResource => {
                     return Err(field);
                 }
                 LoadSlot | LoadDerive | LoadResource | CurrentResource | PendingResource
@@ -205,10 +208,29 @@ pub fn page_query_key(
                 | FailureMutation | HasMoreResource | CappedResource | PendingMoreResource
                 | FailedMoreResource | FailureMoreResource => {
                     if seen.insert((step.op as u8, index)) {
+                        if step.op == LoadDerive {
+                            derives.push(index);
+                        }
                         key.op(step.op, &[Arg::Idx(index)]);
                     }
                 }
                 _ => {}
+            }
+        }
+        // Each derive contributes its value once, but the clock restriction
+        // also applies to any derive it reads.
+        while let Option::Some(index) = derives.pop() {
+            if !checked.insert(index) {
+                continue;
+            }
+            let body = plan.derives.get(index as usize).ok_or(field)?.body;
+            for step in instructions(plan.code(body)) {
+                let step = step.map_err(|_| field)?;
+                match step.op {
+                    Call if step.args[0] == Stdlib::PerformanceNow as u64 => return Err(field),
+                    LoadDerive => derives.push(step.args[0] as u32),
+                    _ => {}
+                }
             }
         }
     }

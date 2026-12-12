@@ -1437,6 +1437,9 @@ fn lower_checked(
             return Err(unlowered());
         }
     }
+    if !choices.is_empty() || !joins.is_empty() {
+        return Err("unclosed resource branch".into());
+    }
     match (statements.is_empty(), stack.len()) {
         (true, 0)
             if plan.actions.iter().any(|a| a.body == code)
