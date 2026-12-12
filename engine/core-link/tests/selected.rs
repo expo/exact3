@@ -346,9 +346,10 @@ fn only_a_virtualized_list_selects_the_window_runtime() {
   action add
     count = count + 1
   view
-    list width=120 height=96
-      for n in range(count) key=n
-        view height=24 testId=`row-${n}`
+    row
+      list height=96
+        for n in range(count) key=n
+          view min-width=120 height=24 testId=`row-${n}`
 "#,
     )
     .unwrap();

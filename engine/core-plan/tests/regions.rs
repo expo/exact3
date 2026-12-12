@@ -79,6 +79,118 @@ fn scroll_contains_the_retained_keyed_rows() {
 }
 
 #[test]
+fn eager_keyed_width_requires_a_positive_minimum_on_the_row_itself() {
+    let source = r#"component App:
+  state wide = true
+  view:
+    row:
+      list listStyle="none" height=40:
+        for i in range(3) key=i:
+          view min-width=120 height=24
+"#;
+    let missing = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing
+    };
+    let minimum = "min-width=120";
+    let reject = |candidate: &str| {
+        let gaps = missing(candidate);
+        assert_eq!(
+            gaps.get("list.eager-cross-size"),
+            Some(&1),
+            "{candidate}: {gaps:?}"
+        );
+    };
+    for replacement in [
+        "",
+        "min-width=0",
+        "min-width=0.01",
+        "width=120 max-width=0",
+        "min-width=(wide ? 120 : 0)",
+        r#"min-width=120 display="none""#,
+        r#"min-width=120 position="absolute""#,
+        "min-width=120 margin-left=-120",
+    ] {
+        reject(&source.replace(minimum, replacement));
+    }
+    reject(&source.replace("height=40", r#"height=40 display="flex""#));
+    for replacement in [
+        "view:\n            view min-width=120 height=24",
+        "view min-width=120 height=24\n          view height=24",
+        "view min-width=120 height=24\n        view height=24",
+        "view min-width=120 height=24\n          if wide:\n            view height=24",
+    ] {
+        reject(&source.replace("view min-width=120 height=24", replacement));
+    }
+    for width in ["120", r#""0.015625px""#, "(wide ? 120 : 80)"] {
+        let gaps = missing(&source.replace(minimum, &format!("min-width={width}")));
+        assert!(gaps.is_empty(), "{width}: {gaps:?}");
+    }
+}
+
+#[test]
+fn virtualized_list_distinguishes_a_sibling_of_the_loop_from_a_second_row_root() {
+    let mut window = compile(
+        r#"component App:
+  view:
+    list virtualized=true height=40 width=120:
+      for i in range(3) key=i:
+        view height=24:
+          view height=12
+"#,
+    );
+    // Move the inner view in the wire plan. The compiler rejects both source forms.
+    let port = window.regions.iter().next().unwrap().parent;
+    window.nodes.to_mut().last_mut().unwrap().parent = None;
+    assert!(admit(&window)
+        .unwrap()
+        .missing
+        .contains_key("list.row-root"));
+    let child = window.nodes.to_mut().last_mut().unwrap();
+    child.parent = port;
+    child.arm = None;
+    assert!(admit(&window)
+        .unwrap()
+        .missing
+        .contains_key("list.window-content"));
+}
+
+#[test]
+fn eager_keyed_width_excludes_component_siblings() {
+    // The compiler inlines direct list children. Exercise a wire plan with separate uses.
+    let source = r#"component App:
+  view:
+    row:
+      view height=40:
+        for i in range(3) key=i:
+          view min-width=120 height=24
+          Extra(n=i)
+          Extra(n=i)
+
+component Extra(n: number):
+  view:
+    text `item ${n}`
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let parent = plan
+        .regions
+        .iter()
+        .find(|r| r.kind == exact_plan::RegionKind::Each)
+        .unwrap()
+        .parent
+        .unwrap();
+    plan.nodes.to_mut()[parent.0 as usize].node_type = exact_schema::NodeType::List as u8;
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(
+        admit(&plan).unwrap().missing.get("list.eager-cross-size"),
+        Some(&1)
+    );
+}
+
+#[test]
 fn when_publishes_just_the_selected_arm() {
     let p = compile(WHEN);
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();

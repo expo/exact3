@@ -14,7 +14,7 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
 }
 
 use crate::vocab::{NodeType, PropId, StyleId};
-use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
+use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 mod margin;
 use margin::Margin;
 
@@ -183,6 +183,81 @@ fn indefinite_flex_row(p: &Plan, id: NodesId) -> bool {
         && !fixed_height(p, id)
 }
 
+fn single_row_template(p: &Plan, port: NodesId) -> Result<(ArmsId, NodesId), &'static str> {
+    let mut content = p.regions.iter().filter(|r| r.parent == Some(port));
+    let arm = content
+        .next()
+        .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1)
+        .and_then(|r| r.arms.iter().next())
+        .ok_or("list.window-content")?;
+    if content.next().is_some() || p.nodes.iter().any(|n| n.parent == Some(port)) {
+        return Err("list.window-content");
+    }
+    let mut roots = p
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.arm == Some(arm) && n.parent.is_none());
+    let (index, _) = roots.next().ok_or("list.row-root")?;
+    if roots.next().is_some()
+        || p.regions
+            .iter()
+            .any(|r| r.arm == Some(arm) && r.parent.is_none())
+    {
+        return Err("list.row-root");
+    }
+    Ok((arm, NodesId(index as u32)))
+}
+
+fn positive_grid_length(v: &Value) -> bool {
+    fixed(v).is_some_and(|n| {
+        let units = n * 64.;
+        (1.0..=f64::from(i32::MAX)).contains(&units) && crate::vocab::f64_fract_is_zero(units)
+    })
+}
+
+fn keyed_min_width(p: &Plan, port: NodesId) -> bool {
+    use StyleId::*;
+    let Ok((arm, row)) = single_row_template(p, port) else {
+        return false;
+    };
+    // Uses and slot outlets contribute children outside the node table.
+    let sibling = |parent: Option<NodesId>, owner| {
+        parent == Some(port) || parent.is_none() && owner == Some(arm)
+    };
+    if p.node(row).node_type != NodeType::View as u8
+        || p.component_uses.iter().any(|u| sibling(u.parent, u.arm))
+        || p.component_slots.iter().any(|s| sibling(s.parent, s.arm))
+    {
+        return false;
+    }
+    let block = |id| {
+        bindings(p, id).all(|b| {
+            if b.kind == BindingKind::Prop {
+                return !option(&b, PropId::SemanticTag) && !option(&b, PropId::Popover);
+            }
+            b.id != Display as u16 || every_value(p, &b, |v| v.as_str() == Some("block"))
+        })
+    };
+    if !block(port) || !block(row) {
+        return false;
+    }
+    let mut positive = false;
+    for b in bindings(p, row).filter(|b| b.kind == BindingKind::Style) {
+        match StyleId::from_bit(b.id.into()) {
+            Some(MinWidth) if b.written && every_value(p, &b, positive_grid_length) => {
+                positive = true
+            }
+            Some(PositionType) if every_value(p, &b, |v| v.as_str() == Some("static")) => {}
+            Some(MinWidth | PositionType | MarginLeft | MarginRight | Translate | Scale) => {
+                return false
+            }
+            _ => {}
+        }
+    }
+    positive
+}
+
 fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String, usize)) {
     let parent = exact_core_regions::template::layout_parent(p, &p.node(id));
     let display = parent.and_then(|id| style(p, id, StyleId::Display));
@@ -207,12 +282,15 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
     if !window && (horizontal || possibly_zero) && !positive_width(id) {
         // A zero-area child cannot supply a scrollable overflow rectangle. Its
         // height still contributes to the current engine's eager content size.
-        if p.regions.iter().any(|r| r.parent == Some(id))
-            || p.nodes
+        let rows_have_width = if p.regions.iter().any(|r| r.parent == Some(id)) {
+            keyed_min_width(p, id)
+        } else {
+            p.nodes
                 .iter()
                 .enumerate()
-                .any(|(i, n)| n.parent == Some(id) && !positive_width(NodesId(i as u32)))
-        {
+                .all(|(i, n)| n.parent != Some(id) || positive_width(NodesId(i as u32)))
+        };
+        if !rows_have_width {
             count("list.eager-cross-size".into(), 1);
         }
     }
@@ -390,28 +468,10 @@ pub(super) fn inspect<const SELECT: u32>(
     if let Err(reason) = Options::read(p, id) {
         count(reason.into(), 1);
     }
-    let mut content = p.regions.iter().filter(|r| r.parent == Some(id));
-    let row = content
-        .next()
-        .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1);
-    if links.regions.is_none_or(|r| r.kept.is_none())
-        || row.is_none()
-        || content.next().is_some()
-        || p.nodes.iter().any(|c| c.parent == Some(id))
-    {
+    if links.regions.is_none_or(|r| r.kept.is_none()) {
         count("list.window-content".into(), 1);
-    } else if let Some(arm) = row.and_then(|r| r.arms.iter().next()) {
-        if p.nodes
-            .iter()
-            .filter(|n| n.arm == Some(arm) && n.parent.is_none())
-            .count()
-            != 1
-            || p.regions
-                .iter()
-                .any(|r| r.arm == Some(arm) && r.parent.is_none())
-        {
-            count("list.row-root".into(), 1);
-        }
+    } else if let Err(reason) = single_row_template(p, id) {
+        count(reason.into(), 1);
     }
     if core::iter::successors(crate::sites::enclosing(p, id), |&n| {
         crate::sites::enclosing(p, n)
