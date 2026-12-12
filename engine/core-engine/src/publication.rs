@@ -1006,6 +1006,26 @@ impl<const SELECT: u32> Sites<SELECT> {
                 insert(sides, exact_scene::Shortcut::new(node), chords);
             }
         }
+        #[cfg(exact_native)]
+        if kind == Kind::Scroll
+            && site.declaration != exact_core_plan::lists::VIEW
+            && self
+                .plan
+                .node(exact_plan::NodesId(site.declaration))
+                .handlers
+                .iter()
+                .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Refresh)
+        {
+            let refreshing = row.properties.flag(PropId::Refreshing as u16) == Some(true);
+            side(
+                sides,
+                exact_scene::FormControl {
+                    node,
+                    flags: 8 | (u32::from(refreshing) << 4),
+                    ..Default::default()
+                },
+            );
+        }
         if kind == Kind::Progress && SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
             state.0 &= !exact_scene::state::VALUED;
             state.1 = 0;

@@ -717,7 +717,12 @@ mod account_tests;
 mod tests;
 
 pub fn form_controls(plan: &exact_plan::Plan) -> bool {
-    native(plan, "Switch") || native(plan, "Range")
+    native(plan, "Switch")
+        || native(plan, "Range")
+        || plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Refresh)
 }
 
 /// Tab roots, form controls and authored hints select the native scene catalogue.

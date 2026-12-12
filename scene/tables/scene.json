@@ -2998,7 +2998,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds"
+        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds, bit 3 has refresh handler, bit 4 refreshing"
       }
     },
     {
@@ -4189,6 +4189,10 @@
     [
       "submit",
       23
+    ],
+    [
+      "refresh",
+      24
     ]
   ],
   "native_field_events": [],

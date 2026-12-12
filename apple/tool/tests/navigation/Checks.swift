@@ -207,9 +207,24 @@ final class NavigationChecks {
                 check(toggle.isOn && slider.isEnabled, "typed switch change")
                 slider.value = 6.7
                 slider.sendActions(for: .valueChanged)
-            default:
+            case 2:
                 check(slider.value == 6.5, "snapped thumb")
                 check(h.views.values.contains { ($0 as? UILabel)?.text == "Values 6.5 and 6.5" }, "input and change")
+                guard let pull = h.views.values.compactMap({ ($0 as? UIScrollView)?.refreshControl }).first else {
+                    check(false, "missing refresh control")
+                    finish()
+                    return
+                }
+                check(!pull.isRefreshing, "initial refresh state")
+                pull.sendActions(for: .valueChanged)
+            case 3:
+                check(h.views.values.contains { ($0 as? UILabel)?.text == "Reloading" }, "refresh handler")
+                check(h.views.values.contains { ($0 as? UIScrollView)?.refreshControl?.isRefreshing == true }, "refresh state")
+                toggle.isOn = false
+                toggle.sendActions(for: .valueChanged)
+            default:
+                check(h.views.values.contains { ($0 as? UILabel)?.text == "Idle" }, "completed refresh")
+                check(h.views.values.contains { ($0 as? UIScrollView)?.refreshControl?.isRefreshing == false }, "spinner stopped")
                 finish()
                 return
             }

@@ -448,6 +448,7 @@ where
                 kind:
                     kind @ (exact_scene::NativeEvent::Load
                     | exact_scene::NativeEvent::Message
+                    | exact_scene::NativeEvent::Refresh
                     | exact_scene::NativeEvent::Submit),
                 value,
                 ..
@@ -458,6 +459,7 @@ where
                 let event_kind = match *kind {
                     exact_scene::NativeEvent::Load => exact_plan::EventKind::Load,
                     exact_scene::NativeEvent::Message => exact_plan::EventKind::Message,
+                    exact_scene::NativeEvent::Refresh => exact_plan::EventKind::Refresh,
                     exact_scene::NativeEvent::Submit => exact_plan::EventKind::Submit,
                     _ => unreachable!(),
                 };

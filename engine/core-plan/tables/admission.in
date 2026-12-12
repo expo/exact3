@@ -300,6 +300,7 @@ admission! {
         ("handlers.event.input", Metadata),
         ("handlers.event.change", Metadata),
         ("handlers.event.submit", Metadata),
+        ("handlers.event.refresh", Metadata),
         ("handlers.event.close", Metadata),
         ("handlers.event.cancel", Metadata),
         ("handlers.event.focus", Metadata),

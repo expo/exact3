@@ -434,6 +434,7 @@ where
                     exact_scene::NativeEvent::Blur => EventKind::Blur,
                     exact_scene::NativeEvent::Contextmenu => EventKind::Contextmenu,
                     exact_scene::NativeEvent::ControlInput => EventKind::Input,
+                    exact_scene::NativeEvent::Refresh => EventKind::Refresh,
                     exact_scene::NativeEvent::ControlChange => EventKind::Change,
                 },
             ),

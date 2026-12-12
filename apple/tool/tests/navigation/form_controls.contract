@@ -2,11 +2,15 @@ routes nav:
   controls "/"
 
 component App:
+  state loading = false
+  action reload:
+    loading = true
   state enabled = false
   state level = 2
   state committed = 0
   action toggle(v: bool):
     enabled = v
+    loading = false
   action move(v: number):
     level = v
   action save(v: number):
@@ -18,4 +22,6 @@ component App:
           h1 "Controls"
         input type="checkbox" switch checked=enabled change=toggle aria-label="Enabled"
         input type="range" value=level min=1 max=10 step=0.5 input=move change=save disabled=(!enabled) aria-label="Level"
+        scroll refresh=reload refreshing=loading height=100:
+          text (loading ? "Reloading" : "Idle")
         text `Values ${level} and ${committed}`

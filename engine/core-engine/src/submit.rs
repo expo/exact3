@@ -428,6 +428,7 @@ where
                         | exact_scene::NativeEvent::ReorderDrop
                         | exact_scene::NativeEvent::Contextmenu
                         | exact_scene::NativeEvent::ControlInput
+                        | exact_scene::NativeEvent::Refresh
                         | exact_scene::NativeEvent::ControlChange
                 ) || field_event(kind);
                 if revision != target.revision
