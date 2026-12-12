@@ -97,6 +97,7 @@ fn seeded_normal_flow_sibling_sizes_do_not_need_the_preceding_line_metrics() {
     admit(&page.replace("\"20\"", "\"30\""), resize);
 
     for unsafe_page in [
+        page.replace("<p>", "<pre>").replace("</p>", "</pre>"),
         page.replace("<p>", "<p data-expected-height=\"12\">"),
         page.replace("<p>", "<p dir=\"rtl\">"),
         format!(r#"<body data-expected-height="40">{page}"#),
