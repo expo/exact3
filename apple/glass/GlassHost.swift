@@ -373,7 +373,7 @@ final class GlassHost {
     // UIKit replaces a filled button’s background on disable. Use the authored
     // fill directly only when the disabled style explicitly preserves it.
     let hasTint = row.tinted != 0 && ((row.tint_light & 0xFF) != 0 || (row.tint_dark & 0xFF) != 0)
-    let keepFill = styled && row.button_style == 4 && hasTint
+    let keepFill = styled && row.button_style == 4
     var config =
       keepFill ? UIButton.Configuration.plain() : buttonConfiguration(for: row.button_style)
     if let snapshot = session.snapshot {
@@ -408,6 +408,7 @@ final class GlassHost {
     #if APPEARANCE
       // Preserve an authored disabled appearance without enabling the control
       if styled {
+        // A nil background color resolves against the view’s current tint in UIKit
         if keepFill { config.background.backgroundColor = config.baseBackgroundColor }
         if let foreground = config.baseForegroundColor {
           let title = config.titleTextAttributesTransformer
