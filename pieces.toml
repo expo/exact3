@@ -437,6 +437,7 @@ grow = [
   [-3, "Defer button changes only after ordering a shared queue handoff (LLP 1226.002 D3)."],
   [14, "Keep gamepad callbacks within their own assignments when controllers swap queues (LLP 1226.002 D3)."],
   [17, "Order a controller joining a queue during another controller’s departure (LLP 1226.002 D3)."],
+  [-1, "Bound outgoing gamepad callbacks by assignments that have delivered input (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

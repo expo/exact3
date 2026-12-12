@@ -619,6 +619,42 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: [], 1: [0]])
   }
 
+  @MainActor static func joinAfterHandoff() {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let other = DispatchQueue(label: "other")
+    a.handlerQueue = old
+    b.handlerQueue = other
+    b.extendedGamepad!.buttonA.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    old.suspend()
+    a.extendedGamepad!.buttonA.setValue(1)
+    // B joins the old queue after its release. Nothing on that queue
+    // can put the release ahead of A’s pending press.
+    let release: @MainActor @Sendable () -> Void = {
+      b.extendedGamepad!.buttonA.setValue(0)
+      other.sync {}
+      b.handlerQueue = old
+    }
+    let observation = a.observe(\.handlerQueue, options: [.new]) { _, _ in
+      MainActor.assumeIsolated { release() }
+    }
+    a.handlerQueue = DispatchQueue(label: "new")
+    observation.invalidate()
+    input.sample()
+    precondition(world.buttons == [1: [0]])
+    old.resume()
+    old.sync {}
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [0: [0], 1: [0]])
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [0: [0], 1: []])
+  }
+
   @MainActor static func overlappingMoves(swap: Bool, unchanged: Bool) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
@@ -856,6 +892,7 @@ struct WorldGamepadsTests {
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: false)
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: true)
     }
+    joinAfterHandoff()
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)

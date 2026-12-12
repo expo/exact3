@@ -142,10 +142,8 @@ final class WorldGamepads {
       for i in changes.indices.reversed() {
         let stamp = changes[i].edge.stamp
         guard let stream = stamp.stream else { continue }
-        if let end = deadlines[stream] {
-          changes[i].at = max(stamp.start.nextUp, min(end, stamp.at))
-        }
-        if stamp.outgoing || deadlines[stream] != nil { deadlines[stream] = changes[i].at }
+        if let end = deadlines[stream] { changes[i].at = min(end, stamp.at) }
+        if stamp.outgoing { deadlines[stream] = changes[i].at }
       }
     }
     changes.sort { ($0.at, $0.edge.stamp.order) < ($1.at, $1.edge.stamp.order) }
@@ -178,7 +176,6 @@ final class WorldGamepads {
     let at: TimeInterval
     let order: UInt64
     var stream: ObjectIdentifier?
-    var start: TimeInterval = 0
     var outgoing = false
 
     static func < (lhs: Stamp, rhs: Stamp) -> Bool {
@@ -192,6 +189,7 @@ final class WorldGamepads {
     fileprivate final class Stream: @unchecked Sendable {
       var last: TimeInterval = 0
       var joined: TimeInterval = 0
+      var floor: TimeInterval = 0
     }
     private let key = DispatchSpecificKey<Stream>()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
@@ -215,11 +213,11 @@ final class WorldGamepads {
             input.beginMove(from: stream, levels: actual)
             return
           }
-          guard let destination, let end = input.finishMove(to: destination, levels: actual)
+          guard let destination, let start = input.finishMove(to: destination, levels: actual)
           else { return }
           old.async { [weak self, weak input] in
             self?.lock.withLock {
-              input?.transfers.removeAll { $0.at == end }
+              input?.transfers.removeAll { $0.start == start }
             }
           }
         }
@@ -254,12 +252,15 @@ final class WorldGamepads {
           // this callback and may turn out to be a no-op.
           input.transfers[i].at = max(move.at, stream.last, at)
         } else {
-          end = move.at
+          // Only a callback already ahead of this one can move its deadline.
+          end = max(move.at, stream.floor)
+          input.transfers[i].at = end
         }
       }
-      stream.last = max(stream.last, min(at, end), start.nextUp)
+      stream.floor = max(stream.floor, start.nextUp)
+      stream.last = max(stream.last, min(at, end), stream.floor)
       return Stamp(
-        at: min(stream.last, end), order: order, stream: ObjectIdentifier(stream), start: start,
+        at: min(stream.last, end), order: order, stream: ObjectIdentifier(stream),
         outgoing: end.isFinite)
     }
 
@@ -323,14 +324,12 @@ final class WorldGamepads {
       transfers.append(Move(stream: stream, start: checkpoint, mask: expected ^ actual))
     }
 
-    // A second controller can join the old queue in a prior observer.
-    // Leave room for its first callback before the outgoing deadline.
-    // Fix that deadline when a callback or the setter first sees the change.
+    // Reserve room before the new assignment for callbacks that another
+    // controller could have queued while this setter was in progress.
     fileprivate func confirmMove(to destination: ButtonClock.Stream) {
       guard let i = assigning, transfers[i].phase == .prior, transfers[i].stream !== destination
       else { return }
       checkpoint = max(transfers[i].at, transfers[i].stream.joined.nextUp)
-      transfers[i].at = checkpoint
       transfers[i].phase = .changed
       destination.joined = max(destination.joined, checkpoint)
     }
@@ -347,7 +346,7 @@ final class WorldGamepads {
       transfers[i].phase = .draining
       transfers[i].mask |= expected ^ actual
       expected = actual
-      return transfers[i].at
+      return transfers[i].start
     }
 
     func listen(_ index: UInt8, to source: Source) {
