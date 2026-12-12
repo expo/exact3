@@ -169,18 +169,19 @@ export function withoutAssets(source) {
   assert(!/(?<!`)\bASSETS\b(?!`)/.test(out), 'an engine ASSETS gate has no deletable form; fix: write it as a guarded statement, value or object');
   return out;
 }
+const disabledFlag = flag => function value(node) {
+  if (node?.type === 'Identifier' && node.name === flag) return false;
+  if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
+  if (node?.type === 'LogicalExpression') {
+    const a = value(node.left), b = value(node.right);
+    if (node.operator === '&&' && (a === false || b === false)) return false;
+    if (node.operator === '||' && (a === true || b === true)) return true;
+  }
+};
 /** Deletes engine-only embed branches before any authored text is inserted. */
 export function withoutEmbed(source) {
   const edits = [];
-  const value = node => {
-    if (node?.type === 'Identifier' && node.name === 'EMBED') return false;
-    if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
-    if (node?.type === 'LogicalExpression') {
-      const a = value(node.left), b = value(node.right);
-      if (node.operator === '&&' && (a === false || b === false)) return false;
-      if (node.operator === '||' && (a === true || b === true)) return true;
-    }
-  };
+  const value = disabledFlag('EMBED');
   const walk = node => {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'IfStatement' && value(node.test) === false) { edits.push([node.start, node.end, node.alternate ? source.slice(node.alternate.start, node.alternate.end) : '']); return; }
@@ -196,33 +197,19 @@ export function withoutEmbed(source) {
 function withoutFlag(source, flag, tag) {
   source = source.replace(new RegExp(`/\\* ${tag} \\*/[\\s\\S]*?/\\* ${tag}_END \\*/\\s*`, 'g'), '');
   const edits = [];
-  const value = node => {
-    if (node?.type === 'Identifier' && node.name === flag) return false;
-    if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
-    if (node?.type === 'LogicalExpression') {
-      const a = value(node.left), b = value(node.right);
-      if (node.operator === '&&' && (a === false || b === false)) return false;
-      if (node.operator === '||' && (a === true || b === true)) return true;
-    }
-  };
+  const value = disabledFlag(flag);
   const walk = node => {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'ExportNamedDeclaration' && node.declaration?.declarations?.some(d => d.id.name === flag)) { edits.push([node.start, node.end, `export const ${flag} = false;`]); return; }
-    if (node.type === 'IfStatement') {
+    if (node.type === 'IfStatement' || node.type === 'ConditionalExpression') {
       const v = value(node.test);
       if (v === false) { edits.push([node.start, node.end, node.alternate ? source.slice(node.alternate.start, node.alternate.end) : '']); return; }
-      if (v === true) { edits.push([node.start, node.end, source.slice(node.consequent.start, node.consequent.end)]); return; }
-    }
-    if (node.type === 'ConditionalExpression') {
-      const v = value(node.test);
-      if (v === false) { edits.push([node.start, node.end, source.slice(node.alternate.start, node.alternate.end)]); return; }
       if (v === true) { edits.push([node.start, node.end, source.slice(node.consequent.start, node.consequent.end)]); return; }
     }
     if (node.type === 'LogicalExpression') {
       const a = value(node.left), b = value(node.right);
       if (node.operator === '&&' && (a === false || b === false)) { edits.push([node.start, node.end, 'false']); return; }
-      if (node.operator === '&&' && a === true) { edits.push([node.start, node.end, source.slice(node.right.start, node.right.end)]); return; }
-      if (node.operator === '||' && a === false) { edits.push([node.start, node.end, source.slice(node.right.start, node.right.end)]); return; }
+      if ((node.operator === '&&' && a === true) || (node.operator === '||' && a === false)) { edits.push([node.start, node.end, source.slice(node.right.start, node.right.end)]); return; }
       if (node.operator === '||' && b === false) { edits.push([node.start, node.end, source.slice(node.left.start, node.left.end)]); return; }
     }
     for (const child of Object.values(node)) if (Array.isArray(child)) child.forEach(walk); else if (child && typeof child === 'object') walk(child);
@@ -346,18 +333,31 @@ async function checkOutput(root, written, commands) {
   for (const [name, directory] of entries.toSorted((a, b) => Number(a[1]) - Number(b[1]))) assert(directory ? [...written].some(file => file.startsWith(name + sep)) : written.has(name), `${name} was not written by this build; fix: remove it from the delivery directory`);
   for (const [name, directory] of entries) if (!directory) assertNoSubscriber(name, await readFile(join(root, name)), commands);
 }
-export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExports, workerExports) {
+export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExports, workerExports, { devices, bridge } = {}) {
   const exportsOf = code => new Set([...[...code.matchAll(/export\s*\{([^}]+)\}/g)].flatMap(m => m[1].split(',').map(s => s.trim().split(/\s+as\s+/).at(-1))), ...[...code.matchAll(/export\s+(?:async\s+)?(?:function|const|let|var|class)\s+(\w+)/g)].map(m => m[1])]);
-  for (const [file, code] of [['host.mjs', hostCode], ['worker.mjs', workerCode]]) assertNoSubscriber(file, code);
-  for (const [file, code, names] of [['host.mjs', hostCode, hostExports], ['worker.mjs', workerCode, workerExports]]) {
-    const got = exportsOf(code), miss = names.filter(n => !got.has(n));
-    assert.deepEqual(miss, [], `${file} lost exports after minification: ${miss.join(', ')}`);
-  }
   const strip = code => { const out = code.replace(/\{start:\{[^}]+\}(?:,[a-zA-Z_$]\w*:\{[^}]*\})+\}/, '{}'); assert(out !== code, 'protocol table not found in bundle'); return out; };
   const use = (code, k) => new RegExp(`(?<!\\.)\\.${k}\\b|[{,]\\s*${k}\\s*:|(?<!\\$)\\{\\s*${k}\\s*\\}`).test(code);
-  const fields = [...new Set(Object.values(messages).flatMap(m => Object.keys(m)))], names = Object.keys(messages);
-  for (const [file, body, need] of [['host.mjs', strip(hostCode), names.filter(n => n !== 'reply')], ['worker.mjs', strip(workerCode), names]]) {
-    const miss = [...need.filter(m => !new RegExp(`['"\`]${m}['"\`]`).test(body)), ...fields.filter(f => !use(body, f))];
+  for (const [file, code, names] of [['host.mjs', hostCode, hostExports], ['worker.mjs', workerCode, workerExports]]) {
+    assertNoSubscriber(file, code);
+    const got = exportsOf(code), lost = names.filter(n => !got.has(n));
+    assert.deepEqual(lost, [], `${file} lost exports after minification: ${lost.join(', ')}`);
+    const host = file === 'host.mjs', body = strip(code);
+    // Device bindings replace the page's input requests. A bridge still sends typed messages through input.
+    const rows = Object.keys(messages).filter(m => !(host && devices && !bridge && m === 'input'));
+    const fields = [...new Set(rows.flatMap(m => Object.keys(messages[m])))];
+    const used = m => new RegExp(`['"\`]${m}['"\`]`).test(body);
+    const miss = [...rows.filter(m => !(host && m === 'reply') && !used(m)), ...fields.filter(f => !use(body, f))];
+    // Physical events, bridge actions and typed sends can share a message name. Check each call separately.
+    const physical = devices ? /\(['"`]device['"`],\{event:(?:[\w$]+|\{\.\.\.[\w$]+,world:[\w$]+\}),at:Number\.isFinite/ : /\(['"`]input['"`],\{kind:[\w$]+,at:/;
+    if (host && !physical.test(body)) miss.push(devices ? 'device.event/at' : 'input.kind/at');
+    const action = devices ? /\(['"`]device['"`],\{event:\{(?:world:[\w$]+,)?name:['"`]Action['"`][^}]*\},at:/ : /\(['"`]input['"`],\{kind:\{name:[\w$]+\?['"`]Pressed['"`][^}]*\},at:/;
+    if (host && bridge && !action.test(body)) miss.push(devices ? 'action device.event/at' : 'action input.kind/at');
+    if (host && bridge && !/\(['"`]input['"`],\{kind:\{name:['"`]Message['"`][^}]*\}\},at:/.test(body)) miss.push('send input.kind/at');
+    const dispatch = m => body.split(new RegExp(`\\bcase\\s*['"\`]${m}['"\`]:`))[1]?.split(/\bcase\b/)[0] ?? '';
+    if (!host && !/\.at\b.*?\bkind:[\w$]+\.kind\b/s.test(dispatch('input'))) miss.push('input.kind/at');
+    if (!host && devices && !/\.event\b.*?\.at\b/s.test(dispatch('device'))) miss.push('device.event/at');
+    const pointer = host ? /['"`]pointerWanted['"`][^;]*?\.value,[\w$]+\.world\b/ : /['"`]pointerWanted['"`],\{value:[\w$]+,world:/;
+    if (messages.pointerWanted && !pointer.test(body)) miss.push('pointerWanted.value/world');
     assert.deepEqual(miss, [], `${file} lost message names or fields after minification: ${miss.join(', ')}`);
   }
 }
@@ -732,7 +732,7 @@ export async function build(argv = process.argv) {
     await writeFile(`${dist}/index.html`, prodHtml);
     for (const bundle of [hostB, workerB, ...(heard ? [workletB] : [])]) { const emitted = bundle.chunks.map(c => c.file); for (const c of bundle.chunks) { assertMinifiedJs(c.file, c.code, emitted); if (files.includes(c.file)) assert.equal(await readFile(`${dist}/${c.file}`, 'utf8'), c.code, `${c.file} differs between entry bundles`); else { await writeFile(`${dist}/${c.file}`, c.code); files.push(c.file); } } }
     assertWorkerWasmUrl(workerB.main.code, false);
-    if (!unpreserved) assertDeliveryPreserved(hostB.chunks.map(c => c.code).join('\n'), workerB.chunks.map(c => c.code).join('\n'), messages, hostExports, ['bindEncoder', 'encodeWire', 'decodeReplies', 'decodeReport', 'encode', 'input', 'argumentsShape', 'seed']);
+    if (!unpreserved) assertDeliveryPreserved(hostB.chunks.map(c => c.code).join('\n'), workerB.chunks.map(c => c.code).join('\n'), messages, hostExports, ['bindEncoder', 'encodeWire', 'decodeReplies', 'decodeReport', 'encode', 'input', 'argumentsShape', 'seed'], { devices: game.devices, bridge });
     for (const [kind, absent, optional] of [['sound', !heard, soundFiles], ['assets', !game.assets, ['assets.mjs']], ['embed', !game.embed, ['embed.mjs', 'plain.mjs']], ['osText', !game.osText, ['os-text.mjs']], ['timestamps', !timestamps, []], ['compute', !compute, []]]) if (absent && !unpreserved) for (const [entry, shipped] of [[game.embed ? ['./host.mjs', './embed.mjs'] : './host.mjs', hostB], ['./worker.mjs', workerB]]) {
       const sources = { ...prodSources }; for (const [name, [gatedText, bareText]] of Object.entries(bare[kind])) { assert(sources[name].includes(gatedText)); sources[name] = sources[name].replace(gatedText, () => bareText); }
       for (const name of optional) delete sources[`./${name}`];
