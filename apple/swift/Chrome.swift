@@ -39,8 +39,13 @@ private final class ChromeBarCache {
     entries[ObjectIdentifier(controller)] = Entry(controller: controller, signature: sig)
   }
 
-  func removeSignature(for controller: UIViewController) -> ChromeBarSignature? {
-    entries.removeValue(forKey: ObjectIdentifier(controller))?.signature
+  func removeItems(for controller: UIViewController, route: UInt32) {
+    guard let old = signature(for: controller) else { return }
+    entries[ObjectIdentifier(controller)] = nil
+    for item in old.leading + old.trailing where routeOfItem[item.id] == route {
+      itemsByNode[item.id] = nil
+      routeOfItem[item.id] = nil
+    }
   }
 
   func prune(liveControllers: Set<ObjectIdentifier>, liveNodes: Set<UInt32>) {
@@ -147,14 +152,7 @@ extension SessionView {
   ) {
     let cache = ChromeBarCache.ensure(on: self)
     guard let chrome, chrome.bar != 2, chrome.header != 0 else {
-      if let old = cache.removeSignature(for: controller) {
-        for item in old.leading + old.trailing {
-          if cache.routeOfItem[item.id] == routeNode {
-            cache.itemsByNode.removeValue(forKey: item.id)
-            cache.routeOfItem.removeValue(forKey: item.id)
-          }
-        }
-      }
+      cache.removeItems(for: controller, route: routeNode)
       if controller.navigationItem.leftItemsSupplementBackButton {
         controller.navigationItem.leftItemsSupplementBackButton = false
       }
@@ -201,14 +199,7 @@ extension SessionView {
       leading: leadingRows.map { itemKey($0.0, $0.1) },
       trailing: trailingRows.map { itemKey($0.0, $0.1) })
     guard cache.signature(for: controller) != sig else { return }
-    if let old = cache.signature(for: controller) {
-      for item in old.leading + old.trailing {
-        if cache.routeOfItem[item.id] == routeNode {
-          cache.itemsByNode.removeValue(forKey: item.id)
-          cache.routeOfItem.removeValue(forKey: item.id)
-        }
-      }
-    }
+    cache.removeItems(for: controller, route: routeNode)
     cache.setSignature(sig, for: controller)
     func makeBarItem(_ item: ChromeBarItemKey) -> UIBarButtonItem? {
       let id = item.id

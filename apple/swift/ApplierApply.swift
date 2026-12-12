@@ -422,6 +422,12 @@ extension SessionView {
             continue
           }
         }
+        #if APPEARANCE
+          if stacked.contains(c), views[cid] is SceneScroll {
+            expand(paintOrdered(kids), into: &ordered)
+            continue
+          }
+        #endif
         expand(kids, into: &ordered)
       }
     }

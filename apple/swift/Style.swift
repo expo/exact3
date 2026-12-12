@@ -282,7 +282,14 @@ extension SessionView {
           ?? .systemBackground
       }
     #endif
-    let z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
+    // UIKit interleaves its own edge effects with the scrolling content.
+    // Order scroll children as siblings so their ranks cannot lift them above those effects.
+    var z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
+    if z != 0, let parent = UInt32(exactly: snapshot.parent(id)),
+      let node = snapshot.node(parent), node.flags & SceneFlag.scrolls != 0
+    {
+      z = 0
+    }
     #if NAVIGATION
       if let navView = navigation[id]?.view, navView.layer.zPosition != z {
         navView.layer.zPosition = z
@@ -393,6 +400,16 @@ extension SessionView {
     clipBoxCorners(id, layer)
     boxShadowFaceHook(self, id)
   }
+  func paintOrdered(_ children: [UInt32]) -> [UInt32] {
+    guard let snapshot, !paintOrderNodes.isEmpty, children.count > 1,
+      children.contains(where: paintOrderNodes.contains)
+    else { return children }
+    return children.sorted {
+      let x: ExactScenePaintOrder? = snapshot.row($0, .paintorder)
+      let y: ExactScenePaintOrder? = snapshot.row($1, .paintorder)
+      return (x?.rank ?? 0) < (y?.rank ?? 0)
+    }
+  }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
     var (seen, result) = (Set<UInt32>(), [UInt32]())
@@ -403,19 +420,7 @@ extension SessionView {
     while let id = stack.popLast() {
       guard seen.insert(id).inserted else { continue }
       result.append(id)
-      let raw = snapshot.children(id)
-      if !paintOrderNodes.isEmpty && raw.count > 1 && raw.contains(where: paintOrderNodes.contains)
-      {
-        let children = raw.enumerated().sorted { a, b in
-          let x: ExactScenePaintOrder? = snapshot.row(a.element, .paintorder)
-          let y: ExactScenePaintOrder? = snapshot.row(b.element, .paintorder)
-          return (x?.rank ?? 0) == (y?.rank ?? 0)
-            ? a.offset < b.offset : (x?.rank ?? 0) < (y?.rank ?? 0)
-        }.map { $0.element }
-        stack.append(contentsOf: children.reversed())
-      } else if !raw.isEmpty {
-        stack.append(contentsOf: raw.reversed())
-      }
+      stack.append(contentsOf: paintOrdered(snapshot.children(id)).reversed())
     }
     return result
   }
