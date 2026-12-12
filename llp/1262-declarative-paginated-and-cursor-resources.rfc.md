@@ -136,10 +136,9 @@ Transitions:
 
 ## 4. Measurement
 
-The core keeps one chunk per committed page. A direct keyed list over pages or the complete `map(p => p.items).flat()` expression consumes just the appended chunk. The key must depend only on its own item and position and remain unique. Duplicate keys take the ordinary numbering path. A reader asking for the entire list materializes it lazily, once for the draft. A refused turn discards its draft.
+The core keeps one chunk per committed page. A direct keyed list over pages or the complete `map(p => p.items).flat()` expression consumes just the appended chunk. The fast path accepts unique, straight-line keys that read only their own item and position. Duplicate keys take the ordinary numbering path. A reader asking for the entire list materializes it lazily, once for the draft. A refused turn discards its draft.
 
 `engine/core-plan/src/state/list/work_tests/page_tests.rs` compares a ten-page feed with a forced full-list slice. It checks visits, key comparisons, mounted row identity and the window position, including an empty page and a refresh.
-
 
 1. **Zero-cost gate (`P9`):** `apps/hello` executable bytes (Apple) and gzip/Brotli bytes (Web) change by `0 B`.
 2. **Authoring simplification:** `apps/shop/app.contract` pagination code drops from ~90 lines / 8 state slots / 2 mutations / 8 actions to two `resource ... pages` declarations + `more`/`retry`/`refresh` calls, passing `apps/shop/shop.test.mjs` and `cargo test -p exact-core-engine` with zero regressions.

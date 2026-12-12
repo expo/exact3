@@ -229,3 +229,18 @@ fn appending_pages_keeps_eager_index_keys_in_place() {
         }
     }
 }
+
+#[test]
+fn appending_a_page_through_default_list_cells_keeps_the_window() {
+    let source = FEED.replace("listStyle=\"none\" ", "");
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&p);
+    let id = s.target("list").unwrap();
+    deliver(&mut s, 0..64, 1);
+    settle(&mut s, id, 240.);
+    let mounted = rows(&s, id);
+    s.action(ActionsId(0), &[]).unwrap();
+    deliver(&mut s, 64..96, 2);
+    assert_eq!(s.list(id).unwrap().len(), 96);
+    assert_eq!(rows(&s, id), mounted);
+}

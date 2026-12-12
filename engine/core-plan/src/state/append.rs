@@ -43,7 +43,7 @@ pub(super) fn appended(
     let Some((cell, suffix)) = book.page_suffix(p, region, questions, len) else {
         return Ok(None);
     };
-    let forest = crate::tabs::forest(program.program)?;
+    let forest = crate::tabs::forest(crate::lists::cells::authored(program.program))?;
     let found = forest.appended(region, p, scope, kept, len, bytes, suffix)?;
     if found.is_some() {
         if let Some(reads) = scope.reads() {
