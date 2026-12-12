@@ -604,9 +604,16 @@ fn numeric_grid_lines_admit_literals_and_closed_choices() {
 
 #[test]
 fn grid_column_choices_require_every_template() {
-    let plan = compile(include_str!("fixtures/grid-columns.contract"));
+    let mut plan = compile(include_str!("fixtures/grid-columns.contract"));
     let missing = admit(&plan).unwrap().missing;
     assert!(missing.is_empty(), "{missing:?}");
+    plan.derives[0].unsettled = true;
+    let missing = admit(&plan).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
     for value in [
         r#"(right ? "[start] 1fr" : "40px 120px")"#,
         r#"(right ? "repeat(4097, 1fr)" : "40px 120px")"#,

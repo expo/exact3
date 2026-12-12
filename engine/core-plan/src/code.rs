@@ -376,7 +376,13 @@ pub(crate) fn string_choice<'a>(
     b: &exact_plan::BindingsRow,
 ) -> Option<[(u32, &'a str); 2]> {
     let expr = match crate::direct(p.code(b.expr), Opcode::LoadDerive) {
-        Some(id) => p.derives.get(id as usize)?.body,
+        // A component argument can replace the body of an at-read derive.
+        Some(id) => {
+            p.derives
+                .get(id as usize)
+                .filter(|row| !row.unsettled)?
+                .body
+        }
         None => b.expr,
     };
     let (steps, ret) = domain::decode(p.code(expr))?;
