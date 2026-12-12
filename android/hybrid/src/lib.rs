@@ -79,8 +79,8 @@ const MASK_ALL: u8 = 0xFF;
 /// matching the Contract parser's 256-level nesting bound (`contract/syntax/src/parser.rs`).
 const MAX_SCENE_DEPTH: usize = 256;
 
-/// Wire flag bit (`1 << 25`) carrying `Snapshot::navigation_covered(id)` so the Android
-/// renderer hides covered route entries without hiding visible authored `inert=true` subtrees.
+/// The canvas skips this subtree. Descendants can outlive the cover without another
+/// geometry update, so only its root carries this flag.
 pub const FLAG_COVERED: u32 = 1 << 25;
 
 /// Wire flag bit (`1 << 26`) marking a native `<dialog>` / `role="alertdialog"` root node so the
@@ -99,7 +99,7 @@ pub struct Session {
     transport: QueueTransport,
     pub(crate) snapshot: Snapshot,
     pub(crate) roots: Vec<u32>,
-    pub(crate) prev_inert: BTreeSet<u32>,
+    pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: HashMap<u32, (u32, u32)>,
     pub(crate) sent_nodes: HashMap<u32, u32>,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
@@ -245,7 +245,7 @@ impl Session {
             transport: QueueTransport::new(),
             snapshot: Snapshot::default(),
             roots: Vec::new(),
-            prev_inert: BTreeSet::new(),
+            cover_roots: BTreeSet::new(),
             prev_quiet: HashMap::new(),
             sent_nodes: HashMap::with_capacity(512),
             sent_children: HashMap::with_capacity(256),
@@ -645,22 +645,14 @@ impl Session {
         self.sent_children.clear();
         #[cfg(all(exact_native, exact_scene_admission))]
         self.sent_schemes.clear();
-        let mut node_ids: Vec<(u32, u8)> = Vec::new();
-        let mut seen: BTreeSet<u32> = BTreeSet::new();
-        let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
-        while let Some(id) = stack.pop() {
-            if seen.insert(id) {
-                node_ids.push((id, MASK_ALL));
-                #[cfg(all(exact_native, exact_scene_admission))]
-                if let Some((scope, _)) = self.snapshot.row::<ColourScope>(id) {
-                    if scope.scheme != ScopeScheme::Inherit as u32 {
-                        self.sent_schemes.insert(id, scope.scheme);
-                    }
-                }
-                if let Some(item) = self.snapshot.item(id) {
-                    for &c in item.children.iter().rev() {
-                        stack.push(c);
-                    }
+        self.cover_roots = self.snapshot.cover_roots().collect();
+        let mut node_ids = Vec::new();
+        for id in self.snapshot.all_reading_order() {
+            node_ids.push((id, MASK_ALL));
+            #[cfg(all(exact_native, exact_scene_admission))]
+            if let Some((scope, _)) = self.snapshot.row::<ColourScope>(id) {
+                if scope.scheme != ScopeScheme::Inherit as u32 {
+                    self.sent_schemes.insert(id, scope.scheme);
                 }
             }
         }
@@ -740,16 +732,7 @@ impl Session {
             }
         }
 
-        // Track entry roots whose covered or inert state flipped so hidden routes and authored
-        // inert changes update cleanly.
-        let mut now_inert = BTreeSet::new();
-        for (entry, _) in self.snapshot.entries() {
-            if entry.node != 0
-                && (self.snapshot.inert(entry.node) || self.snapshot.navigation_covered(entry.node))
-            {
-                now_inert.insert(entry.node);
-            }
-        }
+        let covered = self.snapshot.cover_roots().collect();
         #[cfg(all(exact_native, exact_dialogs))]
         let flipped_dialogs = self
             .dialogs
@@ -769,7 +752,7 @@ impl Session {
         };
 
         if !whole {
-            for &id in self.prev_inert.symmetric_difference(&now_inert) {
+            for &id in self.cover_roots.symmetric_difference(&covered) {
                 add_mask(id, MASK_GEOM);
             }
             #[cfg(all(exact_native, exact_dialogs))]
@@ -900,7 +883,7 @@ impl Session {
                 }
             }
         }
-        self.prev_inert = now_inert;
+        self.cover_roots = covered;
 
         self.roots.clear();
         let root_count = (rev.header.roots as usize).min(rev.children.len());
@@ -1096,17 +1079,14 @@ impl Session {
                 let is_dialog_root = self.dialogs.hidden_roots.contains(&id);
                 #[cfg(not(all(exact_native, exact_dialogs)))]
                 let is_dialog_root = false;
+                let covered = self.cover_roots.contains(&id);
                 let wire_flags = n.flags
                     | (u32::from(ax & state::SELECTED != 0) << 20)
                     | (u32::from(ax & state::CHECKED != 0) << 21)
                     | (u32::from(ax & state::PRESSED != 0) << 22)
                     | (u32::from(ax & state::EXPANDED != 0) << 23)
                     | (u32::from(ax & state::HIDDEN != 0) << 24)
-                    | if self.snapshot.navigation_covered(id) {
-                        FLAG_COVERED
-                    } else {
-                        0
-                    }
+                    | if covered { FLAG_COVERED } else { 0 }
                     | if is_dialog_root { FLAG_DIALOG_ROOT } else { 0 };
                 let wire_kind = if n.kind == Kind::Video as u32 {
                     KIND_VIDEO
@@ -1132,7 +1112,7 @@ impl Session {
                 push_f32(&mut buf, n.y);
                 push_f32(&mut buf, n.width);
                 push_f32(&mut buf, n.height);
-                buf.push(u8::from(self.snapshot.inert(id)));
+                buf.push(u8::from(covered || self.snapshot.authored_inert(id)));
             }
 
             if mask & MASK_PAINT != 0 {

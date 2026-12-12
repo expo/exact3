@@ -1,5 +1,15 @@
 use super::*;
-use exact_engine_api::{EnvViewport, InsetViewport, SafeAreaInsets, ViewportSample};
+use exact_engine_api::{
+    ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
+};
+
+/// Layout policy declared by the document's first interactive-widget binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardPolicy {
+    ResizeContent,
+    ResizeVisual,
+    Overlay,
+}
 
 fn to_core_segment(s: exact_engine_api::SegmentRect) -> exact_core::layout_seam::SegmentRect {
     exact_core::layout_seam::SegmentRect {
@@ -49,6 +59,7 @@ pub(super) fn to_core_env(sample: &ViewportSample) -> exact_core::layout_seam::L
         regions: to_core_regions(sample.regions),
         fold: to_core_fold(sample.fold),
         keyboard_height: sample.keyboard_height,
+        keyboard_gap: 0.,
     }
 }
 
@@ -105,6 +116,133 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Supply a mounted route's allocation, or withdraw it to resume projected sizing.
+    pub fn update_owner(&mut self, owner: ContentOwnerId, report: Option<OwnerSample>) -> Verdict {
+        let next = if let Some(sample) = report {
+            if sample.cover > 1 {
+                return Verdict::AppRefused;
+            }
+            let a = sample.safe_area;
+            let Some(block) = exact_core_plan::OwnerBlock::from_points(
+                sample.width,
+                sample.height,
+                [a.top, a.right, a.bottom, a.left],
+                sample.cover == 1,
+            ) else {
+                return Verdict::AppRefused;
+            };
+            Some(block)
+        } else {
+            None
+        };
+        self.drain();
+        let Some(session) = &mut self.session else {
+            return Verdict::Idle;
+        };
+        let Some(slot) = session.shown_target(&self.view.numbers, owner.node, owner.generation)
+        else {
+            return Verdict::AppRefused;
+        };
+        let reader = session.reader();
+        let Some(row) = reader.get(slot) else {
+            return Verdict::AppRefused;
+        };
+        if row.layout.and_then(|l| l.parent).is_none()
+            || !matches!(
+                row.properties
+                    .owned(exact_core::scene_delta::StringProperty::NavigationKey),
+                Ok(Some(_))
+            )
+        {
+            return Verdict::AppRefused;
+        }
+        let epoch = reader.epoch();
+        let modal_route = self
+            .view
+            .scene
+            .snapshot()
+            .rows::<exact_scene::Entry>()
+            .values()
+            .find(|(entry, _)| entry.node == owner.node && entry.modal_group != 0)
+            .map(|(entry, _)| entry.route);
+        match session.update_owner(slot, next, modal_route) {
+            Ok(true) if session.reader().epoch() != epoch => {
+                self.view.status.changed(false);
+                Verdict::Accepted
+            }
+            Ok(_) => Verdict::Idle,
+            Err(_) => Verdict::CommitRefused,
+        }
+    }
+
+    pub fn keyboard_policy(&self) -> Option<KeyboardPolicy> {
+        let binding = self.plan.bindings.iter().find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_core_plan::vocab::PropId::InteractiveWidget as u16
+        })?;
+        match exact_core_plan::literal_value(&self.plan, &binding)?.as_str()? {
+            "resizes-content" => Some(KeyboardPolicy::ResizeContent),
+            "resizes-visual" => Some(KeyboardPolicy::ResizeVisual),
+            "overlays-content" => Some(KeyboardPolicy::Overlay),
+            _ => None,
+        }
+    }
+
+    /// Query only a scroll port in the published scene, including a revision being applied.
+    pub fn scroll_terms(&self, revision: u64, node: u32) -> Option<exact_engine_api::ScrollTerms> {
+        if self.view.status.dirty() || self.view.status.recovering() || revision == 0 {
+            return None;
+        }
+        let snapshot = self.view.scene.snapshot();
+        let item = snapshot.item(node)?;
+        if snapshot.header.revision != revision || item.node.flags & exact_scene::flag::SCROLLS == 0
+        {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, item.node.generation)?;
+        let env = self.window.layout_env();
+        let document = exact_core_plan::OwnerBlock::from_points(
+            env.viewport[0],
+            env.viewport[1],
+            env.safe_area,
+            true,
+        )?;
+        let (overlap, reach, gap) = session.port_observation(slot, Some(document))?;
+        let mut keyboard = SafeAreaInsets::default();
+        if env.keyboard_height > 0. && self.keyboard_policy() == Some(KeyboardPolicy::ResizeVisual)
+        {
+            keyboard.bottom = (env.keyboard_height - gap as f32 / 64.).max(0.);
+        }
+        let points = |edges: [i32; 4]| {
+            let [top, right, bottom, left] = edges.map(|v| v as f32 / 64.);
+            SafeAreaInsets {
+                top,
+                right,
+                bottom,
+                left,
+            }
+        };
+        Some(exact_engine_api::ScrollTerms {
+            reach: points(reach),
+            overlap: points(overlap),
+            keyboard,
+        })
+    }
+
+    /// Current local observation for a mounted box under a reported route.
+    pub fn local_safe_area(&self, target: ContentOwnerId) -> Option<SafeAreaInsets> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, target.node, target.generation)?;
+        let [top, right, bottom, left] = session.local_safe_area(slot)?.map(|v| v as f32 / 64.);
+        Some(SafeAreaInsets {
+            top,
+            right,
+            bottom,
+            left,
+        })
+    }
+
     #[cfg(not(exact_core_no_std))]
     pub(super) fn resize_recorded_viewport(
         &mut self,
@@ -314,8 +452,18 @@ where
     /// rolling back all copies (`LayoutEnv`, `exactViewport()`, and split geometry) on refusal
     /// (`LLP 1245.000` S1).
     pub fn resize_with_sample(&mut self, sample_in: ViewportSample) -> Verdict {
+        let gap = self
+            .window
+            .env
+            .as_deref()
+            .map_or(0., |b| b.env.keyboard_gap);
+        self.resize_placed(sample_in, gap)
+    }
+
+    /// Commit the host measurement and the clearance already supplied by placement together.
+    pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
         self.log.resize_refused = None;
-        if sample_in.validate().is_err() {
+        if !gap.is_finite() || gap < 0. || sample_in.validate().is_err() {
             return Verdict::AppRefused;
         }
         let viewport = sample_in.viewport();
@@ -327,7 +475,8 @@ where
                 return Verdict::AppRefused;
             }
         };
-        let core_env = to_core_env(&sample_in);
+        let mut core_env = to_core_env(&sample_in);
+        core_env.keyboard_gap = gap.min(sample_in.keyboard_height);
         let Some(next_insets) = core_env.safe_area_units() else {
             return Verdict::AppRefused;
         };

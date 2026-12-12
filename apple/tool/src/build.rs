@@ -126,6 +126,7 @@ pub mod account_origin;
 mod auth;
 mod canvas;
 mod delivery;
+pub mod native_views;
 mod sdui;
 mod world;
 mod world_target;
@@ -141,7 +142,8 @@ pub use core_product::{
     build_target_dynamic_core_archive, build_tier2, core_archive_recipe, CoreArchivePlan,
 };
 pub mod dev_host;
-mod images;
+pub(crate) mod images;
+pub use images::plan_uses_image_load;
 mod origin;
 mod origin_product;
 pub use origin_product::{
@@ -152,7 +154,7 @@ mod products;
 use products::app_product;
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
-    compile_app, product_directory,
+    compile_app, compile_app_from, product_directory,
 };
 mod paths;
 use paths::{list_fixtures, source_paths};
@@ -506,6 +508,8 @@ fn build_at(
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let mut video = false;
+    let mut image_load = false;
+    let mut native_views = false;
     let mut select_control = false;
     let mut material = false;
     let mut box_shadow = false;
@@ -538,6 +542,7 @@ fn build_at(
     let mut nav_chrome = resident.is_some();
     let mut hrefs = resident.is_some();
     let mut viewport = resident.is_some();
+    let mut keyboard_host = false;
     let mut gestures = false;
     let mut ibex_carrier = false;
     let mut companion = false;
@@ -608,6 +613,13 @@ fn build_at(
         if video {
             sources.push(root().join("apple/video/VideoView.swift"));
         }
+        let (has_native_views, app_native_sources) =
+            native_views::select(&plan, app_dir, canvas, resident.is_some())?;
+        native_views = has_native_views;
+        if native_views {
+            sources.push(root().join("apple/native-views/NativeViewHost.swift"));
+            sources.extend(app_native_sources);
+        }
         let uses_select = exact_core_link::plan_uses_select(&plan);
         select_control = !canvas && (resident.is_some() || dynamic_core || uses_select);
         if select_control {
@@ -655,6 +667,8 @@ fn build_at(
         }
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
+        image_load =
+            images && ((resident.is_some() && !canvas) || images::plan_uses_image_load(&plan));
         accessibility =
             resident.is_some() || dynamic_core || crate::selection::accessibility(&plan);
         test_identifiers =
@@ -681,9 +695,12 @@ fn build_at(
             sources.push(root().join("apple/swift/Head.swift"));
         }
         hrefs |= crate::selection::hrefs(&plan);
-        let fold_env = resident.is_some() || crate::selection::fold_env(&plan);
+        let owner = swift_hooks::owner_policy(&plan);
+        let fold_env = owner.enabled || resident.is_some() || crate::selection::fold_env(&plan);
         viewport |= crate::selection::viewport(&plan) || fold_env;
-        nav_chrome |= crate::selection::navigation_chrome(&plan) || native_tab_bar;
+        nav_chrome |= crate::selection::navigation_chrome(&plan)
+            || native_tab_bar
+            || (owner.enabled && owner.routed);
         if hrefs {
             sources.push(root().join("apple/swift/Href.swift"));
         }
@@ -711,6 +728,10 @@ fn build_at(
         alerts |= dialog_commands || crate::selection::alerts(&plan);
         accessibility |= alerts;
         field = resident.is_some() || dynamic_core || crate::selection::native(&plan, "Field");
+        keyboard_host = field || fold_env || native_views;
+        if keyboard_host {
+            sources.push(root().join("apple/swift/KeyboardHost.swift"));
+        }
         let textarea =
             field && (resident.is_some() || dynamic_core || crate::selection::textarea(&plan));
         field_policy = resident.is_some() || crate::selection::field_policy(&plan);
@@ -750,7 +771,15 @@ fn build_at(
         gestures = swift_hooks::plan_uses_gestures(&plan) || swift_hooks::plan_uses_reorder(&plan);
         own.set_gestures(gestures);
         let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
-        if alerts || hrefs || canvas_field_events || field_keys || hover || gesture_commits {
+        if alerts
+            || hrefs
+            || canvas_field_events
+            || field_keys
+            || hover
+            || gesture_commits
+            || native_views
+            || image_load
+        {
             sources.push(root().join("apple/swift/NativeInput.swift"));
         }
         native_hints |= crate::selection::native_hints(&plan)
@@ -765,11 +794,13 @@ fn build_at(
             || hover
             || gestures
             || video
+            || native_views
             || select_control
             || material
             || box_shadow
             || transform
-            || native_tab_bar;
+            || native_tab_bar
+            || image_load;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
         }
@@ -786,6 +817,9 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         navigation = router || dynamic_core;
+        if owner.enabled && navigation {
+            sources.push(root().join("apple/swift/ContentOwners.swift"));
+        }
         own.register(
             &plan,
             navigation,
@@ -883,6 +917,8 @@ fn build_at(
             && !hrefs
             && !gestures
             && !video
+            && !native_views
+            && !image_load
             && !select_control
             && !material
             && !box_shadow
@@ -975,14 +1011,7 @@ fn build_at(
             registry += &image_swift;
         }
         if images {
-            sources.extend(
-                ["ImageLoader", "ImageView", "ImageHost"]
-                    .map(|n| root().join(format!("apple/swift/{n}.swift"))),
-            );
-            sources.extend(
-                ["ImageDecodeScheduler", "ImageDiskCache"]
-                    .map(|n| root().join(format!("apple/image-pipeline/{n}.swift"))),
-            );
+            images::attach_sources(&mut sources, image_load);
         }
         if resident.is_none() && selected_inputs.is_some() && origin.is_none() && !worker_engine {
             let measure_type = if text_styles {
@@ -1148,7 +1177,9 @@ fn build_at(
             vectors,
             hrefs,
             images,
+            image_load,
             video,
+            native_views,
             select_control,
             material,
             box_shadow,
@@ -1173,6 +1204,7 @@ fn build_at(
             scroll_touch,
             viewport,
             fold_env,
+            owner,
             clock,
             alerts,
             captured_shown: ordinary_resident
@@ -1379,7 +1411,9 @@ fn build_at(
             auth: auth.as_deref(),
             own: &own,
             images,
+            image_load,
             video,
+            native_views,
             select_control,
             material,
             box_shadow,
@@ -1420,6 +1454,7 @@ fn build_at(
             nav_chrome,
             hrefs,
             viewport,
+            keyboard_host,
             document_head,
             landmarks,
             status_announcements,

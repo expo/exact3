@@ -281,9 +281,7 @@ extension SessionView {
         applyBackGuards(revision.entries)
       #endif
     #endif
-    #if (CAPTURED_SHOWN && (HREFS || ALERTS || FIELD_KEYS || HOVER)) || CANVAS_FIELD_EVENTS
-      if let session { snapshot.publishNativeInputs(session) }
-    #endif
+    publishShownInputs(snapshot, session)
     var touched = Set(revision.nodes.map(\.node))
     #if APPEARANCE
       touched.formUnion(tierChanged)
@@ -589,6 +587,7 @@ extension SessionView {
     #if VIEWPORT
       fitViewport(cover: cover)
     #endif
+    refreshFitDetents(self, geometry)
     applyNativeAppearances(touched, gates)
     updateDocumentTitle(
       whole: whole, rootsChanged: rootsChanged, reordered: reordered, revision: revision)
@@ -670,7 +669,9 @@ extension SessionView {
       if let view = views[id] { retireTextArea(self, id, view) }
     #endif
     #if ACCESSIBILITY
-      accessObjects.removeValue(forKey: id)
+      if let element = accessObjects.removeValue(forKey: id)?.1 {
+        containerAccess.remove(ObjectIdentifier(element))
+      }
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
     #endif
@@ -679,35 +680,33 @@ extension SessionView {
       containerAccess.remove(ObjectIdentifier(view))
       detachGestureBridge(id)
       retireVideo(self, view)
+      retireNativeView(self, view)
       retireMaterial(self, id, view)
       retireBoxShadowHook(self, id)
       retireTransformHook(self, id)
       retireTabBarAccessoryHook(self, id)
       worked("removed", id)
     }
-    #if SCROLL && VIEWPORT
-      scrollInsets.remove(id)
-    #endif
+    let view = views.removeValue(forKey: id)
     #if NAVIGATION && BACK_GUARDS
-      if let view = views.removeValue(forKey: id) { retireNavigationView(id, view) }
-      #if APPEARANCE
-        if let layer = layers.removeValue(forKey: id) {
-          paintCache.removeValue(forKey: ObjectIdentifier(layer))
-          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
-        }
-        retireBoxShadowHook(self, id)
-      #endif
+      let departing = view.map { retireNavigationView($0) } ?? false
     #else
-      if let view = views.removeValue(forKey: id), !poolRemovedView(id, view) {
-        view.removeFromSuperview()
-      }
-      #if APPEARANCE
-        if let layer = layers.removeValue(forKey: id) {
-          paintCache.removeValue(forKey: ObjectIdentifier(layer))
+      let departing = false
+    #endif
+    #if SCROLL && VIEWPORT
+      retireScrollInset(id, view, keepingDisplay: departing)
+    #endif
+    if let view, !departing && !poolRemovedView(id, view) { view.removeFromSuperview() }
+    #if APPEARANCE
+      if let layer = layers.removeValue(forKey: id) {
+        paintCache.removeValue(forKey: ObjectIdentifier(layer))
+        #if NAVIGATION && BACK_GUARDS
+          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
+        #else
           poolRemovedLayer(layer)
-        }
-        retireBoxShadowHook(self, id)
-      #endif
+        #endif
+      }
+      retireBoxShadowHook(self, id)
     #endif
   }
   func platformFont(_ id: UInt32) -> UIFont {
@@ -737,7 +736,7 @@ extension SessionView {
     view.accessibilityLabel =
       (role == .none || role == .list || role == .listitem) && !hasLabel ? "" : s.name(id)
     view.accessibilityTraits = role.traits.union(disabled ? .notEnabled : [])
-    if !(view is UIImageView) && !isVideoViewHook(self, view) {
+    if !(view is UIImageView) && !isVideoViewHook(self, view) && !isNativeViewHook(self, view) {
       view.isAccessibilityElement = role != .none && role != .list && role != .listitem
     }
     presentAccess(view, id, inert: inert)
@@ -749,8 +748,10 @@ extension SessionView {
       let tier = n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
       let tier = snapshot.tier(n)
+    #elseif ALERTS
+      let tier = n.tier { $0 == .dialog && dialogues.row(id) != nil }
     #else
-      let tier = n.tier  // The core packer refuses every table that raises a tier.
+      let tier = n.tier
     #endif
     let shownTier = tier
     switch shownTier {
@@ -781,6 +782,9 @@ extension SessionView {
       }
       if n.kind == SceneKind.video.rawValue, let videoType = videoViewType(self) {
         type = videoType
+      }
+      if n.kind == SceneKind.nativeview.rawValue, let nativeType = nativeViewType(self) {
+        type = nativeType
       }
       if n.kind == SceneKind.text.rawValue, let glyphType = tier2TextViewType(id) {
         type = glyphType
@@ -881,6 +885,7 @@ extension SessionView {
     worldFace(id)
     glyphTextFace(id)
     videoFace(self, id)
+    nativeViewFace(self, id)
     materialFace(self, id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
@@ -895,7 +900,8 @@ extension SessionView {
     #if NAVIGATION
       func entryPlacement(_ node: UInt32) {
         guard let entry = entryByNode[node], let c = controllers[entry.visit] else { return }
-        let rect = entryContent(entry)
+        // The reported root already carries the controller's offset.
+        let rect: CGRect = acceptsOwner(self, entry.route) ? .zero : entryContent(entry)
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
@@ -1123,6 +1129,14 @@ private func retireVideo<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always)
+private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always)
+private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func retireNativeView<T: UIView>(_: T, _: UIView) {}
+@inline(__always)
+private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always)
 private func materialFace<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)
 private func prepareButtonMaterialHook<T: UIView>(_: T, _: UInt32) {}
@@ -1141,12 +1155,20 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func retireBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func selectViewType<T: UIView>(_: T) -> UIView.Type? { nil }
-@inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? { nil }
+@inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
+  nil
+}
 @inline(__always) private func selectFaceHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) func boxShadowLayerHook<T: UIView>(_: T, _: UInt32) -> CALayer? { nil }
+@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
+  _: T, _: UInt32, _: CATransform3D
+) {}
 @inline(__always) private func applyTransformOnlyHook<T: UIView>(
   _: T, _: SceneRevision, _: UInt64, _: Bool
 ) -> Bool { false }
 @inline(__always) private func applyTransformDeltaHook<T: UIView>(_: T, _: SceneRevision) {}
 @inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func acceptsOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) private func refreshFitDetents<T: UIView>(_: T, _: [UInt32]) {}
+
+@inline(__always) private func publishShownInputs<T>(_: T, _: UnsafeMutableRawPointer?) {}

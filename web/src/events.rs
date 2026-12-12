@@ -10,6 +10,9 @@ pub(crate) enum Carried {
     Key,
     Hover,
     Scroll,
+    Wheel,
+    Resize,
+    Pointer,
     Intersection,
     Location,
     HeightRelease,
@@ -18,13 +21,21 @@ pub(crate) enum Carried {
     TransformGeometry,
     PanRelease,
     ReorderDrop,
+    MediaTime,
+    MediaDuration,
+    ImageError,
+    MediaError,
+    MediaFullscreen,
+    Message,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
     Listener,
     Capture,
     Hover,
+    Pointer,
     Frame,
+    Resize,
     Edge,
     Intersection,
     Navigation,
@@ -57,8 +68,8 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Key => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Submit => Disposition::Lowered(Lowered { dom: "submit", inline: false, carried: Carried::None, attachment: Attachment::Form }),
-        E::Load => Disposition::Refused("load needs its own web delivery mechanism"),
-        E::Message => Disposition::Refused("message needs its own web delivery mechanism"),
+        E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Message => Disposition::Lowered(Lowered { dom: "message", inline: false, carried: Carried::Message, attachment: Attachment::Listener }),
         E::Contextmenu => Disposition::Refused("contextmenu needs its own web delivery mechanism"),
         E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Swiperight => Disposition::Lowered(Lowered { dom: "swiperight", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
@@ -70,44 +81,44 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Reorderdrop => Disposition::Lowered(Lowered { dom: "reorderdrop", inline: false, carried: Carried::ReorderDrop, attachment: Attachment::Reorder }),
         E::Reachstart => Disposition::Lowered(Lowered { dom: "reachstart", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
         E::Reachend => Disposition::Lowered(Lowered { dom: "reachend", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
-        E::Loadedmetadata => Disposition::Refused("loadedmetadata needs its own web delivery mechanism"),
-        E::Durationchange => Disposition::Refused("durationchange needs its own web delivery mechanism"),
-        E::Timeupdate => Disposition::Refused("timeupdate needs its own web delivery mechanism"),
-        E::Play => Disposition::Refused("play needs its own web delivery mechanism"),
-        E::Playing => Disposition::Refused("playing needs its own web delivery mechanism"),
-        E::Pause => Disposition::Refused("pause needs its own web delivery mechanism"),
-        E::Ended => Disposition::Refused("ended needs its own web delivery mechanism"),
-        E::Waiting => Disposition::Refused("waiting needs its own web delivery mechanism"),
-        E::Seeking => Disposition::Refused("seeking needs its own web delivery mechanism"),
-        E::Seeked => Disposition::Refused("seeked needs its own web delivery mechanism"),
-        E::Ratechange => Disposition::Refused("ratechange needs its own web delivery mechanism"),
-        E::Volumechange => Disposition::Refused("volumechange needs its own web delivery mechanism"),
-        E::Error => Disposition::Refused("error needs its own web delivery mechanism"),
-        E::Canplay => Disposition::Refused("canplay needs its own web delivery mechanism"),
+        E::Loadedmetadata => Disposition::Lowered(Lowered { dom: "loadedmetadata", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Durationchange => Disposition::Lowered(Lowered { dom: "durationchange", inline: false, carried: Carried::MediaDuration, attachment: Attachment::Listener }),
+        E::Timeupdate => Disposition::Lowered(Lowered { dom: "timeupdate", inline: false, carried: Carried::MediaTime, attachment: Attachment::Listener }),
+        E::Play => Disposition::Lowered(Lowered { dom: "play", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Playing => Disposition::Lowered(Lowered { dom: "playing", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Pause => Disposition::Lowered(Lowered { dom: "pause", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Ended => Disposition::Lowered(Lowered { dom: "ended", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Waiting => Disposition::Lowered(Lowered { dom: "waiting", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Seeking => Disposition::Lowered(Lowered { dom: "seeking", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Seeked => Disposition::Lowered(Lowered { dom: "seeked", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::MediaError, attachment: Attachment::Listener }),
+        E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::PanRelease, attachment: Attachment::Gesture }),
         E::Select => Disposition::Refused("select needs its own web delivery mechanism"),
         E::Refresh => Disposition::Refused("refresh needs its own web delivery mechanism"),
         E::Input => Disposition::Lowered(Lowered { dom: "input", inline: true, carried: Carried::Text, attachment: Attachment::Listener }),
         E::Cancel => Disposition::Refused("cancel needs its own web delivery mechanism"),
         E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::PanRelease, attachment: Attachment::Gesture }),
-        E::Pointerdown => Disposition::Refused("pointerdown needs its own web delivery mechanism"),
-        E::Pointerup => Disposition::Refused("pointerup needs its own web delivery mechanism"),
-        E::Pointermove => Disposition::Refused("pointermove needs its own web delivery mechanism"),
+        E::Pointerdown => Disposition::Lowered(Lowered { dom: "pointerdown", inline: false, carried: Carried::Pointer, attachment: Attachment::Pointer }),
+        E::Pointerup => Disposition::Lowered(Lowered { dom: "pointerup", inline: false, carried: Carried::Pointer, attachment: Attachment::Pointer }),
+        E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Pointer, attachment: Attachment::Pointer }),
         E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
         E::Paste => Disposition::Refused("paste needs its own web delivery mechanism"),
         E::Selectionchange => Disposition::Refused("selectionchange needs its own web delivery mechanism"),
         E::Beforeunload => Disposition::Refused("beforeunload needs its own web delivery mechanism"),
-        E::Wheel => Disposition::Refused("wheel needs its own web delivery mechanism"),
+        E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Wheel, attachment: Attachment::Listener }),
         E::Drop => Disposition::Refused("drop needs its own web delivery mechanism"),
-        E::Resize => Disposition::Refused("resize needs its own web delivery mechanism"),
+        E::Resize => Disposition::Lowered(Lowered { dom: "resize", inline: false, carried: Carried::Resize, attachment: Attachment::Resize }),
         E::Seekbackward => Disposition::Refused("seekbackward needs its own web delivery mechanism"),
         E::Seekforward => Disposition::Refused("seekforward needs its own web delivery mechanism"),
         E::Seekto => Disposition::Refused("seekto needs its own web delivery mechanism"),
         E::Previoustrack => Disposition::Refused("previoustrack needs its own web delivery mechanism"),
         E::Nexttrack => Disposition::Refused("nexttrack needs its own web delivery mechanism"),
         E::Stop => Disposition::Refused("stop needs its own web delivery mechanism"),
-        E::Fullscreenchange => Disposition::Refused("fullscreenchange needs its own web delivery mechanism"),
+        E::Fullscreenchange => Disposition::Lowered(Lowered { dom: "fullscreenchange", inline: false, carried: Carried::MediaFullscreen, attachment: Attachment::Listener }),
         E::Keyup => Disposition::Lowered(Lowered { dom: "keyup", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Keycapture => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Capture }),
         E::Intersect => Disposition::Lowered(Lowered { dom: "intersect", inline: false, carried: Carried::Intersection, attachment: Attachment::Intersection }),
@@ -201,7 +212,10 @@ pub(crate) fn arguments(
         Carried::Checked => &[crate::control_emission::CHECKED],
         Carried::Number => &[crate::control_emission::NUMBER],
         Carried::Control => &[crate::control_emission::CONTROL],
-        Carried::Key => &["e.key"],
+        Carried::Key => &[
+            "e.key",
+            "[e.key,e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.code,e.repeat,e.isComposing]",
+        ],
         Carried::Hover => &["e.type==='pointerenter'"],
         Carried::Intersection => &["[e.isIntersecting,e.intersectionRatio]"],
         Carried::HeightRelease => &["e.height", "e.velocity"],
@@ -217,6 +231,15 @@ pub(crate) fn arguments(
         Carried::TransformGeometry => &["e.detail[0]", "e.detail[1]", "e.detail[2]", "e.detail[3]"],
         Carried::PanRelease => &["e.detail[0]", "e.detail[1]"],
         Carried::ReorderDrop => &["e.item", "e.before", "[e.from,e.to]"],
+        Carried::MediaTime => &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"],
+        Carried::MediaDuration => &["Number.isFinite(e.target?.duration)?e.target.duration:0"],
+        Carried::ImageError => &["'error'"],
+        Carried::MediaError => &["e.mediaError??mediaErrorCode(e.target)"],
+        Carried::MediaFullscreen => &["document.fullscreenElement===e.target"],
+        Carried::Message => &["e.data==null?'':String(e.data)"],
+        Carried::Pointer => &["pointerPayload(e)"],
+        Carried::Wheel => &["wheelPayload(e)"],
+        Carried::Resize => &["e.width", "e.height"],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -258,13 +281,35 @@ pub(crate) fn extended_events(
     mut nodes: impl Iterator<Item = exact_plan::NodesRow>,
     mut events: impl Iterator<Item = EventKind>,
 ) -> bool {
-    nodes.any(|n| n.handlers.len > 1) || events.any(|event| event == EventKind::Submit)
+    nodes.any(|n| n.handlers.len > 1)
+        || events.any(|event| {
+            matches!(
+                event,
+                EventKind::Submit
+                    | EventKind::Wheel
+                    | EventKind::Resize
+                    | EventKind::Pointerdown
+                    | EventKind::Pointermove
+                    | EventKind::Pointerup
+            )
+        })
 }
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     (0..plan.handlers.len())
         .map(|index| plan.handler(exact_plan::HandlersId(index as u32)).event)
         .collect()
 }
+pub(crate) fn keyboard(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Key | EventKind::Keyup | EventKind::Keycapture
+    )
+}
+
+pub(crate) fn key_record(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    keyboard(handler.event) && plan.action(handler.action).params.len > handler.args.len + 1
+}
+
 pub(crate) fn hover(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Hover)
 }
@@ -337,12 +382,28 @@ fn runtime_for(
     let rows: Vec<_> = kinds
         .iter()
         .copied()
-        .filter(|k| multi || extended(*k) || (input && *k == EventKind::Input))
+        .filter(|k| {
+            multi
+                || extended(*k)
+                || (input && *k == EventKind::Input)
+                || (hooks.native_views && *k == EventKind::Press)
+        })
         .filter_map(|k| admit_for(k, true).ok())
         .collect();
     let hover = rows.iter().any(|row| row.attachment == Attachment::Hover);
+    let pointers = rows.iter().any(|row| row.attachment == Attachment::Pointer);
     let blur = retire && kinds.contains(&EventKind::Blur);
     let mut removal = String::new();
+    if kinds.contains(&EventKind::Wheel) {
+        removal.push_str(include_str!("wheel.js"));
+    }
+    let resize = kinds.contains(&EventKind::Resize);
+    if resize {
+        removal.push_str(include_str!("resize.js"));
+    }
+    if pointers {
+        removal.push_str(include_str!("pointer.js"));
+    }
     let ownership = retire && (routed || owned);
     if ownership {
         removal.push_str(if routed {
@@ -365,12 +426,14 @@ fn runtime_for(
         } else {
             String::new()
         };
+        let release = if pointers { "retirePointer(node);" } else { "" };
         let pointer = match (hover, ownership) {
             (true, true) => "retireHover(node,retireOwner);",
             (true, false) => "retireHover(node);",
             _ => "",
         };
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{pointer}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        let unobserve = if resize { "retireResize(node);" } else { "" };
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{release}{pointer}{unobserve}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if rows.is_empty() {
         return removal;
@@ -444,6 +507,26 @@ fn runtime_for(
     if kinds.contains(&EventKind::Blur) && (retire || route_blur && !multi) {
         out.push_str("if(row.event[0]==='blur')n._retireBlur=row.press;");
     }
+    if kinds.contains(&EventKind::Error) {
+        out.push_str("if(row.event[0]==='error')n._mediaError=row.press;");
+    }
+    if kinds.iter().any(|k| {
+        matches!(
+            k,
+            EventKind::Press
+                | EventKind::Change
+                | EventKind::Hover
+                | EventKind::Focus
+                | EventKind::Blur
+                | EventKind::Key
+                | EventKind::Submit
+                | EventKind::Load
+                | EventKind::Message
+        )
+    }) && hooks.native_views
+    {
+        out.push_str("const mv={click:'press',change:'change',pointerenter:'hover',focus:'focus',blur:'blur',keydown:'key',submit:'submit',load:'load',message:'message'}[row.event[0]];if(mv)(n._modEvents??={})[mv]=row.press;");
+    }
     if hooks.text_input && controls == Some(true) {
         out.push_str(&format!("{attach}const run=e=>{dispatch};"));
     } else {
@@ -475,12 +558,18 @@ fn runtime_for(
         }
         out.push_str(INPUT_END);
     }
+    if resize {
+        out.push_str("if(row.event[1]==='Resize'){observeElement(n,run);return;}");
+    }
     if rows.iter().any(|r| r.attachment == Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
         if window_scroll {
             out.push_str("const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
         }
         out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
+    }
+    if pointers {
+        out.push_str("if(row.event[1]==='Pointer'){attachPointer(n,row.event[0],run);return;}");
     }
     if kinds.contains(&EventKind::Intersect) {
         out.push_str("if(row.event[1]==='Intersection'){windowObserveIntersection(n,run);return;}");
@@ -543,12 +632,14 @@ pub(crate) fn wire(plan: &Plan, runtime: &str, anchor: &str) -> Result<String, S
     if helper.is_empty() {
         return Ok(runtime.into());
     }
-    Ok(helper + &replace_once(runtime, anchor, &attachment(multi, anchor, false))?)
+    Ok(helper + &replace_once(runtime, anchor, &attachment(multi, anchor, false, false))?)
 }
 
-fn attachment(multi: bool, click: &str, retain_events: bool) -> String {
+fn attachment(multi: bool, click: &str, retain_events: bool, native_views: bool) -> String {
     if multi {
-        let clear = if retain_events {
+        let clear = if native_views {
+            "if(!row.nativeView&&node.onclick)node.onclick=null;"
+        } else if retain_events {
             "if(node.onclick)node.onclick=null;"
         } else {
             "node.onclick=null;"
@@ -569,7 +660,11 @@ pub(crate) fn row_wire(
     routed: bool,
 ) -> Result<(String, String), String> {
     let helper = runtime_for(kinds, multi, false, cold, routed, rows);
-    let press = "node.onclick=row.press?node._door:null;";
+    let press = if rows.native_views {
+        "if(!row.nativeView)node.onclick=row.press?node._door:null;"
+    } else {
+        "node.onclick=row.press?node._door:null;"
+    };
     let click = if rows.retain_events {
         format!(
             "{}if(node.onclick!==(row.press?node._door:null)){press}",
@@ -578,11 +673,11 @@ pub(crate) fn row_wire(
     } else {
         format!("{}{press}", rows.click)
     };
-    let attaches = kinds.iter().any(|kind| multi || extended(*kind));
+    let attaches = kinds.iter().any(|kind| multi || extended(*kind)) || rows.native_views;
     let click = if !attaches {
         click
     } else {
-        attachment(multi, &click, rows.retain_events)
+        attachment(multi, &click, rows.retain_events, rows.native_views)
     };
     Ok((helper, rows.runtime("", &click, inert)?))
 }

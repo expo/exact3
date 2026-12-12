@@ -1,0 +1,25 @@
+// `sheet-nested`'s readouts (LLP 1123 C22): each sheet's content root, and the inner reading the outer as presenter.
+
+test "sheet-nested states its expectations"
+  at "/safe-areas/sheet-nested"
+  clock settle
+  expect tree has "sheet-nested-content-root"
+
+test "sheet-nested: each sheet has its content root, and the inner reads the outer as its presenter" on ios
+  at "/safe-areas/sheet-nested"
+  clock settle
+  tap "sheet-nested-open-outer"
+  clock settle
+  expect text "sheet-nested-outer-root-top-verdict" == "holds"
+  expect text "sheet-nested-outer-root-left-verdict" == "holds"
+  expect text "sheet-nested-outer-root-right-verdict" == "holds"
+  expect text "sheet-nested-outer-root-bottom-verdict" == "holds"
+  expect text "sheet-nested-outer-presenter-top-read-verdict" == "holds"
+  tap "sheet-nested-open-inner"
+  clock settle
+  expect text "sheet-nested-inner-root-top-verdict" == "holds"
+  expect text "sheet-nested-inner-root-left-verdict" == "holds"
+  expect text "sheet-nested-inner-root-right-verdict" == "holds"
+  expect text "sheet-nested-inner-root-bottom-verdict" == "holds"
+  expect text "sheet-nested-inner-presenter-top-read-verdict" == "holds"
+  expect text "sheet-nested-inner-presenter-bottom-read-verdict" == "holds"

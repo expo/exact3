@@ -474,7 +474,7 @@ impl Flow {
     }
 
     /// Single-pass constructor for plain single-style text requiring no
-    /// white-space collapsing, avoiding temporary `RawCell` and `map` tables.
+    /// white-space collapsing, avoiding temporary `RawCell` storage.
     pub(crate) fn from_plain_text(s: &str) -> Self {
         let mut cells = if s.is_ascii() {
             let mut v = Vec::with_capacity(s.len());

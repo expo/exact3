@@ -73,7 +73,7 @@ pub const DRIVER: [&str; 7] = [
 ];
 
 /// What the generated turns produced, counted.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct Coverage {
     pub kinds: [usize; LayoutKind::ALL.len()],
     pub roots: [usize; LayoutKind::ALL.len()],
@@ -82,6 +82,20 @@ pub struct Coverage {
     pub properties: BTreeMap<StylePropId, usize>,
     pub measurers: [usize; 2],
     pub unsent_promotions_in_flight: usize,
+}
+
+impl Default for Coverage {
+    fn default() -> Self {
+        Self {
+            kinds: [0; LayoutKind::ALL.len()],
+            roots: [0; LayoutKind::ALL.len()],
+            edits: [0; EDITS.len()],
+            driver: [0; DRIVER.len()],
+            properties: BTreeMap::new(),
+            measurers: [0; 2],
+            unsent_promotions_in_flight: 0,
+        }
+    }
 }
 
 impl Coverage {

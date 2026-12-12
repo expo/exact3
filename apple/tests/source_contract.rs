@@ -170,6 +170,7 @@ fn swift_files_are_formatted() {
         "row-raster",
         "image-pipeline",
         "video",
+        "native-views",
         "glass",
         "shadow",
         "tabs",
@@ -578,7 +579,16 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
     assert!(view.contains("func setImagePriority("));
 
     // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
-    assert!(loader.contains("touch(cacheKey)"));
+    let lookup = loader
+        .split_once("func lookupDecoded(")
+        .unwrap()
+        .1
+        .split_once("\n  }")
+        .unwrap()
+        .0;
+    assert!(lookup.contains("touch(key)"));
+    let hits = loader.matches("if let cached = lookupDecoded(cacheKey)");
+    assert_eq!(hits.count(), 2);
     assert!(loader.contains("didReceiveMemoryWarningNotification"));
     assert!(loader.contains("func setDecodedLimit("));
     assert!(loader.contains("func trimDecodedCache("));
@@ -725,6 +735,11 @@ for i in 0..<20 {
 precondition(group.wait(timeout: .now() + 5) == .success, "lookupAsync timed out")
 precondition(!sawMain, "lookupAsync callback ran on main thread!")
 precondition(hits == 10, "expected 10 cache hits, got \(hits)")
+let small = ImageDiskCache(partition: "small", maxBytes: 1024, baseDirectory: base)
+for i in 0..<2 {
+  small.storeSync(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
+}
+precondition((480...1024).contains(small.currentDiskUsage()), "second image breached the disk budget")
 try? FileManager.default.removeItem(at: base)
 
 // 2. Verify ImageDecodeScheduler.updatePriority promotes a queued .lookahead job ahead of peers.

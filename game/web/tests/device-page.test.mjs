@@ -5,9 +5,10 @@
 // control outside the canvas keeps its default while still ending what an admitted key down began. Each case has a seeded
 // mutation of the seam that it refuses. `bun test game/web/tests/device-page.test.mjs`.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
-import { games, pageSeams } from '../pages.mjs';
+import { bundleJs, games, gateSeams, protocolOf, readPage, stripRingFixture } from '../build.mjs';
 import { turns } from './lifecycle-cases.mjs';
 
 import { devicePage, element, pointer, sources } from './device-harness.mjs';
@@ -236,23 +237,61 @@ test('suspension, close, withdrawal, blur and request refusal release capture', 
   }
 });
 
-async function unlockedScripts(change = s => s) {
-  const {readPage} = await import('../pages.mjs');
-  const {createHash} = await import('node:crypto');
-  for (const [game, expected] of [
-    [await readPage('game/web/fixture'), ['05618e889525f254f105a45cd33830c96f56211da0cd50b85409ba9ea69e94fa','b92d4315cb4dea7a168808e55c8671ed12820357e4477c6c3e7a671d2f109870']],
-    [{devices:true,startText:'{}'}, ['f126e41d58409b7f7c963718046fbcee17f491d3847955f805bee70df24da252','67f6607868a8df85e1cc3d773f5b1461cb92871c97dbc3dbc2b17d31fc7a2290']]
-  ]) {
-    const emitted = {'./host.mjs':sources.host,'./worker.mjs':sources.worker};
-    pageSeams(emitted,game);
-    emitted['./host.mjs'] = change(emitted['./host.mjs']);
-    assert.deepEqual(Object.values(emitted).map(text => createHash('sha256').update(text).digest('hex')),expected);
-  }
+// The fixed test schema keeps this check independent of a Rust build. The page
+// description and message table still select the scripts and protocol to bundle.
+async function unlockedModules(game) {
+  const read = path => readFile(path, 'utf8');
+  const messages = protocolOf(JSON.parse(await read('game/web/messages.json')), game.devices ? ['devices'] : []);
+  const wire = await read('game/web/wire.mjs');
+  const modules = {
+    './host.mjs': sources.host,
+    './worker.mjs': sources.worker,
+    './schema.mjs': 'export const input = {}, argumentsShape = {}, tickRate = 60, seed = 1n;',
+    './protocol.mjs': `export const messages = ${JSON.stringify(messages)};`,
+    './wire.mjs': 'const BRIDGE = false;\n' + wire.replace('function encode(value, shape, bytes)', 'function encode(value, shape)'),
+    './record.mjs': await read('game/web/record.mjs'),
+    './refusal.mjs': await read('game/web/refusal.mjs'),
+    './ring/ring.mjs': stripRingFixture(await read('gpu/ring/ring.mjs')).replaceAll('EXACT_GPU_TIMESTAMPS', 'false'),
+    './ring/command-reader.mjs': (await read('gpu/ring/command-reader.mjs'))
+      .replaceAll('EXACT_GPU_MIPS', 'false').replaceAll('EXACT_GPU_COMPUTE', 'false'),
+    './ring/reply-schema.mjs': await read('gpu/ring/reply-schema.mjs'),
+    './ring/shared/replies.mjs': await read('gpu/web/shared/replies.mjs'),
+  };
+  gateSeams(modules, game, false, false);
+  return modules;
 }
 
-test('pages without a lock keep both seamed scripts byte for byte', () => unlockedScripts());
-test('seeded: shipping the lock with an unlocked host changes its bytes', () =>
-  assert.rejects(unlockedScripts(s => s + '\ncanvas.requestPointerLock();'), { name: 'AssertionError' }));
+const lockCode = /pointerLock|grabPointer|pointerWanted|wantsPointer|devices_(lock|motion|wheel|wants)/i;
+for (const [page, game, expected] of [
+  ['Drift', await readPage('game/web/fixture'), {
+    host: '40454f26c7decc8d075c2325ca06ebef09bf3a3e2197049e8944ebe5c7bdba49',
+    worker: '52039e43e73af3140648c156238dc33dc3dce9064b8a371e9fb97b922d758ea8',
+  }],
+  ['device page', { devices: true, startText: '{}' }, {
+    host: 'b76fc06acfbe35e3e18d7d50ad330502223270165c8672b6bf47c628769af39b',
+    worker: '952958d6593c01f46d72f9784962192d749d7bb42b894eb48603b6adb43c7973',
+  }],
+]) {
+  for (const [side, anchor, leak] of [
+    ['host', 'canvas.focus();', 'canvas.requestPointerLock();'],
+    ['worker', "case 'input':", "invoke('devices_lock', 1);"],
+  ]) test(`pages without a lock keep the ${page} ${side} bundle byte for byte and reject a seeded leak`, async () => {
+    const modules = await unlockedModules(game);
+    const entry = `./${side}.mjs`;
+    const bundle = async source => {
+      const { chunks } = await bundleJs(entry, { ...modules, [entry]: source });
+      assert.deepEqual(chunks.map(c => c.file), [`${side}.mjs`]);
+      return chunks[0].code;
+    };
+    const noLock = code => assert.doesNotMatch(code, lockCode, `${side} ships pointer lock`);
+    const code = await bundle(modules[entry]);
+    noLock(code);
+    assert.equal(createHash('sha256').update(code).digest('hex'), expected[side], `${side} bundle changed`);
+
+    const seeded = await bundle(modules[entry].replace(anchor, `${anchor} ${leak}`));
+    assert.throws(() => noLock(seeded), { operator: 'doesNotMatch' }, `${side} accepted ${leak}`);
+  });
+}
 
 async function closingDuringRequest(mutate) {
   const page = await devicePage({ pointerLock: true, mutate });

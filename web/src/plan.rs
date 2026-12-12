@@ -101,10 +101,12 @@ pub(crate) struct Facts {
     pub(crate) modules: crate::modules::Modules,
     pub(crate) app_module: crate::app_data::esm::AppModule,
     pub(crate) motion: crate::motion::Motion,
+    pub(crate) media: crate::media::Media,
     pub(crate) development: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:
         OnceCell<std::rc::Rc<[crate::projection::props::idref::ComponentCopy]>>,
+    pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,

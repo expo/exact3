@@ -525,3 +525,25 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)'
     }
   });
 });
+
+test('a canvas retired before activation stays retired and its queued commands expire', () => {
+  const runtime = readFileSync(join(ROOT, 'web/src/world.js'), 'utf8');
+  const session = exact => new Function('globalThis', runtime + '\nreturn {mount:worldMount,retire:worldUnmount,start:worldStart,post:worldPost};')({exact});
+  const exact = {};
+  const a = session(exact), b = session(exact);
+  const retired = {}, active = {}, other = {};
+  a.mount(retired, 'preview');
+  a.post('old', 'preview');
+  a.retire(retired);
+  a.mount(active, 'preview');
+  b.mount(other, 'game');
+  a.post('new', 'preview');
+  b.post('play', 'game');
+  a.start();
+  b.start();
+  expect(exact.pendingSurfaces.map(row => exact.views.get(row.id))).toEqual([active, other]);
+  expect(exact.pendingPosts.map(row => row.text)).toEqual(['new', 'play']);
+  a.retire(active);
+  expect(exact.pendingPosts.map(row => row.text)).toEqual(['play']);
+  expect(exact.views.get(other._worldId)).toBe(other);
+});

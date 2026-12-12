@@ -100,6 +100,7 @@ pub(crate) fn active_surface_runtime(plan: &Plan) -> bool {
     plan.facts.worlds.enabled()
         || plan.facts.modules.enabled()
         || plan.facts.motion.enabled()
+        || plan.facts.media.enabled()
         || plan.facts.app_module.enabled()
 }
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {

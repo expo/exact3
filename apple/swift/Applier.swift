@@ -358,7 +358,7 @@ final class SessionView: UIView {
   deinit { dispose() }
   var contentRect: CGRect {
     #if VIEWPORT
-      if viewportCover { return bounds }
+      if viewportCover || usesOwnerViewport(self) { return bounds }
     #endif
     #if NAV_CHROME
       if let rect = nativeContentRect { return rect }
@@ -573,12 +573,14 @@ final class SessionView: UIView {
     closeWorkerHost(self)
     closeFoldHost(self)
     disposeVideoViews(self)
+    disposeNativeViews(self)
     closeMaterialHost(self)
     closeBoxShadowHost(self)
     closeTransformHost(self)
     closeTabBarHost(self)
     closeCustomFontsHook(self)
     closeIbexCarrierHost(self)
+    closeImageLoadHost(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -654,6 +656,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func disposeAccess<T: UIView>(_: T) {}
 @inline(__always) private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func disposeVideoViews<T: UIView>(_: T) {}
+@inline(__always) private func disposeNativeViews<T: UIView>(_: T) {}
 @inline(__always) private func closeMaterialHost<T: UIView>(_: T) {}
 @inline(__always) private func closeBoxShadowHost<T: UIView>(_: T) {}
 @inline(__always) private func closeTransformHost<T: UIView>(_: T) {}
@@ -663,3 +666,5 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeCustomFontsHook<T: UIView>(_: T) {}
 @inline(__always) private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func closeIbexCarrierHost<T: UIView>(_: T) {}
+@inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }
+@inline(__always) private func closeImageLoadHost<T: UIView>(_: T) {}

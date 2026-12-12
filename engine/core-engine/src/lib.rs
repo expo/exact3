@@ -110,6 +110,7 @@ mod tab_bar;
 mod viewport;
 pub use refusal::ActionRefusal;
 use state::*;
+pub use viewport::KeyboardPolicy;
 use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
 pub use routing::checked as session_routes;

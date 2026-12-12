@@ -37,8 +37,6 @@ impl CoreLayoutDriver {
             meta_saved,
             styled,
             styled_before,
-            captions,
-            captions_before,
             intrinsic,
             intrinsic_before,
             reservations,
@@ -52,6 +50,9 @@ impl CoreLayoutDriver {
             covered: _,
             covered_before: _,
             math: _,
+            math_slot: _,
+            observations: _,
+            observations_before: _,
             tables,
             tables_before,
             terminal_tables: _,
@@ -84,7 +85,7 @@ impl CoreLayoutDriver {
             let first_line = (first_line, n.first_baseline);
             let _ = writeln!(
                 out,
-                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} placed in {:?} at {:?} size {:?} baseline {:?} scroll {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
+                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} scroll {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
                 n.key,
                 n.parent,
                 n.kind,
@@ -92,6 +93,7 @@ impl CoreLayoutDriver {
                 n.root_space(),
                 n.viewport(),
                 n.is_caption,
+                n.captions,
                 n.placed_parent,
                 n.placed_offset,
                 n.size,
@@ -128,8 +130,7 @@ impl CoreLayoutDriver {
         );
         let _ = writeln!(
             out,
-            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} reservations {reservations:?} kept {} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} kept {} styles kept {}",
-            captions_before.is_some(),
+            "intrinsic {intrinsic:?} kept {} reservations {reservations:?} kept {} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} kept {} styles kept {}",
             intrinsic_before.is_some(),
             reservations_before.is_some(),
             viewport_space_before.is_some(),

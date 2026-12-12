@@ -204,29 +204,10 @@ fn is_cjk_compressible_edge(ch: char) -> bool {
 /// or variation/emoji sequences).
 #[inline]
 fn is_safe_fallback_neighbor(ch: char, run_rtl: bool) -> bool {
-    let u = ch as u32;
-    if matches!(u, 0x0020..=0x007E | 0x200B | 0x2010..=0x2027) {
-        return true;
-    }
-    if run_rtl {
-        return false;
-    }
-    matches!(
-        u,
-        // Devanagari danda, Myanmar/Khmer punctuation
-        0x0964..=0x0965
-            | 0x104A..=0x104B
-            | 0x17D4..=0x17DA
-            // CJK punctuation, Hiragana/Katakana, Han, Hangul, fullwidth punctuation
-            | 0x3000..=0x303F
-            | 0x3041..=0x3096
-            | 0x30A1..=0x30FA
-            | 0x30FC
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xAC00..=0xD7A3
-            | 0xFF01..=0xFF65
-    )
+    // Core Text can add spacing next to CJK text on either edge of a
+    // Latin or numeric run. That spacing is absent in isolated shaping.
+    matches!(ch as u32, 0x0020..=0x007E | 0x200B | 0x2010..=0x2027)
+        || !run_rtl && matches!(ch as u32, 0x0964..=0x0965 | 0x104A..=0x104B | 0x17D4..=0x17DA)
 }
 
 impl CoreTextShaper {

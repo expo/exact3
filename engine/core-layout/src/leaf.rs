@@ -242,6 +242,34 @@ impl CoreLeaf {
                 m.ratio = self.natural.map(|(w, h)| f64::from(w) / f64::from(h));
                 return Ok(m);
             }
+            LayoutKind::NativeView => {
+                let (iw, ih, has_natural) = if let Some((w, h)) = self.natural {
+                    (
+                        LayoutUnit::saturating_from_f64(f64::from(w), Rounding::NearestAway)
+                            .map_err(|_| LeafFailure::InvalidReply)?,
+                        LayoutUnit::saturating_from_f64(f64::from(h), Rounding::NearestAway)
+                            .map_err(|_| LeafFailure::InvalidReply)?,
+                        true,
+                    )
+                } else {
+                    (LayoutUnit::ZERO, LayoutUnit::ZERO, false)
+                };
+                let mut m = LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
+                m.has_natural_size = has_natural;
+                m.contributions[0] = MinMaxSizes {
+                    min_content: LayoutUnit::ZERO,
+                    max_content: iw,
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: ih,
+                    max_content: ih,
+                };
+                m.ratio = self
+                    .natural
+                    .filter(|&(w, h)| w > 0.0 && h > 0.0)
+                    .map(|(w, h)| f64::from(w) / f64::from(h));
+                return Ok(m);
+            }
             LayoutKind::WebView => {
                 if let Some((w, h)) = self.natural {
                     let iw = LayoutUnit::saturating_from_f64(f64::from(w), Rounding::NearestAway)
@@ -491,12 +519,25 @@ impl MeasureLeaf for CoreLeaf {
     fn natural_block_is_final(&self) -> bool {
         !matches!(
             self.kind,
-            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
+            LayoutKind::Image
+                | LayoutKind::Svg
+                | LayoutKind::WebView
+                | LayoutKind::Video
+                | LayoutKind::NativeView
         ) && !self.measurer.borrow().uses_custom_measurer()
     }
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         self.measure_with(known, None, None)
+    }
+}
+
+impl super::NodeMeta {
+    fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
+        if self.is_caption {
+            return Ok(None);
+        }
+        self.key.map(Some).ok_or(CoreFault::StaleSlot)
     }
 }
 
@@ -519,6 +560,7 @@ impl super::CoreLayoutDriver {
                     | LayoutKind::Svg
                     | LayoutKind::WebView
                     | LayoutKind::Video
+                    | LayoutKind::NativeView
             )
     }
 
@@ -577,6 +619,17 @@ impl super::CoreLayoutDriver {
         (leaf, first_line)
     }
 
+    pub(crate) fn refresh_leaf(&mut self, id: SlotId, key: NodeKey) {
+        self.save_meta(id);
+        let meta = self.nodes.find(&super::slot_key(id)).unwrap();
+        let (leaf, cell) = self.make_leaf(id, meta.kind, &meta.style, &meta.text);
+        self.job.txn_set_leaf(key, Some(leaf));
+        let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
+        meta.first_line = Some(cell);
+        meta.leaf_stale = false;
+        self.releafed.push(id);
+    }
+
     pub(crate) fn clear_text_runs(&mut self, id: SlotId) {
         if self.text_runs.contains_key(&id) {
             if self.txn_active && self.text_runs_before.is_none() {
@@ -620,12 +673,7 @@ impl super::CoreLayoutDriver {
         if self.text_runs.get(&id).map(|r| r.as_ref()) == next.as_deref() {
             return Ok(());
         }
-        let rebuild = if !meta.is_caption {
-            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, meta.style.clone(), meta.text.clone()))
-        } else {
-            None
-        };
+        let key = meta.leaf_key()?;
         if self.txn_active && self.text_runs_before.is_none() {
             self.text_runs_before = Some(self.text_runs.clone());
         }
@@ -637,17 +685,11 @@ impl super::CoreLayoutDriver {
                 self.text_runs.remove(&id);
             }
         }
-        if let Some((key, style, text)) = rebuild {
+        if let Some(key) = key {
             if self.is_tier2_text(kind) {
-                self.sync_inline_text_runs(id, key, kind, &style, &text);
+                self.sync_inline_text_runs(id, key, kind, &meta.style.clone(), &meta.text.clone());
             } else {
-                self.save_meta(id);
-                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-                self.job.txn_set_leaf(key, Some(leaf));
-                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
-                meta.first_line = Some(cell);
-                meta.leaf_stale = false;
-                self.releafed.push(id);
+                self.refresh_leaf(id, key);
             }
         }
         Ok(())
@@ -686,12 +728,7 @@ impl super::CoreLayoutDriver {
         if self.reservations.get(&id).map(|s| s.as_ref()) == reservation {
             return Ok(());
         }
-        let rebuild = if !meta.is_caption {
-            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, meta.style.clone(), meta.text.clone()))
-        } else {
-            None
-        };
+        let key = meta.leaf_key()?;
         if self.txn_active && self.reservations_before.is_none() {
             self.reservations_before = Some(self.reservations.clone());
         }
@@ -703,15 +740,9 @@ impl super::CoreLayoutDriver {
                 self.reservations.remove(&id);
             }
         }
-        if let Some((key, style, text)) = rebuild {
+        if let Some(key) = key {
             if !self.is_tier2_text(kind) {
-                self.save_meta(id);
-                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-                self.job.txn_set_leaf(key, Some(leaf));
-                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
-                meta.first_line = Some(cell);
-                meta.leaf_stale = false;
-                self.releafed.push(id);
+                self.refresh_leaf(id, key);
             }
         }
         Ok(())
@@ -744,12 +775,7 @@ impl super::CoreLayoutDriver {
         if self.intrinsic.get(&id).copied() == size {
             return Ok(());
         }
-        let rebuild = if !meta.is_caption {
-            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, meta.style.clone(), meta.text.clone()))
-        } else {
-            None
-        };
+        let key = meta.leaf_key()?;
         if self.txn_active && self.intrinsic_before.is_none() {
             self.intrinsic_before = Some(self.intrinsic.clone());
         }
@@ -761,18 +787,8 @@ impl super::CoreLayoutDriver {
                 self.intrinsic.remove(&id);
             }
         }
-        if let Some((key, style, text)) = rebuild {
-            if self.is_tier2_text(kind) {
-                self.sync_inline_text_runs(id, key, kind, &style, &text);
-            } else {
-                self.save_meta(id);
-                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-                self.job.txn_set_leaf(key, Some(leaf));
-                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
-                meta.first_line = Some(cell);
-                meta.leaf_stale = false;
-                self.releafed.push(id);
-            }
+        if let Some(key) = key {
+            self.refresh_leaf(id, key);
         }
         Ok(())
     }
@@ -832,10 +848,9 @@ impl super::CoreLayoutDriver {
         } else {
             None
         };
-        let dirty_btn = meta
-            .is_caption
-            .then(|| self.owning_button_slot(id))
-            .flatten();
+        if meta.is_caption {
+            self.mark_button_dirty(id);
+        }
         self.save_meta(id);
         let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
         meta.text = changed;
@@ -848,9 +863,6 @@ impl super::CoreLayoutDriver {
             meta.leaf_stale = true;
         } else {
             self.sync_slot_inline_text(id)?;
-        }
-        if let Some(btn) = dirty_btn {
-            self.mark_button_dirty(btn);
         }
         Ok(())
     }
@@ -866,14 +878,7 @@ impl super::CoreLayoutDriver {
             if !meta.leaf_stale || meta.is_caption || !self.uses_measured_leaf(meta.kind) {
                 continue;
             }
-            let (kind, style, text) = (meta.kind, meta.style.clone(), meta.text.clone());
-            self.save_meta(slot);
-            let (leaf, cell) = self.make_leaf(slot, kind, &style, &text);
-            self.job.txn_set_leaf(child, Some(leaf));
-            let meta = self.nodes.find_mut(&super::slot_key(slot)).unwrap();
-            meta.first_line = Some(cell);
-            meta.leaf_stale = false;
-            self.releafed.push(slot);
+            self.refresh_leaf(slot, child);
         }
     }
 }
@@ -1314,38 +1319,29 @@ mod tests {
 
     #[test]
     fn native_button_caption_sizing_fits_label_when_policy_enabled_and_preserves_default_off() {
-        use exact_core::{
-            layout_seam::{Constraints, LayoutKind},
-            style_ir::{
-                Display, FlexDirection, StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite,
-                StyleValue,
-            },
-            CoreSession,
-        };
-        let row_site = StyleSite::new(
-            StyleIr::compile(&[
-                StyleRule {
-                    selector: Default::default(),
-                    specificity: 0,
-                    order: 0,
-                    property: StylePropId::DISPLAY,
-                    operand: StyleOperand::Value(StyleValue::Display(Display::Flex)),
-                },
-                StyleRule {
-                    selector: Default::default(),
-                    specificity: 0,
-                    order: 1,
-                    property: StylePropId::FLEX_DIRECTION,
-                    operand: StyleOperand::Value(StyleValue::FlexDirection(FlexDirection::Row)),
-                },
-            ])
-            .unwrap(),
-        );
-        let run = |policy: bool| -> i32 {
-            let mut s = CoreSession::new(1);
+        use exact_core::style_ir::{Display, FlexDirection, StyleIr, StyleRule, StyleSite};
+
+        let row = [
+            (StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+            (
+                StylePropId::FLEX_DIRECTION,
+                StyleValue::FlexDirection(FlexDirection::Row),
+            ),
+        ]
+        .map(|(property, value)| StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 0,
+            property,
+            operand: StyleOperand::Value(value),
+        });
+        let row_site = StyleSite::new(StyleIr::compile(&row).unwrap());
+        let widths = |enabled, depth| {
+            let mut inputs = SessionInputs::from(1);
+            inputs.native_button_sizing = enabled;
+            let mut s = inputs.session();
             s.set_layout_driver(Some(crate::driver_all_without_inline()));
-            s.set_native_button_sizing(policy);
-            let (_, btn, caption) = s
+            let (button, caption) = s
                 .turn(|t| {
                     let root = t.layout_node(
                         "",
@@ -1354,48 +1350,32 @@ mod tests {
                         Constraints::new(600 * 64, 200 * 64),
                         row_site.clone(),
                     )?;
-                    let btn = t.layout_node(
-                        "",
-                        Some(root),
-                        LayoutKind::Button,
-                        Constraints::default(),
-                        StyleSite::default(),
-                    )?;
-                    let cap = t.layout_node(
-                        "Save Changes to Workspace",
-                        Some(btn),
-                        LayoutKind::Text,
-                        Constraints::default(),
-                        StyleSite::default(),
-                    )?;
-                    Ok((root, btn, cap))
+                    let mut child = |parent, kind, text| {
+                        t.layout_node(
+                            text,
+                            Some(parent),
+                            kind,
+                            Constraints::default(),
+                            StyleSite::default(),
+                        )
+                    };
+                    let button = child(root, LayoutKind::Button, "")?;
+                    let mut holder = button;
+                    for _ in 0..depth {
+                        holder = child(holder, LayoutKind::Container, "")?;
+                    }
+                    let caption = child(holder, LayoutKind::Text, "Save Changes to Workspace")?;
+                    Ok((button, caption))
                 })
                 .unwrap();
-            let w1 = s.reader().get(btn).unwrap().layout.unwrap().rect.width;
-            // Updating caption text dirties and resizes the button when policy is enabled.
+            let before = s.layout_output(button).unwrap().rect.width;
             s.turn(|t| t.set_text(caption, "OK")).unwrap();
-            let w2 = s.reader().get(btn).unwrap().layout.unwrap().rect.width;
-            if policy {
-                assert!(
-                    w1 > 160 * 64,
-                    "long native button caption should exceed 64pt: {w1}"
-                );
-                assert!(
-                    w2 < w1,
-                    "shortening caption should shrink button: {w1} -> {w2}"
-                );
-            } else {
-                assert_eq!(
-                    w1,
-                    64 * 64,
-                    "policy-off must preserve 64pt native_button_size"
-                );
-                assert_eq!(w2, 64 * 64);
-            }
-            w1
+            (before, s.layout_output(button).unwrap().rect.width)
         };
-        assert_eq!(run(false), 64 * 64);
-        assert!(run(true) > 160 * 64);
+        assert_eq!(widths(false, 0), (64 * 64, 64 * 64));
+        let (long, short) = widths(true, 0);
+        assert!(long > 160 * 64 && short < long, "{long} -> {short}");
+        assert_eq!(widths(true, 63), (long, short));
     }
 
     #[test]

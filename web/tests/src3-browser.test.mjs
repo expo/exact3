@@ -7,6 +7,23 @@ import {seeds,seed} from './source-state-seeds.mjs';
 const root=resolve(import.meta.dir,'../..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const canonical=v=>JSON.stringify(v,(_,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))):x);
 async function poll(read,want){for(let i=0;i<100;i++){if(canonical(await read())===canonical(want))return;await sleep(10)}expect(await read()).toEqual(want)}
+test('keyed rows reconcile without rescanning or retaining old orders',()=>{
+  const source=readFileSync(resolve(root,'web/src/sources-keyed.js'),'utf8');
+  const ids=[],resources=[{members:[],each:true,entries:()=>ids.map(id=>[id,id]),initial:()=>'',gate:()=>false,args:id=>[id]}];
+  const run=Function('resources','forced',source+';return gates')(resources,new Set());
+  for(let i=0;i<64;i++){ids.push(i);run();}
+  let reads=0;
+  for(const row of resources.slice(1)){
+    const key=row.key;
+    Object.defineProperty(row,'key',{get(){reads++;return key}});
+  }
+  ids.reverse();
+  run();
+  expect(resources[0].members.map(i=>resources[i].key)).toEqual(ids.map(String));
+  expect(reads).toBeLessThanOrEqual(2*ids.length);
+  expect(resources.slice(1).some(row=>row.members)).toBe(false);
+});
+
 test('item requests match the runner over native fetch, including retired replies',async()=>{
   const dir=mkdtempSync(resolve(tmpdir(),'exact-items-'));let browser,html,requests=[],pending=[];
   const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){if(new URL(req.url).pathname.startsWith('/read/')){requests.push(req.url);return new Promise(done=>pending.push(done));}return new Response(html,{headers:{'content-type':'text/html'}})}});
