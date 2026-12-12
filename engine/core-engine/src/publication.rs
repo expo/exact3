@@ -44,7 +44,7 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub reorder: bool,
     /// Seed: an update in place fails after its first rebuilt row.
-    #[cfg(all(test, not(exact_native)))]
+    #[cfg(test)]
     pub refuse_after_row: bool,
     /// Seed: a structural revision rebuilds every child of each changed parent.
     #[cfg(test)]
@@ -161,7 +161,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             reorder: _uses.contains_key("handlers.event.reorderdrop")
                 || _uses.contains_key("prop.reorderFor")
                 || _uses.contains_key("prop.reorderGroup"),
-            #[cfg(all(test, not(exact_native)))]
+            #[cfg(test)]
             refuse_after_row: false,
             #[cfg(test)]
             rebuild_siblings: false,
@@ -1092,6 +1092,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_scene::VideoMedia::new(node, video.flags, fit),
                     video.src,
                 );
+            }
+        }
+        #[cfg(exact_native)]
+        if kind == Kind::NativeView {
+            if let Some(payload) = crate::carried::native_view_payload(&row.properties) {
+                insert(sides, exact_scene::NativeViewData::new(node), payload);
             }
         }
         #[cfg(exact_vectors)]

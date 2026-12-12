@@ -39,6 +39,7 @@ extension SessionView {
     resetRecycledGlyphText(view)
     resetRecycledLabel(self, view)
     resetRecycledVideo(self, view)
+    resetRecycledNativeView(self, view)
     resetRecycledMaterial(self, id, view)
     resetRecycledBoxShadow(self, id)
     resetRecycledTransform(self, id, view)
@@ -191,6 +192,8 @@ extension SessionView {
 private func resetRecycledLabel<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func resetRecycledVideo<T: UIView>(_: T, _: UIView) {}
+@inline(__always)
+private func resetRecycledNativeView<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func resetRecycledMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always)

@@ -126,6 +126,7 @@ pub mod account_origin;
 mod auth;
 mod canvas;
 mod delivery;
+pub(crate) mod native_views;
 mod sdui;
 mod world;
 mod world_target;
@@ -506,6 +507,7 @@ fn build_at(
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let mut video = false;
+    let mut native_views = false;
     let mut select_control = false;
     let mut material = false;
     let mut box_shadow = false;
@@ -607,6 +609,13 @@ fn build_at(
         video = !canvas && (resident.is_some() || uses_video);
         if video {
             sources.push(root().join("apple/video/VideoView.swift"));
+        }
+        let (has_native_views, app_native_sources) =
+            native_views::select(&plan, app_dir, canvas, resident.is_some())?;
+        native_views = has_native_views;
+        if native_views {
+            sources.push(root().join("apple/native-views/NativeViewHost.swift"));
+            sources.extend(app_native_sources);
         }
         let uses_select = exact_core_link::plan_uses_select(&plan);
         select_control = !canvas && (resident.is_some() || dynamic_core || uses_select);
@@ -750,7 +759,14 @@ fn build_at(
         gestures = swift_hooks::plan_uses_gestures(&plan) || swift_hooks::plan_uses_reorder(&plan);
         own.set_gestures(gestures);
         let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
-        if alerts || hrefs || canvas_field_events || field_keys || hover || gesture_commits {
+        if alerts
+            || hrefs
+            || canvas_field_events
+            || field_keys
+            || hover
+            || gesture_commits
+            || native_views
+        {
             sources.push(root().join("apple/swift/NativeInput.swift"));
         }
         native_hints |= crate::selection::native_hints(&plan)
@@ -765,6 +781,7 @@ fn build_at(
             || hover
             || gestures
             || video
+            || native_views
             || select_control
             || material
             || box_shadow
@@ -883,6 +900,7 @@ fn build_at(
             && !hrefs
             && !gestures
             && !video
+            && !native_views
             && !select_control
             && !material
             && !box_shadow
@@ -1149,6 +1167,7 @@ fn build_at(
             hrefs,
             images,
             video,
+            native_views,
             select_control,
             material,
             box_shadow,
@@ -1380,6 +1399,7 @@ fn build_at(
             own: &own,
             images,
             video,
+            native_views,
             select_control,
             material,
             box_shadow,

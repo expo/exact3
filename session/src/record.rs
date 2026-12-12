@@ -4,7 +4,7 @@
 use super::{Abandoned, Books, Entry, State};
 use crate::api::Op;
 use crate::api::{Absent, Excluded, Noded};
-use crate::api::{Cited, Code, Commit, Handler, How, Input, Issued, Range, Recorded};
+use crate::api::{Cited, Commit, Handler, How, Input, Issued, Range, Recorded};
 use crate::api::{Refused, Requested, Settled, Stated, Why, Written};
 use crate::state::MountKey;
 use crate::{Provenance, Resolved};
@@ -18,55 +18,52 @@ const ANSWERS: &str = "`why` answers a request ticket (`<n>`, or `<session>/<n>`
 impl<E: crate::Carries + Resolved + Provenance> State<E> {
     /// The record of the turns `range` names, each edit between turns as an entry of its own.
     pub(super) fn record(&self, range: &Range) -> Result<Vec<Recorded>, Refused> {
-        let (turns, unknown) = (self.engine.turns(0), Code::UnknownCheckpoint);
-        let at = |id: &str| {
-            let message = format!("no checkpoint {id} on this session's journal");
-            self.located(id).ok_or(Refused::new(unknown, message))
+        let (n, cursor) = match range {
+            Range::Last => (self.journal.len(), self.between.len()),
+            Range::Since(None) => (0, 0),
+            Range::At(id) | Range::Since(Some(id)) => self.located(id).map(|(n, k, _)| (n, k))?,
         };
-        // Each entry with where it ends: its turns and between-turn calls.
-        let mut all: Vec<((usize, usize), Recorded)> = turns
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let cursor = self.between.iter().filter(|(at, _)| *at <= i).count();
-                ((i + 1, cursor), self.recorded(i, t))
-            })
-            .collect();
-        for (k, (n, record)) in self.between.iter().enumerate() {
-            if let Some(edit) = record.call().and_then(|op| self.edited(*n, k, op, &turns)) {
-                all.push(((*n, k + 1), edit));
+        // An edit just after the boundary takes its URL from the preceding turn.
+        let start = n.saturating_sub(1);
+        let turns = self.engine.turns(start as u64);
+        let first = self.between.partition_point(|(at, _)| *at < n);
+        let edit = |k: usize| {
+            let (at, entry) = &self.between[k];
+            let prior = at.checked_sub(start + 1).and_then(|i| turns.get(i));
+            self.edited(*at, k, entry.call()?, prior)
+        };
+        if !matches!(range, Range::Since(_)) {
+            // Only an edit ending at the named cursor can supersede its turn.
+            let from = if *range == Range::Last {
+                first
+            } else {
+                first.max(cursor.saturating_sub(1))
+            };
+            let last = (from..cursor).rev().find_map(edit).or_else(|| {
+                let i = n.checked_sub(1)?;
+                Some(self.recorded(i, turns.first()?, first))
+            });
+            return Ok(last.into_iter().collect());
+        }
+
+        // Between-turn calls are already in journal order.
+        let mut records = Vec::with_capacity(self.journal.len() - n);
+        let mut k = cursor.max(first);
+        for i in n..=self.journal.len() {
+            while self.between.get(k).is_some_and(|(at, _)| *at == i) {
+                records.extend(edit(k));
+                k += 1;
+            }
+            if let Some(turn) = turns.get(i - start) {
+                records.push(self.recorded(i, turn, k));
             }
         }
-        all.sort_by_key(|(end, _)| *end);
-        let chosen: Vec<_> = match range {
-            Range::Last => all.split_off(all.len().saturating_sub(1)),
-            Range::At(id) => {
-                let (n, cursor) = at(id)?;
-                let edit = all.iter().rposition(|(end, r)| {
-                    *end == (n, cursor) && r.turn as usize == n && is_edit(r)
-                });
-                let turn = all.iter().rposition(|(end, r)| end.0 == n && !is_edit(r));
-                edit.or(turn)
-                    .map(|i| all.swap_remove(i))
-                    .into_iter()
-                    .collect()
-            }
-            Range::Since(None) => all,
-            Range::Since(Some(id)) => {
-                let (n, cursor) = at(id)?;
-                let after = |end: &(usize, usize), r: &Recorded| match is_edit(r) {
-                    true => *end > (n, cursor),
-                    false => end.0 > n,
-                };
-                all.into_iter().filter(|(end, r)| after(end, r)).collect()
-            }
-        };
-        Ok(chosen.into_iter().map(|(_, r)| r).collect())
+        Ok(records)
     }
 
     /// An edit between turns `n - 1` and `n`, the `k`th between-turn call, as the record
     /// shows it; none for a presentation call.
-    fn edited(&self, n: usize, k: usize, op: &Op, turns: &[Turn]) -> Option<Recorded> {
+    fn edited(&self, n: usize, k: usize, op: &Op, prior: Option<&Turn>) -> Option<Recorded> {
         let input = match op {
             Op::Studio { op, .. } => Input::Studio(op.clone()),
             Op::Sync(Question::SetToken { name, .. }) => Input::Edit {
@@ -83,13 +80,6 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             },
             _ => return None,
         };
-        let (url, revisions) = match n.checked_sub(1) {
-            Some(i) => (
-                turns.get(i).map_or(String::new(), |t| t.url.clone()),
-                self.revisions.get(i).copied().unwrap_or_default(),
-            ),
-            None => (String::new(), Default::default()),
-        };
         Some(Recorded {
             turn: n as u64,
             checkpoint: self.checkpoint_at(n, k + 1),
@@ -101,16 +91,18 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             cancelled: vec![],
             completed: None,
             commit: Commit::Accepted,
-            url,
-            revisions,
+            url: prior.map(|t| t.url.clone()).unwrap_or_default(),
+            revisions: prior
+                .and_then(|t| self.revisions.get(t.index as usize))
+                .copied()
+                .unwrap_or_default(),
             mounted: vec![],
             unmounted: vec![],
         })
     }
 
-    fn recorded(&self, i: usize, turn: &Turn) -> Recorded {
+    fn recorded(&self, i: usize, turn: &Turn, cursor: usize) -> Recorded {
         let detail = self.engine.detail(turn.index).unwrap_or_default();
-        let cursor = self.between.iter().filter(|(at, _)| *at <= i).count();
         let (input, handler) = self.input(i, &turn.cause, &detail);
         let write = |(k, w): (usize, &exact_engine_api::Write)| Written {
             path: w.slot.clone(),
@@ -120,13 +112,11 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
         };
         let issued = |t: &u64| {
             let (_, seen) = self.books.held.get(t)?;
-            let (method, url, target) =
-                (seen.method.clone(), seen.url.clone(), seen.target.clone());
             Some(Issued {
                 ticket: *t,
-                method,
-                url,
-                target,
+                method: seen.method.clone(),
+                url: seen.url.clone(),
+                target: seen.target.clone(),
             })
         };
         let commit = match turn.verdict {
@@ -175,6 +165,22 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
     #[allow(unexpected_cfgs)]
     fn input(&self, i: usize, cause: &Cause, detail: &Detail) -> (Input, Handler) {
         let other = |kind: &str| (Input::Other { kind: kind.into() }, Handler::Absent);
+        let clock = |ms: Option<f64>| {
+            let by_ms = ms.map(|n| n.to_string());
+            (Input::Clock { by_ms }, Handler::Absent)
+        };
+        let label = |node: u32| {
+            detail
+                .target
+                .clone()
+                .unwrap_or_else(|| format!("node {node}"))
+        };
+        let action = || {
+            detail.handler.clone().map_or(Handler::Absent, |name| {
+                let at = self.engine.declared(Declaration::Action, &name);
+                Handler::Action { name, at }
+            })
+        };
         let (target, text) = match cause {
             Cause::Open(url) => return (Input::Open { url: url.clone() }, Handler::Router),
             Cause::Event(Event::Back | Event::DismissModal { .. }) => {
@@ -183,34 +189,14 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Scroll { node, position, .. }) => {
                 return (
                     Input::Scroll {
-                        target: detail.target.clone().unwrap_or(format!("node {node}")),
+                        target: label(*node),
                         offset: position.map(|p| p.offset.to_string()),
                     },
-                    detail
-                        .handler
-                        .clone()
-                        .map_or(Handler::Absent, |name| Handler::Action {
-                            at: self.engine.declared(Declaration::Action, &name),
-                            name,
-                        }),
+                    action(),
                 )
             }
-            Cause::Event(Event::Clock { by_ms }) => {
-                return (
-                    Input::Clock {
-                        by_ms: by_ms.map(|n| n.to_string()),
-                    },
-                    Handler::Absent,
-                )
-            }
-            Cause::ClockFired(firing) => {
-                return (
-                    Input::Clock {
-                        by_ms: firing.step.map(|step| step.by_ms.to_string()),
-                    },
-                    Handler::Absent,
-                )
-            }
+            Cause::Event(Event::Clock { by_ms }) => return clock(*by_ms),
+            Cause::ClockFired(firing) => return clock(firing.step.map(|step| step.by_ms)),
             Cause::Event(Event::Press { node }) => (*node, None),
             Cause::Event(Event::Text { node, text }) => (*node, Some(text.clone())),
             Cause::Event(Event::Shown { .. }) => return other("shown"),
@@ -261,16 +247,12 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 );
             }
         };
-        let target = detail.target.clone().unwrap_or(format!("node {target}"));
+        let target = label(target);
         let input = match text {
             Some(text) => Input::Type { target, text },
             None => Input::Press { target },
         };
-        let handler = detail.handler.clone().map_or(Handler::Absent, |name| {
-            let at = self.engine.declared(Declaration::Action, &name);
-            Handler::Action { name, at }
-        });
-        (input, handler)
+        (input, action())
     }
 
     /// The declaration of the resource or mutation `target`.
@@ -305,7 +287,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 if let Some((_, origin @ None)) = omitted.get_mut(ticket) {
                     let detail = self.engine.detail(turn.index).unwrap_or_default();
                     let (input, handler) = self.input(i, &turn.cause, &detail);
-                    let cursor = self.between.iter().filter(|(at, _)| *at <= i).count();
+                    let cursor = self.between.partition_point(|(at, _)| *at <= i);
                     let issued = Cited {
                         turn: turn.index,
                         checkpoint: self.checkpoint_at(i + 1, cursor),

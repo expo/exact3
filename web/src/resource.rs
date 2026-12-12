@@ -445,6 +445,10 @@ fn nested(
                                     .any(|h| h.event == exact_plan::EventKind::Navigate))
                             || prop == PropId::Value && tag == "select" && !controlled()
                             || prop == PropId::SemanticTag
+                            || matches!(
+                                prop,
+                                PropId::NativeViewModuleName | PropId::NativeViewProps
+                            ) && plan.facts.modules.admits_view(plan, &node)
                             || prop == PropId::ListRows && node.node_type == NodeType::List as u8
                             || prop == PropId::Type && matches!(tag, "progress" | "select")
                             || heading.is_some()
@@ -693,6 +697,13 @@ fn nested(
                 _ => false,
             };
             let event = match crate::active::events::admit_for(h.event, in_window) {
+                Ok(mut event)
+                    if node.node_type == NodeType::Image as u8
+                        && h.event == exact_plan::EventKind::Error =>
+                {
+                    event.carried = crate::active::events::Carried::ImageError;
+                    event
+                }
                 Ok(event) => {
                     if node.node_type == NodeType::Control as u8 {
                         crate::active::events::on_control(
@@ -940,8 +951,9 @@ fn nested(
             .filter(|kind| {
                 crate::active::events::extended(*kind)
                     || (*kind == exact_plan::EventKind::Press
-                        && node.node_type == NodeType::Control as u8
-                        && matches!(tag, "input" | "select"))
+                        && ((node.node_type == NodeType::Control as u8
+                            && matches!(tag, "input" | "select"))
+                            || plan.facts.modules.admits_view(plan, &node)))
                     || (*kind == exact_plan::EventKind::Input
                         && !(census.development || transactional(plan)))
             })
@@ -961,8 +973,10 @@ fn nested(
             .unwrap_or_default();
         let draft = "";
         let focus = crate::focus::row(plan, id);
+        let media = crate::media::row_field(plan, &node, inner_scope)?;
+        let native_view = crate::modules::view_row_field(plan, &node, inner_scope)?;
         let row = format!(
-            "{{tag:'{tag}'{}{},key:{key},attrs:{{{}}},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{draft}{focus}}}",
+            "{{tag:'{tag}'{}{},key:{key},attrs:{{{}}},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{draft}{focus}{media}{native_view}}}",
             if namespace == crate::projection::nodes::SVG {
                 format!(",ns:{}", quote(namespace))
             } else {
@@ -1311,12 +1325,10 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 
 pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Checked<()> {
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {
-        crate::routes::script(plan, page, census)?;
-        return Ok(());
+        return crate::routes::script(plan, page, census);
     }
     if census.development || transactional(plan) {
-        crate::mutation::script(plan, page, census, census.development, None)?;
-        return Ok(());
+        return crate::mutation::script(plan, page, census, census.development, None);
     }
     if plan.router.is_some() || !plan.mutations.is_empty() {
         return Err("resource routes or mutations".into());
@@ -1428,7 +1440,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             )
             .replace(
                 "reply.message||'',",
-                "reply.message?resources[entry.resource].source+': '+reply.message:'',",
+                "reply.message?resource.source+': '+reply.message:'',",
             );
     }
     if turned {

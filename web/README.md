@@ -41,11 +41,12 @@ For a badge pinned to a picture or two overlapping items that both set the size,
 [corner overlay and one-cell grid recipes](../contract/reference/docs/recipes/corner-overlay.md).
 
 A document can have one height-drag target. Give it a quoted `id`, an inline
-border-box `height` bound to numeric state, and a quoted `transition`. Every declaration
-in that transition names an animatable property the web publisher prints.
+border-box `height` bound to numeric state and, for animated settling, a quoted
+`transition` on properties the web publisher supports. Omit it to settle immediately.
 Place the handle inside the target, with `heightDragFor` set to the same quoted
 id and `heightrelease` set to an action of `(height: number, velocity: number)`.
-The target can mount on navigation and can use `max-height`.
+In tab or stack loops, bind the pane's `navigationKey` to the visit ID. By default
+the handle reserves vertical motion and allows horizontal pan and pinch zoom.
 
 A primary pointer with the main button takes over after more than four CSS
 pixels of predominantly vertical movement. The browser applies min-height and
@@ -396,6 +397,12 @@ an `aria-hidden` subtree. Disabled and unrendered controls follow the
 browser's native focus rules. The browser also controls scrolling and the
 focus ring.
 
+`selectText(id)` uses the same mount and keyed row lookup as `focus(id)`.
+Call it from a focus action to select the current contents of an input or
+textarea once. A later click can position the caret. For decimal editing
+in browsers that limit selection on number inputs, use `type="text"` with
+`inputmode="decimal"` and parse the entered text in the app.
+
 `blur()` releases the current focus inside the mount, and `blur(id)`
 releases it if the active element has that id. Focus, blur and dialog
 commands run in source order in the accepted turn's task. Native focus and
@@ -438,11 +445,10 @@ so inserting an unused declaration preserves the output bytes. Source headers,
 request bodies and JSON pointers,
 routes, mutations and other operators are refused before publication.
 
-`src/resource.js` is the temporary hand-written machine: 12 lines / 3,846 raw
-bytes, separately from the 2,708 printed bytes in the feed's script.
-Those printed bytes include 173 fixed bytes of scalar/array validation primitives,
-authored on one Rust source line. The build tool's production ceiling counts Rust and hand-written JavaScript.
-The mutation slice uses 2,677 counted lines under a 2,704-line ceiling.
+`src/resource.js` keeps at most the last 64 entries of each diagnostic list.
+Use a capability's ticket for its identity, as positions in the list change.
+The request table holds capability keys weakly. A caller that retained a
+capability can still check a duplicate or late reply after it leaves the list.
 
 Each issued capability is a frozen, session-local object carrying session,
 generation, owner, ticket and one-shot kind. Metadata alone is not authority.
@@ -903,6 +909,7 @@ counters compile only in tests; browser counters exist only in test documents.
 
 A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()`.
+`accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 The baked size is 390 × 844 CSS pixels, from the runner's default viewport.
 The baked posture and segment counts are `continuous`, 1 and 1. Browsers
 without posture or segment primitives report those same undivided viewport facts.
@@ -1037,15 +1044,12 @@ write zero. A frame, scroll, resize or browser inset change evaluates zero
 bound lengths and makes zero style assignments. On a turn that changes a
 binding input the retained evaluator can visit each length that reads it.
 
-## One outer box shadow
+## Box shadows
 
-`apps/web-fixture/shadow` publishes one non-inset shadow. The style table routes
-both the snapshot and live binding through the same typed printer and the
-kernel's canonical CSS writer. The old `BoxShadow` not-yet disposition is
-removed. Numeric pixel offsets, nonnegative blur, signed spread, and fixed or
-`light-dark` colours are accepted; inset and multiple shadows are refused by
-name. Invalid lengths keep the runner's grammar refusal. Filter, backdrop and
-clip rows keep their named publication refusals.
+The snapshot and live binding use the kernel's CSS writer for up to eight
+shadows, including inset shadows. The first shadow paints on top. Each layer
+accepts pixel offsets, nonnegative blur, signed spread and a fixed or
+`light-dark` colour. Invalid lengths keep the runner's grammar refusal.
 
 A constant shadow ships CSS and no script in release. A state-bound shadow
 selects a transaction when its site is in the document's settled tree. A local

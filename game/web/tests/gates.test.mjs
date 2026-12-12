@@ -90,56 +90,54 @@ test('the store limit checks open the example Cargo reports in each profile', as
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('the cells architecture gate refuses an empty run and the measure gate propagates its runner', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'game cells gate '));
-  const command = async (name, body) => writeFile(join(dir, name), `#!/bin/sh\n${body}`, { mode: 0o755 });
-  const scripts = join(dir, 'game/trials/cells/scripts'), target = join(dir, 'target');
-  const runGate = async (source, native, wasm) => {
-    await writeFile(join(scripts, 'two-architectures'), source, { mode: 0o755 });
-    const child = Bun.spawn(['sh', join(scripts, 'two-architectures')], {
-      stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NATIVE_READING: native, WASM_READING: wasm },
-    });
-    return { status: await child.exited, stderr: await new Response(child.stderr).text() };
-  };
+test('the text layout proof requires matching native, wasm and optimized wasm digests', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'text layout proof '));
+  const bin = join(dir, 'bin'), digest = '0x0123456789abcdef';
+  const command = (name, body) => writeFile(join(bin, name), `#!/bin/sh\nset -eu\n${body}\n`, { mode: 0o755 });
+  const run = (overrides = {}) => Bun.spawnSync(['game/2d/scripts/two-architectures'], {
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MODULE: join(dir, 'input.wasm'),
+      NATIVE: digest + '\n', WASM: digest, OPTIMIZED: digest + '\n', FAIL: '', ...overrides },
+  });
   try {
-    await mkdir(scripts, { recursive: true });
-    await mkdir(target, { recursive: true });
-    await command('cargo', 'exit 0\n');
-    await command('bun', `case "$*" in
-  *'--name cells_digest '*) printf '%s\\n' '${join(target, 'cells-digest')}' ;;
-  *'--name cells_digest_wasm '*) printf '%s\\n' '${join(target, 'cells-digest.wasm')}' ;;
-  *'--name measure '*) printf '%s\\n' '${join(target, 'measure-runner')}' ;;
-  *) printf %s "$WASM_READING" ;;
-esac
-`);
-    await command('rustc', "printf 'host: test-host\\n'\n");
-    await writeFile(join(target, 'cells-digest'), '#!/bin/sh\nprintf %s "$NATIVE_READING"\n', { mode: 0o755 });
-    const source = await readFile('game/trials/cells/scripts/two-architectures', 'utf8');
-    const nativeGuard = "[ -n \"$native\" ] || { echo 'native digest did not run or was empty' >&2; exit 1; }\n";
-    const wasmGuard = "[ -n \"$wasm\" ] || { echo 'wasm32 digest did not run or was empty' >&2; exit 1; }\n";
-    const native = await runGate(source, '', 'same');
-    assert(native.status !== 0 && /native digest did not run or was empty/.test(native.stderr), 'empty native reading was not refused by its guard');
-    const wasm = await runGate(source, 'same', '');
-    assert(wasm.status !== 0 && /wasm32 digest did not run or was empty/.test(wasm.stderr), 'empty wasm reading was not refused by its guard');
-    assert.equal((await runGate(source, 'same', 'same')).status, 0, 'two successful readings did not compare');
-    assert(!/native digest/.test((await runGate(source.replace(nativeGuard, ''), '', 'same')).stderr), 'seeded missing native guard was not exposed');
-    assert(!/wasm32 digest/.test((await runGate(source.replace(wasmGuard, ''), 'same', '')).stderr), 'seeded missing wasm guard was not exposed');
+    await mkdir(bin);
+    await command('cargo', `printf %b "$NATIVE"
+if [ "$FAIL" = NATIVE ]; then exit 7; fi`);
+    await command('bun', `case "$1" in
+  */artifact.mjs) echo WASM > "$MODULE"; echo "$MODULE" ;;
+  */optimizer.mjs) echo OPTIMIZED > "$3" ;;
+  */layout-wasm.mjs)
+    leg=$(cat "$2")
+    case "$leg" in
+      WASM) printf %b "$WASM" ;;
+      OPTIMIZED) printf %b "$OPTIMIZED" ;;
+      *) exit 2 ;;
+    esac
+    if [ "$FAIL" = "$leg" ]; then exit 7; fi ;;
+  *) exit 2 ;;
+esac`);
 
-    await command('sysctl', "printf '{ 1.0 1.0 1.0 }\\n'\n");
-    const runnerLog = join(dir, 'runner.log');
-    await writeFile(join(target, 'measure-runner'), '#!/bin/sh\nprintf ran > "$RUNNER_LOG"\nexit 7\n', { mode: 0o755 });
-    const measure = await readFile('game/trials/cells/scripts/measure', 'utf8');
-    const runMeasure = async text => {
-      await writeFile(join(scripts, 'measure'), text, { mode: 0o755 });
-      await rm(runnerLog, { force: true });
-      const child = Bun.spawn(['sh', join(scripts, 'measure'), '1'], { stdout: 'ignore', stderr: 'ignore', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CELLS_TARGET: target, CELLS_BUILDS: 'native-z', RUNNER_LOG: runnerLog } });
-      return child.exited;
-    };
-    assert.equal(await runMeasure(measure), 7, 'the measure did not propagate its runner exit');
-    assert.equal(await readFile(runnerLog, 'utf8'), 'ran', 'the measure did not run its reported runner');
-    const suppressed = measure.replace('native-z) reading=$("$native_z" "$ticks" $only) ;;', 'native-z) reading=$("$native_z" "$ticks" $only) || : ;;');
-    assert.notEqual(suppressed, measure, 'the runner-suppression seed changed no command');
-    assert.equal(await runMeasure(suppressed), 0, 'seeded runner failure was not hidden');
+    const agreed = run();
+    assert.equal(agreed.exitCode, 0, agreed.stderr.toString());
+    assert.equal(agreed.stdout.toString(), digest + '\n');
+    for (const bad of ['', 'bogus', digest.slice(2), digest.slice(0, -1), digest + '0',
+      '0x0123456789abcdeF', '0x0123456789abcdeg', digest + '\\000', digest + '\nnoise', digest + '\n\n']) {
+      const result = run({ NATIVE: bad, WASM: bad, OPTIMIZED: bad });
+      assert.equal(result.exitCode, 1, `matching invalid digests passed: ${JSON.stringify(bad)}`);
+      assert.equal(result.stdout.length, 0);
+    }
+    for (const leg of ['NATIVE', 'WASM', 'OPTIMIZED']) {
+      assert.equal(run({ FAIL: leg }).exitCode, 7, `${leg} runner failure was lost`);
+      const empty = run({ [leg]: '' });
+      assert.equal(empty.exitCode, 1);
+      assert.match(empty.stderr.toString(), new RegExp(`invalid ${leg.toLowerCase()}.*digest`));
+    }
+    for (const leg of ['WASM', 'OPTIMIZED']) {
+      const different = run({ [leg]: '0x0123456789abcdee' });
+      assert.equal(different.exitCode, 1);
+      assert.match(different.stderr.toString(), /text layout differs/);
+    }
+    await command('tr', 'head -n 1\nexit 7');
+    assert.notEqual(run({ NATIVE: digest + '\nnoise' }).exitCode, 0, 'a failed filter hid extra output');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

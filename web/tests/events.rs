@@ -79,6 +79,23 @@ fn event_payloads_and_attachments_follow_the_runner() {
 }
 
 #[test]
+fn wheel_observer_publishes_without_commands_or_resources() {
+    let (site, result) = build_source(
+        r#"component App:
+  state distance = 0
+  action move(e: WheelEvent):
+    distance = e.deltaY
+  view:
+    column wheel=move:
+      text distance.toString()
+"#,
+    );
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(site.path().join("site/index.html")).unwrap();
+    assert!(!html.contains("browserCommands"));
+}
+
+#[test]
 fn seeded_route_landing_hooks_refuse_missing_and_duplicate_anchors() {
     let landing = include_str!("../src/route-focus.js");
     let commit = include_str!("../src/route-commit.js");
@@ -442,7 +459,10 @@ impl exact_data_seam::DataSource for Held {
 fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
     let k = r.kernel();
     let node = k.node_by_key(k.find_by_test_id("state")[0]).unwrap();
-    node.props.str(exact_kernel_style::PropId::Text).unwrap().into()
+    node.props
+        .str(exact_kernel_style::PropId::Text)
+        .unwrap()
+        .into()
 }
 fn cases() -> serde_json::Value {
     use core_engine::{ControlValue as C, KeyboardEvent as K, ScrollEvent, TestEvent as V};
@@ -521,11 +541,51 @@ fn cases() -> serde_json::Value {
             .iter()
             .map(|h| format!("{:?}", h.event)),
     );
+    let wheel = include_str!("fixtures/wheel.contract");
+    let (wheel_site, wheel_result) = build_source(wheel);
+    assert_eq!(wheel_result.exit_code, 0, "{:?}", wheel_result.findings);
+    let wheel_html = std::fs::read_to_string(wheel_site.path().join("site/index.html")).unwrap();
+    actual.extend(
+        contract::compile(wheel)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
     let extra_gestures = include_str!("fixtures/gestures-extra.contract");
     let (_extra_site, extra_result) = build_source(extra_gestures);
     assert_eq!(extra_result.exit_code, 0, "{:?}", extra_result.findings);
     actual.extend(
         contract::compile(extra_gestures)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
+    let media_events = include_str!("fixtures/media-events.contract");
+    let media_temp = tempfile::tempdir().unwrap();
+    let media_app = media_temp.path().join("app");
+    std::fs::create_dir_all(media_app.join("modules/web")).unwrap();
+    std::fs::write(
+        media_app.join("app.json"),
+        r#"{"name":"MediaEvents","app":{"id":"dev.exact.mediaevents","name":"MediaEvents"},"modules":["demo-view"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        media_app.join("modules/web/index.js"),
+        "export const abi = 1;\nexport const roster = { 'demo-view': {} };\nexport function create(tag, el, props, emit) { return { el }; }\nexport function setProps() {}\nexport function destroy() {}\n",
+    )
+    .unwrap();
+    std::fs::write(media_app.join("app.contract"), media_events).unwrap();
+    let media_result = exact_static_web::build(&exact_static_web::Build {
+        app: media_app.clone(),
+        out: media_temp.path().join("site"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(media_result.exit_code, 0, "{:?}", media_result.findings);
+    actual.extend(
+        contract::compile_path(&media_app.join("app.contract"))
             .unwrap()
             .handlers
             .iter()
@@ -639,7 +699,7 @@ fn cases() -> serde_json::Value {
     let (active_temp, active_result) = build_source(&active_source);
     assert_eq!(active_result.exit_code, 0, "{:?}", active_result.findings);
     let active_html = std::fs::read_to_string(active_temp.path().join("site/index.html")).unwrap();
-    let data = serde_json::json!({"html":html,"states":states,"active_html":active_html,"active_states":active_states,"accepted_kinds":12,"awaited_kinds":["navigate","submit"]});
+    let data = serde_json::json!({"html":html,"wheel_html":wheel_html,"states":states,"active_html":active_html,"active_states":active_states,"accepted_kinds":12,"awaited_kinds":["navigate","submit"]});
     data
 }
 #[test]

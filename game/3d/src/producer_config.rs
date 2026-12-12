@@ -85,6 +85,13 @@ impl $($generic)* Solids<$mode> {
         self.draw_sky = false;
     }
 
+    /// Integrate one global [`crate::DiffuseBounce`] look on diffuse surfaces.
+    /// Register [`crate::bounce_list`] with the game.
+    pub fn diffuse_bounce(&mut self) {
+        self.unregistered("diffuse_bounce", 0);
+        self.bounce.get_or_insert_with(|| Box::<crate::bounce::State>::default());
+    }
+
     /// Enables opt-in analytical cloud-shadow attenuation of direct sunlight
     /// via [`crate::CloudShadow`] (`0 B` and identical shader when unused).
     pub fn cloud_shadow(&mut self) {

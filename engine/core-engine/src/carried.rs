@@ -135,6 +135,86 @@ pub(super) fn video_props(properties: &exact_core::scene_delta::Properties) -> O
     Some(VideoRow { flags, src })
 }
 
+/// Read `<native-view>` module tag and serialized props JSON packed as `"{tag}\0{props_json}"` (`LLP 1024`).
+#[cfg(exact_native)]
+pub(super) fn native_view_payload(
+    properties: &exact_core::scene_delta::Properties,
+) -> Option<String> {
+    use exact_core::scene_delta::columns::Value;
+    use exact_core_plan::vocab::PropId;
+    let set = properties.carried()?;
+    let tag = match set.get(PropId::NativeViewModuleName as u16) {
+        Some(Value::Str(s)) => s.try_string().ok()?,
+        _ => return None,
+    };
+    if tag.is_empty() {
+        return None;
+    }
+    let props = match set.get(PropId::NativeViewProps as u16) {
+        Some(Value::Str(s)) => s.try_string().ok().unwrap_or_else(|| "{}".into()),
+        _ => "{}".into(),
+    };
+    let mut payload = String::with_capacity(tag.len() + 1 + props.len());
+    payload.push_str(&tag);
+    payload.push('\0');
+    payload.push_str(&props);
+    Some(payload)
+}
+
+/// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
+#[cfg(exact_native)]
+pub(super) fn parse_keyboard_event(payload: &str) -> Option<(String, exact_plan::Value)> {
+    use exact_plan::Value;
+    let mut lines = payload.split('\n');
+    let chord = lines.next()?;
+    let (mut shift, mut ctrl, mut alt, mut meta) = (false, false, false, false);
+    let mut rest = chord;
+    while let Some((name, key)) = rest.split_once('+').filter(|(_, key)| !key.is_empty()) {
+        match name {
+            "Shift" => shift = true,
+            "Control" => ctrl = true,
+            "Alt" => alt = true,
+            "Meta" => meta = true,
+            _ => break,
+        }
+        rest = key;
+    }
+    if rest.is_empty() {
+        return None;
+    }
+    let key = rest.to_owned();
+    let (mut code, mut repeat, mut is_composing) = (String::new(), false, false);
+    if let Some(c) = lines.next() {
+        if !c.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        code = c.to_owned();
+        let flag = |line: Option<&str>| match line? {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        };
+        repeat = flag(lines.next())?;
+        if let Some(comp) = lines.next() {
+            is_composing = flag(Some(comp))?;
+        }
+        if lines.next().is_some() {
+            return None;
+        }
+    }
+    let record = Value::record(vec![
+        Value::str(&key),
+        Value::Bool(shift),
+        Value::Bool(ctrl),
+        Value::Bool(alt),
+        Value::Bool(meta),
+        Value::str(&code),
+        Value::Bool(repeat),
+        Value::Bool(is_composing),
+    ]);
+    Some((key, record))
+}
+
 /// Carried material / Liquid Glass / native button-style state (`LLP 1053.000`, `LLP 1069.011`).
 #[cfg(exact_native)]
 pub(super) fn material_row(

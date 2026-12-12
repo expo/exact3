@@ -1,0 +1,23 @@
+component App:
+  state time = 0
+  state dur = 0
+  state fs = false
+  state err = ""
+  state count = 0
+  action onTime(t: number):
+    time = t
+  action onDur(d: number):
+    dur = d
+  action onFs(v: bool):
+    fs = v
+  action onErr(msg: string):
+    err = msg
+  action onSimple:
+    count = count + 1
+  action onMsg(data: string):
+    err = data
+  view:
+    column:
+      video src="https://example.com/clip.mp4" muted=true playsinline=true loadedmetadata=onSimple durationchange=onDur timeupdate=onTime play=onSimple playing=onSimple pause=onSimple ended=onSimple waiting=onSimple seeking=onSimple seeked=onSimple ratechange=onSimple volumechange=onSimple error=onErr canplay=onSimple fullscreenchange=onFs
+      demo-view caption="hi" load=onSimple message=onMsg width=100 height=40
+      text `${count}:${time}:${dur}:${fs}:${err}`

@@ -247,10 +247,10 @@ extension SessionView {
     ]
     return roundedBoxPath(CGFloat(r.x), CGFloat(r.y), CGFloat(r.width), CGFloat(r.height), inner)
   }
-  private func clipBoxCorners(_ id: UInt32, _ layer: CALayer?) {
+  private func clipBoxCorners(_ id: UInt32, _ layer: CALayer?, fallbackRadius: CGFloat = 0) {
     guard let view = views[id], view is SceneBox || view is SceneScroll else { return }
     guard let r: ExactSceneClipRect = snapshot?.row(id, .cliprect) else {
-      if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
+      if view.layer.cornerRadius != fallbackRadius { view.layer.cornerRadius = fallbackRadius }
       return
     }
     if let scroll = view as? SceneScroll, scroll.clipsToBounds, let layer,
@@ -351,7 +351,7 @@ extension SessionView {
         view.layer.masksToBounds = false
       }
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
-      clipBoxCorners(id, nil)
+      clipBoxCorners(id, nil, fallbackRadius: r)
       boxShadowFaceHook(self, id)
       return
     }
@@ -380,6 +380,7 @@ extension SessionView {
       (views[id] as? SceneImageView)?.clipCorners(from: layer)
     #endif
     clipVideoCornersHook(self, id, layer)
+    clipNativeViewCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
     clipBoxCorners(id, layer)
     boxShadowFaceHook(self, id)
@@ -617,6 +618,8 @@ private func roundedBoxPath(
 }
 @inline(__always)
 private func clipVideoCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
+@inline(__always)
+private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always)

@@ -59,7 +59,7 @@ pub(super) struct Subst<'m, T> {
     calls: bool,
     /// Value props, injects, states, device facts and derives replace value
     /// reads only, even when a derive's body looks like a curried action.
-    pub(super) value_only: BTreeSet<String>,
+    pub(super) value_only: &'m BTreeSet<String>,
     /// The declared record constructors: shapes that are not `fn`s. A call
     /// spelling one constructs that record ahead of any scoped name (LLP
     /// 1035.005.000 D3), so its head is never replaced — its arguments are.
@@ -78,12 +78,13 @@ pub(super) struct Subst<'m, T> {
 
 impl<'m, T: SubstitutionValue> Subst<'m, T> {
     pub(super) fn new(map: &'m BTreeMap<String, T>, records: &'m BTreeSet<String>) -> Self {
+        static EMPTY: BTreeSet<String> = BTreeSet::new();
         Subst {
             map,
             free: OnceCell::new(),
             binders: Vec::new(),
             calls: true,
-            value_only: BTreeSet::new(),
+            value_only: &EMPTY,
             records,
             callee: None,
             resources: None,
@@ -122,8 +123,8 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
         }
     }
 
-    pub(super) fn with_value_only(mut self, names: &BTreeSet<String>) -> Self {
-        self.value_only.clone_from(names);
+    pub(super) fn with_value_only(mut self, names: &'m BTreeSet<String>) -> Self {
+        self.value_only = names;
         self
     }
 
@@ -661,7 +662,7 @@ pub(super) fn subst_stmts(
                 match s.callee {
                     Some(map) => {
                         let mut deep = Subst::new(map, s.records)
-                            .with_value_only(&s.value_only)
+                            .with_value_only(s.value_only)
                             .into_calls(map);
                         deep.resources = s.resources;
                         deep.calls = s.calls;

@@ -1,5 +1,5 @@
 {
- "$runtime": "function patch(parent,rows){const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null)node.removeAttribute(name);else if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;} for(const node of old.values())node.remove();/*head.patch-end*/}\n",
+ "$runtime": "function patch(parent,rows){const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;} for(const node of old.values())node.remove();/*head.patch-end*/}\n",
  "$refused": [
   {
    "kind": "NativeView",
@@ -12,10 +12,6 @@
   {
    "kind": "WebView",
    "reason": "an embedded document needs its navigation and message policy"
-  },
-  {
-   "kind": "Video",
-   "reason": "media needs its playback and completion policy"
   },
   {
    "kind": "SvgFe",
@@ -76,10 +72,6 @@
   {
    "property": "interactiveWidget",
    "reason": "the standalone document owns viewport metadata"
-  },
-  {
-   "property": "src",
-   "reason": "this element or compound value needs its browser cases"
   },
   {
    "property": "sandbox",
@@ -158,14 +150,6 @@
    "reason": "the validated target site supplies the drag attachment"
   },
   {
-   "property": "transformDragFor",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "reorderFor",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "listItemKey",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
@@ -206,116 +190,72 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "poster",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "autoplay",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "controls",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "loop",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "muted",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "preload",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "playsinline",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "crossorigin",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "controlslist",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "disablepictureinpicture",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "disableremoteplayback",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "volume",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "playbackRate",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "currentTime",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "paused",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "preservesPitch",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "allowsPictureInPicturePlayback",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "canStartPictureInPictureAutomaticallyFromInline",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "entersFullScreenWhenPlaybackBegins",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "exitsFullScreenWhenPlaybackEnds",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "showsTimecodes",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "allowsVideoFrameAnalysis",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "requiresLinearPlayback",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "preferredPeakBitRate",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "preferredForwardBufferDuration",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "automaticallyWaitsToMinimizeStalling",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "preventsDisplaySleepDuringVideoPlayback",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   },
   {
    "property": "playbackVisibilityThreshold",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "markup",
@@ -574,10 +514,6 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "target",
-   "reason": "anchor browsing contexts need navigation reference cases"
-  },
-  {
    "property": "headEdited",
    "reason": "document metadata needs its supported head field projection"
   },
@@ -588,10 +524,6 @@
   {
    "property": "contextPreview",
    "reason": "contextPreview needs a context-menu preview controller; use authored dialog content"
-  },
-  {
-   "property": "reorderGroup",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
    "property": "focusGuide",
@@ -802,10 +734,6 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "rel",
-   "reason": "anchor token-list properties need navigation reference cases"
-  },
-  {
    "property": "tip",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
@@ -824,1394 +752,1592 @@
  ],
  "View": {
   "generated": "<div id=\"target\"><div title=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div title=\"sample\"></div></div>",
   "same": true
  },
  "Text": {
   "generated": "<div id=\"target\"><div title=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div title=\"sample\"></div></div>",
   "same": true
  },
  "Image": {
-  "generated": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[],press:null}],press:null}]",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" title=\"sample\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
   "same": true
  },
  "ScrollView": {
   "generated": "<div id=\"target\"><div title=\"sample\" style=\"overflow-y:auto;\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\",style:\"overflow-y:auto;\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\",style:\"overflow-y:auto;\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div style=\"overflow-y:auto;\" title=\"sample\"></div></div>",
   "same": true
  },
  "List": {
   "generated": "<div id=\"target\"><div title=\"sample\" style=\"overflow-y:auto;\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\",style:\"overflow-y:auto;\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\",style:\"overflow-y:auto;\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div style=\"overflow-y:auto;\" title=\"sample\"></div></div>",
   "same": true
  },
  "TextInput": {
   "generated": "<div id=\"target\"><input title=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input title=\"sample\"></div>",
   "same": true
  },
  "Pressable": {
   "generated": "<div id=\"target\"><button type=\"button\" data-exact-layout=\"b\" title=\"sample\" style=\"background:none;border:0;padding:0;font:inherit;color:inherit;\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{type:\"button\",title:\"sample\",'data-exact-layout':'b',style:\"background:none;border:0;padding:0;font:inherit;color:inherit;\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{type:\"button\",title:\"sample\",'data-exact-layout':'b',style:\"background:none;border:0;padding:0;font:inherit;color:inherit;\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button type=\"button\" style=\"background:none;border:0;padding:0;font:inherit;color:inherit;\" title=\"sample\"></button></div>",
   "same": true
  },
  "Svg": {
   "generated": "<div id=\"target\"><svg title=\"sample\"></svg></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><svg title=\"sample\"></svg></div>",
   "same": true
  },
  "Control": {
   "generated": "<div id=\"target\"><button type=\"button\" title=\"sample\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{title:\"sample\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{title:\"sample\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button type=\"button\" title=\"sample\"></button></div>",
+  "same": true
+ },
+ "Video": {
+  "generated": "<div id=\"target\"><video title=\"sample\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video title=\"sample\"></video></div>",
   "same": true
  },
  "SvgGroup": {
   "generated": "<svg id=\"target\"><g title=\"sample\"></g></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'g',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'g',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><g title=\"sample\"></g></svg>",
   "same": true
  },
  "SvgPath": {
   "generated": "<svg id=\"target\"><path title=\"sample\"></path></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><path title=\"sample\"></path></svg>",
   "same": true
  },
  "SvgPolyline": {
   "generated": "<svg id=\"target\"><polyline title=\"sample\"></polyline></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'polyline',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'polyline',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><polyline title=\"sample\"></polyline></svg>",
   "same": true
  },
  "SvgPolygon": {
   "generated": "<svg id=\"target\"><polygon title=\"sample\"></polygon></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'polygon',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'polygon',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><polygon title=\"sample\"></polygon></svg>",
   "same": true
  },
  "SvgCircle": {
   "generated": "<svg id=\"target\"><circle title=\"sample\"></circle></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'circle',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'circle',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><circle title=\"sample\"></circle></svg>",
   "same": true
  },
  "SvgLine": {
   "generated": "<svg id=\"target\"><line title=\"sample\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line title=\"sample\"></line></svg>",
   "same": true
  },
  "SvgRect": {
   "generated": "<svg id=\"target\"><rect title=\"sample\"></rect></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'rect',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'rect',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><rect title=\"sample\"></rect></svg>",
   "same": true
  },
  "SvgEllipse": {
   "generated": "<svg id=\"target\"><ellipse title=\"sample\"></ellipse></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'ellipse',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'ellipse',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><ellipse title=\"sample\"></ellipse></svg>",
   "same": true
  },
  "SvgViewport": {
   "generated": "<svg id=\"target\"><svg title=\"sample\"></svg></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><svg title=\"sample\"></svg></svg>",
   "same": true
  },
  "SvgDefs": {
   "generated": "<svg id=\"target\"><defs title=\"sample\"></defs></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'defs',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'defs',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><defs title=\"sample\"></defs></svg>",
   "same": true
  },
  "SvgLinearGradient": {
   "generated": "<svg id=\"target\"><linearGradient title=\"sample\"></linearGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><linearGradient title=\"sample\"></linearGradient></svg>",
   "same": true
  },
  "SvgRadialGradient": {
   "generated": "<svg id=\"target\"><radialGradient title=\"sample\"></radialGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><radialGradient title=\"sample\"></radialGradient></svg>",
   "same": true
  },
  "SvgStop": {
   "generated": "<svg id=\"target\"><stop title=\"sample\"></stop></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'stop',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'stop',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><stop title=\"sample\"></stop></svg>",
   "same": true
  },
  "SvgUse": {
   "generated": "<svg id=\"target\"><use title=\"sample\"></use></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><use title=\"sample\"></use></svg>",
   "same": true
  },
  "SvgSymbol": {
   "generated": "<svg id=\"target\"><symbol title=\"sample\"></symbol></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'symbol',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'symbol',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><symbol title=\"sample\"></symbol></svg>",
   "same": true
  },
  "SvgClipPath": {
   "generated": "<svg id=\"target\"><clipPath title=\"sample\"></clipPath></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'clipPath',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'clipPath',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><clipPath title=\"sample\"></clipPath></svg>",
   "same": true
  },
  "SvgText": {
   "generated": "<svg id=\"target\"><text title=\"sample\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text title=\"sample\"></text></svg>",
   "same": true
  },
  "SvgTSpan": {
   "generated": "<svg id=\"target\"><tspan title=\"sample\"></tspan></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tspan',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tspan',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><tspan title=\"sample\"></tspan></svg>",
   "same": true
  },
  "SvgMarker": {
   "generated": "<svg id=\"target\"><marker title=\"sample\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker title=\"sample\"></marker></svg>",
   "same": true
  },
  "SvgMask": {
   "generated": "<svg id=\"target\"><mask title=\"sample\"></mask></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><mask title=\"sample\"></mask></svg>",
   "same": true
  },
  "SvgPattern": {
   "generated": "<svg id=\"target\"><pattern title=\"sample\"></pattern></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><pattern title=\"sample\"></pattern></svg>",
   "same": true
  },
  "SvgForeignObject": {
   "generated": "<svg id=\"target\"><foreignObject title=\"sample\"></foreignObject></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'foreignObject',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'foreignObject',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><foreignObject title=\"sample\"></foreignObject></svg>",
   "same": true
  },
  "SvgFilter": {
   "generated": "<svg id=\"target\"><filter title=\"sample\"></filter></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><filter title=\"sample\"></filter></svg>",
   "same": true
  },
  "loading=\"lazy\"": {
-  "generated": "<div id=\"target\"><img src=\"/image.svg\" decoding=\"async\" loading=\"lazy\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",decoding:'async',src:\"/image.svg\"},children:[],press:null}],press:null}]",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "loading=\"eager\"": {
-  "generated": "<div id=\"target\"><img src=\"/image.svg\" decoding=\"async\" loading=\"eager\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",decoding:'async',src:\"/image.svg\"},children:[],press:null}],press:null}]",
+  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img loading=\"eager\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"high\"": {
-  "generated": "<div id=\"target\"><img src=\"/image.svg\" loading=\"eager\" decoding=\"async\" fetchpriority=\"high\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",loading:'eager',decoding:'async',src:\"/image.svg\"},children:[],press:null}],press:null}]",
+  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"high\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",loading:'eager',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img fetchpriority=\"high\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"low\"": {
-  "generated": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" fetchpriority=\"low\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[],press:null}],press:null}]",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"low\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img fetchpriority=\"low\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"auto\"": {
-  "generated": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" fetchpriority=\"auto\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[],press:null}],press:null}]",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img fetchpriority=\"auto\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "imageSource=\"/image.svg\"": {
-  "generated": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[],press:null}],press:null}]",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "placeholder=\"sample\"": {
   "generated": "<div id=\"target\"><input placeholder=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{placeholder:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{placeholder:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input placeholder=\"sample\"></div>",
   "same": true
  },
  "placeholder=\"a & < b\"": {
   "generated": "<div id=\"target\"><input placeholder=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{placeholder:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{placeholder:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input placeholder=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "accessibilityLabel=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-label=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-label':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-label':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-label=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityLabel=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-label=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-label':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-label':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-label=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "checked=true": {
   "generated": "<div id=\"target\"><input checked></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{checked:\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{checked:\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input checked></div>",
   "same": true
  },
  "checked=false": {
   "generated": "<div id=\"target\"><input></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><input></div>",
   "same": true
  },
  "disabled=true": {
   "generated": "<div id=\"target\"><input disabled></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{disabled:\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{disabled:\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input disabled></div>",
   "same": true
  },
  "disabled=false": {
   "generated": "<div id=\"target\"><input></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><input></div>",
   "same": true
  },
  "lang=\"sample\"": {
   "generated": "<div id=\"target\"><div lang=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{lang:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{lang:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div lang=\"sample\"></div></div>",
   "same": true
  },
  "lang=\"a & < b\"": {
   "generated": "<div id=\"target\"><div lang=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{lang:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{lang:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div lang=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "testId=\"sample\"": {
   "generated": "<div id=\"target\"><div data-testid=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-testid':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-testid':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-testid=\"sample\"></div></div>",
   "same": true
  },
  "testId=\"a & < b\"": {
   "generated": "<div id=\"target\"><div data-testid=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-testid':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-testid':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-testid=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "tabIndex=2": {
   "generated": "<div id=\"target\"><div tabindex=\"2\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{tabindex:2},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{tabindex:2},children:[]}]}]",
   "reference": "<div id=\"target\"><div tabindex=\"2\"></div></div>",
   "same": true
  },
  "tabIndex=0": {
   "generated": "<div id=\"target\"><div tabindex=\"0\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{tabindex:0},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{tabindex:0},children:[]}]}]",
   "reference": "<div id=\"target\"><div tabindex=\"0\"></div></div>",
   "same": true
  },
  "href=\"#target\"": {
   "generated": "<svg id=\"target\"><use href=\"#target\"></use></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{href:\"#target\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{href:\"#target\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><use href=\"#target\"></use></svg>",
   "same": true
  },
  "type=\"sample\"": {
   "generated": "<div id=\"target\"><input type=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{type:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{type:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input type=\"sample\"></div>",
   "same": true
  },
  "type=\"a & < b\"": {
   "generated": "<div id=\"target\"><input type=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{type:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{type:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input type=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "editable=true": {
   "generated": "<div id=\"target\"><input></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><input></div>",
   "same": true
  },
  "editable=false": {
   "generated": "<div id=\"target\"><input readonly></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{readonly:\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{readonly:\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input readonly></div>",
   "same": true
  },
  "value=\"sample\"": {
   "generated": "<div id=\"target\"><input value=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{value:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{value:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input value=\"sample\"></div>",
   "same": true
  },
  "value=\"a & < b\"": {
   "generated": "<div id=\"target\"><input value=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{value:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{value:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input value=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "inert=true": {
   "generated": "<div id=\"target\"><div inert></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{inert:\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{inert:\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div inert></div></div>",
   "same": true
  },
  "inert=false": {
   "generated": "<div id=\"target\"><div></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><div></div></div>",
   "same": true
  },
  "accessibilityRole=\"button\"": {
   "generated": "<div id=\"target\"><div role=\"button\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{role:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{role:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div role=\"button\"></div></div>",
   "same": true
  },
  "accessibilityRole=\"checkbox\"": {
   "generated": "<div id=\"target\"><div role=\"checkbox\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{role:\"checkbox\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{role:\"checkbox\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div role=\"checkbox\"></div></div>",
   "same": true
  },
  "accessibilityHint=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-description=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-description':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-description':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-description=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityHint=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-description=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-description':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-description':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-description=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "accessibilityValueText=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-valuetext=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuetext':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuetext':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-valuetext=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityValueText=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-valuetext=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuetext':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuetext':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-valuetext=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "accessibilityChecked=true": {
   "generated": "<div id=\"target\"><div aria-checked=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-checked':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-checked':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-checked=\"true\"></div></div>",
   "same": true
  },
  "accessibilityChecked=false": {
   "generated": "<div id=\"target\"><div aria-checked=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-checked':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-checked':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-checked=\"false\"></div></div>",
   "same": true
  },
  "accessibilitySelected=true": {
   "generated": "<div id=\"target\"><div aria-selected=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-selected':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-selected':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-selected=\"true\"></div></div>",
   "same": true
  },
  "accessibilitySelected=false": {
   "generated": "<div id=\"target\"><div aria-selected=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-selected':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-selected':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-selected=\"false\"></div></div>",
   "same": true
  },
  "accessibilityExpanded=true": {
   "generated": "<div id=\"target\"><div aria-expanded=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-expanded':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-expanded':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-expanded=\"true\"></div></div>",
   "same": true
  },
  "accessibilityExpanded=false": {
   "generated": "<div id=\"target\"><div aria-expanded=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-expanded':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-expanded':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-expanded=\"false\"></div></div>",
   "same": true
  },
  "accessibilityDisabled=true": {
   "generated": "<div id=\"target\"><div aria-disabled=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-disabled':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-disabled':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-disabled=\"true\"></div></div>",
   "same": true
  },
  "accessibilityDisabled=false": {
   "generated": "<div id=\"target\"><div aria-disabled=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-disabled':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-disabled':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-disabled=\"false\"></div></div>",
   "same": true
  },
  "accessibilityLive=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-live=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-live':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-live':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-live=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityLive=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-live=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-live':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-live':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-live=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "accessibilityBusy=true": {
   "generated": "<div id=\"target\"><div aria-busy=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-busy':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-busy':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-busy=\"true\"></div></div>",
   "same": true
  },
  "accessibilityBusy=false": {
   "generated": "<div id=\"target\"><div aria-busy=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-busy':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-busy':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-busy=\"false\"></div></div>",
   "same": true
  },
  "accessibilityHeadingLevel=2": {
   "generated": "<div id=\"target\"><div aria-level=\"2\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-level':2},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-level':2},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-level=\"2\"></div></div>",
   "same": true
  },
  "accessibilityHeadingLevel=0": {
   "generated": "<div id=\"target\"><div aria-level=\"0\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-level':0},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-level':0},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-level=\"0\"></div></div>",
   "same": true
  },
  "accessibilityElementsHidden=true": {
   "generated": "<div id=\"target\"><div aria-hidden=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-hidden':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-hidden':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-hidden=\"true\"></div></div>",
   "same": true
  },
  "accessibilityElementsHidden=false": {
   "generated": "<div id=\"target\"><div aria-hidden=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-hidden':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-hidden':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-hidden=\"false\"></div></div>",
   "same": true
  },
  "accessibilityModal=true": {
   "generated": "<div id=\"target\"><div aria-modal=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-modal':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-modal':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-modal=\"true\"></div></div>",
   "same": true
  },
  "accessibilityModal=false": {
   "generated": "<div id=\"target\"><div aria-modal=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-modal':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-modal':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-modal=\"false\"></div></div>",
   "same": true
  },
  "inputMode=\"sample\"": {
   "generated": "<div id=\"target\"><input inputmode=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{inputmode:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{inputmode:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input inputmode=\"sample\"></div>",
   "same": true
  },
  "inputMode=\"a & < b\"": {
   "generated": "<div id=\"target\"><input inputmode=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{inputmode:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{inputmode:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input inputmode=\"a &amp; &lt; b\"></div>",
+  "same": true
+ },
+ "src=\"/clip.mp4\"": {
+  "generated": "<div id=\"target\"><video src=\"/clip.mp4\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{src:\"/clip.mp4\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video src=\"/clip.mp4\"></video></div>",
   "same": true
  },
  "id=\"sample\"": {
   "generated": "<div id=\"target\"><div id=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{id:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{id:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div id=\"sample\"></div></div>",
   "same": true
  },
  "id=\"a & < b\"": {
   "generated": "<div id=\"target\"><div id=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{id:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{id:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div id=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "popover=\"auto\"": {
   "generated": "<div id=\"target\"><div popover=\"auto\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{popover:\"auto\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{popover:\"auto\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div popover=\"auto\"></div></div>",
   "same": true
  },
  "popover=\"manual\"": {
   "generated": "<div id=\"target\"><div popover=\"manual\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{popover:\"manual\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{popover:\"manual\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div popover=\"manual\"></div></div>",
   "same": true
  },
  "popovertarget=\"target\"": {
   "generated": "<div id=\"target\"><button type=\"button\" popovertarget=\"target\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{popovertarget:\"target\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{popovertarget:\"target\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button popovertarget=\"target\" type=\"button\"></button></div>",
   "same": true
  },
  "popovertarget=\"\"": {
   "generated": "<div id=\"target\"><button type=\"button\" popovertarget=\"\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{popovertarget:\"\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{popovertarget:\"\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button popovertarget=\"\" type=\"button\"></button></div>",
   "same": true
  },
  "popovertargetaction=\"toggle\"": {
   "generated": "<div id=\"target\"><button type=\"button\" popovertargetaction=\"toggle\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{popovertargetaction:\"toggle\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{popovertargetaction:\"toggle\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button popovertargetaction=\"toggle\" type=\"button\"></button></div>",
   "same": true
  },
  "accessibilityKeyShortcuts=\"help  next\"": {
   "generated": "<div id=\"target\"><div aria-keyshortcuts=\"help next\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-keyshortcuts':\"help next\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-keyshortcuts':\"help next\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-keyshortcuts=\"help next\"></div></div>",
   "same": true
  },
  "retainFocus=true": {
   "generated": "<div id=\"target\"><button type=\"button\" data-exact-retain-focus></button></div><script>(()=>{const script=document.currentScript,r=script.parentElement;\nscript.remove();\nr.addEventListener('pointerdown',event=>{\n  const target=event.target,button=target.closest?.('button[data-exact-retain-focus]');\n  if(button&&r.contains(button)&&!target.isContentEditable&&!target.closest('input,textarea,select'))\n    event.preventDefault();\n});\n})();</script>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{'data-exact-retain-focus':\"\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{'data-exact-retain-focus':\"\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button data-exact-retain-focus type=\"button\"></button></div>",
   "same": true
  },
  "retainFocus=false": {
   "generated": "<div id=\"target\"><button type=\"button\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button type=\"button\"></button></div>",
   "same": true
  },
  "autocapitalize=\"sample\"": {
   "generated": "<div id=\"target\"><input autocapitalize=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocapitalize:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocapitalize:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input autocapitalize=\"sample\"></div>",
   "same": true
  },
  "autocapitalize=\"a & < b\"": {
   "generated": "<div id=\"target\"><input autocapitalize=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocapitalize:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocapitalize:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input autocapitalize=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "autocorrect=\"sample\"": {
   "generated": "<div id=\"target\"><input autocorrect=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocorrect:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocorrect:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input autocorrect=\"sample\"></div>",
   "same": true
  },
  "autocorrect=\"a & < b\"": {
   "generated": "<div id=\"target\"><input autocorrect=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocorrect:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocorrect:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input autocorrect=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "closedby=\"any\"": {
   "generated": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\",style:\"position:absolute;\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\",style:\"position:absolute;\"},children:[]}]}]",
   "reference": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
   "same": true
  },
  "spellcheck=\"sample\"": {
   "generated": "<div id=\"target\"><input spellcheck=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{spellcheck:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{spellcheck:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input spellcheck=\"sample\"></div>",
   "same": true
  },
  "spellcheck=\"a & < b\"": {
   "generated": "<div id=\"target\"><input spellcheck=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{spellcheck:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{spellcheck:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input spellcheck=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "destructive=true": {
   "generated": "<div id=\"target\"><button type=\"button\" data-destructive=\"true\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{'data-destructive':true,type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{'data-destructive':true,type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button data-destructive=\"true\" type=\"button\"></button></div>",
   "same": true
  },
  "destructive=false": {
   "generated": "<div id=\"target\"><button type=\"button\" data-destructive=\"false\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{'data-destructive':false,type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{'data-destructive':false,type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button data-destructive=\"false\" type=\"button\"></button></div>",
   "same": true
  },
  "commandfor=\"target\"": {
   "generated": "<div id=\"target\"><button type=\"button\" commandfor=\"target\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{commandfor:\"target\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{commandfor:\"target\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button commandfor=\"target\" type=\"button\"></button></div>",
   "same": true
  },
  "commandfor=\"\"": {
   "generated": "<div id=\"target\"><button type=\"button\" commandfor=\"\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{commandfor:\"\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{commandfor:\"\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button commandfor=\"\" type=\"button\"></button></div>",
   "same": true
  },
  "command=\"show-popover\"": {
   "generated": "<div id=\"target\"><button type=\"button\" command=\"show-popover\"></button></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{command:\"show-popover\",type:\"button\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{command:\"show-popover\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button command=\"show-popover\" type=\"button\"></button></div>",
   "same": true
  },
  "accessibilityOrientation=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-orientation=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-orientation':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-orientation':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-orientation=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityOrientation=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-orientation=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-orientation':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-orientation':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-orientation=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "transformDragFor=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-transformdragfor=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-transformdragfor':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-transformdragfor=\"sample\"></div></div>",
+  "same": true
+ },
+ "transformDragFor=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-transformdragfor=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-transformdragfor':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-transformdragfor=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "reorderFor=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-reorderfor=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-reorderfor':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-reorderfor=\"sample\"></div></div>",
+  "same": true
+ },
+ "reorderFor=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-reorderfor=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-reorderfor':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-reorderfor=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "accessibilityControls=\"target\"": {
   "generated": "<div id=\"target\"><div aria-controls=\"target\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-controls':\"target\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-controls':\"target\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-controls=\"target\"></div></div>",
   "same": true
  },
  "accessibilityControls=\"\"": {
   "generated": "<div id=\"target\"><div aria-controls=\"\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-controls':\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-controls':\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-controls=\"\"></div></div>",
   "same": true
  },
  "accessibilityActiveDescendant=\"target\"": {
   "generated": "<div id=\"target\"><div aria-activedescendant=\"target\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-activedescendant':\"target\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-activedescendant':\"target\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-activedescendant=\"target\"></div></div>",
   "same": true
  },
  "accessibilityActiveDescendant=\"\"": {
   "generated": "<div id=\"target\"><div aria-activedescendant=\"\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-activedescendant':\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-activedescendant':\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-activedescendant=\"\"></div></div>",
   "same": true
  },
  "accessibilityPressed=\"mixed\"": {
   "generated": "<div id=\"target\"><div aria-pressed=\"mixed\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-pressed':\"mixed\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-pressed':\"mixed\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-pressed=\"mixed\"></div></div>",
   "same": true
  },
  "accessibilityPressed=\"false\"": {
   "generated": "<div id=\"target\"><div aria-pressed=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-pressed':\"false\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-pressed':\"false\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-pressed=\"false\"></div></div>",
   "same": true
  },
  "accessibilityPosInSet=2": {
   "generated": "<div id=\"target\"><div aria-posinset=\"2\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':2},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':2},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-posinset=\"2\"></div></div>",
   "same": true
  },
  "accessibilityPosInSet=0": {
   "generated": "<div id=\"target\"><div aria-posinset=\"0\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':0},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':0},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-posinset=\"0\"></div></div>",
   "same": true
  },
  "accessibilitySetSize=2": {
   "generated": "<div id=\"target\"><div aria-setsize=\"2\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-setsize':2},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-setsize':2},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-setsize=\"2\"></div></div>",
   "same": true
  },
  "accessibilitySetSize=0": {
   "generated": "<div id=\"target\"><div aria-setsize=\"0\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-setsize':0},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-setsize':0},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-setsize=\"0\"></div></div>",
+  "same": true
+ },
+ "poster=\"/image.svg\"": {
+  "generated": "<div id=\"target\"><video poster=\"/image.svg\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{poster:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video poster=\"/image.svg\"></video></div>",
+  "same": true
+ },
+ "autoplay=true": {
+  "generated": "<div id=\"target\"><video autoplay></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{autoplay:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video autoplay></video></div>",
+  "same": true
+ },
+ "autoplay=false": {
+  "generated": "<div id=\"target\"><video></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><video></video></div>",
+  "same": true
+ },
+ "controls=true": {
+  "generated": "<div id=\"target\"><video controls></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{controls:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video controls></video></div>",
+  "same": true
+ },
+ "controls=false": {
+  "generated": "<div id=\"target\"><video></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><video></video></div>",
+  "same": true
+ },
+ "loop=true": {
+  "generated": "<div id=\"target\"><video loop></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{loop:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video loop></video></div>",
+  "same": true
+ },
+ "loop=false": {
+  "generated": "<div id=\"target\"><video></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><video></video></div>",
+  "same": true
+ },
+ "muted=true": {
+  "generated": "<div id=\"target\"><video muted></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{muted:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video muted></video></div>",
+  "same": true
+ },
+ "muted=false": {
+  "generated": "<div id=\"target\"><video></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><video></video></div>",
+  "same": true
+ },
+ "preload=\"sample\"": {
+  "generated": "<div id=\"target\"><video preload=\"sample\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{preload:\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video preload=\"sample\"></video></div>",
+  "same": true
+ },
+ "preload=\"a & < b\"": {
+  "generated": "<div id=\"target\"><video preload=\"a &amp; &lt; b\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{preload:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video preload=\"a &amp; &lt; b\"></video></div>",
+  "same": true
+ },
+ "playsinline=true": {
+  "generated": "<div id=\"target\"><video playsinline></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{playsinline:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video playsinline></video></div>",
+  "same": true
+ },
+ "playsinline=false": {
+  "generated": "<div id=\"target\"><video></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><video></video></div>",
+  "same": true
+ },
+ "crossorigin=\"sample\"": {
+  "generated": "<div id=\"target\"><video crossorigin=\"sample\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{crossorigin:\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video crossorigin=\"sample\"></video></div>",
+  "same": true
+ },
+ "crossorigin=\"a & < b\"": {
+  "generated": "<div id=\"target\"><video crossorigin=\"a &amp; &lt; b\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{crossorigin:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video crossorigin=\"a &amp; &lt; b\"></video></div>",
+  "same": true
+ },
+ "controlslist=\"sample\"": {
+  "generated": "<div id=\"target\"><video controlslist=\"sample\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{controlslist:\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video controlslist=\"sample\"></video></div>",
+  "same": true
+ },
+ "controlslist=\"a & < b\"": {
+  "generated": "<div id=\"target\"><video controlslist=\"a &amp; &lt; b\"></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{controlslist:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video controlslist=\"a &amp; &lt; b\"></video></div>",
+  "same": true
+ },
+ "disablepictureinpicture=true": {
+  "generated": "<div id=\"target\"><video disablepictureinpicture></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{disablepictureinpicture:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video disablepictureinpicture></video></div>",
+  "same": true
+ },
+ "disablepictureinpicture=false": {
+  "generated": "<div id=\"target\"><video></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><video></video></div>",
+  "same": true
+ },
+ "disableremoteplayback=true": {
+  "generated": "<div id=\"target\"><video disableremoteplayback></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{disableremoteplayback:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><video disableremoteplayback></video></div>",
+  "same": true
+ },
+ "disableremoteplayback=false": {
+  "generated": "<div id=\"target\"><video></video></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><video></video></div>",
   "same": true
  },
  "autofocus=true": {
   "generated": "<div id=\"target\"><div autofocus></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{autofocus:\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{autofocus:\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div autofocus></div></div>",
   "same": true
  },
  "autofocus=false": {
   "generated": "<div id=\"target\"><div></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><div></div></div>",
   "same": true
  },
  "viewBox=\"0 0 64 64\"": {
   "generated": "<svg id=\"target\"><svg viewBox=\"0 0 64 64\"></svg></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{viewBox:\"0 0 64 64\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{viewBox:\"0 0 64 64\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><svg viewBox=\"0 0 64 64\"></svg></svg>",
   "same": true
  },
  "preserveAspectRatio=\"sample\"": {
   "generated": "<svg id=\"target\"><svg preserveAspectRatio=\"sample\"></svg></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAspectRatio:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAspectRatio:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><svg preserveAspectRatio=\"sample\"></svg></svg>",
   "same": true
  },
  "preserveAspectRatio=\"a & < b\"": {
   "generated": "<svg id=\"target\"><svg preserveAspectRatio=\"a &amp; &lt; b\"></svg></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAspectRatio:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAspectRatio:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><svg preserveAspectRatio=\"a &amp; &lt; b\"></svg></svg>",
   "same": true
  },
  "points=\"2,2 12,8 2,16\"": {
   "generated": "<svg id=\"target\"><polyline points=\"2,2 12,8 2,16\"></polyline></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'polyline',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{points:\"2,2 12,8 2,16\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'polyline',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{points:\"2,2 12,8 2,16\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><polyline points=\"2,2 12,8 2,16\"></polyline></svg>",
   "same": true
  },
  "d=\"M4 4H28V28H4Z\"": {
   "generated": "<svg id=\"target\"><path d=\"M4 4H28V28H4Z\"></path></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{d:\"M4 4H28V28H4Z\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{d:\"M4 4H28V28H4Z\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><path d=\"M4 4H28V28H4Z\"></path></svg>",
   "same": true
  },
  "pathLength=2": {
   "generated": "<svg id=\"target\"><path pathLength=\"2\"></path></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pathLength:2},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pathLength:2},children:[]}]}]",
   "reference": "<svg id=\"target\"><path pathLength=\"2\"></path></svg>",
   "same": true
  },
  "pathLength=0": {
   "generated": "<svg id=\"target\"><path pathLength=\"0\"></path></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pathLength:0},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'path',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pathLength:0},children:[]}]}]",
   "reference": "<svg id=\"target\"><path pathLength=\"0\"></path></svg>",
   "same": true
  },
  "x1=\"2\"": {
   "generated": "<svg id=\"target\"><line x1=\"2\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x1:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x1:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line x1=\"2\"></line></svg>",
   "same": true
  },
  "x1=\"25%\"": {
   "generated": "<svg id=\"target\"><line x1=\"25%\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x1:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x1:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line x1=\"25%\"></line></svg>",
   "same": true
  },
  "y1=\"2\"": {
   "generated": "<svg id=\"target\"><line y1=\"2\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y1:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y1:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line y1=\"2\"></line></svg>",
   "same": true
  },
  "y1=\"25%\"": {
   "generated": "<svg id=\"target\"><line y1=\"25%\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y1:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y1:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line y1=\"25%\"></line></svg>",
   "same": true
  },
  "x2=\"2\"": {
   "generated": "<svg id=\"target\"><line x2=\"2\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x2:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x2:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line x2=\"2\"></line></svg>",
   "same": true
  },
  "x2=\"25%\"": {
   "generated": "<svg id=\"target\"><line x2=\"25%\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x2:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x2:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line x2=\"25%\"></line></svg>",
   "same": true
  },
  "y2=\"2\"": {
   "generated": "<svg id=\"target\"><line y2=\"2\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y2:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y2:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line y2=\"2\"></line></svg>",
   "same": true
  },
  "y2=\"25%\"": {
   "generated": "<svg id=\"target\"><line y2=\"25%\"></line></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y2:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'line',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y2:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><line y2=\"25%\"></line></svg>",
   "same": true
  },
  "fx=\"2\"": {
   "generated": "<svg id=\"target\"><radialGradient fx=\"2\"></radialGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fx:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fx:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><radialGradient fx=\"2\"></radialGradient></svg>",
   "same": true
  },
  "fx=\"25%\"": {
   "generated": "<svg id=\"target\"><radialGradient fx=\"25%\"></radialGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fx:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fx:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><radialGradient fx=\"25%\"></radialGradient></svg>",
   "same": true
  },
  "fy=\"2\"": {
   "generated": "<svg id=\"target\"><radialGradient fy=\"2\"></radialGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fy:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fy:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><radialGradient fy=\"2\"></radialGradient></svg>",
   "same": true
  },
  "fy=\"25%\"": {
   "generated": "<svg id=\"target\"><radialGradient fy=\"25%\"></radialGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fy:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fy:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><radialGradient fy=\"25%\"></radialGradient></svg>",
   "same": true
  },
  "fr=\"2\"": {
   "generated": "<svg id=\"target\"><radialGradient fr=\"2\"></radialGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fr:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fr:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><radialGradient fr=\"2\"></radialGradient></svg>",
   "same": true
  },
  "fr=\"25%\"": {
   "generated": "<svg id=\"target\"><radialGradient fr=\"25%\"></radialGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fr:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'radialGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{fr:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><radialGradient fr=\"25%\"></radialGradient></svg>",
   "same": true
  },
  "gradientUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><linearGradient gradientUnits=\"sample\"></linearGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><linearGradient gradientUnits=\"sample\"></linearGradient></svg>",
   "same": true
  },
  "gradientUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><linearGradient gradientUnits=\"a &amp; &lt; b\"></linearGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><linearGradient gradientUnits=\"a &amp; &lt; b\"></linearGradient></svg>",
   "same": true
  },
  "gradientTransform=\"sample\"": {
   "generated": "<svg id=\"target\"><linearGradient gradientTransform=\"sample\"></linearGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientTransform:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientTransform:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><linearGradient gradientTransform=\"sample\"></linearGradient></svg>",
   "same": true
  },
  "gradientTransform=\"a & < b\"": {
   "generated": "<svg id=\"target\"><linearGradient gradientTransform=\"a &amp; &lt; b\"></linearGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientTransform:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{gradientTransform:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><linearGradient gradientTransform=\"a &amp; &lt; b\"></linearGradient></svg>",
   "same": true
  },
  "spreadMethod=\"sample\"": {
   "generated": "<svg id=\"target\"><linearGradient spreadMethod=\"sample\"></linearGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{spreadMethod:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{spreadMethod:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><linearGradient spreadMethod=\"sample\"></linearGradient></svg>",
   "same": true
  },
  "spreadMethod=\"a & < b\"": {
   "generated": "<svg id=\"target\"><linearGradient spreadMethod=\"a &amp; &lt; b\"></linearGradient></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{spreadMethod:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'linearGradient',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{spreadMethod:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><linearGradient spreadMethod=\"a &amp; &lt; b\"></linearGradient></svg>",
   "same": true
  },
  "offset=\"sample\"": {
   "generated": "<svg id=\"target\"><stop offset=\"sample\"></stop></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'stop',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{offset:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'stop',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{offset:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><stop offset=\"sample\"></stop></svg>",
   "same": true
  },
  "offset=\"a & < b\"": {
   "generated": "<svg id=\"target\"><stop offset=\"a &amp; &lt; b\"></stop></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'stop',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{offset:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'stop',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{offset:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><stop offset=\"a &amp; &lt; b\"></stop></svg>",
   "same": true
  },
  "clipPathUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><clipPath clipPathUnits=\"sample\"></clipPath></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'clipPath',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{clipPathUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'clipPath',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{clipPathUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><clipPath clipPathUnits=\"sample\"></clipPath></svg>",
   "same": true
  },
  "clipPathUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><clipPath clipPathUnits=\"a &amp; &lt; b\"></clipPath></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'clipPath',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{clipPathUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'clipPath',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{clipPathUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><clipPath clipPathUnits=\"a &amp; &lt; b\"></clipPath></svg>",
   "same": true
  },
  "textX=\"2\"": {
   "generated": "<svg id=\"target\"><text x=\"2\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text x=\"2\"></text></svg>",
   "same": true
  },
  "textX=\"25%\"": {
   "generated": "<svg id=\"target\"><text x=\"25%\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text x=\"25%\"></text></svg>",
   "same": true
  },
  "textY=\"2\"": {
   "generated": "<svg id=\"target\"><text y=\"2\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text y=\"2\"></text></svg>",
   "same": true
  },
  "textY=\"25%\"": {
   "generated": "<svg id=\"target\"><text y=\"25%\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text y=\"25%\"></text></svg>",
   "same": true
  },
  "textDx=\"2\"": {
   "generated": "<svg id=\"target\"><text dx=\"2\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text dx=\"2\"></text></svg>",
   "same": true
  },
  "textDx=\"25%\"": {
   "generated": "<svg id=\"target\"><text dx=\"25%\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text dx=\"25%\"></text></svg>",
   "same": true
  },
  "textDy=\"2\"": {
   "generated": "<svg id=\"target\"><text dy=\"2\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text dy=\"2\"></text></svg>",
   "same": true
  },
  "textDy=\"25%\"": {
   "generated": "<svg id=\"target\"><text dy=\"25%\"></text></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'text',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><text dy=\"25%\"></text></svg>",
   "same": true
  },
  "markerWidth=\"2\"": {
   "generated": "<svg id=\"target\"><marker markerWidth=\"2\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerWidth:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerWidth:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker markerWidth=\"2\"></marker></svg>",
   "same": true
  },
  "markerWidth=\"25%\"": {
   "generated": "<svg id=\"target\"><marker markerWidth=\"25%\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerWidth:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerWidth:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker markerWidth=\"25%\"></marker></svg>",
   "same": true
  },
  "markerHeight=\"2\"": {
   "generated": "<svg id=\"target\"><marker markerHeight=\"2\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerHeight:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerHeight:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker markerHeight=\"2\"></marker></svg>",
   "same": true
  },
  "markerHeight=\"25%\"": {
   "generated": "<svg id=\"target\"><marker markerHeight=\"25%\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerHeight:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerHeight:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker markerHeight=\"25%\"></marker></svg>",
   "same": true
  },
  "refX=\"2\"": {
   "generated": "<svg id=\"target\"><marker refX=\"2\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refX:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refX:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker refX=\"2\"></marker></svg>",
   "same": true
  },
  "refX=\"25%\"": {
   "generated": "<svg id=\"target\"><marker refX=\"25%\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refX:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refX:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker refX=\"25%\"></marker></svg>",
   "same": true
  },
  "refY=\"2\"": {
   "generated": "<svg id=\"target\"><marker refY=\"2\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refY:\"2\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refY:\"2\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker refY=\"2\"></marker></svg>",
   "same": true
  },
  "refY=\"25%\"": {
   "generated": "<svg id=\"target\"><marker refY=\"25%\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refY:\"25%\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{refY:\"25%\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker refY=\"25%\"></marker></svg>",
   "same": true
  },
  "orient=\"sample\"": {
   "generated": "<svg id=\"target\"><marker orient=\"sample\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{orient:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{orient:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker orient=\"sample\"></marker></svg>",
   "same": true
  },
  "orient=\"a & < b\"": {
   "generated": "<svg id=\"target\"><marker orient=\"a &amp; &lt; b\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{orient:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{orient:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker orient=\"a &amp; &lt; b\"></marker></svg>",
   "same": true
  },
  "markerUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><marker markerUnits=\"sample\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker markerUnits=\"sample\"></marker></svg>",
   "same": true
  },
  "markerUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><marker markerUnits=\"a &amp; &lt; b\"></marker></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'marker',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{markerUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><marker markerUnits=\"a &amp; &lt; b\"></marker></svg>",
   "same": true
  },
  "maskUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><mask maskUnits=\"sample\"></mask></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><mask maskUnits=\"sample\"></mask></svg>",
   "same": true
  },
  "maskUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><mask maskUnits=\"a &amp; &lt; b\"></mask></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><mask maskUnits=\"a &amp; &lt; b\"></mask></svg>",
   "same": true
  },
  "maskContentUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><mask maskContentUnits=\"sample\"></mask></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskContentUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskContentUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><mask maskContentUnits=\"sample\"></mask></svg>",
   "same": true
  },
  "maskContentUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><mask maskContentUnits=\"a &amp; &lt; b\"></mask></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskContentUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'mask',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{maskContentUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><mask maskContentUnits=\"a &amp; &lt; b\"></mask></svg>",
   "same": true
  },
  "patternUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><pattern patternUnits=\"sample\"></pattern></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><pattern patternUnits=\"sample\"></pattern></svg>",
   "same": true
  },
  "patternUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><pattern patternUnits=\"a &amp; &lt; b\"></pattern></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><pattern patternUnits=\"a &amp; &lt; b\"></pattern></svg>",
   "same": true
  },
  "patternContentUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><pattern patternContentUnits=\"sample\"></pattern></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternContentUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternContentUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><pattern patternContentUnits=\"sample\"></pattern></svg>",
   "same": true
  },
  "patternContentUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><pattern patternContentUnits=\"a &amp; &lt; b\"></pattern></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternContentUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternContentUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><pattern patternContentUnits=\"a &amp; &lt; b\"></pattern></svg>",
   "same": true
  },
  "patternTransform=\"sample\"": {
   "generated": "<svg id=\"target\"><pattern patternTransform=\"sample\"></pattern></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternTransform:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternTransform:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><pattern patternTransform=\"sample\"></pattern></svg>",
   "same": true
  },
  "patternTransform=\"a & < b\"": {
   "generated": "<svg id=\"target\"><pattern patternTransform=\"a &amp; &lt; b\"></pattern></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternTransform:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'pattern',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{patternTransform:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><pattern patternTransform=\"a &amp; &lt; b\"></pattern></svg>",
   "same": true
  },
  "filterUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><filter filterUnits=\"sample\"></filter></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{filterUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{filterUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><filter filterUnits=\"sample\"></filter></svg>",
   "same": true
  },
  "filterUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><filter filterUnits=\"a &amp; &lt; b\"></filter></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{filterUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{filterUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><filter filterUnits=\"a &amp; &lt; b\"></filter></svg>",
   "same": true
  },
  "primitiveUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><filter primitiveUnits=\"sample\"></filter></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{primitiveUnits:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{primitiveUnits:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><filter primitiveUnits=\"sample\"></filter></svg>",
   "same": true
  },
  "primitiveUnits=\"a & < b\"": {
   "generated": "<svg id=\"target\"><filter primitiveUnits=\"a &amp; &lt; b\"></filter></svg>",
-  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{primitiveUnits:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{primitiveUnits:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><filter primitiveUnits=\"a &amp; &lt; b\"></filter></svg>",
   "same": true
  },
  "accept=\"sample\"": {
   "generated": "<div id=\"target\"><input accept=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{accept:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{accept:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input accept=\"sample\"></div>",
   "same": true
  },
  "accept=\"a & < b\"": {
   "generated": "<div id=\"target\"><input accept=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{accept:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{accept:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input accept=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "multiple=true": {
   "generated": "<div id=\"target\"><input multiple></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{multiple:\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{multiple:\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input multiple></div>",
   "same": true
  },
  "multiple=false": {
   "generated": "<div id=\"target\"><input></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><input></div>",
   "same": true
  },
  "min=\"sample\"": {
   "generated": "<div id=\"target\"><input min=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{min:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{min:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input min=\"sample\"></div>",
   "same": true
  },
  "min=\"a & < b\"": {
   "generated": "<div id=\"target\"><input min=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{min:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{min:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input min=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "max=\"sample\"": {
   "generated": "<div id=\"target\"><input max=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{max:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{max:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input max=\"sample\"></div>",
   "same": true
  },
  "max=\"a & < b\"": {
   "generated": "<div id=\"target\"><input max=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{max:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{max:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input max=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "step=\"sample\"": {
   "generated": "<div id=\"target\"><input step=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{step:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{step:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input step=\"sample\"></div>",
   "same": true
  },
  "step=\"a & < b\"": {
   "generated": "<div id=\"target\"><input step=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{step:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{step:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input step=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "listStyle=\"sample\"": {
   "generated": "<div id=\"target\"><div data-exact-list-style=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-list-style':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-list-style':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-exact-list-style=\"sample\"></div></div>",
   "same": true
  },
  "listStyle=\"a & < b\"": {
   "generated": "<div id=\"target\"><div data-exact-list-style=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-list-style':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-list-style':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-exact-list-style=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "rows=2": {
   "generated": "<div id=\"target\"><input rows=\"2\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{rows:2},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{rows:2},children:[]}]}]",
   "reference": "<div id=\"target\"><input rows=\"2\"></div>",
   "same": true
  },
  "rows=0": {
   "generated": "<div id=\"target\"><input rows=\"0\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{rows:0},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{rows:0},children:[]}]}]",
   "reference": "<div id=\"target\"><input rows=\"0\"></div>",
   "same": true
  },
  "maxlength=2": {
   "generated": "<div id=\"target\"><input maxlength=\"2\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{maxlength:2},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{maxlength:2},children:[]}]}]",
   "reference": "<div id=\"target\"><input maxlength=\"2\"></div>",
   "same": true
  },
  "maxlength=0": {
   "generated": "<div id=\"target\"><input maxlength=\"0\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{maxlength:0},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{maxlength:0},children:[]}]}]",
   "reference": "<div id=\"target\"><input maxlength=\"0\"></div>",
+  "same": true
+ },
+ "target=\"sample\"": {
+  "generated": "<svg id=\"target\"><use target=\"sample\"></use></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{target:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><use target=\"sample\"></use></svg>",
+  "same": true
+ },
+ "target=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><use target=\"a &amp; &lt; b\"></use></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{target:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><use target=\"a &amp; &lt; b\"></use></svg>",
   "same": true
  },
  "enterKeyHint=\"sample\"": {
   "generated": "<div id=\"target\"><input enterkeyhint=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{enterkeyhint:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{enterkeyhint:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input enterkeyhint=\"sample\"></div>",
   "same": true
  },
  "enterKeyHint=\"a & < b\"": {
   "generated": "<div id=\"target\"><input enterkeyhint=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{enterkeyhint:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{enterkeyhint:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input enterkeyhint=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "accessibilityInvalid=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-invalid=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-invalid':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-invalid':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-invalid=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityInvalid=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-invalid=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-invalid':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-invalid':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-invalid=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "accessibilityDescribedBy=\"target\"": {
   "generated": "<div id=\"target\"><div aria-describedby=\"target\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-describedby':\"target\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-describedby':\"target\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-describedby=\"target\"></div></div>",
   "same": true
  },
  "accessibilityDescribedBy=\"\"": {
   "generated": "<div id=\"target\"><div aria-describedby=\"\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-describedby':\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-describedby':\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-describedby=\"\"></div></div>",
   "same": true
  },
  "accessibilityRequired=true": {
   "generated": "<div id=\"target\"><div aria-required=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-required':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-required':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-required=\"true\"></div></div>",
   "same": true
  },
  "accessibilityRequired=false": {
   "generated": "<div id=\"target\"><div aria-required=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-required':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-required':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-required=\"false\"></div></div>",
   "same": true
  },
  "accessibilityHasPopup=\"menu\"": {
   "generated": "<div id=\"target\"><div aria-haspopup=\"menu\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-haspopup':\"menu\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-haspopup':\"menu\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-haspopup=\"menu\"></div></div>",
   "same": true
  },
  "accessibilityLabelledBy=\"target\"": {
   "generated": "<div id=\"target\"><div aria-labelledby=\"target\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-labelledby':\"target\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-labelledby':\"target\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-labelledby=\"target\"></div></div>",
   "same": true
  },
  "accessibilityLabelledBy=\"\"": {
   "generated": "<div id=\"target\"><div aria-labelledby=\"\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-labelledby':\"\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-labelledby':\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-labelledby=\"\"></div></div>",
   "same": true
  },
  "title=\"sample\"": {
   "generated": "<div id=\"target\"><div title=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div title=\"sample\"></div></div>",
   "same": true
  },
  "title=\"a & < b\"": {
   "generated": "<div id=\"target\"><div title=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{title:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div title=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "accessibilityCurrent=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-current=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-current':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-current':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-current=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityCurrent=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-current=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-current':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-current':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-current=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "reorderGroup=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-reordergroup=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-reordergroup':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-reordergroup=\"sample\"></div></div>",
+  "same": true
+ },
+ "reorderGroup=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-reordergroup=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-reordergroup':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-reordergroup=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "name=\"sample\"": {
   "generated": "<div id=\"target\"><input name=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{name:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{name:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input name=\"sample\"></div>",
   "same": true
  },
  "name=\"a & < b\"": {
   "generated": "<div id=\"target\"><input name=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{name:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{name:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input name=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "autocomplete=\"sample\"": {
   "generated": "<div id=\"target\"><input autocomplete=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocomplete:\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocomplete:\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input autocomplete=\"sample\"></div>",
   "same": true
  },
  "autocomplete=\"a & < b\"": {
   "generated": "<div id=\"target\"><input autocomplete=\"a &amp; &lt; b\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocomplete:\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{autocomplete:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input autocomplete=\"a &amp; &lt; b\"></div>",
   "same": true
  },
  "accessibilityValueNow=\"25\"": {
   "generated": "<div id=\"target\"><div aria-valuenow=\"25\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuenow':\"25\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuenow':\"25\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-valuenow=\"25\"></div></div>",
   "same": true
  },
  "accessibilityValueMin=\"25\"": {
   "generated": "<div id=\"target\"><div aria-valuemin=\"25\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuemin':\"25\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuemin':\"25\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-valuemin=\"25\"></div></div>",
   "same": true
  },
  "accessibilityValueMax=\"25\"": {
   "generated": "<div id=\"target\"><div aria-valuemax=\"25\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuemax':\"25\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-valuemax':\"25\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-valuemax=\"25\"></div></div>",
   "same": true
  },
  "accessibilityAtomic=true": {
   "generated": "<div id=\"target\"><div aria-atomic=\"true\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-atomic':true},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-atomic':true},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-atomic=\"true\"></div></div>",
   "same": true
  },
  "accessibilityAtomic=false": {
   "generated": "<div id=\"target\"><div aria-atomic=\"false\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-atomic':false},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-atomic':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-atomic=\"false\"></div></div>",
   "same": true
  },
  "accessibilitySort=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-sort=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"sample\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-sort=\"sample\"></div></div>",
   "same": true
  },
  "accessibilitySort=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"a & \\u003c b\"},children:[],press:null}],press:null}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "scope=\"row\"": {
   "generated": "<table id=\"target\"><tbody><tr><th scope=\"row\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
-  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{scope:\"row\",style:\"font-weight:700;\"+\"text-align:center;\"},children:[],press:null}],press:null}],press:null}],press:null}]",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{scope:\"row\",style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
   "reference": "<table id=\"target\"><tbody><tr><th scope=\"row\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
   "same": true
  },
  "scope=\"col\"": {
   "generated": "<table id=\"target\"><tbody><tr><th scope=\"col\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
-  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{scope:\"col\",style:\"font-weight:700;\"+\"text-align:center;\"},children:[],press:null}],press:null}],press:null}],press:null}]",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{scope:\"col\",style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
   "reference": "<table id=\"target\"><tbody><tr><th scope=\"col\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rel=\"sample\"": {
+  "generated": "<svg id=\"target\"><use rel=\"sample\"></use></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{rel:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><use rel=\"sample\"></use></svg>",
+  "same": true
+ },
+ "rel=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><use rel=\"a &amp; &lt; b\"></use></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{rel:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><use rel=\"a &amp; &lt; b\"></use></svg>",
   "same": true
  }
 }

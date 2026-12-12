@@ -1,10 +1,20 @@
 // Session-scoped native-module host for `exact-static-web` (LLP 1241 D3, P9, P12).
-// Loaded only by publications whose plan reaches a native package; 0 B otherwise.
+// Supports both package modules (`implementation(ctx)`, `roster[tag].view`) and app-owned
+// `modules/web/index.js` ABI-1 modules (`abi === 1`, `roster`, `create`, `setProps`, `destroy`, `later`).
+// Loaded only by publications whose plan reaches a native package or app-owned native view; 0 B otherwise.
+const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
+
 export function modules(rows = {}, bound = {}, views = {}, events = {}, options = {}) {
-  let mountRoot = null, destroyed = false, callQueue = Promise.resolve();
+  let mountRoot = null, destroyed = false, callQueue = Promise.resolve(), nonce = 0;
   const instances = new Map(), loading = new Map(), mountedViews = new Map();
   const configs = options.configs ?? {}, grants = options.grants ?? "";
   const onEvent = typeof options.onEvent === "function" ? options.onEvent : () => {};
+
+  function defineTag(tag) {
+    if (typeof customElements === "object" && typeof HTMLElement === "function" && tag.includes("-") && !customElements.get(tag)) {
+      try { customElements.define(tag, class extends HTMLElement {}); } catch {}
+    }
+  }
 
   function contextFor(extension) {
     return {
@@ -40,6 +50,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         }
       }
       if (destroyed) return null;
+      if (mod?.roster && typeof mod.roster === "object") {
+        for (const tag of Object.keys(mod.roster)) defineTag(tag);
+      }
       const impl = typeof mod?.implementation === "function" ? mod.implementation(contextFor(extension)) : mod;
       const entry = { mod, impl };
       instances.set(extension, entry);
@@ -71,39 +84,129 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       if (typeof options.onError === "function") options.onError(error);
     });
   };
+  mounted.later = (request) => mounted.call("app", "later", [request]);
 
-  mounted.mountView = async (node, tag, props = {}, emitViewEvent = () => {}) => {
+  function normalizeProps(props) {
+    if (typeof props === "string") {
+      try { return { json: props, obj: JSON.parse(props) }; }
+      catch { return { json: "{}", obj: {} }; }
+    }
+    const obj = props && typeof props === "object" ? props : {};
+    return { json: JSON.stringify(obj), obj };
+  }
+
+  mounted.mountView = async (node, tag, rawProps = {}, emitViewEvent = () => {}) => {
     const spec = views[tag];
     if (!spec) return null;
     const extension = Array.isArray(spec) ? spec[0] : spec.extension;
     const viewName = Array.isArray(spec) ? (spec[1] ?? tag) : (spec.view ?? tag);
+    const { json: propsJson, obj: propsObj } = normalizeProps(rawProps);
+    const existing = mountedViews.get(node);
+    if (existing && existing.tag === tag) {
+      existing.emit = emitViewEvent;
+      if (existing.propsJson === propsJson) return existing.instance;
+      existing.propsJson = propsJson;
+      if (existing.ready) {
+        try {
+          if (existing.abi === 1) existing.mod.setProps(existing.instance, propsJson);
+          else existing.instance.setProps?.(propsObj);
+        } catch {}
+      }
+      return existing.instance;
+    }
+    if (existing) mounted.unmountView(node);
+    const mine = ++nonce;
+    const state = {
+      tag,
+      nonce: mine,
+      propsJson,
+      emit: emitViewEvent,
+      ready: false,
+      abi: 0,
+      mod: null,
+      instance: null,
+      destroyed: false,
+    };
+    mountedViews.set(node, state);
+    defineTag(tag);
     const entry = await ensure(extension);
-    if (!entry || destroyed) return null;
-    const ViewCtor = entry.mod?.roster?.[viewName]?.view ?? entry.mod?.roster?.[tag]?.view;
-    if (typeof ViewCtor !== "function") return null;
-    const prev = mountedViews.get(node);
-    if (prev && prev.tag === tag) { prev.instance.setProps?.(props); return prev.instance; }
-    if (prev) prev.instance.destroy?.();
+    if (!entry || destroyed || state.destroyed || mountedViews.get(node) !== state) return null;
+    const mod = entry.mod;
+    const live = () => !destroyed && !state.destroyed && state.nonce === mine && mountedViews.get(node) === state && node.isConnected;
+    const dispatchKind = (kind, payload) => {
+      if (!live()) return;
+      const name = typeof kind === "number" ? NATIVE_EVENT_NAMES[kind] : String(kind);
+      if (!name) return;
+      const value = payload === undefined ? null : payload;
+      queueMicrotask(() => {
+        if (!live()) return;
+        state.emit(name, value);
+      });
+    };
+    const isAbi1 = mod?.abi === 1 && typeof mod.create === "function" && typeof mod.setProps === "function" && typeof mod.destroy === "function";
+    if (isAbi1) {
+      if (mod.roster && !Object.hasOwn(mod.roster, tag) && !Object.hasOwn(mod.roster, viewName)) {
+        mountedViews.delete(node);
+        return null;
+      }
+      const handle = mod.create(tag, node, state.propsJson, dispatchKind, () => {});
+      if (!live()) {
+        try { mod.destroy(handle); } catch {}
+        return null;
+      }
+      state.abi = 1;
+      state.mod = mod;
+      state.instance = handle;
+      state.ready = true;
+      return handle;
+    }
+    const ViewCtor = mod?.roster?.[viewName]?.view ?? mod?.roster?.[tag]?.view;
+    if (typeof ViewCtor !== "function") {
+      mountedViews.delete(node);
+      return null;
+    }
+    const namedEvents = Object.fromEntries(NATIVE_EVENT_NAMES.map((n, i) => [n, (p) => dispatchKind(i, p)]));
+    namedEvents.emit = (name, ...args) => {
+      if (NATIVE_EVENT_NAMES.includes(name)) dispatchKind(name, args.length <= 1 ? args[0] : args);
+      else dispatchKind(8, JSON.stringify({ "exact:event": String(name), args }));
+    };
     const instance = new ViewCtor({
       implementation: entry.impl,
       element: node,
-      props,
-      events: { emit: (name, value) => emitViewEvent(name, value) },
+      props: normalizeProps(state.propsJson).obj,
+      events: namedEvents,
     });
-    mountedViews.set(node, { tag, instance });
+    if (!live()) {
+      try { instance.destroy?.(); } catch {}
+      return null;
+    }
+    state.mod = mod;
+    state.instance = instance;
+    state.ready = true;
     return instance;
   };
 
   mounted.unmountView = (node) => {
     const prev = mountedViews.get(node);
-    if (!prev) return;
-    mountedViews.delete(node);
-    prev.instance.destroy?.();
+    if (prev) {
+      prev.destroyed = true;
+      prev.nonce = 0;
+      mountedViews.delete(node);
+      if (prev.ready) {
+        try {
+          if (prev.abi === 1) prev.mod.destroy(prev.instance);
+          else prev.instance?.destroy?.();
+        } catch {}
+      }
+    }
+    if (node?.children) {
+      for (const child of node.children) mounted.unmountView(child);
+    }
   };
   mounted.destroy = () => {
     if (destroyed) return;
     destroyed = true;
-    for (const { instance } of mountedViews.values()) { try { instance.destroy?.(); } catch {} }
+    for (const node of [...mountedViews.keys()]) mounted.unmountView(node);
     mountedViews.clear();
     for (const { impl } of instances.values()) {
       try { impl?.destroy?.(); } catch {}

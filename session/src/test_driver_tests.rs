@@ -137,12 +137,14 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
+    let suite = crate::startup::SuitePlan::new();
     for (index, test) in tests.iter().enumerate() {
-        run(
+        run_case(
             &dir.0,
             crate::built_carrier(),
             test,
             CompileMode::Development,
+            Some(&suite),
             |_, run| {
                 assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
                 assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
@@ -153,7 +155,10 @@ test "ordinary release"
             },
         )
         .unwrap();
+        // An edit between cases belongs to the next invocation, not this suite.
+        std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
     }
+    assert!(CompileMode::Development.engine(&dir.0).is_err());
 }
 
 #[test]

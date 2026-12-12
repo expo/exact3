@@ -23,6 +23,38 @@ pub(crate) fn collect_dataset(
     collect(plan, code, &scope)
 }
 
+/// Lower `Opcode::NativeProps` for an admitted `NodeType::NativeView` into a JS object literal
+/// of stringified scalar props (omitting `Option::None`), matching `exact_core_eval::native_props`.
+pub(crate) fn collect_native_props(
+    plan: &Plan,
+    code: Code,
+    scope: &super::Scope,
+) -> Checked<String> {
+    if !dataset_reads_runtime(plan, code) {
+        if let Some(value) = crate::bindings::constant_value(plan, code) {
+            if let Some(raw) = value.as_str() {
+                if let Ok(map) =
+                    serde_json::from_str::<std::collections::BTreeMap<String, String>>(raw)
+                {
+                    let fields = map
+                        .into_iter()
+                        .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v)))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    return Ok(format!("({{{fields}}})"));
+                }
+            }
+        }
+    }
+    let mut scope = scope.clone();
+    scope.authored_data = Scope::NativeView;
+    let (js, errors) = collect(plan, code, &scope);
+    if let Some(first) = errors.into_iter().next() {
+        return Err(first);
+    }
+    Ok(js)
+}
+
 pub(crate) fn guarded_dataset_resources(plan: &Plan) -> bool {
     !plan.resources.is_empty()
         && plan.router.is_none()
@@ -145,6 +177,38 @@ fn object(fields: Vec<String>, checked: bool) -> Entry {
     entry(js, false)
 }
 
+fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
+    let mut fields = Vec::with_capacity(pairs.len() / 2);
+    let mut pairs = pairs.into_iter();
+    while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
+        let raw_key = key
+            .value
+            .as_ref()
+            .and_then(Value::as_str)
+            .ok_or_else(|| "native view prop needs a literal name".to_string())?;
+        let quoted_key = quote(raw_key);
+        match value.value {
+            Some(v) => match format::text(&v) {
+                Some(Some(text)) => fields.push(format!("{quoted_key}:{}", quote(&text))),
+                Some(None) => {}
+                None => {
+                    return Err(format!(
+                        "native view prop `{raw_key}` needs text, a number or a boolean without NUL"
+                    ));
+                }
+            },
+            None => {
+                Helper::Data.require(plan);
+                fields.push(format!(
+                    "...((v)=>v===null?{{}}:{{{quoted_key}:v}})($dataValue({quoted_key},{}))",
+                    value.js
+                ));
+            }
+        }
+    }
+    Ok(entry(format!("({{{}}})", fields.join(",")), false))
+}
+
 pub(super) fn project_record(mut fields: Vec<Entry>, next: Option<&Instruction>) -> Checked<Entry> {
     let index = next
         .filter(|op| op.op == Opcode::Field)
@@ -164,6 +228,7 @@ pub(super) enum Scope {
     Off,
     Live,
     Layout,
+    NativeView,
 }
 
 impl Scope {
@@ -190,7 +255,7 @@ impl Scope {
     }
 
     pub(super) fn group(&self, ops: &[Instruction], at: usize) -> bool {
-        matches!(self, Self::Live | Self::Layout)
+        matches!(self, Self::Live | Self::Layout | Self::NativeView)
             && at + 2 == ops.len()
             && ops[at + 1].op == Opcode::Return
     }
@@ -207,6 +272,9 @@ impl Scope {
             .checked_sub(count as usize * 2)
             .ok_or("dataset word and value arguments")?;
         let pairs = stack.split_off(start);
+        if matches!(self, Self::NativeView) {
+            return lower_native(plan, pairs);
+        }
         if !matches!(self, Self::Layout) {
             return lower(plan, pairs);
         }
