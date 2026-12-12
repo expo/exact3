@@ -561,6 +561,54 @@ fn styled_head_does_not_count_as_a_grid_child() {
 }
 
 #[test]
+fn route_text_colour_has_two_closed_alternatives() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{guard_calls, Links, StyleColumn, StyleUnit, GUARD_CALLS};
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            bind: Some(exact_core_plan::bind_guarded_style),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = r##"routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  view:
+    text "Title" color=(top(nav).name == "home" ? "#111" : "#222")
+"##;
+    let missing = |plan: &Plan| {
+        CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(plan)
+            .unwrap()
+            .missing
+    };
+    let plan = compile(source);
+    assert_eq!(missing(&plan), Default::default());
+    assert_eq!(guard_calls(&plan), GUARD_CALLS);
+    for seed in [
+        source.replace(r##""#222""##, "top(nav).name"),
+        source.replace(
+            r#"top(nav).name == "home""#,
+            r#"top(nav).name.endsWith("e")"#,
+        ),
+    ] {
+        let plan = compile(&seed);
+        assert_eq!(guard_calls(&plan), 0, "{seed}");
+        assert_eq!(
+            missing(&plan).get("style-binding.computed"),
+            Some(&1),
+            "{seed}"
+        );
+    }
+}
+
+#[test]
 fn computed_inherited_text_above_controls_is_admitted_and_stops_at_native_controls() {
     use exact_core::layout_seam::Constraints;
     use exact_core::style_ir::StylePropId;
