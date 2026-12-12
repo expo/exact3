@@ -1,6 +1,22 @@
 // Each pair differs in the one capability its added binding or declaration needs.
 // The first source includes the fragment, the second omits or replaces it.
 pub const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "bound-block",
+        r#"component App:
+  state hidden = false
+  action toggle:
+    hidden = !hidden
+  view:
+    view:
+      view display=(hidden ? "none" : "block"):
+        view height=12
+        view height=16
+      button "Toggle" press=toggle testId="apply"
+"#,
+        "block",
+        "flex",
+    ),
     ("columns", "component App\n  view\n    text \"A\" testId=\"a\" disabled=true\n", " disabled=true", ""),
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),

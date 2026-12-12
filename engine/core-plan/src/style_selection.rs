@@ -31,6 +31,71 @@ pub fn unread_rows(p: &Plan) -> u32 {
     styles.fold(0, |rows, b| rows | support::unread_row(b.id).unwrap_or(0))
 }
 
+/// Only a computed display with a reachable block needs the child checks.
+pub fn needs_bound_block(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| {
+        if b.kind != BindingKind::Style || b.id != crate::vocab::StyleId::Display as u16 {
+            return false;
+        }
+        let mut block = false;
+        crate::code::guarded_values::<{ crate::GUARD_CALLS }>(p, &b, |v| {
+            block |= v.as_str() == Some("block");
+            Some(())
+        })
+        .is_some()
+            && block
+    })
+}
+
+// Intrinsic keywords require a flex parent. A list's outer margins can collapse
+// through a block, and positioned children have their own alignment rules.
+fn flow_box(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use crate::vocab::{NodeType, PropId, StyleId};
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(NodeType::View | NodeType::Text)
+    ) && node.bindings.iter().map(|id| p.binding(id)).all(|b| {
+        if b.kind == BindingKind::Prop {
+            return b.id != PropId::SemanticTag as u16 && b.id != PropId::Popover as u16;
+        }
+        match StyleId::from_bit(b.id.into()) {
+            Some(StyleId::PositionType | StyleId::FlexBasis) => false,
+            Some(StyleId::Width | StyleId::Height) => {
+                crate::literal_value(p, &b).is_some_and(|v| v.as_number().is_some())
+            }
+            _ => true,
+        }
+    })
+}
+
+pub(super) fn unsupported_blocks(p: &Plan, bindings: &alloc::collections::BTreeSet<u32>) -> usize {
+    let mut panels = alloc::collections::BTreeMap::new();
+    for (index, node) in p.nodes.iter().enumerate() {
+        if node.bindings.iter().any(|id| bindings.contains(&id.0)) {
+            let safe = node.node_type == crate::vocab::NodeType::View as u8 && flow_box(p, &node);
+            panels.insert(exact_plan::NodesId(index as u32), safe);
+        }
+    }
+    for node in p.nodes.iter() {
+        if let Some(safe) = node.parent.and_then(|id| panels.get_mut(&id)) {
+            *safe &= flow_box(p, &node);
+        }
+    }
+    // A region, component or outlet can insert children without a direct node edge.
+    for parent in p
+        .regions
+        .iter()
+        .filter_map(|r| r.parent)
+        .chain(p.component_uses.iter().filter_map(|u| u.parent))
+        .chain(p.component_slots.iter().filter_map(|s| s.parent))
+    {
+        if let Some(safe) = panels.get_mut(&parent) {
+            *safe = false;
+        }
+    }
+    panels.values().filter(|&&safe| !safe).count()
+}
+
 /// The descriptor and driver agree on the byte offset of the template’s literal.
 pub fn grid_literal<'a>(p: &'a Plan, b: &BindingsRow) -> Option<(u32, &'a str)> {
     if b.kind != BindingKind::Style || b.id != crate::vocab::StyleId::GridTemplateColumns as u16 {
