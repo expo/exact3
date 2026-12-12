@@ -729,12 +729,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       return snapshot.parent(id)
     }
   #endif
-  // Standing animations do not postpone publication.
+  // Standing animations do not postpone publication: they never end. Among them is the spinner
+  // of a refresh control that UIKit hosts in a large-title bar, which repeats a 1 s animation
+  // `greatestFiniteMagnitude` times.
   func barsMoving() -> Bool {
+    func endless(_ a: CAAnimation?) -> Bool {
+      guard let a else { return false }
+      return a.duration == .infinity || a.repeatDuration == .infinity
+        || a.repeatCount == .infinity || a.repeatCount == .greatestFiniteMagnitude
+    }
     func moving(_ l: CALayer) -> Bool {
       let keys = l.animationKeys() ?? []
-      let standing =
-        !keys.isEmpty && keys.allSatisfy { l.animation(forKey: $0)?.duration == .infinity }
+      let standing = !keys.isEmpty && keys.allSatisfy { endless(l.animation(forKey: $0)) }
       if !standing, let p = l.presentation(),
         p.opacity != l.opacity || p.position != l.position || p.bounds != l.bounds
           || !CATransform3DEqualToTransform(p.transform, l.transform)

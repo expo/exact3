@@ -210,12 +210,21 @@ final class NavigationChecks {
             case 2:
                 check(slider.value == 6.5, "snapped thumb")
                 check(h.views.values.contains { ($0 as? UILabel)?.text == "Values 6.5 and 6.5" }, "input and change")
-                guard let pull = h.views.values.compactMap({ ($0 as? UIScrollView)?.refreshControl }).first else {
+                let scrolls = h.views.values.compactMap { $0 as? UIScrollView }
+                guard let pulled = scrolls.first(where: { $0.refreshControl != nil }),
+                      let pull = pulled.refreshControl else {
                     check(false, "missing refresh control")
                     finish()
                     return
                 }
                 check(!pull.isRefreshing, "initial refresh state")
+                check(
+                    h.navigation.values.contains { pull.isDescendant(of: $0.navigationBar) },
+                    "refresh control hosted in the navigation bar")
+                // Show the control and start it as a pull does: its spinner, which never ends,
+                // spins only while the control shows
+                pulled.contentOffset.y = -pulled.adjustedContentInset.top - pull.bounds.height
+                pull.beginRefreshing()
                 pull.sendActions(for: .valueChanged)
             case 3:
                 check(h.views.values.contains { ($0 as? UILabel)?.text == "Reloading" }, "refresh handler")
