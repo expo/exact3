@@ -324,6 +324,11 @@ describe("@exact/keyboard web adapter", () => {
     expect(sA.getMetrics().heightPx).toBe(300);
     expect(sB.getMetrics().heightPx).toBe(0);
     sA.destroy();
+    vvB.height = 300;
+    vvB.offsetTop = 250;
+    vvB.dispatch("resize");
+    expect(sB.getMetrics().heightPx).toBe(300);
+    vvB.offsetTop = 0;
     vvB.scale = 1;
     vvB.height = 600;
     vvB.dispatch("resize");

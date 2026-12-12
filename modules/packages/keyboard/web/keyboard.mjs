@@ -20,8 +20,10 @@ function computeMetrics(win) {
     return { visible: false, heightPx: 0, durationMs: 0 };
   }
   // Pinch zoom shrinks the visual viewport without covering the page.
-  const height = Number(vv.height ?? innerHeight) * Math.max(1, vv.scale ?? 1);
-  const offsetTop = Number(vv.offsetTop ?? 0);
+  const scale = Math.max(1, vv.scale ?? 1);
+  const height = Number(vv.height ?? innerHeight) * scale;
+  // While zoomed, the viewport can pan independently of keyboard coverage.
+  const offsetTop = scale > 1 ? 0 : Number(vv.offsetTop ?? 0);
   const inset = Math.min(4096, Math.round(innerHeight - height - offsetTop));
   // An inset under 80 px is address-bar movement, not a software keyboard.
   const visible = inset >= 80;
