@@ -24,8 +24,8 @@ export default {
     nightly: ['Args', 'Atmosphere', 'Emitter3D', 'Entity', 'Environment', 'Fill', 'Fruit', 'Grade', 'Lamp', 'ModelLook', 'Outline', 'Pose', 'Quat', 'Rain', 'Solid', 'Spot', 'ToneMap', 'Vec3', 'Water'].filter(name => seed !== 'unlit-post' || !['Grade', 'ToneMap'].includes(name)),
     stable: ['Args', 'Atmosphere', 'Census', 'Clock', 'Emitter3D', 'Entity', 'Environment', 'Farm', 'Fill', 'Fruit', 'GardenClock', 'Grade', 'Lamp', 'ModelLook', 'None', 'Outline', 'Plots', 'Pose', 'Quat', 'Rain', 'Rules', 'Schedule', 'Shop', 'Solid', 'Spot', 'ToneMap', 'Vec3', 'Water', 'Weather', 'World', 'WorldPose'].filter(name => seed !== 'unlit-post' || !['Grade', 'ToneMap'].includes(name)),
   },
-  // Stable keeps what the engine's crates link and nightly's rebuilt library drops: slice sorts, and floats formatted in panic messages.
-  allowances: { stable: { sort: 13_629, float: 18_787 } },
+  // Stable keeps slice sorts that nightly's rebuilt library drops.
+  allowances: { stable: { sort: 13_629 } },
   away: { topic: 'plant-life.away', most: 30 * 24 * 60 * 60 * 1000 },
   store: { save: 'plant-life-garden', settings: 'plant-life-settings', persist: true },
   // A build that asks for its lit view with no lit post: the page shows the session's refusal.

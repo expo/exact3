@@ -7,6 +7,7 @@ use crate::balance::{self, crop, MAX_SIZE};
 use crate::farm::{Farm, Plots, Shop};
 use crate::garden::{self, tile_center, Bagged, Fruit, Plant, MATURE, TILE};
 use crate::gardener::tile_at;
+use exact_game_core::data::refusal::clamp_f32;
 use exact_game_core::math::{round, sqrt, Vec3};
 use exact_game_core::{Data, Entity, Read};
 
@@ -290,8 +291,8 @@ pub fn prompt(r: &Read, at: Vec3) -> Prompt {
         // The nearest plot's centre: the larger axis always leads inward, and once
         // it is crossed the way can turn the corner.
         let last = f32::from(plots.size.saturating_sub(1));
-        let x = round(at.x / TILE).clamp(0.0, last) * TILE;
-        let z = -round(-at.z / TILE).clamp(0.0, last) * TILE;
+        let x = clamp_f32(round(at.x / TILE), 0.0, last) * TILE;
+        let z = -clamp_f32(round(-at.z / TILE), 0.0, last) * TILE;
         return Prompt::Return {
             way: bearing(Vec3::new(x - at.x, 0.0, z - at.z)),
         };
