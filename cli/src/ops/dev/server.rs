@@ -2,13 +2,14 @@
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
 use exact_op::Verdict;
+use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, PipeReader, PipeWriter, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Arc, RwLock,
     },
     thread::{self, JoinHandle},
@@ -34,8 +35,8 @@ pub struct RouteRow {
 struct ActiveState {
     revision: String,
     dir: Option<PathBuf>,
-    routes: Vec<RouteRow>,
-    error_html: Option<String>,
+    routes: Arc<[RouteRow]>,
+    error_html: Option<Arc<str>>,
 }
 
 pub struct BuildOutcome {
@@ -54,8 +55,7 @@ pub struct DevServer {
     retained: Vec<PathBuf>,
     session: exact_static_web::DevSession,
     state: Arc<RwLock<ActiveState>>,
-    stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<(PipeWriter, JoinHandle<()>)>,
 }
 
 impl DevServer {
@@ -72,6 +72,7 @@ impl DevServer {
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure listener: {e}"))?;
+        let (stop, wake) = std::io::pipe().map_err(|e| format!("create shutdown pipe: {e}"))?;
 
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -86,13 +87,11 @@ impl DevServer {
         let state = Arc::new(RwLock::new(ActiveState {
             revision: format!("{run_id}-0"),
             dir: None,
-            routes: Vec::new(),
+            routes: Arc::default(),
             error_html: None,
         }));
-        let stop = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
-        let worker_stop = Arc::clone(&stop);
-        let worker = thread::spawn(move || serve_loop(listener, port, worker_state, worker_stop));
+        let worker = thread::spawn(move || serve_loop(listener, port, worker_state, stop));
 
         Ok(Self {
             app,
@@ -103,8 +102,7 @@ impl DevServer {
             retained: Vec::new(),
             session: Default::default(),
             state,
-            stop,
-            worker: Some(worker),
+            worker: Some((wake, worker)),
         })
     }
 
@@ -146,7 +144,7 @@ impl DevServer {
                 *guard = ActiveState {
                     revision: revision.clone(),
                     dir: Some(out.clone()),
-                    routes,
+                    routes: routes.into(),
                     error_html: None,
                 };
             }
@@ -172,7 +170,7 @@ impl DevServer {
             let error_html = render_error_page(&text);
             if let Ok(mut guard) = self.state.write() {
                 guard.revision = revision.clone();
-                guard.error_html = Some(error_html);
+                guard.error_html = Some(error_html.into());
             }
             BuildOutcome {
                 passed: false,
@@ -184,9 +182,9 @@ impl DevServer {
     }
 
     pub fn shutdown(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(("127.0.0.1", self.port));
-        if let Some(worker) = self.worker.take() {
+        if let Some((wake, worker)) = self.worker.take() {
+            // Closing the pipe wakes poll even when no new sockets can be opened.
+            drop(wake);
             let _ = worker.join();
         }
     }
@@ -309,36 +307,26 @@ impl Drop for ConnectionGuard {
 }
 
 fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
-    let mut current = active.load(Ordering::Acquire);
-    loop {
-        if current >= MAX_CONNECTIONS {
-            return None;
-        }
-        match active.compare_exchange_weak(
-            current,
-            current + 1,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => return Some(ConnectionGuard(Arc::clone(active))),
-            Err(next) => current = next,
-        }
-    }
+    active
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < MAX_CONNECTIONS).then_some(n + 1)
+        })
+        .ok()?;
+    Some(ConnectionGuard(Arc::clone(active)))
 }
 
-fn serve_loop(
-    listener: TcpListener,
-    port: u16,
-    state: Arc<RwLock<ActiveState>>,
-    stop: Arc<AtomicBool>,
-) {
+fn serve_loop(listener: TcpListener, port: u16, state: Arc<RwLock<ActiveState>>, stop: PipeReader) {
     let active = Arc::new(AtomicUsize::new(0));
-    while !stop.load(Ordering::SeqCst) {
+    let mut fds = [
+        PollFd::new(&listener, PollFlags::IN),
+        PollFd::new(&stop, PollFlags::IN),
+    ];
+    while rustix::io::retry_on_intr(|| poll(&mut fds, None)).is_ok() {
+        if !fds[1].revents().is_empty() {
+            break;
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
                 let _ = stream.set_nonblocking(false);
                 let Some(guard) = try_acquire_slot(&active) else {
                     let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
@@ -356,18 +344,10 @@ fn serve_loop(
                 let state = Arc::clone(&state);
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;
-                    let snapshot = state.read().ok().map(|s| s.clone());
-                    if let Some(snapshot) = snapshot {
-                        handle_connection(stream, port, &snapshot);
-                    }
+                    handle_connection(stream, port, &state);
                 });
             }
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
-            }
-            Err(_) => {
-                thread::sleep(Duration::from_millis(20));
-            }
+            Err(_) => thread::sleep(Duration::from_millis(20)),
         }
     }
 }
@@ -551,7 +531,7 @@ fn parse_request(
     Ok((method.to_string(), target.to_string()))
 }
 
-fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
+fn handle_connection(mut stream: TcpStream, port: u16, state: &RwLock<ActiveState>) {
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
@@ -582,6 +562,9 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
         );
         return;
     }
+    let Ok(state) = state.read().map(|s| s.clone()) else {
+        return;
+    };
     let path = raw_target.split('?').next().unwrap_or("/");
     if path == "/__exact_dev/version" {
         write_response(
