@@ -722,7 +722,7 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: [], 1: [0]])
   }
 
-  @MainActor static func joinAfterHandoff() {
+  @MainActor static func joinAfterHandoff(reclaim: Bool) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
@@ -732,19 +732,26 @@ struct WorldGamepadsTests {
     b.extendedGamepad!.buttonA.setValue(1)
     let world = World()
     let input = connect(world, NotificationCenter(), [a, b])
+    let second = World()
+    var joined: WorldGamepads?
+    if reclaim { a.extendedGamepad!.buttonB.pressedChangedHandler = nil }
     old.suspend()
     a.extendedGamepad!.buttonA.setValue(1)
-    // B joins the old queue after its release. Nothing on that queue
-    // can put the release ahead of A’s pending press.
+    // Joining the queue or reclaiming an unrelated button after the
+    // release cannot put that release ahead of A’s pending press.
     let release: @MainActor @Sendable () -> Void = {
       b.extendedGamepad!.buttonA.setValue(0)
       other.sync {}
-      b.handlerQueue = old
+      if reclaim {
+        joined = connect(second, NotificationCenter(), [a])
+      } else {
+        b.handlerQueue = old
+      }
     }
-    let observation = a.observe(\.handlerQueue, options: [.new]) { _, _ in
-      MainActor.assumeIsolated { release() }
+    let observation = a.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
+      if note.isPrior == reclaim { MainActor.assumeIsolated { release() } }
     }
-    a.handlerQueue = DispatchQueue(label: "new")
+    a.handlerQueue = reclaim ? other : DispatchQueue(label: "new")
     observation.invalidate()
     input.sample()
     precondition(world.buttons == [1: [0]])
@@ -756,6 +763,7 @@ struct WorldGamepadsTests {
     world.slots = 1
     input.sample()
     precondition(world.buttons == [0: [0], 1: []])
+    joined?.sample()
   }
 
   @MainActor static func overlappingMoves(swap: Bool, unchanged: Bool) {
@@ -1306,7 +1314,8 @@ struct WorldGamepadsTests {
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: false)
       handoffBeforeMarker(insideSetter: inside, joinDuringMove: true)
     }
-    joinAfterHandoff()
+    joinAfterHandoff(reclaim: false)
+    joinAfterHandoff(reclaim: true)
     nestedMove()
     nestedReturn(pressOnOriginal: false)
     nestedReturn(pressOnOriginal: true)

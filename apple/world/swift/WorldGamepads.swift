@@ -200,6 +200,7 @@ final class WorldGamepads {
       let start: TimeInterval
       var at = ProcessInfo.processInfo.systemUptime
       var before: UInt32 = 0
+      var subscribed: [UInt8: TimeInterval] = [:]
       var first: [UInt8: TimeInterval] = [:]
       var unseen: UInt32 = 0
       var uncertain: UInt32 = 0
@@ -275,7 +276,9 @@ final class WorldGamepads {
       return stream
     }
 
-    func record(_ at: TimeInterval, on queue: DispatchQueue?, input: Buttons? = nil) -> Stamp {
+    func record(
+      _ at: TimeInterval, on queue: DispatchQueue?, input: Buttons? = nil, button: UInt8? = nil
+    ) -> Stamp {
       order &+= 1
       guard let queue else { return Stamp(at: at, order: order) }
       let destination = observe(queue)
@@ -290,6 +293,9 @@ final class WorldGamepads {
       var end = TimeInterval.infinity
       if let move = input?.transfers.first(where: { $0.stream === stream }) {
         start = move.start
+        // A new subscription constrains its own callbacks and the ones
+        // behind them. Earlier callbacks keep their original deadline.
+        if let button, let time = move.subscribed[button] { stream.floor = max(stream.floor, time) }
         if move.nextStart == nil {
           // The setter still names this queue. The move cannot precede
           // this callback and may turn out to be a no-op.
@@ -383,7 +389,7 @@ final class WorldGamepads {
     fileprivate func confirmMove(to destination: ButtonClock.Stream) {
       guard let move = assignments.last, move.nextStart == nil, move.stream !== destination
       else { return }
-      checkpoint = max(move.at, move.stream.joined.nextUp)
+      checkpoint = max(move.at, move.stream.joined.nextUp, move.subscribed.values.max() ?? 0)
       move.nextStart = checkpoint
       destination.joined = max(destination.joined, checkpoint)
       clock.mark(move)
@@ -438,13 +444,13 @@ final class WorldGamepads {
         if initial {
           guard let start else { return }
           for move in transfers where move.nextStart == nil {
-            move.at = max(move.at, start.at)
+            move.subscribed[index] = start.at
             if down { move.before |= bit } else { move.before &= ~bit }
           }
           guard down || latest[index] != nil else { return }
           stamp = start
         } else {
-          stamp = clock.record(at, on: queue, input: self)
+          stamp = clock.record(at, on: queue, input: self, button: index)
           if source == nil { retireHandler(index, at: stamp.at) }
         }
         if latest[index].map({ stamp > $0 }) ?? true {
