@@ -417,7 +417,8 @@ fn copies_count_physical_host_units_and_repeat_only_records() {
     let copy = |record_bytes| {
         let mut g = Group::new(ids(1));
         g.host(segment_data(7, &engine()).unwrap());
-        g.append(UNIT as u64, &record_of(UNIT as u64, record_bytes, 1));
+        let (_, frame) = g.append(UNIT as u64, &record_of(UNIT as u64, record_bytes, 1));
+        assert_eq!(frame.capacity(), frame.len(), "frame buffer grew");
         g.barrier().map(|(_, bytes)| bytes)
     };
     let small = copy(50).unwrap();
