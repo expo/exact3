@@ -2,6 +2,10 @@ import UIKit
 
 extension SessionView {
   func apply(_ revision: Revision) throws {
+    #if FIELD
+      applyingFieldRevision = true
+      defer { applyingFieldRevision = false }
+    #endif
     #if NAVIGATION && BACK_GUARDS
       defer { finishGuardedPops() }
     #endif

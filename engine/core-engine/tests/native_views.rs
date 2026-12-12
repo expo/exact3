@@ -318,3 +318,92 @@ fn field_insets_follow_the_content_box_through_restyle() {
         );
     }
 }
+
+#[test]
+fn completed_field_value_dispatches_change_once_without_repeating_input() {
+    use exact_engine_api::ShownInput;
+    use exact_scene::{Observation, Observed, Phase};
+    let source = r#"component App:
+  state edits = 0
+  state changes = 0
+  state last = ""
+  action edit(value: string):
+    edits = edits + 1
+  action finish(value: string):
+    last = value
+    changes = changes + 1
+  view:
+    column:
+      input aria-label="Editor" input=edit change=finish testId="editor"
+      text `${edits}|${changes}|${last}` testId="status"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let host = HostInputs {
+        viewport: exact_engine_api::DEFAULT_VIEWPORT,
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    engine.install_field_policy();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    apply_next(&mut engine, &mut scene);
+    let mut find = |id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}")
+        };
+        node
+    };
+    let node = find("editor");
+    let status = find("status");
+    for (phase, start, settled, expected) in [
+        (Phase::Changed, "", "café", "1|0|"),
+        (Phase::Completed, "tea", "café", "1|1|café"),
+        (Phase::Completed, "café", "café", "1|1|café"),
+        (Phase::Completed, "café", "", "1|2|"),
+    ] {
+        let record = Observation {
+            session: scene.header.session,
+            generation: scene.header.generation,
+            revision: scene.header.revision,
+            node,
+            node_generation: scene.item(node).unwrap().node.generation,
+            interaction: 1,
+            kind: Observed::Value as u32,
+            phase: phase as u32,
+            value_offset: start.len() as u32,
+            value_count: settled.len() as u32,
+        };
+        let value = [start.as_bytes(), settled.as_bytes()].concat();
+        assert_eq!(
+            engine.post_observation(ShownInput::observation(record, value, false)),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.row::<exact_scene::Text>(status).unwrap().1, expected);
+    }
+    // A malformed starting value and an unclaimed suffix both leave the field alone.
+    for value in [vec![0xff, b'x'], b"axy".to_vec()] {
+        let record = Observation {
+            session: scene.header.session,
+            generation: scene.header.generation,
+            revision: scene.header.revision,
+            node,
+            node_generation: scene.item(node).unwrap().node.generation,
+            interaction: 2,
+            kind: Observed::Value as u32,
+            phase: Phase::Completed as u32,
+            value_offset: 1,
+            value_count: 1,
+        };
+        assert_eq!(
+            engine.post_observation(ShownInput::observation(record, value, false)),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Dropped);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.row::<exact_scene::Text>(status).unwrap().1, "1|2|");
+    }
+}

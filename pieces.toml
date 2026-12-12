@@ -451,6 +451,7 @@ grow = [
   [32, "Track independent residual content and indicator insets while preserving native scroll adjustment (LLP 1245.000 S3)."],
   [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
   [96, "Apply the resolved content insets to single-line UIKit fields and select the editor with its plan."],
+  [16, "Keep keyboard resizes from settling field edits during a revision (LLP 1172.001 E14)."],
   [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
   [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
   [21, "Animate one visible push through UIKit and observe the transition before Back (LLP 1172.007 E7)."],
@@ -699,6 +700,7 @@ grow = [
   [217, "Select setRootFontSize for plans that use it and commit the app's preference with layout and inherited scene fonts."],
   [-11, "Lower keyboard overlap directly and remove the local edge rewrite in the Core linker."],
   [23, "Carry resolved single-line field insets through the layout receipt and native scene."],
+  [22, "Route settled native field observations to Change and compare both UTF-8 ranges (LLP 1172.015)."],
 ]
 
 [[piece]]
