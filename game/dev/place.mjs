@@ -1,8 +1,6 @@
-// Where a page's build reads and writes (LLP 1183.009 O4). A member of the engine's workspace
-// builds with the engine's manifest, into the engine's build directories, against the engine's
-// records. A game that is a workspace of its own builds with its own manifest and lock, into
-// its own `target/`, against the records beside its description (`page-records.json`); its
-// description states the page's seed, which the build holds the game's schema to.
+// A standalone page builds against a pinned engine and keeps its records beside page.mjs.
+// Members share their workspace's builds and records (LLP 1183.009 O4).
+import { standaloneCargo } from './line.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -24,13 +22,15 @@ export function appended(text, kind, row, file = 'the record file') {
 /** The place of `game`, a page's description as `readPage` gives it; `engineRecord` is the file of the engine's own records.
  * `appended(kind, row)` is its record file's text with a first record in it.
  * `target(engine, nightly)` is where a page's module is compiled: for a member the directory the build names, `engine`. */
-export function placeOf(game, engineRecord) {
+export function placeOf(game, engineRecord, cargo = standaloneCargo) {
   const rows = file => () => JSON.parse(readFileSync(file, 'utf8')), grown = file => (kind, row) => appended(existsSync(file) ? readFileSync(file, 'utf8') : '', kind, row, file);
   if (!game.own) return { manifest: 'game/Cargo.toml', scratch: 'game/target', target: engine => engine, record: engineRecord, records: rows(engineRecord), appended: grown(engineRecord), remap: [], command: null };
   const dir = resolve(game.dir), record = join(dir, 'page-records.json');
   for (const field of ['looks', 'assets']) assert(game[field] === undefined, `${dir}/page.mjs states ${field}, and a game that is its own workspace does not build the engine's checker yet; fix: make the game a member of the engine's workspace (game new <dir> --member)`);
+  const env = cargo(dir), scratch = env.CARGO_TARGET_DIR;
   return {
-    manifest: join(dir, 'Cargo.toml'), scratch: join(dir, 'target'), target: (_, nightly) => join(dir, 'target', nightly ? `web-${nightly}` : 'web'),
+    manifest: join(dir, 'Cargo.toml'), env, scratch,
+    target: (_, nightly) => join(scratch, nightly ? `web-${nightly}` : 'web'),
     record, records: () => existsSync(record) ? rows(record)() : {}, appended: grown(record),
     // The game's sources, and the engine's through its link, are named from one root wherever the game is checked out.
     remap: [`--remap-path-prefix=${dir}=/game`], command: './game ship',
