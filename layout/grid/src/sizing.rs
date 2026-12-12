@@ -299,6 +299,14 @@ impl AxisSizing {
         }
     }
 
+    // A definite grid can size a flexible track without measuring its
+    // items. The track still excludes cyclic baselines (CSS Grid 2 §11.5).
+    pub fn intrinsic_or_flexible(&self, span: &Range<usize>) -> bool {
+        let start = self.counts[span.start];
+        let end = self.counts[span.end];
+        start.intrinsic != end.intrinsic || start.flexible != end.flexible
+    }
+
     pub fn contribution_need(&self, span: &Range<usize>) -> ContributionNeed {
         let start = self.counts[span.start];
         let end = self.counts[span.end];

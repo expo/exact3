@@ -817,3 +817,28 @@ fn text_owner_style_must_match_before_a_scripted_relayout() {
     admit(&page.replace("display:flex", "display:block"), READY);
     refuse(&page, script, "script dynamic structure");
 }
+
+#[test]
+fn cyclic_baseline_fallback_uses_the_physical_edge() {
+    for (align, offset) in [("first", 0), ("last", 50)] {
+        let page = format!(
+            r#"<div id="t" style="display:grid;position:relative;height:100px;writing-mode:vertical-lr;direction:rtl;
+            grid-template-columns:auto;justify-items:{align} baseline">
+            <div style="writing-mode:horizontal-tb;height:50%" data-offset-y="{offset}"></div></div>"#
+        );
+        admit(&page, CHECK);
+    }
+}
+
+#[test]
+fn flexible_tracks_exclude_cyclic_baselines_at_a_definite_height() {
+    for (track, offset) in [("minmax(0px,1fr)", 0), ("100px", 10)] {
+        let page = format!(
+            r#"<div id="t" style="display:grid;position:relative;height:100px;
+            grid-template-columns:100px 100px;grid-template-rows:{track};align-items:baseline">
+            <div style="writing-mode:vertical-lr;height:60px"></div>
+            <div style="height:50%" data-offset-y="{offset}"></div></div>"#
+        );
+        admit(&page, CHECK);
+    }
+}

@@ -965,10 +965,9 @@ impl GridFrame {
             && self.axes[axis]
                 .as_ref()
                 .unwrap()
-                .contribution_need(&self.range(item, axis))
-                != sizing::ContributionNeed::None
+                .intrinsic_or_flexible(&self.range(item, axis))
         {
-            geometry.align[axis] = if last {
+            geometry.align[axis] = if last ^ parent.writing.reversed_physical_axes()[1] {
                 AlignSelf::End
             } else {
                 AlignSelf::Start
