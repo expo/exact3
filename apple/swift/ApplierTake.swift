@@ -42,6 +42,7 @@ extension SessionView {
       }
     #endif
     guard acknowledgement == nil, let session = session else {
+      drainHapticCommands(self)
       rearmWakeIfClock()
       return
     }
@@ -58,6 +59,7 @@ extension SessionView {
     #else
       let taken = exact_session_take(session)
     #endif
+    drainHapticCommands(self)
     #if FIELD
       let queuedEdits = fieldEditsQueued(session)
     #endif
@@ -372,7 +374,11 @@ extension SessionView {
       #endif
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         self.fieldCompletionDidRun(session, reported: accepted && publish)
-        if publish || ibexDelivered { self.take() }
+        if publish || ibexDelivered {
+          self.take()
+        } else {
+          drainHapticCommands(self)
+        }
         if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
         self.take()
@@ -398,3 +404,4 @@ extension SessionView {
 private func markDeliveryFirstPixel<T: UIView>(_: T) {}
 @inline(__always)
 private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
+@inline(__always) private func drainHapticCommands<T: UIView>(_: T) {}

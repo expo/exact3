@@ -272,8 +272,6 @@ fn build_at(
     let manifest = contract::Manifest::read(app_dir)?;
     let launch_link = launch_link(&manifest.json)?;
     let app_worlds = worlds(&manifest.json)?;
-    let haptics = haptics::Patterns::read(app_dir, &manifest.json)
-        .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
     let Options {
         simulator,
         development,
@@ -287,6 +285,7 @@ fn build_at(
     };
     let mut standalone_drawers = Vec::new();
     let mut origin = None;
+    let mut haptics = haptics::Patterns::default();
     let compiled = if reference {
         None
     } else {
@@ -305,6 +304,8 @@ fn build_at(
         if qualify_origin && selected.is_none() {
             return Err("origin qualification requires a collection envelope".into());
         }
+        haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
+            .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
         let bytes = compiled.0.encode();
         let has_ibex_carrier = app_dir.join("app.ibc").is_file();
@@ -879,6 +880,8 @@ fn build_at(
                 dialogs.is_some(),
             )
         };
+        let haptic_commands =
+            exact_core_plan::haptic_commands_required(&plan) || dynamic_core || resident.is_some();
         let worker_native_hints = native_hints && !uses_transform;
         let worker_engine = swift_hooks::worker_engine_enabled(
             reports,
@@ -903,6 +906,7 @@ fn build_at(
             && !alerts
             && !hrefs
             && !gestures
+            && !haptic_commands
             && !video
             && !native_views
             && !select_control
@@ -1254,6 +1258,13 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
+        haptics.link(
+            haptics::action_prefix(haptic_commands, origin.as_ref(), selected_inputs),
+            gestures || !app_worlds.is_empty(),
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport =
             transport && resident.is_none() && (dynamic_core || !plan.fetches.is_empty());

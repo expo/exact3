@@ -17,9 +17,14 @@ pub fn admit_ios_plan(
     app_dir: &Path,
     is_origin: bool,
 ) -> Result<(), Vec<IosAdmissionRefusal>> {
-    if let Err(message) = contract::Manifest::read(app_dir)
-        .and_then(|manifest| crate::build::haptics::Patterns::read(app_dir, &manifest.json))
-    {
+    let manifest = contract::Manifest::read(app_dir).map_err(|message| {
+        vec![IosAdmissionRefusal {
+            key: None,
+            message,
+            guidance: Some("repair app.json before checking iOS".into()),
+        }]
+    })?;
+    if let Err(message) = crate::build::haptics::Patterns::for_plan(app_dir, &manifest.json, plan) {
         return Err(vec![IosAdmissionRefusal {
             key: Some("apple.haptics".into()),
             message,

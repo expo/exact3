@@ -19,7 +19,8 @@ impl Resident {
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         Self::check(session, app)?;
-        let id = contract::Manifest::read(app)?.id;
+        let manifest = contract::Manifest::read(app)?;
+        let id = manifest.id;
         if !id.split('.').all(|label| {
             !label.is_empty()
                 && label
@@ -33,6 +34,7 @@ impl Resident {
             origin::Target::Resident,
             |errors| contract::format_compile_errors(&errors).into(),
         )?;
+        haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
         let mut admission = Admission::default();
         inspect(&plan, &map, app, app, &mut admission)?;
         let names = Self::app_sources(&plan.encode())?;

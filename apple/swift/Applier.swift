@@ -571,6 +571,7 @@ final class SessionView: UIView {
     closeDeliveryHost(self)
     closeRowRasterHost(self)
     closeWorkerHost(self)
+    closeHapticCommands(self)
     closeFoldHost(self)
     disposeVideoViews(self)
     disposeNativeViews(self)
@@ -651,6 +652,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func refreshRowRasterTraits<T: UIView>(_: T) {}
 @inline(__always) private func attachWorkerHost<T: UIView>(_: T, _: UnsafeMutableRawPointer) {}
 @inline(__always) private func closeWorkerHost<T: UIView>(_: T) {}
+@inline(__always) private func closeHapticCommands<T: UIView>(_: T) {}
 @inline(__always) private func closeFoldHost<T: UIView>(_: T) {}
 @inline(__always) private func disposeAccess<T: UIView>(_: T) {}
 @inline(__always) private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}

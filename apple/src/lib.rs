@@ -642,7 +642,7 @@ pub unsafe extern "C" fn exact_session_take_haptics(
     let (Some(session), Some(emit)) = (raw.cast::<Session>().as_mut(), emit) else {
         return;
     };
-    if let Ok(loaded) = session.engine() {
+    if let Some(loaded) = session.engine.as_mut() {
         loaded.engine.take_haptics(|kind| emit(context, kind));
     }
 }

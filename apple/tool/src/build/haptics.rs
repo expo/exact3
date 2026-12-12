@@ -11,8 +11,43 @@ pub(crate) struct Patterns {
     audio: bool,
 }
 
+pub(super) fn action_prefix(
+    commands: bool,
+    origin: Option<&super::origin::Origin>,
+    inputs: Option<super::CapturedInputs>,
+) -> Option<&'static str> {
+    commands.then(|| {
+        origin
+            .map(super::origin::Origin::view_prefix)
+            .or_else(|| inputs.map(super::CapturedInputs::prefix))
+            .unwrap_or("exact_session_")
+    })
+}
+
 impl Patterns {
-    pub(crate) fn read(app: &Path, manifest: &Value) -> Result<Self, String> {
+    pub(crate) fn for_plan(
+        app: &Path,
+        manifest: &Value,
+        plan: &exact_plan::Plan,
+    ) -> Result<Self, String> {
+        let patterns = Self::read(app, manifest)?;
+        if !patterns.cues.is_empty()
+            && !exact_core_plan::haptic_commands_required(plan)
+            && !super::swift_hooks::plan_uses_gestures(plan)
+            && !super::swift_hooks::plan_uses_reorder(plan)
+            && super::publication::worlds(manifest)
+                .map_err(|e| e.to_string())?
+                .is_empty()
+        {
+            return Err(
+                "apple.haptics needs a haptic action, gesture or game world to play its cues"
+                    .into(),
+            );
+        }
+        Ok(patterns)
+    }
+
+    fn read(app: &Path, manifest: &Value) -> Result<Self, String> {
         let mut patterns = Self::default();
         let Some(bindings) = manifest.pointer("/apple/haptics") else {
             return Ok(patterns);
@@ -83,6 +118,81 @@ fn resource(app: &Path, name: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("check {name:?} under haptics/: {e}"))
 }
 
+impl Patterns {
+    pub(super) fn link(
+        &self,
+        actions: Option<&str>,
+        native_cues: bool,
+        header: &mut String,
+        swift: &mut String,
+        sources: &mut Vec<std::path::PathBuf>,
+    ) {
+        use std::fmt::Write;
+        if actions.is_none() && !native_cues {
+            return;
+        }
+        let dir = crate::root().join("apple/haptics");
+        sources.push(dir.join("HapticFeedback.swift"));
+        if let Some(prefix) = actions {
+            sources.push(dir.join("HapticCommands.swift"));
+            writeln!(
+                header,
+                "void {prefix}take_haptics(void *, void *, void (*)(void *, uint8_t));"
+            )
+            .unwrap();
+            writeln!(swift, "let takeHapticCommands = {prefix}take_haptics").unwrap();
+        }
+        swift.push_str("enum HapticCue: UInt8 {\n");
+        for kind in exact_plan::HAPTIC_KINDS {
+            writeln!(swift, "  case {}", swift_name(kind)).unwrap();
+        }
+        swift.push_str("}\n@MainActor struct LinkedHapticPatterns {\n");
+        if self.cues.is_empty() {
+            swift.push_str("  func stop() {}\n  func play(_ cue: HapticCue, fallback: () -> Void) { fallback() }\n}\n");
+            return;
+        }
+        sources.push(dir.join("PatternPlayback.swift"));
+        writeln!(
+            swift,
+            "  private let player = PatternPlayback(includesAudio: {})",
+            self.audio
+        )
+        .unwrap();
+        swift.push_str(
+            r#"  func stop() { player.stop() }
+  func play(_ cue: HapticCue, fallback: @escaping @MainActor () -> Void) {
+    switch cue {
+"#,
+        );
+        for (kind, file) in &self.cues {
+            let cases = if kind == "impact-medium" {
+                "impact, .impactMedium".into()
+            } else {
+                swift_name(kind)
+            };
+            writeln!(
+                swift,
+                "    case .{cases}: player.play({file:?}, fallback: fallback)"
+            )
+            .unwrap();
+        }
+        if self.cues.len() + 1 < exact_plan::HAPTIC_KINDS.len() {
+            swift.push_str("    default: fallback()\n");
+        }
+        swift.push_str("    }\n  }\n}\n");
+    }
+}
+
+fn swift_name(kind: &str) -> String {
+    let mut parts = kind.split('-');
+    let mut name = parts.next().unwrap().to_owned();
+    for part in parts {
+        name.push_str(&part[..1].to_ascii_uppercase());
+        name.push_str(&part[1..]);
+    }
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,7 +204,91 @@ mod tests {
     ]}"#;
 
     fn manifest(path: &str) -> Value {
-        json!({"apple":{"haptics":{"success":path}}})
+        json!({"app":{"name":"Harvest","id":"org.exact.harvest"},"apple":{"haptics":{"success":path}}})
+    }
+
+    #[test]
+    fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let path = "haptics/harvest.ahap";
+        fs::create_dir(app.join("haptics")).unwrap();
+        fs::copy(
+            crate::root().join("apps/plant-life").join(path),
+            app.join(path),
+        )
+        .unwrap();
+        fs::write(app.join("app.json"), manifest(path).to_string()).unwrap();
+        let silent = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+        let check = |plan| crate::admit_ios_plan(plan, app, false);
+        let issue = &check(&silent).unwrap_err()[0];
+        assert_eq!(issue.key.as_deref(), Some("apple.haptics"));
+        assert!(issue.message.contains("haptic action"), "{issue:?}");
+        let source = app.join("app.contract");
+        fs::write(
+            &source,
+            r#"component App:
+  action play:
+    haptic("success")
+  view:
+    button "Play" press=play
+"#,
+        )
+        .unwrap();
+        let active = contract::compile_path(&source).unwrap();
+        check(&active).unwrap();
+        let preflight = || crate::build::resident::Resident::preflight("harvest", app);
+        preflight().unwrap();
+        fs::write(app.join(path), b"{}").unwrap();
+        assert!(preflight()
+            .unwrap_err()
+            .to_string()
+            .contains("harvest.ahap"));
+        assert!(check(&active).unwrap_err()[0]
+            .message
+            .contains("harvest.ahap"));
+    }
+
+    #[test]
+    fn seeded_haptic_links_follow_actions_gestures_and_patterns() {
+        let link = |config: &Patterns, actions: Option<&str>, native| {
+            let (mut header, mut swift, mut sources) = (String::new(), String::new(), Vec::new());
+            config.link(actions, native, &mut header, &mut swift, &mut sources);
+            let names: Vec<_> = sources
+                .iter()
+                .map(|s| s.file_name().unwrap().to_str().unwrap().to_owned())
+                .collect();
+            (header, swift, names)
+        };
+        let empty = Patterns::default();
+        assert_eq!(link(&empty, None, false), Default::default());
+        let (header, swift, sources) = link(&empty, Some("exact_clock_shown_"), false);
+        assert!(header.contains("exact_clock_shown_take_haptics"));
+        assert!(!swift.contains("PatternPlayback"));
+        assert_eq!(sources, ["HapticFeedback.swift", "HapticCommands.swift"]);
+        let app = tempfile::tempdir().unwrap();
+        fs::create_dir(app.path().join("haptics")).unwrap();
+        fs::write(app.path().join("haptics/tap.ahap"), MIXED).unwrap();
+        fs::write(app.path().join("haptics/tap.wav"), b"audio").unwrap();
+        let config = Patterns::read(
+            app.path(),
+            &json!({"apple":{"haptics":{"impact":"haptics/tap.ahap"}}}),
+        )
+        .unwrap();
+        let (header, swift, sources) = link(&config, None, true);
+        assert!(header.is_empty());
+        assert!(swift.contains("PatternPlayback(includesAudio: true)"));
+        assert!(swift.contains(r#"case .impact, .impactMedium: player.play("haptics/tap.ahap""#));
+        assert_eq!(sources, ["HapticFeedback.swift", "PatternPlayback.swift"]);
+        let all: BTreeMap<_, _> = exact_plan::HAPTIC_KINDS
+            .into_iter()
+            .filter(|kind| *kind != "impact")
+            .map(|kind| (kind, "haptics/tap.ahap"))
+            .collect();
+        let all = Patterns::read(app.path(), &json!({"apple":{"haptics":all}})).unwrap();
+        let (_, swift, _) = link(&all, None, true);
+        assert!(!swift.contains("default:"));
+        assert_eq!(swift.matches("player.play(").count(), all.cues.len());
     }
 
     #[test]
@@ -138,6 +332,15 @@ mod tests {
         refused(
             json!({"apple":{"haptics":{"fanfare":"haptics/tap.ahap"}}}),
             "fanfare",
+        );
+        fs::write(
+            dir.join("first.ahap"),
+            r#"{"Version":1,"Pattern":[{"Event":{"Time":0,"EventType":"HapticTransient"}}]}"#,
+        )
+        .unwrap();
+        refused(
+            json!({"apple":{"haptics":{"impact":"haptics/first.ahap","impact-medium":"haptics/tap.ahap"}}}),
+            "same cue",
         );
         for bad in [
             "../tap.ahap",

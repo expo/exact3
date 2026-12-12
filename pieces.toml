@@ -405,6 +405,7 @@ grow = [
   [34, "Drain committed haptic kinds from ordinary, captured and collection sessions (LLP 1226.002 D3.1)."],
   [124, "Play bundled AHAP on a serial queue and retire stale engine callbacks (LLP 1226.002 D3.1)."],
   [44, "Accept Foundation trailing commas and Boolean Sustained values in AHAP (LLP 1226.002 D3.1)."],
+  [328, "Dispatch Contract, gesture and world cues to the selected Apple renderer and check bindings (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]
