@@ -53,6 +53,23 @@ fn bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = BindingsRow> + '_ {
     p.node(id).bindings.iter().map(|b| p.binding(b))
 }
 
+fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
+    if b.kind != BindingKind::Style || !b.written {
+        return false;
+    }
+    let Some(style) = StyleId::from_bit(u32::from(b.id)) else {
+        return false;
+    };
+    let name = style.name();
+    (name.starts_with("padding_") || matches!(name, "row_gap" | "column_gap"))
+        && !crate::literal_value(p, b).is_some_and(|v| {
+            v.as_number() == Some(0.)
+                || matches!(v.as_str(), Some("0" | "0px" | "normal"))
+                || matches!(style, StyleId::PaddingLeft | StyleId::PaddingRight)
+                    && v.as_str() == Some("0%")
+        })
+}
+
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
@@ -63,17 +80,8 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
         {
             return true;
         }
-        if b.kind == BindingKind::Style && b.written {
-            let style = StyleId::from_bit(u32::from(b.id))
-                .map(|id| id.name())
-                .unwrap_or("");
-            if (style.starts_with("padding_") || matches!(style, "row_gap" | "column_gap"))
-                && !crate::literal_value(p, &b).is_some_and(|v| {
-                    v.as_number() == Some(0.) || matches!(v.as_str(), Some("0" | "0px" | "normal"))
-                })
-            {
-                return true;
-            }
+        if unsupported_window_inset(p, &b) {
+            return true;
         }
         [
             PropId::ScrollStart,
@@ -428,18 +436,8 @@ pub(super) fn inspect<const SELECT: u32>(
             {
                 count("list.window-axis".into(), 1);
             }
-            if b.kind == BindingKind::Style && b.written {
-                let style = StyleId::from_bit(u32::from(b.id))
-                    .map(|id| id.name())
-                    .unwrap_or("");
-                if (style.starts_with("padding_") || matches!(style, "row_gap" | "column_gap"))
-                    && !crate::literal_value(p, &b).is_some_and(|v| {
-                        v.as_number() == Some(0.)
-                            || matches!(v.as_str(), Some("0" | "0px" | "normal"))
-                    })
-                {
-                    count("list.window-insets".into(), 1);
-                }
+            if unsupported_window_inset(p, &b) {
+                count("list.window-insets".into(), 1);
             }
             if [
                 PropId::ScrollStart,
