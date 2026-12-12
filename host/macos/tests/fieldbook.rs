@@ -1,6 +1,31 @@
 //! Fieldbook's app calls from independent window workers in one library.
-#[path = "../../../apps/fieldbook/store.rs"]
-mod storage;
+mod storage {
+    include!("../../../apps/fieldbook/store.rs");
+
+    #[test]
+    fn draft_ownership_ends_with_the_window_even_with_a_duplicate_handle() {
+        use super::{draft, page, send};
+
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path().to_owned()).unwrap();
+        let mut author = open();
+        send(&mut author, "checkpointDraft", vec![draft("Later")]).unwrap();
+        // A descriptor can outlive the worker that owns the draft.
+        let duplicate = author.lease.try_clone().unwrap();
+        let mut sibling = open();
+        assert_eq!(page(&mut sibling, "Later", 0, 0.)[2], Number(0.));
+        drop(author);
+        let mut reopened = open();
+        assert_eq!(page(&mut reopened, "Later", 0, 0.)[2], Number(1.));
+        send(&mut reopened, "checkpointDraft", vec![draft("Next")]).unwrap();
+        drop(duplicate);
+        assert_eq!(page(&mut open(), "Next", 0, 0.)[2], Number(0.));
+        drop(reopened);
+        let mut again = open();
+        assert_eq!(page(&mut again, "Later", 0, 0.)[2], Number(1.));
+        assert_eq!(page(&mut again, "Next", 0, 0.)[2], Number(1.));
+    }
+}
 
 use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
 use exact_engine_api::{
