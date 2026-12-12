@@ -1,7 +1,7 @@
 //! The bake on a directory: reads every file under `assets/` in path order and
 //! the memo an earlier bake left, bakes, and writes into the output directory
 //! each record not there with its bytes (`records/<digest>`), the catalogue,
-//! its paths, the facts and the memo, each beside its place under a name of
+//! its paths, the facts, the memo and the runtime file list, each under a name of
 //! its own and renamed into it, under the output directory's lock. A memo's
 //! row is taken only if its record's bytes are its digest's (`bake` checks).
 
@@ -201,9 +201,13 @@ pub fn write_dir_between(
         written: 0,
         between,
     };
+    // Old digests remain usable in the cache. Only this bake's files belong in a delivery.
+    let mut runtime = Vec::new();
     let mut written = 0;
     for (digest, bytes) in &baked.records {
-        let path = records.join(format!("{digest:016x}"));
+        let name = format!("records/{digest:016x}");
+        let path = out.join(&name);
+        runtime.push(name);
         let there = match seeds.has(Seed::RecordTrusted) {
             true => path.exists(),
             false => std::fs::read(&path).is_ok_and(|b| b[..] == bytes[..]),
@@ -221,6 +225,7 @@ pub fn write_dir_between(
             .for_each(|w| memo.extend(w.to_le_bytes()));
     }
     if !baked.clips.is_empty() {
+        runtime.push("model-clips".to_string());
         let bytes = exact_game_core::data::encode(&baked.clips);
         publish
             .write(&out.join("model-clips"), &bytes)
@@ -232,11 +237,18 @@ pub fn write_dir_between(
         ("catalogue", &baked.catalogue[..]),
         ("catalogue.paths", baked.paths.as_bytes()),
         ("facts", &baked.facts[..]),
-        ("memo", &memo[..]),
     ];
     for (name, bytes) in files {
         publish.write(&out.join(name), bytes).map_err(|e| vec![e])?;
+        runtime.push(name.to_string());
     }
+    runtime.sort_unstable();
+    publish
+        .write(&out.join("memo"), &memo)
+        .map_err(|e| vec![e])?;
+    publish
+        .write(&out.join("runtime-files"), runtime.join("\n").as_bytes())
+        .map_err(|e| vec![e])?;
     Ok(Report { baked, written })
 }
 

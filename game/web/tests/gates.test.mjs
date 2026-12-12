@@ -22,6 +22,28 @@ test('Cargo artifact selection accepts exactly one target of the named kind', ()
   }), /found 2/);
 });
 
+test('page Cargo sees only the selected toolchain, even under an ambient nightly', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'page-cargo-'));
+  try {
+    const row = { reason: 'compiler-artifact', target: { name: 'game', kind: ['cdylib'] }, filenames: ['game.wasm'] };
+    await writeFile(join(dir, 'cargo'), `#!/bin/sh
+test "$PWD" -ef "$PROJECT" || exit 2
+echo "$RUSTUP_TOOLCHAIN" >> "$PROJECT/calls"
+echo '${JSON.stringify(row)}'
+`, { mode: 0o755 });
+    const child = Bun.spawnSync([process.execPath, '-e', `
+      import { pageWasm } from './game/scripts/artifact.mjs';
+      import { toolchainEnv } from './game/web/build.mjs';
+      for (const nightly of [false, true]) {
+        const { wasm } = toolchainEnv({ nightly, name: 'nightly-selected' }, process.env);
+        await pageWasm(['build'], 'game', null, wasm, false, process.env.PROJECT);
+      }
+    `], { env: { ...process.env, PATH: dir + ':' + process.env.PATH, PROJECT: dir, RUSTUP_TOOLCHAIN: 'nightly' } });
+    assert.equal(child.exitCode, 0, child.stderr.toString());
+    assert.equal(await readFile(join(dir, 'calls'), 'utf8'), '\nnightly-selected\n');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('several libraries come from one build, and each must occur exactly once', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'game artifact paths '));
   const libraries = ['planar', 'spatial'].map(name => ({ name, kind: 'lib', extension: 'rlib' }));

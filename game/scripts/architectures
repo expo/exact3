@@ -56,7 +56,7 @@ while [ "$#" -gt 2 ]; do
       shift 2 ;;
     # A game that is a workspace of its own: its manifest, its lock and its target directory.
     --game)
-      game=$(CDPATH= cd -- "$2" && pwd) || { echo "$usage" >&2; exit 2; }
+      game=$(CDPATH= cd -- "$2" && pwd -P) || { echo "$usage" >&2; exit 2; }
       shift 2 ;;
     # Each leg also runs the drive saved and loaded back at its start and at every pin, and started
     # again in a process that already ran it (LLP 1183.001 A3): each must give the uninterrupted pins.
@@ -90,13 +90,13 @@ manifest=$root/Cargo.toml
 locked=
 proof_flags="RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }--cfg exact_architecture"
 if [ -n "$game" ]; then
+  cd "$game"
   manifest=$game/Cargo.toml
   locked=--locked
   # Its own target directory, and the flags stated here and no others: Cargo reads the encoded
   # form before RUSTFLAGS and before any rustflags a configuration file states.
   unset RUSTFLAGS
   export CARGO_TARGET_DIR="$game/target" CARGO_ENCODED_RUSTFLAGS=
-  proof_flags="CARGO_ENCODED_RUSTFLAGS=--cfg$(printf '\037')exact_architecture"
 fi
 crate=$(printf '%s' "$package" | tr - _)
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/exact-architectures.XXXXXX")
@@ -109,8 +109,13 @@ for history in $histories; do
   other=$(CARGO_BUILD_JOBS=4 cargo run --quiet --release $locked --manifest-path "$manifest" -p "$package" --example "$drive" -- "$history" "$encoded")
   same_history "$native_arch" "$history" "$other"
 done
-wasm_path=$(env "$proof_flags" CARGO_BUILD_JOBS=4 bun "$root/scripts/artifact.mjs" --name "$crate" --kind cdylib --extension wasm -- build --quiet --release $locked --manifest-path "$manifest" -p "$package" --lib --target wasm32-unknown-unknown)
-cp "$wasm_path" "$temporary/compiler.wasm"
+if [ -n "$game" ]; then
+  # Read the page from the linked checkout. Cargo still runs in the game.
+  (cd "$root/.." && CARGO_BUILD_JOBS=4 bun "$root/scripts/artifact.mjs" --proof "$game" "$package" "$temporary/compiler.wasm")
+else
+  wasm_path=$(env "$proof_flags" CARGO_BUILD_JOBS=4 bun "$root/scripts/artifact.mjs" --name "$crate" --kind cdylib --extension wasm -- build --quiet --release --manifest-path "$manifest" -p "$package" --lib --target wasm32-unknown-unknown)
+  cp "$wasm_path" "$temporary/compiler.wasm"
+fi
 bun "$root/scripts/optimizer.mjs" "$temporary/compiler.wasm" "$temporary/optimized.wasm"
 
 ran_x86=no

@@ -14,7 +14,7 @@ export function artifactPath(messages, { name, kind, extension, executable = fal
 }
 
 /** Builds with Cargo and returns the path for each selected target, in request order. */
-export async function cargoArtifact(args, selection, { cwd, env = {} } = {}) {
+export async function cargoArtifact(args, selection, { cwd, env = {}, inherit = true } = {}) {
   assert(!args.some(arg => arg === '--message-format' || arg.startsWith('--message-format=')), 'cargoArtifact owns --message-format');
   const separator = args.indexOf('--');
   const at = separator < 0 ? args.length : separator;
@@ -22,7 +22,7 @@ export async function cargoArtifact(args, selection, { cwd, env = {} } = {}) {
   const child = Bun.spawn(command, {
     cwd,
     env: {
-      ...process.env,
+      ...(inherit ? process.env : {}),
       CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '4',
       CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG ?? '0',
       CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? '0',
@@ -42,15 +42,37 @@ export async function cargoArtifact(args, selection, { cwd, env = {} } = {}) {
 export const compilerCache = (target, kind) => join(target, `compiler-${kind}`);
 
 /** Builds the page's module and keeps the compiler bytes used by its delivery link checks. */
-export async function pageWasm(args, pkg, example, env, keep) {
+export async function pageWasm(args, pkg, example, env, keep, cwd) {
   const name = example ?? pkg.replaceAll('-', '_'), kind = example ? 'example' : 'cdylib';
-  const path = await cargoArtifact(args, { name, kind, extension: 'wasm' }, { env });
+  const path = await cargoArtifact(args, { name, kind, extension: 'wasm' }, { cwd, env, inherit: false });
   if (keep) {
     const dir = compilerCache(env.CARGO_TARGET_DIR, kind);
     await mkdir(dir, { recursive: true });
     await copyFile(path, join(dir, name + '.wasm'));
   }
   return path;
+}
+
+/** Keep the proof's compiler bytes before another build can replace its inputs or output. */
+export async function proofWasm(dir, pkg, output) {
+  const { cargoEnv, readGame } = await import('../dev/line.mjs');
+  const project = readGame(dir);
+  assert(project.own && project.name === pkg, `${dir} must be the standalone workspace for ${pkg}`);
+  const args = ['build', '--quiet', '--release', '--locked', '--manifest-path', project.file, '-p', pkg, '--lib', '--target', 'wasm32-unknown-unknown'];
+  const compile = async looks => {
+    const env = { ...cargoEnv(project, ['--cfg', 'exact_architecture']), ...looks };
+    await copyFile(await pageWasm(args, pkg, null, env, false, project.dir), output);
+  };
+  const page = join(project.dir, 'page.mjs');
+  if (!await Bun.file(page).exists() || (await import(page)).default?.looks === undefined) return compile();
+  const { readPage } = await import('../web/pages.mjs');
+  const { placeOf, withPageContent } = await import('../dev/place.mjs');
+  const { checkContent } = await import('../dev/content.mjs');
+  const game = await readPage(project.dir), place = placeOf(game);
+  await withPageContent(game, place, async () => {
+    const { looks } = await checkContent(game, place, place.target(), cargoEnv(project));
+    await compile(looks);
+  });
 }
 
 function cli(argv) {
@@ -67,7 +89,10 @@ function cli(argv) {
   return options;
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === '--proof') {
+  const [, , , dir, pkg, output] = process.argv;
+  await proofWasm(dir, pkg, output);
+} else if (import.meta.main) {
   const { cargo, cwd, ...selection } = cli(process.argv.slice(2));
   console.log(await cargoArtifact(cargo, selection, { cwd }));
 }

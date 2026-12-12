@@ -45,7 +45,7 @@ const within = (root, path) => { const to = relative(root, path); return !!to &&
 /** A game's directory as its manifest states it: a workspace of its own with an engine line,
  * or a member of the engine workspace it is in, whose engine is its checkout. */
 export function readGame(dir) {
-  dir = resolve(dir);
+  dir = existsSync(dir) ? realpathSync(dir) : resolve(dir);
   const file = join(dir, 'Cargo.toml');
   if (!existsSync(file)) throw new Refusal(`${dir} holds no Cargo.toml, so it is no game`, 'run this from a game\'s directory, or make one with game new <dir>');
   const manifest = toml(file), name = manifest.package?.name, line = manifest.package?.metadata?.['exact-game']?.engine;
@@ -121,7 +121,7 @@ function changing(stated) {
 /** Refuses what would make Cargo build `game` otherwise than its line says and that a command
  * cannot set back (`cargoEnv`): a variable of the environment, or a key of a configuration
  * file in the game's directory, a directory above it or Cargo's home. */
-function configured(game, env, home = env.CARGO_HOME || join(env.HOME ?? homedir(), '.cargo')) {
+function configured(game, env, home = env.CARGO_HOME ? resolve(game.dir, env.CARGO_HOME) : join(env.HOME ?? homedir(), '.cargo')) {
   const name = Object.keys(env).sort().find(changes);
   if (name) throw new Refusal(`the environment sets ${name}, which changes what Cargo builds for this game`, `unset ${name}`);
   const above = [];

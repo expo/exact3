@@ -4,6 +4,7 @@
 //! one and 2 when it could not read its inputs; with `--bake`, makes the bundle,
 //! and with `--assets`, checks the game's declared assets and the handles its
 //! scenes and tables name against the files and bakes them (LLP 1183.006).
+//! With `--no-assets`, refuses any handle that would need a file.
 //! Nothing is written unless every check of both passes: then the bundle and
 //! its digest, `<bundle>.keys` beside it with its key texts, and the assets'
 //! out directory.
@@ -13,7 +14,7 @@ use exact_game_asset_bake::{prepare_dir, write_dir, Named, Prepared};
 use exact_game_core::data::{encode, Hasher};
 use std::path::Path;
 
-const USAGE: &str = "usage: scene-check <description> <content dir> [--bake <bundle>] [--looks <part>] [--look-rust <source> --look-package <package>] [--assets <assets dir> <out dir>], or scene-check --resident";
+const USAGE: &str = "usage: scene-check <description> <content dir> [--bake <bundle>] [--looks <part>] [--look-rust <source> --look-package <package>] [--assets <assets dir> <out dir> | --no-assets], or scene-check --resident";
 
 /// Runs the command on its arguments, and gives its exit code. With
 /// `--resident` alone it answers requests on its input until it ends
@@ -70,6 +71,7 @@ fn run(args: &[String], seeds: Seeds, between: &mut dyn FnMut(&Path)) -> u8 {
     let (mut out, mut looks, mut rust, mut assets, mut bad) =
         (None, None, None, None, args.len() < 2);
     let mut package = None;
+    let mut no_assets = false;
     let mut rest = args.iter().skip(2);
     while let Some(flag) = rest.next() {
         match flag.as_str() {
@@ -78,11 +80,13 @@ fn run(args: &[String], seeds: Seeds, between: &mut dyn FnMut(&Path)) -> u8 {
             "--looks" => (looks, bad) = (rest.next(), bad || looks.is_some()),
             "--bake" => (out, bad) = (rest.next(), bad || out.is_some()),
             "--assets" => assets = rest.next().zip(rest.next()),
+            "--no-assets" if !no_assets => no_assets = true,
             _ => bad = true,
         }
     }
     let wanted = |flag: &str, given: bool| !args.iter().any(|a| a == flag) || given;
     if bad
+        || (no_assets && assets.is_some())
         || rust.is_some() != package.is_some()
         || !wanted("--bake", out.is_some())
         || !wanted("--looks", looks.is_some())
@@ -139,6 +143,22 @@ fn run(args: &[String], seeds: Seeds, between: &mut dyn FnMut(&Path)) -> u8 {
         }
     }
     let verdict = check(&desc, &files);
+    if no_assets && verdict.diagnostics.is_empty() {
+        let handles = verdict
+            .assets
+            .iter()
+            .map(|h| (&h.file, h.pos.line, &h.path));
+        let declared = desc
+            .description
+            .assets
+            .iter()
+            .filter(|a| !a.code)
+            .map(|a| (&a.file, a.line, &a.path));
+        if let Some((file, line, path)) = handles.chain(declared).next() {
+            eprintln!("{file}:{line}: `{path}` requires an asset directory. To fix this, set assets in page.mjs or pass --assets <assets dir> <out dir>.");
+            return 1;
+        }
+    }
     if looks.or(rust).is_some() && verdict.diagnostics.is_empty() {
         if let Err(why) = crate::look_part(&desc, &verdict) {
             eprintln!("{why}");
