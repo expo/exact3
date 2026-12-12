@@ -32,6 +32,7 @@ pub const SKIPPED: &[&str] = &[
 /// The commands it runs as a press would.
 pub const RUN: &[&str] = &[
     "postMessage",
+    "sendGameMessage",
     "stopSounds",
     "setSounds",
     "preventDefault",

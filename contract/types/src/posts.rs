@@ -53,6 +53,24 @@ fn stmts(body: &[Stmt], targets: &Targets<'_>, ambiguous: &BTreeSet<Span>, sink:
     for s in body {
         match s {
             Stmt::Command { name, args, span }
+                if name == "sendGameMessage" && !ambiguous.contains(span) =>
+            {
+                let issue = match args.as_slice() {
+                    [Expr::Str(surface, at), Expr::Str(topic, _), _] if !topic.is_empty() => {
+                        (!targets.canvases.contains(surface.as_str())).then(|| (
+                            *at, format!("sendGameMessage names no canvas surface `{surface}`")))
+                    }
+                    _ => Some((*span, "sendGameMessage needs a literal canvas name, a literal nonempty topic and a payload".into())),
+                };
+                if let Some((span, message)) = issue {
+                    sink.push(TypeError {
+                        id: "type-game-message",
+                        span,
+                        message,
+                    });
+                }
+            }
+            Stmt::Command { name, args, span }
                 if name == "postMessage" && !ambiguous.contains(span) =>
             {
                 let Some(Expr::Str(target, target_span)) = args.get(1) else {

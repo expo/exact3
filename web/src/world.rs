@@ -11,6 +11,9 @@ use std::{
 
 #[path = "world_bundle.rs"]
 mod bundle;
+#[path = "world_message.rs"]
+mod message;
+pub(crate) use message::send;
 
 /// Inline style for the world backing canvas inside its positioned wrapper.
 pub(crate) const CANVAS_STYLE: &str =
@@ -19,7 +22,7 @@ pub(crate) const CANVAS_STYLE: &str =
 #[derive(Clone, Default)]
 pub(crate) struct Worlds {
     names: BTreeSet<String>,
-    bundles: BTreeMap<String, String>,
+    bundles: BTreeMap<String, bundle::Delivery>,
     options: BTreeMap<usize, String>,
 }
 
@@ -330,13 +333,21 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     if !bundles.is_empty() {
         let names: Vec<_> = bundles
             .iter()
-            .map(|(name, url)| format!("[{},{}]", quote(name), quote(url)))
+            .map(|(name, bundle)| format!("[{},{}]", quote(name), quote(&bundle.url)))
             .collect();
         js.push_str(&format!(
             "const gameBundles=new Map([{}]);",
             names.join(",")
         ));
-        js.push_str(include_str!("world-mount.js"));
+        let sending = crate::commands::selected(plan).game_message;
+        js.push_str(&crate::routes::select_template(
+            include_str!("world-mount.js"),
+            "send",
+            sending,
+        ));
+        if sending {
+            js.push_str(include_str!("world-send.js"));
+        }
     }
     js.push_str(&crate::routes::select_template(
         include_str!("world.js"),
