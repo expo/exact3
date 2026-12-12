@@ -75,10 +75,7 @@ const TOUCH_PAGE = `  const virtualTouch = (event, phase) => {
       contacts.set(id, {startX, startY, x, y, held: next});
       if (motion[0] || motion[1]) device({name:'VirtualMotion', 0:motion}, event);
     }
-    const edge = (name, down) => {
-      for (const [other, finger] of contacts) if (other !== id && finger.held.has(name)) return;
-      device({name:'Action', 0:name, 1:down, touch:true}, event);
-    };
+    const edge = (name, down) => device({name:'Action', 0:name, 1:down, touch:true}, event);
     for (const name of before) if (!next.has(name)) edge(name, false);
     for (const name of next) if (!before.has(name)) edge(name, true);
     return true;
@@ -165,7 +162,7 @@ const forwardControl = (name, code, down) => {
   invoke(name === 'Key' ? 'devices_key' : 'devices_action', +down);
 };`;
 const TOUCH_WORKER = `
-const touched = new Set(), actionTimes = new Map();
+const touched = new Map(), actionTimes = new Map();
 let focusAt = -Infinity, latest = -Infinity;
 // Focus loss follows all admitted input. A delayed sample cannot cross that
 // boundary or release an action before its other holders have let go.
@@ -188,11 +185,16 @@ const DEVICE_CASES = game => `case 'device': {
       if (Object.hasOwn(physical, name)) {
         ${game.deviceSeed ? "if (name === 'Key') return;" : ''}
         ${game.pointerLock && !game.touch ? 'if (event.touch && event.world !== world) return;' : ''}
-        ${game.touch ? `const source = event.touch ? (name === 'Action' && touched) : physical[name];
-        if (source) {
-          if (event[1]) source.add(event[0]); else source.delete(event[0]);
+        ${game.touch ? `const code = event[0], down = event[1];
+        if (name === 'Action' && event.touch) {
+          const fingers = (touched.get(code) ?? 0) + (down ? 1 : -1);
+          if (fingers) touched.set(code, fingers); else touched.delete(code);
+          // Forward the first down (one finger) and the last up (none).
+          if (physical.Action.has(code) || fingers > Number(down)) return;
+        } else if (!event.touch) {
+          if (down) physical[name].add(code); else physical[name].delete(code);
+          if (name === 'Action' && touched.has(code)) return;
         }
-        if (name === 'Action' && (event.touch ? physical.Action : touched).has(event[0])) return;
         wasm.stamp?.(pointer, at);` : `wasm.stamp?.(pointer, at);
         if (!event.touch) { if (event[1]) physical[name].add(event[0]); else physical[name].delete(event[0]); }`}
         forwardControl(name, event[0], event[1]);

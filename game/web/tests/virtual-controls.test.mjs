@@ -33,7 +33,7 @@ async function contacts(mutate) {
     finger(page, 'pointerup', 5, 0);
     assert.deepEqual(ids, [1, 2, 3, 4, 5], 'each finger owns its contact');
     assert.deepEqual(page.events().filter(e => e.name === 'Action').map(e => [e[0], e[1]]),
-      [['act', true], ['jump', true], ['jump', false], ['act', false]], 'only the last finger releases');
+      [['act', true], ['jump', true], ['act', true], ['act', false], ['jump', false], ['act', false]], 'each finger releases once');
     assert.deepEqual(page.events().filter(e => e.name === 'VirtualMotion').map(e => e[0]), [[-200, 0]], 'motion follows the initial region');
     assert.equal(page.events().filter(e => e.name === 'Pointer').length, 1);
     assert.equal(page.grants(), 0);
@@ -60,9 +60,8 @@ test('mouse lock leaves mapped touches usable outside the canvas', async () => {
 
 for (const [name, from, to, reason] of [
   ['one owner', 'if (options.touch && virtualTouch', 'if (owner === null && options.touch && virtualTouch', /each finger owns/],
-  ['first release', 'other !== id && finger.held.has(name)', 'false', /only the last finger/],
-  ['region drift', 'previous?.startX ?? x', 'x', /only the last finger|motion follows/],
-  ['lost capture', 'phase > 1) contacts.delete(id)', 'phase === 2) contacts.delete(id)', /only the last finger/],
+  ['region drift', 'previous?.startX ?? x', 'x', /each finger releases|motion follows/],
+  ['lost capture', 'phase > 1) contacts.delete(id)', 'phase === 2) contacts.delete(id)', /each finger releases/],
 ]) test('seeded: ' + name, async () => {
   await assert.rejects(contacts(source => {
     assert.equal(source.split(from).length, 2, 'seed has one target');
@@ -88,6 +87,7 @@ test('Grey Box plays simultaneous contacts through the device worker and release
     ["invoke('devices_pointer', ...event[0])", "if (event[0][4] !== 1) invoke('devices_pointer', ...event[0])", /player walked/],
     ["wasm.stamp?.(pointer, at); invoke('devices_virtual_motion'", "invoke('devices_virtual_motion'", /live placement/],
     ['actionTimes.set(name, at)', '', /delayed final release/],
+    ['fingers > Number(down)', 'false', /another finger holds/],
     ['Math.max(time, focusAt)', 'time', /new touch follows focus/],
     ['actionTimes.set(name, at)', 'if (event[1]) actionTimes.set(name, at)', /held act through the first tick/],
     ['if (event.touch && event.world !== world) return;', '', /old world/],
@@ -187,6 +187,12 @@ async function play({ description, shapes, wire, refusalSource, module }, mutate
     await frame(334);
     assert.equal(stamps.at(-1), 328, 'the page held act through the first tick');
     assert.deepEqual(controls(), idle);
+    finger(page, 'pointerdown', 3, 520, 120, 335);
+    finger(page, 'pointerdown', 4, 510, 120, 336);
+    finger(page, 'pointerup', 4, 510, 120, 338);
+    finger(page, 'pointerup', 3, 520, 120, 337);
+    await game.state();
+    assert.equal(stamps.at(-1), 338, 'the later of two finger releases ends the hold');
     page.win.dispatch('blur', { timeStamp: 339 });
     canvas.dispatch('focusin', { timeStamp: 340 });
     finger(page, 'pointerdown', 3, 520, 120, 336);
@@ -219,7 +225,7 @@ async function play({ description, shapes, wire, refusalSource, module }, mutate
     finger(page, 'pointercancel', 3, 0);
     finger(page, 'lostpointercapture', 6, 0);
     const both = { buttons: ['act', 'jump'], stick: true, look: [0, 0] };
-    assert.deepEqual(await held(), { ...both, look: [11.015625, -3.265625].map(x => Math.fround(x * Math.fround(0.0025))) });
+    assert.deepEqual(await held(), { ...both, look: [11.015625, -3.265625].map(x => Math.fround(x * Math.fround(0.0025))) }, 'another finger holds act through cancellation');
     assert.deepEqual(await held(), both);
     canvas.dispatch('keydown', { code: 'KeyE' });
     finger(page, 'pointerup', 5, 0);
