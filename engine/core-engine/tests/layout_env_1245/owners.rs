@@ -1,0 +1,387 @@
+use super::*;
+
+fn routed_owners() -> (CoreEngine, Snapshot) {
+    // Keep the actual Caltrain deck padding and cover policy without booting schedule data.
+    let app = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain/app.contract"),
+    )
+    .unwrap();
+    let deck = app
+        .lines()
+        .find(|l| l.contains("testId=\"deck-screen\""))
+        .unwrap()
+        .trim();
+    let plan = compile(&r#"
+routes nav
+  home "/"
+    edit "/edit" modal detents="large"
+
+component App
+  action present
+    nav = push(nav, "/edit")
+  action dismiss
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="dismiss" viewport-fit="cover" width="100%" height="100%" testId="window"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="presenter"
+            DECK
+              button "Open" press=present testId="open"
+        else
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="sheet"
+            column padding-top="var(--exact-safe-area-inset-top)"
+              button "Close" press=dismiss testId="close"
+            column position="absolute" top=-106 left=0 width=40 height=12 testId="bleed" padding-top="calc(var(--exact-safe-area-inset-top) + 4px)"
+              column height=1 testId="depth"
+"#.replace("DECK", deck));
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.top = 62.;
+    sample.safe_area.bottom = 34.;
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    (engine, scene)
+}
+
+#[test]
+fn caltrain_cover_and_sheet_clear_once() {
+    let (mut engine, mut scene) = routed_owners();
+    assert_eq!(node_frame(&mut engine, &scene, "open").1, 82.);
+    let presenter = mounted(&mut engine, &scene, "presenter");
+    let viewport = engine.viewport_sample();
+    let cover = OwnerSample {
+        width: 402.,
+        height: 874.,
+        safe_area: viewport.safe_area,
+        cover: 1,
+    };
+    assert!(matches!(
+        engine.update_owner(presenter, Some(cover)),
+        Verdict::Accepted | Verdict::Idle
+    ));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(engine.local_safe_area(presenter), Some(cover.safe_area));
+    assert_eq!(
+        node_frame(&mut engine, &scene, "presenter").1 + node_frame(&mut engine, &scene, "open").1,
+        82.
+    );
+    let open = node_id(&mut engine, "open");
+    engine.post(exact_engine_api::Event::Press { node: open });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let mut report = OwnerSample {
+        width: 390.,
+        height: 844.,
+        cover: 0,
+        safe_area: SafeAreaInsets {
+            top: 106.,
+            right: 10.,
+            bottom: 34.,
+            left: 20.,
+        },
+    };
+    let close = mounted(&mut engine, &scene, "close");
+    let bleed = mounted(&mut engine, &scene, "bleed");
+    assert_eq!(
+        engine.update_owner(close, Some(report)),
+        Verdict::AppRefused
+    );
+    for top in [106., 47.] {
+        report.safe_area.top = top;
+        assert_eq!(engine.update_owner(sheet, Some(report)), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "sheet"),
+            (20., top, 360., 810. - top)
+        );
+        assert_eq!(
+            engine.local_safe_area(close),
+            Some(SafeAreaInsets::default())
+        );
+        assert_eq!(engine.local_safe_area(bleed).unwrap().top, top);
+        assert_eq!(node_frame(&mut engine, &scene, "depth").1, top + 4.);
+        assert_eq!(node_frame(&mut engine, &scene, "close").1, 0.);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "presenter"),
+            (0., 0., 402., 874.)
+        );
+        assert_eq!(node_frame(&mut engine, &scene, "open").1, 82.);
+        assert_eq!(engine.viewport_sample(), viewport);
+    }
+    for width in [f32::NAN, f32::INFINITY, 0., 30.] {
+        assert_eq!(
+            engine.update_owner(sheet, Some(OwnerSample { width, ..report })),
+            Verdict::AppRefused
+        );
+    }
+    for top in [-1., f32::NAN, f32::INFINITY, 810.] {
+        let mut invalid = report;
+        invalid.safe_area.top = top;
+        assert_eq!(
+            engine.update_owner(sheet, Some(invalid)),
+            Verdict::AppRefused
+        );
+    }
+    assert!(engine.take_revision().unwrap().is_none());
+    assert_eq!(engine.local_safe_area(bleed).unwrap().top, 47.);
+    engine.post(exact_engine_api::Event::Press { node: close.node });
+    assert_eq!(
+        engine.update_owner(sheet, Some(report)),
+        Verdict::AppRefused
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(engine.local_safe_area(bleed), None);
+    assert_eq!(engine.local_safe_area(presenter), Some(cover.safe_area));
+    assert_eq!(node_frame(&mut engine, &scene, "open").1, 82.);
+}
+
+#[test]
+fn owner_refusal_keeps_the_previous_allocation_and_reactive_restore() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  state offset = 2
+  action move
+    offset = 9
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" top=offset left=0 width=22000000 height=800 testId="owner"
+          button "Move" press=move testId="move"
+          text "abcdefghijkl" font-size=3000000
+"#,
+    );
+    let mut engine =
+        CoreEngine::new(&plan, 1, host(sample_at(25_000_000., 800.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "owner");
+    let mut report = OwnerSample {
+        width: 24_000_000.,
+        height: 800.,
+        ..Default::default()
+    };
+    report.safe_area.top = 42.;
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    let frame = node_frame(&mut engine, &scene, "owner");
+    assert_eq!((frame.1, frame.2), (42., 24_000_000.));
+    // Twelve 3M-point lines overflow the solver when the allocation narrows.
+    let mut bad = report;
+    bad.width = 1.;
+    bad.safe_area.top = 88.;
+    assert_eq!(engine.update_owner(id, Some(bad)), Verdict::CommitRefused);
+    assert!(engine.take_revision().unwrap().is_none());
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Idle);
+    report.width = 23_000_000.;
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    let frame = node_frame(&mut engine, &scene, "owner");
+    assert_eq!((frame.1, frame.2), (42., 23_000_000.));
+    let node = node_id(&mut engine, "move");
+    engine.post(exact_engine_api::Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_frame(&mut engine, &scene, "owner"), frame);
+    assert_eq!(engine.update_owner(id, None), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(
+        node_frame(&mut engine, &scene, "owner"),
+        (0., 9., 22_000_000., 800.)
+    );
+}
+
+#[test]
+fn owner_observations_stop_at_the_scroll_port_and_restore_percentage_width() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" top=0 width="100%" height="100%" testId="owner"
+          scroll testId="port" height=240 margin-top=12
+            column height=800 testId="content"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "owner");
+    let port = mounted(&mut engine, &scene, "port");
+    let content = mounted(&mut engine, &scene, "content");
+    let mut report = OwnerSample {
+        width: 360.,
+        height: 800.,
+        cover: 1,
+        ..Default::default()
+    };
+    report.safe_area.top = 62.;
+    report.safe_area.bottom = 34.;
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(engine.local_safe_area(port).unwrap().top, 50.);
+    assert_eq!(
+        engine.local_safe_area(content),
+        Some(SafeAreaInsets::default())
+    );
+    assert_eq!(engine.update_owner(id, None), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(
+        node_frame(&mut engine, &scene, "owner"),
+        (0., 0., 402., 874.)
+    );
+    assert_eq!(engine.local_safe_area(port), None);
+}
+
+#[test]
+fn self_moving_local_inset_refuses_without_publishing_intermediate_positions() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column position="absolute" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "owner");
+    let mut report = OwnerSample {
+        width: 402.,
+        height: 874.,
+        cover: 1,
+        ..Default::default()
+    };
+    report.safe_area.top = 62.;
+    // A cover box alternates between top=0 (62 exposed) and top=62 (0 exposed).
+    assert_eq!(
+        engine.update_owner(id, Some(report)),
+        Verdict::CommitRefused
+    );
+    assert!(engine.take_revision().unwrap().is_none());
+    assert_eq!(engine.local_safe_area(id), None);
+    report.cover = 0;
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_frame(&mut engine, &scene, "moving").1, 0.);
+    assert_eq!(node_frame(&mut engine, &scene, "owner").1, 62.);
+}
+
+#[test]
+fn local_math_combines_document_and_owner_without_crossing_between_siblings() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column padding-top="calc(env(safe-area-inset-top) + var(--exact-safe-area-inset-top))" margin-top=10
+            column height=12 testId="sum"
+          column position="absolute" top=0 left=0 width=80 padding-left="var(--exact-safe-area-inset-left)"
+            column height=12 testId="left"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "owner");
+    let mut report = OwnerSample {
+        width: 402.,
+        height: 874.,
+        cover: 1,
+        ..Default::default()
+    };
+    report.safe_area.top = 47.;
+    report.safe_area.left = 12.;
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    for document in [62., 32.] {
+        sample.safe_area.top = document;
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "sum").1, document + 37.);
+        assert_eq!(node_frame(&mut engine, &scene, "left").0, 12.);
+    }
+    report.safe_area.top = 24.;
+    report.safe_area.left = 0.;
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_frame(&mut engine, &scene, "sum").1, 46.);
+    assert_eq!(node_frame(&mut engine, &scene, "left").0, 0.);
+}
+
+#[test]
+fn visual_keyboard_only_reaches_outer_scroll_ports() {
+    for (policy, expected) in [
+        ("resizes-visual", 328.),
+        ("overlays-content", 0.),
+        ("resizes-content", 0.),
+    ] {
+        let plan = compile(
+            &r#"
+component App
+  view
+    main interactive-widget="POLICY" width="100%" height="100%"
+      scroll height="100%" testId="outer"
+        scroll height=874 testId="inner"
+          column height=1000
+        column height=500
+"#
+            .replace("POLICY", policy),
+        );
+        let mut sample = sample_at(402., 874.);
+        let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        sample.keyboard_height = 328.;
+        assert!(matches!(
+            engine.resize_with_sample(sample),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let outer = node_id(&mut engine, "outer");
+        let inner = node_id(&mut engine, "inner");
+        assert_eq!(
+            engine
+                .scroll_terms(scene.header.revision, outer)
+                .unwrap()
+                .keyboard
+                .bottom,
+            expected,
+            "{policy}"
+        );
+        assert_eq!(
+            engine
+                .scroll_terms(scene.header.revision, inner)
+                .unwrap()
+                .keyboard
+                .bottom,
+            0.,
+            "{policy}"
+        );
+    }
+}

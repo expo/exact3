@@ -1,0 +1,15 @@
+// `camera`'s readouts (LLP 1123 C14a): the route's content root, and the inner camera's region where the display has one.
+
+test "camera states its expectations"
+  at "/safe-areas/camera"
+  clock settle
+  expect tree has "camera-content-root"
+  expect tree has "camera-occlusion"
+
+test "camera: the content root clears the band" on ios
+  at "/safe-areas/camera"
+  clock settle
+  expect text "camera-root-top-verdict" == "holds"
+  expect text "camera-root-left-verdict" == "holds"
+  expect text "camera-root-right-verdict" == "holds"
+  expect text "camera-root-bottom-verdict" == "holds"
