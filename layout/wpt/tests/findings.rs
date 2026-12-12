@@ -945,3 +945,20 @@ fn baseline_adjusts_the_measured_preference_with_intrinsic_bounds() {
         admit(&page, CHECK);
     }
 }
+
+#[test]
+fn intrinsic_minima_distinguish_inline_and_block_grid_tracks() {
+    for (track, dimension, attr, offset) in
+        [("columns", "width", "x", 60), ("rows", "height", "y", 10)]
+    {
+        for limit in ["min-content", "max-content", "fit-content"] {
+            let page = format!(
+                r#"<div id="t" style="position:relative;display:grid;width:10px;height:10px;
+                grid-template-{track}:1fr 0px">
+                <div style="min-{dimension}:{limit}"><div style="width:60px;height:60px"></div></div>
+                <div data-offset-{attr}="{offset}"></div></div>"#
+            );
+            admit(&page, CHECK);
+        }
+    }
+}

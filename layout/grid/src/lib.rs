@@ -755,7 +755,8 @@ impl GridFrame {
         let automatic = content_minimum
             && preferred.is_none()
             && style.min_size[child_axis] == LengthValue::Auto;
-        let explicit_minimum = if preferred.is_some() {
+        let intrinsic_inline_min = child_axis == 0 && style.min_size[0].is_intrinsic_keyword();
+        let explicit_minimum = if preferred.is_some() || intrinsic_inline_min {
             min_content
         } else {
             min_bound

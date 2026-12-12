@@ -1452,6 +1452,7 @@ grow = [
   [4, "Use physical baseline fallback edges on intrinsic and flexible grid tracks (LLP 1186.000 S6.8)."],
   [11, "Measure grid baseline distances for both intrinsic sizes and revised ratio columns (LLP 1186.000 S6.8)."],
   [2, "Keep measured preferences in grid baseline sizing with intrinsic bounds (LLP 1186.000 S6.8)."],
+  [1, "Retain intrinsic inline minima when sizing flexible grid tracks (LLP 1186.000 S6.8)."],
 ]
 
 [[piece]]
