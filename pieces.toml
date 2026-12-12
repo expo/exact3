@@ -1145,6 +1145,7 @@ grow = [
     [123, "Glass Hall lighting, held image comparisons and stable edges for the pool and window grid (LLP 1232.007 D3)."],
     [191, "Glass Hall surface separation, facial features and reflected daylight (LLP 1232.007 D3)."],
     [324, "Glass Hall live material editing, reference views and held visual comparisons (LLP 1232.007 D3)."],
+    [25, "Identify failed WGSL modules on native draws and uploads and keep shader errors out of device recovery."],
 ]
 
 [[piece]]
@@ -1175,6 +1176,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --lib seeded_"
 interface = "game/render-core/src/lib.rs"
 ceiling = 15101
+grow = [
+  [13, "Resolve a refused WGSL source to its producer and count its generated lines, including the optional time field."],
+]
 
 [[piece]]
 path = "game/2d"
@@ -1217,6 +1221,7 @@ ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
   [164, "Run the elapsed-level timer through capped frames, suspension, restore and replay."],
+  [3, "Let the native host ask the session which producer supplied a refused shader."],
 ]
 
 [[piece]]

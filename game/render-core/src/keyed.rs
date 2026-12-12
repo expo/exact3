@@ -38,6 +38,23 @@ pub struct PreparedKeys {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Renderer {
+    /// Finds the producer and generated line count for a refused WGSL module.
+    /// Modules are made in registration order, so the first matching source
+    /// also owns the first refusal when producers share identical text.
+    pub fn shader_origin(&self, source: &str) -> Option<(&'static str, usize)> {
+        #[cfg(not(exact_baked_shaders))]
+        {
+            let slot = self.slots.iter().find(|slot| slot.shader.text == source)?;
+            let prelude = source.strip_suffix(&slot.registered.shader)?;
+            Some((slot.shader.name, prelude.matches('\n').count()))
+        }
+        #[cfg(exact_baked_shaders)]
+        {
+            let _ = source;
+            None
+        }
+    }
+
     /// Has every producer added from here on record what selects its shader's
     /// text (`Registrar::shader_part`), for a sink that asks: a game's build
     /// baking its bundle, or a host whose device compiles no source. A renderer

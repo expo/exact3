@@ -458,6 +458,23 @@ fn baked_shader_matches_the_wgsl_quad_fixture() {
         ],
     };
     baked
+        .register_shaders(vec![exact_gpu_wgpu::WgpuShaderSource {
+            wgsl: "const active = true;".into(),
+            reflection: reflection.clone(),
+        }])
+        .unwrap();
+    let module = Frame {
+        commands: vec![Command::CreateBakedShaderModule(handle, key, requires)],
+        bytes: vec![],
+    };
+    baked.submit(SubmissionId(2), &module);
+    let replies = baked.poll();
+    assert!(
+        matches!(&replies[0].body, ReplyBody::Refused(r)
+        if r.reason.contains("WGSL module 0:1:7") && r.reason.contains("reserved")),
+        "{replies:?}"
+    );
+    baked
         .register_shaders(vec![exact_gpu_wgpu::WgpuShaderSource { wgsl, reflection }])
         .unwrap();
     frame.bytes[source.offset as usize..(source.offset + source.length) as usize].fill(0xff);
