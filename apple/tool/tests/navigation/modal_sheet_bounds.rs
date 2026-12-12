@@ -103,7 +103,9 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? { nil }
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func accessibleContent(_ root: UInt32?) -> [Any] { [] }
-  func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? { nil }
+  func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? {
+    route == 2 ? [.large(), .medium()] : nil
+  }
   func publishWindowActivity() {}
   func drainWindowIntents() {}
   func syncSplitColumns(
@@ -219,6 +221,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       await drainPendingMainTurns()
 
       if let nav = host.modals.navigation[2], let vc = host.controllers[2] {
+        let sheetController = nav.sheetPresentationController
+        check(sheetController?.detents.map(\.identifier) == [.medium, .large], "UIKit requires ascending detents")
+        check(sheetController?.selectedDetentIdentifier == .large, "the first declared detent opens the sheet")
         check(!recorder.calls.isEmpty, "presenting .pageSheet must report modal container bounds")
         if let lastInitial = recorder.calls.last {
           let expectedInitial = host.entryContent(sheet).size

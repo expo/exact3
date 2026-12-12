@@ -119,7 +119,7 @@ Keep `scene/tables/scene.json`'s keyed-row `Entry` delta table (`P1`, `P3`, `P15
 
 1. **Modal presentation on `Entry` without overloading tab `presented_stack`:**
    - `apple/swift/Navigation.swift:13` currently treats any nonzero `presented_stack` as tabbed selection. Keep `presented_stack` for tab stacks and add an explicit `modal_group: u32` field on `Entry` (`0` for non-modal entries; the modal root's `visit_id`/group ID for a modal root and its pushed descendants).
-   - The modal root `Entry` carries `Presentation::Sheet` or `Presentation::FullScreen` and its dynamic `backGuarded` flag (which governs `presentationControllerShouldDismiss` per E6). Static sheet `detents` live in the build-generated per-app route table keyed by `Entry.route` (P9, P18) rather than being republished on every frame.
+   - The modal root `Entry` carries `Presentation::Sheet` or `Presentation::FullScreen` and its dynamic `backGuarded` flag (which governs `presentationControllerShouldDismiss` per E6). Static sheet `detents` live in the build-generated per-app route table keyed by `Entry.route` (P9, P18) rather than being republished on every frame. For a UIKit sheet with both system detents, the first declared height is the initial selection. A route with `detents="large,medium"` opens expanded and can collapse to medium. UIKit receives the detents in ascending order.
    - No separate `ModalContainer` row is added unless a runtime-varying detent parameter later requires one.
 2. **O(V) selection and incremental native route projection:**
    - Fix `scene/src/presented_stack.rs:35`'s O(N^2) linear scan by indexing selected visit IDs once (or trusting `engine/core-engine`'s O(1) order) and un-ignore `selection_comparisons_for_return_scale_with_retained_visits`.

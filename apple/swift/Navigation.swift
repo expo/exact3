@@ -259,7 +259,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             self.routeDetents[route]
             ?? self.declaredRouteDetents(route, visit: rootEntry?.visit ?? 0)
             ?? [.medium(), .large()]
-          sheet.detents = detents
+          // UIKit requires ascending heights. Keep the route's first system detent selected.
+          if detents.map(\.identifier) == [.large, .medium] {
+            sheet.detents = Array(detents.reversed())
+            sheet.selectedDetentIdentifier = .large
+          } else {
+            sheet.detents = detents
+          }
           sheet.prefersGrabberVisible = detents.count > 1
         }
       }
