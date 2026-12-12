@@ -57,7 +57,7 @@ struct EventParameter {
     #[serde(rename = "ParameterID")]
     id: String,
     #[serde(rename = "ParameterValue")]
-    value: f32,
+    value: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -75,9 +75,38 @@ struct Control {
     id: String,
 }
 
+// Foundation permits trailing commas in AHAP. Keep offsets and the bundled bytes
+// intact, including comma/bracket pairs inside waveform paths.
+fn json_for_validation(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let mut json = std::borrow::Cow::Borrowed(bytes);
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut previous = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        if quoted {
+            if !escaped && byte == b'"' {
+                quoted = false;
+            }
+            escaped = !escaped && byte == b'\\';
+        } else if byte == b'"' {
+            quoted = true;
+        } else if byte == b',' && !matches!(previous, b'[' | b'{' | b',') {
+            let next = bytes[i + 1..].iter().find(|b| !b.is_ascii_whitespace());
+            if matches!(next, Some(b']' | b'}')) {
+                json.to_mut()[i] = b' ';
+            }
+        }
+        if !byte.is_ascii_whitespace() {
+            previous = byte;
+        }
+    }
+    json
+}
+
 pub(super) fn validate(bytes: &[u8]) -> Result<Validation, String> {
     let Dictionary { data: ahap }: Dictionary<Ahap> =
-        serde_json::from_slice(bytes).map_err(|e| format!("invalid AHAP JSON: {e}"))?;
+        serde_json::from_slice(&json_for_validation(bytes))
+            .map_err(|e| format!("invalid AHAP JSON: {e}"))?;
     if ahap.version != 1.0 {
         return Err("use AHAP Version 1.0".into());
     }
@@ -181,6 +210,13 @@ impl Event {
         }
         for parameter in self.event_parameters {
             let EventParameter { id, value } = parameter.data;
+            if id == "Sustained" && value.is_boolean() {
+                continue;
+            }
+            let value = value
+                .as_f64()
+                .ok_or_else(|| format!("{id} needs a numeric ParameterValue"))?
+                as f32;
             let valid = match id.as_str() {
                 "HapticIntensity" | "HapticSharpness" => !audio,
                 "AudioVolume" | "AudioPan" | "AudioPitch" | "AudioBrightness" => audio,
@@ -227,6 +263,18 @@ mod tests {
         let result = check(&mixed);
         assert!(result.audio);
         assert_eq!(result.waveforms, ["audio/chime.wav"]);
+    }
+
+    #[test]
+    fn apple_ahap_accepts_trailing_commas_and_boolean_sustain() {
+        let pattern = r#"{"Version":1, "Pattern":[
+          {"Event":{"Time":0,"EventType":"AudioCustom","EventWaveformPath":"haptics/,].wav",
+            "EventParameters":[{"ParameterID":"Sustained","ParameterValue":false,}],}},
+        ]}"#;
+        let result = validate(pattern.as_bytes()).unwrap();
+        assert_eq!(result.waveforms, ["haptics/,].wav"]);
+        assert!(validate(pattern.replace("Sustained", "AudioPan").as_bytes()).is_err());
+        assert!(validate(pattern.replace("false,", "false,,").as_bytes()).is_err());
     }
 
     #[test]
