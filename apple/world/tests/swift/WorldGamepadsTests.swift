@@ -603,6 +603,35 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false, true])
   }
 
+  @MainActor static func tiedQueueChanges() {
+    let pad = GCController.withExtendedGamepad()
+    let queues = [DispatchQueue(label: "first"), DispatchQueue(label: "second")]
+    pad.handlerQueue = queues[0]
+    let clock = WorldGamepads.ButtonClock()
+    let inbox = WorldGamepads.Buttons(clock, [])
+    let observation = clock.watch(pad, input: inbox)
+    defer { observation.invalidate() }
+    let source = WorldGamepads.Buttons.Source()
+    inbox.listen(0, to: source)
+    let time = ProcessInfo.processInfo.systemUptime
+    for queue in queues { queue.suspend() }
+    for i in 0..<4 {
+      let queue = queues[i % 2]
+      if i > 0 { pad.handlerQueue = queue }
+      queue.async { inbox.capture(0, down: i % 2 == 0, at: time, from: source, on: queue) }
+    }
+    for queue in queues.reversed() {
+      queue.resume()
+      queue.sync {}
+    }
+    let changes = inbox.snapshot()
+    precondition(changes.count == 4)
+    for (i, edge) in changes.enumerated() {
+      guard case .button(0, let down) = edge.kind else { preconditionFailure() }
+      precondition(down == i.isMultiple(of: 2))
+    }
+  }
+
   @MainActor static func tiedTaps() {
     // A stick update can give both halves of a tap one profile time.
     let inbox = WorldGamepads.Buttons(WorldGamepads.ButtonClock(), [])
@@ -659,6 +688,7 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func main() {
+    tiedQueueChanges()
     tiedTaps()
     displacedTap()
     idleQueue()

@@ -190,10 +190,10 @@ final class WorldGamepads {
           // Timestamp the change before observers can use the new queue.
           // Append the marker after their last press on the old queue.
           if change.isPrior {
-            input.beginMove(from: old, levels: actual)
+            input.beginMove(from: ObjectIdentifier(stream), levels: actual)
             return
           }
-          guard let end = input.finishMove(from: old, to: change.newValue, levels: actual)
+          guard let end = input.finishMove(changed: old !== change.newValue, levels: actual)
           else { return }
           stream.ends.append(end)
           old.async { [weak self, weak input] in
@@ -212,15 +212,17 @@ final class WorldGamepads {
       queue.setSpecific(key: key, value: Stream())
     }
 
-    func record(_ at: TimeInterval, on queue: DispatchQueue?, moving: Buttons.Move? = nil) -> Stamp
-    {
+    func record(_ at: TimeInterval, on queue: DispatchQueue?, input: Buttons? = nil) -> Stamp {
       order &+= 1
       guard let queue else { return (at, order) }
       observe(queue)
       guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
-      var end = stream.ends.first ?? at
-      if let moving, moving.old?.getSpecific(key: key) === stream { end = min(end, moving.at) }
-      stream.last = max(min(at, end), stream.last)
+      // An unchanged profile timestamp can span several assignments.
+      // The oldest undrained use of this queue owns the callback.
+      let move = input?.transfers.first { $0.stream == ObjectIdentifier(stream) }
+      let start = move?.start ?? input?.start ?? 0
+      let end = min(stream.ends.first ?? .infinity, move?.at ?? .infinity)
+      stream.last = max(stream.last, min(max(at, start.nextUp), end))
       return (stream.last, order)
     }
 
@@ -257,10 +259,13 @@ final class WorldGamepads {
     private var expected: UInt32 = 0
     private var checkpoint: TimeInterval = 0
     struct Move {
-      var old: DispatchQueue?
+      let stream: ObjectIdentifier
+      let start: TimeInterval
       let at = ProcessInfo.processInfo.systemUptime
       var mask: UInt32
+      var assigning = true
     }
+    var start: TimeInterval { transfers.last(where: { $0.assigning })?.at ?? checkpoint }
     fileprivate var transfers: [Move] = []
     let inputs: [GCControllerButtonInput?]
 
@@ -275,22 +280,22 @@ final class WorldGamepads {
       return value
     }
 
-    func beginMove(from queue: DispatchQueue, levels actual: UInt32) {
-      if accepting { transfers.append(Move(old: queue, mask: expected ^ actual)) }
+    func beginMove(from stream: ObjectIdentifier, levels actual: UInt32) {
+      guard accepting else { return }
+      transfers.append(Move(stream: stream, start: start, mask: expected ^ actual))
     }
 
-    func finishMove(from old: DispatchQueue, to new: DispatchQueue?, levels actual: UInt32)
-      -> TimeInterval?
-    {
-      guard let i = transfers.lastIndex(where: { $0.old === old }) else { return nil }
-      var move = transfers.remove(at: i)
-      guard old !== new else { return nil }
-      move.old = nil
-      move.mask |= expected ^ actual
-      if move.mask != 0 { transfers.append(move) }
+    func finishMove(changed: Bool, levels actual: UInt32) -> TimeInterval? {
+      guard let i = transfers.lastIndex(where: { $0.assigning }) else { return nil }
+      guard changed else {
+        transfers.remove(at: i)
+        return nil
+      }
+      transfers[i].assigning = false
+      transfers[i].mask |= expected ^ actual
       expected = actual
-      checkpoint = move.at
-      return move.at
+      checkpoint = transfers[i].at
+      return checkpoint
     }
 
     func listen(_ index: UInt8, to source: Source) {
@@ -317,15 +322,16 @@ final class WorldGamepads {
           guard let start, down || latest[index] != nil else { return }
           stamp = start
         } else {
-          let moving = transfers.lastIndex { $0.old != nil }
           if source == nil {
             // An external handler owns this button. Its polled level
             // cannot depend on our former queue draining.
             for i in transfers.indices { transfers[i].mask &= ~bit }
-          } else if let moving, down == (expected & bit != 0) {
+          } else if down == (expected & bit != 0),
+            let moving = transfers.lastIndex(where: { $0.assigning })
+          {
             transfers[moving].mask |= bit
           }
-          stamp = clock.record(at, on: queue, moving: moving.map { transfers[$0] })
+          stamp = clock.record(at, on: queue, input: self)
         }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
