@@ -604,6 +604,36 @@ fn seeded_revealed_atomic_lines_keep_the_forced_break() {
 }
 
 #[test]
+fn scripted_display_changes_require_stable_text_owners_and_child_order() {
+    for (from, to) in [("block", "flex"), ("flex", "block")] {
+        let page = format!(
+            r#"{AHEM}<div id="t" style="display:{from};font:20px/1 Ahem" data-expected-height="20">X</div>"#
+        );
+        let script = format!(
+            r#"<script>document.fonts.ready.then(() => {{
+            document.body.offsetTop;
+            document.getElementById('t').style.display = '{to}';
+            checkLayout('#t');
+        }});</script>"#
+        );
+        admit(&page.replace(from, to), READY);
+        refuse(&page, &script, "script dynamic structure");
+    }
+    let page = r#"<style>
+        #t {position:relative}
+        #s {display:none;font-size:20px;line-height:0}
+        span {display:inline-block;width:20px;height:20px}
+        </style><div id="t" data-expected-height="50">
+        <div style="height:10px"></div>
+        <div id="s"><span data-offset-y="10"></span><br><span data-offset-y="30"></span></div>
+        </div>"#;
+    let script = r#"<script>document.body.offsetTop;
+        document.getElementById('s').style.display = 'block';checkLayout('#t');</script>"#;
+    admit(&page.replace("display:none", "display:block"), CHECK);
+    admit(page, script);
+}
+
+#[test]
 fn seeded_forced_breaks_between_atomic_inlines_preserve_lines() {
     let page = r#"<style>
         #t {position:relative; font-size:20px; line-height:0}

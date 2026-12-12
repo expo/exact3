@@ -111,6 +111,11 @@ pub fn evaluate_scripted(
             .all(|props| props.keys().all(|p| p == "font-size"));
         for (i, &key) in nodes.iter().enumerate() {
             let new_key = updated.nodes[i];
+            // Replaying a change that creates an anonymous text owner
+            // would leave the original tree with missing or duplicate text.
+            if key != new_key || laid.job.tree().children(key) != updated.tree().children(new_key) {
+                return Err("script dynamic structure".into());
+            }
             if resize_only
                 && !initial_reading.replays_resize(&updated.reading, i, overrides.contains_key(&i))
             {

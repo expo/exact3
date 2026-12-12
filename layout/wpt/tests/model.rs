@@ -1194,9 +1194,10 @@ impl Build<'_, '_, '_> {
             }
         }
         let mut children = Vec::new();
+        let mut hidden = Vec::new();
         for child in &node.children {
             match child {
-                Child::Element(id) if self.styles[*id].hidden => self.node(*id, Some(key))?,
+                Child::Element(id) if self.styles[*id].hidden => hidden.push(*id),
                 Child::Element(id) => children.push(Child::Element(*id)),
                 Child::Text(text) if !style.hidden => match children.last_mut() {
                     Some(Child::Text(run)) => run.push_str(text),
@@ -1213,7 +1214,15 @@ impl Build<'_, '_, '_> {
             .any(|child| matches!(child, Child::Element(_)));
         let body_atomic_gaps =
             node.name == "body" && !maintained_space && self.body_atomic_gaps(index, &children);
+        // Hidden boxes do not separate text runs. Insert them in document
+        // order so a later display change keeps the visible siblings in place.
+        let mut hidden = hidden.into_iter().peekable();
         for (child_index, child) in children.iter().enumerate() {
+            if let Child::Element(id) = child {
+                while let Some(next) = hidden.next_if(|next| next < id) {
+                    self.node(next, Some(key))?;
+                }
+            }
             match child {
                 Child::Element(id)
                     if node.name == "body"
@@ -1285,6 +1294,9 @@ impl Build<'_, '_, '_> {
                     self.tree.set_text(owner, text.clone());
                 }
             }
+        }
+        for next in hidden {
+            self.node(next, Some(key))?;
         }
         Ok(())
     }
