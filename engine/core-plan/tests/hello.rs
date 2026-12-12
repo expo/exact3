@@ -85,6 +85,119 @@ fn layout(plan: &Plan) -> Vec<exact_core::layout_seam::Rect> {
 }
 
 #[test]
+fn optional_display_has_only_two_closed_forms() {
+    let p = compile(include_str!("fixtures/optional-display.contract"));
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(
+        exact_core_plan::display_forms(&p)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["flex", "none"]
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert_eq!(
+        exact_core_link::layout_link(&p),
+        "Some(exact_core_layout::driver_rows_without_inline)"
+    );
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        assert!(links.contains(&format!(
+            "Set(Display(exact_core::style_ir::Display::{keyword}))"
+        )));
+    }
+}
+
+#[test]
+fn optional_display_refuses_open_arms_and_malformed_matches() {
+    use exact_plan::Opcode;
+    let source = include_str!("fixtures/optional-display.contract");
+    let refused = |plan: &Plan| {
+        let missing = admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    };
+    for seed in [
+        source.replace(r#""flex""#, r#""grid""#),
+        source.replace(r#""none""#, r#""unset""#),
+        source.replace(r#""flex""#, r#""none""#),
+        source
+            .replace("some(24)", r#"some("flex")"#)
+            .replace(r#"=> "flex""#, "=> h"),
+        source
+            .replace("  action show:", "  derive alias = fixed\n  action show:")
+            .replace("display=(match fixed", "display=(match alias"),
+    ] {
+        refused(&compile(&seed));
+    }
+    let mut p = compile(source);
+    p.slots[0].late = true;
+    refused(&p);
+    p.slots[0].late = false;
+    p.slots[0].ty = p.type_(p.slots[0].ty).elem.unwrap();
+    refused(&p);
+
+    let region = compile(&source.replace(
+        "      view display=",
+        "      if true:\n        view display=",
+    ));
+    assert_eq!(exact_core_plan::optional_displays(&region), 0);
+    let gaps = admit(&region).unwrap().missing;
+    assert!(
+        gaps.contains_key("regions.style-binding.computed"),
+        "{gaps:?}"
+    );
+
+    for target in [
+        Opcode::JumpIfNone,
+        Opcode::Jump,
+        Opcode::BindLocal,
+        Opcode::DropLocal,
+        Opcode::Pop,
+    ] {
+        let mut p = compile(source);
+        let expr = p
+            .bindings
+            .iter()
+            .find(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_core_plan::vocab::StyleId::Display as u16
+            })
+            .unwrap()
+            .expr;
+        let mut r = exact_plan::bytes::Reader::new(p.code(expr));
+        let mut instructions = Vec::new();
+        while !r.is_empty() {
+            instructions.push((
+                r.position(),
+                exact_core_eval::instruction(&mut r).unwrap().0,
+            ));
+        }
+        let position = |op| {
+            instructions
+                .iter()
+                .rev()
+                .find(|(_, code)| *code == op)
+                .unwrap()
+                .0
+        };
+        let offset = expr.offset as usize + position(target);
+        // Redirect each jump to the last literal, skipping Pop or overwriting the some arm.
+        match target {
+            Opcode::JumpIfNone | Opcode::Jump => p.code.to_mut()[offset + 1..offset + 5]
+                .copy_from_slice(&(position(Opcode::Str) as u32).to_le_bytes()),
+            Opcode::Pop => p.code.to_mut()[offset] = Opcode::DropLocal as u8,
+            _ => p.code.to_mut()[offset] = Opcode::Pop as u8,
+        }
+        refused(&p);
+    }
+}
+
+#[test]
 fn explicit_content_width_with_padding_requires_content_box() {
     let source = "component App\n  view\n    view width=100 padding=4\n      view\n";
     let plan = compile(source);
@@ -565,6 +678,96 @@ fn display_includes_requires_supported_values_on_both_branches() {
 }
 
 #[test]
+fn display_slot_toggle_has_only_two_possible_keywords() {
+    let source = include_str!("fixtures/display-toggle.contract");
+    let p = compile(source);
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(
+        exact_core_plan::display_forms(&p)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["flex", "none"]
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert_eq!(
+        exact_core_link::layout_link(&p),
+        "Some(exact_core_layout::driver_rows_without_inline)"
+    );
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        assert!(links.contains(&format!(
+            "Set(Display(exact_core::style_ir::Display::{keyword}))"
+        )));
+    }
+}
+
+#[test]
+fn display_slot_toggle_refuses_unproven_writes() {
+    use exact_plan::Opcode;
+    let source = include_str!("fixtures/display-toggle.contract");
+    let refused = |p: &Plan| {
+        let gaps = admit(p).unwrap().missing;
+        assert_eq!(gaps.get("style-binding.computed"), Some(&1), "{gaps:?}");
+    };
+    for seed in [
+        source.replace(r#""none""#, r#""grid""#),
+        source.replace(r#": "flex")"#, r#": "unset")"#),
+        source.replace(r#""none""#, "shown"),
+        source
+            .replace(r#""none""#, "mode")
+            .replace("action toggle:", "action toggle(mode: string):")
+            .replace("press=toggle", r#"press=toggle("none")"#),
+        source.replace(r#"shown == "flex""#, r#"shown.endsWith("x")"#),
+        source
+            .replace(
+                "  action toggle:",
+                "  derive alias = shown\n  action toggle:",
+            )
+            .replace("display=shown", "display=alias"),
+        source.replacen(
+            "  view:",
+            "  action set(mode: string):\n    shown = mode\n  view:",
+            1,
+        ),
+    ] {
+        refused(&compile(&seed));
+    }
+    let mut p = compile(source);
+    p.slots[0].persist = true;
+    refused(&p);
+    p.slots[0].persist = false;
+    p.surface = "terminal".into();
+    assert_eq!(exact_core_plan::display_toggles(&p), 0);
+
+    let region = compile(&source.replace(
+        "      view display=shown",
+        "      if shown == \"flex\":\n        view display=shown",
+    ));
+    assert_eq!(exact_core_plan::display_toggles(&region), 0);
+    let gaps = admit(&region).unwrap().missing;
+    assert!(
+        gaps.contains_key("regions.style-binding.computed"),
+        "{gaps:?}"
+    );
+
+    for jump in [Opcode::JumpIfFalse, Opcode::Jump] {
+        let mut p = compile(source);
+        let body = p.actions[0].body;
+        let mut reader = exact_plan::bytes::Reader::new(p.code(body));
+        let operand = loop {
+            let pc = reader.position();
+            if exact_core_eval::instruction(&mut reader).unwrap().0 == jump {
+                break body.offset as usize + pc + 1;
+            }
+        };
+        p.code.to_mut()[operand..operand + 4].copy_from_slice(&(body.len - 1).to_le_bytes());
+        refused(&p);
+    }
+}
+
+#[test]
 fn gap_separates_flex_children_only() {
     let source = "component App\n  view\n    view gap=4 height=100\n      view height=10\n      view height=10\n";
     let block = layout(&compile(source));
@@ -821,251 +1024,8 @@ fn numeric_grid_lines_admit_literals_and_closed_choices() {
     }
 }
 
-#[test]
-fn grid_column_choices_require_every_template() {
-    let mut plan = compile(include_str!("fixtures/grid-columns.contract"));
-    let missing = admit(&plan).unwrap().missing;
-    assert!(missing.is_empty(), "{missing:?}");
-    plan.derives[0].unsettled = true;
-    let missing = admit(&plan).unwrap().missing;
-    assert_eq!(
-        missing.get("style-binding.computed"),
-        Some(&1),
-        "{missing:?}"
-    );
-    for value in [
-        r#"(right ? "[start] 1fr" : "40px 120px")"#,
-        r#"(right ? "repeat(4097, 1fr)" : "40px 120px")"#,
-        r#"(right ? input : "40px 120px")"#,
-    ] {
-        let source = format!(
-            r#"component App:
-  state right = false
-  state input = "1fr"
-  view:
-    view display="grid" grid-template-columns={value}
-"#
-        );
-        let missing = admit(&compile(&source)).unwrap().missing;
-        assert_eq!(
-            missing.get("style-binding.computed"),
-            Some(&1),
-            "{value}: {missing:?}"
-        );
-    }
-}
-
-#[test]
-fn grid_column_choices_refuse_a_derive_guard() {
-    use exact_plan::Opcode;
-    let mut plan = compile(include_str!("fixtures/grid-columns.contract"));
-    let binding = plan
-        .bindings
-        .iter()
-        .find(|b| {
-            exact_core_plan::grid_templates::<true>(&plan, b).count() == 2
-                && plan.code(b.expr)[0] == Opcode::LoadSlot as u8
-        })
-        .unwrap();
-    let start = binding.expr.offset as usize;
-    plan.code.to_mut()[start] = Opcode::LoadDerive as u8;
-    let wire = Plan::decode(&plan.encode()).unwrap();
-    let missing = admit(&wire).unwrap().missing;
-    assert_eq!(
-        missing.get("style-binding.computed"),
-        Some(&1),
-        "{missing:?}"
-    );
-}
-
-#[test]
-fn grid_column_choices_require_the_guard_in_scope() {
-    let mut plan = compile(
-        r#"component App:
-  state right = false
-  derive columns = right ? "1fr" : "2fr"
-  view:
-    view:
-      if true:
-        view display="grid" grid-template-columns=(right ? "1fr" : "2fr")
-      view display="grid" grid-template-columns=(right ? "1fr" : "2fr")
-      view display="grid" grid-template-columns=columns
-"#,
-    );
-    assert!(admit(&plan).unwrap().missing.is_empty());
-    plan.slots[0].owner = Some(plan.regions[0].arms.iter().next().unwrap());
-    let wire = Plan::decode(&plan.encode()).unwrap();
-    let missing = admit(&wire).unwrap().missing;
-    // Only the direct binding in the owning arm can read the slot.
-    assert_eq!(
-        missing.get("style-binding.computed"),
-        Some(&2),
-        "{missing:?}"
-    );
-}
-
-#[test]
-fn grid_column_choices_read_an_initialized_slot() {
-    let mut plan = compile(include_str!("fixtures/grid-columns.contract"));
-    plan.slots[0].late = true;
-    let wire = Plan::decode(&plan.encode()).unwrap();
-    let missing = admit(&wire).unwrap().missing;
-    assert_eq!(
-        missing.get("style-binding.computed"),
-        Some(&1),
-        "{missing:?}"
-    );
-}
-
-#[test]
-fn grid_column_choices_compare_strings_in_either_order() {
-    for guard in [
-        r#"mode == "wide""#,
-        r#"mode != "wide""#,
-        r#""wide" == mode"#,
-        r#""wide" != mode"#,
-    ] {
-        let mut plan = compile(&format!(
-            r#"component App:
-  state mode = "wide"
-  state other = false
-  view:
-    view display="grid" grid-template-columns=({guard} ? "1fr" : "2fr")
-"#
-        ));
-        let missing = admit(&plan).unwrap().missing;
-        assert!(missing.is_empty(), "{guard}: {missing:?}");
-        plan.slots[0].ty = plan.slots[1].ty;
-        let wire = Plan::decode(&plan.encode()).unwrap();
-        let missing = admit(&wire).unwrap().missing;
-        assert_eq!(
-            missing.get("style-binding.computed"),
-            Some(&1),
-            "{guard}: {missing:?}"
-        );
-    }
-}
-
-#[test]
-fn grid_column_choices_check_the_derive_type() {
-    let plan = compile(include_str!("fixtures/grid-columns.contract"));
-    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
-    let first = builder.string_enum(&["40px 120px".into()]);
-    let second = builder.string_enum(&["100px 60px".into()]);
-    let mut plan = builder.finish().unwrap();
-    for ty in [plan.slots[0].ty, first, second] {
-        plan.derives[0].ty = ty;
-        let wire = Plan::decode(&plan.encode()).unwrap();
-        let missing = admit(&wire).unwrap().missing;
-        assert_eq!(
-            missing.get("style-binding.computed"),
-            Some(&1),
-            "{missing:?}"
-        );
-    }
-}
-
-#[test]
-fn grid_column_choices_cannot_bypass_the_decision_with_a_prop() {
-    use exact_kernel_style::StyleId;
-    use exact_plan::BindingKind;
-    let mut plan = compile(
-        r#"component App:
-  view:
-    column:
-      Tracks(columns="3fr", custom=true, wide=false)
-      Tracks(columns="2fr", custom=false, wide=true)
-component Tracks(columns: string, custom: bool, wide: bool):
-  view:
-    view display="grid" grid-template-columns="1fr":
-      text (custom ? columns : (wide ? "1fr" : "2fr"))
-"#,
-    );
-    let grid = plan
-        .bindings
-        .iter()
-        .position(|b| b.kind == BindingKind::Style && b.id == StyleId::GridTemplateColumns as u16)
-        .unwrap();
-    let nested = plan
-        .bindings
-        .iter()
-        .find(|b| b.kind == BindingKind::Prop)
-        .unwrap()
-        .expr;
-    // Make the prop body repeat a known template even though the caller supplies 3fr.
-    let columns = plan
-        .derives
-        .iter()
-        .position(|row| plan.str(row.name).ends_with("::columns"))
-        .unwrap();
-    assert!(plan.derives[columns].unsettled);
-    plan.derives[columns].body = plan.bindings.get(grid).unwrap().expr;
-    plan.bindings.to_mut()[grid].expr = nested;
-    let wire = Plan::decode(&plan.encode()).unwrap();
-    let missing = admit(&wire).unwrap().missing;
-    assert_eq!(
-        missing.get("style-binding.computed"),
-        Some(&1),
-        "{missing:?}"
-    );
-}
-
-#[test]
-fn grid_column_choices_need_linked_literal_results() {
-    use exact_core_link::DYNAMIC;
-    let p = compile(
-        r#"component App:
-  state mode = "wide"
-  view:
-    view display="grid" grid-template-columns=(mode == "wide" ? "1fr 1fr" : "1fr")
-"#,
-    );
-    assert!(admit(&p).unwrap().missing.is_empty());
-    let words: Vec<_> = p
-        .bindings
-        .iter()
-        .flat_map(|b| exact_core_plan::grid_templates::<true>(&p, &b))
-        .map(|(_, word)| word)
-        .collect();
-    assert_eq!(words, ["1fr 1fr", "1fr"]);
-    const NO_GRID: exact_core_plan::StyleUnit = exact_core_plan::StyleUnit {
-        grid: None,
-        ..*DYNAMIC.styles.unwrap()
-    };
-    let mut links = DYNAMIC;
-    links.styles = Some(&NO_GRID);
-    let unlinked = links.admit(&p).unwrap().missing;
-
-    let mut shadowed = exact_plan::builder::PlanBuilder::from_plan(p);
-    shadowed.theme_token("1fr", "", "20px", 1, &[]);
-    let themed = admit(&shadowed.finish().unwrap()).unwrap().missing;
-    let key = "style-binding.computed";
-    assert_eq!((unlinked.get(key), themed.get(key)), (Some(&1), Some(&1)));
-}
-
-#[test]
-fn grid_column_choices_bound_rows_by_the_fewest_columns() {
-    let children = "      view height=1\n".repeat(exact_core::layout_seam::GRID_TRACK_LIMIT + 1);
-    for (yes, no, refused) in [
-        ("1fr", "1fr 1fr 1fr", true),
-        ("1fr 1fr 1fr", "1fr", true),
-        ("repeat(2, 1fr)", "1fr 1fr 1fr", false),
-    ] {
-        let source = format!(
-            "component App:\n  state wide = false\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"{yes}\" : \"{no}\"):\n{children}"
-        );
-        let missing = admit(&compile(&source)).unwrap().missing;
-        if refused {
-            assert_eq!(
-                missing.get("layout.grid-track-limit"),
-                Some(&1),
-                "{missing:?}"
-            );
-        } else {
-            assert!(missing.is_empty(), "{missing:?}");
-        }
-    }
-}
+#[path = "hello/grid_columns.rs"]
+mod grid_columns;
 
 #[test]
 fn review_grid_track_limit_counts_axes_separately() {
