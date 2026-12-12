@@ -1,3 +1,6 @@
+// The scene projects this style after measuring the label.
+const HIDDEN_TEXT_STYLE: StyleId = StyleId::Visibility;
+
 // Each format-6 property has one disposition. A property with a row here is lowered as
 // the row says or refused; every other property of the kernel schema is carried as a
 // column of the schema's kind for it. `native_tables` are refused where a native scene

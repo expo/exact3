@@ -92,6 +92,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
+        | exact_core_plan::HIDDEN_TEXT
         | exact_core_plan::TIMERS
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
@@ -888,6 +889,9 @@ fn emit_for(
     if exact_core_plan::needs_paint_order(&admission.used) {
         property_mask |= exact_core_plan::PAINT_ORDER;
     }
+    if exact_core_plan::visibility::selected(&admission.used) {
+        property_mask |= exact_core_plan::HIDDEN_TEXT;
+    }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
     }
@@ -1104,7 +1108,7 @@ fn style_entries(
             Some(expr)
         };
         let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
-        if exact_core_plan::unread_style(id) {
+        if exact_core_plan::unread_style(id) || exact_core_plan::visibility::declaration(&b) {
             continue;
         }
         styled = true;

@@ -42,6 +42,19 @@ pub struct RegionLinks {
     pub kept: Option<crate::KeptLinks>,
 }
 
+/// The forest renders arms and every subtree between its outermost siblings.
+pub(crate) fn inside(p: &Plan, span: Interval<NodesId>, id: NodesId) -> bool {
+    let mut at = Some(id);
+    while let Some(id) = at {
+        let node = p.node(id);
+        if node.arm.is_some() || span.contains(node.parent, node.order) {
+            return true;
+        }
+        at = node.parent;
+    }
+    false
+}
+
 /// The template of a plan's regions. `ROWS` are the rows with no unit an arm may declare:
 /// the bits of [`crate::UNREAD_ROWS`] its product selects.
 pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(

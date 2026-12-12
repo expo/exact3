@@ -98,6 +98,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if stacking {
             return Err("paint order needs the kernel's stacking rules, which a product built without the standard library does not link; build the product with the standard library".into());
         }
+        let visibility = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
+            && exact_core_plan::visibility::selected(_uses);
         let mut authored = Vec::new();
         let mut roots = Vec::new();
         for id in exact_core_plan::mount_order(plan, links.regions) {
@@ -105,7 +107,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             if s.root {
                 roots.push(SlotId::initial(authored.len() as u32));
             }
-            authored.push(Self::kind(plan, s, None).map_err(fault)?);
+            // Text queries read the mounted kind independently of scene publication.
+            let site =
+                if visibility && exact_core_plan::visibility::hidden_label(plan, &plan.node(id)) {
+                    (Kind::Box, s)
+                } else {
+                    Self::kind(plan, s, None).map_err(fault)?
+                };
+            authored.push(site);
         }
         #[cfg(exact_native)]
         let chrome = [
@@ -779,6 +788,29 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let frame = core.host_frame(row);
         let [x, y, width, height] = frame;
+        let generation = if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            core.list_generation(row.id).unwrap_or(host.generation)
+        } else {
+            host.generation
+        };
+        if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 }
+            && kind == Kind::Box
+            && site.node_type == NodeType::Text as u8
+        {
+            return Ok(Item {
+                node: Node::new(
+                    node,
+                    generation,
+                    kind as u32,
+                    exact_scene::flag::AUTHOREDINERT,
+                    x,
+                    y,
+                    width,
+                    height,
+                ),
+                children: host.children,
+            });
+        }
         let extended = core.reader_extended(row.id);
         let paint = if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
             core.paint(site.declaration, row, [width, height])
@@ -1021,20 +1053,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let p = layout.scroll_port(extended);
             side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
         }
-        let item = Node::new(
-            node,
-            if const { SELECT & exact_core_plan::WINDOWS != 0 } {
-                core.list_generation(row.id).unwrap_or(host.generation)
-            } else {
-                host.generation
-            },
-            kind as u32,
-            flags,
-            x,
-            y,
-            width,
-            height,
-        );
+        let item = Node::new(node, generation, kind as u32, flags, x, y, width, height);
         let mut fields = row
             .display_fields(
                 kind == Kind::Text,

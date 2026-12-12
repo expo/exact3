@@ -50,6 +50,7 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{button_box, needs_clips, Site};
+pub mod visibility;
 #[cfg(not(exact_core_no_std))]
 pub use state::hooks::{ActionHook, CanonicalPlanOptions};
 pub use state::{
@@ -70,7 +71,7 @@ pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
+    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS, HIDDEN_TEXT,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
     MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
     SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
@@ -89,7 +90,7 @@ pub struct Links {
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
     /// table with no unit, has a guard that calls, sets a native bar, or declares a tab: the
     /// bits [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`], [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`],
-    /// [`NATIVE_BAR`] and [`TABS`].
+    /// [`NATIVE_BAR`], [`TABS`] and [`HIDDEN_TEXT`].
     pub property_mask: u32,
     pub body: BodyLink,
     /// The opcode names admission accepts: the evaluator's own table where admission is
@@ -173,6 +174,7 @@ impl Links {
                     | TIMERS
                     | CONTROLS
                     | HOST_COMMANDS
+                    | HIDDEN_TEXT
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
@@ -219,6 +221,11 @@ impl Links {
                     }
                 })
                 .or_else(|| theme::lookup_extra::<SELECT>(self, key))
+                .or_else(|| {
+                    (SELECT & self.property_mask & HIDDEN_TEXT != 0
+                        && key == support::VISIBILITY_KEY)
+                        .then_some(Lower::Metadata)
+                })
                 // A row with no unit is in the table of the links that select it.
                 .or_else(|| {
                     support::unread_key::<SELECT>(self.property_mask, key)
@@ -892,6 +899,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     } else {
         Default::default()
     };
+    let mut hidden_span = None;
     for (i, n) in p.nodes.iter().enumerate() {
         if SELECT & BOUND_STYLE != 0
             && control_ancestors.contains(&(i as u32))
@@ -1099,6 +1107,20 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         })
                 })
             {
+            }
+            if SELECT & links.property_mask & HIDDEN_TEXT != 0 && visibility::declaration(&b) {
+                let node = exact_plan::NodesId(i as u32);
+                let span =
+                    hidden_span.get_or_insert_with(|| links.regions.and_then(|r| (r.interval)(p)));
+                if !visibility::hidden_label(p, &n)
+                    || children[i] != 0
+                    || span.is_some_and(|s| regions::inside(p, s, node))
+                    || p.regions.iter().any(|r| r.parent == Some(node))
+                    || p.component_uses.iter().any(|u| u.parent == Some(node))
+                    || p.component_slots.iter().any(|s| s.parent == Some(node))
+                {
+                    mapped(format!("value.{}", support::VISIBILITY_KEY), 1);
+                }
             }
         }
         boxes.push(box_style);
