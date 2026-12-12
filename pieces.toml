@@ -430,6 +430,7 @@ grow = [
   [13, "Stop haptics when a world or routed session enters another scene and check the original scene before fallback (LLP 1226.002 D3.1)."],
   [14, "Exercise an embedded button and its compatible haptic update on a delivery host (LLP 1226.002 D3.1)."],
   [124, "Select the delivered plan and paired bytecode once for haptic actions in routed windows (LLP 1226.002 D3.1)."],
+  [1, "Report the routed development launch from the existing scene callback (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

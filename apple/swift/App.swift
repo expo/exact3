@@ -101,7 +101,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   }
   func sceneWillEnterForeground(_ scene: UIScene) {
-    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.syncWindowAuthFence() }
+    guard let screen = window?.rootViewController as? ScreenController else { return }
+    screen.sessions.forEach { $0.syncWindowAuthFence() }
+    observeLaunchForeground(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -433,6 +435,8 @@ final class ScreenController: LaunchScreen {
 
 @inline(__always)
 private func appSceneDelegate<T: UIResponder>(_ ordinary: T.Type) -> AnyClass { ordinary }
+@inline(__always)
+private func observeLaunchForeground<T: UIViewController>(_: T) {}
 @inline(__always)
 private func ensureSharedExactApp<T: UIResponder>(
   _: T, _ slot: inout UnsafeMutableRawPointer?
