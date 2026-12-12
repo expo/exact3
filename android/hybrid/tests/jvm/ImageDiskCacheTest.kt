@@ -56,7 +56,7 @@ object ImageDiskCacheTest {
                 // Validator-only 304 (omitting Cache-Control) must keep no-cache so neither normal
                 // freshness nor in-session delivery skips the next required validation.
                 val noCacheUrl = "https://cdn.example/no-cache.png"
-                val bytes = byteArrayOf(1, 2, 3, 4, 5)
+                val bytes = ByteArray(64 * 1024) { it.toByte() }
                 cache.storeAsync(
                     noCacheUrl,
                     listOf("ETag" to "\"v1\"", "Cache-Control" to "no-cache"),
@@ -82,6 +82,8 @@ object ImageDiskCacheTest {
                 val refreshed = requireNotNull(cache.get(noCacheUrl)) { "refreshed no-cache entry" }
                 requireEquals(true, refreshed.meta.noCache, "304 without Cache-Control keeps noCache")
                 requireEquals("\"v1\"", refreshed.meta.etag, "304 keeps ETag")
+                requireTrue(stored.bytes.contentEquals(bytes)) { "stored image differs" }
+                requireTrue(refreshed.bytes.contentEquals(bytes)) { "304 changed the image" }
                 requireEquals(2_000L, refreshed.meta.storedAtWallMs, "304 updates storedAtWallMs")
                 requireEquals(
                     ImageDiskCache.Freshness.REVALIDATE,
