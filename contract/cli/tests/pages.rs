@@ -207,10 +207,11 @@ fn plain_retry_is_a_failure_guarded_refresh_with_no_extension() {
         body.as_slice(),
         [
             (Opcode::FailedResource, 0),
-            (Opcode::JumpIfFalse, _),
+            (Opcode::JumpIfFalse, skip),
             (Opcode::Refresh, 0),
+            (Opcode::Jump, end),
             (Opcode::Return, 0)
-        ]
+        ] if skip == end
     ));
 }
 
