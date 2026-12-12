@@ -175,6 +175,24 @@ final class WorldGamepads {
     let kind: Kind
   }
 
+  struct ButtonLevels {
+    private var awaiting: UInt32 = 0
+    private(set) var held: UInt32 = 0
+
+    mutating func listen(_ index: UInt8) { awaiting |= 1 << index }
+
+    mutating func update(_ index: UInt8, down: Bool, initial: Bool = false) -> Bool {
+      let bit = UInt32(1) << index
+      // Even a release that agrees with the old level supersedes a
+      // simultaneous read of the level from before the release.
+      if initial && awaiting & bit == 0 { return false }
+      awaiting &= ~bit
+      guard down != (held & bit != 0) else { return false }
+      held ^= bit
+      return true
+    }
+  }
+
   // A profile can call its handler on a private queue. Capture the transition
   // there, before a main-thread disconnect can retire the subscription.
   private final class Buttons: @unchecked Sendable {
@@ -184,7 +202,7 @@ final class WorldGamepads {
     private let clock: ButtonClock
     private var last: TimeInterval = 0
     private var accepting = true
-    private var held: UInt32 = 0
+    private var buttons = ButtonLevels()
     private(set) var pending: [Edge] = []
     // Once full, coalesce further changes to the final level of each button.
     private var changed: [(index: UInt8, stamp: Stamp)] = []
@@ -192,18 +210,20 @@ final class WorldGamepads {
     init(_ clock: ButtonClock) { self.clock = clock }
 
     func listen(_ index: UInt8, to source: Source) {
-      clock.lock.withLock { sources[index] = source }
+      clock.lock.withLock {
+        sources[index] = source
+        buttons.listen(index)
+      }
     }
 
     func capture(
       _ index: UInt8, down: Bool, at: TimeInterval, from source: Source? = nil,
-      on queue: DispatchQueue? = nil
+      on queue: DispatchQueue? = nil, initial: Bool = false
     ) {
       clock.lock.withLock {
         if let source, sources[index] !== source { return }
-        let bit = UInt32(1) << index
-        guard accepting, at >= activated, down != (held & bit != 0) else { return }
-        held ^= bit
+        guard accepting, at >= activated, buttons.update(index, down: down, initial: initial)
+        else { return }
         let stamp = clock.record(max(at, last), on: queue)
         last = stamp.at
         if pending.count < 64 {
@@ -218,7 +238,7 @@ final class WorldGamepads {
     }
 
     private func append(_ index: UInt8, _ stamp: Stamp) {
-      pending.append(Edge(stamp: stamp, kind: .button(index, held & (1 << index) != 0)))
+      pending.append(Edge(stamp: stamp, kind: .button(index, buttons.held & (1 << index) != 0)))
     }
 
     func close(cancel: Bool) {
@@ -228,7 +248,7 @@ final class WorldGamepads {
       }
     }
 
-    var levels: UInt32 { clock.lock.withLock { held } }
+    var levels: UInt32 { clock.lock.withLock { buttons.held } }
 
     func consume() {
       clock.lock.withLock {
@@ -265,19 +285,15 @@ final class WorldGamepads {
         pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right, pad.buttonHome,
       ]
       edges = ButtonEdges.listen(self)
-      readButtons(inbox.activated, initial: true)
     }
 
-    func readButtons(_ now: TimeInterval, initial: Bool = false) {
-      let previous = initial ? nil : inbox.levels
+    func readButtons(_ now: TimeInterval) {
+      let previous = inbox.levels
       for (i, input) in buttons.enumerated() {
         guard let input else { continue }
         let down = input.isPressed
-        if let previous {
-          // The callback may be delayed. Poll a changed level only if another
-          // client has replaced the callback, including while a button is down.
-          if down == (previous & (1 << i) != 0) || edges?.owns(i) == true { continue }
-        }
+        // A callback may be delayed. Poll only after a client takes over.
+        if down == (previous & (1 << i) != 0) || edges?.owns(i) == true { continue }
         inbox.capture(UInt8(i), down: down, at: now)
       }
     }
@@ -382,19 +398,16 @@ final class WorldGamepads {
         // Joining an uninterrupted subscription preserves queued callbacks.
         // Reclaiming it retires callbacks from before the missing changes.
         let source = current?.source ?? Buttons.Source()
-        for listener in listeners {
+        let joining = current == nil ? listeners[...] : listeners.suffix(1)
+        for listener in joining {
           listener.inbox?.listen(UInt8(index), to: source)
         }
         button.pressedChangedHandler = Self.callback(
           UInt8(index), pad.profile, source, listeners, previous)
-        if old != nil && current == nil {
-          // Existing views may have missed a release while another client
-          // owned the handler. The new view reads its own initial levels.
-          let down = button.isPressed
-          let now = ProcessInfo.processInfo.systemUptime
-          for listener in listeners.dropLast() {
-            listener.inbox?.capture(UInt8(index), down: down, at: now)
-          }
+        let down = button.isPressed
+        let now = ProcessInfo.processInfo.systemUptime
+        for listener in joining {
+          listener.inbox?.capture(UInt8(index), down: down, at: now, from: source, initial: true)
         }
         // Swift bridges the block to a new closure on read. Check the original
         // Objective-C block so teardown preserves any newer handler.

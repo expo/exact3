@@ -418,6 +418,7 @@ grow = [
   [12, "Retire stale Apple controller callbacks when a shared handler changes owners (LLP 1226.002 D3)."],
   [19, "Preserve button order across controllers sharing an Apple handler queue (LLP 1226.002 D3)."],
   [4, "Order Apple controller callbacks by the queue assigned at capture (LLP 1226.002 D3)."],
+  [13, "Let an Apple button callback supersede an overlapping initial read (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

@@ -284,6 +284,17 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func delayedTakeover() {
+    // The release callback can finish while the main thread still holds
+    // a sampled press. It supersedes just that button’s initial level.
+    var levels = WorldGamepads.ButtonLevels()
+    levels.listen(0)
+    levels.listen(1)
+    precondition(!levels.update(0, down: false))
+    precondition(!levels.update(0, down: true, initial: true))
+    precondition(levels.update(1, down: true, initial: true) && levels.held == 2)
+    levels.listen(0)
+    precondition(levels.update(0, down: true, initial: true))
+
     let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "takeover")
     pad.handlerQueue = queue
