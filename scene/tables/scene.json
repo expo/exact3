@@ -2102,6 +2102,22 @@
           "u32"
         ],
         [
+          "pad_top",
+          "f32"
+        ],
+        [
+          "pad_right",
+          "f32"
+        ],
+        [
+          "pad_bottom",
+          "f32"
+        ],
+        [
+          "pad_left",
+          "f32"
+        ],
+        [
           "placeholder",
           "str"
         ]
