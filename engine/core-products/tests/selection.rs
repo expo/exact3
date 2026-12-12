@@ -193,3 +193,46 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("named", 0, "style.named-unlinked");
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[test]
+fn display_slot_toggle_selects_the_conditional_store_proof() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/display-toggle.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/display-toggle.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/display-toggle.plan"
+    )))
+    .unwrap();
+    assert_eq!(
+        WITH.selection() ^ WITHOUT.selection(),
+        exact_core_plan::DISPLAY_TOGGLE
+    );
+    let missing = WITH
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITH.data.is_some() }, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+    let mut product = CoreEngine::<
+        { WITH.data.is_some() },
+        { edits(&WITH) },
+        { routes(&WITH) },
+        { WITH.selection() },
+    >::product(&plan, 7, measured(), WITH)
+    .unwrap();
+    product.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    drain_scene(&mut product, &mut scene);
+    let button = scene.item(scene.tables().roots[0]).unwrap().children[1];
+    assert_eq!(scene.item(button).unwrap().node.y, 24.);
+    for y in [0., 24.] {
+        assert_eq!(product.post(Event::Press { node: button }), Verdict::Queued);
+        assert_eq!(product.run(), Verdict::Accepted);
+        drain_scene(&mut product, &mut scene);
+        assert_eq!(scene.item(button).unwrap().node.y, y);
+    }
+}
