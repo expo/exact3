@@ -604,8 +604,7 @@ fn dynamic_popover_toggle_invalidates_and_recomputes_paint_order() {
 
 #[cfg(exact_native)]
 #[test]
-fn back_guard_does_not_fire_from_covered_route_and_native_request_close_ignores_stale_commands() {
-    // 1. Back guard on covered `/` route must NOT fire when popping `/detail`.
+fn back_guard_does_not_fire_from_covered_route() {
     let back_src = r#"routes nav
   home "/"
     detail "/detail"
@@ -659,15 +658,22 @@ component App
         engine.slot_by_name("homeGuardRan"),
         Some(&exact_plan::Value::Number(0.0))
     );
+}
 
-    // 2. RequestClose must not fail when an unrelated prior turn left a command in state.commands,
-    //    and a Cancel handler calling showModal(...) must record allowed = 0.
+#[cfg(exact_native)]
+#[test]
+fn native_request_close_preserves_prior_commands_and_cancel_haptics() {
     let dlg_src = r#"component App
   state closedCount = 0
   action focusLater
     focus("field")
+    haptic("selection")
   action allowCancel
     closedCount = closedCount + 1
+    haptic("success")
+  action preventCancel
+    preventDefault()
+    haptic("warning")
   action modalCancel
     showModal("confirm")
   view
@@ -676,6 +682,8 @@ component App
       button "Focus" press=focusLater testId="focus" height=32
       dialog id="plain" cancel=allowCancel testId="plain-dlg"
         text "Plain"
+      dialog id="prevented" cancel=preventCancel testId="prevented-dlg"
+        text "Prevented"
       dialog id="guarded" cancel=modalCancel testId="guarded-dlg"
         text "Guarded"
       dialog id="confirm"
@@ -690,7 +698,7 @@ component App
     snap.apply(&r0).unwrap();
     ack(&mut dlg_engine, &r0);
 
-    // Enqueue an undrained command (`focus("field")`) on a prior turn.
+    // Leave both commands from the prior turn queued through all three requests.
     let focus_btn = find_node(&mut dlg_engine, "focus");
     assert_eq!(
         dlg_engine.post(Event::Press { node: focus_btn }),
@@ -702,46 +710,44 @@ component App
         ack(&mut dlg_engine, &r);
     }
 
-    // RequestClose on `plain-dlg` must still succeed (`allowed = 1`) despite stale prior `focus`.
-    let plain_dlg = find_node(&mut dlg_engine, "plain-dlg");
-    let plain_gen = snap.item(plain_dlg).unwrap().node.generation;
-    let target = exact_scene::Target::new(snap.header.revision, plain_dlg, plain_gen);
-    assert_eq!(
-        dlg_engine.post(Event::Native {
-            target,
-            kind: exact_scene::NativeEvent::RequestClose,
-            request: 1,
-            value: String::new(),
-        }),
-        Verdict::Queued
-    );
-    assert_eq!(dlg_engine.run(), Verdict::Accepted);
-    assert_eq!(dlg_engine.native_decision().allowed, 1);
+    for (request, id, allowed) in [
+        (1, "plain-dlg", 1),
+        (2, "prevented-dlg", 0),
+        (3, "guarded-dlg", 0),
+    ] {
+        let node = find_node(&mut dlg_engine, id);
+        let generation = snap.item(node).unwrap().node.generation;
+        let target = exact_scene::Target::new(snap.header.revision, node, generation);
+        assert_eq!(
+            dlg_engine.post(Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::RequestClose,
+                request,
+                value: String::new(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(dlg_engine.run(), Verdict::Accepted);
+        let decision = dlg_engine.native_decision();
+        assert_eq!(
+            (decision.request, decision.allowed),
+            (request, allowed),
+            "{id}"
+        );
+    }
     assert_eq!(
         dlg_engine.slot_by_name("closedCount"),
         Some(&exact_plan::Value::Number(1.0))
     );
 
-    // RequestClose whose Cancel handler invokes `showModal("confirm")` must report `allowed = 0`
-    // even though `deliver_action` already drained `showModal` into `view.dialogs.pending_ids`.
-    let guarded_dlg = find_node(&mut dlg_engine, "guarded-dlg");
-    let guarded_gen = snap.item(guarded_dlg).unwrap().node.generation;
-    let g_target = exact_scene::Target::new(snap.header.revision, guarded_dlg, guarded_gen);
-    assert_eq!(
-        dlg_engine.post(Event::Native {
-            target: g_target,
-            kind: exact_scene::NativeEvent::RequestClose,
-            request: 2,
-            value: String::new(),
-        }),
-        Verdict::Queued
-    );
-    assert_eq!(dlg_engine.run(), Verdict::Accepted);
-    assert_eq!(
-        dlg_engine.native_decision().allowed,
-        0,
-        "Cancel invoking showModal(...) must deny RequestClose (allowed == 0)"
-    );
+    let mut cues = Vec::new();
+    dlg_engine.take_haptics(|code| cues.push(exact_plan::HAPTIC_KINDS[usize::from(code)]));
+    assert_eq!(cues, ["selection", "success", "warning"]);
+    dlg_engine.take_haptics(|_| panic!("duplicate cue"));
+    assert!(matches!(
+        dlg_engine.drain_terminal_commands().as_slice(),
+        [(name, _)] if name == "focus"
+    ));
 }
 
 #[test]

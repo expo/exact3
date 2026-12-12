@@ -633,6 +633,7 @@ grow = [
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [22, "Select haptic commands and deliver their indices in action order (LLP 1226.002 D3.1)."],
+  [-7, "Preserve committed haptics when a dialog handles cancellation (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]
