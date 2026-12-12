@@ -1,0 +1,24 @@
+use ExpectWord, Reading, ContentRoot, Route, BoxGeometry, SafeRegion, said from "./readouts.contract"
+
+// `camera` (LLP 1123 C14a): the iPhone Duo's inner front-facing camera, while it is active, occludes part of the inner
+// screen. Its occlusion region is a fact with identity, frame, margins and activity in the owner's coordinates
+// (`regions`, D6, D16, read with the inactive ones as UIKit's `includeInactive` does), and what UIKit puts into
+// `safeAreaInsets` for it the content root clears (D3).
+component CameraScreen
+  props
+    routeKey: string
+  resource root = exactGeometry("camera-root", "owner", "", "inactive") as shape BoxGeometry
+  view
+    column navigationKey=routeKey id="camera-root" class=Route testId="camera-root"
+      header testId="camera-header"
+        text "Camera" role="heading" aria-level=2
+      scroll flex=1 min-height=0 testId="camera-scroll"
+        column padding=16 gap=8
+          text "Open on the inner screen, the front camera's region is listed, inactive until an app uses the camera. Each region's frame is in this route's coordinates."
+          Reading(id="camera-regions", label="Regions", value=regionsSaid(root))
+          ExpectWord(id="camera-occlusion", says="Open, the inner screen lists the camera's occlusion region", got=(hasKind(root, "occlusion") ? "listed" : "not listed"), want="listed")
+          ContentRoot(id="camera-root", name="camera")
+
+fn hasKind(g: BoxGeometry, kind: string): bool = match g.regions { case some(rs) => rs.filter(r => r.kind == kind).length > 0, case none => false }
+fn regionSaid(r: SafeRegion): string = match r.frame { case some(f) => `${r.kind} ${r.active ? "active" : "inactive"} at ${said(some(f.x))}, ${said(some(f.y))}, ${said(some(f.width))} × ${said(some(f.height))}`, case none => `${r.kind} ${r.active ? "active" : "inactive"}, not placed` }
+fn regionsSaid(g: BoxGeometry): string = match g.regions { case some(rs) => (rs.length == 0 ? "none" : rs.map(r => regionSaid(r)).join("; ")), case none => "unavailable" }

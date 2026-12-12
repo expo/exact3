@@ -15,7 +15,7 @@ mod runs;
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutRefusalKey,
-    LayoutRetirement, ScrollBounds,
+    LayoutRetirement, OwnerBlock, ScrollBounds,
 };
 pub(crate) use session::LayoutLinks;
 pub use session::SessionInputs;

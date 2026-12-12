@@ -1,0 +1,21 @@
+// `panes`'s readouts (LLP 1123 C24c): a bottom pane sized to its content over the bottom band at 200 -> 250 -> 200,
+// with max-height 265px on its content root and nothing left unsettled.
+
+test "panes states its expectations"
+  at "/safe-areas/panes"
+  clock settle
+  expect tree has "panes-content-root-height"
+
+test "panes: the bottom pane settles at 200, grows to 250 and shrinks back to 200 with nothing unsettled" on ios
+  at "/safe-areas/panes"
+  clock settle
+  expect text "panes-content-root-height-verdict" == "holds"
+  expect text "panes-settled-verdict" == "holds"
+  tap "panes-250"
+  clock settle
+  expect text "panes-content-root-height-verdict" == "holds"
+  expect text "panes-settled-verdict" == "holds"
+  tap "panes-200"
+  clock settle
+  expect text "panes-content-root-height-verdict" == "holds"
+  expect text "panes-settled-verdict" == "holds"

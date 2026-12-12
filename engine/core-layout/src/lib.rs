@@ -292,6 +292,9 @@ pub struct CoreLayoutDriver {
     covered: BTreeSet<SlotId>,
     covered_before: Option<BTreeSet<SlotId>>,
     math: Option<math::MathResolver>,
+    math_slot: Option<SlotId>,
+    observations: Option<Rc<observations::Observations>>,
+    observations_before: Option<Rc<observations::Observations>>,
     /// HTML table grids, allocated lazily only when a session mounts table parts.
     tables: Option<Box<table::Tables>>,
     tables_before: Option<Option<Box<table::Tables>>>,
@@ -373,6 +376,7 @@ impl CoreLayoutDriver {
             }
         }
         self.txn_active = false;
+        self.observations_before = None;
         self.styled_before = None;
         self.intrinsic_before = None;
         self.reservations_before = None;
@@ -406,6 +410,7 @@ impl CoreLayoutDriver {
             }
         }
         self.txn_active = false;
+        self.observations = self.observations_before.take();
         self.meta_saved.reclaim(self.job.arena());
         // A leaf the turn replaced is put back: nothing is to be published again.
         self.releafed.clear();
@@ -565,6 +570,9 @@ impl CoreLayoutDriver {
             covered: BTreeSet::new(),
             covered_before: None,
             math: None,
+            math_slot: None,
+            observations: None,
+            observations_before: None,
             tables: None,
             tables_before: None,
             terminal_tables: false,
@@ -847,6 +855,7 @@ impl CoreLayoutDriver {
         style: &ComputedStyle,
         space: Constraints,
     ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
+        self.math_slot = Some(id);
         if self.covered.contains(&id) {
             return Ok((
                 Rc::new(style.clone()),
@@ -927,6 +936,7 @@ impl LayoutDriver for CoreLayoutDriver {
         unmounted!(self, "begin");
         // The job's own turn can have ended while the driver still holds its records.
         debug_assert!(!self.txn_active, "`begin` before the turn is finished");
+        self.observations_before = self.observations.clone();
         self.job.begin_txn();
         self.txn_active = true;
         self.releafed.clear();
@@ -1332,6 +1342,19 @@ impl LayoutDriver for CoreLayoutDriver {
         self.update_env(env)
     }
 
+    fn set_owner(&mut self, id: SlotId, owner: Option<exact_core::layout_seam::OwnerBlock>) {
+        // An absolute route may be placed by the viewport across an unpositioned outlet.
+        if let Some(parent) = self.nodes.find(&slot_key(id)).and_then(|m| m.placed_parent) {
+            self.job.mark_dirty(parent);
+        }
+        let state = Rc::make_mut(self.observations.get_or_insert_with(Default::default));
+        if let Some(report) = owner {
+            state.owners.insert(id, report);
+        } else {
+            state.owners.remove(&id);
+        }
+    }
+
     fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
         unmounted!(self, "set_covered");
         self.apply_covered(id, covered)
@@ -1412,6 +1435,7 @@ impl LayoutDriver for CoreLayoutDriver {
 }
 
 mod flush;
+mod observations;
 
 impl Drop for CoreLayoutDriver {
     fn drop(&mut self) {

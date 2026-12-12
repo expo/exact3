@@ -1,0 +1,62 @@
+use Box, Chain, Readout, frameOf, bottomEdge, keysTopOr, ownerRaw, near, bottomOf, pt from "./facts.contract"
+
+// The `keyboard-resize` screen (LLP 1123 C29, D1, D4, D7): `interactive-widget="resizes-content"`, the native
+// default and Duo Lab's, with the keys up. The route's content root ends at the keys' top while the document and
+// UIKit's container keep their size, so `exactViewport()` reads the same height with the keys up as down. Four columns
+// stand on the content's bottom, each ignoring another region, and each says where it ends. The other policies are
+// the first root's, so each has a fixture of its own: `fixtures/keyboard-visual.contract` (`resizes-visual`: nothing
+// shrinks, the list takes the overlap as its bottom insets) and `fixtures/keyboard-guide.contract`
+// (`overlays-content`: nothing is laid out by the keys, a composer reads them). An ordinary page with no native
+// container resizes its document instead, as the Duo smoke's keyboard-bar leg checks.
+
+shape Viewport
+  width: number
+  height: number
+
+component KeyboardResizeScreen
+  props
+    routeKey: string
+    autoEdit: bool
+  state note = ""
+  action write(value: string)
+    note = value
+  resource viewport = exactViewport() as shape Viewport
+  resource chain = exactNativeChain("sa-resize-probe") as shape Chain
+  resource probe = exactGeometry("sa-resize-probe") as shape Box
+  resource root = exactGeometry("sa-resize-root") as shape Box
+  resource neither = exactGeometry("sa-resize-neither") as shape Box
+  resource container = exactGeometry("sa-resize-container") as shape Box
+  resource keyboard = exactGeometry("sa-resize-keyboard") as shape Box
+  resource both = exactGeometry("sa-resize-both") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  derive keysTop = keysTopOr(probe, allocation.height)
+  derive up = keysTop < allocation.height
+  derive safeBottom = allocation.height - bottomOf(raw)
+  view
+    column navigationKey=routeKey navigationScroll="sa-resize-scroll" id="sa-resize-root" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-keyboard-resize"
+      header
+        text "Resizes Content" role="heading" aria-level=1
+      column id="sa-resize-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-resize-probe"
+      scroll id="sa-resize-scroll" flex=1 min-height=0 testId="sa-resize-scroll"
+        column padding=12 gap=6
+          text "With the keyboard open, the route ends at its top and the document keeps its height. The columns show how ignoring an inset changes their position."
+          input value=note input=write autofocus=autoEdit placeholder="Type here" aria-label="Field" testId="sa-resize-field"
+          Readout(label="exactViewport(): the document", value=`${pt(viewport.width)}×${pt(viewport.height)}`, expected="the same with the keys up", ok=true, testId="sa-resize-viewport")
+          Readout(label="The content root's bottom", value=pt(bottomEdge(root)), expected=(native ? (up ? `${pt(keysTop)}, the keys' top` : `${pt(safeBottom)}, the safe area's bottom`) : ""), ok=(native ? near(bottomEdge(root), up ? keysTop : safeBottom) : true), testId="sa-resize-content")
+          Readout(label="The columns' bottoms: neither, the safe area, the keyboard, both", value=`${pt(bottomEdge(neither))} ${pt(bottomEdge(container))} ${pt(bottomEdge(keyboard))} ${pt(bottomEdge(both))}`, expected=(native ? (up ? `${pt(keysTop)} ${pt(keysTop)} ${pt(safeBottom)} ${pt(allocation.height)}` : `${pt(safeBottom)} ${pt(allocation.height)} ${pt(safeBottom)} ${pt(allocation.height)}`) : ""), ok=(native ? (up ? near(bottomEdge(neither), keysTop) and near(bottomEdge(container), keysTop) and near(bottomEdge(keyboard), safeBottom) and near(bottomEdge(both), allocation.height) : near(bottomEdge(neither), safeBottom) and near(bottomEdge(container), allocation.height) and near(bottomEdge(keyboard), safeBottom) and near(bottomEdge(both), allocation.height)) : true), testId="sa-resize-columns")
+      // exact-accept lower-list-beside-fixed
+      row height=84 align-items="flex-end" column-gap=4 testId="sa-resize-columns"
+        column id="sa-resize-neither" flex=1 height=84 padding=6 background-color="-exact-secondary-fill" testId="sa-resize-neither"
+          text "Neither" font-weight=600
+          text "Keys or band"
+        column id="sa-resize-container" flex=1 height=84 padding=6 background-color="-exact-system-teal" -exact-safe-area-ignore="container bottom" testId="sa-resize-container"
+          text "Safe area" font-weight=600
+          text "Keys or edge"
+        column id="sa-resize-keyboard" flex=1 height=84 padding=6 background-color="-exact-system-orange" -exact-safe-area-ignore="keyboard bottom" testId="sa-resize-keyboard"
+          text "Keyboard" font-weight=600
+          text "Above band"
+        column id="sa-resize-both" flex=1 height=84 padding=6 background-color="-exact-system-indigo" -exact-safe-area-ignore="bottom" testId="sa-resize-both"
+          text "Both" font-weight=600
+          text "Screen edge"
