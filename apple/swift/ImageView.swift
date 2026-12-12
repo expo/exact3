@@ -22,6 +22,7 @@ final class SceneImageView: UIImageView {
   private var lazyLoading = false
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
+  var loadedKind: UInt32 { kind }
   private var pixels = CGSize.zero, natural = CGSize.zero
   private var loadPriority: ImagePriority = .visible
   var renewed = false

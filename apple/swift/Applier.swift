@@ -580,6 +580,7 @@ final class SessionView: UIView {
     closeTabBarHost(self)
     closeCustomFontsHook(self)
     closeIbexCarrierHost(self)
+    closeImageLoadHost(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -665,3 +666,4 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeCustomFontsHook<T: UIView>(_: T) {}
 @inline(__always) private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func closeIbexCarrierHost<T: UIView>(_: T) {}
+@inline(__always) private func closeImageLoadHost<T: UIView>(_: T) {}

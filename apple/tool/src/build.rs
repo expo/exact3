@@ -142,7 +142,8 @@ pub use core_product::{
     build_target_dynamic_core_archive, build_tier2, core_archive_recipe, CoreArchivePlan,
 };
 pub mod dev_host;
-mod images;
+pub(crate) mod images;
+pub use images::plan_uses_image_load;
 mod origin;
 mod origin_product;
 pub use origin_product::{
@@ -507,6 +508,7 @@ fn build_at(
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let mut video = false;
+    let mut image_load = false;
     let mut native_views = false;
     let mut select_control = false;
     let mut material = false;
@@ -664,6 +666,8 @@ fn build_at(
         }
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
+        image_load =
+            images && ((resident.is_some() && !canvas) || images::plan_uses_image_load(&plan));
         accessibility =
             resident.is_some() || dynamic_core || crate::selection::accessibility(&plan);
         test_identifiers =
@@ -766,6 +770,7 @@ fn build_at(
             || hover
             || gesture_commits
             || native_views
+            || image_load
         {
             sources.push(root().join("apple/swift/NativeInput.swift"));
         }
@@ -786,7 +791,8 @@ fn build_at(
             || material
             || box_shadow
             || transform
-            || native_tab_bar;
+            || native_tab_bar
+            || image_load;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
         }
@@ -901,6 +907,7 @@ fn build_at(
             && !gestures
             && !video
             && !native_views
+            && !image_load
             && !select_control
             && !material
             && !box_shadow
@@ -1001,6 +1008,9 @@ fn build_at(
                 ["ImageDecodeScheduler", "ImageDiskCache"]
                     .map(|n| root().join(format!("apple/image-pipeline/{n}.swift"))),
             );
+            if image_load {
+                sources.push(root().join("apple/swift/ImageLoad.swift"));
+            }
         }
         if resident.is_none() && selected_inputs.is_some() && origin.is_none() && !worker_engine {
             let measure_type = if text_styles {
@@ -1166,6 +1176,7 @@ fn build_at(
             vectors,
             hrefs,
             images,
+            image_load,
             video,
             native_views,
             select_control,
@@ -1398,6 +1409,7 @@ fn build_at(
             auth: auth.as_deref(),
             own: &own,
             images,
+            image_load,
             video,
             native_views,
             select_control,
