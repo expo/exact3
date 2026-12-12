@@ -39,6 +39,13 @@ private final class Engine: PatternEngine {
 @main
 @MainActor
 private struct Playback {
+  // Let the engine finish runnable work without letting main service any fallback.
+  static func drainWorker(_ target: DispatchQueue) {
+    let drained = DispatchSemaphore(value: 0)
+    target.async { drained.signal() }
+    drained.wait()
+  }
+
   static func expectFallback(_ owner: PatternPlayback, _ path: String = "missing.ahap") async {
     await withCheckedContinuation { done in
       owner.play(path) {
@@ -75,7 +82,8 @@ private struct Playback {
     let resumed = Engine()
     let recovered = Engine()
     var engines = [stalled, broken, first, reset, resumed, recovered]
-    let owner = PatternPlayback(includesAudio: false) { engines.removeFirst() }
+    let target = DispatchQueue(label: "test.haptics")
+    let owner = PatternPlayback(includesAudio: false, target: target) { engines.removeFirst() }
     await withCheckedContinuation { started in
       stalled.beforeStart = {
         started.resume()
@@ -121,6 +129,8 @@ private struct Playback {
     owner.play(cue) { mixed.withLock { $0.append("failed") } }
     owner.play(nil) { mixed.withLock { $0.append("unbound") } }
     owner.play(cue) { fatalError("play failure poisoned the next cue") }
+    drainWorker(target)
+    precondition(mixed.withLock { $0.isEmpty })
     await expectFallback(owner)
     precondition(mixed.withLock { $0 } == ["failed", "unbound", "pattern"])
     precondition(recovered.played == [data])
@@ -128,12 +138,22 @@ private struct Playback {
 
     try data.write(to: url)
     let audio = Engine()
-    let other = PatternPlayback(includesAudio: true) { audio }
+    let next = Engine()
+    var audioEngines = [audio, next]
+    let other = PatternPlayback(includesAudio: true, target: target) { audioEngines.removeFirst() }
     other.play(cue) { fatalError("audio refused") }
     await expectFallback(other)
     precondition(!audio.playsHapticsOnly && audio.played == [data])
     var overflow = 0
-    for _ in 0..<33 { other.play(cue) { overflow += 1 } }
+    other.play("missing.ahap") { fatalError("retired fallback") }
+    for _ in 0..<32 { other.play(cue) { overflow += 1 } }
+    drainWorker(target)
+    precondition(overflow == 1)
+    other.stop()
+    other.play(cue) { fatalError("retired cues consumed the new queue") }
+    drainWorker(target)
+    precondition(audio.stops == 1 && audio.played == [data] && next.played == [data])
+    await expectFallback(other)
     precondition(overflow == 1)
     other.stop()
   }

@@ -423,6 +423,7 @@ grow = [
   [-1, "Check scene activation on first use and after deactivation or scene changes (LLP 1226.002 D3.1)."],
   [3, "Keep queued patterns behind UIKit fallbacks without blocking either thread (LLP 1226.002 D3.1)."],
   [-4, "Drain gesture and world cues into bounded temporary buffers (LLP 1226.002 D3.1)."],
+  [18, "Keep engine shutdown independent of pending UIKit fallbacks and release cancelled cue slots (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

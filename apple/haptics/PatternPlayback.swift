@@ -14,17 +14,27 @@ protocol PatternEngine: AnyObject {
 
 extension CHHapticEngine: PatternEngine {}
 
-private final class PlaybackGeneration: Sendable {}
+private final class PlaybackGeneration: Sendable {
+  let cues: DispatchQueue
+
+  init(worker: PatternWorker) {
+    // A pending UIKit fallback may pause cue submission, never engine shutdown.
+    cues = DispatchQueue(label: "exact.haptics.cues", target: worker.queue)
+  }
+}
 
 /// All engine access and file reads run on one queue per owner.
 private final class PatternWorker: @unchecked Sendable {
-  let queue = DispatchQueue(label: "exact.haptics", qos: .userInteractive)
+  let queue: DispatchQueue
   private let includesAudio: Bool
   private let makeEngine: () throws -> PatternEngine
   private var engine: (driver: PatternEngine, retired: OSAllocatedUnfairLock<Bool>)?
   private var patterns: [String: Data] = [:]
 
-  init(includesAudio: Bool, makeEngine: @escaping () throws -> PatternEngine) {
+  init(
+    includesAudio: Bool, target: DispatchQueue?, makeEngine: @escaping () throws -> PatternEngine
+  ) {
+    queue = DispatchQueue(label: "exact.haptics", qos: .userInteractive, target: target)
     self.includesAudio = includesAudio
     self.makeEngine = makeEngine
   }
@@ -77,7 +87,7 @@ private final class PatternWorker: @unchecked Sendable {
 
 @MainActor
 final class PatternPlayback {
-  private var current = PlaybackGeneration()
+  private var current: PlaybackGeneration?
   private var pending = 0
   private let worker: PatternWorker?
   var isSupported: Bool { worker != nil }
@@ -93,9 +103,12 @@ final class PatternPlayback {
   }
 
   init(
-    includesAudio: Bool, supported: Bool = true, makeEngine: @escaping () throws -> PatternEngine
+    includesAudio: Bool, supported: Bool = true, target: DispatchQueue? = nil,
+    makeEngine: @escaping () throws -> PatternEngine
   ) {
-    worker = supported ? PatternWorker(includesAudio: includesAudio, makeEngine: makeEngine) : nil
+    worker =
+      supported
+      ? PatternWorker(includesAudio: includesAudio, target: target, makeEngine: makeEngine) : nil
   }
 
   deinit {
@@ -107,12 +120,16 @@ final class PatternPlayback {
     guard let worker, pending < 32 else { return fallback() }
     // A UIKit cue behind a pattern must wait for that pattern's possible fallback.
     if resource == nil && pending == 0 { return fallback() }
+    let generation = current ?? PlaybackGeneration(worker: worker)
+    current = generation
     pending += 1
-    worker.queue.async { [worker, weak self, weak current] in
+    let cues = generation.cues
+    cues.async { [weak self, weak generation] in
+      guard generation != nil else { return }
       let played: Bool
       if let resource {
         do {
-          played = try worker.play(resource) { current != nil }
+          played = try worker.play(resource) { generation != nil }
         } catch {
           NSLog("Exact could not play %@: %@", resource, error.localizedDescription)
           played = false
@@ -120,19 +137,20 @@ final class PatternPlayback {
       } else {
         played = false
       }
-      // A later pattern must not start until UIKit has handled this fallback.
-      if !played { worker.queue.suspend() }
-      DispatchQueue.main.async { [weak self, weak current] in
-        defer { if !played { worker.queue.resume() } }
-        guard let self else { return }
+      guard generation != nil else { return }
+      if !played { cues.suspend() }
+      DispatchQueue.main.async { [weak self, weak generation] in
+        defer { if !played { cues.resume() } }
+        guard let self, let generation, self.current === generation else { return }
         self.pending -= 1
-        if !played && current != nil { fallback() }
+        if !played { fallback() }
       }
     }
   }
 
   func stop() {
-    current = PlaybackGeneration()
+    current = nil
+    pending = 0
     worker?.stop()
   }
 }
