@@ -414,6 +414,7 @@ grow = [
   [6, "Snapshot Apple controller changes together across connections (LLP 1226.002 D3)."],
   [10, "Restore missed Apple button levels when views reclaim shared handlers (LLP 1226.002 D3)."],
   [7, "Restore button levels in freed Apple input slots after a burst (LLP 1226.002 D3)."],
+  [2, "Keep Apple button sampling independent of later axis reads (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

@@ -16,6 +16,7 @@ private final class World: WorldGamepadHost {
   var axes: [UInt32: [UInt8: Float]] = [:]
   var departures: [UInt32] = []
   var calls = 0
+  var onButton: (() -> Void)?
   var taps: [Bool] = []
   var stamps: [TimeInterval] = []
   var handle: OpaquePointer? { OpaquePointer(Unmanaged.passUnretained(self).toOpaque()) }
@@ -48,6 +49,7 @@ private func world(_ handle: OpaquePointer) -> World {
   if w.full || w.slots == 0 { return false }
   precondition(time >= w.focusAt)
   w.slots -= 1
+  w.onButton?()
   if button == 5 {
     w.taps.append(down)
     w.stamps.append(time)
@@ -251,7 +253,26 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: [5]] && world.taps.count == 65)
   }
 
+  @MainActor static func changeDuringSubmission() {
+    let pad = GCController.withExtendedGamepad()
+    let profile = pad.extendedGamepad!
+    profile.buttonA.setValue(1)
+    let world = World()
+    // Simulate a client taking over and releasing the button between the
+    // view’s button and axis samples.
+    world.onButton = {
+      profile.buttonA.pressedChangedHandler = nil
+      profile.buttonA.setValue(0)
+    }
+    let input = connect(world, NotificationCenter(), [pad])
+    precondition(world.buttons == [0: [0]])
+    world.onButton = nil
+    input.sample()
+    precondition(world.buttons == [0: []])
+  }
+
   @MainActor static func main() {
+    changeDuringSubmission()
     overflow()
     secondListener()
     handoff()

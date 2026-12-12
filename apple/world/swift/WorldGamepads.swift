@@ -221,7 +221,8 @@ final class WorldGamepads {
     let inbox: Buttons
     var axes = [Float](repeating: 0, count: 6)
     private var edges: ButtonEdges?
-    private var sampled: TimeInterval?
+    private var buttonStamp: TimeInterval = 0
+    private var axisStamp: TimeInterval?
 
     init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ lock: NSLock) {
       inbox = Buttons(lock)
@@ -240,9 +241,10 @@ final class WorldGamepads {
     }
 
     func readButtons(_ now: TimeInterval, initial: Bool = false) {
-      let previous = initial ? nil : inbox.levels
       let stamp = profile.lastEventTimestamp
-      if previous != nil && stamp != 0 && stamp == sampled { return }
+      if stamp != 0 && stamp == buttonStamp { return }
+      buttonStamp = stamp
+      let previous = initial ? nil : inbox.levels
       for (i, input) in buttons.enumerated() {
         guard let input else { continue }
         let down = input.isPressed
@@ -268,8 +270,8 @@ final class WorldGamepads {
     func sendAxes(_ handle: OpaquePointer, _ now: TimeInterval, _ focusAt: TimeInterval) {
       let stamp = profile.lastEventTimestamp
       let activated = inbox.activated
-      let at = sampled == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
-      guard stamp == 0 || stamp != sampled else { return }
+      let at = axisStamp == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
+      guard stamp == 0 || stamp != axisStamp else { return }
       // The C boundary takes standard stick coordinates, with down positive.
       let values = [
         profile.leftThumbstick.xAxis.value, -profile.leftThumbstick.yAxis.value,
@@ -282,7 +284,7 @@ final class WorldGamepads {
         }
         axes[i] = value
       }
-      sampled = stamp
+      axisStamp = stamp
     }
   }
 
