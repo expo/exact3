@@ -505,3 +505,31 @@ fn seeded_computed_and_aliased_capability_access_refused_in_app_authored() {
         );
     }
 }
+
+#[test]
+fn digest_requires_a_direct_call_and_crypto_grant() {
+    let grants = GrantedCapabilities {
+        crypto_random: true,
+        ..Default::default()
+    };
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let call = "crypto.subtle.digest('SHA-256', bytes)";
+        let report = admit_source(call, origin, grants);
+        assert!(report.passed(), "{report:?}");
+        let mark = &report.bridged_e14[0];
+        assert_eq!(
+            &call[mark.byte_start..mark.byte_end],
+            "crypto.subtle.digest"
+        );
+        assert!(!admit_source(call, origin, Default::default()).passed());
+        for value in [
+            "crypto.subtle",
+            "crypto.subtle.digest",
+            "crypto.subtle.sign()",
+            "crypto.subtle.digest = other",
+            "crypto.subtle.digest(crypto)",
+        ] {
+            assert!(!admit_source(value, origin, grants).passed(), "{value}");
+        }
+    }
+}

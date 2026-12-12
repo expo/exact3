@@ -670,17 +670,23 @@ pub fn admit_source(
             let bare_assign_lhs = is_assignment_target(&tokens, i, i + 1);
 
             if name == "crypto" {
+                let kind = |offset: usize| tokens.get(i + offset).map(|t| &t.kind);
+                let digest = matches!(
+                    (kind(1), kind(2), kind(3), kind(4), kind(5)),
+                    (Some(TokKind::Dot), Some(TokKind::Ident(object)), Some(TokKind::Dot),
+                     Some(TokKind::Ident(method)), Some(TokKind::LParen))
+                        if object == "subtle" && method == "digest"
+                );
                 let (sym, next_i, end) = match &static_mem {
+                    _ if digest => ("crypto.subtle.digest".into(), i + 5, tokens[i + 4].end),
                     Some((m, ni, e)) => (format!("crypto.{m}"), *ni, *e),
                     None => ("crypto".into(), i + 1, tok.end),
                 };
                 let assign_lhs = is_assignment_target(&tokens, i, next_i);
                 if !assign_lhs
                     && grants.crypto_random
-                    && matches!(
-                        static_mem.as_ref().map(|(m, _, _)| m.as_str()),
-                        Some("getRandomValues" | "randomUUID")
-                    )
+                    && (digest
+                        || matches!(sym.as_str(), "crypto.getRandomValues" | "crypto.randomUUID"))
                 {
                     report.bridged_e14.push(Finding {
                         symbol: sym,
