@@ -561,12 +561,9 @@ fn recipe_with_options(
     core_archive_recipe(directory, &plan, links).unwrap()
 }
 
-fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>) -> Vec<String> {
-    let target = &plan.target;
-    let catalogue = &plan.catalogue;
-    let piece = plan.piece.as_str();
+fn core_archive_args(directory: &str, target: &str, piece: &str) -> Vec<String> {
     let (package, _) = package_for(piece).expect("admitted core product piece");
-    let mut args = strings(&[
+    strings(&[
         "rustc",
         "--locked",
         "--offline",
@@ -582,8 +579,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         "--target-dir",
         directory,
         "--config",
-        "toolchain/device/release.toml",
-    ]);
+        catalogue::RELEASE_CONFIG,
+    ])
+}
+
+fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>) -> Vec<String> {
+    let target = &plan.target;
+    let catalogue = &plan.catalogue;
+    let piece = plan.piece.as_str();
+    let mut args = core_archive_args(directory, target, piece);
     let mut features = Vec::new();
     if plan.tier2 {
         let name = if plan.tier2_stress_lab {
@@ -625,35 +629,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "--remap-path-prefix=/rustc/=/rustc/",
         ]);
     }
-    let base_catalogue = catalogue.strip_suffix("-images").unwrap_or(catalogue);
-    let is_vectors = base_catalogue.starts_with("rust-vectors");
-    if is_vectors {
-        flags.extend(["--cfg", "exact_vectors"]);
-    }
-    match base_catalogue {
-        "rust-admission" | "rust-vectors-admission" => flags.extend([
-            "--cfg",
-            "exact_typography",
-            "--cfg",
-            "exact_native",
-            "--cfg",
-            "exact_scene_admission",
-        ]),
-        "rust-native" | "rust-vectors-native" => {
-            flags.extend(["--cfg", "exact_typography", "--cfg", "exact_native"])
-        }
-        "rust-typography" | "rust-vectors-typography" => {
-            flags.extend(["--cfg", "exact_typography"])
-        }
-        _ if plan.images => flags.extend(["--cfg", "exact_typography"]),
-        _ => {}
-    }
-    if plan.images {
-        flags.extend(["--cfg", "exact_canvas_images"]);
-        if is_vectors {
-            flags.extend(["--cfg", "exact_vector_images"]);
-        }
-    }
+    catalogue_flags(&mut flags, catalogue, plan.images);
     if plan.worlds {
         flags.extend(["--cfg", "exact_apple_world"]);
     }
@@ -670,15 +646,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         args.push("--config".into());
         args.push(format!("env.EXACT_CORE_LINKS={links:?}"));
     }
-    if !flags.is_empty() {
-        let joined = flags
-            .iter()
-            .map(|flag| format!("'{flag}'"))
-            .collect::<Vec<_>>()
-            .join(",");
-        args.push("--config".into());
-        args.push(format!("build.rustflags=[{joined}]"));
-    }
+    push_rustflags(&mut args, &flags);
     args
 }
 
@@ -686,27 +654,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
 /// isolated in `rust-core-dynamic` with `exact_core_dynamic` so per-app core products never
 /// depend on `exact-core-link`, `exact-runner`, or `exact-kernel` (P9).
 fn dynamic_recipe(directory: &str, target: &str, catalogue: &str, piece: &str) -> Vec<String> {
-    let (package, _) = package_for(piece).expect("admitted core product piece");
-    let mut args = strings(&[
-        "rustc",
-        "--locked",
-        "--offline",
-        "--message-format=json-render-diagnostics",
-        "-p",
-        package,
-        "--release",
-        "--lib",
-        "--target",
-        target,
-        "--crate-type",
-        "staticlib",
-        "--target-dir",
-        directory,
-        "--config",
-        "toolchain/device/release.toml",
-        "--config",
-        "profile.release.panic=\"abort\"",
-    ]);
+    let mut args = core_archive_args(directory, target, piece);
+    args.extend(strings(&["--config", "profile.release.panic=\"abort\""]));
     let mut flags = vec![
         "--remap-path-prefix=.=exact3",
         "--remap-path-prefix=/rustc/=/rustc/",
@@ -722,13 +671,7 @@ fn dynamic_recipe(directory: &str, target: &str, catalogue: &str, piece: &str) -
     if catalogue.ends_with("-images") {
         flags.extend(["--cfg", "exact_canvas_images"]);
     }
-    let joined = flags
-        .iter()
-        .map(|flag| format!("'{flag}'"))
-        .collect::<Vec<_>>()
-        .join(",");
-    args.push("--config".into());
-    args.push(format!("build.rustflags=[{joined}]"));
+    push_rustflags(&mut args, &flags);
     args
 }
 

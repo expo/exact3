@@ -99,36 +99,8 @@ pub fn build_target_origin_archive_with_options(
     appkit_host: bool,
 ) -> Result<(PathBuf, String, String)> {
     let collection = OriginCollection::for_envelope(envelope)?;
-    let base_catalogue = catalogue.strip_suffix("-images").unwrap_or(catalogue);
-    let is_vectors = base_catalogue.starts_with("rust-vectors");
-    let mut flags: Vec<&str> = Vec::new();
-    if is_vectors {
-        flags.extend(["--cfg", "exact_vectors"]);
-    }
-    match base_catalogue {
-        "rust-admission" | "rust-vectors-admission" => flags.extend([
-            "--cfg",
-            "exact_typography",
-            "--cfg",
-            "exact_native",
-            "--cfg",
-            "exact_scene_admission",
-        ]),
-        "rust-native" | "rust-vectors-native" => {
-            flags.extend(["--cfg", "exact_typography", "--cfg", "exact_native"])
-        }
-        "rust-typography" | "rust-vectors-typography" => {
-            flags.extend(["--cfg", "exact_typography"])
-        }
-        _ if images => flags.extend(["--cfg", "exact_typography"]),
-        _ => {}
-    }
-    if images {
-        flags.extend(["--cfg", "exact_canvas_images"]);
-        if is_vectors {
-            flags.extend(["--cfg", "exact_vector_images"]);
-        }
-    }
+    let mut flags = Vec::new();
+    catalogue_flags(&mut flags, catalogue, images);
     if literal_colours {
         flags.extend(["--cfg", "exact_no_scene_colours"]);
     }
@@ -168,15 +140,7 @@ pub fn build_target_origin_archive_with_options(
         args.push("--config".into());
         args.push("profile.release.debug=\"line-tables-only\"".into());
     }
-    if !flags.is_empty() {
-        let joined = flags
-            .iter()
-            .map(|flag| format!("'{flag}'"))
-            .collect::<Vec<_>>()
-            .join(",");
-        args.push("--config".into());
-        args.push(format!("build.rustflags=[{joined}]"));
-    }
+    push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
     if let Some(deploy) = deployment_target {
