@@ -555,7 +555,7 @@ async function buildPage(argv, game, place) {
   // Page render scale controls (`maxPixelRatio`, `renderScale`, live `renderScale(...)`) add 19 host lines.
   assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19, 'embedding source ceiling');
   const publicationRust = await Promise.all(['core/src/publish.rs', 'session/src/publications.rs', 'web/src/bridge.rs'].map(async path => (await readFile(`game/${path}`, 'utf8')).split(/\n#\[cfg\((?:test|all\(test, debug_assertions\))\)\]\nmod /)[0].split('\n').length));
-  assert(publicationRust.reduce((a, b) => a + b, 0) <= 711, 'publication production Rust ceiling: 590 + 90 lines, and 31 for names in a sorted list so a page links no hash table');
+  assert(publicationRust.reduce((a, b) => a + b, 0) <= 751, 'publication production Rust ceiling: 590 + 90 lines, 31 for names in a sorted list so a page links no hash table, and 40 to check publication shapes on reads and declaration changes');
   const jsLines = shippedJsLines + buildJsLines;
   // README.md lists the source allowances for delivery, recovery and device input.
   // Opt-in GAMEPAD polling (LLP 1226.002 D4) and dev-only save-first reload bridge (LLP 1229; 0 B in deliveries) add 272 Rust lines, 72 shipped JS lines, and 2 build lines.
