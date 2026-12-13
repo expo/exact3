@@ -224,9 +224,40 @@ struct FileState {
     modified: (i64, i64),
     size: u64,
     link: (u64, u64, i64, i64),
+    #[cfg(target_os = "linux")]
+    digest: Option<Hash>,
 }
 
-fn file_state(path: &Path) -> io::Result<Option<FileState>> {
+// Linux can stamp two writes with the same ctime tick. Only inputs still
+// inside the timestamp window at watch time need a content comparison.
+// Keep that choice through verification even if the build takes minutes.
+#[cfg(target_os = "linux")]
+fn recent_digest(
+    path: &Path,
+    meta: &fs::Metadata,
+    before: Option<&FileState>,
+) -> io::Result<Option<Hash>> {
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let compare = before.map_or_else(
+        || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            meta.ctime() >= now.as_secs() as i64 - 1
+        },
+        |state| state.digest.is_some(),
+    );
+    if !compare {
+        return Ok(None);
+    }
+    let mut hash = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    Ok(Some(hash.finalize().into()))
+}
+
+fn file_state(path: &Path, _before: Option<&FileState>) -> io::Result<Option<FileState>> {
     let link = match fs::symlink_metadata(path) {
         Ok(meta) => (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -239,6 +270,8 @@ fn file_state(path: &Path) -> io::Result<Option<FileState>> {
             modified: (meta.mtime(), meta.mtime_nsec()),
             size: meta.len(),
             link,
+            #[cfg(target_os = "linux")]
+            digest: recent_digest(path, &meta, _before)?,
         })),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -248,7 +281,7 @@ fn file_state(path: &Path) -> io::Result<Option<FileState>> {
 impl Snapshot {
     pub(super) fn watch(&mut self, path: &Path) -> io::Result<()> {
         if !self.files.contains_key(path) {
-            self.files.insert(path.to_owned(), file_state(path)?);
+            self.files.insert(path.to_owned(), file_state(path, None)?);
         }
         Ok(())
     }
@@ -303,14 +336,13 @@ impl Snapshot {
         }
     }
 
-    /// The first file whose identity, change or modification time or size moved since its
-    /// watch. A write moves the change time even when it restores the bytes and the mtime.
+    /// Find the first changed input, including same-size rewrites with restored modification times.
     fn changed<'a>(
         &self,
         files: impl IntoIterator<Item = &'a PathBuf>,
     ) -> Result<Option<&'a PathBuf>> {
         for file in files {
-            let after = file_state(file)
+            let after = file_state(file, self.files[file].as_ref())
                 .map_err(|error| format!("check archive input {}: {error}", file.display()))?;
             if after != self.files[file] {
                 return Ok(Some(file));
