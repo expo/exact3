@@ -193,6 +193,8 @@ class SceneNode(var id: Int) {
     var hasFieldHints: Boolean = false
     var fieldHints: Int = 0
     var placeholderColor: Int = 0
+    internal var mountedAt = 0L
+    internal var motion: CanvasMotion? = null
     var gestureSpec: String = ""
     var gestureStyleMask: Int = 0
     var gestureAuthoredTx: Float = 0f
@@ -272,6 +274,7 @@ class SceneNode(var id: Int) {
         inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
         hasFieldHints = false; fieldHints = 0; placeholderColor = 0
+        motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
         gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
@@ -331,6 +334,7 @@ class SceneState {
     var trackAccessibilityChanges: Boolean = false
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
+    internal val motionIds = HashSet<Int>()
     val gestureNodeIds = HashSet<Int>(8)
     val gestureAncestors = HashSet<Int>(32)
     val reorderLists = ArrayList<ReorderListMeta>(4)
@@ -396,6 +400,7 @@ class SceneState {
         _liveRegionIds?.clear()
         scrollableIds.clear()
         scrollAncestors.clear()
+        motionIds.clear()
         gestureNodeIds.clear()
         gestureAncestors.clear()
         reorderLists.clear()
@@ -451,6 +456,7 @@ class SceneState {
                 if (editableIds.remove(id)) editableChanged = true
                 if (trackAx) _liveRegionIds?.remove(id)
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
+                if (motionIds.remove(id)) gesturesChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
                 if (old != null) {
                     if (touchedIds != null && old.parentId != 0) touchedIds.add(old.parentId)
@@ -558,6 +564,7 @@ class SceneState {
 
             if ((mask and MASK_GEOM) != 0) {
                 val nextGeneration = buf.int
+                if (isNew || node.generation != nextGeneration) node.mountedAt = revision
                 if (node.generation != nextGeneration && id in gestureNodeIds) gesturesChanged = true
                 node.generation = nextGeneration
                 node.kind = buf.get().toInt() and 0xFF
@@ -852,6 +859,8 @@ class SceneState {
             }
         }
 
+        readMotion(buf)
+        if (motionIds.isNotEmpty() && (nodeCount > 0 || removedCount > 0)) gesturesChanged = true
         check(buf.remaining() >= 4) { "truncated gesture count" }
         val gestureCount = buf.int
         check(gestureCount >= 0 && gestureCount <= buf.remaining() / 8) {
@@ -877,32 +886,7 @@ class SceneState {
             nodes[gid]?.gestureSpec = ""
             if (gestureNodeIds.remove(gid)) gesturesChanged = true
         }
-        check(buf.remaining() >= 4) { "truncated gesture style count" }
-        val styleCount = buf.int
-        check(styleCount >= 0 && styleCount <= buf.remaining() / 29) {
-            "invalid gesture style count $styleCount (remaining=${buf.remaining()})"
-        }
-        for (i in 0 until styleCount) {
-            val gid = buf.int
-            val smask = buf.get().toInt() and 0xFF
-            val tx = buf.float
-            val ty = buf.float
-            val sc = buf.float
-            val rot = buf.float
-            val op = buf.float
-            val h = buf.float
-            val node = nodes[gid]
-            if (node != null) {
-                node.gestureStyleMask = smask
-                node.gestureAuthoredTx = tx
-                node.gestureAuthoredTy = ty
-                node.gestureAuthoredScale = sc
-                node.gestureAuthoredRot = rot
-                node.gestureAuthoredOpacity = op
-                node.gestureAuthoredHeight = h
-                gesturesChanged = true
-            }
-        }
+        readGestureStyles(buf)
         check(buf.remaining() >= 4) { "truncated reorder count" }
         val hadReorder = reorderLists.isNotEmpty() || reorderHandles.isNotEmpty()
         val prevHandleIds: IntArray? = if (trackAx && !axTopologyChanged && reorderHandles.isNotEmpty()) {
@@ -1109,6 +1093,10 @@ class SceneState {
     private fun rebuildGestureAncestors() {
         gestureAncestors.clear()
         for (gid in gestureNodeIds) markAncestors(gid)
+        for (id in motionIds) {
+            val m = nodes[id]?.motion ?: continue
+            if (m.hasTransform || m.kind != 0) markAncestors(id)
+        }
         for (list in reorderLists) {
             markAncestors(list.node)
             for (slot in list.slots) markAncestors(slot.rowNode)

@@ -104,7 +104,11 @@ object Native {
 
     @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
     @JvmStatic external fun gestureDestroy(handle: Long)
-    @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String): Int
+    @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String, heightHandle: Boolean): Int
+    @JvmStatic external fun gestureSetScale(
+        handle: Long, nodeId: Long, scale: Double, curve: Int, duration: Double,
+        delay: Double, stiffness: Double, damping: Double, mass: Double, nowS: Double,
+    ): Boolean
     @JvmStatic external fun gestureScrollArbitration(handle: Long, gestureId: Int, scrollerAxes: Int): Int
     @JvmStatic external fun gestureStepPointer(
         handle: Long,

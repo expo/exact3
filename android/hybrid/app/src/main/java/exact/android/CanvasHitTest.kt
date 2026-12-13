@@ -14,6 +14,43 @@ internal data class CanvasHitResult(
     val scrollables: ArrayList<Int> = ArrayList(4),
     val gestures: ArrayList<Int> = ArrayList(4),
 ) {
+    private var axes = 3
+    private data class Candidate(val id: Int, val generation: Int, val axes: Int)
+    private val candidates = ArrayList<Candidate>(2)
+
+    // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
+    fun include(node: SceneNode) {
+        val touch = node.motion?.touch ?: 0
+        axes = axes and when (touch) {
+            1 -> 0
+            2 -> ExactCanvasView.SCROLL_AXIS_X
+            3 -> ExactCanvasView.SCROLL_AXIS_Y
+            else -> 3
+        }
+        if (node.hasGesture || node.isReorderHandle) gestures.add(node.id)
+        if (!node.isScrollable || axes == 0) return
+        if (axes == ExactCanvasView.SCROLL_AXIS_X && !node.canScrollX) return
+        if (axes == ExactCanvasView.SCROLL_AXIS_Y && !node.canScrollY) return
+        candidates.add(Candidate(node.id, node.generation, axes))
+        scrollables.add(node.id)
+        if (scrollId == 0) scrollId = node.id
+    }
+
+    fun live(scene: SceneState, id: Int) =
+        candidates.any { it.id == id && scene.nodes[id]?.generation == it.generation }
+
+    fun choose(scene: SceneState, dx: Float, dy: Float): ExactCanvasView.ScrollAxisLock {
+        val axis = if (dx > dy) ExactCanvasView.SCROLL_AXIS_X else ExactCanvasView.SCROLL_AXIS_Y
+        val valid = candidates.filter { c ->
+            val n = scene.nodes[c.id]
+            n != null && n.generation == c.generation && n.isScrollable && !n.inert &&
+                (c.axes and axis) != 0
+        }
+        if (valid.isEmpty()) return ExactCanvasView.ScrollAxisLock(0, ExactCanvasView.SCROLL_AXIS_NONE)
+        val ids = IntArray(valid.size) { valid[it].id }
+        return ExactCanvasView.pickScrollAxisLock(scene, ids, ids[0], dx, dy)
+    }
+
     fun gestureChain(): IntArray =
         if (gestures.isEmpty()) SceneNode.EMPTY_INTS else IntArray(gestures.size) { gestures[it] }
 
@@ -98,7 +135,9 @@ private fun hitTestNode(
         sx = screenOffsetX + node.x + colX
         sy = screenOffsetY + node.y
     }
-    if (effH <= 0f || nx < 0f || ny < 0f || nx > node.width || ny > effH) return false
+    if (effH <= 0f) return false
+    val inside = nx >= 0f && ny >= 0f && nx <= node.width && ny <= effH
+    if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false
     if (column != null && nx > column.colW) return false
 
     val childX = if (node.isScrollable) nx + node.scrollX else nx
@@ -113,12 +152,8 @@ private fun hitTestNode(
         val child = scene.nodes[node.children[i]] ?: continue
         if (hitTestNode(scene, transformFor, child, childX, childY, childSx, childSy, out, hasActiveModal = hasActiveModal)) {
             if (!node.inert) {
-                if (node.gestureSpec.isNotEmpty() || node.isReorderHandle) out.gestures.add(node.id)
-                if (node.isScrollable) {
-                    out.scrollables.add(node.id)
-                    if (out.scrollId == 0) out.scrollId = node.id
-                }
-                if (out.pressableId == 0 && node.isPressable && !node.isDisabled) {
+                out.include(node)
+                if (inside && out.pressableId == 0 && node.isPressable && !node.isDisabled) {
                     out.pressableId = node.id
                     out.pressableGen = node.generation
                     out.pressableX = sx
@@ -130,12 +165,10 @@ private fun hitTestNode(
             return true
         }
     }
-    if (node.inert) return false
-    if (node.gestureSpec.isNotEmpty() || node.isReorderHandle) out.gestures.add(node.id)
-    if (node.isScrollable) {
-        out.scrollables.add(node.id)
-        if (out.scrollId == 0) out.scrollId = node.id
-    }
+    if (node.inert || !inside) return false
+    if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
+        node.bgColor == 0 && (!node.isPressable || node.isDisabled) && (node.motion?.touch ?: 0) == 0) return false
+    out.include(node)
     if (node.isPressable && !node.isDisabled && out.pressableId == 0) {
         out.pressableId = node.id
         out.pressableGen = node.generation
@@ -145,5 +178,5 @@ private fun hitTestNode(
         out.pressableH = effH
         return true
     }
-    return node.gestureSpec.isNotEmpty() || node.isReorderHandle || node.isScrollable || node.bgColor != 0
+    return true
 }

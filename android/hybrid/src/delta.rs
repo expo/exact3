@@ -907,6 +907,13 @@ impl Session {
             }
         }
 
+        #[cfg(exact_native)]
+        encode_motion(
+            &mut buf,
+            &self.snapshot,
+            if whole { None } else { _rev },
+            node_entries,
+        );
         crate::gestures::encode_gesture_tail(
             &mut buf,
             whole,
@@ -1043,4 +1050,77 @@ fn push_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
     push_u32(buf, bytes.len() as u32);
     buf.extend_from_slice(bytes);
+}
+
+// LLP 1215.005.000 D1. A height handle has an empty DSL. Keep its event
+// identity and ancestor distance independent of the optional string table.
+#[cfg(exact_native)]
+fn encode_motion(
+    buf: &mut Vec<u8>,
+    snapshot: &Snapshot,
+    patch: Option<&Revision>,
+    nodes: &[(u32, u8)],
+) {
+    use exact_scene::{NativeEvent, Transform};
+
+    let mut keys = BTreeSet::new();
+    if let Some(rev) = patch {
+        keys.extend(rev.transforms.iter().map(|row| row.node));
+        keys.extend(rev.gestures.iter().map(|row| row.node));
+        for r in &rev.removals {
+            if r.table == Table::Transform as u32 || r.table == Table::Gesture as u32 {
+                keys.insert(r.key as u32);
+            }
+        }
+    }
+    for &(id, mask) in nodes {
+        if (patch.is_none() || mask == MASK_ALL)
+            && (snapshot.row::<Transform>(id).is_some()
+                || snapshot
+                    .row::<Gesture>(id)
+                    .is_some_and(|(g, _)| g.target_depth > 0))
+        {
+            keys.insert(id);
+        }
+    }
+    keys.retain(|id| snapshot.item(*id).is_some());
+    if keys.is_empty() {
+        return;
+    }
+    buf.extend_from_slice(b"MOTN");
+    push_u32(buf, keys.len() as u32);
+    for id in keys {
+        let (kind, depth) = match snapshot.row::<Gesture>(id) {
+            Some((g, spec)) if g.target_depth > 0 => {
+                let kind = if spec.is_empty() {
+                    NativeEvent::HeightRelease
+                } else {
+                    NativeEvent::TransformGeometry
+                };
+                (kind as u32, g.target_depth)
+            }
+            _ => (0, 0),
+        };
+        let t = snapshot.row::<Transform>(id).map(|(t, _)| t);
+        let scale = t.map_or(1.0, |t| t.scale);
+        let timing = t.filter(|t| t.transitions & 1 != 0).map(|t| t.scale_timing);
+        let curve = timing.unwrap_or_default();
+        for word in [id, kind, depth, t.map_or(0, |t| t.touch_action)] {
+            push_u32(buf, word);
+        }
+        for value in [t.map_or(0.0, |t| t.tx), t.map_or(0.0, |t| t.ty), scale] {
+            push_f32(buf, value);
+        }
+        push_u32(buf, u32::from(timing.is_some()));
+        push_u32(buf, curve.curve);
+        for value in [
+            curve.duration,
+            curve.delay,
+            curve.stiffness,
+            curve.damping,
+            curve.mass,
+        ] {
+            push_f32(buf, value);
+        }
+    }
 }

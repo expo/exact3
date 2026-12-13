@@ -36,6 +36,7 @@ class ExactCanvasView(
 ) : View(context) {
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
+    internal fun heightSettlement(id: Int) = gestures.heightSettlement(id)
     internal fun gestureTransform(id: Int): GestureController.TransformState? = gestures.transformFor(id)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
@@ -78,7 +79,7 @@ class ExactCanvasView(
 
     private var activeScrollId: Int = 0
     private var activeScrollAxis: Int = SCROLL_AXIS_NONE
-    private var hitScrollChain: IntArray = SceneNode.EMPTY_INTS
+    private var downHit: CanvasHitResult? = null
     private var downTargetId: Int = 0
     private var downTargetGen: Int = 0
     private var downTargetRev: Long = 0L
@@ -114,6 +115,10 @@ class ExactCanvasView(
 
     fun onSceneUpdated() {
         syncGesturesFromScene()
+        if (activeScrollId != 0 && downHit?.live(scene, activeScrollId) == false) {
+            activeScrollId = 0
+            activeScrollAxis = SCROLL_AXIS_NONE
+        }
         if (rippleNodeId != 0 && !isRippleTargetLive(scene, rippleNodeId, rippleNodeGen, renderRootOverride)) {
             clearPressRipple()
         }
@@ -150,7 +155,7 @@ class ExactCanvasView(
         }
         dragging = false
         activeScrollAxis = SCROLL_AXIS_NONE
-        hitScrollChain = SceneNode.EMPTY_INTS
+        downHit = null
         topEdge.onRelease()
         bottomEdge.onRelease()
         leftEdge.onRelease()
@@ -896,8 +901,8 @@ class ExactCanvasView(
                 val cdx = cgt?.tx ?: 0f
                 val cdy = cgt?.ty ?: 0f
                 val ch = cgt.heightOr(child.height)
-                if (child.x + cdx + child.width < visLeft || child.x + cdx > visRight) continue
-                if (child.y + cdy + ch < visTop || child.y + cdy > visBottom) continue
+                if (child.canCull(scene, cgt) && (child.x + cdx + child.width < visLeft ||
+                    child.x + cdx > visRight || child.y + cdy + ch < visTop || child.y + cdy > visBottom)) continue
                 drawNode(
                     canvas,
                     child,
@@ -965,8 +970,8 @@ class ExactCanvasView(
                 val cdx = cgt?.tx ?: 0f
                 val cdy = cgt?.ty ?: 0f
                 val ch = cgt.heightOr(child.height)
-                if (cullX && (child.x + cdx + child.width < clipLeftDp || child.x + cdx > clipRightDp)) continue
-                if (cullY && (child.y + cdy + ch < clipTopDp || child.y + cdy > clipBottomDp)) continue
+                if (child.canCull(scene, cgt) && ((cullX && (child.x + cdx + child.width < clipLeftDp || child.x + cdx > clipRightDp)) ||
+                    (cullY && (child.y + cdy + ch < clipTopDp || child.y + cdy > clipBottomDp)))) continue
                 drawNode(
                     canvas,
                     child,
@@ -1047,7 +1052,7 @@ class ExactCanvasView(
                 downTargetRightPx = (hits.pressableX + hits.pressableW) * density
                 downTargetBottomPx = (hits.pressableY + hits.pressableH) * density
                 activeScrollId = hits.scrollId
-                hitScrollChain = hits.scrollChain()
+                downHit = hits
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 && hits.gestureChain().isEmpty()) {
                     return false
                 }
@@ -1102,7 +1107,11 @@ class ExactCanvasView(
                 val totalDx = abs(event.x - downX)
                 val totalDy = abs(event.y - downY)
                 if (!dragging && exceededTouchSlop(totalDx, totalDy, touchSlop.toFloat())) {
-                    val lock = pickScrollAxisLock(scene, hitScrollChain, activeScrollId, totalDx, totalDy)
+                    val lock = downHit?.choose(scene, totalDx, totalDy) ?: ScrollAxisLock(0, SCROLL_AXIS_NONE)
+                    if (gestures.reserveNamedPan(totalDx, totalDy, lock.nodeId != 0)) {
+                        cancelActivePress()
+                        return true
+                    }
                     if (lock.nodeId != 0) {
                         activeScrollId = lock.nodeId
                         activeScrollAxis = lock.axis
@@ -1234,7 +1243,7 @@ class ExactCanvasView(
                 }
                 dragging = false
                 activeScrollAxis = SCROLL_AXIS_NONE
-                hitScrollChain = SceneNode.EMPTY_INTS
+                downHit = null
                 downTargetId = 0
                 downTargetGen = 0
                 velocityTracker?.recycle()
@@ -1247,7 +1256,7 @@ class ExactCanvasView(
                 }
                 dragging = false
                 activeScrollAxis = SCROLL_AXIS_NONE
-                hitScrollChain = SceneNode.EMPTY_INTS
+                downHit = null
                 cancelActivePress()
                 topEdge.onRelease()
                 bottomEdge.onRelease()

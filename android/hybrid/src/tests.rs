@@ -1065,3 +1065,56 @@ fn in_place_replacement_and_deep_chain_propagate_wire_inert_accurately() {
     );
     assert!(session.sent_inert.is_empty());
 }
+
+#[cfg(exact_native)]
+#[test]
+fn named_motion_survives_snapshot_and_recovery() {
+    let plan = contract::compile(r#"
+component App:
+  state h = 140
+  action release(height: number, velocity: number):
+    h = height
+  action photo(x: number, y: number, scale: number, vx: number, vy: number, vs: number):
+    h = 1
+  action geometry(w: number, h1: number, w2: number, h2: number):
+    h = w
+  view:
+    column width=300:
+      column id="sheet" box-sizing="border-box" height=h:
+        column heightDragFor="sheet" heightrelease=release height=24 touch-action="none"
+      column width=260 height=135 overflow="hidden":
+        column id="photo" width=230 height=110 box-sizing="border-box":
+          column transformDragFor="photo" transformrelease=photo transformgeometry=geometry width=170 height=75
+      column scale=1.25 transition="scale 150ms ease" width=160 height=60
+"#).unwrap().encode();
+    let viewport = Viewport {
+        width: 390.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    for _ in 0..2 {
+        let bytes = session.take_delta().unwrap().to_vec();
+        let rev = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let gen = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        assert_eq!(bytes[12], 1);
+        let start = bytes
+            .windows(4)
+            .position(|w| w == b"MOTN")
+            .expect("missing named motion projection");
+        let section = &bytes[start + 4..];
+        let count = u32::from_le_bytes(section[..4].try_into().unwrap()) as usize;
+        let rows: Vec<_> = section[4..].chunks_exact(56).take(count).collect();
+        let word =
+            |row: &[u8], offset| u32::from_le_bytes(row[offset..offset + 4].try_into().unwrap());
+        assert!(rows
+            .iter()
+            .any(|r| word(r, 4) == 12 && word(r, 8) == 1 && word(r, 12) == 1));
+        assert!(rows.iter().any(|r| word(r, 4) == 24 && word(r, 8) == 1));
+        assert!(rows
+            .iter()
+            .any(|r| word(r, 24) == 1.25f32.to_bits() && word(r, 36) == 0.15f32.to_bits()));
+        assert!(session.refuse_delta(session.in_flight_seq(), rev, gen));
+    }
+}

@@ -217,6 +217,11 @@ impl Mirror {
                 };
             }
         }
+        if bytes[r.at..].starts_with(b"MOTN") {
+            r.take(4);
+            let count = r.u32() as usize;
+            r.take(count * 56);
+        }
         let gestures = r.u32() as usize;
         for _ in 0..gestures {
             let _ = r.u32();
