@@ -95,9 +95,16 @@ component App:
         (next(), next(), next())
     }
 
-    fn find_tab_bar(session: &Session) -> Option<exact_scene::TabBar> {
+    fn portable_tab_bar(session: &Session) -> Option<exact_scene::TabBar> {
         for id in session.snapshot().all_reading_order() {
             if let Some((row, _)) = session.snapshot().row::<exact_scene::TabBar>(id) {
+                assert!(
+                    session
+                        .snapshot()
+                        .row::<exact_scene::Covered>(row.node)
+                        .is_none(),
+                    "Android must keep drawing the authored tabs after each update"
+                );
                 return Some(*row);
             }
         }
@@ -119,7 +126,8 @@ component App:
         .unwrap();
         let _ = session.take_and_acknowledge_delta().unwrap();
 
-        let bar = find_tab_bar(&session).expect("root symbol tablist must publish Table::TabBar");
+        let bar =
+            portable_tab_bar(&session).expect("root symbol tablist must publish Table::TabBar");
         assert_eq!(bar.item_count, 3);
         assert_eq!(bar.selected_index, 0);
         assert_eq!(bar.hidden, 0);
@@ -127,14 +135,6 @@ component App:
         assert_ne!(
             bar.accessory, 0,
             "navigationTabAccessory=true must populate TabBar.accessory"
-        );
-        // On portable-symbol (Android hybrid) hosts, authored tablist stays visible (no Covered row).
-        assert!(
-            session
-                .snapshot()
-                .row::<exact_scene::Covered>(bar.node)
-                .is_none(),
-            "Android portable-symbol host must not mark authored tablist Covered"
         );
         assert!(
             session
@@ -173,13 +173,14 @@ component App:
         let tab2_gen = session.snapshot().item(tab2_node).unwrap().node.generation;
         assert!(session.press(session.snapshot().header.revision, tab2_node, tab2_gen, 10));
         let _ = session.take_and_acknowledge_delta().unwrap();
-        let bar2 = find_tab_bar(&session).expect("tab bar after tab switch");
+        let bar2 = portable_tab_bar(&session).expect("tab bar after tab switch");
         assert_eq!(bar2.selected_index, 1);
 
         // Dynamic badge update updates TabBarItem spec.
         let (bump_id, bump_gen) = find_by_text(&session, "BumpBadge");
         assert!(session.press(session.snapshot().header.revision, bump_id, bump_gen, 20));
         let _ = session.take_and_acknowledge_delta().unwrap();
+        assert_eq!(portable_tab_bar(&session).unwrap().selected_index, 1);
         let (_, spec_after) = session
             .snapshot()
             .row::<exact_scene::TabBarItem>(tab2_node)
@@ -195,7 +196,7 @@ component App:
             30
         ));
         let _ = session.take_and_acknowledge_delta().unwrap();
-        let bar3 = find_tab_bar(&session).expect("tab bar after accessory unmount");
+        let bar3 = portable_tab_bar(&session).expect("tab bar after accessory unmount");
         assert_eq!(
             bar3.accessory, 0,
             "unmounted navigationTabAccessory must clear TabBar.accessory"
@@ -208,7 +209,7 @@ component App:
         let (open_id, open_gen) = find_by_text(&session, "OpenDetail");
         assert!(session.press(session.snapshot().header.revision, open_id, open_gen, 40));
         let _ = session.take_and_acknowledge_delta().unwrap();
-        let bar4 = find_tab_bar(&session).expect("tab bar on detail route");
+        let bar4 = portable_tab_bar(&session).expect("tab bar on detail route");
         assert_eq!(
             bar4.hidden, 1,
             "display=\"none\" tablist sets TabBar.hidden == 1"
@@ -326,7 +327,7 @@ component App:
         )
         .unwrap();
         let _ = s1.take_and_acknowledge_delta().unwrap();
-        assert!(find_tab_bar(&s1).is_none());
+        assert!(portable_tab_bar(&s1).is_none());
 
         // `appearance="none"` tablist (like `apps/shop`) must NOT project.
         let appearance_none = contract::compile(
@@ -364,7 +365,7 @@ component App:
         )
         .unwrap();
         let _ = s2.take_and_acknowledge_delta().unwrap();
-        assert!(find_tab_bar(&s2).is_none());
+        assert!(portable_tab_bar(&s2).is_none());
     }
 
     #[test]
@@ -408,7 +409,7 @@ component App:
         )
         .unwrap();
         let _ = session.take_and_acknowledge_delta().unwrap();
-        let bar = find_tab_bar(&session).expect("tab bar projects");
+        let bar = portable_tab_bar(&session).expect("tab bar projects");
         assert_eq!(bar.hidden, 1, "display: none ancestor marks tab bar hidden");
         assert_eq!(
             bar.accessory, 0,
