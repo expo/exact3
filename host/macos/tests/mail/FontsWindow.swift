@@ -53,6 +53,7 @@ extension ExactMacAppDelegate {
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
     checkSpelling(in: scroll.flippedDoc)
+    checkTitleFit()
     for (name, reference, expected) in [
       ("normal", "space", "One Two"), ("nowrap", "space", "One Two"),
       ("lines", "break", "One\nTwo"), ("wrap", "break", "One\nTwo"),
@@ -77,6 +78,28 @@ extension ExactMacAppDelegate {
     precondition(find("square-0") == nil)
     precondition(macCoreOffMain == expectsWorker)
     print("Checked bundled, installed and fallback fonts on original and recycled rows")
+  }
+
+  @MainActor private func checkTitleFit() {
+    let title = String(repeating: "Review the agenda for next week. 🗓️ ", count: 120)
+    let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    for (value, width, limit): (String, CGFloat, Int?) in [
+      (title, 280, 192), (title, 800, 510),
+      (title, .infinity, nil), (title, 50_000, nil),
+      (String(repeating: "1234.56 ", count: 160) + "متابعة", 280, nil),
+      (String(repeating: "نص طويل ", count: 160), 280, nil),
+    ] {
+      let text = NSAttributedString(string: value, attributes: [.font: font])
+      let fit = macTextFit(text, width: width, clamp: 1, lineHeight: nil)
+      guard case .line(let line) = fit else { fatalError("expected a single title line") }
+      let length = CTLineGetStringRange(line).length
+      if let limit {
+        guard length <= limit else { fatalError("shaped \(length) units for a \(width) pt title") }
+        precondition(CTLineGetTypographicBounds(line, nil, nil, nil) > 2 * width)
+      } else {
+        precondition(length == text.length, "cut a title without proof of overflow and direction")
+      }
+    }
   }
 
   @MainActor private func checkSpelling(in document: NSView) {

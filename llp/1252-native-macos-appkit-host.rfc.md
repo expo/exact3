@@ -1311,14 +1311,20 @@ medium and long previews, wide labels, unbroken words, neutral prefixes
 and right-to-left paragraphs.
 
 For a single run with zero spacing, a finite offer of at least one
-point and a clamp of at least two lines, both Mac measurement paths
-try the frame first. Apply any fixed line height. If the advances in
-the accepted frame exceed twice the offer after subtracting trailing
-whitespace on each line, reuse that frame for the visible metrics.
-This leaves room for shaping near the cut. Otherwise a single line
-through the same word boundary may still reject a fit using the same
-advance and direction checks. For a possible fit or an intrinsic width,
-measure the whole line.
+point and a positive clamp, both Mac measurement paths can use a
+prefix to rule out a fit. For a one-line title, shape the prefix as
+one line. Reject the fit only if the direction is stable and the
+advance excluding trailing whitespace exceeds twice the offer.
+This leaves room for shaping near the cut. For a possible fit or
+an intrinsic width, measure the whole line. The two list font tests
+check the amount shaped at two widths and require the whole line for
+a wide offer, an intrinsic width and ambiguous or right-to-left text.
+
+For a clamp of two or more lines, try the frame first. Apply any
+fixed line height. If the advances in the accepted frame exceed
+twice the offer after subtracting trailing whitespace on each line,
+reuse that frame for the visible metrics. Otherwise check the fit
+as for a one-line title.
 
 When the last visible line overflows and the author requests an ellipsis,
 let AppKit tighten spacing unless the author sets nonzero letter spacing.
@@ -1504,6 +1510,33 @@ and fell from 431 to 249 of 992 in the repeat. Timing varied between
 runs. The results do not establish fewer stalls. The preview bitmap
 digest matched for each workload. The two font exercises also passed
 on the 1× desktop and the 2× Air, including both spellings of U+01F0.
+
+### One-line titles on the M5 MacBook Air, 2026-12-13
+
+Repeat the 280-point Ibex3 workload with a one-line clamp. Each
+hidden window starts with 45 mounted rows. Alternate the order of
+signed builds across 32 pairs. Each launch makes 32 switches and
+compares a title bitmap at every step. The builds use the same app,
+plan and Rust archive. Times run through layout and exclude display
+presentation and physical input.
+
+| Time in ms | Full line | Prefix fit check |
+| --- | ---: | ---: |
+| Median launch to first rows | 176.98 | 127.08 |
+| Median first switch | 61.39 | 15.97 |
+| 95th percentile first switch | 76.20 | 18.87 |
+| Median later switch | 9.96 | 9.85 |
+| 95th percentile later switch | 11.47 | 11.39 |
+
+The first switch improved in every pair. The median paired saving
+was 45.47 ms. The number of first switches within a 60 Hz interval
+rose from zero to 28. The slowest still took 19.35 ms. Of 992 later
+switches, zero before and two after exceeded that interval.
+
+The bitmap digests matched within each machine. On both the 1× desktop
+and 2× Air, the worker and direct paths each preserved their width,
+height and baseline bits across 3,300 inputs varying script, offer,
+clamp, spacing, line height and whitespace.
 
 ### Offscreen CPU comparison on the M5 MacBook Air, 2026-12-12
 

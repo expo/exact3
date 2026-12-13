@@ -2352,6 +2352,7 @@ grow = [
   [12, "Select the matching worker or direct font lookup for shaped Mac lists (LLP 1252 section 8)."],
   [60, "Keep a measured list end through AppKit gesture settlement without following appended pages (LLP 1252 D3)."],
   [16, "Compare and hash Mac labels by the UTF-8 bytes drawn by Core Text (LLP 1252 section 11)."],
+  [2, "Test a one-line Mac title for overflow before shaping its full text (LLP 1252 section 11)."],
   [28, "Scan Mac labels for mandatory breaks in both measurement paths (LLP 1252 section 11)."],
   [73, "Size the Mac preview by width and reuse its layout for measurement (LLP 1252 section 11)."],
   [155, "Recheck AppKit spring destinations through control reuse (LLP 1263.003 D2)."],

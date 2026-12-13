@@ -304,13 +304,15 @@ enum MacTextFit {
 func macTextFit(
   _ text: NSAttributedString, width: CGFloat, clamp: Int, lineHeight: CGFloat?
 ) -> MacTextFit {
-  guard clamp > 1, width.isFinite, width >= 1,
+  guard clamp > 0, width.isFinite, width >= 1,
     let part = macPreviewPrefix(text, width: width, clamp: clamp)
   else { return .line(CTLineCreateWithAttributedString(text)) }
 
-  // Enough visible advances prove overflow without shaping another line.
-  let styled = macPreviewLineHeight(part, lineHeight)
-  if let (frame, _) = macPreviewLayout(styled, width: width, clamp: clamp, maximum: 100_000) {
+  // Only a multiline preview can reuse the frame for measurement.
+  if clamp > 1,
+    let (frame, _) = macPreviewLayout(
+      macPreviewLineHeight(part, lineHeight), width: width, clamp: clamp, maximum: 100_000)
+  {
     var advance: CGFloat = 0
     for line in CTFrameGetLines(frame) as! [CTLine] {
       advance +=
@@ -320,7 +322,7 @@ func macTextFit(
     }
   }
 
-  // A short frame may still rule out a fit. Only the full line may establish a fit.
+  // A prefix can rule out a fit. Only the full line may establish one.
   let line = CTLineCreateWithAttributedString(part)
   let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
   if advance - CTLineGetTrailingWhitespaceWidth(line) > 2 * width,
