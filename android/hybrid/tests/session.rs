@@ -197,6 +197,58 @@ fn find_text_node(session: &Session, needle: &str) -> Option<u32> {
         .find_map(|root| find_text_in(session.snapshot(), root, needle))
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_box_with_a_press_handler_accepts_input_until_disabled() {
+    let plan = compile_plan(
+        r#"
+component App
+  state saved = false
+  action save
+    saved = true
+  view
+    column
+      box role="button" press=save disabled=saved
+        text "Save"
+      box role="button"
+        text "Label"
+      text (saved ? "Done" : "Pending")
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let parent = |label| {
+        let text = find_text_node(&session, label).unwrap();
+        session.snapshot().parent(text).unwrap()
+    };
+    let save = parent("Save");
+    let label = parent("Label");
+    assert_eq!(
+        session.snapshot().tier(save, exact_scene::Host::Uikit),
+        Some(exact_scene::Tier::View)
+    );
+    let press = |session: &mut Session, id, now| {
+        let snapshot = session.snapshot();
+        session.press(
+            snapshot.header.revision,
+            id,
+            snapshot.item(id).unwrap().node.generation,
+            now,
+        )
+    };
+    assert!(!press(&mut session, label, 1));
+    assert!(press(&mut session, save, 2));
+    session.take_and_acknowledge_delta().unwrap();
+    assert!(find_text_node(&session, "Done").is_some());
+    assert!(!press(&mut session, save, 3));
+}
+
 #[test]
 fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
     let plan = compile_plan(DECLARATIVE_MODAL_APP);

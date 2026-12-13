@@ -141,19 +141,15 @@ pub(super) fn native_flags<const SELECT: u32>(
         if exact_core_plan::suppress_focus_ring::<SELECT>(&sites.plan, &node) {
             flags |= flag::SUPPRESSFOCUSRING;
         }
-        let handlers = &node.handlers;
-        if sites.hover
-            && handlers
-                .iter()
-                .any(|id| sites.plan.handler(id).event == EventKind::Hover)
-        {
-            flags |= flag::NATIVEHOVER;
-        }
         // Emit `FIELDKEY`, `FIELDFOCUS`, and `FIELDBLUR` for any node declaring those handlers
         // (not only `EDITABLE` fields) so desktop/native hosts can dispatch shortcuts and
         // focus/blur on buttons, controls, and containers (`LLP 1258.001` D3).
-        for id in handlers.iter() {
+        for id in node.handlers.iter() {
             match sites.plan.handler(id).event {
+                EventKind::Press if site.node_type == NodeType::View as u8 => {
+                    flags |= flag::PRESSABLE | flag::FOCUSABLE;
+                }
+                EventKind::Hover if sites.hover => flags |= flag::NATIVEHOVER,
                 #[cfg(exact_host_appkit)]
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(exact_host_appkit)]
