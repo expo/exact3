@@ -49,11 +49,20 @@ enum Slot {
     Fresh(core::ops::Range<usize>),
 }
 
-/// A created node: its row, its item and its side rows.
 struct Fresh {
     row: TextNode,
     item: Item,
-    sides: Sides,
+}
+
+#[test]
+fn created_rows_do_not_reserve_a_set_of_side_tables_per_node() {
+    use core::mem::size_of;
+    let payload = size_of::<(TextNode, Item)>();
+    let reserved = size_of::<Fresh>();
+    assert!(
+        reserved <= payload,
+        "a fresh node reserves {reserved} bytes for {payload} bytes of row and item"
+    );
 }
 
 /// A structural revision's rows, held beside the last projection until it is published.
@@ -61,6 +70,8 @@ pub(crate) struct Built {
     numbers: StagedNumbers,
     splices: Vec<Splice>,
     fresh: Vec<Fresh>,
+    /// Created nodes have distinct numbers. Project them into shared tables just as a whole walk does.
+    fresh_rows: Option<Box<Sides>>,
     /// Each rebuilt held node: its place, number, record, new child list and side rows.
     rebuilt: Vec<(usize, u32, Node, Option<Vec<u32>>, Sides)>,
     /// Each removed node's place, number and record key.
@@ -243,12 +254,8 @@ impl Built {
         }
         keys.sort_unstable_by_key(|k| k.0);
         let mut rows = core::mem::take(&mut self.rows);
-        for f in &self.fresh {
-            #[cfg(test)]
-            if self.defects.drop_fresh_side {
-                continue;
-            }
-            crate::carried::merge_sides(&mut rows, f.sides.clone());
+        if let Some(fresh) = self.fresh_rows.as_deref() {
+            crate::carried::merge_sides(&mut rows, fresh.clone());
         }
         let items = (keys.iter())
             .map(|&(_, held, f)| match held {
@@ -306,6 +313,9 @@ impl Built {
                 false => last.keyed.backs.remove(&node),
             };
         }
+        if let Some(rows) = self.fresh_rows {
+            crate::carried::merge_sides(&mut tables.sides, *rows);
+        }
         let mut fresh: Vec<Option<Fresh>> = self.fresh.into_iter().map(Some).collect();
         let mut placed = BTreeSet::new();
         // A child moved within its parent can leave one splice for another: every splice
@@ -320,15 +330,6 @@ impl Built {
                     }
                     Part::Fresh(f) => {
                         let f = fresh[*f].take().expect("each created item is placed once");
-                        #[cfg(test)]
-                        let f = match self.defects.drop_fresh_side {
-                            true => Fresh {
-                                sides: Sides::default(),
-                                ..f
-                            },
-                            false => f,
-                        };
-                        crate::carried::merge_sides(&mut tables.sides, f.sides);
                         placed.insert(f.row.id);
                         run.push(f.item);
                     }
@@ -509,6 +510,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             numbers: StagedNumbers::default(),
             splices: Vec::new(),
             fresh: Vec::new(),
+            fresh_rows: None,
             rebuilt: Vec::new(),
             removed: Vec::new(),
             entries: entries.clone(),
@@ -815,6 +817,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+        #[cfg(test)]
+        if self.defects.drop_fresh_side {
+            built.fresh_rows = None;
+        }
         built.numbers = staged;
         self.entries(core, last, numbers, &mut built)?;
         Ok(Some(built))
@@ -887,10 +893,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 )?;
                 built.dialog_updates.push((node, entry));
             }
-            let mut sides = Sides::default();
-            let item = self.row(core, host, &mut sides)?;
+            let sides = built.fresh_rows.get_or_insert_with(Box::default);
+            let item = self.row(core, host, sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
-            built.fresh.push(Fresh { row, item, sides });
+            built.fresh.push(Fresh { row, item });
         }
         Ok(Some(start..built.fresh.len()))
     }

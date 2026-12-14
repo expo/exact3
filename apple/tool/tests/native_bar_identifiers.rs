@@ -251,7 +251,8 @@ func exact_session_identifiers(
   _ context: UnsafeMutableRawPointer?,
   _ receive: ExactIdentifierReceive
 ) -> OpaquePointer? {
-  cursor
+  receive(context, 70, 70, nil, 0)
+  return cursor
 }
 
 final class TextStore {
@@ -376,6 +377,29 @@ enum Main {
 
     let snap = Snapshot()
     session.snapshot = snap
+
+    if #available(iOS 17.0, *) {
+      snap.nodes[70] = ExactSceneNode(node: 70, generation: 1)
+      session.testIdentifiers.names[70] = (70, "page")
+      session.testIdentifiers.slots[70] = 70
+      func page() -> UIAccessibilityElement? {
+        session.identifiedContainer(70, forAutomation: true, children: { [] })?.first
+          as? UIAccessibilityElement
+      }
+      let first = page()
+      check(first != nil && first === page(), "page must keep its element between reads")
+      snap.nodes[70]?.generation = 2
+      weak var second = page()
+      check(second != nil && second !== first, "a new generation must replace the page element")
+      session.views[70] = UIView()
+      check(page() == nil && second == nil, "a mounted view must retire the page element")
+      session.views[70] = nil
+      weak var restored = page()
+      check(restored != nil, "a viewless page must regain its element")
+      session.syncTestIdentifiers(Unmanaged.passUnretained(session).toOpaque())
+      check(restored == nil && page() == nil, "clearing an identifier must release its element")
+      snap.nodes[70] = nil
+    }
 
     let homeVC = UIViewController()
     let detailVC = UIViewController()

@@ -12,6 +12,9 @@ struct TestIdentifiers {
   var cursor: OpaquePointer?
   var slots: [UInt32: UInt32] = [:]
   var names: [UInt32: (slot: UInt32, value: String)] = [:]
+  #if !ACCESSIBILITY
+    var markers: [UInt32: (generation: UInt32, element: UIAccessibilityElement)] = [:]
+  #endif
 }
 
 extension SessionView {
@@ -67,6 +70,9 @@ extension SessionView {
       : testIdentifiers.slots.updateValue(id, forKey: slot)
     if let previous, previous != id || bytes == nil, testIdentifiers.names[previous]?.slot == slot {
       testIdentifiers.names[previous] = nil
+      #if !ACCESSIBILITY
+        testIdentifiers.markers[previous] = nil
+      #endif
       updateTestIdentifier(previous)
     }
     guard let bytes else { return }
@@ -97,13 +103,28 @@ extension SessionView {
   func identifiedContainer(_ id: UInt32, forAutomation: Bool, children: () -> [Any]) -> [Any]? {
     guard forAutomation, #available(iOS 17.0, *) else { return nil }
     guard let identifier = testIdentifier(id) else { return nil }
-    if let view = views[id] { return [view] + children() }
+    if let view = views[id] {
+      #if !ACCESSIBILITY
+        if !testIdentifiers.markers.isEmpty { testIdentifiers.markers[id] = nil }
+      #endif
+      return [view] + children()
+    }
     #if ACCESSIBILITY
       guard let element = accessObject(id) else { return nil }
     #else
-      guard let (parent, frame) = placement(id) else { return nil }
-      let element = UIAccessibilityElement(accessibilityContainer: parent)
-      element.accessibilityFrameInContainerSpace = frame
+      guard let node = snapshot?.node(id), let (parent, frame) = placement(id) else { return nil }
+      // UIKit can read an entry after releasing the array that published it.
+      let element: UIAccessibilityElement
+      if let held = testIdentifiers.markers[id], held.generation == node.generation {
+        element = held.element
+        element.accessibilityContainer = parent
+      } else {
+        element = UIAccessibilityElement(accessibilityContainer: parent)
+        testIdentifiers.markers[id] = (node.generation, element)
+      }
+      element.accessibilityFrameInContainerSpace =
+        frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
+          && frame.size.height.isFinite ? frame : .zero
     #endif
     element.accessibilityIdentifier = identifier
     element.accessibilityLabel = ""
@@ -114,7 +135,8 @@ extension SessionView {
     element.accessibilityElements = nil
     element.automationElements = nil
     element.isAccessibilityElement = true
-    return [element] + children()
+    // UIKit tests earlier entries first. A viewless page can cover all of its controls.
+    return children() + [element]
   }
 }
 @MainActor

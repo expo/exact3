@@ -877,6 +877,7 @@ grow = [
   [245, "Offer embedded photos and ordered files from native Apple links (LLP 1263.003 D1)."],
   [23, "Resolve presented editors against the current window and mounted view for keyboard delivery and dismissal (LLP 1263.002 D1–D2)."],
   [30, "Route editable hits through the scene and expose the mounted search editor outside the navigation bar (LLP 1263.002 D1)."],
+  [36, "Keep viewless identifiers available while UIKit targets the controls inside their frames (LLP 1172.015 E1)."],
 ]
 
 [[piece]]
@@ -1287,6 +1288,7 @@ grow = [
   [28, "Publish photo paths and names together on the drag offer (LLP 1263.003 D1)."],
   [79, "Publish independent list edits in native windows with dialogs and context menus (LLP 1250.003 D1)."],
   [102, "Select and resolve live px terms on linked pane and window calculations (LLP 1263.000 D4)."],
+  [5, "Share side tables across created rows and bound staging space per node (LLP 1250.003 D1)."],
   [3, "Carry the mounted plan node in development inspection replies (LLP 1172.025)."],
 ]
 

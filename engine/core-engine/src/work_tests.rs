@@ -372,6 +372,11 @@ fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {
         text "Details"
       button press=toggle testId="toggle"
         text "Menu"
+      column width=200 height=40
+        if extra
+          row background-color="red"
+            text "Unread" color="white"
+            text "Today" color="yellow"
       dialog id="help"
         text title
         if details
@@ -408,6 +413,8 @@ fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {
                 ("expand", 1),
                 ("toggle", 0),
                 ("toggle", 1),
+                ("swap", 2),
+                ("swap", 1),
             ];
             for (index, (op, menus)) in steps.into_iter().enumerate() {
                 host.apply(&Op::Press(op));
