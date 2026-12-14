@@ -184,6 +184,8 @@ pub fn operations() -> Vec<Operation> {
         (Kind::Button, flag::PRESSABLE, "button"),
         (Kind::Field, flag::EDITABLE, "field"),
         (Kind::Scroll, flag::SCROLLS, "scroll"),
+        (Kind::Switch, Kind::Switch.flags(), "switch"),
+        (Kind::Range, Kind::Range.flags(), "range"),
     ] {
         add(&mut ops, "Node.kind", name, move |t| {
             item(t, 1).node.kind = kind as u32;
