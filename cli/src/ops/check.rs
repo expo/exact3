@@ -303,7 +303,18 @@ pub fn run(request: &Request) -> Outcome {
                 &mut text_lines,
             ));
         };
-        if host == "macos" {
+        if host == "android" {
+            if let Err(message) =
+                exact_core_link::app_clipboard_writer(&plan, &app_dir.join("app.json"))
+            {
+                refuse(
+                    message,
+                    Some("command.copyText".into()),
+                    None,
+                    Default::default(),
+                );
+            }
+        } else if host == "macos" {
             if let Err(refusals) =
                 exact_macos::admit::check_macos_plan(&plan, app_dir, is_origin, engine_admitted)
             {

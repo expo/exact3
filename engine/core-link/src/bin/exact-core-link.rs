@@ -4,7 +4,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-tier2 --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion --has-hrefs --has-vectors --has-fonts --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-tier2 --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs"
         );
         process::exit(2);
     }
@@ -18,6 +18,13 @@ fn main() {
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
+                flag if flag.starts_with("--has-clipboard-writer=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    exact_core_link::app_clipboard_writer(&plan, path).unwrap_or_else(|reason| {
+                        eprintln!("{reason}");
+                        process::exit(1)
+                    })
+                }
                 "--has-hrefs" => exact_core_link::plan_uses_hrefs(&plan),
                 "--has-app-sources" => exact_core_plan::has_app_sources(&plan),
                 "--has-vectors" => exact_core_link::plan_uses_vectors(&plan),

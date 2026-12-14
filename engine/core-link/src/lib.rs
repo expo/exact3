@@ -21,7 +21,10 @@ mod grid;
 mod native;
 use exact_core_plan::AdmissionHost;
 use native::NativeTarget;
-pub use native::{emit_appkit, emit_native, emit_native_with_colours, emit_uikit};
+pub use native::{
+    app_clipboard_writer, clipboard_writer, emit_appkit, emit_native, emit_native_with_colours,
+    emit_uikit,
+};
 mod predicates;
 mod style;
 pub mod tier2;
@@ -498,8 +501,10 @@ fn emit_for(
         base_links.property_mask |= exact_core_plan::IMAGES;
     }
     let host = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
-    let clipboard_writer = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-        && exact_core_plan::clipboard_writer_required(p);
+    let clipboard_writer = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+    ) && exact_core_plan::clipboard_writer_required(p);
     base_links = base_links.with_clipboard_writer(clipboard_writer);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;

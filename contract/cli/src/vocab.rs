@@ -703,7 +703,7 @@ const MEANS: &[(&[&str], &str)] = &[
     ),
     (
         &["clipboard", "pasteboard", "UIPasteboard"],
-        "on the web, `copyText(text)` copies after the action commits and requires the `clipboard.write` grant (`contract vocab copyText`)",
+        "on iOS, macOS, Android and web, `copyText(text)` copies after the action commits and requires the `clipboard.write` grant (`contract vocab copyText`)",
     ),
     (
         &[
@@ -858,7 +858,7 @@ const NOTIFICATIONS: &str = "a name of the standard package `@exact/notification
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
     let what = match name {
-        "copyText" => "; on the web, declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit",
+        "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
         "requestMIDIAccess" | "sendMIDI" => "; `sendMIDI` to an output that is not connected drops the message; to `\"\"`, no output, it reaches no device and `exactMIDI().sent` lists it, with no access needed (`contract vocab exactMIDI`); MIDI answers only under the grant `device.midi purpose.midi` (a line of app.ts's `export const grants`), whose second word is a strings key: `\"purpose.midi\": \"…\"` in strings/en.json, the text the person is shown when asked",
         "setRangeText" =>"; `setRangeText(id, text[, start, end[, selectionMode]])`: web/macOS/iOS/Linux plain text field replacement, and on web/macOS/iOS the Markdown editor's, over its source; UTF-16 offsets, selectionMode preserve (default), select, start or end; one input (InputEvent.inputType insertReplacementText); no undo step on a plain field, one undo step each on the Markdown editor (LLP 1045 D1). Markdown on Linux, Windows, Android and terminal are not supported yet (LLP 1069.001)",
         "startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL" => "; experimental: `startTrace_EXPERIMENTAL()` records each display-link callback from now, in any build; `stopTrace_EXPERIMENTAL()` ends the recording and puts its trace on the clipboard as JSON: on iOS each drag and glide of an element's scroller, a route's page or the document with an estimate of its hitch time ratio, and each late frame with what the main thread did in it; `stopTrace_EXPERIMENTAL(maxBytes)` copies it cut to that many bytes, the frames late the longest first, for a conversation that limits a message (a budget too small for its totals copies a note naming the size that fits them). Apple hosts (tvOS, with no clipboard, only saves the file); the web and Linux refuse it in the journal",

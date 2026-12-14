@@ -17,8 +17,9 @@ exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 
-[dev-dependencies]
 serde_json = "1"
+
+[dev-dependencies]
 contract = { path = "../../contract/cli" }
 # A seeded product names one function of the solvers' interface no plan's links reach.
 exact-layout = { path = "../../layout/api" }

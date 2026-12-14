@@ -240,7 +240,7 @@ impl Links {
                         && (appkit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| {
-                    ((appkit || host == AdmissionHost::UIKit) && key == "command.copyText" && self.property_mask & CLIPBOARD_WRITER != 0)
+                    (matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) && key == "command.copyText" && self.property_mask & CLIPBOARD_WRITER != 0)
                         .then_some(Lower::Metadata)
                 })
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))

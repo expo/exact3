@@ -143,25 +143,4 @@ impl fmt::Display for StampError {
 
 impl std::error::Error for StampError {}
 
-/// Whether the compiled app needs the built-in clipboard writer and grants its use.
-pub fn clipboard_writer(
-    plan: &exact_plan::Plan,
-    manifest: &serde_json::Value,
-) -> Result<bool, String> {
-    if !exact_core_plan::clipboard_writer_required(plan) {
-        return Ok(false);
-    }
-    if exact_core_plan::any_command(plan, |name, argc| name == "copyText" && argc != 1) {
-        return Err("copyText takes one text argument".into());
-    }
-    let granted = manifest
-        .get("grants")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-        .any(|v| v.as_str() == Some("clipboard.write"));
-    if !granted {
-        return Err("copyText(text) requires the clipboard.write grant in app.json".into());
-    }
-    Ok(true)
-}
+pub use exact_core_link::clipboard_writer;

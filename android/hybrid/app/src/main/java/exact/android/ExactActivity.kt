@@ -97,6 +97,9 @@ class ExactActivity : Activity() {
     private lateinit var lastWindow: WindowSample
     private var darkMode = false
     private var activityResumed = false
+    private val clipboard = if (ExactClipboardWriter.selected) {
+        ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
+    } else null
 
     private val themeState = ExactThemeState()
 
@@ -614,6 +617,7 @@ class ExactActivity : Activity() {
     override fun onPause() {
         activityPaused = true
         activityResumed = false
+        if (ExactClipboardWriter.selected) clipboard?.setResumed(false)
         if (::canvasView.isInitialized) canvasView.onSurfaceActivityChanged(false)
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(false)
         deadlineWake.onPause()
@@ -632,6 +636,7 @@ class ExactActivity : Activity() {
         syncBackCallback()
         if (::dialogHost.isInitialized) dialogHost.onResumePredictiveBack()
         activityResumed = true
+        if (ExactClipboardWriter.selected) clipboard?.setResumed(true)
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(true)
         if (::canvasView.isInitialized) {
             canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
@@ -1086,6 +1091,7 @@ class ExactActivity : Activity() {
         if (intents != null) {
             dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
         }
+        if (ExactClipboardWriter.selected) clipboard?.drain()
         worldPostQueue.drainOnOwner(h, worldHost) {
             runOnUiThread {
                 if (activityDestroyed || !::canvasView.isInitialized) {

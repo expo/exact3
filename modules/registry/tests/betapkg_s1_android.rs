@@ -221,6 +221,7 @@ fn compile_adapters(
     let _ = std::fs::remove_dir_all(out);
     std::fs::create_dir_all(out).unwrap();
     let mut sources = vec![modules_root().join("android-runtime/ExactModules.kt")];
+    sources.push(modules_root().join("packages/clipboard/android/ClipboardText.kt"));
     for adapter in ADAPTERS {
         let generated = generate_kotlin(&schema_of(adapter), adapter.slice).unwrap();
         let stub = out.join(format!(

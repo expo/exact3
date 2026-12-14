@@ -7,6 +7,8 @@ use exact_engine_api::{Metrics, SafeAreaInsets, Viewport};
 use std::ffi::{c_char, c_void};
 use std::ptr;
 
+#[cfg(feature = "clipboard-writer")]
+mod clipboard;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;
 mod gestures;

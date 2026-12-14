@@ -9,6 +9,7 @@ mod apple_writer_tests;
 pub mod ffi;
 pub mod native;
 mod sanitize;
+pub mod writer;
 
 #[cfg(test)]
 mod native_tests;

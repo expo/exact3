@@ -57,6 +57,8 @@ const SPECS: &[BetaPackageSpec] = &[
             "src/lib.rs",
             "src/native.rs",
             "src/sanitize.rs",
+            "src/writer.rs",
+            "src/apple_writer.rs",
             "src/ffi.rs",
         ],
         swift: &[
@@ -64,7 +66,7 @@ const SPECS: &[BetaPackageSpec] = &[
             "swift/include/exact_clipboard.h",
             "swift/include/module.modulemap",
         ],
-        kotlin: &["android/ExactClipboard.kt"],
+        kotlin: &["android/ExactClipboard.kt", "android/ClipboardText.kt"],
         web: &["web/clipboard.mjs"],
         targets: &[Target::Ios, Target::Android, Target::Web],
         schema: exact_pkg_clipboard::schema,

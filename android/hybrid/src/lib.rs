@@ -122,6 +122,9 @@ pub const AX_VALUE_TAIL_MAGIC: u32 = 0x4C56_5841;
 /// Maximum normalized accessibility range value in millionths (`1.0 == 1_000_000`).
 pub const AX_VALUE_MAX: u32 = 1_000_000;
 
+#[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
+mod clipboard;
+
 type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
@@ -131,6 +134,8 @@ pub struct Session {
     shown_identity: exact_engine_api::ShownIdentity,
     loader: Loader<<ActiveEngine as Engine>::Capability>,
     transport: QueueTransport,
+    #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
+    clipboard: clipboard::Writes,
     pub(crate) snapshot: Snapshot,
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
@@ -324,6 +329,8 @@ impl Session {
             shown_identity,
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
+            #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
+            clipboard: Default::default(),
             snapshot: Snapshot::default(),
             roots: Vec::new(),
             cover_roots: BTreeSet::new(),

@@ -915,6 +915,7 @@ dependencies = [
  "exact-layout",
  "exact-loader",
  "exact-motion",
+ "exact-pkg-clipboard",
  "exact-plan",
  "exact-route",
  "exact-scene",

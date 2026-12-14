@@ -65,3 +65,41 @@ pub fn emit_appkit(
     });
     emit_for(p, false, with_images, tier2, target, true).map(|(src, _)| src)
 }
+
+/// Whether the compiled app needs the built-in clipboard writer and grants its use.
+pub fn clipboard_writer(
+    plan: &exact_plan::Plan,
+    manifest: &serde_json::Value,
+) -> Result<bool, String> {
+    if !exact_core_plan::clipboard_writer_required(plan) {
+        return Ok(false);
+    }
+    if exact_core_plan::any_command(plan, |name, argc| name == "copyText" && argc != 1) {
+        return Err("copyText takes one text argument".into());
+    }
+    let granted = manifest
+        .get("grants")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .any(|v| v.as_str() == Some("clipboard.write"));
+    if !granted {
+        return Err("copyText(text) requires the clipboard.write grant in app.json".into());
+    }
+    Ok(true)
+}
+
+/// Read the app's grant only when its plan uses the clipboard writer.
+pub fn app_clipboard_writer(plan: &Plan, manifest: &std::path::Path) -> Result<bool, String> {
+    if !exact_core_plan::clipboard_writer_required(plan) {
+        return Ok(false);
+    }
+    let data = match std::fs::read(manifest) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", manifest.display()))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
+        Err(e) => return Err(format!("{}: {e}", manifest.display())),
+    };
+    clipboard_writer(plan, &data)
+}

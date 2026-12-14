@@ -100,7 +100,7 @@ class ExactClipboardSession(
     override suspend fun writeText(context: CallContext, args: ExactClipboard_WriteTextArgs) {
         admit("writeText", context, needsActivation = false)
         if (utf8Length(args.text) > MAX_CLIPBOARD_BYTES) throw tooLarge("clipboard text")
-        requireManager().setPrimaryClip(ClipData.newPlainText("exact-clipboard", args.text))
+        writeClipboardText(requireManager(), args.text)
     }
 
     override suspend fun writeHtml(context: CallContext, args: ExactClipboard_WriteHtmlArgs): String {

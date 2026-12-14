@@ -139,8 +139,15 @@ fn from_plan(
     };
     #[cfg(exact_core_product)]
     let mut engine = CoreEngine::product(plan.clone(), session_id, host, LINKS)?;
-    #[cfg(not(exact_core_product))]
+    #[cfg(all(not(exact_core_product), not(feature = "clipboard-writer")))]
     let mut engine = CoreEngine::new(plan.clone(), session_id, host)?;
+    #[cfg(all(not(exact_core_product), feature = "clipboard-writer"))]
+    let mut engine = {
+        let mut links = exact_core_link::dynamic(host.column).with_clipboard_writer(true);
+        links.property_mask =
+            links.property_mask & !exact_core_plan::TABS | exact_core_plan::tabs(plan);
+        CoreEngine::selected(plan.clone(), session_id, host, links)?
+    };
     engine.set_native_button_sizing(true);
     engine.set_portable_symbols(true);
     engine.set_back_to_first_tab(cfg!(feature = "back-to-first-tab"));
