@@ -116,7 +116,7 @@ pub fn plan_host_target(
             } else {
                 Err(Refusal::new(
                     "setup.missing-android-sdk",
-                    "Android builds require ANDROID_HOME / Android SDK on this host",
+                    format!("Install Android SDK Platform {} or later and set ANDROID_HOME to the SDK directory", crate::android_sdk::TARGET_SDK),
                 ))
             }
         }

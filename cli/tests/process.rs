@@ -476,3 +476,40 @@ fn web_check_uses_the_selected_entry_and_unsaved_source() {
         refused
     );
 }
+
+#[test]
+fn android_setup_and_build_use_the_selected_sdk_platform() {
+    let scratch = tempfile::tempdir().unwrap();
+    let sdk = scratch.path().join("sdk");
+    std::fs::create_dir(&sdk).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(scratch.path())
+            .env("ANDROID_HOME", &sdk)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        )
+    };
+    let (status, setup) = run(&["setup", "--check"]);
+    assert_eq!(status, 0);
+    assert_eq!(setup["result"]["targets"]["android"]["ready"], false);
+    let (status, build) = run(&["build", "android", "--release"]);
+    assert_eq!(status, 3);
+    assert_eq!(build["findings"][0]["actual"], "setup.missing-android-sdk");
+
+    let platform = sdk.join("platforms/android-36");
+    std::fs::create_dir_all(&platform).unwrap();
+    std::fs::write(platform.join("android.jar"), []).unwrap();
+    assert_eq!(
+        run(&["setup", "--check"]).1["result"]["targets"]["android"]["ready"],
+        true
+    );
+    let (status, build) = run(&["build", "android", "--plan"]);
+    assert_eq!(status, 0);
+    assert_eq!(build["result"]["build_mode"], "local-android-sdk");
+}

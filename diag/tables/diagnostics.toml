@@ -33,7 +33,8 @@
 # 54: check.finding, check.warning, fmt.unformatted (LLP 1223.003 D2).
 # 57: `exact build ios` adds release-requires-catalogue-link, signing-unavailable, and stamp-refused (LLP 1242 D3).
 # 58: `exact feedback audit` adds feedback.audit-incomplete (Authoring Diaries v2, snapback6 LLP 5000.033 Phase 2).
-ids = 58
+# 59: A build prerequisite missing on the developer host is an environment refusal.
+ids = 59
 
 [[diagnostic]]
 id = "cli.missing-verb"
@@ -725,6 +726,18 @@ Prebuilt iOS development hosts (`ios-dev-host`, `ios-sim-host`) serve
 development-flavor builds only (`LLP 1242` §1, D3). Every `--release` build
 across all five E7 distribution profiles uses per-app dead-stripped catalogue
 linking on macOS with Xcode or a configured remote iOS host.
+"""
+
+[[diagnostic]]
+id = "build.host-unavailable"
+layer = "cli"
+class = "environment"
+severity = "error"
+title = "The developer host is missing a build prerequisite"
+rule = """
+The host cannot build the requested target with its installed tools.
+The finding identifies the host-matrix refusal and the prerequisite to supply.
+Run `exact setup --check` to inspect target readiness (LLP 1209.002 D1).
 """
 
 [[diagnostic]]

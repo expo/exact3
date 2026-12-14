@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
+pub mod android_sdk;
 pub mod cohort;
 pub mod release_matrix;
 pub use cohort::{

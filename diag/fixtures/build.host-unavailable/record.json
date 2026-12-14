@@ -1,0 +1,28 @@
+{
+  "id": "build.host-unavailable",
+  "class": "environment",
+  "severity": "error",
+  "message": "Install Android SDK Platform 36 or later and set ANDROID_HOME to the SDK directory",
+  "range": null,
+  "lost": null,
+  "expected": null,
+  "actual": "setup.missing-android-sdk",
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Check build prerequisites on this host",
+      "applicability": "possibly-wrong",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "setup",
+          "--check"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#build.host-unavailable",
+  "consequences": []
+}

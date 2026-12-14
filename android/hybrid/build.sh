@@ -145,7 +145,7 @@ case "$host_os" in
         ;;
 esac
 
-sdk="${ANDROID_HOME:-$default_sdk}"
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}"
 build_tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
 platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
 ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)

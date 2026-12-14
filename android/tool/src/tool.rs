@@ -11,7 +11,7 @@ mod verify;
 mod world_table;
 
 const MIN_SDK: u32 = 31;
-const TARGET_SDK: u32 = 36;
+use exact_toolchain_api::android_sdk::TARGET_SDK;
 const PAGE: u64 = 16384;
 const LIBRARY: &str = "lib/arm64-v8a/libhello_android.so";
 const PLAN: &str = "assets/hello.plan";

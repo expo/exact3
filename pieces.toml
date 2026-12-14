@@ -395,6 +395,7 @@ grow = [
   [10, "Locate Android clipboard grant refusals at the Contract call site."],
   [13, "Locate clipboard grant failures at the native action entries that require the writer."],
   [21, "Locate unsupported translation calls and locale catalogs in host admission findings."],
+  [14, "Report unavailable build hosts as environment findings with the setup reason."],
 ]
 
 [[piece]]
@@ -1833,6 +1834,7 @@ grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust fl
   [19, "Lock the generated Wasm artifact on Windows and Unix and check contention and release (LLP 1209.002 D1)."],
   [20, "Keep the generated Cargo manifest argument stable when a packed web app moves (LLP 1209.002 D1)."],
   [13, "Check the Cargo working directory and manifest argument at both relocated and external targets (LLP 1209.002 D1)."],
+  [76, "Share Android SDK discovery and platform selection with build planning and APK packaging."],
 ]
 
 [[piece]]
@@ -2765,6 +2767,7 @@ grow = [
   [76, "Add Format-7 PlanFormatContract / PlanTableRequirements fail-closed OTA table-set and optional-table-digest admission in delivery/src/{evolution,lib}.rs (LLP 1248 Wave 4)."],
   [30, "Preserve closed boot stage across HostSession suspend/resume without mutating state before crash-marker checks."],
   [108, "Fail closed on removed/added game_save and outbox_ops in OTA evolution checks, cap bundle JSON size, enforce lowercase unique hex digests, and harden origin URL validation."],
+  [-53, "Move the Android SDK platform resolver into the toolchain API for use by setup and build."],
 ]
 
 [[piece]]

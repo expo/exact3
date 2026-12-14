@@ -22,13 +22,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-fn detect_host_env() -> HostEnvironment {
+fn detect_host_env(target: Option<ReleasePlatform>) -> HostEnvironment {
     let has_xcode = cfg!(target_os = "macos") && Path::new("/Applications/Xcode.app").exists();
-    let has_android_sdk = std::env::var_os("ANDROID_HOME")
-        .or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
-        .is_some_and(|p| Path::new(&p).exists())
-        || std::env::var_os("HOME")
-            .is_some_and(|h| Path::new(&h).join("Library/Android/sdk").exists());
+    let has_android_sdk = matches!(target, None | Some(ReleasePlatform::Android))
+        && exact_toolchain_api::android_sdk::root().is_some_and(|root| {
+            exact_toolchain_api::android_sdk::resolve_platform_jar(&root, true).is_ok()
+        });
     let has_remote_ios_host = std::env::var_os("EXACT_REMOTE_IOS_HOST").is_some();
     HostEnvironment {
         has_xcode,
@@ -42,10 +41,23 @@ fn current_target() -> Target {
     Target::parse(TARGET).unwrap_or(Target::MacArm64)
 }
 
+fn host_unavailable(refusal: exact_toolchain_api::Refusal) -> Outcome {
+    Outcome::refused(vec![Diagnostic::new(
+        ids::BUILD_HOST_UNAVAILABLE,
+        refusal.reason,
+    )
+    .actual(refusal.code)
+    .fix(Fix::command(
+        "Check build prerequisites on this host",
+        Applicability::PossiblyWrong,
+        ["exact", "setup", "--check"],
+    ))])
+}
+
 /// `exact setup [--check]`: verifies developer host triple and Web/iOS/Android build readiness.
 pub fn setup(request: &Request) -> Outcome {
     let host = current_target();
-    let env = detect_host_env();
+    let env = detect_host_env(None);
     let probe = |platform: ReleasePlatform| match plan_host_target(host, platform, env) {
         Ok(mode) => json!({ "ready": true, "mode": mode, "remedy": null }),
         Err(refusal) => json!({ "ready": false, "mode": null, "remedy": refusal.reason }),
@@ -205,7 +217,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
     let unsigned = request.flag("unsigned");
     let allow_unpinned = request.flag("allow-unpinned-host-pack");
     let host_target = current_target();
-    let env = detect_host_env();
+    let env = detect_host_env(Some(ReleasePlatform::Ios));
 
     let dev_pack = match (!release)
         .then(|| load_host_metadata_for_plan(request, sdk))
@@ -505,11 +517,11 @@ pub fn build(request: &Request) -> Outcome {
     if platform == ReleasePlatform::Macos {
         return build_macos(request, profile, release, dmg, sign_identity);
     }
-    let env = detect_host_env();
+    let env = detect_host_env(Some(platform));
     let mode = match plan_host_target(current_target(), platform, env) {
         Ok(m) => m,
         Err(e) => {
-            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
+            return host_unavailable(e);
         }
     };
     let privacy_manifest: Option<String> = None;
@@ -542,11 +554,14 @@ fn publish_web(options: &exact_static_web::Build, toolchain: &str) -> exact_op::
 }
 
 fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
-    let env = detect_host_env();
-    let mode = match plan_host_target(current_target(), ReleasePlatform::Web, env) {
+    let mode = match plan_host_target(
+        current_target(),
+        ReleasePlatform::Web,
+        HostEnvironment::default(),
+    ) {
         Ok(m) => m,
         Err(e) => {
-            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
+            return host_unavailable(e);
         }
     };
     let flavor = if release { "release" } else { "development" };
@@ -659,12 +674,12 @@ fn build_macos(
         );
     }
     let host_target = current_target();
-    let env = detect_host_env();
+    let env = detect_host_env(Some(ReleasePlatform::Macos));
     let mode = match plan_host_target(host_target, ReleasePlatform::Macos, env) {
         Ok(m) => Some(m),
         Err(_) if plan_only => None,
         Err(e) => {
-            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
+            return host_unavailable(e);
         }
     };
     let flavor = if release { "release" } else { "development" };

@@ -1,4 +1,5 @@
-use crate::{Result, MIN_SDK, TARGET_SDK};
+use crate::{Result, MIN_SDK};
+pub(super) use exact_toolchain_api::android_sdk::resolve_platform_jar;
 use std::ffi::{CString, OsString};
 use std::path::{Path, PathBuf};
 use std::{env, fs, process::Command};
@@ -40,18 +41,7 @@ impl Sdk {
         needs_rust_src: bool,
         allow_newer_platform: bool,
     ) -> Result<Self> {
-        let sdk = env::var_os("ANDROID_HOME")
-            .or_else(|| env::var_os("ANDROID_SDK_ROOT"))
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::home_dir().map(|home| {
-                    home.join(if cfg!(target_os = "macos") {
-                        "Library/Android/sdk"
-                    } else {
-                        "Android/Sdk"
-                    })
-                })
-            })
+        let sdk = exact_toolchain_api::android_sdk::root()
             .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
         let sdk = sdk.canonicalize().map_err(|_| {
             format!(
@@ -105,54 +95,6 @@ impl Sdk {
         command.env("PATH", &self.child_path);
         command
     }
-}
-
-pub(super) fn resolve_platform_jar(sdk: &Path, allow_newer: bool) -> Result<PathBuf> {
-    let exact = sdk.join(format!("platforms/android-{TARGET_SDK}/android.jar"));
-    if exact.is_file() {
-        return Ok(exact);
-    }
-    let missing = || {
-        format!(
-            "Android SDK platform {TARGET_SDK} is missing; run sdkmanager 'platforms;android-{TARGET_SDK}'"
-        )
-    };
-    if !allow_newer {
-        return Err(missing());
-    }
-    let mut best: Option<(Vec<u32>, String, PathBuf)> = None;
-    if let Ok(entries) = fs::read_dir(sdk.join("platforms")) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(name_str) = name.to_str() else {
-                continue;
-            };
-            let Some(rest) = name_str.strip_prefix("android-") else {
-                continue;
-            };
-            let Some(mut parts) = rest
-                .split('.')
-                .map(|p| p.parse::<u32>().ok())
-                .collect::<Option<Vec<u32>>>()
-                .filter(|p| !p.is_empty() && p[0] >= TARGET_SDK)
-            else {
-                continue;
-            };
-            while parts.len() > 1 && parts.last() == Some(&0) {
-                parts.pop();
-            }
-            let candidate = entry.path().join("android.jar");
-            let key = (parts, name_str.to_owned());
-            if candidate.is_file()
-                && best.as_ref().is_none_or(|(p, n, _)| {
-                    (key.0.as_slice(), key.1.as_str()) > (p.as_slice(), n.as_str())
-                })
-            {
-                best = Some((key.0, key.1, candidate));
-            }
-        }
-    }
-    best.map(|(_, _, path)| path).ok_or_else(missing)
 }
 
 fn can_execute(path: &Path) -> bool {

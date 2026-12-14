@@ -983,6 +983,7 @@ dependencies = [
  "exact-module-schema",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-toolchain-api",
  "exact-vector",
  "libc",
  "ring",
