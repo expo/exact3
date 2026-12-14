@@ -27,7 +27,7 @@ internal object HrefNative {
  */
 internal class ExactExternalLink {
     fun dispatchPress(
-        activity: Activity,
+        activity: ExactActivity,
         appHandle: Long,
         handle: Long,
         rev: Long,
@@ -38,9 +38,9 @@ internal class ExactExternalLink {
         val epochBefore = readAuthEpoch(appHandle)
         val extUrl = HrefNative.pressOrExternalHref(handle, rev, nodeId, gen, nowMs)
         if (extUrl != null) {
-            activity.runOnUiThread {
-                if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
-                if (epochBefore >= 0L && readAuthEpoch(appHandle) != epochBefore) return@runOnUiThread
+            activity.postOwnerResult {
+                if (activity.isDestroyed || activity.isFinishing) return@postOwnerResult
+                if (epochBefore >= 0L && readAuthEpoch(appHandle) != epochBefore) return@postOwnerResult
                 openExternalUrl(activity, extUrl)
             }
         }

@@ -1,6 +1,5 @@
 package exact.android
 
-import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
 import exact.modules.exact_clipboard.writeClipboardText
@@ -11,7 +10,7 @@ internal object ClipboardNative {
 }
 
 internal class ExactClipboardWriter(
-    private val activity: Activity,
+    private val activity: ExactActivity,
     private val owner: OwnerGate,
     private val handle: () -> Long,
     private val app: () -> Long,
@@ -39,7 +38,7 @@ internal class ExactClipboardWriter(
         val ticket = stamp[0]
         issued = ticket
         if (text == null) return
-        activity.runOnUiThread {
+        activity.postOwnerResult {
             var success = false
             try {
                 if (ticket == issued && mount == lifecycle && mount and 1L == 1L && session == handle() &&

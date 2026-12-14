@@ -34,17 +34,17 @@ internal fun dispatchWindowIntents(
                 val sibling = if (existingSid != 0L) appHost.findActivity(existingSid) else null
                 if (sibling != null) {
                     reused = true
-                    activity.runOnUiThread {
+                    activity.postOwnerResult {
                         raiseTaskToFront(activity, sibling.taskId)
                         sibling.deliverReuseUrl(url)
                     }
                 }
             }
             if (!reused) {
-                activity.runOnUiThread { launchSecondaryWindow(activity, url) }
+                activity.postOwnerResult { launchSecondaryWindow(activity, url) }
             }
         } else if (kind == "close" && !isPrimaryWindow) {
-            activity.runOnUiThread { activity.finishAndRemoveTask() }
+            activity.postOwnerResult { activity.finishAndRemoveTask() }
         }
     }
 }

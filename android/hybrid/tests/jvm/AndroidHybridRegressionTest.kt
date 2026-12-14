@@ -46,6 +46,11 @@ internal fun requireThrows(label: String, block: () -> Unit) {
 object AndroidHybridRegressionTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        if (args.singleOrNull() == "owner-delivery") {
+            testOwnerDelivery()
+            println("Owner delivery passed")
+            return
+        }
         testNativeButtonCaption()
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
@@ -71,6 +76,34 @@ object AndroidHybridRegressionTest {
         testKeptSnapshotReplacement()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
+    }
+
+    // Run with "owner-delivery" on Android. The host SDK supplies only a stub queue.
+    private fun testOwnerDelivery() {
+        val thread = android.os.HandlerThread("owner-delivery")
+        thread.start()
+        try {
+            fun order(handler: android.os.Handler): List<Int> {
+                val seen = mutableListOf<Int>()
+                val done = CountDownLatch(2)
+                for (id in 1..2) {
+                    lateinit var message: android.os.Message
+                    message = android.os.Message.obtain(handler, Runnable {
+                        seen.add(if (message.isAsynchronous) id else -id)
+                        done.countDown()
+                    })
+                    requireHybridTrue(handler.sendMessage(message)) { "queue refused delivery" }
+                }
+                requireHybridTrue(done.await(2, TimeUnit.SECONDS)) { "delivery timed out" }
+                return seen
+            }
+            val looper = thread.looper
+            requireHybridEquals(listOf(-1, -2), order(android.os.Handler(looper)), "ordinary handler")
+            requireHybridEquals(listOf(1, 2), order(presentationHandler(looper)), "owner delivery")
+        } finally {
+            thread.quitSafely()
+            thread.join(2000)
+        }
     }
 
     private fun testKeptSnapshotReplacement() {

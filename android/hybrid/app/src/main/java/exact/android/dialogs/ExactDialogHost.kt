@@ -74,7 +74,7 @@ internal object DialogNative {
  *   inside the modal window while the underlying page stays hidden behind the modal backdrop.
  */
 internal class ExactDialogHost(
-    private val activity: Activity,
+    private val activity: ExactActivity,
     private val scene: SceneState,
     private val measurer: TextMeasurer,
     private val images: ImageStore,
@@ -389,7 +389,7 @@ internal class ExactDialogHost(
                 settle(onSettled)
             } else {
                 if (h != 0L) onDrainOwner()
-                activity.runOnUiThread {
+                activity.postOwnerResult {
                     if (!activity.isFinishing && !activity.isDestroyed) onSettled()
                 }
             }

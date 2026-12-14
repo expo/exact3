@@ -6,6 +6,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.MotionEvent
@@ -22,11 +24,20 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
+internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(looper)
+
 /**
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
 class ExactActivity : Activity() {
+    // One FIFO for every owner result. A pending traversal can still draw a ready scene.
+    private val presentations = presentationHandler(Looper.getMainLooper())
+
+    internal fun postOwnerResult(action: Runnable) {
+        presentations.post(action)
+    }
+
     private enum class DrainOutcome {
         IDLE,
         WITHHELD,
@@ -484,8 +495,8 @@ class ExactActivity : Activity() {
                             false
                         }
                     }
-                    runOnUiThread {
-                        if (activityDestroyed) return@runOnUiThread
+                    postOwnerResult {
+                        if (activityDestroyed) return@postOwnerResult
                         if (outcome == DrainOutcome.WITHHELD && waitSeq > 0L) {
                             deferredUiCallbacks.addLast(
                                 DeferredUiCallback(waitSeq) { onSettled(gen, accepted, queued) },
@@ -526,8 +537,8 @@ class ExactActivity : Activity() {
                             false
                         }
                     }
-                    runOnUiThread {
-                        if (activityDestroyed) return@runOnUiThread
+                    postOwnerResult {
+                        if (activityDestroyed) return@postOwnerResult
                         if (outcome == DrainOutcome.WITHHELD && waitSeq > 0L) {
                             deferredUiCallbacks.addLast(
                                 DeferredUiCallback(waitSeq) { onSettled(gen, accepted, queued) },
@@ -578,7 +589,7 @@ class ExactActivity : Activity() {
                 lo = Float.POSITIVE_INFINITY
                 hi = Float.NEGATIVE_INFINITY
             }
-            runOnUiThread {
+            postOwnerResult {
                 if (!activityDestroyed) targetCanvas.onScrollReportComplete(nodeId, hadDelta, lo, hi)
             }
         }
@@ -597,7 +608,7 @@ class ExactActivity : Activity() {
             val h = sessionHandle
             if (h != 0L) {
                 val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
-                if (wireKind == 17 && !ok) runOnUiThread { targetCanvas.rejectReorderHold() }
+                if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
                 if (settled != null) drainOwnerAndNotifyUi(settled) else drainOwner()
             }
         }
@@ -917,7 +928,7 @@ class ExactActivity : Activity() {
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )
-        if (inSafeArea && bottom.isFinite()) runOnUiThread { padSafeArea(z.copy(bottom = bottom)) }
+        if (inSafeArea && bottom.isFinite()) postOwnerResult { padSafeArea(z.copy(bottom = bottom)) }
     }
 
     // Whether the plan moved between cover and the safe area; if so the session is resized
@@ -927,7 +938,7 @@ class ExactActivity : Activity() {
         if (safe == inSafeArea) return false
         inSafeArea = safe
         resizeSession(h)
-        if (!safe) runOnUiThread { unpadSafeArea() }
+        if (!safe) postOwnerResult { unpadSafeArea() }
         return true
     }
 
@@ -978,8 +989,8 @@ class ExactActivity : Activity() {
 
     private fun dispatchSettledWaiters(ready: ArrayList<() -> Unit>) {
         if (ready.isEmpty()) return
-        runOnUiThread {
-            if (activityDestroyed) return@runOnUiThread
+        postOwnerResult {
+            if (activityDestroyed) return@postOwnerResult
             for (i in 0 until ready.size) {
                 ready[i]()
             }
@@ -1034,7 +1045,7 @@ class ExactActivity : Activity() {
         val outcome = if (h != 0L) drainOwner() else DrainOutcome.IDLE
         val curInFlight = if (h != 0L) Native.inFlightSeq(h) else 0L
         if (outcome == DrainOutcome.IDLE && curInFlight == 0L) {
-            runOnUiThread {
+            postOwnerResult {
                 if (!activityDestroyed) onUiSettled()
             }
         } else {
@@ -1093,7 +1104,7 @@ class ExactActivity : Activity() {
         }
         if (ExactClipboardWriter.selected) clipboard?.drain()
         worldPostQueue.drainOnOwner(h, worldHost) {
-            runOnUiThread {
+            postOwnerResult {
                 if (activityDestroyed || !::canvasView.isInitialized) {
                     owner.execute { worldPostQueue.clearRetryScheduled() }
                 } else {
@@ -1114,8 +1125,8 @@ class ExactActivity : Activity() {
             val rev = if (delta.size >= 13) headerBuf.long else 0L
             val gen = if (delta.size >= 13) headerBuf.int else 0
             val whole = if (delta.size >= 13) headerBuf.get().toInt() != 0 else true
-            runOnUiThread {
-                if (activityDestroyed) return@runOnUiThread
+            postOwnerResult {
+                if (activityDestroyed) return@postOwnerResult
                 canvasView.syncAccessibilityTrackingBeforeDelta()
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val applied = try {
@@ -1200,7 +1211,7 @@ class ExactActivity : Activity() {
         val withheld = Native.hasPendingRevision(h)
         if (!withheld && settledFlightSeq > 0L) {
             val releaseSeq = settledFlightSeq + 1L
-            runOnUiThread {
+            postOwnerResult {
                 if (!activityDestroyed) {
                     flushDeferredUiCallbacksThrough(releaseSeq)
                 }
@@ -1213,7 +1224,7 @@ class ExactActivity : Activity() {
         if (!withheld && settled && !reportedFullyDrawn) {
             // Kept commit-0 hydrated scene may match the live refresh identically (no scene delta
             // on refresh); still reportFullyDrawn() once initial HTTP finishes (`LLP 1240.002` D4).
-            runOnUiThread {
+            postOwnerResult {
                 if (!activityDestroyed && !reportedFullyDrawn && scene.roots.isNotEmpty()) {
                     reportedFullyDrawn = true
                     canvasView.postOnAnimation {
