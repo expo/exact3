@@ -36,6 +36,13 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
   }
   deinit { destroySharedExactApp(self, &exactApp) }
   func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    appDidFinishLaunching(self)
+    return true
+  }
+  func application(
     _ application: UIApplication, configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
@@ -44,6 +51,7 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
     return configuration
   }
 }
+@MainActor private func appDidFinishLaunching<T: UIResponder>(_: T) {}
 private func appLocation<T: UIResponder>(_: T, _ url: URL) -> String { url.absoluteString }
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {

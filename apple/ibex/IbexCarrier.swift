@@ -8,7 +8,11 @@ private final class IbexCarrierAssocKey {
 
 /// Session-owned off-main-thread host for the opt-in `ibex3` app carrier (`LLP 1208` S1, E8, P12).
 public final class IbexCarrierHost: @unchecked Sendable {
-  private let queue = DispatchQueue(label: "Exact IbexCarrier")
+  private static let bundledQueue = DispatchQueue(label: "Exact IbexCarrier.bundled")
+  private static let activeLock = NSLock()
+  private static weak var activeCarrier: IbexCarrierHost?
+
+  private let queue: DispatchQueue
   private var raw: UnsafeMutableRawPointer?
 
   private static func assocKey() -> UnsafeRawPointer {
@@ -22,10 +26,14 @@ public final class IbexCarrierHost: @unchecked Sendable {
   public static func attach(_ carrier: IbexCarrierHost?, to owner: AnyObject) {
     if let existing = attached(to: owner), existing !== carrier { existing.retire() }
     objc_setAssociatedObject(owner, assocKey(), carrier, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    activeLock.withLock { activeCarrier = carrier }
   }
 
   public static func detach(from owner: AnyObject) {
     guard let host = attached(to: owner) else { return }
+    activeLock.withLock {
+      if activeCarrier === host { activeCarrier = nil }
+    }
     host.retire()
     objc_setAssociatedObject(owner, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
@@ -83,7 +91,8 @@ public final class IbexCarrierHost: @unchecked Sendable {
     }
   }
 
-  public init(plan: Data, ibc: Data) {
+  public init(plan: Data, ibc: Data, serialQueue: DispatchQueue? = nil) {
+    queue = serialQueue ?? DispatchQueue(label: "Exact IbexCarrier")
     raw = plan.withUnsafeBytes { p in
       ibc.withUnsafeBytes { b in
         exact_ibex_carrier_create(
@@ -100,7 +109,7 @@ public final class IbexCarrierHost: @unchecked Sendable {
     guard let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
       let ibc = try? Data(contentsOf: url)
     else { return nil }
-    let carrier = IbexCarrierHost(plan: plan, ibc: ibc)
+    let carrier = IbexCarrierHost(plan: plan, ibc: ibc, serialQueue: bundledQueue)
     #if BUNDLED_SERVICES || BUNDLED_SECRETS
       if hasBundledService {
         guard let handle = carrier.raw,
@@ -166,6 +175,37 @@ public final class IbexCarrierHost: @unchecked Sendable {
   ) {
     queue.async { [self] in
       let outcome = Result { try invoke(source, args: args) }
+      DispatchQueue.main.async { completion(outcome) }
+    }
+  }
+
+  /// Invoke one bundled source export outside a screen turn (for example from a `BGAppRefreshTask`).
+  /// Reuses the live session carrier when the app is resident, or runs a short-lived bundled carrier
+  /// serialized on the same queue so token rotation and storage writes never race.
+  public static func callBundledSource(
+    _ source: String,
+    args: Data,
+    completion: @escaping @Sendable (Result<Data, Error>) -> Void
+  ) {
+    bundledQueue.async {
+      let existing = activeLock.withLock { activeCarrier }
+      if let existing, !existing.lifetime.withLock({ existing.retired }), existing.raw != nil {
+        let outcome = Result { try existing.invoke(source, args: args) }
+        DispatchQueue.main.async { completion(outcome) }
+        return
+      }
+      guard let planURL = Bundle.main.url(forResource: "hello", withExtension: "plan"),
+        let plan = try? Data(contentsOf: planURL),
+        let temporary = loadBundled(plan: plan)
+      else {
+        let err = NSError(
+          domain: "ExactIbexCarrier", code: 4,
+          userInfo: [NSLocalizedDescriptionKey: "bundled plan or bytecode unavailable"])
+        DispatchQueue.main.async { completion(.failure(err)) }
+        return
+      }
+      defer { temporary.releaseHandle() }
+      let outcome = Result { try temporary.invoke(source, args: args) }
       DispatchQueue.main.async { completion(outcome) }
     }
   }

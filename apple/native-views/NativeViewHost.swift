@@ -237,6 +237,10 @@ public final class ExactNativeFactory {
 /// Base class for an app's Swift module in `modules/apple/*.swift` (`let exactModule: ExactModule.Type = ...`).
 @MainActor
 open class ExactModule {
+  /// Called once during `application(_:didFinishLaunchingWithOptions:)`, before launch returns.
+  /// Register `BGTaskScheduler` handlers or other launch-time platform hooks here.
+  open class func didFinishLaunching() {}
+
   /// Map an incoming app URL to a route. Treat all URL components as untrusted input.
   open class func location(for url: URL) -> String { url.absoluteString }
 
