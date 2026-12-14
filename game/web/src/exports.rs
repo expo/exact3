@@ -9,6 +9,21 @@ macro_rules! calls {
     )*};
 }
 
+/// Opt into background preparation of one producer's lazy pipelines on the web.
+/// Supply its registered name and the vertex entry to start first.
+#[macro_export]
+macro_rules! export_pipeline_warmup {
+    ($producer:literal, $first:literal) => {
+        $crate::calls! {
+            pipeline_hints(s) -> u32 = {
+                let hints = s.shared().pipeline_hints($producer, $first);
+                let done = hints.map(|frame| s.encode(frame, false));
+                s.done(done)
+            };
+        }
+    };
+}
+
 /// Exports one game's plain ABI. The host keeps session pointers live,
 /// serializes calls, and borrows output unchanged until the terminal GPU reply.
 /// `export!(Game, supplied)` exports a game that supplies content (LLP 1183.004

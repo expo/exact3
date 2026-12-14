@@ -1,0 +1,20 @@
+component App
+  state title = ""
+  state saved = ""
+  state count = 0
+  action rename(v: string)
+    title = v
+  action save
+    saved = title
+    count = count + 1
+  action clear
+    title = ""
+  view
+    column gap=12 padding=24 background-color=(count == 0 ? "#e1e1e1" : "#99cc99")
+      text "Project" height=24
+      input aria-label="Project name" placeholder="Name" value=title input=rename height=48
+      button "Save" press=save height=44
+      button "Clear" press=clear height=44
+      button "Unavailable" press=save disabled=true height=44
+      text `Draft: ${title}` height=24
+      text `Saved: ${saved} (${count})` height=24

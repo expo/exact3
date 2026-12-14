@@ -39,7 +39,7 @@ pub(super) fn emit(
     arms: &[(Option<String>, Scope)],
     lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
-    let joined = crate::routes::joined(plan) && scope.component_def.is_none();
+    let joined = scope.uses_route_frames(plan);
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
     let frame = |value: &str, row_index: &str| {
@@ -161,9 +161,12 @@ pub(super) fn emit(
                 ));
             }
             let list_expr = if census.data_regions {
-                if let Some(gate) =
-                    crate::regions::data_split::tab_panel_active_expr(plan, RegionsId(id as u32))
-                {
+                if let Some(gate) = crate::regions::data_split::tab_panel_active_expr(
+                    plan,
+                    RegionsId(id as u32),
+                    scope,
+                    joined,
+                ) {
                     format!("(({gate})?{subject}:[])")
                 } else {
                     subject.to_owned()

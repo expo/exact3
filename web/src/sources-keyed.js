@@ -1,4 +1,15 @@
-function resourceKey(v){if(!['string','number','boolean'].includes(typeof v)||typeof v==='number'&&!Number.isFinite(v))throw Error('resource each key needs a string, finite number or bool');return JSON.stringify(v);}
+function resourceKey(v){
+  if(typeof v==='string'||typeof v==='boolean'||Number.isFinite(v))return JSON.stringify(v);
+  throw Error('expected a string, finite number or boolean key');
+}
+function familyRows(f){
+  if(!f)return;
+  const rows=f.members.map(i=>resources[i]);
+  f.pending=rows.some(r=>r.pending);
+  f.failed=rows.some(r=>r.failed);
+  f.failure=rows.find(r=>r.failed)?.failure||null;
+  return rows;
+}
 function gates(){
   let changed;
   do{changed=false;
@@ -26,11 +37,8 @@ function gates(){
       for(const i of left.values()){resources[i]={free:family};changed=true;}
       f.members=order;
       const state=()=>JSON.stringify([f.value,f.pending,f.failed,f.failure]);
-      const before=state(),rows=order.map(i=>resources[i]);
+      const before=state(),rows=familyRows(f);
       f.value=f.each?rows.map(r=>r.value):rows[0].value;
-      f.pending=rows.some(r=>r.pending);
-      f.failed=rows.some(r=>r.failed);
-      f.failure=rows.find(r=>r.failed)?.failure||null;
       if(before!==state())changed=true;
     });
     forced.clear();

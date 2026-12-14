@@ -1,0 +1,16 @@
+// `carousel`'s readouts (LLP 1123 C14, C33): the carousel's box lies in the content root.
+
+test "carousel states its expectations"
+  at "/safe-areas/carousel"
+  clock settle
+  expect tree has "carousel-content-root"
+
+test "carousel: the carousel's box spans the content root" on ios
+  at "/safe-areas/carousel"
+  clock settle
+  expect text "carousel-root-top-verdict" == "holds"
+  expect text "carousel-root-left-verdict" == "holds"
+  expect text "carousel-root-right-verdict" == "holds"
+  expect text "carousel-root-bottom-verdict" == "holds"
+  expect text "carousel-rail-left-verdict" == "holds"
+  expect text "carousel-rail-right-verdict" == "holds"

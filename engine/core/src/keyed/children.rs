@@ -6,9 +6,7 @@ impl Turn<'_> {
     /// Positions from the root to this node in the turn's candidate child orders.
     pub fn document_order(&self, mut id: SlotId) -> Result<Vec<u32>, CoreFault> {
         let mut order = Vec::new();
-        loop {
-            let node = self.session.layout.output(id).ok_or(CoreFault::StaleSlot)?;
-            let Some(parent) = node.parent else { break };
+        while let Some(parent) = self.session.layout.parent(id)? {
             let children = self
                 .session
                 .keyed
@@ -187,8 +185,58 @@ impl CoreSession {
             ],
         )
     }
-    pub(crate) fn detach_order(&mut self, id: SlotId) -> Result<(), CoreFault> {
-        let parent = self.layout.output(id).and_then(|r| r.parent);
+    // A list replacement retires old rows first. Stage their parent edits together
+    // before each subtree starts appending edits for its own children.
+    pub(super) fn detach_leading_rows(
+        &mut self,
+        parent: SlotId,
+        edits: &[KeyedEdit],
+    ) -> Result<usize, CoreFault> {
+        if !matches!(edits, [KeyedEdit::Delete(_), KeyedEdit::Delete(_), ..]) {
+            return Ok(0);
+        }
+        let cut = |index, remove| SpliceEdit::Replace {
+            index,
+            remove,
+            insert: Vec::new(),
+        };
+        let mut detached = 0;
+        let (mut start, mut len) = (0, 0);
+        for edit in edits {
+            let KeyedEdit::Delete(id) = *edit else { break };
+            if self.layout.parent(id) != Ok(Some(parent)) {
+                break;
+            }
+            let (index, width) = self.keyed.children(parent).remove_in_turn(id)?;
+            debug_assert_eq!(width, 1);
+            if len > 0 && index != start {
+                self.stage_children(parent, [cut(start, len)])?;
+                len = 0;
+            }
+            // In the mixed order each removal exposes its successor at the same
+            // index. The reader checks all the handles before cutting the run.
+            start = index;
+            self.stage_children(
+                parent,
+                [SpliceEdit::Require {
+                    index: start + len,
+                    handle: id,
+                }],
+            )?;
+            len += 1;
+            detached += 1;
+        }
+        if len > 0 {
+            self.stage_children(parent, [cut(start, len)])?;
+        }
+        Ok(detached)
+    }
+    pub(crate) fn detach_order(
+        &mut self,
+        id: SlotId,
+        handled_parent: Option<SlotId>,
+    ) -> Result<(), CoreFault> {
+        let parent = self.layout.parent(id).ok().flatten();
         if parent.is_none()
             && self.keyed.parents.get(id.bits()).is_none()
             && self.window(id).is_none()
@@ -197,7 +245,8 @@ impl CoreSession {
         }
         self.scratch.journal.before_keyed(&self.keyed)?;
         self.keyed.windows.remove(id.bits());
-        if let Some(p) = parent {
+        // Skip a parent whose order was staged as a run or will be cleared as it leaves.
+        if let Some(p) = parent.filter(|p| Some(*p) != handled_parent) {
             let order = self.keyed.children(p);
             let (index, remove) = order.remove_in_turn(id)?;
             self.stage_children(

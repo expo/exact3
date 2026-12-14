@@ -23,6 +23,10 @@ mod schema {
             shape(&Vec::<exact_game_web::HostRecord>::shape())
         );
         println!("export const actions = {:?};", exact_game_greybox::ACTIONS);
+        println!(
+            "export const gamepadShape = {};",
+            shape(&exact_game_web::devices::Physical::shape())
+        );
         main();
     }
 }

@@ -6,10 +6,19 @@ use crate::no_std_prelude::*;
 use crate::sides::{decode, Pass};
 use crate::*;
 #[cfg(exact_core_no_std)]
-type IdMap<K, V> = alloc::collections::BTreeMap<K, V>;
+pub(super) type IdMap<K, V> = alloc::collections::BTreeMap<K, V>;
 #[cfg(not(exact_core_no_std))]
-type IdMap<K, V> =
+pub(super) type IdMap<K, V> =
     std::collections::HashMap<K, V, std::hash::BuildHasherDefault<exact_schema::IdHasher>>;
+
+/// A walk can stop where a previous walk already reached a root.
+enum Ancestry {
+    Leaf,
+    Branch,
+    SeenFrom(u32),
+}
+
+type Upserts = IdMap<u32, Ancestry>;
 
 /// Test-only mutation seeds for W1 (refusal isolation) and W10 (excess work).
 #[cfg(test)]
@@ -21,6 +30,7 @@ pub(crate) enum ApplySeed {
     CloneReference,
     CopySides,
     RebuildCoverage,
+    /// Visit and reinstall all listed parent links.
     WalkUnchangedParents,
     /// Membership seed: tests each referring visit against the change's entry removals by a
     /// scan of the list, as the code before the removals were indexed did.
@@ -48,7 +58,7 @@ pub struct Snapshot {
     pub(crate) roots: Vec<u32>,
     pub(crate) items: IdMap<u32, Item>,
     /// Each non-root node's parent.
-    pub(crate) parents: BTreeMap<u32, u32>,
+    pub(crate) parents: IdMap<u32, u32>,
     pub(crate) sides: Sides,
     /// The content nodes of entries covered by a later entry in their outlet: inert.
     pub(crate) covered: Ids,
@@ -156,15 +166,24 @@ impl Snapshot {
         let walk_all = seed == ApplySeed::WalkUnchangedParents;
         #[cfg(not(test))]
         let walk_all = false;
-        let check = |walk| tree(self, &roots, &items, gone, walk);
+        let mut upserts = Upserts::default();
+        #[cfg(not(exact_core_no_std))]
+        upserts.reserve(items.len());
+        for i in &items {
+            let path = if i.children.is_empty() { Ancestry::Leaf } else { Ancestry::Branch };
+            if upserts.insert(i.node.node, path).is_some() {
+                return Err(format!("node {} has two records in one revision", i.node.node));
+            }
+        }
+        let mut check = |walk| tree(self, &roots, &items, &mut upserts, gone, walk);
         let parents = match check(walk_all) {
             Ok(parents) => parents,
             // A refusal names what a walk of every listed node names.
             Err(e) => return Err(check(true).err().unwrap_or(e)),
         };
-        let ids: Ids = items.iter().map(|i| i.node.node).collect();
-        let after =
-            |n: u32| ids.contains(&n) || (self.items.contains_key(&n) && !gone.contains(&n));
+        let after = |n: u32| {
+            upserts.contains_key(&n) || (self.items.contains_key(&n) && !gone.contains(&n))
+        };
         #[cfg(any(test, exact_canvas_measure))]
         let mut touched = 0usize;
         #[cfg(test)]
@@ -207,7 +226,7 @@ impl Snapshot {
             &r.removals,
             removal_mask,
             gone,
-            &ids,
+            &upserts,
             &after,
             #[cfg(any(test, exact_canvas_measure))]
             &mut touched,
@@ -220,6 +239,11 @@ impl Snapshot {
         #[cfg(test)]
         let entry_changes =
             NavigationChanges { keep_empty_top: seed == ApplySeed::KeepEmptyTop, ..entry_changes };
+        let _removed_reads = self.sides.remove_nodes(gone);
+        #[cfg(any(test, exact_canvas_measure))]
+        {
+            touched += _removed_reads;
+        }
         pass(
             &mut self.sides,
             &mut rows,
@@ -228,15 +252,25 @@ impl Snapshot {
             &mut touched,
         )?;
         self.update_navigation(entry_changes);
+        // A new generation may reuse the same parent link. Retire its old record in full.
         for g in gone {
             self.remove_item(g);
-            self.parents.remove(g);
+            if !upserts.contains_key(g) {
+                self.parents.remove(g);
+            }
         }
         for item in items {
             self.put_item(item);
         }
-        self.parents.extend(parents);
-        roots.iter().for_each(|r| _ = self.parents.remove(r));
+        #[cfg(test)]
+        self.work.count(|work| work.parent_writes += parents.len());
+        for (node, parent) in parents {
+            if let Some(parent) = parent {
+                self.parents.insert(node, parent);
+            } else {
+                self.parents.remove(&node);
+            }
+        }
         (self.roots, self.header) = (roots, *h);
         #[cfg(test)]
         if seed == ApplySeed::RebuildCoverage {
@@ -260,7 +294,7 @@ impl Snapshot {
         removals: &[Removal],
         removal_mask: u64,
         gone: &Ids,
-        ids: &Ids,
+        ids: &Upserts,
         after: &dyn Fn(u32) -> bool,
         #[cfg(any(test, exact_canvas_measure))] touched: &mut usize,
         #[cfg(test)] seed: ApplySeed,
@@ -308,7 +342,7 @@ impl Snapshot {
         };
         #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
         if let Some(index) = &self.entry_index {
-            for g in gone.iter().filter(|g| !ids.contains(g)) {
+            for g in gone.iter().filter(|g| !ids.contains_key(g)) {
                 for visit in index.referring(*g) {
                     #[cfg(test)]
                     self.work.count(|work| work.entry_reads += 1);
@@ -334,13 +368,13 @@ impl Snapshot {
     /// The core iOS / no_std catalogue keeps no entry index, so it finds a held entry that names a
     /// removed node, and is neither removed nor sent again, by reading every held entry.
     #[cfg(any(test, exact_core_no_std, all(target_os = "ios", not(exact_native))))]
-    fn held_unbound(&self, gone: &Ids, ids: &Ids, kept: impl Fn(&u64) -> bool) -> Option<u64> {
+    fn held_unbound(&self, gone: &Ids, ids: &Upserts, kept: impl Fn(&u64) -> bool) -> Option<u64> {
         let (&visit, _) = self.sides.entries.iter().find(|&(visit, (entry, _))| {
             #[cfg(test)]
             self.work.count(|work| work.entry_reads += 1);
             [entry.node, entry.outlet]
                 .iter()
-                .any(|n| *n != 0 && gone.contains(n) && !ids.contains(n))
+                .any(|n| *n != 0 && gone.contains(n) && !ids.contains_key(n))
                 && kept(visit)
         })?;
         Some(visit)
@@ -474,9 +508,19 @@ impl Snapshot {
         Ok(())
     }
 
+    /// Covered content roots for a proposed set of retained entries. Predictive Back
+    /// uses the same outlet, tab and modal rules as an applied revision.
+    pub fn covered_entry_roots(entries: impl IntoIterator<Item = Entry>) -> Ids {
+        let mut scene = Self::default();
+        for entry in entries {
+            scene.sides.entries.insert(entry.visit, (entry, String::new()));
+        }
+        scene.cover();
+        scene.covered
+    }
+
     /// In each outlet only the top entry takes input; the content of the others is covered.
     /// When the selected top has no outlet yet, its previous content stays inert until placement.
-    #[cfg(test)]
     pub(crate) fn cover(&mut self) {
         self.clear_navigation();
         if self.sides.entries.is_empty() {
@@ -488,6 +532,7 @@ impl Snapshot {
             &self.sides.entries,
             &mut self.covered,
             &mut self.modals,
+            #[cfg(test)]
             false,
         );
         #[cfg(any(exact_core_no_std, all(target_os = "ios", not(exact_native))))]
@@ -567,21 +612,18 @@ impl Snapshot {
     }
 }
 
-/// Check that each live node has one listing and reaches a root. Return the parent
-/// links to install. Keep this out of line for products that link both scene crates.
+/// Check that each live node has one listing and reaches a root. Return changed
+/// links, including promotions to roots. Keep out of line when linking both scene crates.
 #[inline(never)]
 fn tree(
     scene: &Snapshot,
     roots: &[u32],
     items: &[Item],
+    upserts: &mut Upserts,
     gone: &Ids,
     walk_all: bool,
-) -> Refused<BTreeMap<u32, u32>> {
+) -> Refused<IdMap<u32, Option<u32>>> {
     let (held_items, held_parents, held_roots) = (&scene.items, &scene.parents, &scene.roots);
-    let mut upserts = BTreeMap::new();
-    if let Some(i) = items.iter().find(|i| upserts.insert(i.node.node, *i).is_some()) {
-        return Err(format!("node {} has two records in one revision", i.node.node));
-    }
     // A frame or flag edit leaves every edge in the validated tree intact.
     if !walk_all
         && gone.is_empty()
@@ -590,74 +632,151 @@ fn tree(
             .iter()
             .all(|i| held_items.get(&i.node.node).is_some_and(|h| h.children == i.children))
     {
-        return Ok(BTreeMap::new());
+        return Ok(IdMap::default());
     }
-    let after = |n| upserts.contains_key(&n) || (held_items.contains_key(&n) && !gone.contains(&n));
-    // One sorted list of edges. Keep duplicates so the first invalid node still wins.
-    let children =
-        items.iter().flat_map(|i| i.children.iter().map(move |&c| (c, Some(i.node.node))));
-    let mut listed: Vec<_> = children.chain(roots.iter().map(|&r| (r, None))).collect();
-    listed.sort_unstable_by_key(|&(c, _)| c);
-    let changed = upserts.keys().chain(gone);
-    let held = changed.clone().filter_map(|n| held_items.get(n)).flat_map(|i| &i.children);
-    let touched: Ids =
-        held.chain(changed).chain(held_roots).copied().chain(listed.iter().map(|e| e.0)).collect();
-    let mut listed = listed.into_iter().peekable();
-    let mut by = Vec::new();
-    let held_parent = |n: &u32| {
-        #[cfg(test)]
-        scene.work.count(|sample| sample.parent_reads += 1);
-        held_parents.get(n)
-    };
-    let mut parents = BTreeMap::new();
-    for &c in &touched {
-        by.clear();
-        while let Some((_, p)) = listed.next_if(|&(n, _)| n == c) {
-            by.push(p);
+    // A root is a listing without a parent. A child of an unchanged parent
+    // keeps its listing even when it also appears in an incoming list.
+    #[derive(Default)]
+    enum Listing {
+        #[default]
+        Missing,
+        One(Option<u32>),
+        Multiple,
+    }
+    impl Listing {
+        fn add(&mut self, parent: Option<u32>) {
+            *self = match self {
+                Self::Missing => Self::One(parent),
+                _ => Self::Multiple,
+            };
         }
-        let unchanged = |p: &&u32| !upserts.contains_key(p) && !gone.contains(p);
-        let old_parent = held_parent(&c);
-        by.extend(old_parent.filter(unchanged).map(|&p| Some(p)));
-        let held = held_items.contains_key(&c) && !gone.contains(&c) && !upserts.contains_key(&c);
-        let fix = match (after(c), by.as_slice()) {
-            (true, [p]) if held && old_parent != p.as_ref() => {
+    }
+    #[derive(Default)]
+    struct Links {
+        before: Listing,
+        after: Listing,
+        removed: bool,
+    }
+    let mut links = IdMap::<u32, Links>::default();
+    #[cfg(not(exact_core_no_std))]
+    links.reserve(items.len() + gone.len());
+    for &c in held_roots {
+        links.entry(c).or_default().before = Listing::One(None);
+    }
+    for &c in roots {
+        links.entry(c).or_default().after.add(None);
+    }
+    for &p in gone {
+        links.entry(p).or_default().removed = true;
+        if !upserts.contains_key(&p) {
+            for &c in &held_items[&p].children {
+                links.entry(c).or_default().before = Listing::One(Some(p));
+            }
+        }
+    }
+    for item in items {
+        let p = item.node.node;
+        links.entry(p).or_default();
+        let mut old = held_items.get(&p).map_or(&[][..], |i| i.children.as_slice());
+        let mut new = item.children.as_slice();
+        // Equal ends keep their held links. If one of those children occurs
+        // elsewhere in the change, that link still counts as a listing.
+        if !walk_all {
+            let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+            old = &old[prefix..];
+            new = &new[prefix..];
+            let suffix = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+            old = &old[..old.len() - suffix];
+            new = &new[..new.len() - suffix];
+        }
+        for &c in old {
+            links.entry(c).or_default().before = Listing::One(Some(p));
+        }
+        for &c in new {
+            links.entry(c).or_default().after.add(Some(p));
+        }
+    }
+    #[cfg(test)]
+    scene.work.count(|sample| sample.listings += links.len());
+    let mut parents = IdMap::default();
+    let mut starts = Vec::new();
+    let mut reparented = walk_all;
+    let mut first = None;
+    for (c, mut link) in links {
+        let old_parent = match link.before {
+            Listing::One(p) if !walk_all => p,
+            _ => {
+                #[cfg(test)]
+                scene.work.count(|sample| sample.parent_reads += 1);
+                held_parents.get(&c).copied()
+            }
+        };
+        if matches!(link.before, Listing::Missing) && old_parent.is_some() {
+            link.after.add(old_parent);
+        }
+        let incoming = upserts.get(&c);
+        let held = incoming.is_none() && !link.removed && held_items.contains_key(&c);
+        let fix = match (incoming.is_some() || held, link.after) {
+            (true, Listing::Multiple) => {
+                "is listed more than once; publish its old parent and list it once"
+            }
+            (true, Listing::One(p)) if held && old_parent != p => {
                 "moved to another parent without its record; publish every moved node"
             }
-            (true, [Some(p)]) => {
-                parents.insert(c, *p);
+            (true, Listing::One(p)) => {
+                if walk_all || old_parent != p {
+                    reparented |= old_parent.is_some() && p.is_some();
+                    parents.insert(c, p);
+                    if walk_all || (p.is_some() && matches!(incoming, Some(Ancestry::Branch))) {
+                        starts.push(c);
+                    }
+                }
                 continue;
             }
-            (true, [None]) | (false, []) => continue,
-            (true, []) => "has no parent and is not a root; publish every moved node",
-            (true, _) => "is listed more than once; publish its old parent and list it once",
+            (false, Listing::Missing) => continue,
+            (true, Listing::Missing) => "has no parent and is not a root; publish every moved node",
             (false, _) => "is listed but has no record; publish it or its parent",
         };
+        if first.is_none_or(|(id, _)| c < id) {
+            first = Some((c, fix));
+        }
+    }
+    if let Some((c, fix)) = first {
         return Err(format!("node {c} {fix}"));
     }
+    // A cycle can use held links only if a held node gained a different parent.
+    reparented |= held_roots.iter().any(|r| parents.contains_key(r));
     let parent = |n| {
-        if touched.contains(&n) {
-            #[cfg(test)]
-            scene.work.count(|sample| sample.parent_reads += 1);
-            parents.get(&n)
-        } else {
-            held_parent(&n)
+        #[cfg(test)]
+        scene.work.count(|sample| sample.parent_reads += 1);
+        match parents.get(&n) {
+            Some(p) => p.as_ref(),
+            None if reparented => held_parents.get(&n),
+            None => None,
         }
     };
-    // A new cycle must include a changed edge. Its child has a record and
-    // at least one child of its own.
-    for &c in &touched {
-        if !walk_all
-            && (upserts.get(&c).is_none_or(|i| i.children.is_empty())
-                || parents.get(&c).is_none_or(|p| Some(p) == held_parent(&c)))
-        {
-            continue;
+    // Every new cycle crosses a changed edge with a non-leaf child. The held
+    // tree was valid, so even a cycle through held links revisits an upsert.
+    if walk_all {
+        starts.sort_unstable();
+        for path in upserts.values_mut() {
+            *path = Ancestry::Branch;
         }
-        let (mut at, mut steps) = (c, 0);
-        while let Some(&p) = parent(at) {
-            (at, steps) = (p, steps + 1);
-            if steps > held_items.len() + upserts.len() {
-                return Err(format!("node {c} is its own ancestor; publish one tree"));
+    }
+    for c in starts {
+        let mut at = c;
+        loop {
+            if let Some(path) = upserts.get_mut(&at) {
+                if let Ancestry::SeenFrom(start) = path {
+                    if *start == c {
+                        return Err(format!("node {c} is its own ancestor; publish one tree"));
+                    }
+                    break;
+                }
+                *path = Ancestry::SeenFrom(c);
             }
+            let Some(&p) = parent(at) else { break };
+            at = p;
         }
     }
     Ok(parents)

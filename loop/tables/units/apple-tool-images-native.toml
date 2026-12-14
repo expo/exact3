@@ -8,6 +8,6 @@ prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
 gate = false
 platform = "macos"
 
-paths = ["apple/tool/simulator-pin.json", "apple/swift/ImageLoader.swift", "apple/swift/ImageView.swift", "apple/swift/ImageHost.swift", "apple/swift/Reports.swift", "apple/swift/Applier.swift", "apple/tool/tests/images", "apple/tool/tests/images.rs", "apps/apple-images"]
+paths = ["apple/tool/simulator-pin.json", "apple/swift/ImageLoader.swift", "apple/image-pipeline/ImagePixels.swift", "apple/swift/ImageView.swift", "apple/swift/ImageHost.swift", "apple/swift/Reports.swift", "apple/swift/Applier.swift", "apple/tool/tests/images", "apple/tool/tests/images.rs", "apps/apple-images"]
 
 reason = "Each UIKit fixture builds in a private directory and creates and deletes its device before the other runs. The row uses one simulator slot. Real URLSession against delayed loopback responses checks native readbacks, pixels, mutations and decode flights that join, cancel and change scale. The report identity fixture replaces a disposed session in its slot in both simulator profiles. The product comparison runs in its own hourly row."

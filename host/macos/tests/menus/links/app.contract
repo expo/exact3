@@ -1,0 +1,19 @@
+routes nav:
+  home "/"
+  preferences "/preferences"
+
+component Links:
+  state pinned = false
+  action pin:
+    pinned = !pinned
+  view:
+    column width=360 height=240 -exact-menu-remove="minimize back" -exact-menu-keys="close-window=none":
+      if top(nav).name == "home":
+        link href="/preferences" window="reuse" aria-keyshortcuts="Meta+," width=160 height=40 testId="preferences":
+          text "Configure"
+        link href="/preferences" target="_blank" width=160 height=40 testId="fresh":
+          text "New window"
+        button -exact-menu="dock" aria-label="Pin" press=pin:
+          text (pinned ? "Pinned" : "Unpinned")
+      else:
+        text "Preferences panel"

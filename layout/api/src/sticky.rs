@@ -20,19 +20,20 @@ pub struct StickyConstraint {
     pub port: [U; 4],
     /// Top, right, bottom, left; an automatic side imposes no constraint.
     pub insets: [Option<U>; 4],
-    pub direction: Direction,
+    /// The containing block determines which inset yields on each axis.
+    pub writing: Writing,
 }
 
 impl StickyConstraint {
     pub fn offset(&self, scroll: LayoutPoint) -> LayoutPoint {
-        let axis = |i: usize, scroll, mut start: Option<U>, mut end: Option<U>, reversed| {
+        let axis = |i: usize, scroll, start: Option<U>, end: Option<U>, reversed| {
             let [lo, hi] = [self.natural[i], self.natural[i + 2]];
             let room = (self.port[i + 2] - self.port[i]) - (hi - lo);
-            if reversed {
-                start = start.map(|s| s.min(room - end.unwrap_or_default()));
-            } else {
-                end = end.map(|e| e.min(room - start.unwrap_or_default()));
-            }
+            let (start, end) = match (start, end) {
+                (Some(s), Some(e)) if reversed => (Some(s.min(room - e)), end),
+                (Some(s), Some(e)) => (start, Some(e.min(room - s))),
+                pair => pair,
+            };
             let pull = end.map_or(ZERO, |e| {
                 ((self.port[i + 2] + scroll - e) - hi)
                     .max((self.limits[i] - lo).min(ZERO))
@@ -46,16 +47,17 @@ impl StickyConstraint {
             pull + push
         };
         let [top, right, bottom, left] = self.insets;
+        let [reverse_x, reverse_y] = self.writing.reversed_physical_axes();
         LayoutPoint {
-            x: axis(0, scroll.x, left, right, self.direction == Direction::Rtl),
-            y: axis(1, scroll.y, top, bottom, false),
+            x: axis(0, scroll.x, left, right, reverse_x),
+            y: axis(1, scroll.y, top, bottom, reverse_y),
         }
     }
 }
 
 #[derive(Clone, Copy)]
 struct Context {
-    direction: Direction,
+    writing: Writing,
     scroller: Option<NodeKey>,
     port: [U; 4],
     limits: [U; 4],
@@ -64,8 +66,7 @@ struct Context {
 }
 
 impl<T: LayoutTree> LayoutJob<T> {
-    /// An owned snapshot, taken before any later write to the accepted tree.
-    /// Public for tests.
+    /// Tests can retain this snapshot of the accepted tree across later writes.
     pub fn sticky_constraints(
         &self,
         viewport: LayoutSize,
@@ -84,7 +85,6 @@ impl<T: LayoutTree> LayoutJob<T> {
         let root = self
             .accepted_root()
             .ok_or(LayoutRefusal::UnsupportedSpace)?;
-        let arena = self.arena();
         let tree = self.tree();
         let accepted = read(root);
         if !tree.contains(accepted.node) || accepted.key.1 != tree.epoch(accepted.node) {
@@ -92,7 +92,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
         let viewport = [ZERO, ZERO, viewport.width, viewport.height];
         let initial = Context {
-            direction: tree.style(accepted.node).writing.direction,
+            writing: tree.style(accepted.node).writing,
             scroller: None,
             port: viewport,
             limits: viewport,
@@ -133,7 +133,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                     tree.calc_table(),
                 )?;
                 let [x, y, right, bottom] = context.limits;
-                let basis = arena.space(f.key.0).percent_basis[0];
+                let basis = self.arena().space(f.key.0).percent_basis[0];
                 let [t, r, b, l] = resolve_lengths(style.margin, [basis; 4], tree.calc_table())?
                     .map(Option::unwrap_or_default);
                 records.insert(
@@ -146,12 +146,12 @@ impl<T: LayoutTree> LayoutJob<T> {
                         limits: [x + l, y + t, right - r, bottom - b],
                         port: context.port,
                         insets,
-                        direction: context.direction,
+                        writing: context.writing,
                     },
                 );
                 context.nested_sticky = true;
             }
-            context.direction = style.writing.direction;
+            context.writing = style.writing;
             if style.establishes_columns() {
                 context.excluded = Some("sticky-columns");
             }
@@ -185,7 +185,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             }
             stack.extend(f.children.iter().map(|child| {
                 (
-                    child.fragment,
+                    self.published_child(child.fragment),
                     LayoutPoint {
                         x: origin.x + child.offset.x,
                         y: origin.y + child.offset.y,

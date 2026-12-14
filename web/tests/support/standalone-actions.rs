@@ -1,4 +1,6 @@
 use crate::{census::Census, prepare_checked, Build};
+use exact_core_plan::{ActionError, ReadSite, Trap};
+use exact_engine_api::Engine;
 use exact_kernel_style::{Dimension, NodeType, PropId};
 use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, SlotsId};
 use serde_json::{json, Value};
@@ -97,7 +99,17 @@ fn read_case_with(
     let (plan, _) = checked(true);
     let boot = || Runner::boot(plan.clone(), (), Default::default(), "/");
     let boot_result = boot();
-    let boot_error = boot_result.as_ref().err().map(|e| refusal(e));
+    let boot_error = boot_result.as_ref().err().map(|e| {
+        // A failed mount has no engine log. Its refusal detail names the reader.
+        let mut reason = refusal(e);
+        if let Some((name, _)) = e
+            .split_once("derive ")
+            .and_then(|(_, detail)| detail.split_once(": "))
+        {
+            reason["name"] = json!(name);
+        }
+        reason
+    });
     let boot_diagnostic = boot_result
         .as_ref()
         .err()
@@ -162,6 +174,24 @@ fn read_case_with(
             Ok(_) => "accepted".into(),
             Err(error) => {
                 turn_refusal = refusal(&error);
+                let engine = &runner.engine;
+                if let Some(cause) = engine.action_refusal(engine.next_turn_index()) {
+                    match &cause.error {
+                        ActionError::NonFiniteValue { name }
+                        | ActionError::NonFiniteDerive { name } => {
+                            turn_refusal = json!({"reason": "NonFiniteValue", "name": name});
+                        }
+                        ActionError::StringTooLong { name } => turn_refusal["name"] = json!(name),
+                        ActionError::Trap(Trap::Reader {
+                            site: ReadSite::Derive(id),
+                            ..
+                        }) => {
+                            turn_refusal["name"] =
+                                json!(plan.str(plan.derives[id.0 as usize].name));
+                        }
+                        _ => {}
+                    }
+                }
                 error
             }
         },
@@ -1163,11 +1193,11 @@ fn standalone_action_settlement_work_follows_the_edited_field() {
                 seeded["event"]["seed"] = json!(true);
                 seeded["publications"].as_array_mut().unwrap().truncate(1);
                 let publication = &mut seeded["publications"][0]["html"];
-                let anchor = "n._heard=undefined;n.value=n.model;";
+                let anchor = "writeTextarea(n,n.model);";
                 *publication = json!(crate::events::replace_once(
                     publication.as_str().unwrap(),
                     anchor,
-                    &anchor.replace("n.value=n.model;", "n.value=n.model;n.value=n.model;"),
+                    &format!("{anchor}n.value=n.model;"),
                 )
                 .unwrap());
                 records.push(seeded);
@@ -1252,7 +1282,7 @@ fn standalone_actions_match_recorded_turns() {
             json!(["false"]),
             json!(["false"]),
             OPTION_CHECK,
-            r#"write(1,finite((!equal(p0,p0)),"flag"));"#,
+            r#"write(1,(!equal(p0,p0)));"#,
         ),
         (
             unused_local,

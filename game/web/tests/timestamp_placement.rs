@@ -231,6 +231,39 @@ fn device_events_place_across_multi_tick_frame_and_clamp_late_inputs() {
 }
 
 #[test]
+fn deferred_payloads_keep_clock_order_until_a_successful_load() {
+    use std::{cell::RefCell, rc::Rc};
+    type Sample = (Rc<RefCell<Vec<u8>>>, u8);
+    let mut session = make_session();
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let enqueue = |s: &mut Session, at, value: u8| {
+        let sample: Sample = (Rc::clone(&delivered), value);
+        s.enqueue_deferred(at, sample, |_, payload| {
+            let (log, value) = *payload.downcast::<Sample>().unwrap();
+            log.borrow_mut().push(value);
+            Ok(())
+        });
+    };
+    assert_eq!(session.save(), 0);
+    let save = session.output.clone();
+    enqueue(&mut session, 2.0, 2);
+    enqueue(&mut session, 1.0, 1);
+    enqueue(&mut session, 2.0, 3);
+    session.bytes.clear();
+    assert_ne!(session.load(), 0);
+    assert!(delivered.borrow().is_empty());
+    session.flush_queued().unwrap();
+    assert_eq!(*delivered.borrow(), [1, 2, 3]);
+
+    enqueue(&mut session, 3.0, 4);
+    session.bytes = save;
+    assert_eq!(session.load(), 0);
+    session.flush_queued().unwrap();
+    assert_eq!(*delivered.borrow(), [1, 2, 3]);
+    assert_eq!(Rc::strong_count(&delivered), 1);
+}
+
+#[test]
 fn recoverable_refusal_requeues_remaining_queued_device_events_in_live_and_flush() {
     let mut s = make_session();
     let mut bindings = Bindings::new();
@@ -293,17 +326,24 @@ fn recoverable_refusal_requeues_remaining_queued_device_events_in_live_and_flush
         "KeyL release after refusal was dropped, leaving key stuck held"
     );
 
-    // 2. flush_queued path (via advance): non-finite motion followed by Focus(false) must preserve Focus(false).
+    // A refused flush leaves focus loss and the subsequent page press queued in order.
     s.stamp(105.0);
     assert_eq!(devices::motion(&mut s, [f64::INFINITY, 0.0]), 0);
     s.stamp(106.0);
     assert_eq!(devices::focus(&mut s, false), 0);
+    s.stamp(107.0);
+    s.bytes = b"post".to_vec();
+    assert_eq!(devices::action(&mut s, true), 0);
     assert_eq!(
         s.advance(1),
         1,
         "flush_queued must refuse non-finite motion"
     );
+    let post = exact_game_session::Held::Action("post".into());
+    assert!(!s.shared().held().contains(&post));
     assert_eq!(s.advance(1), 0, "remaining Focus(false) must flush cleanly");
+    assert!(s.shared().held().contains(&post));
+    assert_eq!(log_of(&s).last().unwrap().1, "post");
     // Because Focus(false) released held KeyL, pressing KeyL again emits a new "late" edge.
     s.bytes = b"KeyL".to_vec();
     assert_eq!(devices::key(&mut s, true), 0);

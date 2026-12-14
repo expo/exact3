@@ -41,6 +41,7 @@ describe('the seed table', () => {
 });
 
 describe('the protocol and its owners', () => {
+  const diagnostics = { development: ['development'], frames: ['watchFrames', 'frameStats'] };
   const table = { start: { id: 'integer' }, sound: { id: 'integer', value: 'any', '@capability': 'sound' } };
   test('a page carries the messages no capability owns and those of its capabilities', () => {
     assert.deepEqual(protocolOf(table), { start: { id: 'integer' } });
@@ -50,12 +51,15 @@ describe('the protocol and its owners', () => {
     const all = JSON.parse(await readFile('game/web/messages.json', 'utf8'));
     assertMessagesCovered(all);
     const base = Object.keys(all).filter(name => !all[name]['@capability']);
-    const ran = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'], devices: ['device', 'rebind'], pointerLock: ['pointerWanted'] };
+    const ran = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], ...diagnostics, devices: ['device', 'rebind'], pointerLock: ['pointerWanted'] };
     assertMessagesRun(all, ran);
     const chime = { ...all, chime: { id: 'integer', '@capability': 'sound' } };
     assert.throws(() => assertMessagesRun(chime, ran), /messages no page ran: chime/);
     assert.throws(() => assertMessagesRun(all, { ...ran, '': [...base, 'sound'], sound: [] }), /messages no page ran: sound/);
-    assert.throws(() => assertMessagesRun(all, { ...ran, development: [] }), /messages no page ran: development/);
+    for (const [owner, names] of Object.entries(diagnostics)) for (const name of names) {
+      const missing = { ...ran, [owner]: names.filter(message => message !== name) };
+      assert.throws(() => assertMessagesRun(all, missing), new RegExp(`messages no page ran: ${name};`));
+    }
     assert.throws(() => assertMessagesRun(all, { ...ran, pointerLock: [] }), /messages no page ran: pointerWanted/);
     // And one with no driver at all.
     assert.throws(() => assertMessagesCovered(chime, messageDrivers), /every message in messages.json must have a round-trip check/);
@@ -63,7 +67,7 @@ describe('the protocol and its owners', () => {
   test('a capability run by the check of a game is named with that check, which runs it and holds the law', async () => {
     const all = JSON.parse(await readFile('game/web/messages.json', 'utf8'));
     const base = Object.keys(all).filter(name => !all[name]['@capability']);
-    const fixtures = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'] };
+    const fixtures = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], ...diagnostics };
     assertMessagesRun(all, fixtures, Object.keys(RUN_BY_A_GAME));
     // Seed: the fixture check without the names of what a game's check runs.
     assert.throws(() => assertMessagesRun(all, fixtures), /messages no page ran: device, pointerWanted, rebind/);
@@ -150,3 +154,44 @@ describe('the game module a page build reads', () => {
   });
 });
 
+
+test('only the check page requests the player counters and copies the worker ledger', async () => {
+  const { soundCheck } = await import('./inject.mjs');
+  const { compile } = await import('./lifecycle-cases.mjs');
+  const sources = { './sound.mjs': await readFile('game/web/sound.mjs', 'utf8'), './sound-worker.mjs': await readFile('game/web/sound-worker.mjs', 'utf8') };
+  const checked = soundCheck(sources);
+  const words = new BigUint64Array([1n, 2n, 3n, 4n, 5n]);
+  let reads = 0;
+  const wasm = { memory: words, sound_new() {}, sound_open() {}, sound_count: (_, i) => BigInt(i), sound_keys: () => { reads++; return 0; }, sound_keys_len: () => words.length };
+  const worker = src => compile(src, {}, 'worker')(wasm, 1, 60);
+  worker(sources['./sound-worker.mjs']).message({ open: 48000 });
+  assert.equal(reads, 0, 'opening a game should leave the ledger in Wasm');
+  const snapshot = worker(checked['sound-worker.mjs']).message({});
+  assert.deepEqual(snapshot.keys, ['1:2:3:4:5']);
+  assert.equal(snapshot.paused, 3);
+
+  const env = {
+    AudioWorkletNode: class {
+      port = { postMessage: ({ count }) => {
+        const values = Array.from({ length: 34 }, (_, i) => String(i));
+        if (count) this.port.onmessage({ data: { count, values: { values } } });
+      } };
+      connect() {}
+    },
+    MessageChannel: class {
+      port1 = {};
+      port2 = {};
+    },
+  };
+  for (const [source, check] of [[sources['./sound.mjs'], false], [checked['sound.mjs'], true]]) {
+    const mixer = compile(source, env, 'mixer');
+    const { node } = await mixer({ audioWorklet: { addModule() {} } }, null, [], 60, true, async () => 'bad batch');
+    let refusal;
+    node.onrefused = text => { refusal = text; };
+    node.port.onmessage({ data: { refused: Uint8Array.of(1), length: 1 } });
+    await Promise.resolve();
+    assert.equal(refusal, 'bad batch');
+    if (check) assert.equal((await node.counts()).digest, 14n);
+    else assert.equal(node.counts, undefined);
+  }
+});

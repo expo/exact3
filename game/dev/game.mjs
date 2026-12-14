@@ -1,6 +1,4 @@
-// The tool a game's launcher runs (LLP 1183.009 O4): `game new <dir> [--starter <kind>]
-// [--member]`, and from a game's directory `test [filter]`, `prove`, `ship`, `engine --at
-// <path>`, `engine <commit>` and `guide`. A refusal is one line with its fix, and exit 2.
+// A game's launcher runs this tool (LLP 1183.009 O4). A refusal prints its fix and exits 2.
 import { assertBunVersion } from '../web/bun-pin.mjs';
 import { BODIES, main } from './tool.mjs';
 import { Refusal } from './line.mjs';

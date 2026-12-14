@@ -153,6 +153,9 @@ pub struct Command {
     /// Development-only `O14` stdio reload controller (`LLP 1183.009`, `LLP 1229` D4 Slice 3).
     #[cfg(debug_assertions)]
     pub reload_stdio: bool,
+    /// All ticks in a grouped inspection, including the final `ticks` target.
+    #[cfg(debug_assertions)]
+    pub capture_at: Vec<u64>,
 }
 
 const USAGE: &str = "fix: use --held [--window] [--ticks N] [--input FILE] [--screenshot PNG] [--report JSON] [--frames FILE] [--hash] [--save FILE] [--load FILE], --offscreen, --seconds T, --size WxH, --scale S";
@@ -161,6 +164,7 @@ impl Command {
     /// Reads the arguments after the program's name; refuses an unknown one.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
         let (mut c, mut args) = (Command::default(), args.into_iter());
+        let mut ticks = None;
         while let Some(flag) = args.next() {
             let bad = || format!("{flag} needs a value it can read; {USAGE}");
             let mut value = || args.next().ok_or_else(bad);
@@ -180,7 +184,13 @@ impl Command {
                 }
                 #[cfg(debug_assertions)]
                 "--reload-stdio" => c.reload_stdio = true,
-                "--ticks" => c.ticks = value()?.parse().map_err(|_| bad())?,
+                #[cfg(debug_assertions)]
+                "--capture-at" if c.capture_at.is_empty() => {
+                    for tick in value()?.split(',') {
+                        c.capture_at.push(tick.parse().map_err(|_| bad())?);
+                    }
+                }
+                "--ticks" => ticks = Some(value()?.parse().map_err(|_| bad())?),
                 "--input" => c.input = Some(value()?.into()),
                 "--screenshot" => c.screenshot = Some(value()?.into()),
                 "--report" => c.report = Some(value()?.into()),
@@ -197,6 +207,25 @@ impl Command {
                 _ => return Err(format!("{flag} is not an option; {USAGE}")),
             }
         }
+        #[cfg(debug_assertions)]
+        if let Some(&last) = c.capture_at.last() {
+            if ticks.is_some() || c.capture_at.windows(2).any(|w| w[0] >= w[1]) {
+                return Err("--capture-at supplies all ticks; fix: omit --ticks and list distinct ticks in increasing order".into());
+            }
+            ticks = Some(last);
+            if !c.held
+                || !c.hash
+                || c.screenshot.is_none()
+                || c.window
+                || c.reload_stdio
+                || c.load.is_some()
+                || c.save.is_some()
+                || c.frames.is_some()
+            {
+                return Err("--capture-at is for grouped inspection; fix: use --held --hash --screenshot without a window, reload, save, load or frame recording".into());
+            }
+        }
+        c.ticks = ticks.unwrap_or_default();
         let script =
             c.ticks > 0 || c.input.is_some() || c.screenshot.is_some() || c.report.is_some();
         let script = script || c.frames.is_some();

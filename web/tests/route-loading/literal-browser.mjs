@@ -61,10 +61,15 @@ export function pressModule(out) {
   assert.equal(paths.size, 1, 'one press loader serves the publication');
   return [...paths][0];
 }
-// A seeded press loader, served at its own path, with `seal` naming its digest in a document.
 export function seedPress(out, edit) {
-  const path = pressModule(out), body = edit(readFileSync(join(out, path), 'utf8'));
-  assert.notEqual(body, readFileSync(join(out, path), 'utf8'), 'the seed changes the press loader');
+  return seedChunk(out, pressModule(out), edit);
+}
+
+// Keep the module address and bind only the seeded document to the edited bytes.
+export function seedChunk(out, path, edit) {
+  const source = readFileSync(join(out, path), 'utf8');
+  const body = edit(source);
+  assert.notEqual(body, source, 'the seed changes the module');
   const digest = chunkDigest(body);
   return {path, body, seal: html => reseal(html, path, digest) ?? html};
 }

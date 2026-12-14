@@ -376,4 +376,12 @@ fn music_bridge_renders_combined_player_and_exm1_stream() {
         peak > 0.1,
         "MusicBridge must produce combined audio (peak={peak})"
     );
+
+    player.set_master_volume(0).unwrap();
+    bridge.render_mixed(&mut player, 800, make_queue, &mut out);
+    assert!(out[..480].iter().any(|&x| x != 0.0));
+    assert!(
+        out[480..].iter().all(|&x| x == 0.0),
+        "mute covers music and effects"
+    );
 }

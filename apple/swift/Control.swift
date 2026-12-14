@@ -1,7 +1,7 @@
 import UIKit
 
 // Control descendants remain inspectable; only UIKit draws the control's label.
-final class ControlLabel: UILabel {
+class ControlLabel: UILabel {
   override func didMoveToSuperview() {
     super.didMoveToSuperview()
     setNeedsDisplay()

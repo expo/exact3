@@ -1,0 +1,31 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, frameBottom, safe from "./readouts.contract"
+
+// `nav-toolbar` (LLP 1123 C11b): a bottom toolbar projected from the route's content, its row last in the route's
+// column (`toolbarPlacement="bottom"`). On iOS its buttons are the controller's toolbar items, and the toolbar is bar
+// chrome: it enters the band through `safeAreaInsets`, like the navigation bar, so the content root ends above it. On
+// an iPhone the route hides the tablist, as a pushed route that shows a toolbar does (AN1).
+component NavToolbarScreen
+  props
+    routeKey: string
+  state taps = 0
+  resource last = exactGeometry("nav-toolbar-last") as shape BoxGeometry
+  resource root = exactGeometry("nav-toolbar-root") as shape BoxGeometry
+  action press
+    taps = taps + 1
+  view
+    column navigationKey=routeKey navigationScroll="nav-toolbar-scroll" id="nav-toolbar-root" class=Route testId="nav-toolbar-root"
+      header testId="nav-toolbar-header"
+        text "Toolbar" role="heading" aria-level=2
+      scroll id="nav-toolbar-scroll" flex=1 min-height=0 testId="nav-toolbar-scroll"
+        column padding=16 gap=8
+          text "The toolbar's buttons are the route's toolbar items. The band's bottom holds the toolbar, so the content root ends above it, and the scroller's last row rests above it."
+          Reading(id="nav-toolbar-taps", label="Presses", value=`${taps}`)
+          ContentRoot(id="nav-toolbar-root", name="nav-toolbar")
+          for n in range(16) key=n
+            text `Row ${n + 1}` font-variant-numeric="tabular-nums" padding-top=12 padding-bottom=12
+          column id="nav-toolbar-last" testId="nav-toolbar-last"
+            Expect(id="nav-toolbar-last-observes", says="The scroller's last box observes no safe area at the bottom: the scroller's inset takes the band", got=safe(last, "bottom"), want=some(0))
+      row role="toolbar" toolbarPlacement="bottom" testId="nav-toolbar-tools"
+        spacer
+        button press=press testId="nav-toolbar-press"
+          text "Press"

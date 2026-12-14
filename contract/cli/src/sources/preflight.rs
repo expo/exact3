@@ -290,9 +290,10 @@ impl Loader<'_, '_> {
             names.extend(wrist.map(|watch| watch.component.clone()));
             (primary || wrist.is_none(), names)
         };
+        let clipboard = crate::preflight::lists_package(&manifest, "@exact/clipboard");
         let calls = src.map_or_else(BTreeSet::new, |src| {
             let (primary, names) = roots(key);
-            self.load_for_admission(key, src, primary, &names, data_module)
+            self.load_for_admission(key, src, primary, &names, data_module, clipboard)
         });
         let mut other_results = Vec::new();
         let mut roster_complete = self.complete();
@@ -336,6 +337,7 @@ impl Loader<'_, '_> {
                             primary,
                             &names,
                             Some(&app_root.join("app.ts")),
+                            clipboard,
                         );
                         let complete = loader.complete();
                         let borrowed_pkgs = loader.packages(&calls);
@@ -530,6 +532,7 @@ impl Loader<'_, '_> {
         primary: bool,
         roots: &[String],
         data_module: Option<&Path>,
+        clipboard: bool,
     ) -> BTreeSet<String> {
         self.keep_going = true;
         if let Err(errors) = self.load_source(key, src, 0) {
@@ -566,7 +569,27 @@ impl Loader<'_, '_> {
         if self.units.len() != before {
             imports = self.admission_scopes();
         }
-        let calls = self.operations(imports.as_ref(), &roots, &reached);
+        let (mut calls, writes_clipboard) =
+            self.operations(imports.as_ref(), &roots, &reached, clipboard);
+        if writes_clipboard {
+            let before = self.units.len();
+            match self.load_clipboard_writer() {
+                Ok(unit) => {
+                    if self.units.len() != before {
+                        imports = self.admission_scopes();
+                        calls = self.operations(imports.as_ref(), &roots, &reached, false).0;
+                    }
+                    if let Some((unique, _)) = &imports {
+                        match unique[unit].get(&(super::Kind::Call, "writeText".into())) {
+                            Some(name) => { calls.insert(name.clone()); }
+                            None => self.edge_errors.push(super::name_error("contract-use-declaration",
+                                "The installed clipboard declaration has no `writeText` operation. Restore the SDK declaration.".into(), Default::default())),
+                        }
+                    }
+                }
+                Err(errors) => self.edge_errors.extend(errors),
+            }
+        }
         self.imports = imports;
         self.keep_going = false;
         let sources = &self.sources;
@@ -576,6 +599,32 @@ impl Loader<'_, '_> {
             }
         }
         calls
+    }
+
+    /// The built-in command uses the SDK writer even without a named Contract import.
+    fn load_clipboard_writer(&mut self) -> Result<usize, Vec<CompileError>> {
+        let name = "@exact/clipboard";
+        let span = Default::default();
+        let resolved = crate::resolve::resolve_within_in(
+            self.cx.policy.as_mut(),
+            name,
+            self.app_root,
+            &Origin::App,
+            self.app_root,
+            &mut self.sources.consulted,
+            true,
+        )
+        .map_err(|(id, message)| vec![super::name_error(id, message, span)])?;
+        if !matches!(resolved.origin, Origin::Pinned(_)) {
+            return Err(vec![super::name_error("contract-use-declaration",
+                "`copyText` requires the SDK clipboard writer. Import the installed package's write operation to use it.".into(), span)]);
+        }
+        self.load_resolved(
+            resolved,
+            crate::module_targets::PackageStep::data(name, String::new()),
+            "the clipboard writer used by `copyText`",
+            span,
+        )
     }
 
     fn admission_scopes(&mut self) -> Option<ImportScopes> {
@@ -658,13 +707,15 @@ impl Loader<'_, '_> {
         imports: Option<&ImportScopes>,
         roots: &BTreeSet<(usize, usize)>,
         reached: &BTreeSet<(usize, usize)>,
-    ) -> BTreeSet<String> {
+        clipboard: bool,
+    ) -> (BTreeSet<String>, bool) {
+        let mut writes_clipboard = false;
         let mut calls = BTreeSet::new();
-        if self.package_metadata.is_empty() {
-            return calls;
+        if !clipboard && self.package_metadata.is_empty() {
+            return (calls, false);
         }
         let Some(entry) = self.units.first_mut() else {
-            return calls;
+            return (calls, false);
         };
         let mut routing = File {
             routes: entry.file.routes.take(),
@@ -689,13 +740,20 @@ impl Loader<'_, '_> {
                     .map(move |m| scoped(imports, unit, super::Kind::Call, &m.name).to_owned())
             })
             .collect();
+        let clipboard_aliases: BTreeSet<_> = (0..self.units.len())
+            .filter(|&unit| clipboard && self.names_module(unit, "copyText"))
+            .collect();
         for &(unit, index) in reached {
             let loaded = &mut self.units[unit];
             let component = &mut loaded.file.components[index];
-            let names = |unit, component: &mut contract_syntax::Component| {
-                contract_syntax::scope::component_sources(component)
-                    .into_iter()
-                    .map(move |call| scoped(imports, unit, super::Kind::Call, &call).to_owned())
+            let mut names = |unit: usize, component: &mut contract_syntax::Component| {
+                let shadowed = clipboard_aliases.contains(&unit)
+                    || component.actions.iter().any(|a| a.name == "copyText");
+                contract_syntax::scope::component_sources_with_commands(component, |name| {
+                    writes_clipboard |= clipboard && name == "copyText" && !shadowed;
+                })
+                .into_iter()
+                .map(move |call| scoped(imports, unit, super::Kind::Call, &call).to_owned())
             };
             calls.extend(names(unit, component));
             if roots.contains(&(unit, index)) && !events.is_empty() {
@@ -718,7 +776,7 @@ impl Loader<'_, '_> {
                 }
             }
         }
-        calls
+        (calls, writes_clipboard)
     }
 
     fn package_records(

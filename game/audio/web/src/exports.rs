@@ -19,6 +19,8 @@ macro_rules! exports {
             player_open(p: &mut $crate::Player) -> u32 = p.$open();
             player_push(p: &mut $crate::Player, arrived: u64) -> u32 = p.push(arrived);
             player_pause(p: &mut $crate::Player, bits: u32) -> () = p.paused = bits;
+            player_volume(p: &mut $crate::Player, level: u16) -> u32 =
+                u32::from(p.set_master_volume(level).is_err());
             player_clock(p: &mut $crate::Player, held: u32) -> () = p.held = held != 0;
             // The next block: `frames` left, then `frames` right.
             player_render(p: &mut $crate::Player, frames: u32) -> *const f32 = {

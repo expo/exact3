@@ -64,6 +64,12 @@ fn vector_mismatches(vectors: &Json) -> Vec<String> {
     let mut mismatches = Vec::new();
     for v in vectors["html"].as_array().unwrap() {
         let got = sanitize_html(v["input"].as_str().unwrap()).unwrap();
+        if let Some(plain) = v["plain"].as_str() {
+            let actual = sanitize::plain_text(&got);
+            if actual != plain {
+                mismatches.push(format!("plain {:?}: got {actual:?}", v["name"]));
+            }
+        }
         if got != v["output"].as_str().unwrap() {
             mismatches.push(format!("html {:?}: got {got:?}", v["name"]));
         }
@@ -311,7 +317,7 @@ fn c_abi_refuses_null_arguments_and_names_every_status() {
 }
 
 #[test]
-fn read_text_returns_clipboard_text_record_shape_and_reducer_matches() {
+fn read_text_returns_clipboard_text_record_shape() {
     let s = schema();
     s.validate().unwrap();
     let shape = s
@@ -377,7 +383,10 @@ fn read_text_returns_clipboard_text_record_shape_and_reducer_matches() {
         "{}",
         rust.content
     );
+}
 
+#[test]
+fn reducer_reads_only_the_current_clipboard_item() {
     let reducer = ClipboardReducer;
     let env = StepEnv {
         now_ms: 0,
@@ -386,48 +395,64 @@ fn read_text_returns_clipboard_text_record_shape_and_reducer_matches() {
         grants: ["clipboard.read".into(), "clipboard.write".into()].into(),
         binding: exact_module_door::Binding::Double,
     };
-    let state = reducer.initial_state();
-    let (state, effects) = reducer.step(
-        &state,
-        &ReducerInput::Call {
-            request_id: 1,
-            operation: "readText".into(),
-            args: BTreeMap::new(),
-        },
-        &env,
+    let mut state = reducer.initial_state();
+    let mut id = 0;
+    let mut call = |op: &str, args: BTreeMap<String, Json>| {
+        id += 1;
+        let (next, effects) = reducer.step(
+            &state,
+            &ReducerInput::Call {
+                request_id: id,
+                operation: op.into(),
+                args,
+            },
+            &env,
+        );
+        state = next;
+        let [ReducerEffect::Reply { request_id, result }] = effects.as_slice() else {
+            panic!("{op} returned {effects:?}")
+        };
+        assert_eq!(*request_id, id);
+        result.clone()
+    };
+    let arg = |name: &str, value| BTreeMap::from([(name.to_owned(), value)]);
+    assert_eq!(call("readText", BTreeMap::new()), Ok(json!({"text": null})));
+    assert_eq!(
+        call("writeText", arg("text", json!("first"))),
+        Ok(Json::Null)
     );
     assert_eq!(
-        effects,
-        vec![ReducerEffect::Reply {
-            request_id: 1,
-            result: Ok(json!({ "text": null })),
-        }]
+        call("readText", BTreeMap::new()),
+        Ok(json!({"text": "first"}))
     );
-    let (state, _) = reducer.step(
-        &state,
-        &ReducerInput::Call {
-            request_id: 2,
-            operation: "writeText".into(),
-            args: BTreeMap::from([("text".into(), json!("hello"))]),
-        },
-        &env,
+    let html = json!("<b>Fish &amp; chips</b>");
+    assert_eq!(call("writeHtml", arg("html", html.clone())), Ok(html));
+    assert_eq!(
+        call("readText", BTreeMap::new()),
+        Ok(json!({"text": "Fish & chips"}))
     );
-    let (_, effects) = reducer.step(
-        &state,
-        &ReducerInput::Call {
-            request_id: 3,
-            operation: "readText".into(),
-            args: BTreeMap::new(),
-        },
-        &env,
+    let oversized = Json::String("a".repeat(MAX_CLIPBOARD_BYTES + 1));
+    assert_eq!(
+        call("writeText", arg("text", oversized)),
+        Err("PAYLOAD_TOO_LARGE".into())
     );
     assert_eq!(
-        effects,
-        vec![ReducerEffect::Reply {
-            request_id: 3,
-            result: Ok(json!({ "text": "hello" })),
-        }]
+        call("writePng", arg("png", json!([0]))),
+        Err("INVALID_PNG".into())
     );
+    assert_eq!(
+        call("readText", BTreeMap::new()),
+        Ok(json!({"text": "Fish & chips"}))
+    );
+    assert_eq!(
+        call(
+            "writePng",
+            arg("png", json!(vector_png(&vectors()["png"][0])))
+        ),
+        Ok(Json::Null)
+    );
+    assert_eq!(call("readText", BTreeMap::new()), Ok(json!({"text": null})));
+    assert_eq!(state.session, json!({"text": null, "html": null}));
 }
 
 #[test]

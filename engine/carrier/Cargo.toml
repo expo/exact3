@@ -12,8 +12,15 @@ exact-engine-api = { path = "../api" }
 exact-logic-abi = { path = "../../logic/abi" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "1"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "0.4"
+miow = "0.6.1"
 
 [dev-dependencies]
+tempfile = "3"
 exact-canvas-fixture = { path = "tests/fixtures/rectangle" }
 serde_json = "1"
 

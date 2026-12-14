@@ -322,8 +322,7 @@ fn a_cycle_read_twice_a_level_is_refused_in_moments() {
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
-/// A chain of names past 256 is refused where it passes, not followed until the stack runs
-/// out.
+/// Refuse a chain at the depth limit and keep the direct reads of each accepted alias.
 #[test]
 fn a_long_chain_of_names_is_refused_before_the_stack_runs_out() {
     let n = 5000;
@@ -336,13 +335,16 @@ fn a_long_chain_of_names_is_refused_before_the_stack_runs_out() {
         &ids[..ids.len().min(4)]
     );
     assert!(took < Duration::from_secs(5), "{took:?}");
-    // 500 deep folds, on a test thread's 2 MB stack: the bound is short of
-    // the stack, and past the importers' 256 links.
-    let ok: Vec<String> = (0..500)
-        .map(|k| format!("  b{k} = b{}", k + 1))
-        .chain(["  b500 = 4px".to_string()])
-        .collect();
-    assert_eq!(refused(&theme(&ok)).0, Vec::<&str>::new());
+    let aliases: Vec<String> = (0..500).map(|k| format!("  b{k} = b{}", k + 1)).collect();
+    for value in ["4px", "base.gap", "#123456", "3"] {
+        let src = format!("{}  b500 = {value}\n", theme(&aliases));
+        let checked = check(&src, &based()).unwrap();
+        let first = &checked.tokens[1];
+        let last = checked.tokens.last().unwrap();
+        assert_eq!(first.names, ["b1"]);
+        assert_eq!(first.values, last.values);
+        assert_eq!(first.bases, last.bases);
+    }
     const { assert!(exact_forma::MAX_REFERENCE_DEPTH > 500) };
 }
 

@@ -29,6 +29,7 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
         // @ref LLP 1093 §1
         "columns" => &[ColumnWidth, ColumnCount],
         "column-rule" => &[ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor],
+        "outline" => &[OutlineWidth, OutlineStyle, OutlineColor],
         "column-count" => &[ColumnCount],
         "column-rule-width" => &[ColumnRuleWidth],
         // LLP 1115.000 D12.2: only what it writes; the style's weight and
@@ -775,11 +776,16 @@ pub(crate) fn check_text_box(
 /// when a choice is not a literal. A choice that declares nothing (a
 /// conditional class's absent row) takes the row's initial value, which
 /// trims nothing, makes no columns and lays nothing out as flex or grid.
-fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
+pub(super) fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
     match e {
         Expr::Str(s, span) => Some(vec![(s.as_str(), *span)]),
         Expr::None(_) => Some(Vec::new()),
-        Expr::Ternary(_, yes, no, _) => Some([literals(yes)?, literals(no)?].concat()),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => Some([literals(yes)?, literals(no)?].concat()),
         Expr::Let { body, .. } => literals(body),
         _ => None,
     }

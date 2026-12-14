@@ -1,0 +1,36 @@
+type Edit = { text: string, snapshot: bool }
+source changes() -> Edit:
+  origin serving
+  url "/changes"
+component App:
+  state following = true
+  state lines: string[] = []
+  state opens = 0
+  state ends = 0
+  resource event = changes() when following as shape Edit else empty()
+  action opened:
+    opens = opens + 1
+  action closed:
+    ends = ends + 1
+  action record:
+    lines = event.snapshot ? [event.text] : lines.slice(max(0, lines.length - 7)).concat([event.text])
+    following = event.text != "pause"
+  action reconnect:
+    refresh event
+  action toggle:
+    following = !following
+  view:
+    column:
+      text lines.join(", ") testId="history"
+      text event.text markup="markdown" testId="selected"
+      column testId="opens":
+        StreamCount(value=opens)
+      column testId="ends":
+        StreamCount(value=ends)
+      text (failed(event) ? "failed" : pending(event) ? "waiting" : "ready") testId="status"
+      button "Reconnect" press=reconnect
+      button "Follow" press=toggle
+
+component StreamCount(value: number):
+  view:
+    text value

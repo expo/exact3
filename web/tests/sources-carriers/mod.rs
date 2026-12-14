@@ -405,21 +405,33 @@ fn requests_resource_features_are_refused_by_name() {
 }
 
 #[test]
-fn requests_changed_read_arguments_name_the_missing_identity() {
-    let source = include_str!("../../../apps/web-fixture/requests/resource.contract")
+fn changing_a_standalone_read_argument_selects_its_identity() {
+    let constant = include_str!("../../../apps/web-fixture/requests/resource.contract");
+    let changing = constant
         .replace(
-            "  view",
-            "  action change\n    draft = Payload(values=[2], absent=none)\n  view",
+            "  view:",
+            "  action change:\n    draft = Payload(values=[2], absent=none)\n  view:",
         )
         .replace(
-            "    column",
-            "    column\n      button press=change\n        text \"Change\"",
+            "    column:",
+            "    column:\n      button press=change:\n        text \"Change\"",
         );
-    let plan = contract::compile(&source).unwrap();
-    let plan = crate::plan::Plan::new(&plan);
-    assert!(arguments(&plan, &plan.resources[0])
-        .unwrap_err()
-        .starts_with("resource changing arguments"));
+    let paginated = changing.replace(
+        "  action change:",
+        r#"  resource feed = batch(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 2
+    as shape string
+  action change:"#,
+    );
+    // The page runtime already tracks the scalar request's input identity.
+    for (source, needs_family) in [(constant, false), (&changing, true), (&paginated, false)] {
+        let plan = contract::compile(source).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        assert_eq!(keyed(&plan), needs_family);
+        assert!(arguments(&plan, &plan.resources[0]).is_ok());
+    }
 }
 
 fn spent_growth(before: usize, after: usize) -> bool {

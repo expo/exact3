@@ -17,7 +17,10 @@ impl SourceMap {
             "region sites are from another plan"
         );
         let mut costs = BTreeMap::<&str, (usize, usize)>::new();
-        for instance in &self.sites.instances {
+        for (id, instance) in self.sites.instances.iter().enumerate() {
+            if id != 0 && instance.parent.is_none() {
+                continue;
+            }
             costs.entry(&instance.component).or_default().0 += 1;
         }
         let mut seen = BTreeSet::new();

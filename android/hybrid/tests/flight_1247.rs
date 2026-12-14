@@ -236,6 +236,191 @@ fn refused_delta_resets_encoder_and_recovers_whole_snapshot() {
     assert!(!seeded.has_pending_revision() || seeded.take_delta().is_some());
 }
 
+#[test]
+fn refused_inert_toggle_recovers_whole_snapshot_and_subsequent_incremental_inert_clear() {
+    let source = r#"
+component App
+  state locked = true
+  action toggle
+    locked = !locked
+  view
+    column width="100%" height="100%"
+      button press=toggle testId="toggle"
+        text "Toggle"
+      column inert=locked testId="wrap"
+        text "Status" role="status" testId="child"
+"#;
+    let plan = compile_plan(source);
+    let mut session = Session::boot(
+        &plan,
+        12,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    let d1 = session.take_delta().expect("init").to_vec();
+    let (r1, g1, _) = delta_header(&d1);
+    let s1 = session.in_flight_seq();
+    mirror.apply(&d1);
+    assert!(session.acknowledge_delta(s1, r1, g1));
+    let child_id = mirror.any_by_test_id("child")[0];
+    assert!(mirror.nodes[&child_id].inert);
+
+    // Toggle locked -> false, then refuse the incremental delta so `sent_inert` must reset.
+    let btn_id = mirror.by_test_id("toggle").unwrap();
+    let btn_gen = mirror.nodes[&btn_id].generation;
+    assert!(session.press(r1, btn_id, btn_gen, 16));
+    let d2 = session.take_delta().expect("inc unlock").to_vec();
+    let (r2, g2, w2) = delta_header(&d2);
+    assert!(!w2);
+    let s2 = session.in_flight_seq();
+    assert!(session.refuse_delta(s2, r2, g2));
+
+    // Whole recovery snapshot must deliver unlocked child cleanly onto an empty mirror.
+    let d3 = session.take_delta().expect("whole recover").to_vec();
+    let (r3, g3, w3) = delta_header(&d3);
+    assert!(w3);
+    let s3 = session.in_flight_seq();
+    let mut fresh = Mirror::default();
+    fresh.apply(&d3);
+    assert!(session.acknowledge_delta(s3, r3, g3));
+    let recovered_child = fresh
+        .by_test_id("child")
+        .expect("child reachable after recovery");
+    assert!(!fresh.nodes[&recovered_child].inert);
+
+    // Re-locking incrementally after recovery must mark the untouched child inert again.
+    let btn3 = fresh.by_test_id("toggle").unwrap();
+    let btn3_gen = fresh.nodes[&btn3].generation;
+    assert!(session.press(r3, btn3, btn3_gen, 32));
+    let d4 = session.take_delta().expect("inc relock").to_vec();
+    let (r4, g4, w4) = delta_header(&d4);
+    assert!(!w4);
+    let s4 = session.in_flight_seq();
+    fresh.apply(&d4);
+    assert!(session.acknowledge_delta(s4, r4, g4));
+    assert!(fresh.nodes[&recovered_child].inert);
+}
+
+#[test]
+fn stacked_modal_dismiss_under_inert_ancestor_restores_descendant_wire_inert() {
+    let source = r##"
+routes nav
+  home "/" Home
+    sheet1 "/sheet1" modal SheetOne
+    sheet2 "/sheet2" modal SheetTwo
+  notfound NotFound
+
+component App
+  state locked = true
+  action openSheet1
+    nav = push(nav, "/sheet1")
+  action openSheet2
+    nav = push(nav, "/sheet2")
+  view
+    column width="100%" height="100%"
+      button press=openSheet1 testId="open-s1"
+        text "Open 1"
+      button press=openSheet2 testId="open-s2"
+        text "Open 2"
+      column inert=locked testId="inert-shell"
+        outlet
+
+component Home
+  view
+    text "Home" testId="home-label"
+
+component SheetOne
+  view
+    column testId="sheet1-root"
+      text "Sheet 1 Body" testId="sheet1-child"
+
+component SheetTwo
+  view
+    column testId="sheet2-root"
+      text "Sheet 2 Body" testId="sheet2-child"
+
+component NotFound
+  view
+    text "404"
+"##;
+    let plan = compile_plan(source);
+    let mut session = Session::boot(
+        &plan,
+        30,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    let d1 = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
+    let (r1, _, _) = delta_header(&d1);
+    mirror.apply(&d1);
+
+    let open_s1 = mirror.by_test_id("open-s1").expect("open-s1");
+    let open_s2 = mirror.by_test_id("open-s2").expect("open-s2");
+    let home = mirror
+        .any_by_test_id("home-label")
+        .into_iter()
+        .next()
+        .expect("home under inert shell");
+    assert!(mirror.nodes[&home].inert);
+
+    // Push first modal under the inert ancestor: both root and child escape authored inert.
+    assert!(session.press(r1, open_s1, mirror.nodes[&open_s1].generation, 10));
+    let d2 = session
+        .take_and_acknowledge_delta()
+        .expect("push sheet1")
+        .to_vec();
+    let (r2, _, w2) = delta_header(&d2);
+    assert!(!w2);
+    mirror.apply(&d2);
+    let s1_root = mirror.by_test_id("sheet1-root").expect("sheet1 root");
+    let s1_child = mirror.by_test_id("sheet1-child").expect("sheet1 child");
+    assert!(!mirror.nodes[&s1_root].inert);
+    assert!(!mirror.nodes[&s1_child].inert);
+
+    // Stack second modal over sheet1: sheet1 leaves Snapshot::modals and its subtree turns inert.
+    assert!(session.press(r2, open_s2, mirror.nodes[&open_s2].generation, 20));
+    let d3 = session
+        .take_and_acknowledge_delta()
+        .expect("push sheet2")
+        .to_vec();
+    let (_, _, w3) = delta_header(&d3);
+    assert!(!w3);
+    mirror.apply(&d3);
+    let s2_child = mirror.by_test_id("sheet2-child").expect("sheet2 child");
+    assert!(!mirror.nodes[&s2_child].inert);
+    assert!(mirror.nodes[&s1_root].inert);
+    assert!(
+        mirror.nodes[&s1_child].inert,
+        "covered sheet1 descendant must become inert when stacked modal pushes"
+    );
+
+    // Dismiss sheet2 via back (Table::Entry removal): sheet1 re-enters Snapshot::modals and its
+    // retained descendant MUST flip back to inert = false incrementally.
+    assert!(session.back(30));
+    let d4 = session
+        .take_and_acknowledge_delta()
+        .expect("dismiss sheet2")
+        .to_vec();
+    let (_, _, w4) = delta_header(&d4);
+    assert!(!w4, "modal dismissal must encode incrementally");
+    mirror.apply(&d4);
+    assert!(!mirror.nodes[&s1_root].inert);
+    assert!(
+        !mirror.nodes[&s1_child].inert,
+        "dismissing stacked modal must clear stale inherited inert on retained sheet1 child"
+    );
+    assert_eq!(mirror.by_test_id("sheet1-child"), Some(s1_child));
+}
+
 #[cfg(exact_native)]
 #[test]
 fn exact_native_inputs_during_in_flight_delta_coalesce_cleanly() {

@@ -120,6 +120,7 @@ impl Parser<'_> {
         let saved_free = std::mem::take(&mut self.free);
         let saved_retired = std::mem::take(&mut self.retired);
         let saved_edits = std::mem::take(&mut self.edits);
+        let saved_options = self.canonical_option_edits.take();
         let saved_methods = std::mem::take(&mut self.methods);
         let saved_recovered = std::mem::take(&mut self.recovered);
         let saved_hidden = std::mem::take(&mut self.hidden);
@@ -132,6 +133,7 @@ impl Parser<'_> {
         self.free = saved_free;
         self.retired = saved_retired;
         self.edits = saved_edits;
+        self.canonical_option_edits = saved_options;
         self.methods = saved_methods;
         self.recovered = saved_recovered;
         self.hidden = saved_hidden;

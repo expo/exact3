@@ -65,6 +65,7 @@ pub fn device_fact(r: &ResourceDecl) -> bool {
         && r.args.is_empty()
         && r.placeholder.is_none()
         && r.each.is_none()
+        && r.pages.is_none()
 }
 
 /// Whether `r` reads an ungated device fact, which every instance shares.
@@ -102,6 +103,8 @@ pub struct Expanded {
     /// them; entry 0 is the root (LLP 1035.005 D3). An element's
     /// `instance` and the two vectors below index it.
     pub instances: Vec<Instance>,
+    /// Instance indices in a separately expanded shared body are local to that body.
+    pub body_instances: BTreeMap<String, Vec<Instance>>,
     /// For each of `root.states`, the instance whose component declared it
     /// (0 for the root's own; a lifted `name#N` names its child's).
     pub state_instances: Vec<u32>,
@@ -326,7 +329,7 @@ pub fn expand_selective_sites(
             )
         })
         .collect();
-    let body_errors = vnext::inline_non_compiled_body_uses(
+    let (body_instances, body_errors) = vnext::inline_non_compiled_body_uses(
         &mut called,
         compiled,
         sites,
@@ -336,6 +339,7 @@ pub fn expand_selective_sites(
     );
     let (mut expanded, mut errors) =
         expand_prepared(&called, capture_callers, false, Some(compiled), sites);
+    expanded.body_instances = body_instances;
     ascribe_use_args(&mut expanded.root.view, &prop_tys);
     hygiene(&mut expanded, &called);
     let mut all = called_errors;
@@ -609,6 +613,7 @@ fn expand_prepared(
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
+        body_instances: BTreeMap::new(),
         region_instances: ctx.region_instances,
         state_instances,
         action_instances,
@@ -678,9 +683,7 @@ struct Ctx<'a> {
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.
     requests: BTreeMap<String, (Owner, u32)>,
-    /// Active declarative route arm `(route_name, entry_var)` when inlining
-    /// inside an expanded `outlet` branch.
-    route_entry: Option<(String, String)>,
+    route_entry: Option<RouteVisit>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
     capture_callers: bool,
@@ -694,6 +697,15 @@ struct Ctx<'a> {
     instances: Vec<Instance>,
     /// Uses that could not be expanded, in the order met.
     errors: Vec<SyntaxError>,
+}
+
+/// The outlet arm and the component that contains it. A subsection at the
+/// same region depth mounts once for the whole life of each matching visit.
+struct RouteVisit {
+    route: String,
+    entry: String,
+    parent_instance: u32,
+    depth: usize,
 }
 
 /// A `slot` component's fill: the nodes indented under its use, with what
@@ -809,7 +821,14 @@ fn inline_when(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let tag = ctx.tag();
-    let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
+    let prev_route = routes::route_arm_match(cond).map(|(route, entry)| {
+        ctx.route_entry.replace(RouteVisit {
+            route,
+            entry,
+            parent_instance: ctx.instance,
+            depth: ctx.gates.len() + 1,
+        })
+    });
     let cond = subst_expr(cond, subst);
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
     ctx.push_arm(tag, 0, Some(cond.clone()));
@@ -1192,10 +1211,10 @@ fn rename_nodes(
         .collect()
 }
 
-// Style and surface names are syntax; only their conditions and arguments are values.
+// Class names, surface names and transfer constructors are syntax. Share only their values.
 enum AttrValue<'a> {
     ClassChoice(&'a Expr, &'a Expr, &'a Expr, crate::Span),
-    SurfaceCall(&'a str, &'a [Expr], crate::Span),
+    AttributeCall(&'a str, &'a [Expr], crate::Span),
     Syntax,
     Value(&'a Expr),
 }
@@ -1205,7 +1224,9 @@ fn attr_value(a: &Attr) -> AttrValue<'_> {
         ("class", Expr::Ternary(cond, yes, no, span)) => {
             AttrValue::ClassChoice(cond, yes, no, *span)
         }
-        ("surface", Expr::Call(name, args, span)) => AttrValue::SurfaceCall(name, args, *span),
+        ("surface" | "dataTransfer", Expr::Call(name, args, span)) => {
+            AttrValue::AttributeCall(name, args, *span)
+        }
         ("class" | "surface", _) => AttrValue::Syntax,
         (_, e) => AttrValue::Value(e),
     }
@@ -1215,7 +1236,7 @@ fn attr_value(a: &Attr) -> AttrValue<'_> {
 pub fn attribute_values(a: &Attr) -> &[Expr] {
     match attr_value(a) {
         AttrValue::ClassChoice(value, ..) | AttrValue::Value(value) => std::slice::from_ref(value),
-        AttrValue::SurfaceCall(_, args, _) => args,
+        AttrValue::AttributeCall(_, args, _) => args,
         AttrValue::Syntax => &[],
     }
 }
@@ -1228,8 +1249,14 @@ fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
             Box::new(no.clone()),
             span,
         ),
-        AttrValue::SurfaceCall(name, args, span) => {
-            Expr::Call(name.into(), args.iter().map(f).collect(), span)
+        AttrValue::AttributeCall(name, args, span) => {
+            let fields = args.iter().map(|arg| match arg {
+                Expr::NamedArg(key, value, at) if a.name == "dataTransfer" => {
+                    Expr::NamedArg(key.clone(), Box::new(f(value)), *at)
+                }
+                _ => f(arg),
+            });
+            Expr::Call(name.into(), fields.collect(), span)
         }
         AttrValue::Syntax => a.value.clone(),
         AttrValue::Value(e) => f(e),

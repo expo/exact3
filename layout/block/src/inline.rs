@@ -544,16 +544,22 @@ impl Paragraph {
                     self.atomic = Some((n, style));
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }
-                if !logical::is_orthogonal(parent_writing, s.writing)
-                    && s.size[0] == LengthValue::Auto
-                    && !s.leaf_sizing.is_replaced()
-                {
+                let parallel = !logical::is_orthogonal(parent_writing, s.writing);
+                if parallel && s.size[0] == LengthValue::Auto && !s.leaf_sizing.is_replaced() {
                     self.shrink = Some((n, style));
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }
                 self.atomic = Some((n, style));
                 let mut space = f.child_space(ctx, n);
                 space.new_formatting_context = true;
+                if parallel && s.leaf_sizing.is_replaced() {
+                    if let Available::Definite(width) = space.available[0] {
+                        let m = sides(s.margin, space.percent_basis[0], ctx.tree.calc_table())?;
+                        let lm = logical::LogicalMargins::from_physical(parent_writing, m);
+                        space.available[0] =
+                            Available::Definite((width - lm.inline_low - lm.inline_high).max(Z));
+                    }
+                }
                 return Ok(Some(f.ask_box(ctx, n, space)));
             }
             let basis = f.metrics.inner(0);

@@ -300,6 +300,25 @@ where
 }
 
 /// Start with an admitted envelope and the product's links for its inner declaration.
+/// Check the partition requirements of the installation-directory entry before opening a store.
+pub fn check_installation_directory(
+    plan: &CollectionPlan,
+    path: &Path,
+) -> Result<(), StartRefused> {
+    let why = if plan.account_partition().is_some() {
+        Why::AccountDirectory
+    } else if let Some(source) = plan.plan().account_call() {
+        Why::AccountSource(source.into())
+    } else {
+        return Ok(());
+    };
+    Err(StartRefused {
+        name: plan.declaration().name.clone(),
+        path: path.into(),
+        why,
+    })
+}
+
 /// This entry accepts an installation directory. Account origins require an
 /// account-capable directory and are refused before any directory or writer work.
 #[allow(clippy::too_many_arguments)]
@@ -334,7 +353,6 @@ where
     }
     let projected = plan.projected_order().is_some();
     let pages = plan.paging().is_some();
-    let account = plan.account_partition();
     let ProductLinks {
         collection,
         writer: origin_links,
@@ -345,12 +363,7 @@ where
     let selection = collection
         .select(plan)
         .map_err(|_| refused(&name, Why::product_links(&name)))?;
-    if account.is_some() {
-        return Err(refused(&name, Why::AccountDirectory));
-    }
-    if let Some(source) = selection.borrow().plan().account_call() {
-        return Err(refused(&name, Why::AccountSource(source.into())));
-    }
+    check_installation_directory(selection.borrow(), &path)?;
     let schema =
         catalog(selection.borrow(), &app_id).map_err(|e| refused(&name, Why::Catalog(e)))?;
     let (send, reports) = mpsc::channel();

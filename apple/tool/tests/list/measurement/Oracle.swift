@@ -45,7 +45,7 @@ func referenceStyledText(
     let width = textLayoutWidth(width, content)
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
-    let h = Float(ceil(measured.height))
+    let h = Float(measured.height)
     let b = Float(baseline)
     output.pointee = ExactSceneMetrics(
       width: Float(ceil(measured.width)), height: h,
@@ -100,8 +100,9 @@ func referenceStyledText(
       #endif
       font = typographyFont(font, run.style.slant, run.style.numeric)
       let h = height
-      baseline = max(
-        baseline, font.ascender + (h.map { ($0 - font.ascender + font.descender) / 2 } ?? 0))
+      let ascent = font.ascender.rounded()
+      let leading = h.map { $0 - ascent + font.descender.rounded() }
+      baseline = max(baseline, leading.map { ascent + floor($0 / 2) } ?? font.ascender)
       let text = String(
         decoding: UnsafeBufferPointer(
           rebasing: UnsafeBufferPointer(start: bytes, count: byteCount)[

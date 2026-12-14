@@ -288,12 +288,26 @@ let asked;
 const follow = () => { const b = state.backpack, s = state.shown; if (!b || !s || b.first === s.first) asked = undefined; else if (asked !== b.first) bagFrom(asked = b.first); };
 const keep = () => game.keep().then(() => true, error => { $('#error').textContent = error.message; return false; });
 let refusedHeld = false;
+// The store replaces the entire key map on restore. Upgrade only the previous defaults.
+async function restoreStyleKeys(session) {
+  const { keys } = session.settings();
+  const previous = {
+    KeyW: 'north', ArrowUp: 'north', KeyS: 'south', ArrowDown: 'south', KeyA: 'west', ArrowLeft: 'west', KeyD: 'east', ArrowRight: 'east',
+    KeyE: 'act', KeyQ: 'water', KeyR: 'refill', KeyF: 'feed', Space: 'jump', KeyZ: 'overview', KeyG: 'smooth',
+  };
+  if (!refusedHeld && Object.keys(keys).length === Object.keys(previous).length &&
+      Object.entries(previous).every(([code, action]) => keys[code] === action)) {
+    try { await session.rebind({ ...keys, KeyV: 'look', KeyC: 'closeup' }); }
+    catch (error) { $('#error').textContent = error.message; }
+  }
+  return session;
+}
 window.game = open($('canvas'), {
   held: query.has('held'), keyTarget: $('#garden'), allowFallback: query.has('allow-fallback'),
   onPublish(key, value) { state[key] = value; if (value !== null) render[key]?.(value); if (key === 'backpack' || key === 'shown') queueMicrotask(follow); },
   onMessage(topic, value) { if (topic === 'plant-life.note') say(words(value)); },
   onError(error) { refusedHeld ||= String(error).startsWith('the refused save was not kept aside'); $('#error').textContent = error; },
-});
+}).then(restoreStyleKeys);
 game = await window.game.catch(error => { $('#error').textContent = error.message; throw error; });
 for (const b of document.querySelectorAll('[data-action]')) {
   const action = b.dataset.action;

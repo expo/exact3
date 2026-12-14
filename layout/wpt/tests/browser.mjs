@@ -6,8 +6,8 @@
 // unsigned 64-bit big-endian integer, then the bytes. Nothing else is served.
 // Each argument names a document; its reading is served at
 // `<document>.exact-reading.html`. One line per document reports `pass`,
-// `reading-differs` (the browser computes other boxes for the checked
-// elements, or drops a declaration of the reading) or `fails` (the original
+// `reading-differs` (the browser sees different boxes or size expectations
+// or drops a declaration of the reading) or `fails` (the original
 // does not pass its own checker at 800 by 600 without scrollbars).
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -58,6 +58,9 @@ const server = Bun.serve({
 const profile = await mkdtemp(join(tmpdir(), "wpt-browser-"));
 const child = spawn(executable, [
   ...chromiumSandboxArgs(),
+  // The pinned profile reserves no scrollbar space. Linux headless Chrome
+  // otherwise reserves 15 CSS px on each scrolling axis.
+  ...(process.platform === "linux" ? ["--hide-scrollbars"] : []),
   "--no-first-run",
   "--disable-background-networking",
   "--disable-crash-reporter",
@@ -132,7 +135,8 @@ try {
           node.clientWidth, node.clientHeight, node.clientLeft, node.clientTop,
           node.scrollWidth, node.scrollHeight, r.x, r.y, r.width, r.height, s.display,
           s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft,
-          s.marginTop, s.marginRight, s.marginBottom, s.marginLeft];
+          s.marginTop, s.marginRight, s.marginBottom, s.marginLeft,
+          node.getAttribute("data-expected-width"), node.getAttribute("data-expected-height")];
       };
       Object.defineProperty(window, "checkLayout", {
         configurable: true,
@@ -140,7 +144,8 @@ try {
         set(checkLayout) {
           checker = function (...args) {
             const root = document.documentElement;
-            viewports.push([root.clientWidth, root.clientHeight, root.scrollWidth, root.scrollHeight]);
+            viewports.push([root.clientWidth, root.clientHeight, root.scrollWidth, root.scrollHeight,
+              window.innerWidth, window.innerHeight]);
             let visits = null;
             try {
               visits = [...document.querySelectorAll(args[0])].map(
@@ -205,7 +210,8 @@ try {
     let status = "pass";
     if (!result || result.status !== 0 || result.tests === 0 || result.failures.length !== 0 ||
         result.viewports.length === 0 ||
-        result.viewports.some(([w, h, sw, sh]) => w !== 800 || h !== 600 || sw !== 800 || sh !== 600)) {
+        result.viewports.some(([w, h, sw, sh, iw, ih]) =>
+          w !== 800 || h !== 600 || sw !== 800 || sh !== 600 || iw !== 800 || ih !== 600)) {
       status = "fails";
       console.error(relative, JSON.stringify(result ?? "harness did not complete").slice(0, 2000));
     } else {

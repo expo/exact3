@@ -47,7 +47,7 @@ async function drive(page, act, next) {
   if (['type-clear','press','policy'].includes(act)) await get('press').click();
   if (act==='toggle') {
     if (next==='check') await get('discrete').check();
-    else await get('discrete').press('End');
+    else await get('discrete').press('s');
   }
   if (act==='invoke' || act==='escape') {
     await get('invoker').click();
@@ -172,6 +172,7 @@ for (const [name,field,next,transition,act,refused,needle,replacement,reading] o
     if (act==='compose' && engine==='firefox') continue;
     test([engine,mode,'seed',name].join('/'),async()=>{
       const mutate=html=>{
+        if(!html.startsWith('<!doctype'))return html;
         expect(html.split(needle).length,needle).toBe(2);
         return html.replace(needle,replacement);
       };

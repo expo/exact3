@@ -12,6 +12,6 @@ component NativeCold:
         text "Home"
       column navigationKey="1" testId="visit-other":
         text "Other pane"
-        if top(nav).name == "other":
-          button press=previous testId="back":
-            text "Back"
+      if top(nav).name == "other":
+        button press=previous testId="back":
+          text "Back"

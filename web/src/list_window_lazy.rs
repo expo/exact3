@@ -42,7 +42,21 @@ pub(super) fn classify(
             .regions
             .iter()
             .any(|r| r.parent == parent && r.arm == row.arm);
-    let lazy = !fragments && composite && !arm_has_owned(plan, arm);
+    let pages = crate::derive::page_view(plan, region.subject).is_some();
+    let item_only_key = if pages {
+        // A key that captures a parent or reactive value can change in the retained prefix.
+        exact_core_regions::template::delivered::own(plan.code(region.key))
+    } else {
+        [
+            Opcode::LoadSlot,
+            Opcode::LoadResource,
+            Opcode::LoadDerive,
+            Opcode::LoadBound,
+        ]
+        .into_iter()
+        .all(|op| crate::active::access(plan, region.key, op).is_empty())
+    };
+    let lazy = !fragments && (composite || pages && item_only_key) && !arm_has_owned(plan, arm);
     let has_special = |node: &NodesRow, _: u32| {
         !matches!(
             NodeType::from_wire(node.node_type),
@@ -65,14 +79,6 @@ pub(super) fn classify(
         && patch_items
         && !has_special(row, 0)
         && !descendants(plan, parent, row.arm, 0, &has_special);
-    let item_only_key = [
-        Opcode::LoadSlot,
-        Opcode::LoadResource,
-        Opcode::LoadDerive,
-        Opcode::LoadBound,
-    ]
-    .into_iter()
-    .all(|op| crate::active::access(plan, region.key, op).is_empty());
     (lazy, recycle, item_only_key)
 }
 
@@ -195,23 +201,27 @@ pub(super) fn parts(
         } else {
             ""
         };
-        crate::control_emission::parts(
+        let prefix = if qualified_keys {
+            "const pre=parentKey&&parentKey!=='[]'?parentKey.slice(0,-1)+',['+regionId+',':'[['+regionId+',';"
+        } else {
+            "const pre='r'+regionId+':';"
+        };
+        let key = if qualified_keys {
+            "nodeKey+pre+JSON.stringify(rk)+']]'"
+        } else {
+            "nodeKey+pre+rk"
+        };
+        let mut runtime = crate::control_emission::parts(
             include_str!("list-window-lazy.js"),
             &[
+                ("lazy-prefix", prefix),
+                ("lazy-key", key),
                 (
-                    "lazy-prefix",
-                    if qualified_keys {
-                        "const pre=parentKey&&parentKey!=='[]'?parentKey.slice(0,-1)+',['+regionId+',':'[['+regionId+',';"
+                    "page-window",
+                    if selection.page_items_indexed.is_some() {
+                        "if(src.chain)return windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId);"
                     } else {
-                        "const pre='r'+regionId+':';"
-                    },
-                ),
-                (
-                    "lazy-key",
-                    if qualified_keys {
-                        "nodeKey+pre+JSON.stringify(rk)+']]'"
-                    } else {
-                        "nodeKey+pre+rk"
+                        ""
                     },
                 ),
                 (
@@ -252,7 +262,26 @@ pub(super) fn parts(
                 ),
                 ("lazy-reuse", reuse),
             ],
-        )?
+        )?;
+        if let Some(indexed) = selection.page_items_indexed {
+            runtime.push_str(&crate::control_emission::parts(
+                include_str!("list-window-pages.js"),
+                &[
+                    ("key-budget", &exact_plan::strings::MAX_STRING.to_string()),
+                    ("lazy-prefix", prefix),
+                    ("lazy-key", key),
+                    (
+                        "page-item",
+                        if indexed {
+                            "[view.at(i),i]"
+                        } else {
+                            "view.at(i)"
+                        },
+                    ),
+                ],
+            )?);
+        }
+        runtime
     } else {
         String::new()
     };
@@ -293,7 +322,176 @@ pub(super) fn parts(
 
 #[cfg(test)]
 mod tests {
+    use super::Selection;
     use crate::plan::Plan;
+
+    #[test]
+    fn page_windows_select_only_complete_projections_with_local_keys() {
+        let source = r#"type Page = { items: number[64], after: number? }
+component App:
+  state offset = 0
+  resource feed = read(cursor)
+    pages cursor: number
+    next page => page.after
+    limit 10
+    as shape Page
+  derive rows = feed.map(page => page.items).flat()
+  view:
+    list listStyle="none" virtualized=true height=96 width=120:
+      for item, i in SUBJECT key=KEY:
+        view height=24 testId=`row-${i}`
+"#;
+        for (subject, key, field) in [
+            ("rows", "item", Some(0)),
+            ("rows", "(i + 1)", Some(0)),
+            ("rows", "item.toString()", Some(0)),
+            ("feed.map(page => page.items).flat()", "item", Some(0)),
+            ("feed", "i", Some(-1)),
+            ("rows.slice(0, rows.length)", "item", None),
+            ("rows", "(offset + i)", None),
+        ] {
+            let source = source.replace("SUBJECT", subject).replace("KEY", key);
+            let compiled = contract::compile(&source).unwrap();
+            let plan = Plan::new(&compiled);
+            plan.facts.flat_view.set(true);
+            let mut census = crate::census::Census::default();
+            let region = &plan.regions[0];
+            let rows =
+                crate::resource::children(&plan, region.parent, region.arm, &mut census).unwrap();
+            assert_eq!(
+                census.list_windows.page_items_indexed,
+                field.map(|_| true),
+                "{source}"
+            );
+            if let Some(field) = field {
+                assert!(
+                    rows.starts_with(&format!("windowEach(pageView(resources[0],{field}),")),
+                    "{rows}"
+                );
+            }
+        }
+        let (declarations, _) = source.split_once("  view:").unwrap();
+        for key in ["(item + outer)", "outerIndex"] {
+            let nested = format!(
+                r#"{declarations}  view:
+    column:
+      for outer, outerIndex in [1, 2] key=outer:
+        list listStyle="none" virtualized=true height=96 width=120:
+          for item in rows key={key}:
+            view height=24
+"#
+            );
+            let compiled = contract::compile(&nested).unwrap();
+            let plan = Plan::new(&compiled);
+            let window = crate::list_window::windows(&plan).values().next().unwrap();
+            assert!(!window.item_only_key, "{nested}");
+        }
+    }
+
+    #[test]
+    fn page_windows_key_and_discover_only_the_appended_rows() {
+        let selection = Selection {
+            element: true,
+            proven: true,
+            lazy: true,
+            page_items_indexed: Some(true),
+            ..Selection::default()
+        };
+        let runtime = super::super::runtime(
+            true,
+            (false, false),
+            false,
+            selection,
+            false,
+            false,
+            false,
+            (false, false, false),
+        )
+        .unwrap();
+        let check = r#"
+const node={windowRowWork:{discovered:0}};
+const state={keys:new Map(),slots:new Map(),rail:{style:{}},queue(){}};
+windowLists.set(node,state);
+let reads=0,keys=0,values=[],chain={},version={};
+const key=([item])=>{keys++;return item;};
+const row=([item,i],rk,site)=>[{text:[item,i,site[1]].join('/')}];
+function draft(extra, label='ok'){
+  const items=values.concat(extra),next={};
+  const src={chain,version:next,previous:version,length:items.length,at(i){reads++;return items[i]}};
+  return {items,next,rows:windowEach(src,key,row,['',label],'n1',2,1)};
+}
+function commit({items,next,rows},work){
+  windowRows(node,{windowPitch:24,children:rows});
+  if(reads!==work||keys!==work||node.windowRowWork.discovered!==work)throw Error('retained prefix visited');
+  reads=keys=node.windowRowWork.discovered=0;
+  values=items;version=next;
+  if(state.keys.size!==values.length)throw Error('missing keys');
+  return rows;
+}
+const first=commit(draft([0,1,2]),3);
+const unchanged={chain,version,previous:null,length:first.length,at(){throw Error('same version read')}};
+const same=windowEach(unchanged,key,row,['','same'],'n1',2,1);
+windowRows(node,{windowPitch:24,children:same});
+if(windowResolve(null,same[1]).text!=='1/1/same')throw Error('same version kept the old site');
+const rejected=draft([1,7,8]);
+reads=keys=0;
+const second=commit(draft([1,3],'new'),2);
+if(first.length!==3||first[3]||first.at(-1).key!=='n1r2:2:0')throw Error('old window changed');
+if(second[3].key!=='n1r2:1:1'||second[4].key!=='n1r2:3:0')throw Error('rejected draft leaked into ordinal counts');
+if(windowResolve(null,first[1]).text!=='1/1/ok'||windowResolve(null,second[1]).text!=='1/1/new')throw Error('stale site');
+commit(draft([]),0);
+for(let i=2;i<10;i++)commit(draft([i+2,i+3]),2);
+chain={};values=[];version=null;
+const fresh=commit(draft([1]),1);
+if(fresh[0].key!=='n1r2:1:0'||state.keys.size!==1)throw Error('refresh retained the old keys');
+const table=fresh._page;
+if(table.bytes!==24)throw Error('numeric key charge');
+commit(draft(['é🛒']),1);
+if(table.bytes!==54)throw Error('UTF-8 key charge');
+draft(['discard']);
+reads=keys=0;
+if(table.bytes!==54)throw Error('discarded draft charged');
+table.bytes=limit-23;
+let trap;
+try{draft([2]);}catch(error){trap=error.message;}
+if(trap!=='ValueTooLarge'||table.bytes!==limit-23||table.entries.length!==2)throw Error('prefix budget');
+reads=keys=0;
+table.bytes=limit-24;
+commit(draft([2]),1);
+if(table.bytes!==limit)throw Error('exact key budget');
+"#;
+        for (seed, code) in [
+            ("", runtime.clone()),
+            (
+                "rescan",
+                runtime.replace("rows._publish?.(before)??0", "(rows._publish(before),0)"),
+            ),
+            ("ordinals", runtime.replace("counts.get(id)??0", "0")),
+            ("length", runtime.replace("i<0||i>=length", "i<0")),
+            (
+                "budget",
+                runtime.replace("let bytes=table.bytes", "let bytes=0"),
+            ),
+        ] {
+            let output = std::process::Command::new("bun")
+                .args([
+                    "-e",
+                    &format!(
+                        "const r={{addEventListener(){{}}}},limit={};{}{code}{check}",
+                        exact_plan::strings::MAX_STRING,
+                        crate::resource::sources::page_helpers(false)
+                    ),
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.success(),
+                seed.is_empty(),
+                "{seed}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     #[test]
     fn stateless_virtual_list_admits_lazy_and_recycle_while_controls_refuse_recycle() {

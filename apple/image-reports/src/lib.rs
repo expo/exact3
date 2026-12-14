@@ -10,6 +10,8 @@ pub unsafe extern "C" fn exact_images_scrolled(
     session: u64,
     target: *const Target,
     offset: f64,
+    maximum: f64,
+    completed: bool,
 ) -> bool {
-    exact_apple_images::scroll(raw, session, target, offset)
+    exact_apple_images::scroll(raw, session, target, offset, maximum, completed)
 }

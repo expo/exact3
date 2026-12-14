@@ -56,7 +56,7 @@ pub(super) struct Dispatch {
     pub(super) at: usize,
 }
 
-/// One route module, read once.
+/// One route module, with disjoint top-level statements in source order.
 pub(super) struct Activation {
     pub(super) source: String,
     body: (usize, usize),
@@ -369,8 +369,8 @@ pub(super) fn share<'a>(
         .collect();
     let moved = |a: &Activation, at: usize| {
         a.statements
-            .iter()
-            .any(|s| moves(&shared, s) && (s.start..s.end).contains(&at))
+            .get(a.statements.partition_point(|s| s.end <= at))
+            .is_some_and(|s| s.start <= at && moves(&shared, s))
     };
     // The library, in the first module's order, each read of a route binding through `$c`.
     let (mut library, mut context) = (format!("function {LIBRARY}({CONTEXT}){{"), BTreeMap::new());

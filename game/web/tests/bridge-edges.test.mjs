@@ -117,7 +117,7 @@ test('keys and buttons reconcile with the loaded world through one function', ()
   ]) {
     const inputs = [], desired = new Set(physical.map(() => 'move').concat(buttons));
     const reconcile = new Function('levels', 'world', 'inputs', `
-      const BRIDGE = true, input = {}, pointer = 1, wasm = { next_tick: () => 0n };
+      const BRIDGE = true, GAMEPAD = false, input = {}, pointer = 1, wasm = { next_tick: () => 0n };
       const invoke = () => {}, output = () => [], decode = () => world, put = () => {}, encode = value => { inputs.push(value); return []; };
       let inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n };
       return ${reconcileSource};

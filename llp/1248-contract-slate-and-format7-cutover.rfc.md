@@ -48,6 +48,10 @@ This RFC explicitly amends `LLP 1172.013` and `LLP 1209.009` D2 (per owner autho
 
 Slate v1 is strictly a **syntax cutover** over the existing `contract_syntax::File` AST semantics — every existing construct in `contract_syntax::File` (and **only** constructs already owned by `contract_syntax::File`, never moving `app.json` manifest items like `widget`/`activity`/`watch` into `.contract`) has one canonical Slate v1 spelling:
 
+Migration reads each template interpolation as an expression. A state named `open` or `tap` can be an operand there. Literal template text and property assertions such as `expect state open == not old` keep their spelling. The type parser identifies where `T?` can replace `option<T>`. In expressions, a variable named `option` keeps its comparison operators.
+
+Migration and the lexer share the test for an attribute assignment. Preserve a custom property such as `--window-top="var(--exact-safe-area-inset-top, 0px)"` on its original element, including on continuation lines. The first character after `--` must be an ASCII letter. Equality and arithmetic expressions keep their existing grammar. Parsing the declaration grants no new binding at lowering (LLP 1245.000 S3).
+
 1. **Block & indentation rules:**
    - Strictly `+2` ASCII spaces per indent level; trailing `:` opens an indented block (`component App:`, `view:`, `style Card:`, `routes nav:`, `if cond:`, `elif cond:`, `else:`, `for x in xs key=k:`, `row(...):`).
    - Inside `(...)`, `[...]`, and `{...}`, newlines and indentation are insignificant.
@@ -94,6 +98,12 @@ Every conversion is verified against the pre-cutover legacy parser **before** th
    - **App-root artifact identity:** For every complete app entry point (all `apps/*` entry roots with their full converted import graphs and static `data` files), assert bit-identical encoded `Plan` bytes (`compile_path(slate_graph) == compile_path(legacy_graph)`) and bit-identical `EXCL` collection envelopes (`apps/notebook-auth`). Run `.test.contract` sidecars against their owning apps.
    - **Refusal diagnostic identity:** For rejected corpus files (`semantics/corpus/refused-*.contract`, `diag/fixtures/`, and the `245` rejection cases in `copied/contract.toml`), assert that converting valid-syntax-but-semantically-refused programs produces the **identical refusal diagnostic ID** (`P13`), and replace legacy syntax-error fixtures with Slate syntax-error fixtures covering every diagnostic ID.
    - **Formatter idempotence & AST gate:** `format_slate(s) == s` on every converted file, with span-erased AST verification (`E_FMT_AST_DRIFT`).
+
+A migration refusal for invalid syntax or conflicting press paints points to the authored range. Preserve positions through token replacements, inserted block delimiters, compacted enum variants and repairs earlier on the same line.
+
+A multiline match expression can close on its last case line or on a separate line. Migration preserves nested matches and resumes rewriting declarations after the closing brace.
+
+For an element-local CSS property from an older app, `contract migrate` substitutes the declared literal into style values on that element and its descendants. The element resolves its declarations together, including forward references. A child can shadow a name. An inherited alias keeps the value at its declaration. Substitution preserves CSS token boundaries and leaves text and accessibility labels intact. A cycle, a computed value, or an inherited read that could cross a component, slot or reusable style requires an explicit edit. A refusal leaves the file intact. The project migration checklist uses the same conversion.
 
 ### D4. Format-7 Sparse Directory, Fail-Closed `PlanCodec`, `EXCL`, and OTA Admission (`plan/`, `delivery/`, `apple/`, `P9`, `P13`, `P15`, `W5`)
 

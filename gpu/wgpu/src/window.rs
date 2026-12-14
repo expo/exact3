@@ -6,7 +6,7 @@ use super::*;
 
 /// The instance a host's window surfaces and their device are made on. A device
 /// presents only to surfaces of its own instance.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Windows(wgpu::Instance);
 
 /// A window's surface and the instance that made it. It is made on the thread the
@@ -20,9 +20,7 @@ pub struct WindowSurface {
 
 impl Windows {
     pub fn new() -> Self {
-        Windows(wgpu::Instance::new(
-            wgpu::InstanceDescriptor::new_without_display_handle(),
-        ))
+        Self::default()
     }
 
     /// Refuses a window the platform gives no surface for.
@@ -38,15 +36,9 @@ impl Windows {
     }
 }
 
-impl Default for Windows {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// The adapter a headless device would get, or `None` where the machine has none.
 pub async fn find_adapter() -> Option<wgpu::AdapterInfo> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = wgpu::Instance::default();
     let adapter = instance.request_adapter(&Default::default()).await;
     adapter.ok().map(|a| a.get_info())
 }
@@ -839,7 +831,7 @@ mod tests {
             offered
                 .iter()
                 .copied()
-                .find(|f| !f.has_srgb_suffix())
+                .find(|f| *f == f.remove_srgb_suffix())
                 .ok_or_else(String::new)
         };
         let error = check(first).expect_err("the seeded failure was not refused");

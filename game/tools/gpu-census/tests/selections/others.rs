@@ -314,6 +314,9 @@ pub fn family(groups: &mut Groups) {
         });
     });
     groups.register("post-builtins", |r| r.add(Post::builtins()));
+    groups.register("scaled-scene", |r| {
+        r.add(exact_game_post::ScaledScene::default());
+    });
     for lit in [false, true] {
         groups.register(&format!("post-declared-bloom-{lit}"), |r| {
             if lit {

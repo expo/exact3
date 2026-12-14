@@ -82,6 +82,14 @@ struct Inherited {
 }
 
 pub fn paint(view: &View<'_>) -> Painted {
+    paint_with(view, &mut |_, _, _| false)
+}
+
+/// Offer a face to the platform at its final position before drawing its fallback.
+pub(crate) fn paint_with(
+    view: &View<'_>,
+    native: &mut impl FnMut(u32, Kind, Rect) -> bool,
+) -> Painted {
     let mut out = Painted {
         frame: Frame::new(view.size.0, view.size.1, GROUND),
         controls: Vec::new(),
@@ -96,7 +104,7 @@ pub fn paint(view: &View<'_>) -> Painted {
         alpha: 255,
     };
     for &root in view.snapshot.roots() {
-        node(view, &mut out, root, whole, false);
+        node(view, &mut out, root, whole, false, native);
     }
     for dialog in open_dialogs(view) {
         let Some(record) = view.snapshot.item(dialog).map(|item| item.node) else {
@@ -112,7 +120,14 @@ pub fn paint(view: &View<'_>) -> Painted {
             centre(view.size.0, record.width) - record.x,
             centre(view.size.1, record.height) - record.y,
         );
-        node(view, &mut out, dialog, Inherited { origin, ..whole }, true);
+        node(
+            view,
+            &mut out,
+            dialog,
+            Inherited { origin, ..whole },
+            true,
+            native,
+        );
     }
     out
 }
@@ -136,7 +151,14 @@ fn is_dialog(meta: Option<&TerminalNodeMeta>) -> bool {
     meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"))
 }
 
-fn node(view: &View<'_>, out: &mut Painted, id: u32, from: Inherited, in_dialog: bool) {
+fn node(
+    view: &View<'_>,
+    out: &mut Painted,
+    id: u32,
+    from: Inherited,
+    in_dialog: bool,
+    native: &mut impl FnMut(u32, Kind, Rect) -> bool,
+) {
     let snapshot = view.snapshot;
     let Some(item) = snapshot.item(id) else {
         return;
@@ -167,10 +189,11 @@ fn node(view: &View<'_>, out: &mut Painted, id: u32, from: Inherited, in_dialog:
     if let Some(picture) = source.and_then(|source| view.pictures.get(source)) {
         out.frame.picture(picture, rect, from.clip);
     }
-    if kind.drawn_by_role() {
+    let delegated = native(id, kind, rect);
+    if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
         radii = face(view, out, id, kind, rect, from.clip, alpha, disabled);
-    } else if kind == Kind::Text {
+    } else if kind == Kind::Text && !delegated {
         if let Some((_, text)) = snapshot.row::<Text>(id) {
             lines(
                 view,
@@ -235,7 +258,7 @@ fn node(view: &View<'_>, out: &mut Painted, id: u32, from: Inherited, in_dialog:
                 .map_or(0, |(order, _)| order.rank)
         });
         for child in children {
-            node(view, out, child, below, in_dialog);
+            node(view, out, child, below, in_dialog, native);
         }
     }
     if view.focus == Some(id) {
@@ -372,7 +395,7 @@ pub(crate) fn field_value<'a>(
 }
 
 /// The text a control's face shows: the text nodes under it, in reading order.
-fn label(snapshot: &Snapshot, control: u32) -> String {
+pub fn label(snapshot: &Snapshot, control: u32) -> String {
     let (mut texts, mut stack) = (Vec::new(), vec![control]);
     while let Some(id) = stack.pop() {
         if let Some((_, text)) = snapshot.row::<Text>(id) {

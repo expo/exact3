@@ -16,6 +16,7 @@ fn preserves_face(id: StyleId) -> bool {
         id,
         Display
             | Opacity
+            | PressHaptic
             | Width
             | Height
             | MinWidth

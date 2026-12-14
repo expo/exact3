@@ -1,5 +1,5 @@
 use super::Census;
-pub fn fixtures(census: &mut Census) {
+pub fn fixtures() -> Census {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!(
         "shader-fixtures-{}-{:?}",
@@ -26,7 +26,7 @@ pub fn fixtures(census: &mut Census) {
         .status()
         .unwrap();
     assert!(status.success(), "game workspace fixture capture failed");
-    read(census, &dir);
+    super::captured(&dir)
 }
 
 /// Reads each launch a capture wrote into `dir`.

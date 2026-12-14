@@ -5,7 +5,8 @@ import { engine } from '../src/motion-runtime.js';
 
 function loadRealMotionWasm() {
   const repoRoot = resolve(import.meta.dir, '../..');
-  const prebuilt = resolve(repoRoot, 'target/wasm32-unknown-unknown/release/exact_web_motion.wasm');
+  const target = process.env.CARGO_TARGET_DIR || resolve(repoRoot, 'target');
+  const prebuilt = resolve(target, 'wasm32-unknown-unknown/release/exact_web_motion.wasm');
   if (existsSync(prebuilt)) {
     return new Uint8Array(readFileSync(prebuilt));
   }

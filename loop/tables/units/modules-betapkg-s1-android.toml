@@ -1,0 +1,12 @@
+check = "cargo test -p exact-module-registry --test betapkg_s1_android --test package_codegen -- --ignored --test-threads=1"
+builds = "Compile the generated Kotlin packages and their fixtures and run the Android unit tests under Robolectric."
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-module-registry"
+
+paths = ["modules/android-runtime", "modules/packages", "modules/registry"]
+requires = ["command -v java"]
+
+reason = "Check the generated adapters together and in isolation. Reject missing ownership checks, premature completion and missing implementations."

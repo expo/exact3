@@ -557,3 +557,139 @@ fn single_pass_inline_intrinsics_match_under_step_budget() {
         );
     }
 }
+
+#[test]
+fn recycled_children_start_with_the_same_layout_work_as_appended_children() {
+    fn mount(recycle: bool) -> u64 {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        if recycle {
+            let slots: Vec<_> = (0..64).map(|_| tree.insert(Some(root), block())).collect();
+            for slot in slots {
+                tree.remove(slot);
+            }
+        }
+        let mut job = new_session(tree);
+        job.begin_txn();
+        let mut children = Vec::new();
+        for _ in 0..64 {
+            let child = job.txn_insert(Some(root), common::sized(100., 10.));
+            assert_eq!(child.generation != 0, recycle);
+            children.push(child);
+        }
+        let (id, charges) = txn_run(&mut job, root, 600, Solver::Block);
+        assert_eq!(job.arena().get(id).size.height, u(640));
+        job.txn_set_style(children[12], common::sized(100., 30.));
+        let (changed, _) = txn_run(&mut job, root, 600, Solver::Block);
+        assert_eq!(job.arena().get(changed).size.height, u(660));
+        while !job.commit_txn(&mut Budget::new(1)) {}
+        job.begin_txn();
+        job.txn_set_style(children[12], common::sized(100., 20.));
+        let (edited, _) = txn_run(&mut job, root, 600, Solver::Block);
+        assert_eq!(job.arena().get(edited).size.height, u(650));
+        while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+        assert_eq!(job.accepted_root(), Some(changed));
+        assert_eq!(job.tree().style(children[12]).size[1], lpx(30.));
+        charges
+    }
+    let appended = mount(false);
+    let recycled = mount(true);
+    eprintln!("layout charges: appended {appended}, recycled {recycled}");
+    assert_eq!(recycled, appended);
+}
+
+#[test]
+fn a_flex_item_keeps_its_parent_for_intrinsic_sizing_on_later_edits() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            ..Default::default()
+        },
+    );
+    let mut style = block();
+    style
+        .flex_item_keywords
+        .set_preferred(0, Some(IntrinsicSizeKeyword::MinContent));
+    let item = tree.insert(Some(root), style);
+    tree.insert(Some(item), common::sized(40., 12.));
+    let mut job = new_session(tree);
+    let (before, _) = txn_run(&mut job, root, 600, Solver::Flex);
+    assert_eq!(job.arena().get(before).size.height, u(12));
+    job.begin_txn();
+    job.txn_insert(Some(item), common::sized(60., 20.));
+    let (id, _) = txn_run(&mut job, root, 600, Solver::Flex);
+    assert_eq!(job.arena().get(id).size.height, u(32));
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!(job.accepted_root(), Some(before));
+}
+
+#[test]
+fn absolute_inset_reaches_the_containing_block_across_static_wrappers() {
+    for (depth, position) in [
+        (1, Position::Absolute),
+        (3, Position::Absolute),
+        (2, Position::Fixed),
+    ] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(
+            None,
+            BoxStyle {
+                display: Display::Block,
+                position: Position::Relative,
+                size: [lpx(400.), lpx(600.)],
+                ..Default::default()
+            },
+        );
+        let mut parent = root;
+        for _ in 0..depth {
+            parent = tree.insert(
+                Some(parent),
+                BoxStyle {
+                    display: Display::Block,
+                    size: [lpx(320.), lpx(400.)],
+                    ..Default::default()
+                },
+            );
+        }
+        let overlay = tree.insert(
+            Some(parent),
+            BoxStyle {
+                display: Display::Block,
+                position,
+                inset: [lpx(16.), LengthValue::Auto, LengthValue::Auto, lpx(8.)],
+                size: [lpx(120.), lpx(44.)],
+                ..Default::default()
+            },
+        );
+        let mut job = new_session(tree);
+        let check = |job: &mut LayoutJob, x, y| {
+            let (answer, _) = txn_run(job, root, 400, Solver::Block);
+            let fragment = job.arena().get(answer);
+            let placed = fragment.children.get(1).unwrap();
+            assert_eq!(job.arena().get(placed.fragment).node, overlay);
+            assert_eq!(
+                placed.offset,
+                LayoutPoint { x: u(x), y: u(y) },
+                "{position:?} beneath {depth} static ancestors"
+            );
+        };
+        check(&mut job, 8, 16);
+        for (x, y, rollback) in [(17, 63, true), (22, 40, false), (-14, 16, false)] {
+            job.begin_txn();
+            let mut style = job.tree().style(overlay).clone();
+            style.inset[0] = lpx(y as f32);
+            style.inset[3] = lpx(x as f32);
+            job.txn_set_style(overlay, style);
+            check(&mut job, x, y);
+            let mut budget = Budget::new(u32::MAX);
+            if rollback {
+                while job.rollback_txn(&mut budget).is_none() {}
+                check(&mut job, 8, 16);
+            } else {
+                while !job.commit_txn(&mut budget) {}
+            }
+        }
+    }
+}

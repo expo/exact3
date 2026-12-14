@@ -20,6 +20,29 @@ pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
 class PackHost(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows byte-range lock")
+    def test_windows_origin_lock_excludes_another_writer_until_close(self):
+        import msvcrt
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
+                patch.object(sys, "argv", ["pack.py", tmp]), patch.object(pack, "pack", return_value={}) as build, \
+                patch.object(pack, "retain") as retain, patch("builtins.print"):
+            path = Path(tmp) / ".pack.lock"
+            path.write_bytes(b"lock")
+            with path.open("r+b") as first:
+                msvcrt.locking(first.fileno(), msvcrt.LK_NBLCK, 1)
+                with self.assertRaisesRegex(SystemExit, "toolchain.origin-lock"):
+                    pack.main()
+                build.assert_not_called()
+                retain.assert_not_called()
+
+            def competing_writer(origin, keep):
+                with path.open("r+b") as second, self.assertRaises(PermissionError):
+                    msvcrt.locking(second.fileno(), msvcrt.LK_NBLCK, 1)
+
+            retain.side_effect = competing_writer
+            pack.main()
+            retain.assert_called_once()
+
     def test_seeded_unsupported_host_is_named(self):
         with patch.object(pack.platform, "system", return_value="Darwin"), patch.object(
                 pack.platform, "machine", return_value="x86_64"):
@@ -32,21 +55,29 @@ class PackHost(unittest.TestCase):
         self.assertEqual(executable.relative_to(root).parts, ("target", "core-triple", "release", "exact"))
         self.assertEqual(launcher.relative_to(root).parts, ("target", "bootstrap-triple", "release", "exact-bootstrap"))
 
+    @staticmethod
+    def stage_motion(root):
+        module = root / pack.BUILD_DIRECTORY / pack.WASM_TARGET / pack.BUILD_PROFILE / "exact_web_motion.wasm"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_bytes(b"\0asm\1\0\0\0")
+        return module
+
     def test_builds_ignore_inherited_cross_targets(self):
-        class StopAfterCopies(Exception):
-            pass
         mac = "aarch64-apple-darwin"
+        windows = "x86_64-pc-windows-msvc"
         thin_arm = "cffaedfe0c000001" + "00" * 24
         thin_x86 = "cffaedfe07000001" + "00" * 24
         fat_x86 = "01000007" + "00" * 16
         fat_arm = "0100000c" + "00" * 16
         for system, machine, core, bootstrap, header, arm in (
+                ("Windows", "AMD64", windows, windows, "", True),
                 ("Darwin", "arm64", mac, mac, thin_arm, True),
                 ("Darwin", "arm64", mac, mac, "cafebabe00000002" + fat_x86 + fat_arm, True),
                 ("Darwin", "arm64", mac, mac, thin_x86, False),
                 ("Darwin", "arm64", mac, mac, "cafebabe00000001" + fat_x86, False),
+                ("Linux", "aarch64", "aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "", True),
                 ("Linux", "x86_64", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "", True)):
-            with self.subTest(system=system, header=header), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(system=system, machine=machine, header=header), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 for name in ("apps/hello", "apps/notes", "origin", "cli"):
                     (root / name).mkdir(parents=True)
@@ -57,15 +88,16 @@ class PackHost(unittest.TestCase):
                     for product in pack.build_products(root, target, target):
                         product.parent.mkdir(parents=True, exist_ok=True)
                         product.write_bytes(bytes.fromhex(thin_arm) if system == "Darwin" else target.encode())
+                motion = self.stage_motion(root)
                 events = []
                 def fake_command(*args):
                     if args[-1:] == ("target",):
                         events.append(("bootstrap-target", args[0]))
-                    return "a" * 40
+                    return "1" if args[1] == "show" else "a" * 40
                 def fake_run(argv, **kwargs):
                     if argv[:2] == ["/usr/bin/lipo", "-archs"]:
                         events.append(("lipo", argv[2]))
-                        archs = "x86_64 arm64\n" if argv[2].endswith("/bin/bun") and header.startswith("cafebabe") else "arm64\n"
+                        archs = "x86_64 arm64\n" if Path(argv[2]).name == "bun" and header.startswith("cafebabe") else "arm64\n"
                         return subprocess.CompletedProcess(argv, 0, archs, "")
                     if argv[:2] == ["/usr/bin/otool", "-arch"]:
                         events.append(("otool", argv[4], argv[2]))
@@ -80,19 +112,22 @@ class PackHost(unittest.TestCase):
                         patch.object(pack.platform, "machine", return_value=machine), \
                         patch.object(pack, "ROOT", root), patch.object(pack, "clean"), \
                         patch.object(pack, "command", side_effect=fake_command), patch.object(pack, "copy_browser"), \
-                        patch.object(pack.shutil, "which", return_value=bun), \
+                        patch.object(pack.shutil, "which", return_value=bun) as lookup, \
                         patch.object(pack.subprocess, "run", side_effect=fake_run) as run, \
-                        patch.object(pack.subprocess, "check_output", side_effect=StopAfterCopies), \
+                        patch.object(pack.subprocess, "check_output", return_value=json.dumps({"hash": "a" * 64, "archive_bytes": 1})), \
                         patch.object(pack.shutil, "copyfile", wraps=pack.shutil.copyfile) as copy:
                     if not arm:
-                        with self.assertRaisesRegex(SystemExit, "toolchain.bun-target: .*[/]bun.*arm64"):
+                        with self.assertRaisesRegex(SystemExit, r"toolchain.bun-target: .*[/\\]bun.*arm64"):
                             pack.pack(root / "origin")
                         self.assertFalse((root / "origin/exact-bootstrap").exists())
                         continue
-                    with self.assertRaises(StopAfterCopies):
-                        pack.pack(root / "origin")
+                    pack.pack(root / "origin")
                 cargo_calls = [call for call in run.call_args_list if call.args[0][0] == "cargo"]
-                self.assertEqual(len(cargo_calls), 2)
+                self.assertEqual(len(cargo_calls), 3)
+                wasm = cargo_calls[2].args[0]
+                self.assertEqual((wasm[1], wasm[wasm.index("--target") + 1], wasm[wasm.index("-p") + 1]),
+                                 ("rustc", pack.WASM_TARGET, "exact-web-motion"))
+                self.assertNotIn("CARGO_BUILD_TARGET", cargo_calls[2].kwargs["env"])
                 for built, target, binary in zip(cargo_calls, (core, bootstrap), ("exact", "exact-bootstrap")):
                     words = built.args[0]
                     for flag, value in (("--target", target), ("--bin", binary), ("--profile", "release"),
@@ -106,10 +141,17 @@ class PackHost(unittest.TestCase):
                 self.assertEqual(stage.parent, root / "target")
                 self.assertTrue(stage.name.startswith("toolchain-stage-"), stage)
                 self.assertFalse(stage.exists(), "the private stage outlived its pack")
-                packed_exact = stage / "core/bin/exact"
-                packed_bun = stage / "javascript/bin/bun"
+                suffix = ".exe" if system == "Windows" else ""
+                lookup.assert_called_once_with("bun" + suffix)
+                self.assertEqual(executable.name, "exact" + suffix)
+                self.assertEqual(launcher.name, "exact-bootstrap" + suffix)
+                self.assertEqual(staged.name, launcher.name)
+                packed_exact = stage / "core/bin" / executable.name
+                packed_bun = stage / "javascript/bin" / ("bun" + suffix)
+                copy.assert_any_call(motion, stage / "web-motion/motion.wasm")
                 copy.assert_any_call(executable, packed_exact)
-                copy.assert_any_call(staged, root / "origin/exact-bootstrap")
+                copy.assert_any_call(bun, packed_bun)
+                self.assertEqual((root / "origin" / launcher.name).read_bytes(), launcher.read_bytes())
                 self.assertIn(("bootstrap-target", str(staged)), events)
                 otool_paths = {call.args[0][4] for call in run.call_args_list if call.args[0][:2] == ["/usr/bin/otool", "-arch"]}
                 codesign_paths = {call.args[0][3] for call in run.call_args_list if call.args[0][:3] == ["/usr/bin/codesign", "--verify", "--strict"]}
@@ -266,7 +308,7 @@ class PackHost(unittest.TestCase):
                     if argv[:2] == ["/usr/bin/lipo", "-archs"]:
                         return subprocess.CompletedProcess(argv, 0, "arm64\n", "")
                     if argv[:2] == ["/usr/bin/otool", "-arch"]:
-                        dep = "/opt/homebrew/lib/libssl.3.dylib" if argv[4].endswith(bad_suffix) else "/usr/lib/libSystem.B.dylib"
+                        dep = "/opt/homebrew/lib/libssl.3.dylib" if Path(argv[4]).as_posix().endswith(bad_suffix) else "/usr/lib/libSystem.B.dylib"
                         return subprocess.CompletedProcess(
                             argv, 0, f"{argv[4]}:\n\t{dep} (compatibility version 1.0.0)\n", ""
                         )
@@ -298,6 +340,7 @@ class PackHost(unittest.TestCase):
             for product in pack.build_products(root, mac, mac):
                 product.parent.mkdir(parents=True, exist_ok=True)
                 product.write_bytes(thin_arm)
+            self.stage_motion(root)
             buns = [root / name for name in ("first-bun", "second-bun")]
             for bun in buns:
                 bun.write_bytes(thin_arm + bun.name.encode())
@@ -310,7 +353,7 @@ class PackHost(unittest.TestCase):
                     return subprocess.CompletedProcess(
                         argv, 0, f"{argv[4]}:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n", ""
                     )
-                if argv[:3] == ["/usr/bin/codesign", "--verify", "--strict"] and argv[3].endswith("/bin/bun"):
+                if argv[:3] == ["/usr/bin/codesign", "--verify", "--strict"] and Path(argv[3]).name == "bun":
                     verified.append(Path(argv[3]).read_bytes())
                 return subprocess.CompletedProcess(argv, 0, "", "")
             def fake_check_output(args, **kwargs):
@@ -600,8 +643,10 @@ class ExternalParts(unittest.TestCase):
             self.assertEqual(parts["ios-dev-host"], {"hash": digest, "archive_bytes": len(blob)})
             self.assertEqual(pins["ios-dev-host"], {"sha256": digest, "archive_bytes": len(blob)})
             self.assertTrue((origin / f"{digest}.tar.gz").is_file())
-            embedded = json.loads((core / "share/host-manifests/ios-dev-host.json").read_text())
-            self.assertEqual(embedded, manifest)
+            embedded = (core / "share/host-manifests/ios-dev-host.json").read_bytes()
+            self.assertEqual(json.loads(embedded), manifest)
+            self.assertTrue(embedded.endswith(b"\n"))
+            self.assertNotIn(b"\r", embedded)
 
             # Seeded tamper: mutating the archive bytes fails closed.
             (ext / f"{digest}.tar.gz").write_bytes(b"tampered")
@@ -618,8 +663,92 @@ class ExternalParts(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "toolchain.external-part-invalid: .*rogue-part"):
                 pack.load_external_parts(ext, origin, core)
 
+    def test_managed_compiler_joins_only_releases_that_supply_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tool = root / "exact-bootstrap"
+            tool.write_bytes(b"bootstrap")
+            prepared = root / "managed"
+            compiler = prepared / "rust/bin/rustc"
+            compiler.parent.mkdir(parents=True)
+            compiler.write_bytes(b"compiler")
+            target = "x86_64-unknown-linux-gnu"
+
+            for mode in ["without", "with", "refused"]:
+                stage, origin = root / mode, root / mode / "origin"
+                origin.mkdir(parents=True)
+                previous = origin / tool.name
+                previous.write_bytes(b"previous bootstrap")
+                args = [str(origin)] + ([] if mode == "without" else ["--managed-rust", str(prepared)])
+                *_, selected = pack.parse_cli(args)
+                pins = {}
+
+                def archive(argv, **kwargs):
+                    directory, name = Path(argv[2]), argv[6]
+                    self.assertEqual(argv[4], "any" if name == "web-motion" else target)
+                    self.assertIn("--verify-payload", argv)
+                    if name == "managed-rust":
+                        self.assertEqual((directory / "rust/bin/rustc").read_bytes(), b"compiler")
+                        if mode == "refused":
+                            raise subprocess.CalledProcessError(1, argv)
+                    if name == "core":
+                        self.assertFalse((directory / "rust").exists())
+                        pins.update(json.loads(Path(argv[7]).read_bytes()))
+                    return json.dumps({"hash": hashlib.sha256(name.encode()).hexdigest(), "archive_bytes": 42})
+
+                def command(*args):
+                    return target if args[1] == "target" else "1"
+
+                with patch.object(pack, "command", command), patch.object(pack, "copy_browser"), \
+                     patch.object(pack.shutil, "which", return_value=str(tool)), \
+                     patch.object(pack.subprocess, "check_output", archive):
+                    if mode == "refused":
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, managed_rust=selected)
+                        self.assertEqual(previous.read_bytes(), b"previous bootstrap")
+                        self.assertFalse((origin / "pack.json").exists())
+                        continue
+                    record = pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, managed_rust=selected)
+                self.assertEqual(pins.keys(), record["parts"].keys())
+                self.assertEqual("managed-rust" in pins, mode == "with")
+                if selected:
+                    part = record["parts"]["managed-rust"]
+                    self.assertEqual(pins["managed-rust"], {"sha256": part["hash"], "archive_bytes": part["archive_bytes"]})
+
+    def test_wasm_sysroot_selects_host_evaluator_and_only_target_libraries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            compiler = root / "managed"
+            target = "aarch64-apple-darwin"
+            run = lambda: pack.build_web_bake(compiler, target, root / "bootstrap", ["cargo", "build"], {})
+            self.assertIsNone(run())
+            std = compiler / "rust/lib/rustlib" / pack.WASM_TARGET / "lib"
+            std.mkdir(parents=True)
+            (std / "libstd-pin.rlib").touch()
+            with self.assertRaisesRegex(SystemExit, "toolchain.web-bake-incomplete"):
+                run()
+            for relative in ("bin/cargo", f"lib/rustlib/{target}/bin/rust-lld"):
+                binary = compiler / "rust" / relative
+                binary.parent.mkdir(parents=True)
+                binary.touch(mode=0o755)
+            directory = root / "target" / pack.WASM_TARGET / "web"
+            plan = directory / "libexact_plan.rlib"
+            dep = directory / "deps/libexact_num-pin.rlib"
+            files = [str(p) for p in (plan, dep, root / "target/web/libserde.rlib", plan.with_suffix(".rmeta"))]
+            msg = json.dumps({"reason": "compiler-artifact", "filenames": files})
+            with patch.object(pack, "ROOT", root), patch.object(pack, "command") as verify, \
+                    patch.object(pack.subprocess, "run"), patch.object(pack.subprocess, "check_output", return_value=msg) as build:
+                helper, libraries = run()
+                verify.assert_called_once_with(str(root / "bootstrap"), "verify-payload", "managed-rust", target, str(compiler))
+                self.assertEqual(libraries, [plan, dep])
+                self.assertEqual(helper, root / "target" / target / "release/exact-web-bake")
+                self.assertEqual(build.call_args.kwargs["env"]["RUSTC"], str(compiler / "rust/bin/rustc"))
+                build.return_value = json.dumps({"reason": "build-finished"})
+                with self.assertRaisesRegex(SystemExit, "Cargo did not report"):
+                    run()
+
     def test_parse_cli_version_label_validates_semver(self):
-        hourly, selected, ext, ver = pack.parse_cli(["/tmp/origin", "--version", "1.2.3-rc.1"])
+        hourly, selected, ext, ver, _ = pack.parse_cli(["/tmp/origin", "--version", "1.2.3-rc.1"])
         self.assertFalse(hourly)
         self.assertEqual(selected, "/tmp/origin")
         self.assertIsNone(ext)

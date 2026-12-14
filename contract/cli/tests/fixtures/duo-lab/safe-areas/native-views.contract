@@ -1,0 +1,53 @@
+use Box, Chain, Readout, frameOf, bottomEdge, ownerRaw, insetsSaid, near, bottomOf, pt from "./facts.contract"
+
+// The `native-views` screen (LLP 1123 C42, D15): native views Exact hosts keep their own safe-area behaviour, stated
+// in their own coordinates. A list, a `UICollectionView`, insets its content from the region
+// `-exact-list-insets-reference` names; the buttons choose each. A web view's page reads WebKit's
+// `env(safe-area-inset-*)`, which follows the view's obscured insets, so its text clears what lies over the view. A
+// text area at the route's foot reaches under the home indicator, its text container inset grown by the reach, so its
+// text stays above the indicator while its ground runs to the edge. A map, a UIKit module, a hosted view and an
+// AppKit view need a package Duo Lab does not bring; each adapter's own tests cover them.
+
+component NativeViewsScreen
+  props
+    routeKey: string
+  state reference = "automatic"
+  state note = "A text area at the route's foot: its ground reaches under the home indicator, its text stays above it."
+  action choose(value: string)
+    reference = value
+  action write(value: string)
+    note = value
+  resource chain = exactNativeChain("sa-native-area") as shape Chain
+  resource probe = exactGeometry("sa-native-probe") as shape Box
+  resource area = exactGeometry("sa-native-area") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  view
+    column navigationKey=routeKey navigationScroll="sa-native-list" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-native-views"
+      header
+        text "Native Views" role="heading" aria-level=1
+      column id="sa-native-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-native-probe"
+      list id="sa-native-list" flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" -exact-list-insets-reference=reference testId="sa-native-list"
+        section
+          header
+            text "Insets reference"
+          for r in ["automatic", "none", "safe-area", "layout-margins", "readable-content"] key=r
+            button press=choose(r) role="radio" aria-checked=(reference == r) testId=`sa-native-reference-${r}`
+              text r
+          footer
+            text "The rows inset from the region chosen; on the closed iPhone Duo the safe area's 84 points beside the strip show the difference."
+        section
+          header
+            text "Readouts"
+          row
+            Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-native-raw")
+          row
+            Readout(label="The text area's laid-out bottom", value=pt(bottomEdge(area)), expected=(native ? `${pt(allocation.height - bottomOf(raw))}, the safe area's bottom; its native view reaches ${pt(allocation.height)}` : ""), ok=(native ? near(bottomEdge(area), allocation.height - bottomOf(raw)) : true), testId="sa-native-area")
+        section
+          header
+            text "A web view"
+          row
+            iframe src="/frames/safe-area.html" height=160 flex=1 testId="sa-native-web"
+      // The text area stands on the route's foot, where it reaches; inside the list the list's inset would take the band
+      textarea id="sa-native-area" value=note input=write aria-label="Note" height=88 padding=12 background-color="-exact-secondary-background" testId="sa-native-area"

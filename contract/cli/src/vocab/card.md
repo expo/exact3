@@ -81,14 +81,14 @@ component App:
       input(type="checkbox", checked=on, change=setOn, aria-label="On")
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
-- `min`/`max`/`step` are numbers; `inputmode="decimal"` + negative `min` gives the pad its ± key.
+- Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - Slate v1: `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
-- Symbols: `"symbol:<role>"` below; `symbol:sf/<name>` is Apple-only.
+- Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet
-Use a route, not `if`; sheets add `navigationPresentation="modal"`, Cancel matches `navigationBack` (`pattern list-detail`).
+Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav:
   home "/":
@@ -116,7 +116,7 @@ main(navigationKey=`${top(nav).id}`, navigationBack="back"):
             image("symbol:checkmark")
 ```
 ### a confirmation
-Confirm destructive actions (`aria-label` asks). Actions run `press` + `command="close"`; Cancel omits `press`. Open via `command="show-modal"` or `showModal(id)`.
+Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
 ```contract
 state n = 1
 action remove:
@@ -127,7 +127,7 @@ dialog#remove(role="alertdialog", aria-label="Delete it?"):
   button("Cancel", commandfor="remove", command="close")
 ```
 ### a timer
-`every(ms, act)` repeats; `after(ms, act)` runs once (`wait=frame|update|scrollend|idle`, `max`, `tolerance`; `contract vocab timers`).
+`every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
 ```contract
 state now = 0
 task tick mount:
@@ -137,12 +137,12 @@ action step:
 text(`${now}`)
 ```
 ### keeping a value
-Root `state` only (number/string/bool, or option/list of one, ≤ 16 KB); records go in a source (`files-and-grants`).
+Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
 ```contract
 state units = "C" persist
 ```
 ### colour
-Leave accent unsaid (app.forma) and controls unpainted; use roles: `label`/`secondary-label`, `secondary-background`, `secondary-fill`, `system-red`…. No hex.
+Keep default accents and controls. Use roles like `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red`. Avoid hex.
 ```contract
 main:
   text("Total", color="-exact-secondary-label")
@@ -150,7 +150,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Group shared HTTP transport in `api`; match resources/mutations via `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on ok; `added is Pending` guards re-send, `parallel` runs both.
+Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
 ```contract
 type Reply = { ok: bool }
 api store:

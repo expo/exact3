@@ -1,1 +1,2 @@
 exact check app.contract
+exact build ios --release --plan

@@ -352,13 +352,20 @@ pub(super) fn publish_reorder(
             continue;
         };
         let total_count = core.list_total_count(row.id).unwrap_or(0);
+        // An empty destination has no mounted wrapper to supply the release target.
+        let first_y = if total_count == 0 {
+            core.scroll_port(row.id)
+                .map_or(0., |port| port.top + port.padding[0])
+        } else {
+            0.
+        };
         let id_len = u32::try_from(id.len()).unwrap_or(u32::MAX);
         let mut text = String::with_capacity(id.len() + group.len());
         text.push_str(&id);
         text.push_str(&group);
         crate::publication::insert(
             sides,
-            Reorder::new(list_node, 0, 0, 0, 0, total_count, id_len),
+            Reorder::new(list_node, 0, 0, 0, 0, total_count, id_len, first_y),
             text,
         );
         active_lists.insert(row.id, list_node);
@@ -387,7 +394,7 @@ pub(super) fn publish_reorder(
             .unwrap_or(0);
         crate::publication::insert(
             sides,
-            Reorder::new(row_node, 1, list_node, row_node, 0, logical_index, 0),
+            Reorder::new(row_node, 1, list_node, row_node, 0, logical_index, 0, 0.),
             raw_key,
         );
     }
@@ -403,6 +410,7 @@ pub(super) fn publish_reorder(
                 u32::from(disabled),
                 0,
                 0,
+                0.,
             ),
             target_id,
         );

@@ -16,18 +16,14 @@ contract = { path = "../contract/cli", default-features = false }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 exact-delivery = { path = "../delivery" }
-exact-static-web = { path = "../web" }
+exact-static-web = { path = "../web", features = ["packed-toolchain"] }
 exact-toolchain = { path = "../toolchain" }
 exact-toolchain-api = { path = "../toolchain/api" }
 exact-diag = { path = "../diag" }
 exact-location = { path = "../location" }
 exact-governs = { path = "governs" }
 exact-op = { path = "op" }
-exact-session = { path = "../session" }
-exact-session-host-engine = { path = "../session/host/engine" }
-exact-session-verify = { path = "../session/verify" }
-exact-session-ios = { path = "../session/ios" }
-exact-session-web = { path = "../session/web" }
+exact-session-api = { path = "../session/api" }
 exact-apple-stamp = { path = "../apple/stamp" }
 exact-apple-tool = { path = "../apple/tool" }
 exact-core-eval = { path = "../engine/core-eval" }
@@ -41,6 +37,13 @@ serde_json = "1"
 getrandom = "0.3"
 rustix = { version = "1", features = ["event"] }
 sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+exact-session = { path = "../session" }
+exact-session-host-engine = { path = "../session/host/engine" }
+exact-session-verify = { path = "../session/verify" }
+exact-session-ios = { path = "../session/ios" }
+exact-session-web = { path = "../session/web" }
 
 # toml and serde_json: the operation table is TOML, with each output schema
 # as JSON, read once at build.

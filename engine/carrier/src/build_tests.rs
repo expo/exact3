@@ -143,25 +143,21 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn sha256_matches_standard_vectors() {
-    for (input, expected) in [
-        (
-            b"".as_slice(),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        ),
-        (
-            b"abc".as_slice(),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        ),
-        (
-            b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".as_slice(),
-            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
-        ),
+fn cache_key_preserves_length_framing_across_blocks() {
+    let mut hash = CacheKey::default();
+    for bytes in [
+        b"exact-carrier-v2".as_slice(),
+        &[],
+        &[1; 55],
+        &[2; 64],
+        &[3; 65],
     ] {
-        let mut h = Sha256::new();
-        h.update(input);
-        assert_eq!(hex(&h.finalize()), expected);
+        hash.frame(bytes);
     }
+    assert_eq!(
+        hash.finish(),
+        "ec87c5daa99a5d5cf2d728072ca971bc34b6cf395cfca15badf49854a9c57a2c"
+    );
 }
 
 #[test]
@@ -189,10 +185,41 @@ f = { path = "../f" }
 ignored = { path = "../ignored" }
 "#;
     let deps: Vec<String> = manifest_path_deps(manifest)
+        .unwrap()
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     assert_eq!(deps, vec!["../a", "../b", "../c", "../d", "../e", "../f"]);
+}
+
+#[test]
+fn carrier_inputs_use_cargos_paths_with_literal_and_escaped_names() {
+    let tree = Path::new(r"checkout with a backslash\win");
+    let manifest = "[patch.crates-io]\ncrate_a = {path='vendor/a'}\n";
+    let data = tree.join("app with spaces").join("data");
+    let carrier = carrier_manifest(&data, "my-data", tree, manifest).unwrap();
+    let parsed = carrier.parse::<toml::Table>().unwrap();
+    let deps = &parsed["dependencies"];
+    assert_eq!(Path::new(deps["app-data"]["path"].as_str().unwrap()), data);
+    assert_eq!(
+        Path::new(deps["exact-engine-carrier"]["path"].as_str().unwrap()),
+        tree.join("engine/carrier")
+    );
+    let generated = patches(manifest, tree).unwrap();
+    let actual = manifest_path_deps(&generated).unwrap();
+    assert_eq!(actual, [tree.join("vendor/a")], "{generated}");
+}
+
+#[test]
+fn an_empty_cargo_home_does_not_use_the_working_directory_as_cargo_home() {
+    let f = Fixture::new("cargo-home");
+    let empty = [("CARGO_HOME", "")];
+    let explicit = [("CARGO_HOME", ".")];
+    let default_before = f.digest(&empty).unwrap();
+    let local_before = f.digest(&explicit).unwrap();
+    fs::write(f.cwd.join("config.toml"), "[build]\njobs = 2\n").unwrap();
+    assert_eq!(f.digest(&empty).unwrap(), default_before);
+    assert_ne!(f.digest(&explicit).unwrap(), local_before);
 }
 
 #[test]
@@ -303,4 +330,42 @@ fn carrier_digest_uses_framed_hashing_and_fails_closed_on_missing_dep() {
             assert!(res.is_err(), "unreadable source file must fail closed");
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_private_drawing_worker_pins_the_selected_data_directory() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let target = temp.path().join("build");
+    fs::create_dir(&app).unwrap();
+    let select = |name: &str| {
+        let directory = temp.path().join(name);
+        fs::create_dir_all(directory.join("src")).unwrap();
+        fs::write(
+            directory.join("Cargo.toml"),
+            format!("[package]\nname='{name}'"),
+        )
+        .unwrap();
+        fs::write(
+            directory.join("src/lib.rs"),
+            format!("impl DataSource for {name} {{}}"),
+        )
+        .unwrap();
+        symlink(&directory, app.join("data")).unwrap();
+        let (data, package, source) = drawing_module(&app).unwrap();
+        assert_eq!(data, directory.canonicalize().unwrap());
+        assert_eq!((package.as_str(), source.as_str()), (name, name));
+        private_drawing_cache(&app, &data, &target).unwrap()
+    };
+    let first = select("First");
+    assert_eq!(
+        first,
+        private_drawing_cache(&app, &app.join("data").canonicalize().unwrap(), &target).unwrap()
+    );
+    fs::remove_file(app.join("data")).unwrap();
+    let second = select("Second");
+    assert_ne!(first, second);
+    assert!(first.starts_with(&target) && second.starts_with(&target));
 }

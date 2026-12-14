@@ -682,6 +682,13 @@ impl PlanBuilder {
         RouteSplitsId(self.plan.route_splits.len() as u32 - 1)
     }
 
+    /// Allow a child sheet to join the selected detail on a supporting host.
+    pub fn route_inspector(&mut self, route: RoutesId) {
+        self.plan
+            .route_inspectors
+            .push(RouteInspectorsRow { route });
+    }
+
     /// Declare a non-default inbound window targeting policy on a route (`LLP 1212.000` D3).
     pub fn route_window(&mut self, route: RoutesId, policy: u32) -> RouteWindowsId {
         self.plan
@@ -1302,6 +1309,25 @@ impl PlanBuilder {
     pub fn set_resource_each(&mut self, id: ResourcesId, list: Code, key: Code) {
         let each = self.args(&[list, key]);
         self.plan.resources[id.0 as usize].each = each;
+    }
+
+    /// Declare pagination in resource order. The identity expression has no
+    /// parameters and the continuation receives the page and optional cursor.
+    pub fn resource_pages(
+        &mut self,
+        resource: ResourcesId,
+        cursor_ty: TypesId,
+        query_key_expr: Code,
+        next_expr: Code,
+        max_pages: u32,
+    ) {
+        self.plan.resource_pages.push(ResourcePagesRow {
+            resource,
+            cursor_ty,
+            query_key_expr,
+            next_expr,
+            max_pages,
+        });
     }
 
     /// Set the trailing request-context count, after installing arguments.

@@ -69,6 +69,7 @@ final class MacWakeHost {
 
   private func observeWindowOcclusionIfNeeded(_ host: SessionView, window: NSWindow) {
     guard observedWindow !== window else { return }
+    stopDisplayLink()
     removeOcclusionObserver()
     observedWindow = window
     occlusionObserver = NotificationCenter.default.addObserver(
@@ -98,8 +99,9 @@ final class MacWakeHost {
   }
 
   fileprivate func handleDisplayLink(_ link: CADisplayLink) {
-    guard displayLink === link, let host = displayLinkHost, let at = armedAt else {
-      stopDisplayLink()
+    guard displayLink === link else { return }
+    guard let host = displayLinkHost, let at = armedAt else {
+      cancel()
       return
     }
     let now = macHostNowMs()
@@ -116,7 +118,6 @@ final class MacWakeHost {
     armedToken = nil
     timer?.cancel()
     timer = nil
-    stopDisplayLink()
     armedAt = nil
     let ran = postAppWake(session, tok, now)
     if let tok { releaseAppDeadlineArm(tok) }
@@ -125,6 +126,8 @@ final class MacWakeHost {
     } else {
       rearm(host)
     }
+    // A turn can end before take() queries the next deadline.
+    if armedAt == nil { stopDisplayLink() }
   }
 
   func rearm(_ host: SessionView) {
@@ -147,26 +150,22 @@ final class MacWakeHost {
     }
     let delayMs = max(0, at - now)
     let wantLink = shouldUseDisplayLink(host: host, delayMs: delayMs)
-    let usingLink = displayLink != nil
     if let prevAt = armedAt, abs(prevAt - at) < 0.01,
       sameAppDeadlineArm(armedToken, token),
-      wantLink == usingLink
+      wantLink ? displayLink != nil : timer != nil
     {
       if let tok = token { releaseAppDeadlineArm(tok) }
       return
     }
     timer?.cancel()
     timer = nil
-    stopDisplayLink()
-    armedAt = nil
-    if let tok = armedToken {
-      releaseAppDeadlineArm(tok)
-      armedToken = nil
-    }
+    if let tok = armedToken { releaseAppDeadlineArm(tok) }
     armedAt = at
     armedToken = token
 
     if wantLink {
+      // Consecutive frame deadlines on this window share the same display subscription.
+      if displayLink != nil { return }
       let target = MacDisplayLinkTarget(owner: self)
       let link = host.displayLink(
         target: target, selector: #selector(MacDisplayLinkTarget.step(_:)))
@@ -177,6 +176,7 @@ final class MacWakeHost {
       return
     }
 
+    stopDisplayLink()
     let source = DispatchSource.makeTimerSource(queue: .main)
     source.setEventHandler { [weak self, weak host, weak source] in
       guard let self, let host, let source, self.timer === source else { return }

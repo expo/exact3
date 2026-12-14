@@ -10,7 +10,7 @@ pub mod surface;
 
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, IsTerminal, Write};
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -910,6 +910,7 @@ fn curl_request(
 fn prompt_dev_tty(prompt: &str) -> Result<bool, String> {
     #[cfg(unix)]
     {
+        use std::io::{BufRead, BufReader};
         let mut tty = OpenOptions::new()
             .read(true)
             .write(true)

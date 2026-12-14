@@ -225,7 +225,7 @@ pub(crate) fn encode_glyph_lines_tail(
         // Newly mounted or renewed nodes (`mask == MASK_ALL`) must receive their initial
         // glyph lines even if the snapshot row already existed before this delta.
         for &(id, mask) in node_entries {
-            if mask == crate::MASK_ALL && seen.insert(id) {
+            if mask == crate::delta::MASK_ALL && seen.insert(id) {
                 if let Some((_, wire)) = snapshot.row::<GlyphLines>(id) {
                     if !wire.is_empty() {
                         updates.push((id, wire.clone()));
@@ -304,7 +304,7 @@ impl crate::Session {
             viewport,
         )?;
         install_with_bridge(&mut engine, Some(&decoded_plan), bridge);
-        Self::finish_boot(engine, viewport, insets, kept)
+        Self::finish_boot(engine, viewport, insets, kept, None)
     }
 
     /// Boot a compiled plan installing the live JNI `Tier2Shaper` bridge on Android.
@@ -340,6 +340,27 @@ impl crate::Session {
         env: *const *const *const std::ffi::c_void,
         measurer: *mut std::ffi::c_void,
     ) -> Result<Self, String> {
+        Self::boot_tier2_jni_with_kept_and_ibc(
+            plan, session_id, viewport, insets, measure, kept, None, vm, env, measurer,
+        )
+    }
+
+    /// Boot a compiled plan with optional kept-answers and optional `app.ibc`, installing the
+    /// live JNI `Tier2Shaper` bridge on Android before opening `/`.
+    #[cfg(target_os = "android")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn boot_tier2_jni_with_kept_and_ibc<M: crate::AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: crate::Viewport,
+        insets: crate::SafeAreaInsets,
+        measure: M,
+        kept: Option<&[u8]>,
+        ibc: Option<Vec<u8>>,
+        vm: *const *const *const std::ffi::c_void,
+        env: *const *const *const std::ffi::c_void,
+        measurer: *mut std::ffi::c_void,
+    ) -> Result<Self, String> {
         let (mut engine, decoded_plan) = crate::core_engine::boot_with_plan(
             plan,
             session_id,
@@ -349,7 +370,7 @@ impl crate::Session {
         if !install_jni(&mut engine, Some(&decoded_plan), vm, env, measurer) {
             return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
         }
-        Self::finish_boot(engine, viewport, insets, kept)
+        Self::finish_boot(engine, viewport, insets, kept, ibc)
     }
 
     /// Invalidate Tier-2 Android shaping caches and bump `EnvRevision`.

@@ -219,8 +219,10 @@ pub(crate) struct TxnState {
     pub(crate) removed_on_commit: Vec<NodeKey>,
     /// The calculation table's length when the turn began: what a rollback cuts it to.
     pub(crate) calculations: usize,
-    /// An insertion undoes all observations and leaf fields of a newly appended slot.
+    /// An insertion undoes the new box's fields and observations. A reused
+    /// slot lies below the original length, so remember its new generation.
     initial_slots: usize,
+    recycled: NodeMarks,
     /// Boxes of layouts that lost their root, until a revalidation reports them.
     pub(crate) retired: Vec<SceneKey>,
     /// The walk that finds them: a stack of the fragments and child lists still to
@@ -283,6 +285,10 @@ impl TxnState {
             });
         }
     }
+    fn inserted(&self, key: NodeKey) -> bool {
+        key.index as usize >= self.initial_slots || self.recycled.contains(&key)
+    }
+
     fn mark_dirty(&mut self, node: NodeKey) {
         if self.dirty_set.insert(node) {
             self.dirty.push(node);
@@ -294,6 +300,7 @@ impl TxnState {
             &mut self.scratch_queued,
             &mut self.scratch_solved,
             &mut self.dirty_set,
+            &mut self.recycled,
             &mut self.observed_saved,
             &mut self.roots_saved,
             &mut self.patched_saved,
@@ -362,7 +369,7 @@ impl LayoutJob {
 impl<T: LayoutTree> LayoutJob<T> {
     pub(crate) fn save_observed_for_txn(&mut self, key: NodeKey) {
         if !self.state.txn.active
-            || key.index as usize >= self.state.txn.initial_slots
+            || self.state.txn.inserted(key)
             || !self.state.txn.observed_saved.insert(key)
         {
             return;
@@ -605,7 +612,7 @@ impl LayoutJob {
         let key = self.tree.insert_shared(parent, style, &mut crossed);
         if self.state.txn.active {
             if !grew_slots && (key.index as usize) < self.state.txn.initial_slots {
-                self.state.txn.observed_saved.insert(key);
+                self.state.txn.recycled.insert(key);
             }
             self.state.txn.undo.push(TxnUndo::Insert {
                 key,
@@ -623,6 +630,23 @@ impl LayoutJob {
         key
     }
 
+    fn save_fields(&mut self, key: NodeKey, touches_parent: bool) {
+        if !self.state.txn.active || self.state.txn.inserted(key) {
+            return;
+        }
+        let snapshot = Box::new(self.tree.snapshot_fields(key));
+        let parent_epoch = if touches_parent {
+            self.tree.parent(key).map(|p| (p, self.tree.epoch(p)))
+        } else {
+            None
+        };
+        self.state.txn.undo.push(TxnUndo::Fields {
+            key,
+            snapshot,
+            parent_epoch,
+        });
+    }
+
     pub fn txn_set_style(&mut self, key: NodeKey, style: BoxStyle) {
         self.txn_set_shared_style(key, alloc::rc::Rc::new(style));
     }
@@ -634,22 +658,13 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_style");
         self.state.bookmarks.remove(&self.state.arena, &key);
-        let prev_size = self
-            .state
-            .caches
-            .observation(&key)
+        let observed = self.state.caches.observation(&key);
+        let placed_by = observed.and_then(|o| o.parent);
+        let prev_size = observed
             .and_then(|o| o.accepted)
             .map(|fid| self.state.arena.with(fid, |f| f.size));
         self.ensure_txn_turn();
-        if self.state.txn.active {
-            let snapshot = Box::new(self.tree.snapshot_fields(key));
-            let parent_epoch = self.tree.parent(key).map(|p| (p, self.tree.epoch(p)));
-            self.state.txn.undo.push(TxnUndo::Fields {
-                key,
-                snapshot,
-                parent_epoch,
-            });
-        }
+        self.save_fields(key, true);
         let mut crossed = Vec::new();
         let change = self
             .tree
@@ -663,6 +678,17 @@ impl LayoutJob {
         if change != crate::style::StyleChangeKind::SelfOnly {
             if let Some(p) = self.tree.parent(key) {
                 self.state.txn.mark_dirty(p);
+                // A static parent passes an absolute box through unchanged. The
+                // containing block reads its offsets and must place it again
+                // even if both boxes return their previous sizes.
+                if matches!(
+                    self.tree.style(key).position,
+                    Position::Absolute | Position::Fixed
+                ) {
+                    if let Some(owner) = placed_by.filter(|&owner| owner != p) {
+                        self.state.txn.mark_dirty(owner);
+                    }
+                }
             }
         }
         for anc in crossed {
@@ -678,15 +704,7 @@ impl LayoutJob {
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         self.ensure_txn_turn();
-        if self.state.txn.active && (key.index as usize) < self.state.txn.initial_slots {
-            let snapshot = Box::new(self.tree.snapshot_fields(key));
-            let parent_epoch = self.tree.parent(key).map(|p| (p, self.tree.epoch(p)));
-            self.state.txn.undo.push(TxnUndo::Fields {
-                key,
-                snapshot,
-                parent_epoch,
-            });
-        }
+        self.save_fields(key, true);
         // Replacing a source can withdraw the guarantee under which flex reused
         // its natural answer as final. Its parent must establish a new contract.
         let contract_changed = self
@@ -718,14 +736,7 @@ impl LayoutJob {
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         self.ensure_txn_turn();
-        if self.state.txn.active {
-            let snapshot = Box::new(self.tree.snapshot_fields(key));
-            self.state.txn.undo.push(TxnUndo::Fields {
-                key,
-                snapshot,
-                parent_epoch: None,
-            });
-        }
+        self.save_fields(key, false);
         let mut crossed = Vec::new();
         self.tree.set_text_style_local(key, style, &mut crossed);
         self.state.txn.mark_dirty(key);
@@ -743,14 +754,7 @@ impl LayoutJob {
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         self.ensure_txn_turn();
-        if self.state.txn.active {
-            let snapshot = Box::new(self.tree.snapshot_fields(key));
-            self.state.txn.undo.push(TxnUndo::Fields {
-                key,
-                snapshot,
-                parent_epoch: None,
-            });
-        }
+        self.save_fields(key, false);
         self.tree.set_paragraph_limit_local(key, limit);
         self.state.txn.mark_dirty(key);
     }
@@ -764,14 +768,7 @@ impl LayoutJob {
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         self.ensure_txn_turn();
-        if self.state.txn.active {
-            let snapshot = Box::new(self.tree.snapshot_fields(key));
-            self.state.txn.undo.push(TxnUndo::Fields {
-                key,
-                snapshot,
-                parent_epoch: None,
-            });
-        }
+        self.save_fields(key, false);
         let mut crossed = Vec::new();
         self.tree.set_text_local(key, text, &mut crossed);
         self.state.txn.mark_dirty(key);

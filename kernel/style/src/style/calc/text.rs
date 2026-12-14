@@ -118,6 +118,19 @@ fn tree(n: &Node, out: &mut String) {
 
 /// `env()` without a fallback, as CSS writes it, or a local inset's `var()`.
 pub(super) fn env(term: EnvTerm, out: &mut String) {
+    if term == EnvTerm::KeyboardBottom {
+        out.push_str("var(");
+        out.push_str(super::super::env::KEYBOARD_BOTTOM);
+        out.push(')');
+        return;
+    }
+    if let EnvTerm::LocalRegion(region, edge) = term {
+        out.push_str("var(-");
+        out.push_str(region.prefix());
+        out.push_str(edge.name());
+        out.push(')');
+        return;
+    }
     if let EnvTerm::Local(edge) = term {
         out.push_str("var(");
         out.push_str(super::super::env::LOCAL_PREFIX);
@@ -143,7 +156,9 @@ pub(super) fn env(term: EnvTerm, out: &mut String) {
             out.push_str(super::super::env::TitleBarVar::PREFIX);
             out.push_str(var.name());
         }
-        EnvTerm::Local(_) => unreachable!("written as var() above"),
+        EnvTerm::KeyboardBottom | EnvTerm::Local(_) | EnvTerm::LocalRegion(..) => {
+            unreachable!("written as var() above")
+        }
     }
     out.push(')');
 }

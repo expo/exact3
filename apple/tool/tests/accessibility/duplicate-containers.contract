@@ -1,0 +1,109 @@
+routes nav:
+  tab home "/":
+    sheet "/sheet" modal
+  tab detail "/detail"
+
+component App:
+  state taps = 0
+  state inlineModal = false
+  action tap:
+    taps = taps + 1
+  action openSheet:
+    nav = push(nav, "/sheet")
+  action closeSheet:
+    nav = back(nav)
+  action openInlineModal:
+    inlineModal = true
+  action closeInlineModal:
+    inlineModal = false
+  action selectTab(name: string):
+    nav = select(nav, name)
+  view:
+    main testId="app-root" background-color="#eef2f6" navigationKey=`${top(nav).id}` navigationBack="closeSheet" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationPresentation=(e.name == "sheet" ? "modal" : "") navigationBar="none" flex=1 min-height=0 width="100%":
+          if e.name == "home":
+            if inlineModal:
+              column testId="modal-host" background-color="#ffffff" width="100%" height=160:
+                column role="alertdialog group" aria-label="Inline Dialog" testId="inline-dialog" width="100%" height=152:
+                  button press=closeInlineModal testId="dialog-cancel" width=160 height=36:
+                    text "Cancel"
+                  column role="group" aria-label="Dialog Group" testId="dialog-group" width="100%" height=40:
+                    button press=tap testId="dialog-group-action" width=180 height=36:
+                      text "Group Action"
+                  column testId="dialog-card" background-color="#f8fafc" width="100%" height=44:
+                    column role="group" aria-label="Dialog Card Group" testId="dialog-card-group" width="100%" height=40:
+                      button press=tap testId="dialog-card-group-btn" width=180 height=36:
+                        text "Card Action"
+            column testId="drawer-stage" background-color="#f5f7fa" width="100%" height=72:
+              column testId="screen-frame" background-color="#ffffff" width="100%" height=68:
+                column testId="home-screen" background-color="#fafbfd" width="100%" height=64:
+                  button press=tap testId="menu" width=160 height=30:
+                    text "Menu"
+                  button press=tap testId="onboarding-continue" width=200 height=30:
+                    text "Continue"
+            section role="region" aria-label="Workspace" testId="workspace-region" background-color="#e8eef5" width="100%" height=76:
+              column testId="region-stage" background-color="#ffffff" width="100%" height=38:
+                column testId="region-card" background-color="#f8fafc" width="100%" height=34:
+                  button press=tap testId="region-action" width=160 height=30:
+                    text "Inspect"
+              column role="group" aria-label="Region Group" testId="region-group" width="100%" height=34:
+                button press=tap testId="region-group-btn" width=180 height=30:
+                  text "Region Action"
+            column role="group" aria-label="Quick Actions" testId="direct-group" width="100%" height=40:
+              column testId="group-wrap" background-color="#ffffff" width="100%" height=36:
+                column testId="group-inner" background-color="#f1f5f9" width="100%" height=34:
+                  button press=tap testId="group-action" width=160 height=30:
+                    text "Deploy"
+            column background-color="#ffffff" width="100%" height=36:
+              column role="group" aria-label="Untagged Group" testId="untagged-group" width="100%" height=34:
+                button press=tap testId="untagged-group-btn" width=180 height=30:
+                  text "Untagged Action"
+            column testId="tagged-outer" background-color="#f8fafc" width="100%" height=40:
+              column role="group" aria-label="Wrapped Group" testId="wrapped-group" width="100%" height=36:
+                column testId="wrapped-group-wrap" background-color="#ffffff" width="100%" height=34:
+                  column testId="wrapped-group-inner" background-color="#eef2f6" width="100%" height=32:
+                    button press=tap testId="wrapped-group-action" width=180 height=30:
+                      text "Wrapped Action"
+            scroll overflow-y="scroll" testId="feed-scroll" width="100%" height=68:
+              column width="100%" height=68:
+                button press=tap testId="feed-item" width=160 height=30:
+                  text "Build 42"
+                column role="group" aria-label="Feed Group" testId="feed-group" width="100%" height=34:
+                  button press=tap testId="feed-group-btn" width=180 height=30:
+                    text "Feed Action"
+            scroll role="region" aria-label="Scroll Region" overflow-y="scroll" testId="scroll-region" width="100%" height=38:
+              column role="group" aria-label="Scroll Region Group" testId="scroll-region-group" width="100%" height=34:
+                button press=tap testId="scroll-region-btn" width=180 height=30:
+                  text "Scroll Region"
+            column testId="outer-wrap" background-color="#f8fafc" width="100%" height=40:
+              scroll role="region" aria-label="Outer Scroll Region" overflow-y="scroll" width="100%" height=36:
+                column role="group" aria-label="Outer Scroll Group" testId="outer-scroll-group" width="100%" height=34:
+                  button press=tap testId="outer-scroll-btn" width=180 height=30:
+                    text "Outer Scroll"
+            column role="list" background-color="#ffffff" width="100%" height=40:
+              column role="listitem" background-color="#f8fafc" width="100%" height=36:
+                column role="group" aria-label="List Group" testId="list-group" width="100%" height=34:
+                  button press=tap testId="list-group-btn" width=180 height=30:
+                    text "List Action"
+            row width="100%" height=36:
+              button press=openSheet testId="open-sheet" width=160 height=32:
+                text "Open Sheet"
+              button press=openInlineModal testId="open-inline-modal" width=160 height=32:
+                text "Inline Modal"
+          elif e.name == "sheet":
+            column testId="sheet-card" background-color="#ffffff" width="100%" height=144:
+              button press=tap testId="sheet-action" width=180 height=44:
+                text "Sheet Action"
+              column role="group" aria-label="Sheet Group" testId="sheet-group" width="100%" height=48:
+                button press=tap testId="sheet-group-btn" width=180 height=44:
+                  text "Sheet Group Action"
+              button press=closeSheet testId="sheet-close" width=180 height=44:
+                text "Close Sheet"
+          else:
+            text "Detail"
+      row role="tablist" aria-label="Sections" appearance="none" testId="app-tabs" background-color="#dce4ed" width="100%" height=40:
+        button role="tab" aria-selected=(nav.tab == "home") press=selectTab("home") width=120 height=40 testId="tab-home" aria-label="Home" appearance="none":
+          text "Home"
+        button role="tab" aria-selected=(nav.tab == "detail") press=selectTab("detail") width=120 height=40 testId="tab-detail" aria-label="Detail" appearance="none":
+          text "Detail"

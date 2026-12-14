@@ -4,29 +4,36 @@
 
 /// Runs of elements written and not yet uploaded.
 #[derive(Clone, Default)]
-struct Dirty {
+pub(crate) struct Dirty {
     runs: Vec<(u32, u32)>,
     sort: exact_game_core::data::SortScratch,
 }
 
 impl Dirty {
     /// Marks the elements `start..end`.
-    fn mark(&mut self, start: u32, end: u32) {
+    pub fn mark(&mut self, start: u32, end: u32) {
         if start >= end {
             return;
         }
         match self.runs.last_mut() {
-            Some(last) if last.1 == start => last.1 = end,
+            Some(last) if last.0 <= end && start <= last.1 => {
+                last.0 = last.0.min(start);
+                last.1 = last.1.max(end);
+                return;
+            }
             _ => self.runs.push((start, end)),
         }
         // A renderer that syncs and draws no frame keeps merging, so the list is
         // bounded by the elements there are and not by the syncs there were.
-        if self.runs.len() >= 4096 {
+        if self.runs.len() >= 4096 && self.runs.len().is_power_of_two() {
             self.merge();
         }
     }
 
     fn merge(&mut self) {
+        if self.runs.len() < 2 {
+            return;
+        }
         exact_game_core::data::shared_sort_by_key_with(
             &mut self.runs,
             &mut self.sort,
@@ -39,14 +46,6 @@ impl Dirty {
             previous.1 = previous.1.max(next.1);
             true
         });
-    }
-
-    /// The runs marked, in order, none overlapping. Nothing is marked afterwards.
-    fn take(&mut self) -> Vec<(u32, u32)> {
-        self.merge();
-        let runs = self.runs.clone();
-        self.runs.clear();
-        runs
     }
 }
 
@@ -73,18 +72,20 @@ impl Mirror {
         }
     }
 
-    /// A buffer that holds `bytes`, elements of `stride` bytes, all marked.
+    /// Fixed geometry. The device allocation marks what has arrived for upload.
     pub fn of(stride: usize, bytes: Vec<u8>) -> Mirror {
-        let mut mirror = Mirror::new(&vec![0; stride]);
-        mirror.bytes = bytes;
-        mirror.mark_all();
-        mirror
+        Mirror {
+            bytes,
+            fill: vec![0; stride],
+            dirty: Dirty::default(),
+        }
     }
 
     /// Makes the buffer at least `len` elements long. The new ones hold the fill
     /// and are not marked: nothing reads an element before it is written.
     pub fn reserve(&mut self, len: u32) {
-        while self.len() < len {
+        let end = len as usize * self.stride();
+        while self.bytes.len() < end {
             self.bytes.extend_from_slice(&self.fill);
         }
     }
@@ -92,6 +93,10 @@ impl Mirror {
     /// The bytes of one element.
     pub fn stride(&self) -> usize {
         self.fill.len()
+    }
+
+    pub fn byte_len(&self) -> u64 {
+        self.bytes.len() as u64
     }
 
     /// How many elements there are.
@@ -109,18 +114,22 @@ impl Mirror {
     /// Writes `count` contiguous elements from `start` in place and marks one dirty
     /// run; unwritten elements below `start` are filled and marked too.
     pub fn write_run(&mut self, start: u32, count: u32, write: impl FnOnce(&mut [u8])) -> u64 {
-        let (stride, before, end) = (self.stride(), self.len(), start + count);
-        if end > before {
-            self.bytes.reserve((end - before) as usize * stride);
-            for _ in before..start {
-                self.bytes.extend_from_slice(&self.fill);
-            }
-            self.bytes.resize(end as usize * stride, 0);
+        let end = start + count;
+        let first = self.len().min(start);
+        write(self.run(start, end));
+        self.dirty.mark(first, end);
+        (end - first) as u64 * self.stride() as u64
+    }
+
+    fn run(&mut self, start: u32, end: u32) -> &mut [u8] {
+        let stride = self.stride();
+        let range = start as usize * stride..end as usize * stride;
+        if range.end > self.bytes.len() {
+            self.bytes.reserve(range.end - self.bytes.len());
+            self.reserve(start);
+            self.bytes.resize(range.end, 0);
         }
-        write(&mut self.bytes[start as usize * stride..end as usize * stride]);
-        let dirty_start = before.min(start);
-        self.dirty.mark(dirty_start, end);
-        (end - dirty_start) as u64 * stride as u64
+        &mut self.bytes[range]
     }
 
     /// Writes a contiguous slice of elements from `start` and marks one dirty run.
@@ -146,23 +155,35 @@ impl Mirror {
         self.bytes.truncate(len as usize * self.stride());
     }
 
-    /// The runs to upload, in order, none overlapping and none past the last
-    /// element. Nothing is marked afterwards.
-    pub fn take(&mut self) -> Vec<(u32, u32)> {
+    /// Drain in order, clipping runs that outlived a shrink. Keep the scratch
+    /// and borrow the bytes so that uploading a buffer needs no copy of its runs.
+    #[inline]
+    pub fn drain(&mut self, mut upload: impl FnMut(u32, &[u8])) {
+        if self.dirty.runs.is_empty() {
+            return;
+        }
         let len = self.len();
-        let runs = self.dirty.take().into_iter();
-        let runs = runs.map(|(start, end)| (start, end.min(len)));
-        runs.filter(|(start, end)| start < end).collect()
+        self.dirty.merge();
+        for &(start, end) in &self.dirty.runs {
+            let end = end.min(len);
+            if start < end {
+                upload(start, self.bytes(start, end));
+            }
+        }
+        self.dirty.runs.clear();
     }
 
     /// Marks every element, for a buffer that was made again.
     pub fn mark_all(&mut self) {
-        self.dirty = Dirty::default();
+        self.dirty.runs.clear();
         self.dirty.mark(0, self.len());
     }
 
-    pub fn mark_range(&mut self, start: u32, end: u32) {
-        self.dirty.mark(start, end);
+    pub fn replay(&mut self, arrived: Option<&Dirty>) {
+        match arrived {
+            Some(ranges) => self.dirty.runs.clone_from(&ranges.runs),
+            None => self.mark_all(),
+        }
     }
 }
 

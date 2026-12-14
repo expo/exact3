@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>org.exact.trial.score</string>
+  <key>CFBundleExecutable</key><string>Score</string>
+  <key>CFBundleName</key><string>Score</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>AppleTVSimulator</string></array>
+  <key>MinimumOSVersion</key><string>18.0</string>
+  <key>UIDeviceFamily</key><array><integer>3</integer></array>
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key><dict/>
+  </dict>
+</dict>
+</plist>

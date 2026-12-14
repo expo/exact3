@@ -123,7 +123,7 @@ struct Call {
     done: bool,
 }
 
-fn skip_comments(mut source: &str) -> Result<&str, String> {
+pub(crate) fn skip_comments(mut source: &str) -> Result<&str, String> {
     loop {
         source = source.trim_matches(js_space);
         if let Some(comment) = source.strip_prefix("//") {
@@ -272,6 +272,19 @@ fn parse_script(source: &str) -> Result<(When, Vec<Call>, bool), String> {
     Ok((when, calls, false))
 }
 
+pub fn final_check(source: &str) -> Result<Selectors, String> {
+    let (When::Here, mut calls, false) = parse_script(source)? else {
+        return Err("script".into());
+    };
+    match calls.pop() {
+        Some(Call {
+            selectors,
+            done: true,
+        }) if calls.is_empty() => Ok(selectors),
+        _ => Err("script".into()),
+    }
+}
+
 /// The checker's visits are bounded before they are stored: a selector that
 /// matches many elements, called many times, multiplies into the visit list.
 pub const MAX_VISITS: usize = 1 << 16;
@@ -309,7 +322,9 @@ pub fn default_display(name: &str) -> Option<Display> {
         "html" | "body" | "div" | "p" | "section" | "article" | "main" | "header" | "footer"
         | "aside" | "nav" | "hgroup" | "search" | "figure" | "figcaption" | "form" | "h1"
         | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" => Display::Block,
-        "span" | "a" | "br" | "code" | "img" | "canvas" | "svg" => Display::Inline,
+        "span" | "a" | "br" | "code" | "img" | "canvas" | "svg" | "container" | "item" => {
+            Display::Inline
+        }
         _ => return None,
     })
 }
@@ -477,8 +492,16 @@ fn load_stylesheet(
     Ok(ahem)
 }
 
+fn redundant_body_start(html: &Html, source: &str) -> bool {
+    let Some((before, after)) = source.rsplit_once("<body>") else {
+        return false;
+    };
+    let single = Html::parse_document(&format!("{before}{after}"));
+    single.errors.is_empty() && single.quirks_mode == html.quirks_mode && single.tree == html.tree
+}
+
 impl<'a> Document<'a> {
-    pub fn parse(html: &'a Html, path: &str, files: &Files) -> Result<Self, String> {
+    pub fn parse(html: &'a Html, source: &str, path: &str, files: &Files) -> Result<Self, String> {
         if html.quirks_mode != Html::new_document().quirks_mode {
             return Err("quirks mode".into());
         }
@@ -630,19 +653,26 @@ impl<'a> Document<'a> {
                 _ => (),
             }
         }
-        if !html.errors.is_empty() {
-            return Err("HTML parse error".into());
+        match html.errors.len() {
+            0 => (),
+            1 if redundant_body_start(html, source) => (),
+            _ => return Err("HTML parse error".into()),
         }
         // Try parsing bounded declarative mutation scripts when no static checkLayout matched.
         if !raw_inline_scripts.is_empty() {
             if !calls.is_empty() || !load_calls.is_empty() || raw_inline_scripts.len() != 1 {
                 return Err("script".into());
             }
+            result.push(html.root_element(), None);
             let (script_index, in_body, source) = raw_inline_scripts.pop().unwrap();
             let (when, parsed) = if let Some((ref fn_name, waits_fonts)) = onload_fn {
-                let body_str = mutations::extract_named_function(&source, fn_name)?
-                    .ok_or_else(|| "script".to_owned())?;
-                let parsed = mutations::parse_mutation_body(body_str, style_change_loaded)?;
+                let parsed = mutations::parse_script(
+                    &source,
+                    Some(fn_name),
+                    !waits_fonts,
+                    style_change_loaded,
+                    &result,
+                )?;
                 let when = if waits_fonts {
                     When::LoadAndFonts
                 } else {
@@ -652,7 +682,8 @@ impl<'a> Document<'a> {
             } else {
                 // Check for inline `window.onload = function() { ... }` or `document.fonts.ready.then(() => { ... })` or straight-line body script.
                 let (when, body_str) = unwrap_mutation_script(&source)?;
-                let parsed = mutations::parse_mutation_body(body_str, style_change_loaded)?;
+                let parsed =
+                    mutations::parse_script(body_str, None, false, style_change_loaded, &result)?;
                 if !when.installs_load_handler()
                     && (!in_body || last_layout_input.is_some_and(|last| last > script_index))
                 {
@@ -694,7 +725,6 @@ impl<'a> Document<'a> {
             if scripts != HARNESS.len() {
                 return Err("script harness order".into());
             }
-            result.push(html.root_element(), None);
             result.calls = check_count;
             result.actions = parsed.actions;
             return Ok(result);

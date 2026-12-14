@@ -26,6 +26,9 @@ const DROP_BODY_TAGS = new Set([
   "title", "xmp", "noembed", "noframes",
 ]);
 const VOID_TAGS = new Set(["br", "hr"]);
+const BLOCK_TAGS = new Set([
+  "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "pre", "ul", "ol", "table",
+]);
 const ALLOWED_SCHEMES = ["http://", "https://", "mailto:"];
 const NAMED_ENTITIES = [["amp;", "&"], ["lt;", "<"], ["gt;", ">"], ["quot;", '"'], ["apos;", "'"]];
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "\0": "�" };
@@ -239,6 +242,25 @@ export function sanitizeHtml(raw, maxBytes = MAX_CLIPBOARD_BYTES) {
   return out;
 }
 
+// Sanitized tags alone contain literal angle brackets. Match the Apple pasteboard's
+// plain alternative without parsing a document or decoding an escaped tag as markup.
+function plainText(clean) {
+  let text = "";
+  let atLineStart = true;
+  let separator = "";
+  for (const [run, tag] of clean.matchAll(/<\/?([a-z0-9]+)[^>]*>|[^<]+/g)) {
+    if (tag && !VOID_TAGS.has(tag)) {
+      if (BLOCK_TAGS.has(tag) && !atLineStart) separator = "\n";
+      continue;
+    }
+    const value = tag ? "\n" : decodeEntities(run);
+    text += separator + value;
+    atLineStart = value.endsWith("\n");
+    separator = "";
+  }
+  return text;
+}
+
 const CRC32 = Uint32Array.from({ length: 256 }, (_, c) => {
   for (let bit = 0; bit < 8; bit++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
   return c;
@@ -333,12 +355,16 @@ export function createClipboardSession(env = globalThis) {
     return clipboardNow();
   }
 
-  async function writeItem(clipboard, type, blob, operation) {
+  async function writeItem(clipboard, operation, parts) {
     if (typeof clipboard?.write !== "function" || typeof ClipboardItemCtor !== "function") {
       throw makeError("UNAVAILABLE", `navigator.clipboard.write is unavailable for ${operation}`);
     }
     // The Promise<Blob> goes into the item synchronously, inside the activation (LLP 1172.008.000 §3.7).
-    await clipboard.write([new ClipboardItemCtor({ [type]: Promise.resolve(blob) })]);
+    const entries = {};
+    for (const [type, data] of Object.entries(parts)) {
+      entries[type] = Promise.resolve(new BlobCtor([data], { type }));
+    }
+    await clipboard.write([new ClipboardItemCtor(entries)]);
   }
 
   return {
@@ -373,7 +399,7 @@ export function createClipboardSession(env = globalThis) {
     async writeHtml(rawHtml, context) {
       const clipboard = admit("writeHtml", context, "clipboard.write", false);
       const clean = sanitizeHtml(String(rawHtml), maxBytes);
-      await writeItem(clipboard, "text/html", new BlobCtor([clean], { type: "text/html" }), "writeHtml");
+      await writeItem(clipboard, "writeHtml", { "text/html": clean, "text/plain": plainText(clean) });
       return clean;
     },
 
@@ -389,7 +415,7 @@ export function createClipboardSession(env = globalThis) {
         if (err.code === "PAYLOAD_TOO_LARGE") throw err;
         throw makeError("INVALID_PNG", err.code);
       }
-      await writeItem(clipboard, "image/png", new BlobCtor([clean], { type: "image/png" }), "writePng");
+      await writeItem(clipboard, "writePng", { "image/png": clean });
     },
 
     destroy() {

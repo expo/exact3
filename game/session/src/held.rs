@@ -3,13 +3,14 @@
 //! a contact that strays and returns within one tick shows the world it strayed.
 
 use super::contact;
-use exact_game_core::{InputEvent, InputKind};
+use exact_game_core::InputEvent;
 
 /// The square of a held move's distance from `anchor`, in sixty-fourths of a point.
 fn reach(event: &InputEvent, anchor: [i32; 2]) -> i128 {
-    let InputKind::Pointer(p) = &event.kind else {
-        unreachable!("a held move is a pointer's")
-    };
+    let (_, p) = event
+        .kind
+        .pointer_sample()
+        .expect("held moves belong to pointers");
     let [dx, dy] = [0, 1].map(|i| i128::from(p.position[i]) - i128::from(anchor[i]));
     dx * dx + dy * dy
 }

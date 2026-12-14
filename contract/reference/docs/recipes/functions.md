@@ -36,6 +36,10 @@ Host commands are statements: `focus(id)`, `blur()`, `showModal(id)`,
 `close(id)`, `copyText(s)`, `openURL(url)`, `share(…)`, `haptic(…)`, `scrollIntoView(id)`
 ([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` too.
 
+On iOS, `haptic("success")` plays after the action commits. To use a custom pattern,
+set `apple.haptics.success` in `app.json` to a file such as `haptics/harvest.ahap`
+and build the native app. Unbound cues use UIKit feedback.
+
 What the web has and Contract lacks is a composition or the data module's:
 
 - With `p` a predicate `x => …`: `find` is `first(xs.filter(p))`, `some` is

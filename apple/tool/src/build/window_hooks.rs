@@ -296,10 +296,7 @@ pub(super) fn emit_session_hooks(
 }
 
 /// Emit top-level `ExactApp` lifecycle and RAII `WeakSessionBox` callbacks when linked.
-pub(super) fn emit_app_hooks(out: &mut String, window_host: bool, in_app_abi: bool) {
-    if !(window_host && in_app_abi) {
-        return;
-    }
+pub(super) fn emit_app_hooks(out: &mut String, delivery: bool, carrier: bool) {
     out.push_str(
         "final class WeakSessionBox {\n  weak var view: SessionView?\n  init(_ view: SessionView) { self.view = view }\n}\n",
     );
@@ -309,10 +306,463 @@ pub(super) fn emit_app_hooks(out: &mut String, window_host: bool, in_app_abi: bo
     out.push_str(
         "func exactDropSessionBox(_ ctx: UnsafeMutableRawPointer?) {\n  guard let ctx else { return }\n  Unmanaged<WeakSessionBox>.fromOpaque(ctx).release()\n}\n",
     );
-    out.push_str(
-        "func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {\n  if let existing = slot { return existing }\n  guard let data = try? loadBundledPlan() else { return nil }\n  let created = data.withUnsafeBytes { exact_app_create($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }\n  slot = created\n  return created\n}\n",
+    let (selected, close) = if delivery {
+        out.push_str(include_str!("../../../delivery/swift/WindowDelivery.swift"));
+        out.push_str(if carrier {
+            include_str!("../../../delivery/swift/WindowCarrierRelease.swift")
+        } else {
+            r#"
+private struct WindowRelease {
+  let plan: Data
+  init?(_ delegate: AppDelegate) {
+    guard let data = DeliveryHost.loadPlan(attachedTo: delegate) else { return nil }
+    plan = data
+  }
+}
+"#
+        });
+        (
+            "WindowDelivery.selected(for: delegate).plan ?? ",
+            "  DeliveryHost.detach(from: delegate)\n",
+        )
+    } else {
+        ("", "")
+    };
+    let _ = writeln!(
+        out,
+        r#"@MainActor
+func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {{
+  if let existing = slot {{ return existing }}
+  guard let data = try? {selected}loadBundledPlan() else {{ return nil }}
+  let created = data.withUnsafeBytes {{ exact_app_create($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }}
+  slot = created
+  return created
+}}
+func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) {{
+  if let existing = slot {{ exact_app_destroy(existing) }}
+{close}  slot = nil
+}}"#
     );
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OwnerPolicy {
+    pub enabled: bool,
+    pub keep_height: bool,
+    pub owner_keyboard: bool,
+    pub regions: bool,
+    pub inspector: bool,
+    pub search_detail: bool,
+    pub inset_padding: bool,
+    pub dynamic_inset_padding: bool,
+    pub safe_padding: bool,
+    pub reorder_padding: bool,
+    pub element_scroll: bool,
+    pub scroll_indicators: bool,
+    pub scroll_completion: bool,
+    pub routed: bool,
+}
+
+pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
+    let widget = plan
+        .bindings
+        .iter()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_schema::PropId::InteractiveWidget as u16
+        })
+        .and_then(|b| crate::selection::literal_string(plan, b.expr));
+    use exact_schema::StyleId::{self, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
+    let region = exact_kernel_style::style::env::reads_local_region;
+    let regions = crate::selection::style_reads(plan, |_, _, s| region(s));
+    let reads_local = |s: &str| {
+        s.contains("--exact-safe-area-inset-")
+            || s.contains("--exact-keyboard-inset-bottom")
+            || region(s)
+    };
+    let reads_window = |s: &str| s.contains("env(safe-area-inset-");
+    let local = crate::selection::style_reads(plan, |_, _, s| reads_local(s));
+    let inset_padding = local || crate::selection::style_reads(plan, |_, _, s| reads_window(s));
+    let reads_padding = |id: u16, s: &str| {
+        matches!(
+            StyleId::from_bit(id.into()),
+            Some(PaddingTop | PaddingBottom | PaddingLeft | PaddingRight)
+        ) && (reads_local(s) || reads_window(s))
+    };
+    let dynamic_inset_padding = inset_padding
+        && crate::selection::style_reads(plan, |id, code, s| {
+            reads_padding(id, s) && crate::selection::literal_string(plan, code).is_none()
+        });
+    let safe_padding = inset_padding
+        && (dynamic_inset_padding
+            || crate::selection::style_reads(plan, |id, _, s| reads_padding(id, s)));
+    let reorder_padding = safe_padding
+        && crate::selection::native_property(plan, &[exact_schema::PropId::ReorderFor]);
+    let routed = plan.router.is_some()
+        && plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_schema::PropId::NavigationBack as u16
+        });
+    let inspector = !plan.route_inspectors.is_empty();
+    let owner_keyboard = inspector
+        || routed
+            && (crate::selection::header_search(plan)
+                || plan.bindings.iter().any(|b| {
+                    b.kind == exact_plan::BindingKind::Style
+                        && b.id == exact_schema::StyleId::SafeArea as u16
+                }));
+    OwnerPolicy {
+        enabled: widget.is_some() || local || owner_keyboard,
+        regions,
+        routed,
+        owner_keyboard,
+        inspector,
+        search_detail: owner_keyboard
+            && plan.bindings.iter().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_schema::PropId::SearchResultsPlacement as u16
+            }),
+        scroll_indicators: crate::selection::scroll_indicators(plan),
+        scroll_completion: plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Scrollend),
+        inset_padding,
+        dynamic_inset_padding,
+        safe_padding,
+        reorder_padding,
+        element_scroll: exact_core_link::plan_uses_element_scroll(plan),
+        keep_height: owner_keyboard
+            || matches!(widget, Some("overlays-content" | "resizes-visual")),
+    }
+}
+
+pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
+    if !hooks.chrome_badges {
+        no_chrome_badges(out);
+    }
+    if hooks.owner.scroll_indicators || hooks.resident || (hooks.development && hooks.scroll) {
+        out.push_str(r#"@MainActor func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {
+  guard node.flags & SceneFlag.scrolls != 0, let scroll = view as? UIScrollView else { return }
+  let visible = node.flags & SceneFlag.scrollbarHidden == 0
+  if scroll.showsVerticalScrollIndicator != visible { scroll.showsVerticalScrollIndicator = visible }
+  if scroll.showsHorizontalScrollIndicator != visible { scroll.showsHorizontalScrollIndicator = visible }
+}
+"#);
+    } else {
+        out.push_str("@inline(__always) func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {}\n");
+    }
+    if hooks.hrefs && (hooks.drag_links || hooks.spring_links) {
+        out.push_str(include_str!("../../../swift/LinkHit.swift"));
+    }
+    if hooks.hrefs && hooks.drag_links {
+        out.push_str(include_str!("../../../swift/LinkOffer.swift"));
+        out.push_str(include_str!("../../../swift/DragLinks.swift"));
+    } else {
+        out.push_str("@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
+    }
+    if hooks.hrefs && hooks.local_drops {
+        out.push_str(include_str!("../../../swift/LocalDrop.swift"));
+        out.push_str(include_str!("../../../swift/DropLinks.swift"));
+    } else {
+        out.push_str(
+            "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n",
+        );
+    }
+    if hooks.hrefs && hooks.spring_links {
+        out.push_str(include_str!("../../../swift/SpringLinks.swift"));
+    } else {
+        out.push_str("@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
+    }
+    let owner = hooks.owner.enabled;
+    if !(hooks.header_search && hooks.owner.search_detail) {
+        out.push_str(r#"@MainActor @inline(__always) func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [UInt32]) {}
+@MainActor @inline(__always) func resultParent(_ host: SessionView, _ id: UInt32) -> UIView? { nil }
+@MainActor @inline(__always) func replacedSearchRoot(_ host: SessionView, _ scene: Snapshot) -> Bool { false }
+@MainActor @inline(__always) func layoutSearchPanes(_ host: SessionView) {}
+@MainActor @inline(__always) func reportSearchKeyboards(_ host: SessionView) {}
+@MainActor @inline(__always) func revealSearchResults(_ host: SessionView, _ bar: UISearchBar) {}
+@MainActor @inline(__always) func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect { frame }
+"#);
+    }
+    if owner && hooks.window_host && hooks.owner.routed {
+        out.push_str("@MainActor func usesOwnerViewport(_ view: SessionView) -> Bool { true }\n");
+    }
+    if hooks.owner.regions && hooks.window_host {
+        out.push_str("@MainActor func usesOwnerRegions(_ view: SessionView) -> Bool { true }\n");
+    }
+    if hooks.owner.owner_keyboard && hooks.window_host {
+        out.push_str(
+            r#"@MainActor func usesOwnerKeyboard(_ view: SessionView) -> Bool { true }
+@MainActor func refreshOwnerKeyboards(_ view: SessionView) {
+  reportSearchKeyboards(view)
+  for controller in view.controllers.values {
+    if let content = controller.viewIfLoaded as? SceneContent, content.window != nil {
+      view.scheduleOwnerReport(content)
+    }
+  }
+}
+"#,
+        );
+    }
+    if hooks.owner.keep_height {
+        out.push_str("@MainActor func keepsViewportHeight(_ view: SessionView) -> Bool { true }\n");
+    }
+    if hooks.snap {
+        out.push_str(include_str!("../../../swift/SnapAreas.swift"));
+    }
+    let needs_credit = (hooks.gestures && hooks.owner.reorder_padding)
+        || (hooks.snap && hooks.owner.safe_padding)
+        || (hooks.owner.element_scroll && hooks.owner.inset_padding);
+    if needs_credit && hooks.scroll && hooks.viewport {
+        out.push_str(
+            r#"struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
+@MainActor func reorderCredit(_ view: SessionView, _ id: UInt32) -> UIEdgeInsets {
+  view.scrollInsets.applied[id]?.reorder.edges ?? .zero
+}
+"#,
+        );
+    } else {
+        if hooks.scroll && hooks.viewport {
+            out.push_str("struct ReorderClearance: Equatable { @inline(__always) init(edges: UIEdgeInsets) {} }\n");
+        }
+        if hooks.gestures || hooks.owner.element_scroll || hooks.snap {
+            out.push_str("@inline(__always) func reorderCredit(_ view: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }\n");
+        }
+    }
+    if hooks.owner.inset_padding && hooks.scroll && hooks.viewport {
+        if !owner {
+            out.push_str(
+                r#"@MainActor func refreshScrollTerms(_ view: SessionView) {
+  view.applyScrollInsets(cover: view.viewportCover, barChanges: [])
+}
+"#,
+            );
+        }
+        if hooks.owner.dynamic_inset_padding {
+            out.push_str(
+                r#"@MainActor func refreshUnpublishedPadding(_ view: SessionView) {
+  view.applyScrollInsets(cover: view.viewportCover, barChanges: [])
+}
+"#,
+            );
+        }
+        out.push_str(r#"@MainActor func usesScrollPadding(_ view: SessionView) -> Bool { true }
+@MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
+  guard let session = view.session else { return nil }
+  var insets = ExactScrollClearance()
+  return exact_session_scroll_clearance(session, revision, node, &insets) ? insets : nil
+}
+"#);
+    }
+    if owner && hooks.scroll {
+        out.push_str(r#"@MainActor func usesScrollTerms(_ view: SessionView) -> Bool { true }
+@MainActor func refreshScrollTerms(_ view: SessionView, within owner: UIView? = nil) {
+  view.applyReportedInsets(within: owner)
+}
+@MainActor func scrollTermsHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollTerms? {
+  guard let session = view.session else { return nil }
+  var terms = ExactScrollTerms()
+  return exact_session_scroll_terms(session, revision, node, &terms) ? terms : nil
+}
+"#);
+    }
+    if !hooks.window_host || !(hooks.modal_sheets || owner) {
+        return;
+    }
+    out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {\n  guard let c = content as? SceneContent else { return }\n");
+    if hooks.modal_sheets {
+        out.push_str("  view.sceneContentDidLayout(c)\n");
+    }
+    if owner {
+        out.push_str("  view.scheduleOwnerReport(c)\n");
+    }
+    out.push_str("}\n");
+    if hooks.modal_sheets {
+        out.push_str("@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
+    }
+    let fit: Vec<_> = hooks
+        .route_detents
+        .iter()
+        .filter_map(|(route, words)| {
+            words
+                .iter()
+                .any(|word| word == "fit-content")
+                .then_some(*route)
+        })
+        .collect();
+    if !fit.is_empty() {
+        if hooks.appearance {
+            out.push_str(include_str!("../../../swift/FitSheet.swift"));
+            let _ = writeln!(
+                out,
+                r#"@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {{
+  guard !host.modals.navigation.isEmpty, let entry = host.entryByNode[id],
+    entry.modal_group != 0, ({fit:?} as [UInt32]).contains(entry.route),
+    let content = host.controllers[entry.visit]?.viewIfLoaded,
+    let frame = host.snapshot?.node(id)?.frame
+  else {{ return }}
+  applyFitSheetGround(content, frame, host.layers[id] ?? host.views[id]?.layer)
+}}"#
+            );
+        }
+        let _ = writeln!(
+            out,
+            r#"@MainActor func refreshFitDetents(_ view: SessionView, _ geometry: [UInt32]) {{
+  guard !view.modals.navigation.isEmpty else {{ return }}
+  for id in geometry {{
+    guard let entry = view.entryByNode[id], entry.modal_group != 0,
+      ({fit:?} as [UInt32]).contains(entry.route),
+      let nav = view.modals.navigation[entry.modal_group],
+      !nav.isBeingDismissed else {{ continue }}
+    nav.sheetPresentationController?.invalidateDetents()
+  }}
+}}"#
+        );
+    }
+    if owner {
+        out.push_str("@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool { route != 0 }\n");
+    }
+}
+
+fn no_chrome_badges(out: &mut String) {
     out.push_str(
-        "func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) {\n  if let existing = slot { exact_app_destroy(existing) }\n  slot = nil\n}\n",
+        "@MainActor @inline(__always) func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) {}\n\
+         @MainActor @inline(__always) func refreshChromeBadges(_ host: SessionView, _ touched: Set<UInt32>?, _ ancestors: Set<UInt32>?) {}\n",
     );
+}
+
+impl super::SwiftHooks {
+    pub(crate) fn select_chrome_badges(&mut self, chrome: bool, sources: &mut Vec<PathBuf>) {
+        self.chrome_badges = chrome && self.appearance;
+        if self.chrome_badges {
+            sources.push(crate::root().join("apple/swift/ChromeBadge.swift"));
+        }
+    }
+
+    pub(super) fn emit_scroll_base(&self, out: &mut String, scroll: &str) {
+        if !self.appearance {
+            return;
+        }
+        if self.pinned_headers {
+            let _ = writeln!(out, "typealias SectionScrollBase = {scroll}");
+            out.push_str("typealias SceneScrollBase = SectionScroll\n");
+        } else {
+            let _ = writeln!(out, "typealias SceneScrollBase = {scroll}");
+            out.push_str("@inline(__always) func applySectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ owners: Set<UInt32>, _ touched: Set<UInt32>) {}\n");
+        }
+    }
+
+    pub(super) fn emit_viewport_hooks(&self, out: &mut String) {
+        if self.fold_env {
+            out.push_str(
+                "@MainActor func prepareFoldHost(_ view: SessionView) { FoldHost.ensure(on: view) }\n\
+                 @MainActor func foldSampleNeedsReport(_ view: SessionView) -> Bool { FoldHost.ensure(on: view).needsReport(for: view) }\n\
+                 @MainActor func sendViewportSample(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ size: CGSize, _ font: Float, _ insets: ExactSafeAreaInsets) -> Int32 { FoldHost.ensure(on: view).sendSample(session: session, view: view, size: size, font: font, insets: insets) }\n\
+                 @MainActor func engineSplitColumnFrames(_ view: SessionView, activeCols: [UInt32], height: CGFloat) -> [CGRect] { FoldHost.columnFrames(session: view.session, activeCols: activeCols, height: height) }\n\
+                 @MainActor func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }\n",
+            );
+        }
+        if self.field || self.fold_env || self.native_views {
+            if self.keyboard_geometry {
+                out.push_str(
+                    r#"@MainActor func prepareKeyboardHost(_ screen: ScreenController) {
+  KeyboardHost.ensure(on: screen) { view in
+    guard let session = view.session else { return }
+    let result = exact_session_keyboard_settled(session, FoldHost.sampleKeyboardHeight(of: view))
+    if result > 0 { view.take() }
+    if result < 0 { view.refuse(view.sessionError()) }
+  }
+}
+"#,
+                );
+            } else {
+                out.push_str("@MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) { KeyboardHost.ensure(on: screen) }\n");
+            }
+            out.push_str(
+                "@MainActor @inline(__always) func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?) { KeyboardHost.recordLayout(on: screen, base: base, minY: minY) }\n\
+                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n",
+            );
+        }
+    }
+}
+
+pub const SCROLL_EDGE_HOOKS: &str = "\
+@MainActor @inline(__always) func scrollEdgeFaceHook(_ view: SessionView, _ id: UInt32) { view.syncScrollEdgeFace(id) }\n\
+@MainActor @inline(__always) func retireScrollEdgeHook(_ view: SessionView, _ id: UInt32, _ child: UIView?, _ departing: Bool) { view.retireScrollEdge(id, child, keepingDisplay: departing) }\n\
+@MainActor @inline(__always) func resetRecycledScrollEdge(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledScrollEdgeView(id, child) }\n\
+@MainActor @inline(__always) func closeScrollEdgeHost(_ view: SessionView) { view.detachScrollEdgeHost() }\n";
+
+pub(crate) fn attach_effect_hosts(
+    plan: &exact_plan::Plan,
+    canvas: bool,
+    resident: bool,
+    dynamic_core: bool,
+    uses_transform: bool,
+    sources: &mut Vec<PathBuf>,
+) -> (bool, bool, bool) {
+    let reloadable = resident || dynamic_core;
+    if !canvas && (reloadable || exact_core_plan::uses_text_selection(plan)) {
+        if reloadable
+            || plan.nodes.iter().enumerate().any(|(i, _)| {
+                exact_core_plan::selectable_text::<{ u32::MAX }>(
+                    plan,
+                    exact_plan::NodesId(i as u32),
+                )
+            })
+        {
+            sources.push(crate::root().join("apple/selection/SelectableParagraph.swift"));
+        }
+        if reloadable || exact_core_plan::uses_selection_group(plan) {
+            sources.push(crate::root().join("apple/swift/TextSelection.swift"));
+            sources.push(crate::root().join("apple/swift/TextSelectionLayout.swift"));
+        }
+    }
+    if !canvas && (reloadable || exact_core_link::plan_uses_gradient(plan)) {
+        sources.push(crate::root().join("apple/gradient/NativeGradient.swift"));
+        sources.push(crate::root().join("apple/gradient/UIKitGradient.swift"));
+    }
+    let box_shadow = !canvas && (reloadable || exact_core_link::plan_uses_box_shadow(plan));
+    let transform = !canvas && (reloadable || uses_transform);
+    let scroll_edge = !canvas && (reloadable || exact_core_link::plan_uses_scroll_edge(plan));
+    for (enabled, path) in [
+        (box_shadow, "apple/shadow/BoxShadowHost.swift"),
+        (transform, "apple/transform/TransformHost.swift"),
+        (transform, "apple/transform/TransitionTiming.swift"),
+        (scroll_edge, "apple/scroll-edge/ScrollEdgeHost.swift"),
+    ] {
+        if enabled {
+            sources.push(crate::root().join(path));
+        }
+    }
+    (box_shadow, transform, scroll_edge)
+}
+
+pub(crate) fn select_menus(
+    out: &mut String,
+    sources: &mut Vec<PathBuf>,
+    chrome: bool,
+    menus: bool,
+    contexts: bool,
+    images: bool,
+) {
+    if menus {
+        sources.push(crate::root().join("apple/swift/BarMenu.swift"));
+        out.push_str("@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UIImage? {\n");
+        if contexts && images {
+            out.push_str(
+                "var ids = [id] + scene.children(id)\nreturn host.buttonSymbol(scene, &ids)?.1\n",
+            );
+        } else {
+            out.push_str("return nil\n");
+        }
+        out.push_str("}\n");
+    } else if chrome {
+        out.push_str("@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n");
+    }
+    if menus && contexts {
+        sources.push(crate::root().join("apple/swift/LinkMenu.swift"));
+    } else {
+        out.push_str("@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
+    }
 }

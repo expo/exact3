@@ -16,7 +16,7 @@ pub(crate) fn assert_port_refusal(error: &contract::CompileError) {
     );
     assert_eq!(
         error.message,
-        "no target carries the collection port yet for `notes`"
+        "this target cannot open the origin collection `notes`"
     );
 }
 
@@ -322,7 +322,7 @@ fn origin_entry_points_refuse_at_declaration() {
         assert_eq!(output.status.code(), Some(1), "{arguments:?}: {output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(stderr.lines().count(), 1, "{arguments:?}: {stderr}");
-        assert!(stderr.contains(":5:1 [lower-collection-port] no target carries the collection port yet for `notes`"), "{arguments:?}: {stderr}");
+        assert!(stderr.contains(":5:1 [lower-collection-port] this target cannot open the origin collection `notes`"), "{arguments:?}: {stderr}");
         if arguments[0] == "symbols" {
             let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             let errors = response["errors"].as_array().unwrap();

@@ -53,6 +53,25 @@ fn seeded_scope_hooks_refuse_missing_and_duplicate_anchors() {
 }
 
 #[test]
+fn cold_region_turns_have_no_instance_scope() {
+    let compiled = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.binding_graph.set(true);
+    plan.facts.cold_region = Some(crate::plan::ColdRegion {
+        prelude: String::new(),
+        module_url: false,
+        has_url: true,
+        slots: Vec::new(),
+    });
+    for covered in [false, true] {
+        plan.facts.covered_regions.set(covered);
+        let turn = cache_turn(&plan, include_str!("region-turn.js"), true).unwrap();
+        assert!(!turn.contains("scopeNew()"));
+        assert!(!turn.contains("routeSeen"));
+    }
+}
+
+#[test]
 fn cache_turn_hooks_are_selected_and_each_has_one_anchor() {
     let compiled = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
     let plan = Plan::new(&compiled);

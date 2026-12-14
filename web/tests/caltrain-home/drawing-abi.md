@@ -1,4 +1,4 @@
-# Standalone rectangle drawers
+# Standalone Canvas 2D drawers
 
 The document buffers the newest accepted row per canvas while the carrier loads.
 After a presented frame, the document requests the carrier and starts one
@@ -24,12 +24,9 @@ only writers reached by its layouts, including the number writer for geometry.
 
 The artifact has no imports or start section. It exports the fixed `memory`
 and an immutable `i32` `__heap_base` aligned to eight bytes. The heap base is
-at or beyond the end of every active data segment. The memory from that
-address holds at least 120 output bytes and the layout's fixed input, which
-includes the 24-byte frame header. Its two
-function exports are the constant `draw_layout() -> i32` and
-`draw_run(i32, i32, i32) -> i32` taking the input pointer, input length and
-output pointer. Publication verifies these exports before serving the module.
+at or beyond the end of every active data segment. Publication checks that memory can hold the layout's fixed input, including
+the 24-byte frame header, and either three rectangle records or one RGBA pixel.
+The module exports a constant `draw_layout() -> i32` and one drawing function.
 The layout identifier covers the ABI version, ordered argument types,
 and record field names and order. Preserve the generated
 `exact.drawer.layout` custom section until publication. The publisher
@@ -50,10 +47,21 @@ from the buffer and may receive a count greater than the declared maximum.
 Version 2 modules retain their original identifier and may serve compatible
 calls with any list maximum.
 
-The output is at most three rectangle records. Each is four little-endian
+A rectangle drawer exports `draw_run(input, length, output) -> i32` with
+three i32 parameters. Its output is at most three rectangle records. Each is four little-endian
 f64s, a packed RGBA u32 and a u32 operation (0 clear, 1 fill). The exported
 function returns the number of records. The worker clears all three records
 before each call. A trap refuses the call.
+
+A pixel drawer exports `draw_rgba(input, length, output, capacity) -> i32` with
+four i32 parameters. Each backing dimension is the corresponding CSS dimension
+times the device scale, rounded to the nearest integer. The output is row-major
+sRGB RGBA, four unpremultiplied bytes per pixel, with no row padding.
+The worker places the packed input at the heap base and clears the following
+`width × height × 4` output bytes. Both regions must fit in fixed memory.
+Each dimension is bounded at 8,192 pixels and the frame at 16,777,216 pixels.
+Return the exact output byte count. A short count or a frame that exceeds memory
+leaves the last complete image visible. An argument or size change retries the draw.
 
 Only an accepted turn releases arguments. A box or scale change reuses the
 last accepted arguments. An argument kind or record length mismatch ends the

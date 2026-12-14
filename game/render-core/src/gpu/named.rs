@@ -141,7 +141,7 @@ impl Gpu {
         p: u32,
         slot: &Slot,
     ) {
-        let pipeline = &slot.registered.pipelines[p as usize];
+        let samples = &slot.registered.pipelines[p as usize].samples;
         let name = slot.registered.name;
         let resolve = |texture: &'static str, kind: Sampled| {
             self.named_target(view, texture)
@@ -156,8 +156,7 @@ impl Gpu {
                 })
         };
         if self.fault(RenderFault::PostInputsAllocateBeforeCompare) {
-            let seeded: Vec<_> = pipeline
-                .samples
+            let seeded: Vec<_> = samples
                 .iter()
                 .map(|&(_, texture, kind)| resolve(texture, kind))
                 .collect();
@@ -170,20 +169,24 @@ impl Gpu {
             &self.sampling_lookup_comparisons,
         );
         if old.is_some_and(|(_, held)| {
-            held.len() == pipeline.samples.len()
-                && pipeline
-                    .samples
+            samples.len() == held.len()
+                && samples
                     .iter()
                     .zip(held)
                     .all(|(&(_, texture, kind), held)| resolve(texture, kind) == *held)
         }) {
             return;
         }
-        let views: Vec<_> = pipeline
-            .samples
-            .iter()
-            .map(|&(_, texture, kind)| resolve(texture, kind))
-            .collect();
+        let mut views = Vec::with_capacity(samples.len());
+        let mut entries = Vec::with_capacity(samples.len());
+        for &(binding, texture, kind) in samples {
+            let view = resolve(texture, kind);
+            views.push(view);
+            entries.push(Binding {
+                binding,
+                resource: BindingResource::Texture(view),
+            });
+        }
         if let Some((old, _)) = old {
             w.destroy(Kind::BindGroup, *old);
         }
@@ -191,13 +194,6 @@ impl Gpu {
         let layout = self.made[i].pipelines[p as usize]
             .inputs
             .expect("a sampling pipeline");
-        let mut entries = Vec::with_capacity(views.len());
-        for (&(binding, _, _), &view) in pipeline.samples.iter().zip(&views) {
-            entries.push(Binding {
-                binding,
-                resource: BindingResource::Texture(view),
-            });
-        }
         if MULTI {
             if let Some(binding) =
                 crate::StepPipelines::get(slot.producer.step_pipelines(), p).filter_binding

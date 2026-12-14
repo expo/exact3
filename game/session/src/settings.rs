@@ -120,6 +120,16 @@ impl<V: crate::ViewStorage> Session<V> {
         Ok(())
     }
 
+    /// Install the validated volumes alone, leaving active input rules untouched.
+    pub fn restore_volumes(&mut self, settings: PlayerSettings) {
+        self.volumes = settings.volumes;
+    }
+
+    /// Levels for a newly attached consumer, including settings restored at launch.
+    pub fn volumes(&self) -> &[Volume] {
+        &self.volumes
+    }
+
     /// The current player settings, separate from the simulation.
     pub fn settings(&self) -> PlayerSettings {
         PlayerSettings {

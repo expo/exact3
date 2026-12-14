@@ -1,0 +1,9 @@
+component App:
+  state name = "home-edit"
+  action toggle:
+    name = (name == "home-edit" ? "edit-home" : "home-edit")
+  view:
+    column:
+      view height=24 display=(name.startsWith("home") ? "flex" : "none")
+      view height=36 display=(name.endsWith("home") ? "flex" : "none")
+      button "Toggle" press=toggle testId="apply"

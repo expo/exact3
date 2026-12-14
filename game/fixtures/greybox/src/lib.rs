@@ -89,6 +89,15 @@ pub struct Beacon {
     pub lit: Option<Tick>,
 }
 
+impl Beacon {
+    /// Ground distance and whether a press here can light this beacon.
+    pub fn approach(&self, here: Vec3, at: Vec3) -> (f32, bool) {
+        let d = at - here;
+        let distance = math::sqrt(d.x * d.x + d.z * d.z);
+        (distance, self.lit.is_none() && distance <= REACH)
+    }
+}
+
 /// A crate, a landmark on the field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]
 pub struct Crate;
@@ -110,41 +119,37 @@ pub const IDENTITY: Identity = Identity {
     content: 0,
 };
 
-/// Player zero walks with WASD or arrows, looks with captured motion or IJKL,
-/// jumps with Space and acts with E or Enter.
+/// Player zero walks with WASD, arrows or the left stick. Space or South
+/// jumps, E, Enter or East acts, and captured motion or IJKL turns the view.
 pub fn bindings() -> Bindings {
+    player_bindings().unwrap_or_else(|error| panic!("invalid Grey Box controls: {error}"))
+}
+
+fn player_bindings() -> Result<Bindings, exact_game_input::BindingError> {
     let mut bindings = Bindings::new();
-    let axis = AxisConfig::new(0.0, 1.0).expect("the unit axis is valid");
+    let player = Player(0);
     let arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
     for keys in [["KeyW", "KeyS", "KeyA", "KeyD"], arrows] {
-        bindings
-            .bind_composite(Player(0), "move", keys, axis)
-            .expect("the walking keys are distinct");
+        bindings.bind_composite(player, "move", keys, AxisConfig::default())?;
     }
-    bindings
-        .bind_composite(
-            Player(0),
-            "look",
-            ["KeyI", "KeyK", "KeyJ", "KeyL"],
-            AxisConfig::new(0.0, 0.03125).unwrap(),
-        )
-        .expect("distinct look keys");
-    bindings
-        .bind_axis(
-            Player(0),
-            "look",
-            exact_game_input::POINTER_MOTION,
-            AxisConfig::new(0.0, 0.0025).unwrap(),
-        )
-        .expect("one motion binding");
-    bindings
-        .bind_axis(
-            Player(0),
-            "move",
-            "GamepadLeftStick",
-            AxisConfig::new(0.15, 1.0).expect("left stick axis is valid"),
-        )
-        .expect("left stick binding is valid");
+    bindings.bind_composite(
+        player,
+        "look",
+        ["KeyI", "KeyK", "KeyJ", "KeyL"],
+        AxisConfig::new(0.0, 0.03125)?,
+    )?;
+    bindings.bind_axis(
+        player,
+        "look",
+        exact_game_input::POINTER_MOTION,
+        AxisConfig::new(0.0, 0.0025)?,
+    )?;
+    bindings.bind_axis(
+        player,
+        "move",
+        "GamepadLeftStick",
+        AxisConfig::new(0.15, 1.0)?,
+    )?;
     for (action, key) in [
         ("act", "KeyE"),
         ("act", "Enter"),
@@ -152,12 +157,10 @@ pub fn bindings() -> Bindings {
         ("jump", "Space"),
         ("jump", "GamepadSouth"),
     ] {
-        bindings
-            .bind_action(Player(0), action, key)
-            .expect("each action's key is distinct");
+        bindings.bind_action(player, action, key)?;
     }
-    bindings.validate().expect("the bindings are whole");
-    bindings
+    bindings.validate()?;
+    Ok(bindings)
 }
 
 /// The actions a page presses by name.
@@ -338,10 +341,9 @@ fn light(w: &mut World, player: Entity, seeded: Seeded) {
     let mut nearest: Option<(f32, Entity)> = None;
     w.query::<(&Beacon, &Transform)>()
         .for_each_entity(|e, (beacon, place)| {
-            let d = place.0.translation - here;
-            let across = math::sqrt(d.x * d.x + d.z * d.z);
-            let near = across <= REACH || seeded == Seeded::LightsFromAnywhere;
-            if beacon.lit.is_none() && near && nearest.is_none_or(|(best, _)| across < best) {
+            let (across, reachable) = beacon.approach(here, place.0.translation);
+            let anywhere = seeded == Seeded::LightsFromAnywhere && beacon.lit.is_none();
+            if (reachable || anywhere) && nearest.is_none_or(|(best, _)| across < best) {
                 nearest = Some((across, e));
             }
         });
@@ -365,7 +367,10 @@ fn light(w: &mut World, player: Entity, seeded: Seeded) {
 
 /// The window: the field's start, its producers and sound, its bindings and its
 /// view's size in points. `fn main() { exact_game_native::run(window()) }`.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[cfg(all(
+    feature = "native-window",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
 pub fn window() -> exact_game_native::Options<Greybox> {
     let start = exact_game_native::Start::new(IDENTITY, Args::default())
         .seed(SEED)
@@ -386,3 +391,6 @@ pub use hosted::{
     hosted, hosted_from_args, hosted_with_bundle, hosted_with_bundle_for, hosted_world,
     make_hosted, make_hosted_with_bundle,
 };
+
+#[cfg(target_vendor = "apple")]
+pub use hosted::apple_world;

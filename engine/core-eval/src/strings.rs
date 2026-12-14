@@ -184,6 +184,33 @@ fn template(with: &str) -> Vec<Part> {
     parts
 }
 
+/// Escape only the original input. An unchanged value can keep its storage.
+pub(crate) fn escape_html(text: &str, limit: usize) -> Result<Option<String>, TooLong> {
+    if text.len() > limit {
+        return Err(TooLong);
+    }
+    let mut built = Built::new(limit);
+    let mut start = 0;
+    for (at, byte) in text.bytes().enumerate() {
+        let entity = match byte {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#39;",
+            _ => continue,
+        };
+        built.text(&text[start..at])?;
+        built.text(entity)?;
+        start = at + 1;
+    }
+    if start == 0 {
+        return Ok(None);
+    }
+    built.text(&text[start..])?;
+    built.finish().map(Some)
+}
+
 /// `String.prototype.replaceAll(find, with)` with a string `find`, well
 /// formed, in at most `limit` bytes (LLP 1088 D2): every match left to
 /// right, none overlapping; an empty `find` matches at every code-unit
@@ -324,6 +351,16 @@ mod tests {
         ] {
             assert_eq!(slice(s, a, b), want, "{s:?}.slice({a}, {b})");
         }
+    }
+
+    #[test]
+    fn transfer_html_checks_the_escaped_utf8_length() {
+        assert_eq!(escape_html("峰", 3), Ok(None));
+        assert_eq!(escape_html("峰", 2), Err(TooLong));
+        assert_eq!(escape_html("峰&😀", 12), Ok(Some("峰&amp;😀".into())));
+        assert_eq!(escape_html("峰&😀", 11), Err(TooLong));
+        assert_eq!(escape_html("峰&😀", 7), Err(TooLong));
+        assert_eq!(escape_html("&&", 9), Err(TooLong));
     }
 
     #[test]

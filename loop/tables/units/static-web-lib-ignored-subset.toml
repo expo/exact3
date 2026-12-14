@@ -1,7 +1,7 @@
 prepare = "cargo build -p exact-web-bake && cargo test -p exact-static-web --lib --bins --no-run"
 check = '''
-out=$(mktemp -d "${TMPDIR:-/tmp}/exact-app-data.XXXXXXXX") || exit
-trap 'rm -rf "$out"' EXIT
+out="${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}"
+mkdir -p "$out"
 export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"
 export EXACT_APP_DATA_TRIAL="$out/control" EXACT_APP_DATA_PRODUCT="$out/typescript"
 status=0

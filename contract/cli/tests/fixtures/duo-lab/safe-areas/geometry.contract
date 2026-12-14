@@ -1,0 +1,80 @@
+use Box, Chain, Rect, Readout, frameOf, ownerRaw, rectSaid, near, topOf, bottomOf, leftOf, rightOf, pt from "./facts.contract"
+
+// The `geometry` screen (LLP 1123 C35, D6, D16, D17): layout that depends on a container's size. Container units first:
+// the box below is half the route's content root wide and a tenth of it tall (`50cqw`, `10cqh`) on hosts that lay out
+// with the kernel, whatever the screen or its bars; on the web, where no ancestor sets `container-type`, the browser
+// resolves them against the small viewport (D17). Where a branch is needed, a fenced geometry fact: the route's width in its own space, the box's frame in
+// the route's space, in the window's and in the box's own, and the reserved regions with the inactive ones; the list
+// of chips below stands in a row where the route is at least 500 points wide and in a column otherwise, a commit after
+// the layout it read. A fact may not feed chrome, presentation, scroll, reveal or focus: the bake refuses that path,
+// which `duo_lab.rs` checks. A box whose width grows by its own reading is held at D1's bound of eight corrections a
+// session until the next input, a rotation or a fold among them; it spends the session's budget, so it waits for a tap.
+
+shape GeometryPage
+  platform: string
+shape GeometryViewport
+  width: number
+  height: number
+shape Region
+  kind: string
+  frame: option<Rect>
+  active: bool
+shape Regioned
+  available: bool
+  frame: option<Rect>
+  regions: option<Region[]>
+shape Grown
+  frame: option<Rect>
+
+fn regionsSaid(g: Regioned): string = match g.regions { case some(list) => (list.length == 0 ? "none" : list.map(r => `${r.kind}${r.active ? "" : " (inactive)"} ${rectSaid(r.frame)}`).join("; ")), case none => "unavailable" }
+
+component GeometryScreen
+  props
+    routeKey: string
+  state looping = false
+  action startLoop
+    looping = true
+  resource page = exactPage() as shape GeometryPage
+  resource viewport = exactViewport() as shape GeometryViewport
+  resource chain = exactNativeChain("sa-geometry-units") as shape Chain
+  resource route = exactGeometry("sa-geometry-route") as shape Box
+  resource units = exactGeometry("sa-geometry-units") as shape Box
+  resource inWindow = exactGeometry("sa-geometry-units", "window") as shape Box
+  resource inNode = exactGeometry("sa-geometry-units", "node", "sa-geometry-units") as shape Box
+  resource regions = exactGeometry("sa-geometry-route", "owner", "sa-geometry-route", "inactive") as shape Regioned
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive web = page.platform == "web"
+  derive content = frameOf(route)
+  derive unitW = (web ? viewport.width : content.width) / 2
+  derive unitH = (web ? viewport.height : content.height) / 10
+  derive wide = content.width >= 500
+  view
+    column navigationKey=routeKey navigationScroll="sa-geometry-scroll" id="sa-geometry-route" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-geometry"
+      header
+        text "Geometry" role="heading" aria-level=1
+      scroll id="sa-geometry-scroll" flex=1 min-height=0 testId="sa-geometry-scroll"
+        column padding=16 gap=8
+          column id="sa-geometry-units" width="50cqw" height="10cqh" background-color="-exact-secondary-fill" justify-content="center" align-items="center" testId="sa-geometry-units"
+            text "Half wide, a tenth tall"
+          Readout(label=(web ? "The viewport, and the box in it" : "The content root, and the box in it"), value=`${pt(web ? viewport.width : content.width)}×${pt(web ? viewport.height : content.height)}, ${pt(frameOf(units).width)}×${pt(frameOf(units).height)}`, expected=`${pt(unitW)}×${pt(unitH)}`, ok=(near(frameOf(units).width, unitW) and near(frameOf(units).height, unitH)), testId="sa-geometry-units")
+          Readout(label="The box in the route's space, the window's and its own", value=`${rectSaid(units.frame)} · ${rectSaid(inWindow.frame)} · ${rectSaid(inNode.frame)}`, expected=(native ? "its own at 0 0; the window's lower by the route's top band" : "its own at 0 0"), ok=(match inNode.frame { case some(f) => near(f.x, 0) and near(f.y, 0), case none => false }), testId="sa-geometry-spaces")
+          Readout(label="The route's reserved regions, inactive ones too", value=regionsSaid(regions), expected="", ok=true, testId="sa-geometry-regions")
+          row flex-direction=(wide ? "row" : "column") gap=8 testId="sa-geometry-chips"
+            for c in ["Folds", "Bands", "Margins"] key=c
+              text c padding=8 background-color="-exact-secondary-background" testId=`sa-geometry-chip-${c}`
+          Readout(label="The chips stand", value=(wide ? "in a row" : "in a column"), expected=(content.width >= 500 ? "in a row: the route is at least 500 points wide" : "in a column: the route is narrower than 500 points"), ok=true, testId="sa-geometry-branch")
+          if looping
+            Loop()
+          else
+            button press=startLoop buttonStyle="tinted" align-self="flex-start" testId="sa-geometry-loop"
+              text "Start a box that grows by its own width"
+
+// A box one point wider than its last width: a chain of corrections that stops at the bound and goes on after an input
+component Loop
+  resource grown = exactGeometry("sa-geometry-grower") as shape Grown
+  derive w = match grown.frame { case some(f) => f.width, case none => 0 }
+  view
+    column gap=4
+      text `Grown to ${pt(w)} points; it holds at eight corrections until a tap, a rotation or a fold` font-variant-numeric="tabular-nums" testId="sa-geometry-grown"
+      column id="sa-geometry-grower" width=(w + 1) height=8 background-color="-exact-system-orange" aria-hidden=true testId="sa-geometry-grower"

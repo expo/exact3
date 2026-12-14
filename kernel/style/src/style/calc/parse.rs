@@ -19,7 +19,7 @@ pub(crate) mod refusal {
     pub(crate) const RELATIVE: &str =
         "em is not supported inside calc(), min(), max() or clamp(); write rem or px";
     pub(crate) const UNITLESS: &str = "a number where a length goes inside calc(), min(), max() or clamp() takes a unit, as CSS requires, zero too: 0px, 15px";
-    pub(crate) const NOT_A_LENGTH: &str = "calc(), min(), max() and clamp() take px (or rem, in, cm, mm, q, pt, pc, ch, lh) lengths, percentages, env(safe-area-inset-*), env(viewport-segment-* x y), env(titlebar-area-*), var(--exact-safe-area-inset-*), viewport lengths (vw, vh, vmin, vmax, svh, lvh, dvh, …), numbers and e, pi, infinity and NaN";
+    pub(crate) const NOT_A_LENGTH: &str = "calc(), min(), max() and clamp() take px (or rem, in, cm, mm, q, pt, pc, ch, lh) lengths, percentages, env(safe-area-inset-*), env(viewport-segment-* x y), env(titlebar-area-*), var(--exact-safe-area-inset-*), viewport lengths (vw, vh, vmin, vmax, svh, lvh, dvh, …), container lengths (cqw, cqh, cqi, cqb, cqmin, cqmax), numbers and e, pi, infinity and NaN";
     pub(crate) const FUNCTION: &str =
         "inside a length the functions are calc(), min(), max(), clamp(), env() and var(--exact-safe-area-inset-*)";
     pub(crate) const VAR: &str = "a length reads one custom property, its content owner's safe-area inset: var(--exact-safe-area-inset-top), -right, -bottom or -left";
@@ -109,41 +109,45 @@ pub(super) fn is_keyword(text: &str, word: &str) -> bool {
     p.expect_ident_matching(word).is_ok() && p.is_exhausted()
 }
 
-/// Whether a math function or parentheses stand among the top-level tokens
-/// of a text that is no math function itself (`max(…) + 4px`, `(max(…))`),
-/// so its refusal says where one goes. One level only: the work is bounded.
-fn misplaced(text: &str) -> bool {
-    let mut input = ParserInput::new(text);
-    let mut p = Parser::new(&mut input);
-    while let Ok(token) = p.next() {
-        match token {
-            Token::Function(name) if FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) => {
-                return true
-            }
-            Token::ParenthesisBlock => return true,
-            _ => {}
-        }
-    }
-    false
-}
-
-/// A math function's or `env()`'s text as the dimension it simplifies to;
-/// `Ok(None)` when the text is neither.
+/// Keep a lone container length in the same tree as a mixed expression.
+/// Other literals use their compact forms in the calling row.
 #[doc(hidden)]
 pub fn parse(text: &str) -> Result<Option<Dimension>, Refused> {
     let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
     if !names_math(t) {
-        // A math function inside something else: say where one goes
-        return match misplaced(t) {
-            true => Err(Refused::Comparison(refusal::TOP_SUM)),
-            false => Ok(None),
-        };
+        let mut input = ParserInput::new(t);
+        let mut p = Parser::new(&mut input);
+        let mut container = false;
+        while let Ok(token) = p.next() {
+            match token {
+                Token::Dimension { unit, .. } if super::ContainerUnit::parse(unit).is_some() => {
+                    container = true
+                }
+                Token::Function(name) if FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) => {
+                    return Err(Refused::Comparison(refusal::TOP_SUM))
+                }
+                Token::ParenthesisBlock => return Err(Refused::Comparison(refusal::TOP_SUM)),
+                _ => {}
+            }
+        }
+        if !container {
+            return Ok(None);
+        }
     }
-    match calculation(t, true, false) {
+    match calculation(t, true, Mode::Length) {
         Ok(node) => Ok(Some(super::dimension(super::simplify::simplify(node)))),
         Err(Fail::Env(e)) => Err(Refused::Env(e)),
         Err(Fail::Why(why)) => Err(Refused::Comparison(why)),
     }
+}
+
+pub(crate) fn font_length(text: &str, id: crate::StyleId) -> Option<super::Comparison> {
+    if !top_function(text).is_some_and(|name| FUNCTIONS.contains(&name.as_str())) {
+        return None;
+    }
+    let tree = calculation(text, true, Mode::Font).ok()?;
+    tree.font_operands(id)
+        .then(|| super::Comparison::intern(super::simplify::simplify(tree)))
 }
 
 /// Grid's length-percentage calculations use the same grammar and limits,
@@ -151,7 +155,7 @@ pub fn parse(text: &str) -> Result<Option<Dimension>, Refused> {
 /// size's, which the arena's environment carries. Canonical CSS can add
 /// parentheses, so the wire checks author limits on the simplified tree.
 pub(crate) fn grid(text: &str, canonical: bool) -> Option<super::Comparison> {
-    let tree = super::simplify::simplify(calculation(text, !canonical, true).ok()?);
+    let tree = super::simplify::simplify(calculation(text, !canonical, Mode::Grid).ok()?);
     if canonical && !super::wire::within_author_limits(&tree) {
         return None;
     }
@@ -163,19 +167,40 @@ pub(crate) fn grid(text: &str, canonical: bool) -> Option<super::Comparison> {
 /// written; the wire checks them on the tree itself ([`super::wire`]), since
 /// the text the kernel writes may open parentheses an author did not.
 pub(super) fn tree(text: &str) -> Option<Node> {
-    calculation(text, false, false)
+    calculation(text, false, Mode::Length)
+        .ok()
+        .map(super::simplify::simplify)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Length,
+    Grid,
+    Font,
+    Owner,
+    WithoutKeyboard,
+}
+
+pub(super) fn owner_tree(text: &str, bind_keyboard: bool) -> Option<Node> {
+    let mode = if bind_keyboard {
+        Mode::Owner
+    } else {
+        Mode::WithoutKeyboard
+    };
+    calculation(text, true, mode)
         .ok()
         .map(super::simplify::simplify)
 }
 
 /// One math function or `env()`, the whole of `text`, as a length's tree.
-fn calculation(text: &str, limited: bool, grid: bool) -> Result<Node, Fail> {
+fn calculation(text: &str, limited: bool, mode: Mode) -> Result<Node, Fail> {
     let mut input = ParserInput::new(text);
     let mut p = Parser::new(&mut input);
     let mut calc = Calc {
         values: 0,
         limited,
-        grid,
+        mode,
+        owner_read: false,
         comparisons: 0,
     };
     let (node, ty) = calc.value(&mut p, 0).map_err(fail)?;
@@ -186,6 +211,9 @@ fn calculation(text: &str, limited: bool, grid: bool) -> Result<Node, Fail> {
     }
     if ty != Ty::Length {
         return Err(Fail::Why(refusal::UNITLESS));
+    }
+    if matches!(mode, Mode::Owner | Mode::WithoutKeyboard) && !calc.owner_read {
+        return Err(Fail::Why(refusal::VAR));
     }
     Ok(node)
 }
@@ -213,7 +241,8 @@ fn why<'i, T>(p: &Parser<'i, '_>, why: &'static str) -> Parsed<'i, T> {
 struct Calc {
     values: usize,
     limited: bool,
-    grid: bool,
+    mode: Mode,
+    owner_read: bool,
     /// The comparisons open around the token being read: a wrong `env()`
     /// inside one says why as the comparison's refusal.
     comparisons: usize,
@@ -322,19 +351,30 @@ impl Calc {
         let start = p.position();
         let token = p.next()?.clone();
         let text = p.slice_from(start);
-        if self.grid
+        if self.mode == Mode::Grid
             && matches!(&token, Token::Dimension { unit, .. }
                 if !unit.eq_ignore_ascii_case("px") && !unit.eq_ignore_ascii_case("rem"))
         {
             return why(p, "grid calculations take only px, rem and %");
+        }
+        if self.mode == Mode::Font
+            && matches!(&token, Token::Dimension { unit, .. }
+            if unit.eq_ignore_ascii_case("ch") || unit.eq_ignore_ascii_case("lh"))
+        {
+            return why(
+                p,
+                "font calculations require a length independent of the element's font metrics",
+            );
         }
         match token {
             Token::Function(name) => {
                 let name = name.to_ascii_lowercase();
                 match name.as_str() {
                     // `env()` substitutes a length: no level of the calculation
-                    "env" if !self.grid => p.parse_nested_block(|p| self.env(p, depth)),
-                    "var" if !self.grid => p.parse_nested_block(|p| self.var(p)),
+                    "env" if self.mode != Mode::Grid => {
+                        p.parse_nested_block(|p| self.env(p, depth))
+                    }
+                    "var" if self.mode != Mode::Grid => p.parse_nested_block(|p| self.var(p)),
                     "calc" => {
                         let depth = self.deeper(p, depth)?;
                         p.parse_nested_block(|p| self.whole(p, depth))
@@ -382,6 +422,8 @@ impl Calc {
                 } else if let Some(unit) = ViewportUnit::ALL.into_iter().find(|u| u.name() == lower)
                 {
                     Ok((Node::Value(n, Unit::Viewport(unit)), Ty::Length))
+                } else if let Some(unit) = super::ContainerUnit::parse(&lower) {
+                    Ok((Node::Value(n, Unit::Container(unit)), Ty::Length))
                 } else if lower == "rem" {
                     Ok((Node::Value(n, Unit::Rem), Ty::Length))
                 } else if lower == "em" {
@@ -477,24 +519,50 @@ impl Calc {
         Ok((node, ty))
     }
 
-    /// `var(--exact-safe-area-inset-<edge>)`, the local inset (LLP 1123 D9):
-    /// the one custom property a length reads, without a fallback. Its name
-    /// is matched as written, as a custom property's is.
+    /// Only owner expressions accept a typed fallback. A measured zero always
+    /// wins over the fallback. The plain kernel has no keyboard obstruction.
     fn var<'i>(&mut self, p: &mut Parser<'i, '_>) -> Parsed<'i, (Node, Ty)> {
         self.count(p)?;
-        let edge = match p.expect_ident() {
-            Ok(name) => name
-                .strip_prefix(env::LOCAL_PREFIX)
-                .and_then(env::Edge::from_name),
-            Err(_) => None,
+        let Ok(name) = p.expect_ident() else {
+            return why(p, refusal::VAR);
         };
-        let Some(edge) = edge else {
+        let node = if let Some(edge) = name
+            .strip_prefix(env::LOCAL_PREFIX)
+            .and_then(env::Edge::from_name)
+        {
+            Node::Env(EnvTerm::Local(edge))
+        } else if let Some((region, edge)) = name.strip_prefix('-').and_then(env::Region::from_name)
+        {
+            self.owner_read = true;
+            match self.mode {
+                Mode::Owner => Node::Env(EnvTerm::LocalRegion(region, edge)),
+                Mode::WithoutKeyboard => Node::Env(EnvTerm::Local(edge)),
+                _ => return why(p, refusal::VAR),
+            }
+        } else if name.as_ref() == env::KEYBOARD_BOTTOM {
+            self.owner_read = true;
+            match self.mode {
+                Mode::Owner => Node::Env(EnvTerm::KeyboardBottom),
+                Mode::WithoutKeyboard => Node::Value(0., Unit::Px),
+                _ => return why(p, refusal::VAR),
+            }
+        } else {
             return why(p, refusal::VAR);
         };
         if !p.is_exhausted() {
-            return why(p, refusal::VAR_FALLBACK);
+            if !matches!(self.mode, Mode::Owner | Mode::WithoutKeyboard) {
+                return why(p, refusal::VAR_FALLBACK);
+            }
+            p.expect_comma()?;
+            match p.next()? {
+                Token::Number { value: 0., .. } => {}
+                Token::Dimension { value, unit, .. }
+                    if value.is_finite() && unit.eq_ignore_ascii_case("px") => {}
+                _ => return why(p, refusal::VAR_FALLBACK),
+            }
+            self.owner_read = true;
         }
-        Ok((Node::Env(EnvTerm::Local(edge)), Ty::Length))
+        Ok((node, Ty::Length))
     }
 
     /// `env(<name> <index>*)`: the variable. One with a fallback makes the
@@ -765,6 +833,7 @@ pub fn nonnegative_row(style: crate::StyleId) -> bool {
             | RowGap
             | ColumnGap
             | ColumnRuleWidth
+            | OutlineWidth
             | BorderWidthTop
             | BorderWidthRight
             | BorderWidthBottom
@@ -806,6 +875,10 @@ pub(crate) fn signed(
         value,
         Dimension::Points(n) | Dimension::Percent(n) | Dimension::Viewport(_, n) if n < 0.0
     );
+    let negative = negative
+        || (!math
+            && matches!(&value, Dimension::Compare(c)
+        if matches!(c.node(),Some(Node::Value(n,Unit::Container(_))) if *n < 0.)));
     if negative && math && nonnegative_row(style) {
         return Ok(match value {
             Dimension::Percent(_) => Dimension::Percent(0.0),

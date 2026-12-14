@@ -8,8 +8,8 @@
 mod architectural;
 mod organic;
 
-use crate::shapes::{Shape, Vertex};
-use exact_game_core::math::{Vec3, floor, sin_cos, sqrt};
+use crate::shapes::{sizes as check_positive, Shape, Vertex};
+use exact_game_core::math::{floor, sin_cos, sqrt, Vec3};
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
@@ -17,13 +17,6 @@ use std::f32::consts::PI;
 pub const MAX_HEIGHTFIELD_VERTICES: usize = 1_048_576;
 
 pub(crate) const MAX_ORGANIC_SIZE: f32 = 1e4;
-
-pub(crate) fn check_positive(what: &str, values: &[f32]) {
-    assert!(
-        values.iter().all(|v| v.is_finite() && *v > 0.0),
-        "{what}: one is not positive and finite; give positive, finite sizes"
-    );
-}
 
 pub(crate) fn check_bounded_positive(what: &str, values: &[f32]) {
     assert!(

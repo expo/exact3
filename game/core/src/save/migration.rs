@@ -753,7 +753,7 @@ fn prepare<const REPORT: bool>(
         argument(p.content_args)?
     };
     let (mut pending, moves, anchors) = Pending::read(p.input, p.version)?;
-    pending.validate(crate::Tick(p.tick), &moves, &anchors)?;
+    pending.validate(crate::Tick(p.tick), &moves, &anchors.primary)?;
     for bytes in pending.arguments() {
         if fault != 7 {
             *bytes = argument(bytes)?;

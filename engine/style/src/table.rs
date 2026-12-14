@@ -66,6 +66,11 @@ impl SelectionTable {
                     | Opcode::PendingResource
                     | Opcode::FailedResource
                     | Opcode::CurrentResource
+                    | Opcode::HasMoreResource
+                    | Opcode::CappedResource
+                    | Opcode::PendingMoreResource
+                    | Opcode::FailedMoreResource
+                    | Opcode::FailureMoreResource
                     | Opcode::FailureResource => {
                         out.extend(plan.resources.get(n).map(|r| plan.str(r.name).to_string()))
                     }

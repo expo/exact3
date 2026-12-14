@@ -7,7 +7,9 @@ component App:
   action selectTab(name: string):
     presses = presses + 1
   view:
-    column width="100%" height="100%":
+    column testId=(presses == 0 ? "catalogue-page" : "updated-page") width="100%" height="100%":
+      if presses == 0:
+        column width=120 height=24 testId="catalogue-inset"
       scroll overflow-y="scroll" width="100%" height="100%" testId="catalogue-scroll":
         column width="100%":
           text "Catalogue" height=44 testId="catalogue-heading"

@@ -1,0 +1,3 @@
+component Styled:
+  view:
+    text "Stop" color="-exact-secondary-label"

@@ -223,6 +223,14 @@ pub(crate) struct Store {
     pub faults: u128,
 }
 
+impl<'a> crate::Pass<'a> {
+    /// Distinct high 32 bits of this scope's sort keys in ascending order,
+    /// before spatial culling. A producer can draw one batch per occupied prefix.
+    pub fn sort_key_prefixes(&self) -> impl Iterator<Item = u32> + 'a {
+        List::prefixes(self.store.lists.get(ScopeKey(self.scope)))
+    }
+}
+
 impl Store {
     /// A store whose payload records are `payload` bytes each.
     pub fn new(payload: usize) -> Store {

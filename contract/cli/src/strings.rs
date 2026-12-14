@@ -45,22 +45,39 @@ pub(super) fn load(
     app_root: &Path,
     source: &Path,
 ) -> Result<Option<Arc<Strings>>, Vec<CompileError>> {
-    let manifest = Manifest::read(app_root).map_err(|message| {
-        vec![CompileError {
-            pass: "app",
-            id: "app-manifest".into(),
-            message,
-            span: Span::default(),
-            file: Some(source.into()),
-            related: Box::new([]),
-        }]
-    })?;
-    load_with_manifest(app_root, &manifest)
+    load_in(app_root, source, None)
+}
+
+pub(super) fn load_in(
+    app_root: &Path,
+    source: &Path,
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+) -> Result<Option<Arc<Strings>>, Vec<CompileError>> {
+    let (manifest, _) =
+        Manifest::read_with_source_in(app_root, policy.as_deref_mut()).map_err(|message| {
+            vec![CompileError {
+                pass: "app",
+                id: "app-manifest".into(),
+                message,
+                span: Span::default(),
+                file: Some(source.into()),
+                related: Box::new([]),
+            }]
+        })?;
+    load_tables(app_root, &manifest, policy)
 }
 
 pub(super) fn load_with_manifest(
     app_root: &Path,
     manifest: &Manifest,
+) -> Result<Option<Arc<Strings>>, Vec<CompileError>> {
+    load_tables(app_root, manifest, None)
+}
+
+fn load_tables(
+    app_root: &Path,
+    manifest: &Manifest,
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
 ) -> Result<Option<Arc<Strings>>, Vec<CompileError>> {
     let refusal = |id: &str, file: &Path, message: String| CompileError {
         pass: "strings",
@@ -83,7 +100,22 @@ pub(super) fn load_with_manifest(
     };
     let dir = app_root.join("strings");
     let base = declared.clone().unwrap_or_else(|| "en".into());
-    let entries = match std::fs::read_dir(&dir) {
+    let tables = if policy.is_some() {
+        dir.to_str()
+            .ok_or_else(|| exact_filesystem::refuse("source path must be UTF-8"))
+            .and_then(|name| exact_filesystem::Directory::root(name, false))
+            .and_then(|directory| directory.names())
+            .map(|names| {
+                names
+                    .into_iter()
+                    .map(|name| dir.join(name))
+                    .collect::<Vec<_>>()
+            })
+    } else {
+        std::fs::read_dir(&dir)
+            .map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())).collect())
+    };
+    let entries = match tables {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && declared.is_none() => {
             return Ok(None)
@@ -91,7 +123,7 @@ pub(super) fn load_with_manifest(
         Err(e) => return Err(vec![refusal("strings-unreadable", &dir, e.to_string())]),
     };
     let mut paths: Vec<_> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
+        .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .collect();
     paths.sort();
@@ -118,7 +150,7 @@ pub(super) fn load_with_manifest(
             ));
             continue;
         }
-        match read_table(path) {
+        match read_table(path, policy.as_deref_mut(), app_root) {
             Ok(table) => {
                 for (key, text) in &table {
                     if let Err(message) = exact_plan::strings::validate_message(text) {
@@ -176,8 +208,13 @@ pub(super) fn load_with_manifest(
     Ok(Some(Arc::new(Strings { base, tables })))
 }
 
-fn read_table(path: &Path) -> Result<BTreeMap<String, String>, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+fn read_table(
+    path: &Path,
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    root: &Path,
+) -> Result<BTreeMap<String, String>, String> {
+    let bytes =
+        crate::workspace_policy::read_app_bytes(policy, root, path).map_err(|e| e.to_string())?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let flat = || "a table is one flat object of texts: { \"key\": \"text\" }".to_string();
     json.as_object()

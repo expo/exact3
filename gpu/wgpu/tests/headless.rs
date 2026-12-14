@@ -457,6 +457,35 @@ fn baked_shader_matches_the_wgsl_quad_fixture() {
             },
         ],
     };
+    let invalid = "// generated\nfn f() {\n    let patch = 0.5;\n}";
+    baked
+        .register_shaders(vec![exact_gpu_wgpu::WgpuShaderSource {
+            wgsl: invalid.into(),
+            reflection: reflection.clone(),
+        }])
+        .unwrap();
+    let module = Frame {
+        commands: vec![Command::CreateBakedShaderModule(handle, key, requires)],
+        bytes: vec![],
+    };
+    baked.submit(SubmissionId(2), &module);
+    let replies = baked.poll();
+    assert!(
+        matches!(&replies[0].body, ReplyBody::Refused(r)
+        if r.reason.contains("WGSL module 0:3:9") && r.reason.contains("reserved")),
+        "{replies:?}"
+    );
+    baked.submit_with_shader_origin(SubmissionId(3), &module, &|source| {
+        assert_eq!(source, invalid);
+        Some(("crossing", 1))
+    });
+    let replies = baked.poll();
+    assert!(
+        matches!(&replies[0].body, ReplyBody::Refused(r)
+        if r.reason.contains("WGSL crossing:2:9") && r.reason.contains("reserved")
+            && r.reason.contains("let patch = 0.5;")),
+        "{replies:?}"
+    );
     baked
         .register_shaders(vec![exact_gpu_wgpu::WgpuShaderSource { wgsl, reflection }])
         .unwrap();

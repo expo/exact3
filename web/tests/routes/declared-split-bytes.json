@@ -8,33 +8,33 @@
     "development": {
       "delta": {
         "document": {
-          "bytes": 4962
+          "bytes": 4934
         },
         "script": {
-          "bytes": 4165
+          "bytes": 4137
         },
         "style": {
           "bytes": 752
         }
       },
-      "reason": "The document and script compare split and unsplit builds of the same route. Both carry the same development host. The split publication omits covering CSS and data-route-pane and carries split paint styles, pane facts and selected scroll placement."
+      "reason": "The two builds use the same development route. The fixed split adds list placement, subtree covering below 900 CSS pixels and the distinction between a shown pane and the top visit. Both builds include the same development host."
     },
     "release": {
       "delta": {
         "document": {
-          "brotli": 1131,
-          "bytes": 4752
+          "bytes": 4619,
+          "brotli": 1091
         },
         "script": {
-          "brotli": 977,
-          "bytes": 3955
+          "bytes": 3822,
+          "brotli": 923
         },
         "style": {
-          "brotli": 166,
-          "bytes": 752
+          "bytes": 709,
+          "brotli": 164
         }
       },
-      "reason": "The document and inline script compare split and unsplit builds of the same route. Each artifact is compressed independently. The split publication omits covering CSS and data-route-pane and carries split paint styles, pane facts and selected scroll placement. The route verb ends the opening skip in both builds."
+      "reason": "The two builds use the same release route. The fixed split adds list placement, subtree covering below 900 CSS pixels and the distinction between a shown pane and the top visit. Each part is compressed independently."
     }
   }
 }

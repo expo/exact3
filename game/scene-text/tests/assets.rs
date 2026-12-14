@@ -209,6 +209,18 @@ impl Drop for Dirs {
     }
 }
 
+#[test]
+fn a_page_without_assets_cannot_publish_a_file_handle() {
+    let dirs = Dirs::new("no-assets");
+    let mut args = dirs.args()[..4].to_vec();
+    dirs.put("content/camp.scene", SCENE.as_bytes());
+    args.push("--no-assets".into());
+    assert_eq!(exact_game_scene_text::command(&args), 1);
+    assert!(dirs.written().is_empty());
+    dirs.put("content/camp.scene", b"");
+    assert_eq!(exact_game_scene_text::command(&args), 0);
+}
+
 /// Runs the command once to write its outputs, then once more after one pass
 /// is made to refuse and the other is given something new to write: the exit
 /// code, and whether the first run's outputs are as they were.

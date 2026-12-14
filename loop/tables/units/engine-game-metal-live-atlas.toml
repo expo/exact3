@@ -1,0 +1,12 @@
+check = """
+set -e
+cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native --test live_atlas --target-dir game/target -- --ignored
+cargo run -j 4 --manifest-path game/Cargo.toml -p exact-game-native --no-default-features --example live-atlas --target-dir game/target -- --check-window
+"""
+builds = "Cargo builds the native editor, its shader bake and the Metal pixel check."
+exclusive = ["build-directory"]
+gate = false
+platform = "macos"
+requires = ["xcrun -f metal", "xcrun -f metallib"]
+paths = ["game/native", "game/2d", "game/render-core", "gpu/metal", "gpu/bake"]
+reason = "A running Metal window changes its sprite page and resizes. The Apple GPU check measures texture storage and compares queued frames at two backing scales."

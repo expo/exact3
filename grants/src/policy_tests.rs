@@ -496,6 +496,7 @@ fn diff_resolved_reports_secret_presence_new_allow_importers_and_removed_limits(
 fn policy_parse_refuses_path_scoped_and_empty_label_origins() {
     for bad_origin in [
         "https://api.example/only-v1",
+        "https://api.example/v1/%2e%2e",
         "https://api.example?x=1",
         "https://api.example#frag",
         "https://..site.example",

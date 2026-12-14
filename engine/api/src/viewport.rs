@@ -1,7 +1,46 @@
-//! Canonical `#![no_std]` `#[repr(C)]` layout environment, foldable posture, and viewport sample
-//! records at the host-engine boundary (`LLP 1245.000` S1).
+//! Canonical `#![no_std]` `#[repr(C)]` layout environment, foldable posture, viewport sample and
+//! content owner records at the host-engine boundary (LLP 1245.000 S1 and S3).
 
 use super::{Engine, SafeAreaInsets, Verdict, Viewport};
+
+/// A mounted route root. A reused node number alone cannot identify an owner.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContentOwnerId {
+    pub node: u32,
+    pub generation: u32,
+}
+
+/// The route controller's allocation and remaining safe area, in points.
+/// Exclude clearance already applied by the host from both measurements.
+/// Cover (1) leaves the band available for observations without insetting the
+/// root. Contain (0) lays the root inside all four edges.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OwnerSample {
+    pub width: f32,
+    pub height: f32,
+    pub safe_area: SafeAreaInsets,
+    pub cover: u32,
+}
+
+/// A scroll port's reach to the controller edges, remaining unsafe overlap,
+/// and keyboard occlusion measured from the extended port.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollTerms {
+    pub reach: SafeAreaInsets,
+    pub overlap: SafeAreaInsets,
+    pub keyboard: SafeAreaInsets,
+}
+
+/// Padding moves the rows. Only its matching inset share reduces host clearance.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollClearance {
+    pub padding: SafeAreaInsets,
+    pub credit: SafeAreaInsets,
+}
 
 /// One viewport segment in CSS points (preserving fractional widths such as `455.5`).
 #[repr(C)]
@@ -222,6 +261,8 @@ pub struct ViewportSample {
     pub display_scale: f32,
     pub keyboard_height: f32,
     pub fold: ViewportFold,
+    /// System preferences in the bit order of plan analysis's viewport Preferences.
+    pub preferences: u32,
 }
 
 impl Default for ViewportSample {
@@ -246,6 +287,7 @@ impl ViewportSample {
             display_scale: 0.0,
             keyboard_height: 0.0,
             fold: ViewportFold::continuous(),
+            preferences: 0,
         }
     }
 
@@ -313,7 +355,7 @@ impl ViewportSample {
 
 /// Optional atomic viewport/environment receiver (`LLP 1245.000` S1).
 ///
-/// Applies `(width, height, font, safe_area, regions, display_scale, keyboard_height, fold)` in one staged turn
+/// Applies `(width, height, font, safe_area, regions, display_scale, keyboard_height, fold, preferences)` in one staged turn
 /// with full rollback on refusal, keeping `exactViewport()`, `env(...)`, and split column rects
 /// consistent without breaking existing `InsetViewport` implementors.
 pub trait EnvViewport: Engine {

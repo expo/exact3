@@ -86,6 +86,7 @@ leaves!(
     BinOp,
     IdCarrier,
     StateComparison,
+    LayoutOperand,
     UnOp,
     TaskKind,
     MutationMode,
@@ -251,7 +252,8 @@ structs! {
     Sequence { name, gate, key, tracks, options, ended, span }
     Persist { name, span }
     Binding { name, expr, span }
-    ResourceDecl { name, source, args, identity, shape, placeholder, each, transient, keep, gate, span }
+    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, span }
+    ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
     MutationDecl { name, shape, mode, refreshes, then, span }
@@ -293,9 +295,12 @@ record_variants! {
     Step {
         Tap { target, form, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
-        Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, Key { target, key, phase, duration, span },
+        Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
+        AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
+        Fold { degrees, span }, Rotate { orientation, span }, AwaitKeyboard { overlap, span },
+        ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectText { target, value, span }, ExpectState { name, comparison, value, span },
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
@@ -319,6 +324,7 @@ record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
         Send { target, source, args, span }, Refresh { target, span },
+        More { target, span }, Retry { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         MatchArms { subject, outcome, arms, span },
         Call { action, args, body, authored, curried, binding, span },
@@ -577,6 +583,7 @@ impl Step {
             | Step::Seed { span, .. }
             | Step::Fresh { span, .. }
             | Step::BeforeData { span }
+            | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
             | Step::FailCall { span, .. }
             | Step::PassFetch { span, .. }
@@ -590,6 +597,10 @@ impl Step {
             | Step::Reload { span, .. }
             | Step::Close { span }
             | Step::Back { span }
+            | Step::Rotate { span, .. }
+            | Step::Fold { span, .. }
+            | Step::AwaitKeyboard { span, .. }
+            | Step::ExpectLayout { span, .. }
             | Step::Resize { span, .. }
             | Step::Screenshot { span, .. }
             | Step::ExpectRefusal { span, .. }

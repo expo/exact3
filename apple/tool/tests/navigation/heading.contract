@@ -1,0 +1,30 @@
+routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state step = 0
+  action advance:
+    step = step + 1
+  action previous:
+    nav = back(nav)
+  action navigate(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationBack="back" width="100%" height="100%" navigationKey=`${top(nav).id}` navigate=navigate viewport-fit="cover":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="transparent" navigationScroll="places":
+            header:
+              h1 "Places"
+            list id="places" listStyle="inset-grouped" width="100%" height="100%" box-sizing="border-box" padding-top=(step == 1 ? "env(safe-area-inset-top)" : step == 2 || step == 4 ? "140px" : step == 3 ? "max(140px, var(--exact-safe-area-inset-top, 0px))" : step == 5 ? "max(16px, var(--exact-safe-area-inset-top, 0px))" : "0px"):
+              section:
+                header position="sticky" top=0:
+                  text "Peaks"
+                button press=advance min-height=1200:
+                  text "Change padding"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
+            header:
+              h1 "Detail"
+              button id="back" press=previous:
+                text "Back"

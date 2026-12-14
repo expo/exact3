@@ -9,7 +9,10 @@ use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
 /// A site's enclosing node: its parent, else the parent of its arm's region.
 pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
-    let node = p.node(n);
+    enclosing_row(p, &p.node(n))
+}
+
+pub(super) fn enclosing_row(p: &Plan, node: &exact_plan::NodesRow) -> Option<NodesId> {
     if node.parent.is_some() {
         return node.parent;
     }
@@ -24,6 +27,171 @@ pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
     None
 }
 
+/// Walk every ancestor `NodesId` reachable from `(start, start_arm)`, traversing regions,
+/// compiled-once `component_defs`/`component_uses`, and `component_slots` call-site boundaries
+/// (`LLP 1243.002` D1/D4).
+pub fn ancestor_nodes(
+    plan: &Plan,
+    start: Option<NodesId>,
+    start_arm: Option<exact_plan::ArmsId>,
+) -> Vec<NodesId> {
+    use alloc::collections::BTreeSet;
+    let mut visited_nodes = BTreeSet::new();
+    let mut visited_arms = BTreeSet::new();
+    let mut out = Vec::new();
+    let mut stack = alloc::vec![(start, start_arm)];
+    while let Some((node, arm)) = stack.pop() {
+        if let Some(id) = node {
+            if visited_nodes.insert(id.0) {
+                out.push(id);
+                let row = plan.node(id);
+                stack.push((row.parent, row.arm));
+            }
+            continue;
+        }
+        let Some(arm_id) = arm else { continue };
+        if !visited_arms.insert(arm_id.0) {
+            continue;
+        }
+        let region_id = plan.arm(arm_id).region;
+        let region = plan.region(region_id);
+        if region.parent.is_some() || region.arm.is_some() {
+            stack.push((region.parent, region.arm));
+            continue;
+        }
+        for (def_idx, def) in plan.component_defs.iter().enumerate() {
+            if plan.arm(def.arm).region == region_id {
+                for u in &plan.component_uses {
+                    if u.def.0 == def_idx as u32 {
+                        stack.push((u.parent, u.arm));
+                    }
+                }
+            }
+        }
+        for uf in &plan.component_use_frames {
+            if uf
+                .slot_arm
+                .is_some_and(|slot_arm| plan.arm(slot_arm).region == region_id)
+            {
+                let u = plan.component_use(uf.use_id);
+                for sl in &plan.component_slots {
+                    if sl.def == u.def {
+                        stack.push((sl.parent, sl.arm));
+                    }
+                }
+                stack.push((u.parent, u.arm));
+            }
+        }
+    }
+    out
+}
+
+/// The text view must own a single paragraph and be the one drawing its lines.
+pub(super) fn native_paragraph(
+    p: &Plan,
+    id: NodesId,
+    glyph_sites: &mut Option<alloc::collections::BTreeSet<u32>>,
+) -> bool {
+    if p.regions.iter().any(|r| r.parent == Some(id))
+        || p.component_uses.iter().any(|r| r.parent == Some(id))
+        || p.component_slots.iter().any(|r| r.parent == Some(id))
+    {
+        return false;
+    }
+    let promoted = glyph_sites.get_or_insert_with(|| {
+        crate::tier2_text_promotions(p, &Default::default())
+            .into_iter()
+            .map(|r| r.node)
+            .collect()
+    });
+    for at in ancestor_nodes(p, Some(id), None) {
+        let node = p.node(at);
+        if promoted.contains(&at.0)
+            || (at != id
+                && matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(
+                        NodeType::Control
+                            | NodeType::Pressable
+                            | NodeType::Text
+                            | NodeType::TextInput
+                    )
+                ))
+        {
+            return false;
+        }
+        for binding in node.bindings.iter().map(|b| p.binding(b)) {
+            use crate::vocab::StyleId as S;
+            if binding.kind == BindingKind::Style
+                && matches!(
+                    S::from_bit(binding.id.into()),
+                    Some(S::OverflowWrap | S::TextAlign)
+                )
+                && !promoted.is_empty()
+                && crate::direct(p.code(binding.expr), Opcode::Str).is_none()
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A foreground text filter draws the label's own ink, including its font and colour.
+pub(super) fn foreground_text(plan: &Plan, id: NodesId) -> bool {
+    use crate::vocab::StyleId as S;
+    let node = plan.node(id);
+    if node.node_type != NodeType::Text as u8
+        || !node.handlers.is_empty()
+        || plan.regions.iter().any(|r| r.parent == Some(id))
+    {
+        return false;
+    }
+    if node
+        .bindings
+        .iter()
+        .map(|b| plan.binding(b))
+        .any(|b| match b.kind {
+            BindingKind::Prop => b.id == PropId::Href as u16,
+            BindingKind::Style if b.written => !matches!(
+                S::from_bit(b.id.into()),
+                Some(
+                    S::Filter
+                        | S::TextColor
+                        | S::FontSize
+                        | S::FontWeight
+                        | S::FontStyle
+                        | S::FontFamily
+                        | S::TextAlign
+                        | S::LineHeight
+                        | S::LetterSpacing
+                        | S::Opacity
+                        | S::Width
+                        | S::Height
+                        | S::MaxWidth
+                        | S::MaxHeight
+                        | S::MinWidth
+                        | S::MinHeight
+                        | S::AlignSelf
+                        | S::MarginLeft
+                        | S::MarginRight
+                        | S::MarginTop
+                        | S::MarginBottom
+                )
+            ),
+            _ => false,
+        })
+    {
+        return false;
+    }
+    !core::iter::successors(enclosing(plan, id), |&n| enclosing(plan, n)).any(|n| {
+        matches!(
+            NodeType::from_wire(plan.node(n).node_type),
+            Some(NodeType::Control | NodeType::TextInput | NodeType::Text)
+        )
+    })
+}
+
 #[derive(Copy, Clone, Default)]
 pub struct Site {
     pub declaration: u32,
@@ -36,19 +204,30 @@ pub struct Site {
     pub press: bool,
 }
 impl Site {
+    /// Follow the enclosing declarations through conditional and keyed regions.
+    pub fn section_header(p: &Plan, id: NodesId) -> bool {
+        let tag = |n| literal_prop(p, &p.node(n), PropId::SemanticTag).map(|s| p.str(s));
+        tag(id) == Some("header")
+            && enclosing(p, id).is_some_and(|section| {
+                tag(section) == Some("section")
+                    && enclosing(p, section)
+                        .is_some_and(|list| p.node(list).node_type == NodeType::List as u8)
+            })
+    }
+
     /// The site with the product's style and clip links; admission through the same
     /// links has refused a plan that needs one the product lacks.
     pub fn with_styles(
         p: &Plan,
         id: exact_plan::NodesId,
         styles: Option<crate::StyleLink>,
-        clips: Option<crate::ClipUnit>,
+        clips: Option<&'static crate::ClipUnit>,
     ) -> Self {
         let node = p.node(id);
         Self {
             declaration: id.0,
             node_type: node.node_type,
-            clips: axes(clips, p, &node)[0],
+            clips: axes(clips, p, &node) == [true, true],
             placeholder_colour: node
                 .bindings
                 .iter()
@@ -246,13 +425,257 @@ pub fn needs_clips(p: &Plan, n: &exact_plan::NodesRow) -> bool {
         })
 }
 
+/// The bound horizontal axes used by nodes and whether any belongs to a list.
+/// Binding ranges can overlap or leave rows in the wire table unused.
+pub fn bound_overflows(p: &Plan) -> (Vec<bool>, bool) {
+    let mut used = Vec::new();
+    let mut lists = false;
+    for node in p.nodes.iter() {
+        for id in node.bindings.iter() {
+            if bound_overflow(p, &p.binding(id)) {
+                if used.is_empty() {
+                    used.resize(p.bindings.len(), false);
+                }
+                used[id.0 as usize] = true;
+                lists |= node.node_type == NodeType::List as u8;
+            }
+        }
+    }
+    (used, lists)
+}
+
+/// Only a computed X axis can defer admission until a node uses it.
+pub fn bound_overflow(p: &Plan, b: &exact_plan::BindingsRow) -> bool {
+    b.kind == BindingKind::Style
+        && b.id == crate::vocab::StyleId::OverflowX as u16
+        && matches!(
+            crate::code::Scan::default().literal(p.code(b.expr)),
+            Err(crate::code::ExpressionError::Opcode(_))
+        )
+}
+
 /// The clipped axes through the product's clip link; a node that needs none clips nothing.
 pub(super) fn axes(
-    clips: Option<crate::ClipUnit>,
+    clips: Option<&'static crate::ClipUnit>,
     p: &Plan,
     n: &exact_plan::NodesRow,
 ) -> [bool; 2] {
     clips.map_or([false; 2], |unit| (unit.axes)(p, n))
+}
+
+// Horizontal input can only move right from the start of the scrollport.
+fn scrolls_right(p: &Plan, mut id: NodesId, all_ltr: &mut Option<bool>) -> bool {
+    let direction = |b: &exact_plan::BindingsRow| {
+        b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::Direction as u16
+    };
+    let ltr = |b: exact_plan::BindingsRow| {
+        crate::direct(p.code(b.expr), Opcode::Str).is_some_and(|id| p.str(StrId(id)) == "ltr")
+            && crate::theme::any_token(p, "ltr").is_none()
+    };
+    loop {
+        let node = p.node(id);
+        let mut rows = node
+            .bindings
+            .iter()
+            .map(|id| p.binding(id))
+            .filter(direction);
+        if let Some(b) = rows.next() {
+            return rows.next().is_none() && ltr(b);
+        }
+        let Some(parent) = enclosing(p, id) else {
+            // A component may inherit from several different use sites.
+            return node.arm.is_none()
+                || p.component_defs.is_empty()
+                || *all_ltr.get_or_insert_with(|| p.bindings.iter().filter(direction).all(ltr));
+        };
+        id = parent;
+    }
+}
+
+// A native host can report vertical movement if any leaf extends below the row.
+// An id can make the row a search result whose controller replaces its height.
+fn frame_height(p: &Plan, n: &exact_plan::NodesRow, port: bool) -> Option<f64> {
+    use crate::vocab::StyleId::{self, *};
+    let node = NodeType::from_wire(n.node_type)?;
+    if !port && !matches!(node, NodeType::View | NodeType::Text) {
+        return None;
+    }
+    let mut height = None;
+    let mut fixed = n.parent.is_none() && n.arm.is_none();
+    for b in n.bindings.iter().map(|id| p.binding(id)) {
+        let word = || crate::direct(p.code(b.expr), Opcode::Str).map(|id| p.str(StrId(id)));
+        if b.kind == BindingKind::Prop {
+            match PropId::from_wire(b.id)? {
+                PropId::TestId | PropId::AccessibilityLabel => {}
+                // An implicit role still reaches the host. An alert dialog owns its content.
+                PropId::AccessibilityRole if !b.written => match (node, word()?) {
+                    (NodeType::List, "list")
+                    | (NodeType::Text, "paragraph")
+                    | (NodeType::View, "blockquote") => {}
+                    _ => return None,
+                },
+                PropId::Text if node == NodeType::Text => {}
+                PropId::Virtualized if port => {}
+                _ => return None,
+            }
+            continue;
+        }
+        match StyleId::from_bit(b.id.into())? {
+            Height if height.is_none() => {
+                let h = crate::literal_value(p, &b)?.as_number()?;
+                if h <= 0. || h * 64. != f64::from((h * 64.) as i32) || h != f64::from(h as f32) {
+                    return None;
+                }
+                // AppKit snaps both port edges to device pixels but compares the unsnapped content.
+                if port && h != f64::from(h as i32) {
+                    return None;
+                }
+                height = Some(h);
+            }
+            FlexShrink if port => {
+                if crate::literal_value(p, &b)?.as_number()? != 0. {
+                    return None;
+                }
+                fixed = true;
+            }
+            Width | MinWidth | MaxWidth | FlexShrink | BackgroundColor | TextColor | Opacity => {}
+            Appearance | Direction | Display | FlexDirection | JustifyContent | ColumnGap
+            | OverflowX | OverflowY
+                if port => {}
+            PositionType
+                if port
+                    && !b.written
+                    && word()? == "relative"
+                    && crate::theme::any_token(p, "relative").is_none() => {}
+            _ => return None,
+        }
+    }
+    if port && !fixed {
+        return None;
+    }
+    height
+}
+
+pub(super) fn horizontal_ports<const LISTS: bool>(p: &Plan, children: &[usize]) -> Vec<bool> {
+    let mut all_ltr = None;
+    let mut heights: Vec<_> = p
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            if n.bindings
+                .iter()
+                .any(|id| bound_overflow(p, &p.binding(id)))
+                && horizontal_port::<LISTS>(p, NodesId(i as u32), &mut all_ltr)
+            {
+                frame_height(p, &n, true)
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (i, n) in p.nodes.iter().enumerate() {
+        if let Some(parent) = n.parent {
+            let port = &mut heights[parent.0 as usize];
+            if let Some(limit) = *port {
+                if children[i] != 0 || frame_height(p, &n, false).is_none_or(|h| h > limit) {
+                    *port = None;
+                }
+            }
+        }
+    }
+    // A region or component can add children to either the row or one of its items.
+    for parent in p
+        .regions
+        .iter()
+        .filter_map(|r| r.parent)
+        .chain(p.component_uses.iter().filter_map(|u| u.parent))
+        .chain(p.component_slots.iter().filter_map(|s| s.parent))
+    {
+        heights[parent.0 as usize] = None;
+        if let Some(port) = p.node(parent).parent {
+            heights[port.0 as usize] = None;
+        }
+    }
+    heights.into_iter().map(|h| h.is_some()).collect()
+}
+
+// Scroll input takes the horizontal extent of a flex row. A literal hidden Y
+// keeps the published clip on both axes for either scrolling X keyword.
+fn horizontal_port<const LISTS: bool>(p: &Plan, id: NodesId, all_ltr: &mut Option<bool>) -> bool {
+    use crate::vocab::StyleId;
+    let n = p.node(id);
+    let list = match NodeType::from_wire(n.node_type) {
+        Some(NodeType::ScrollView) => false,
+        Some(NodeType::List) if LISTS => true,
+        _ => return false,
+    };
+    let unthemed = |word| crate::theme::any_token(p, word).is_none();
+    for b in n.bindings.iter().map(|id| p.binding(id)) {
+        if b.kind == BindingKind::Style
+            && b.id == StyleId::JustifyContent as u16
+            && !crate::direct(p.code(b.expr), Opcode::Str).is_some_and(|id| {
+                let word = p.str(StrId(id));
+                matches!(word, "flex-start" | "start" | "normal") && unthemed(word)
+            })
+        {
+            return false;
+        }
+        if b.kind == BindingKind::Prop
+            && b.id == PropId::Virtualized as u16
+            && (!list || crate::literal_value(p, &b) != Some(exact_plan::Value::Bool(false)))
+        {
+            return false;
+        }
+    }
+    let unique = |key: StyleId| {
+        let mut rows = n
+            .bindings
+            .iter()
+            .map(|id| p.binding(id))
+            .filter(|b| b.kind == BindingKind::Style && b.id == key as u16);
+        let row = rows.next()?;
+        rows.next().is_none().then_some(row)
+    };
+    let Some(binding) = unique(StyleId::OverflowX) else {
+        return false;
+    };
+    let Some(arms) = crate::code::string_choice(p, &binding) else {
+        return false;
+    };
+    // A shared binding can escape its arm. Late slots and the route hold slot
+    // have no guaranteed value when the port mounts.
+    let mut scoped = true;
+    crate::code::Scan::default().walk(p.code(binding.expr), |step| {
+        if step.op == Opcode::LoadSlot {
+            let id = exact_plan::SlotsId(step.operand as u32);
+            let slot = p.slot(id);
+            scoped &= slot.owner.is_none() && !slot.late && p.route_hold_slot() != Some(id);
+        } else if step.op == Opcode::LoadDerive {
+            scoped = false;
+        }
+    });
+    if !scoped
+        || !scrolls_right(p, id, all_ltr)
+        || !arms
+            .iter()
+            .all(|&(_, word)| matches!(word, "auto" | "scroll") && unthemed(word))
+    {
+        return false;
+    }
+    [
+        (StyleId::Display, "flex"),
+        (StyleId::FlexDirection, "row"),
+        (StyleId::OverflowY, "hidden"),
+    ]
+    .into_iter()
+    .all(|(key, word)| {
+        unique(key)
+            // Scroll layout replaces an implied Y axis with auto.
+            .filter(|b| key != StyleId::OverflowY || b.written)
+            .and_then(|b| crate::direct(p.code(b.expr), Opcode::Str))
+            .is_some_and(|id| p.str(StrId(id)) == word && unthemed(word))
+    })
 }
 
 /// Resolve the two authored axes with the kernel rule and the scroll node's default.

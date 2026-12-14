@@ -57,6 +57,7 @@ pub const MAX_PENDING_REFUSALS: usize = 8;
 #[derive(Default)]
 pub(crate) struct Status {
     pub(crate) ready: AtomicBool,
+    pub(crate) wants_gamepad: AtomicBool,
     /// Pictures the display showed or the system shows without a time.
     pub(crate) frames: AtomicU64,
     /// Pictures the executor answered, shown or withheld.

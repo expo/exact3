@@ -1,8 +1,8 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-apple-world"
+check = "env RUSTFLAGS=--cfg=exact_game_two_contacts cargo test --manifest-path game/Cargo.toml -p exact-apple-world"
 
 gate = false
 hourly_seconds = 10
-paths = ["apple/world"]
+paths = ["apple/world", "game/core/src/input", "game/mount/src/channel.rs", "game/session/src/devices.rs"]
 
-reason = "The iOS UIKit World Host link unit boots a world on a dedicated frame thread, coalesces exactSurface records, forwards monotonic touches and FIFO postMessage commands, and refuses oversized records."
+reason = "The iOS UIKit World Host link unit boots a world on a dedicated frame thread, coalesces exactSurface records, forwards simultaneous contacts and ordered focus cancellation and FIFO postMessage commands, and refuses oversized records."
 builds = "Compiles exact-apple-world in the game workspace."

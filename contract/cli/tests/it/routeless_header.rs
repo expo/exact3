@@ -25,6 +25,8 @@ fn warnings(src: &str) -> Vec<(String, u32)> {
 fn a_routeless_header_names_the_navigation_root_and_screen_it_needs() {
     let src = app(&screen(HEADER));
     assert_eq!(warnings(&src), [(ID.into(), 5)]);
+    let with_head = app(&screen(&format!("head title=\"Household\"\n{HEADER}")));
+    assert_eq!(warnings(&with_head), [(ID.into(), 6)]);
     let (_, notes) = contract::compile_warned(&src);
     let note = notes.iter().find(|note| note.id == ID).unwrap();
     for phrase in [

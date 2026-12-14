@@ -6,7 +6,7 @@ import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, dec, enc} from './route-pattern.js';
 
 const HTML = /\.html?$/i;
-const POLICY = /^script-src 'self'( 'sha256-[A-Za-z0-9+/]{43}=')+( blob:)?; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'(?![\s\S])/;
+const POLICY = /^script-src 'self'( 'sha256-[A-Za-z0-9+/]{43}=')+( blob:)?( 'wasm-unsafe-eval')?; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'(?![\s\S])/;
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed']);
 const segments = path => path.slice(1).split('/');
@@ -200,9 +200,14 @@ export function staticPublication(dist) {
       throw Error('Invalid recorded status for ' + file);
     }
   }
-  const policies = new Map(Object.entries(result.regions?.policies ?? {}));
+  const reader = result.reader_policies;
+  if (reader && (result.regions || routed || Object.keys(reader).join() !== 'index.html')) {
+    throw Error('Live Markdown requires a standalone publication');
+  }
+  const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   for (const [file, policy] of policies) {
-    if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !POLICY.test(policy)) {
+    if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !POLICY.test(policy)
+        || policy.includes(" 'wasm-unsafe-eval'") !== !!reader) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }
@@ -300,6 +305,10 @@ export function staticPublication(dist) {
       const expected = new Set(scripts.map(({body}) => "'sha256-" + createHash('sha256').update(body).digest('base64') + "'"));
       if (hashes.size !== expected.size || [...expected].some(hash => !hashes.has(hash))) {
         throw Error('Invalid recorded policy for ' + file + ': its inline script hashes differ');
+      }
+      if (reader) {
+        if (maps.length || sharedBoot || policy.includes(' blob:')) throw Error('Invalid standalone reader policy');
+        continue;
       }
       const source = 'The import map for ' + file;
       if (maps.length !== 1) throw Error(source + ' must appear once');

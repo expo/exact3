@@ -1,4 +1,5 @@
 //! The board through the built command, over a private copy of notes.
+#![cfg(unix)]
 mod support;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

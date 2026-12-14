@@ -1,0 +1,13 @@
+check = "cargo test -p exact-module-registry --test betapkg_s1_apple --test betapkg_s1_seam -- --ignored --test-threads=1"
+builds = "Compile the Swift adapters for the simulator SDK and link the clipboard library into its test driver."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-module-registry"
+
+paths = ["modules/apple-runtime", "modules/packages", "modules/registry"]
+requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
+
+reason = "Check adapter conformance, keyboard overlap and the shared clipboard vectors. Reject an incomplete adapter at compilation."

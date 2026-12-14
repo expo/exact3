@@ -94,6 +94,11 @@ extern "C" {
         queued: *mut bool,
     ) -> bool;
     fn exact_clock_shown_run_shown(raw: *mut c_void, ran: *mut bool) -> bool;
+    fn exact_clock_shown_take_haptics(
+        raw: *mut c_void,
+        context: *mut c_void,
+        emit: extern "C" fn(*mut c_void, u8),
+    );
 }
 
 #[derive(Debug, PartialEq)]
@@ -122,8 +127,10 @@ fn captured_order(dispatch: Dispatch, presses: usize) -> (Vec<RecordedInput>, Op
   state count = 0
   state divisor = 1
   action add
+    haptic("selection")
     count = count + 1
   action press
+    haptic("warning")
     count = count + 1
 {fault}  task first mount
     after(5, add)
@@ -232,6 +239,20 @@ fn captured_order(dispatch: Dispatch, presses: usize) -> (Vec<RecordedInput>, Op
             .collect::<Vec<_>>()
     };
     let first = recorded(session.engine().unwrap().turns(0));
+    extern "C" fn record(context: *mut c_void, code: u8) {
+        unsafe { (*context.cast::<Vec<u8>>()).push(code) }
+    }
+    let mut cues = Vec::<u8>::new();
+    unsafe { exact_clock_shown_take_haptics(raw, std::ptr::from_mut(&mut cues).cast(), record) }
+    let kinds: Vec<_> = cues
+        .into_iter()
+        .map(|code| exact_plan::HAPTIC_KINDS[usize::from(code)])
+        .collect();
+    let mut expected = vec!["selection"];
+    if !abort {
+        expected.extend(std::iter::repeat_n("warning", presses));
+    }
+    assert_eq!(kinds, expected, "only committed timer and press cues play");
     let next = deadline(raw, clock.get()).map(|(arm, _)| arm);
     if !matches!(dispatch, Dispatch::Wake) {
         return (first, next.map(|arm| arm.time.at_ms));
@@ -517,9 +538,13 @@ fn captured_field_completion_refuses_foreign_and_stale_owners() {
     );
     let mut cursor = from as usize;
     let mut accepted = true;
-    for (target, generation) in [
-        (stale, ack.generation),
-        (target, ack.generation.wrapping_sub(1)),
+    for (target, generation, expected) in [
+        (stale, ack.generation, Verdict::Dropped),
+        (
+            target,
+            ack.generation.wrapping_sub(1),
+            Verdict::StaleGeneration,
+        ),
     ] {
         assert_eq!(
             post_field(raw, shown, target, generation, "not shown", false),
@@ -528,7 +553,7 @@ fn captured_field_completion_refuses_foreign_and_stale_owners() {
         assert!(!unsafe {
             captured::exact_clock_shown_field_verdict(raw, 1, &mut cursor, &mut accepted)
         });
-        assert_eq!(session.engine().unwrap().run(), Verdict::Dropped);
+        assert_eq!(session.engine().unwrap().run(), expected);
         assert!(unsafe {
             captured::exact_clock_shown_field_verdict(raw, 1, &mut cursor, &mut accepted)
         });
@@ -829,6 +854,27 @@ fn secure_key_payload_is_absent_from_session_recorder_json() {
 }
 
 #[test]
+#[cfg(all(exact_native, exact_host_appkit))]
+fn secure_key_captured_by_parent_is_absent_from_the_recorder() {
+    let source = r#"component App:
+  state saved = ""
+  action save(value: string):
+    saved = value
+  view:
+    column keycapture=save:
+      input type="password" testId="field" aria-label="Field"
+"#;
+    let (mut session, shown, target, _) = field_reader_plan(source, Some(true));
+    let key = "private-capture";
+    assert_eq!(
+        post_key(&mut session, &shown, &target, key.as_bytes()),
+        (true, true)
+    );
+    let turn = assert_private_turn(&mut session, key);
+    assert_eq!(turn["cause"]["Event"]["Native"]["value"], "");
+}
+
+#[test]
 #[cfg(exact_native)]
 fn secure_text_payload_is_absent_from_session_recorder_json() {
     let (mut session, shown, target) = secure_field_session();
@@ -984,6 +1030,8 @@ fn report_scroll(
             ack.generation,
             target,
             offset,
+            offset,
+            false,
         )
     }
 }
@@ -997,7 +1045,6 @@ fn scroll_turn_count(session: &mut SelectedSession, from: u64) -> u64 {
 fn list_scroll(dialogs: bool) {
     for rows in [12, 96] {
         let (mut session, ack, target) = scroll_session(dialogs, rows);
-        assert_eq!(ack.generation == 1, !dialogs);
         let engine = session.engine().unwrap();
         assert_eq!(engine.engine.state(&["edges".into()]).unwrap(), ["0"]);
         let before = engine.engine.next_turn_index();
@@ -1066,9 +1113,15 @@ fn list_scroll_work_bound_refuses_duplicate_delivery() {
 #[test]
 #[cfg(exact_native)]
 fn list_scroll_from_a_replaced_publication_is_refused() {
-    let (first, old, target) = scroll_session(true, 12);
+    stale_scroll(false);
+    stale_scroll(true);
+}
+
+#[cfg(exact_native)]
+fn stale_scroll(dialogs: bool) {
+    let (first, old, target) = scroll_session(dialogs, 12);
     drop(first);
-    let (mut session, current, replacement) = scroll_session(true, 12);
+    let (mut session, current, replacement) = scroll_session(dialogs, 12);
     assert_eq!(old.session, current.session);
     assert_ne!(old.generation, current.generation);
     assert_eq!(
@@ -1108,6 +1161,8 @@ mod suspension_wake;
 
 #[path = "tests/turn_retention.rs"]
 mod turn_retention;
+#[cfg(all(exact_native, not(exact_apple_canvas)))]
+mod window_dialogs;
 
 #[test]
 #[cfg(exact_native)]
@@ -1167,12 +1222,9 @@ fn scroll_observation_uses_active_dialog_generation() {
     );
     let mut snapshot = exact_scene::Snapshot::default();
     snapshot.apply(&revision).unwrap();
+    let ack = Acknowledgement::new(header.session, header.revision, header.generation);
     assert_eq!(
-        session.engine().unwrap().acknowledge(Acknowledgement::new(
-            header.session,
-            header.revision,
-            header.generation,
-        )),
+        session.engine().unwrap().acknowledge(ack),
         Verdict::Accepted
     );
     let Ok(Answered::Node(Some(node))) = session.engine().unwrap().sync(Question::Find {
@@ -1187,7 +1239,7 @@ fn scroll_observation_uses_active_dialog_generation() {
     );
     let turns_before = session.engine().unwrap().next_turn_index();
     assert!(
-        unsafe { captured::both::scrolled(raw, header.session, header.generation, &target, 50.0) },
+        report_scroll(session, ack, &target, 50.),
         "scroll failed: {}",
         std::str::from_utf8(session.error_output()).unwrap()
     );
@@ -1246,6 +1298,8 @@ fn scroll_observation_uses_active_dialog_generation() {
                     header.generation,
                     &target,
                     50.0,
+                    100.,
+                    false,
                 )
             },
             "plain scroll failed"

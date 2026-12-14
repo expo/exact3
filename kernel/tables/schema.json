@@ -307,6 +307,26 @@
   ],
   "_propKinds": "str | bool | int (i64) | float (f64). `measure: true` marks props whose change invalidates a text leaf's intrinsic size.",
   "props": [
+    {"id": 312, "name": "decoding", "kind": "str", "image_hint": [["sync", "async", "auto"], "inert: native image loaders schedule decoding off the main thread"]},
+    {"id": 313, "name": "safeAreaExtend", "kind": "str"},
+    {"id": 314, "name": "smartQuotes", "kind": "bool"},
+    {"id": 315, "name": "smartDashes", "kind": "bool"},
+    {"id": 316, "name": "textReplacement", "kind": "bool"},
+    {"id": 317, "name": "searchResultsPlacement", "kind": "str"},
+    {"id": 318, "name": "springload", "kind": "bool"},
+    {"id": 319, "name": "draggable", "kind": "bool"},
+    {"id": 320, "name": "transferText", "kind": "str"},
+    {"id": 321, "name": "transferHtml", "kind": "str"},
+    {"id": 322, "name": "transferType", "kind": "str"},
+    {"id": 323, "name": "transferData", "kind": "str"},
+    {"id": 324, "name": "dropAccept", "kind": "str"},
+    {"id": 325, "name": "dropReject", "kind": "str"},
+    {"id": 326, "name": "liftInset", "kind": "float"},
+    {"id": 327, "name": "liftRadius", "kind": "float"},
+    {"id": 328, "name": "liftBackground", "kind": "str"},
+    {"id": 329, "name": "transferPictures", "kind": "str"},
+    {"id": 330, "name": "transferFiles", "kind": "str"},
+    {"id": 331, "name": "transferNames", "kind": "str"},
     {"id": 310, "name": "loading", "kind": "str", "image_hint": [["lazy", "eager"], "inert: native hosts have no image network priority yet"]},
     {"id": 311, "name": "fetchpriority", "kind": "str", "image_hint": [["high", "low", "auto"], "inert: native hosts have no image network priority yet"]},
     {
@@ -2363,6 +2383,19 @@
       ],
       "default": "none"
     },
+    "SafeAreaEdges": {
+      "_comment": "Edges in physical order followed by the two direction-relative names. The first word clears the set.",
+      "values": [
+        "none",
+        "top",
+        "right",
+        "bottom",
+        "left",
+        "start",
+        "end"
+      ],
+      "default": "none"
+    },
     "ScrollEdgeEffect": {
       "values": [
         "automatic",
@@ -2908,9 +2941,10 @@
       "default": "baseline"
     },
     "OutlineStyle": {
-      "_comment": "@ref LLP 1104 D6: CSS `outline-style`, bounded to `none`, CSS's initial value, which an author writes to take the focus ring off an element that takes the focus. The other line styles are refused by name.",
+      "_comment": "LLP 1104 D6. CSS outline-style, including the solid line used for an authored keyboard focus ring.",
       "values": [
-        "none"
+        "none",
+        "solid"
       ],
       "default": "none"
     },
@@ -4374,8 +4408,9 @@
     {
       "bit": 168,
       "field": "scroll_edge_effect",
-      "codec": "enum:ScrollEdgeEffect",
-      "_comment": "@ref LLP 1077 D16: not CSS. A scroll container's edge effect where content meets a bar (iOS 26): automatic, soft, hard or none.",
+      "codec": "u16",
+      "default": 0,
+      "_comment": "@ref LLP 1077 D16. Uniform ScrollEdgeEffect in bits 0..1 or soft and hard SafeAreaEdges in bits 2..7 and 8..13.",
       "cold": true
     },
     {
@@ -4856,7 +4891,7 @@
       "rare": true,
       "codec": "f32",
       "default": 0,
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-width` in px, admitted only on an inline atom's paint (`atomStyles`), where the compiler writes it from `outline`: 0 draws no ring. Paint only: an outline takes no room."
+      "_comment": "@ref LLP 1045.000 D4: CSS `outline-width` on inline atoms and web boxes, including focus looks. An outline takes no layout space."
     },
     {
       "bit": 226,
@@ -4864,7 +4899,7 @@
       "rare": true,
       "codec": "current-color",
       "default": "currentcolor",
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-color`, admitted only on an inline atom's paint (`atomStyles`); unset is the atom's ink, as `currentcolor` is."
+      "_comment": "@ref LLP 1045.000 D4: CSS `outline-color` on inline atoms and web boxes. An unset color follows the element's ink."
     },
     {
       "bit": 227,
@@ -4872,7 +4907,7 @@
       "rare": true,
       "codec": "f32",
       "default": 0,
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-offset` in px, admitted only on an inline atom's paint (`atomStyles`): the ring's gap outside the pill's edge, negative inside it."
+      "_comment": "@ref LLP 1045.000 D4: CSS `outline-offset` on inline atoms and web boxes. A positive offset draws the ring outside the edge and a negative offset draws it inside."
     },
     {
       "bit": 228,
@@ -5098,6 +5133,22 @@
       "admitsAuto": true,
       "refusesPercent": true,
       "default": "auto"
+    },
+    {
+      "bit": 254,
+      "field": "press_cursor",
+      "codec": "enum:Cursor",
+      "cold": true,
+      "_comment": "LLP 1121 D8. The cursor shown by a custom control during a press. An absent row leaves its ordinary cursor in effect."
+    },
+    {
+      "bit": 255,
+      "field": "scroll_edge_effect_hidden",
+      "codec": "u8",
+      "keywords": "SafeAreaEdges",
+      "default": 0,
+      "cold": true,
+      "_comment": "@ref LLP 1077 D16. Edges whose scroll effect is hidden, independent of style."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

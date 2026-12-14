@@ -80,6 +80,47 @@ const sizes = bytes => [bytes.length, brotliCompressSync(bytes, {params:{
   [constants.BROTLI_PARAM_QUALITY]:11, [constants.BROTLI_PARAM_LGWIN]:22,
 }}).length];
 
+test('reused routed components bind their own keyed values and indices', async () => {
+  const source = `routes nav:
+  tab today "/":
+    other "/other"
+  tab diary "/diary"
+component App:
+  state flipped = false
+  action flip:
+    flipped = !flipped
+  view:
+    column:
+      button "Flip" press=flip testId="flip"
+      Chart(bars=(flipped ? [3, 2, 1] : [1, 2, 3]))
+      Chart(bars=[4, 5, 6])
+
+component Chart(bars: number[]):
+  view:
+    column:
+      for v, i in bars key=i:
+        column:
+          text \`\${i}=\${v}\` testId="chart-row"
+          for multiplier, j in [1, 2] key=j:
+            text \`\${i}.\${j}=\${v * multiplier}\` testId="nested-row"
+`;
+  for (const mode of modes) {
+    const out = accepted(await publish(mode, source));
+    await open(out, {ready: `!!${query('flip')}`});
+    const selector = `document.querySelectorAll('[data-testid="chart-row"]')`;
+    const values = () => evaluate(`Array.from(${selector}, node => node.textContent)`);
+    expect(await values()).toEqual(['0=1', '1=2', '2=3', '0=4', '1=5', '2=6']);
+    await evaluate(`window.chartRows = Array.from(${selector}); true`);
+    await click('flip');
+    expect(await values()).toEqual(['0=3', '1=2', '2=1', '0=4', '1=5', '2=6']);
+    expect(await evaluate(`Array.from(document.querySelectorAll('[data-testid="nested-row"]'), node => node.textContent)`)).toEqual([
+      '0.0=3', '0.1=6', '1.0=2', '1.1=4', '2.0=1', '2.1=2',
+      '0.0=4', '0.1=8', '1.0=5', '1.1=10', '2.0=6', '2.1=12',
+    ]);
+    expect(await evaluate(`Array.from(${selector}).every((node, index) => node === chartRows[index])`)).toBe(true);
+  }
+});
+
 const panes = ['one', 'two', 'three', 'four'];
 function paneApp({route = true, alert = true, prefixes = panes, reference = '\`${prefix}-confirmation\`'} = {}) {
   const view = prefixes.map(name => `      Pane(prefix=("" + "${name}"))`).join('\n');
@@ -139,7 +180,7 @@ test('each routed pane opens and closes its own dialog and clears its own draft'
     const out = accepted(await publish(mode, paneApp({alert:false})));
     await open(out, {cold:true, path:'/other'});
     expect(await relations()).toEqual(expected);
-    await open(out, {ready:active('other')});
+    await open(out, {ready: `!!${query('other')}`});
     await click('other');
     await fixtureReady({evaluate}, 'other route',
       `location.pathname==='/other'&&${query('route')}?.textContent==='other'`);

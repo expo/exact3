@@ -23,7 +23,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             children,
             ..
         },
-    ) = at.first()
+    ) = super::after_metadata(at).first()
     {
         if has(attrs, "popover") {
             return;

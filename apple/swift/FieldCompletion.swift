@@ -79,7 +79,7 @@ extension SessionView {
 
     switch boundary {
     case .begin, .edit:
-      guard !snapshot.inert(id), node.flags & SceneFlag.disabled == 0 else { return true }
+      guard !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0 else { return true }
       if case .edit(let capture) = boundary, let draft = changeDrafts[id],
         draft.owner?.target.generation == node.generation
       {
@@ -114,7 +114,7 @@ extension SessionView {
       fieldCompletions?.pending[id] = nil
       return false
     case .end, .returnKey:
-      guard !snapshot.inert(id), node.flags & SceneFlag.disabled == 0 else { return true }
+      guard !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0 else { return true }
       let ended: Bool
       if case .end = boundary { ended = true } else { ended = false }
       if node.flags & SceneFlag.fieldReadonly != 0 || node.flags & SceneFlag.editable == 0 {
@@ -278,7 +278,7 @@ extension SessionView {
       _ = resumeFieldCompletion(id, queue, state)
       worked("field-completion", id)
       guard let session, let snapshot, let node = snapshot.node(id), views[id] === field,
-        !snapshot.inert(id), node.flags & SceneFlag.disabled == 0,
+        !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0,
         node.flags & bothFieldReaders == bothFieldReaders,
         pending.returnGeneration == nil || pending.returnGeneration == node.generation,
         let shown = snapshot.shown(
@@ -312,7 +312,7 @@ extension SessionView {
           }
         }
         if let generation = pending.returnGeneration, let current = self.snapshot,
-          let node = current.node(id), node.generation == generation, !current.inert(id),
+          let node = current.node(id), node.generation == generation, !current.fieldInert(id),
           node.flags & SceneFlag.disabled == 0,
           let owner = current.shown(
             ExactSceneTarget(revision: current.header.revision, node: id, generation: generation))

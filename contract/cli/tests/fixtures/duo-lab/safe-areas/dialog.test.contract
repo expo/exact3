@@ -1,0 +1,19 @@
+// `dialog`'s readouts (LLP 1123 C24b): document top-layer boxes measure the session's band where they lie.
+
+test "dialog states its expectations"
+  at "/safe-areas/dialog"
+  clock settle
+  expect tree has "dialog-content-root"
+
+test "dialog: a centred dialog reads no band and a banner at the top reads the session's top inset" on ios
+  at "/safe-areas/dialog"
+  clock settle
+  tap "dialog-open-centred"
+  clock settle
+  expect text "dialog-centred-top-verdict" == "holds"
+  expect text "dialog-centred-bottom-verdict" == "holds"
+  tap "dialog-centred-close"
+  clock settle
+  tap "dialog-open-banner"
+  clock settle
+  expect text "dialog-banner-top-verdict" == "holds"

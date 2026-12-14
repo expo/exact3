@@ -1,0 +1,27 @@
+fn pct(n: number) -> string = `${round(n)}%`
+component App:
+  state size = 25
+  state delta = 0
+  action invalid:
+    size = -1
+  action overflow:
+    size = size / 0
+  action invalidPercent:
+    delta = -50
+  action recover:
+    size = 75
+  view:
+    column width=200 height=(size == 25 ? "20px" : pct(size)) testId="root":
+      button "Invalid" press=invalid
+      button "Overflow" press=overflow
+      button "Invalid percentage" press=invalidPercent
+      button "Recover" press=recover
+      view width=size height=10 testId="box"
+      view width=pct(size + delta) height=10 testId="percent"
+      view width=(size == 25 ? "25%" : "75%") height=10 testId="choice"
+      Meter(amount=size)
+      Meter(amount=50)
+
+component Meter(amount: number):
+  view:
+    view width=pct(amount) height=10 testId="meter"

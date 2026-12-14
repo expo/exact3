@@ -1,16 +1,28 @@
-use crate::app_exchange::{self, Stage, APP_NAME};
-use crate::cache_update::CacheUpdate;
-use crate::fetch::{Deadline, Origin};
-use crate::local::{keep, located, read_app_at, require_origin, separate};
-use crate::release::{
-    commit_path, signed_message, trusted_key, unix_time, verify_head, CommitRecord, ReleaseReceipt,
+#[cfg(unix)]
+use crate::{
+    app_exchange::{self, Stage, APP_NAME},
+    cache_update::CacheUpdate,
+    digest,
+    fetch::{Deadline, Origin},
+    io,
+    local::{keep, located, read_app_at, require_origin, separate},
+    pin_from,
+    release::{
+        commit_name, signed_message, trusted_key, unix_time, verify_head, CommitRecord,
+        ReleaseReceipt,
+    },
+    TARGET,
 };
-use crate::{digest, io, pin_from, refuse, Result, Use, TARGET};
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::{refuse, Result, Use};
+use serde::Serialize;
+#[cfg(unix)]
+use serde::{Deserialize, Deserializer};
+#[cfg(unix)]
 use serde_json::Value;
+use std::path::Path;
+#[cfg(unix)]
 use std::{
     fs::{File, Metadata},
-    path::Path,
     sync::Arc,
 };
 
@@ -34,9 +46,11 @@ pub struct Update {
     pub head_age_warning: bool,
 }
 
+#[cfg(unix)]
 const HEAD_WARNING_SECONDS: u64 = 3 * 24 * 60 * 60;
 const FUTURE_ALLOWANCE_SECONDS: u64 = 5 * 60;
 
+#[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedReceipt {
@@ -45,6 +59,7 @@ struct SavedReceipt {
     signed_at: Option<u64>,
 }
 
+#[cfg(unix)]
 impl SavedReceipt {
     fn matches(&self, receipt: &ReleaseReceipt) -> Result<bool> {
         if self.sequence == 0 || !crate::hex(&self.head_sha256, 64) {
@@ -60,6 +75,7 @@ impl SavedReceipt {
     }
 }
 
+#[cfg(unix)]
 #[derive(Deserialize)]
 struct SavedRelease {
     #[serde(
@@ -78,6 +94,7 @@ struct SavedRelease {
     trust_migrated: bool,
 }
 
+#[cfg(unix)]
 fn present_receipt<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<SavedReceipt>, D::Error> {
@@ -114,10 +131,12 @@ impl Update {
     }
 }
 
+#[cfg(unix)]
 fn invalid_receipt() -> crate::Refusal {
     refuse("toolchain.receipt-invalid", "repair the saved head receipt")
 }
 
+#[cfg(unix)]
 fn stale(sequence: u64) -> crate::Refusal {
     refuse(
         "toolchain.head-stale",
@@ -129,6 +148,7 @@ fn stale(sequence: u64) -> crate::Refusal {
 /// `EXACT_TOOLCHAIN_HOLD` has a reader, so a test acts at that point and nowhere else. The
 /// name is opened for writing as it is: nothing is created or truncated, and anything there
 /// that is not a pipe is left unwritten.
+#[cfg(unix)]
 pub fn hold(point: &str) {
     let named = cfg!(debug_assertions).then(|| std::env::var_os("EXACT_TOOLCHAIN_HOLD"));
     if let Some(fifo) = named.flatten() {
@@ -174,6 +194,24 @@ pub fn update_core_in_cache_with_airgap(
     update_selected(app, origin, cache, false, Some(Use::WebBuild), airgapped)
 }
 
+// A launch installs the existing pin. Changing it also requires a durable
+// exchange of app.json and the corresponding update records.
+#[cfg(windows)]
+fn update_selected(
+    _app: &Path,
+    _origin: &Path,
+    _cache: &Path,
+    _check: bool,
+    _usage: Option<Use>,
+    _airgapped: bool,
+) -> Result<Update> {
+    Err(refuse(
+        "toolchain.unsupported-host",
+        "Run the toolchain update on Linux or macOS before launching the pinned app on Windows",
+    ))
+}
+
+#[cfg(unix)]
 fn update_selected(
     app: &Path,
     origin: &Path,
@@ -232,7 +270,7 @@ fn update_selected(
             format!("use an origin for {TARGET}"),
         ));
     }
-    let lock = crate::trust_bridge::open_app_dir(app)?;
+    let lock = crate::local::open_app_dir(app)?;
     // The head read can take long; the workspace opened now must be the one checked.
     places.holds(cache_index + 1, &lock)?;
     if cfg!(debug_assertions) && std::env::var_os("EXACT_TOOLCHAIN_WORK_COUNTS").is_some() {
@@ -318,7 +356,7 @@ fn update_selected(
         return Ok(result);
     }
     lock.unlock().map_err(io)?;
-    let record = source.record(&commit_path(&result.commit)?)?;
+    let record = source.record(&commit_name(&result.commit)?)?;
     if digest(&record) != head.record_sha256 {
         return Err(refuse(
             "toolchain.hash-mismatch",
@@ -377,6 +415,7 @@ fn update_selected(
     Ok(result)
 }
 
+#[cfg(unix)]
 fn stage_app<'a>(app: &'a File, config: &Value, metadata: &Metadata) -> Result<Stage<'a>> {
     let mut next = serde_json::to_vec_pretty(config).map_err(io)?;
     next.push(b'\n');

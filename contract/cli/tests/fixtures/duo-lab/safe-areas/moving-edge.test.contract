@@ -1,0 +1,23 @@
+// `moving-edge`'s readouts (LLP 1123 C8, C11a): the live hero follows the band as the title collapses; the held one
+// stays at the band remembered with the title expanded.
+
+test "moving-edge states its expectations"
+  at "/safe-areas/moving-edge"
+  clock settle
+  expect tree has "moving-edge-content-root"
+
+test "moving-edge: the live hero follows the band and the held one keeps the largest" on ios
+  at "/safe-areas/moving-edge"
+  clock settle
+  tap "moving-edge-remember"
+  clock settle
+  expect text "moving-edge-live-follows-verdict" == "holds"
+  expect text "moving-edge-held-stays-verdict" == "holds"
+  tap "moving-edge-scroll" wheel 0 300
+  clock settle
+  expect text "moving-edge-live-follows-verdict" == "holds"
+  expect text "moving-edge-held-stays-verdict" == "holds"
+  expect text "moving-edge-root-top-verdict" == "holds"
+  expect text "moving-edge-root-left-verdict" == "holds"
+  expect text "moving-edge-root-right-verdict" == "holds"
+  expect text "moving-edge-root-bottom-verdict" == "holds"

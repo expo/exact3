@@ -1,10 +1,12 @@
 //! Image-capable tables, selected only by image hosts; the algorithms are shared with core.
 extern crate alloc;
+mod symbol;
 #[cfg(not(exact_typography))]
 include!(concat!(env!("OUT_DIR"), "/scene-images.rs"));
 #[cfg(exact_typography)]
 include!(concat!(env!("OUT_DIR"), "/scene-images-typography.rs"));
 include!("headers.rs");
+pub const SYMBOL_INK_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/SymbolInk.swift"));
 scene_headers!(TYPOGRAPHY_C_HEADER, TYPOGRAPHY_SWIFT, "-images-typography");
 scene_headers!(C_HEADER, SWIFT, "-images");
 pub const ACCESSIBILITY_SWIFT: &str =
@@ -33,7 +35,6 @@ pub use snapshot::Snapshot;
 #[path = "walk_stub.rs"]
 pub(crate) mod walk;
 pub use walk::Facts;
-use walk::Sink;
 include!(concat!(env!("OUT_DIR"), "/body-images.rs"));
 
 scene_headers!(VECTORS_C_HEADER, VECTORS_SWIFT, "-images-vectors");
@@ -64,6 +65,10 @@ pub const TIER2_VECTORS_HEADERS: [(&str, &str); 4] = [
 mod presented_stack;
 #[cfg(exact_native)]
 pub use presented_stack::PresentedStack;
+#[cfg(exact_native)]
+pub mod motion {
+    include!(concat!(env!("OUT_DIR"), "/motion.rs"));
+}
 
 #[cfg(test)]
 pub(crate) fn populate_images(sides: &mut Sides, node: u32) {
@@ -72,9 +77,7 @@ pub(crate) fn populate_images(sides: &mut Sides, node: u32) {
         key,
         (ImageSource { node, kind: 0, ..ImageSource::default() }, format!("img-{node}")),
     );
-    sides
-        .imagery
-        .insert(key, (ImageStyle { node, fit: 1, tint: 0, light: 0, dark: 0 }, String::new()));
+    sides.imagery.insert(key, (ImageStyle { node, fit: 1, ..Default::default() }, String::new()));
 }
 
 mod record_layout;

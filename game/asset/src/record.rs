@@ -35,9 +35,8 @@
 //!
 //! A grid's cell `i` is the `i`th in row order, inside its border.
 //!
-//! A sound's header, 16 bytes: [`MAGIC`], kind 2, the version, channels (1 or 2),
-//! coding 0, the rate (u32), the sample count (u32, every channel's); then the
-//! samples, `i16`, interleaved.
+//! A sound's 16-byte header holds [`MAGIC`], kind 2, version, channels (1 or 2),
+//! coding (0 raw, 1 [packed](write_packed_sound)), rate and total sample count (both u32).
 
 /// The first four bytes of every record.
 pub const MAGIC: [u8; 4] = *b"EXAR";
@@ -184,6 +183,7 @@ pub struct PictureRecord<'a> {
 pub struct SoundRecord<'a> {
     pub rate: u32,
     pub channels: u32,
+    pub packed: bool,
     samples: &'a [u8],
 }
 
@@ -562,7 +562,23 @@ impl<'a> PictureRecord<'a> {
     }
 }
 
-/// Reads a sound record's header.
+/// Reads a sound record's header. Register raw and packed cues the same way.
+///
+/// ```
+/// use exact_game_asset::record;
+/// use exact_game_audio::{Audio, Samples, Source};
+///
+/// # let bytes = record::write_packed_sound(48_000, 1, &[0, 4, -7, 0]);
+/// let cue = record::sound(&bytes)?;
+/// let mut pcm = vec![0; cue.len()];
+/// cue.samples_into(&mut pcm)?;
+/// let samples = match cue.channels {
+///     1 => Samples::mono(cue.rate, pcm),
+///     _ => Samples::stereo(cue.rate, pcm),
+/// };
+/// let bank = Audio::new().sound("sfx/bell.wav", Source::Samples(samples));
+/// # Ok::<(), exact_game_asset::Refused>(())
+/// ```
 pub fn sound(bytes: &[u8]) -> Result<SoundRecord<'_>, Refused> {
     read_sound(bytes, Seeded::default())
 }
@@ -577,7 +593,7 @@ pub fn sound_seeded(bytes: &[u8], seed: ReadSeed) -> Result<SoundRecord<'_>, Ref
 fn read_sound(bytes: &[u8], seeds: Seeded) -> Result<SoundRecord<'_>, Refused> {
     header(bytes, 2, SOUND_HEADER, seeds)?;
     let channels = u32::from(bytes[6]);
-    if !(1..=2).contains(&channels) || bytes[7] != 0 {
+    if !(1..=2).contains(&channels) || bytes[7] > 1 {
         return Err(Refused::Field);
     }
     let (rate, count) = (u32_at(bytes, 8), u32_at(bytes, 12));
@@ -587,13 +603,12 @@ fn read_sound(bytes: &[u8], seeds: Seeded) -> Result<SoundRecord<'_>, Refused> {
     if !count.is_multiple_of(channels) && !seeds.has(ReadSeed::ChannelsUnchecked) {
         return Err(Refused::Samples);
     }
-    let size = product(count.into(), 2, seeds)? + SOUND_HEADER as u64;
-    sized(bytes, size, seeds)?;
-    let samples = &bytes[SOUND_HEADER..size as usize];
+    sized(bytes, SOUND_HEADER as u64 + 2 * u64::from(count), seeds)?;
     Ok(SoundRecord {
         rate,
         channels,
-        samples,
+        packed: bytes[7] == 1,
+        samples: &bytes[SOUND_HEADER..],
     })
 }
 
@@ -612,13 +627,31 @@ impl SoundRecord<'_> {
         (self.len() / self.channels as usize) as u32
     }
 
-    /// The samples into `out`, which holds [`len`](Self::len).
+    /// Decodes either coding into exactly [`len`](Self::len) samples without
+    /// allocating. Do this once when registering the sound with the bank.
     pub fn samples_into(&self, out: &mut [i16]) -> Result<(), Refused> {
         if out.len() != self.len() {
             return Err(Refused::Length);
         }
-        for (o, s) in out.iter_mut().zip(self.samples.chunks_exact(2)) {
-            *o = i16::from_le_bytes([s[0], s[1]]);
+        if !self.packed {
+            for (o, &s) in out.iter_mut().zip(self.samples.as_chunks::<2>().0) {
+                *o = i16::from_le_bytes(s);
+            }
+            return Ok(());
+        }
+        let (lo, hi) = self.samples.split_at(out.len());
+        let channels = 1 + usize::from(self.channels == 2);
+        for mut i in 0..channels {
+            let (mut second, mut first, mut value) = (0i16, 0i16, 0i16);
+            while i < out.len() {
+                let code = u16::from_le_bytes([lo[i], hi[i]]);
+                let delta = (code >> 1) as i16 ^ -((code & 1) as i16);
+                second = second.wrapping_add(delta);
+                first = first.wrapping_add(second);
+                value = value.wrapping_add(first);
+                out[i] = value;
+                i += channels;
+            }
         }
         Ok(())
     }
@@ -697,11 +730,45 @@ pub fn write_picture(
 /// # Panics
 /// Where the record would not read back.
 pub fn write_sound(rate: u32, channels: u8, samples: &[i16]) -> Vec<u8> {
-    let mut out = MAGIC.to_vec();
-    out.extend([2, VERSION, channels, 0]);
+    write_pcm(rate, channels, samples, false)
+}
+
+/// A lossless alternative to [`write_sound`] for PCM delivered under Brotli.
+/// Measure both for each cue. Packing can increase the transfer cost of noise.
+///
+/// Take each channel's third differences modulo 2¹⁶ from zero history, then
+/// zigzag the signed results. All low bytes precede all high bytes, each in
+/// interleaved order. Both codings store two bytes per sample.
+///
+/// # Panics
+/// Where the record would not read back.
+pub fn write_packed_sound(rate: u32, channels: u8, samples: &[i16]) -> Vec<u8> {
+    write_pcm(rate, channels, samples, true)
+}
+
+fn write_pcm(rate: u32, channels: u8, samples: &[i16], packed: bool) -> Vec<u8> {
+    let size = SOUND_HEADER + size_of_val(samples);
+    let mut out = Vec::with_capacity(size);
+    out.extend(MAGIC);
+    out.extend([2, VERSION, channels, u8::from(packed)]);
     out.extend(rate.to_le_bytes());
     out.extend((samples.len() as u32).to_le_bytes());
-    samples.iter().for_each(|s| out.extend(s.to_le_bytes()));
+    if packed {
+        out.resize(size, 0);
+        let (lo, hi) = out[SOUND_HEADER..].split_at_mut(samples.len());
+        let mut history = [[0i16; 3]; 2];
+        let channel_mask = usize::from(channels == 2);
+        for (i, &sample) in samples.iter().enumerate() {
+            let mut delta = sample;
+            for previous in &mut history[i & channel_mask] {
+                delta = delta.wrapping_sub(std::mem::replace(previous, delta));
+            }
+            let code = ((delta as u16) << 1) ^ ((delta >> 15) as u16);
+            [lo[i], hi[i]] = code.to_le_bytes();
+        }
+    } else {
+        samples.iter().for_each(|s| out.extend(s.to_le_bytes()));
+    }
     assert!(sound(&out).is_ok(), "a sound record the reader refuses");
     out
 }

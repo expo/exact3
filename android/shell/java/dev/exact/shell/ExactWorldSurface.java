@@ -3,6 +3,7 @@ package dev.exact.shell;
 import android.app.Activity;
 import android.content.res.AssetManager;
 import android.graphics.Insets;
+import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
@@ -22,7 +23,7 @@ import java.util.Map;
  * LLP 1225.004 D1/D4). Meets libexact_surface.so strictly across JNI and serializes
  * native handle access against teardown.
  */
-public final class ExactWorldSurface implements SurfaceHolder.Callback {
+public final class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
     public static final int POST_ACCEPTED = 0;
     public static final int POST_FULL = 1;
     public static final int POST_OVERSIZED = 2;
@@ -66,6 +67,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private static native boolean nativeTouch(long handle, MotionEvent event);
     private static native boolean nativeKey(long handle, KeyEvent event);
     private static native boolean nativeGenericMotion(long handle, MotionEvent event);
+    private static native void nativePadRemoved(long handle, int deviceId);
     private static native int nativeTakeHaptics(
             long handle, byte[] kinds, float[] intensities, float[] sharpnesses);
 
@@ -80,6 +82,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
 
     private final Activity activity;
     private final Listener listener;
+    private final InputManager inputs;
     private final Object handleLock = new Object();
     private final Map<SurfaceHolder, Long> holders = new IdentityHashMap<>();
     private long nextHolder = 0;
@@ -98,10 +101,12 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
         this.activity = activity;
         this.listener = listener;
+        inputs = activity.getSystemService(InputManager.class);
         ensureLibrary();
         synchronized (handleLock) {
             this.handle = nativeOpen(
                     this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
+            if (handle != 0) inputs.registerInputDeviceListener(this, null);
         }
     }
 
@@ -323,6 +328,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     public void onDestroy() {
         destroyed = true;
         ready = false;
+        inputs.unregisterInputDeviceListener(this);
         if (view != null) {
             view.setOnApplyWindowInsetsListener(null);
             view.setOnTouchListener(null);
@@ -342,6 +348,16 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     public void onTrimMemory(int level) {
         synchronized (handleLock) {
             if (handle != 0) nativeTrimMemory(handle, level);
+        }
+    }
+
+    // The session joins a controller on its first accepted sample.
+    @Override public void onInputDeviceAdded(int deviceId) {}
+    @Override public void onInputDeviceChanged(int deviceId) {}
+
+    @Override public void onInputDeviceRemoved(int deviceId) {
+        synchronized (handleLock) {
+            if (!destroyed && ready && handle != 0) nativePadRemoved(handle, deviceId);
         }
     }
 

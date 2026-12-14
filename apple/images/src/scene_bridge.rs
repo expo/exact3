@@ -32,7 +32,6 @@ pub struct CoreImageScene {
     inner_flight: Option<Acknowledgement>,
     inner_shown: Option<(u64, u64)>,
     applied_sizes: BTreeMap<u32, (f32, f32)>,
-    with_access: bool,
 }
 
 impl CoreImageScene {
@@ -42,7 +41,6 @@ impl CoreImageScene {
             inner_flight: None,
             inner_shown: None,
             applied_sizes: BTreeMap::new(),
-            with_access: false,
         })
     }
 
@@ -121,7 +119,6 @@ impl CoreImageScene {
         else {
             return Ok(None);
         };
-        self.with_access = accessible;
         let tables = convert_tables(core_tables, &images, &vectors, accessible)?;
         #[allow(unused_mut)]
         let Some(mut rev) = self.producer.inner.walked(tables)?
@@ -361,9 +358,41 @@ impl CoreImageScene {
         if ALLOW_OLD {
             return Ok(true);
         }
-        let (images, vectors) = engine.image_and_vector_rows()?;
-        let live = convert_tables(core_tables, &images, &vectors, self.with_access)?;
-        Ok(live == shown.tables())
+        if !engine.image_scroll_visible(t.node, t.generation) {
+            return Ok(false);
+        }
+        // Earlier actions in this flush can change an unrelated label. Check
+        // the scroller and its rows in preorder without rebuilding image tables.
+        let mut items = core_tables
+            .items
+            .iter()
+            .skip_while(|item| item.node.node != t.node);
+        let mut remaining = 1;
+        while remaining != 0 {
+            let Some(item) = items.next() else {
+                return Ok(false);
+            };
+            let Some(presented) = shown.item(item.node.node) else {
+                return Ok(false);
+            };
+            if item.node.generation != presented.node.generation
+                || item.children != presented.children
+                || item.node.width != presented.node.width
+                || item.node.height != presented.node.height
+                || core_tables
+                    .sides
+                    .scroll_extents
+                    .get(&u64::from(item.node.node))
+                    .map(|(r, _)| (r.width, r.height))
+                    != shown
+                        .row::<scene::ScrollExtent>(item.node.node)
+                        .map(|(r, _)| (r.width, r.height))
+            {
+                return Ok(false);
+            }
+            remaining = remaining - 1 + item.children.len();
+        }
+        Ok(true)
     }
 }
 
@@ -452,18 +481,22 @@ fn convert_tables(
                 row.source.clone(),
             ),
         );
-        if row.fit != 0 || row.tint.is_some() {
-            let (has_tint, light, dark) = match row.tint {
-                Some([l, d]) => (1, l, d),
-                None => (0, 0, 0),
-            };
-            sides.imagery.insert(
-                u64::from(row.node),
-                (
-                    scene::ImageStyle::new(row.node, row.fit, has_tint, light, dark),
-                    String::new(),
-                ),
-            );
+        if let Some(style) = scene::ImageStyle::for_image(
+            row.node,
+            row.fit,
+            row.extend,
+            row.tint,
+            if row.kind == 2 {
+                row.tint_role.unwrap_or(0).into()
+            } else {
+                0
+            },
+            row.symbol_rendering,
+            row.palette.as_deref().unwrap_or_default(),
+        ) {
+            sides
+                .imagery
+                .insert(u64::from(row.node), (style, String::new()));
         }
     }
     #[cfg(exact_vectors)]

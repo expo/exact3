@@ -142,6 +142,11 @@ impl<G: Game> Start<G> {
         Ok(self.store(default_store(application)?))
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn keeps_saves(&self) -> bool {
+        self.store.is_some()
+    }
+
     pub fn args(&self) -> &G::Args {
         &self.args
     }

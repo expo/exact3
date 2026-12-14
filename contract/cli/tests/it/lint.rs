@@ -1042,8 +1042,7 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles (LLP 1095 D3)"),
         // `14px` on a pixel row is CSS's (LLP 1102 §3.10); a negative font size is not.
         (app("", "text \"a\" font-size=\"-2px\""), "lower-attr-value", "`font-size=\"-2px\"` is not a valid `font-size`: expected a nonnegative length"),
-        // A `font-size`'s one `min()` holds a text style to a pixel cap.
-        (app("", "image \"symbol:add\" font-size=\"min(1.25rem, 24px)\""), "lower-attr-value", "`font-size=\"min(1.25rem, 24px)\"` is not a valid `font-size`: a `font-size` is a number, a `px`, `rem` or `em` length, a text style (`-exact-title3`), or `min(<text style>, <px cap>)`, which grows with the reader's text size up to the cap (`min(-exact-title3, 24px)`)"),
+        (app("", "image \"symbol:add\" font-size=\"min(auto, 24px)\""), "lower-attr-value", "`font-size=\"min(auto, 24px)\"` needs a length calculation. Use px, rem, viewport lengths or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."),
         (app("", "text \"a\" width=10foo"), "syntax-unquoted-length", "`width=10foo` needs quotes: a value with a unit is a string, `width=\"10foo\"` (a bare number is pixels)"),
         (app("", "image \"a.png\" alt=\"a\" style-width=\"100%\""), "lower-unknown-attr", "`image` has no attribute `style-width`; use `width` directly (for example `width=\"100%\"` or `width=200`): `image` has no `style-` prefixed size attributes"),
         (app("", "image \"a.png\" alt=\"a\" style-height=\"100%\""), "lower-unknown-attr", "`image` has no attribute `style-height`; use `height` directly (for example `height=\"100%\"` or `height=200`): `image` has no `style-` prefixed size attributes"),
@@ -1051,9 +1050,9 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (app("", "text \"a\" style=\"title\""), "lower-unknown-attr", "`text` has no attribute `style`; write `class=title`: a look nodes share is a `style Name` block in the file, named with `class=Name`, and a node's own look is its attributes"),
         (app("", "text \"a\" style=\"padding: 8px; color: red;\""), "lower-unknown-attr", "`text` has no attribute `style`; write the declarations as attributes, `padding=\"8px\" color=\"red\"`: a node's look is its attributes, and a look nodes share is a `style Name` block in the file, named with `class=Name`"),
         (
-            app("  state n = 0\n", "text n"),
+            app("  state selected = false\n", "text selected"),
             "lower-attr-type",
-            "`text` takes a string; this expression is `number`: interpolate it in a template, `${…}`, or write `x.toString()`",
+            "`text` takes a string; this expression is `bool`: interpolate it in a template, `${…}`, or write `x.toString()`",
         ),
         (
             app("", "if draft = \"x\"\n        text \"a\""),

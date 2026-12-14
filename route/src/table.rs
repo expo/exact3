@@ -440,7 +440,7 @@ impl Table {
         indices.reverse();
         indices
             .into_iter()
-            .map(|i| {
+            .filter_map(|i| {
                 let route = &self.routes[i];
                 let entry_url = if i == index {
                     url.clone()
@@ -454,7 +454,20 @@ impl Table {
                     } else {
                         self.path(&route.name, &values)
                     };
-                    canonical(&path.unwrap_or_default())
+                    let path = canonical(&path.ok()?);
+                    // A more specific route can own a synthesized parent's URL.
+                    if route.pattern.contains(':') {
+                        let owner = match launch {
+                            Some(launch_index) => {
+                                launch_index.patterns.lookup_path(&path, &mut visit)
+                            }
+                            None => self.match_pattern_index(&path, &mut visit).map(|(i, _)| i),
+                        };
+                        if owner != Some(i) {
+                            return None;
+                        }
+                    }
+                    path
                 };
                 let mut own =
                     launch.map_or_else(|| self.empty_params(), |launch| launch.params.clone());
@@ -463,12 +476,12 @@ impl Table {
                         own.insert(name.into(), value.clone());
                     }
                 }
-                Destination {
+                Some(Destination {
                     name: route.name.clone(),
                     url: entry_url,
                     tab: tab.clone(),
                     params: own,
-                }
+                })
             })
             .collect()
     }

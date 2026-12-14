@@ -6,6 +6,7 @@ use crate::balance::HZ;
 use crate::farm::{gardener_entity, Plots};
 use crate::garden::TILE;
 use crate::Seeded;
+use exact_game_core::data::refusal::clamp_f32;
 use exact_game_core::math::{atan2, round, sin_cos, sqrt, Vec3};
 use exact_game_core::{Data, Scratch, Tick, Transform, World};
 
@@ -123,7 +124,7 @@ fn turn_toward(heading: f32, direction: Vec3, dt: f32) -> f32 {
     let goal = atan2(direction.x, direction.z);
     let (sin, cos) = sin_cos(goal - heading);
     let step = TURN * dt;
-    heading + atan2(sin, cos).clamp(-step, step)
+    heading + clamp_f32(atan2(sin, cos), -step, step)
 }
 
 /// The planar velocity after a tick toward `wish` (at most unit length): it moves
@@ -167,8 +168,8 @@ fn step(at: Vec3, velocity: &mut Vec3, jump: bool, span: f32, dt: f32) -> Vec3 {
             velocity.y = 0.0;
         }
     }
-    to.x = to.x.clamp(-span, span);
-    to.z = to.z.clamp(-span, span);
+    to.x = clamp_f32(to.x, -span, span);
+    to.z = clamp_f32(to.z, -span, span);
     if (to.x == -span && velocity.x < 0.0) || (to.x == span && velocity.x > 0.0) {
         velocity.x = 0.0;
     }

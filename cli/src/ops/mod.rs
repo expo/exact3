@@ -2,6 +2,7 @@
 //! in `tables/operations.toml`; nothing else calls them.
 
 pub mod check;
+mod check_admit;
 pub mod dev;
 pub mod explain;
 pub mod feedback;
@@ -11,12 +12,24 @@ pub mod help;
 pub mod operations;
 pub mod release;
 pub mod update;
+#[cfg(unix)]
 pub mod verify;
 pub mod version;
 
 use exact_op::Request;
 
 use crate::parse::CommandLine;
+
+#[cfg(not(unix))]
+pub(crate) fn session_unavailable(request: &Request) -> exact_op::Outcome {
+    exact_op::Outcome::refused(vec![exact_diag::Diagnostic::new(
+        exact_diag::ids::CLI_HOST_UNSUPPORTED,
+        format!(
+            "exact {} needs a Unix app session. Run it on macOS or Linux.",
+            request.verb
+        ),
+    )])
+}
 
 /// The command line of a request, and the index of its target in it: the
 /// last word equal to it, since the target follows the verb and the host.

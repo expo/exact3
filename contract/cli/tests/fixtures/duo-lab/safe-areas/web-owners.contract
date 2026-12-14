@@ -1,0 +1,62 @@
+use Box, Readout, frameOf, bottomEdge, near, pt from "./facts.contract"
+
+// The `web-owners` screen (LLP 1123 V6, D17): each owner's band as the boxes it holds read it in CSS, for the browser
+// targets. In a browser an owner's band reaches its boxes by inheritance: a box in this route reads the document's
+// `env(safe-area-inset-*)` on the top and sides and 0 at the bottom, where the tab bar along the bottom takes it; a
+// sheet reads 0 at its top and the viewport's bottom. Natively each box reads its own observation instead, 0 inside
+// the content root. A box per edge is as tall as its read, so each line prints what CSS computed. The composer at the
+// foot pads by `var(--exact-keyboard-inset-bottom, 0px)`, which Chrome on Android gives while its page overlays the
+// keys and WebKit leaves unavailable, so its fallback applies.
+
+shape Viewport
+  width: number
+  height: number
+
+component WebOwnersScreen
+  props
+    routeKey: string
+  state note = ""
+  action write(value: string)
+    note = value
+  resource viewport = exactViewport() as shape Viewport
+  resource top = exactGeometry("sa-web-top") as shape Box
+  resource right = exactGeometry("sa-web-right") as shape Box
+  resource bottom = exactGeometry("sa-web-bottom") as shape Box
+  resource left = exactGeometry("sa-web-left") as shape Box
+  resource composer = exactGeometry("sa-web-composer") as shape Box
+  resource route = exactGeometry("sa-web-route") as shape Box
+  view
+    column navigationKey=routeKey navigationScroll="sa-web-scroll" id="sa-web-route" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-web-owners"
+      header
+        text "Web Owners" role="heading" aria-level=1
+      scroll id="sa-web-scroll" flex=1 min-height=0 testId="sa-web-scroll"
+        column padding=16 gap=4
+          text "Each box below is as tall as its read of var(--exact-safe-area-inset-<edge>); an unavailable read is 1 point."
+          Readout(label="This route's band as its boxes read it: top right bottom left", value=`${pt(frameOf(top).height)} ${pt(frameOf(right).height)} ${pt(frameOf(bottom).height)} ${pt(frameOf(left).height)}`, expected="in a browser, the document's env() on the top and sides and 0 at the bottom above the tab bar; natively 0 on each edge, inside the content root", ok=true, testId="sa-web-band")
+          row gap=2 align-items="flex-start" aria-hidden=true
+            column id="sa-web-top" width=4 height="var(--exact-safe-area-inset-top, 1px)" testId="sa-web-top"
+            column id="sa-web-right" width=4 height="var(--exact-safe-area-inset-right, 1px)" testId="sa-web-right"
+            column id="sa-web-bottom" width=4 height="var(--exact-safe-area-inset-bottom, 1px)" testId="sa-web-bottom"
+            column id="sa-web-left" width=4 height="var(--exact-safe-area-inset-left, 1px)" testId="sa-web-left"
+          button command="show-modal" commandfor=`sa-web-sheet-${routeKey}` buttonStyle="tinted" align-self="flex-start" testId="sa-web-open"
+            text "Read the band from a sheet"
+          Readout(label="The document and the composer's bottom", value=`${pt(viewport.width)}×${pt(viewport.height)}, ${pt(bottomEdge(composer))}`, expected="the composer ends at the route's end, above the keys while they show", ok=near(bottomEdge(composer), bottomEdge(route)), testId="sa-web-composer")
+      row id="sa-web-composer" padding=8 gap=8 padding-bottom="calc(8px + var(--exact-keyboard-inset-bottom, 0px))" testId="sa-web-composer"
+        input value=note input=write placeholder="Message" aria-label="Message" flex=1 testId="sa-web-field"
+      dialog id=`sa-web-sheet-${routeKey}` testId="sa-web-sheet"
+        header
+          text "A Sheet" role="heading" aria-level=2
+          button command="close" commandfor=`sa-web-sheet-${routeKey}` testId="sa-web-done"
+            text "Done"
+        SheetBand()
+
+// What a sheet's boxes read of its band: in a browser 0 at its top and the viewport's bottom
+component SheetBand
+  resource top = exactGeometry("sa-web-sheet-top") as shape Box
+  resource bottom = exactGeometry("sa-web-sheet-bottom") as shape Box
+  view
+    column padding=16 gap=4
+      Readout(label="The sheet's band as its boxes read it: top, bottom", value=`${pt(frameOf(top).height)} ${pt(frameOf(bottom).height)}`, expected="in a narrow browser window, 0 and the viewport's bottom; in a wide one, 0 and 0; natively 0 and 0, inside the sheet's content root", ok=true, testId="sa-web-sheet-band")
+      row gap=2 align-items="flex-start" aria-hidden=true
+        column id="sa-web-sheet-top" width=4 height="var(--exact-safe-area-inset-top, 1px)" testId="sa-web-sheet-top"
+        column id="sa-web-sheet-bottom" width=4 height="var(--exact-safe-area-inset-bottom, 1px)" testId="sa-web-sheet-bottom"

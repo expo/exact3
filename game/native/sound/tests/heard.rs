@@ -542,3 +542,98 @@ fn five_a_suspended_window_stops_the_stream_and_plays_none_of_the_time_away() ->
     );
     Ok(())
 }
+
+fn master_output(stale_resume: bool) -> Check {
+    use exact_game_audio::BusId;
+    let master = BusId::MASTER.0;
+    let start = |level| {
+        let mut now = Duration::from_secs(1);
+        let mut w = world()?;
+        w.volume(master, level)?;
+        let (recorder, counts) = heard(&mut w, Some(stereo(48_000)), false, None);
+        let mut paced = Paced::new(vec![], &recorder, 48_000, 1.0);
+        paced.keep = true;
+        turns(&mut w, &mut paced, &mut now, 12, true)?;
+        Ok::<_, String>((w, paced, counts, now))
+    };
+    let (mut control, mut full, reference, _) = start(1000)?;
+    let (mut w, mut quiet, counts, now) = start(650)?;
+    let compare = |a: &mut Paced, b: &mut Paced, stage: &str, gain: f32| {
+        ensure!(
+            a.samples.iter().any(|x| x.abs() > 0.001),
+            "{stage} needs audible samples"
+        );
+        ensure!(
+            a.samples.len() == b.samples.len(),
+            "{stage} changed the clock"
+        );
+        for (i, (&loud, &soft)) in a.samples.iter().zip(&b.samples).enumerate() {
+            ensure!(soft == loud * gain, "{stage} sample {i} has stale gain");
+        }
+        a.samples.clear();
+        b.samples.clear();
+        Ok(())
+    };
+    compare(&mut full, &mut quiet, "initial", 0.65)?;
+    for world in [&mut control, &mut w] {
+        world.apply(Event::Suspend(true))?;
+    }
+    let before = (w.session.hash()?, w.session.save()?);
+    w.volume(master, 0)?;
+    w.volume(master, if stale_resume { 1000 } else { 350 })?;
+    w.volume(BusId::named("effects").0, 800)?;
+    ensure!(w.volume(master, 1001).is_err(), "out of range master");
+    ensure!(
+        before == (w.session.hash()?, w.session.save()?),
+        "volume changed the world"
+    );
+    for (world, device) in [(&mut control, &mut full), (&mut w, &mut quiet)] {
+        world.apply(Event::Suspend(false))?;
+        device.pass(PERIOD);
+    }
+    compare(&mut full, &mut quiet, "resume", 0.35)?;
+
+    // The callback owns already rendered samples. No world turn delivers this change.
+    w.volume(master, 0)?;
+    for device in [&mut full, &mut quiet] {
+        device.pass(PERIOD);
+    }
+    ensure!(
+        full.samples[480..].iter().any(|x| x.abs() > 0.001),
+        "silent control"
+    );
+    ensure!(
+        quiet.samples[480..].iter().all(|&x| x == 0.0),
+        "mute waited for a tick"
+    );
+    full.samples.clear();
+    quiet.samples.clear();
+    w.volume(master, 350)?;
+    for (world, device) in [(&mut control, &mut full), (&mut w, &mut quiet)] {
+        device.recorder.lose(Some(stereo(44_100)));
+        device.per_second = 44_100.0;
+        let mut at = now;
+        turns(world, device, &mut at, 24, true)?;
+    }
+    compare(&mut full, &mut quiet, "reopen", 0.35)?;
+    ensure!(
+        counts.event(Counted::Reopened) == 1,
+        "device did not reopen"
+    );
+    ensure!(
+        counts.player(Count::Digest) == reference.player(Count::Digest),
+        "volume changed the mix digest"
+    );
+    Ok(())
+}
+
+#[test]
+fn master_volume_follows_one_session_across_suspend_and_reopen() -> Check {
+    master_output(false)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_stale_master_on_resume_is_refused() {
+    refused(master_output(true), "resume sample");
+}

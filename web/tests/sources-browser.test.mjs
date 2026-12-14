@@ -126,3 +126,98 @@ test('a failed internal turn is spent once, with a seed that retries it',async()
   await page.goto(server.url.href);await page.waitForTimeout(100);
   expect(await page.evaluate(()=>globalThis.scans)).toBeGreaterThan(2);
 });
+
+for (const [mode, publication] of ['release', 'development'].entries()) {
+  test(`feed recipe preserves rows across failure and retires the old account in ${publication}`, async () => {
+    const reader = await browser.newPage();
+    try {
+      const replies = [
+        {owner: 'default', posts: ['First post']},
+        {owner: 'default', posts: [42]},
+        {owner: 'default', posts: []},
+        {owner: 'second', posts: ['Old account']},
+        {owner: 'default', posts: ['Current account']},
+      ];
+      const accounts = [];
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await reader.route('https://feed.example/accounts/*/feed', async route => {
+        const index = accounts.length;
+        accounts.push(new URL(route.request().url()).pathname.split('/')[2]);
+        if (index === 3) await held;
+        await route.fulfill({json: replies[index]});
+      });
+      html = data.recipes['fetch-loading-error'][mode];
+      await reader.goto(server.url.href);
+      const id = name => reader.getByTestId(name);
+      await reader.getByText('First post', {exact:true}).waitFor();
+      await id('refresh').click();
+      await id('error').waitFor();
+      expect(await id('post-0').textContent()).toBe('First post');
+      await id('retry').click();
+      await id('empty').waitFor();
+      expect(await id('post-0').count()).toBe(0);
+      const next = reader.waitForRequest('https://feed.example/accounts/second/feed');
+      await id('switch').click();
+      await next;
+      await id('loading').waitFor();
+      expect(await id('empty').count()).toBe(0);
+      const retired = reader.waitForEvent('requestfailed', request => request.url().endsWith('/accounts/second/feed'));
+      await id('switch').click();
+      await reader.getByText('Current account', {exact:true}).waitFor();
+      release();
+      await retired;
+      expect(await id('post-0').textContent()).toBe('Current account');
+      expect(accounts).toEqual(['default', 'default', 'default', 'second', 'default']);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  test(`write recipe retains a refused draft and refreshes accepted tags in ${publication}`, async () => {
+    const editor = await browser.newPage();
+    try {
+      const tags = [{name: 'Work'}];
+      const submissions = [];
+      const pending = Promise.withResolvers();
+      await editor.route('https://tags.example/tags', async route => {
+        if (route.request().method() === 'GET') return route.fulfill({json: tags});
+        const {name} = route.request().postDataJSON();
+        submissions.push(name);
+        if (name === 'Offline') return route.abort('failed');
+        const duplicate = tags.some(tag => tag.name.toLowerCase() === name.toLowerCase());
+        if (!duplicate) {
+          await pending.promise;
+          tags.push({name});
+        }
+        return route.fulfill({json: {ok: !duplicate, error: duplicate ? 'Work is taken. Try another name.' : ''}});
+      });
+      html = data.recipes['after-a-write'][mode];
+      await editor.goto(server.url.href);
+      await editor.getByText('Work', {exact:true}).waitFor();
+      const draft = editor.getByTestId('draft');
+      const error = editor.getByTestId('add-error');
+      await draft.fill('work');
+      await draft.press('Enter');
+      await editor.getByText('Work is taken. Try another name.', {exact:true}).waitFor();
+      expect(await draft.inputValue()).toBe('work');
+      await draft.fill('Offline');
+      await editor.getByTestId('add').click();
+      await editor.getByText("Couldn't save the tag. Try again.", {exact:true}).waitFor();
+      expect(await draft.inputValue()).toBe('Offline');
+      await draft.fill(' Home ');
+      const saving = editor.waitForRequest(request => request.method() === 'POST');
+      await editor.getByTestId('add').click();
+      await saving;
+      expect(await draft.isDisabled()).toBe(true);
+      expect(await editor.getByTestId('add').isDisabled()).toBe(true);
+      pending.resolve();
+      await editor.getByText('Home', {exact:true}).waitFor();
+      expect(await draft.inputValue()).toBe('');
+      expect(await error.count()).toBe(0);
+      expect(submissions).toEqual(['work','Offline','Home']);
+    } finally {
+      await editor.close();
+    }
+  });
+}

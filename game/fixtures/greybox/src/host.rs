@@ -180,3 +180,5 @@ exact_game_web::export_bridge!();
 exact_game_web_sound::export!(sounds());
 #[cfg(target_arch = "wasm32")]
 exact_game_web::export_devices!(crate::bindings(), motion);
+#[cfg(target_arch = "wasm32")]
+exact_game_web::export_gamepad!();

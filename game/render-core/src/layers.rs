@@ -2,7 +2,7 @@
 //! after start (LLP 1183.006 B8, B9). Only a producer that registers an array
 //! reaches this module ([`LAYERS`]): a page that registers none links none of it.
 
-use crate::gpu::{extent, Gpu, Writer};
+use crate::gpu::{bind_fragment, extent, Gpu, Writer};
 use crate::producer::Registered;
 use crate::renderer::{RenderFault, Renderer, Slot};
 use exact_gpu_device::*;
@@ -29,7 +29,7 @@ type MakeArrays = fn(
     &Registered,
     &mut Vec<BindingLayout>,
     &mut Vec<(u32, Handle<Texture>, Handle<TextureView>)>,
-) -> Vec<Handle<Texture>>;
+);
 
 /// What a producer that registers an array installs ([`crate::Registrar::array`]).
 pub(crate) struct LayerHooks {
@@ -72,13 +72,11 @@ fn make_arrays<const MIPS: bool>(
     registered: &Registered,
     entries: &mut Vec<BindingLayout>,
     textures: &mut Vec<(u32, Handle<Texture>, Handle<TextureView>)>,
-) -> Vec<Handle<Texture>> {
+) {
     if MIPS || gpu.layer_write.is_none() {
         gpu.layer_write = Some(write_layers::<MIPS>);
     }
-    let mut arrays = Vec::new();
     for array in &registered.arrays {
-        let (texture, view) = (gpu.handle(), gpu.handle());
         let desc = TextureDesc {
             size: extent(array.size),
             format: array.format,
@@ -86,21 +84,10 @@ fn make_arrays<const MIPS: bool>(
             samples: SampleCount::One,
             layers: array.layers,
         };
-        w.push(if !MIPS || array.levels == 1 {
-            Command::CreateTexture(texture, desc)
-        } else {
-            Command::CreateMipTexture(texture, desc, array.levels)
-        });
-        w.push(Command::CreateTextureView(view, texture));
-        entries.push(BindingLayout {
-            binding: array.binding,
-            visibility: Stages::Fragment,
-            kind: BindingKind::TextureArray,
-        });
+        let (texture, view) = gpu.texture_with_view::<MIPS>(w, desc, array.levels);
+        bind_fragment(entries, array.binding, BindingKind::TextureArray);
         textures.push((array.binding, texture, view));
-        arrays.push(texture);
     }
-    arrays
 }
 
 /// After a rebuilt device: every layer of every producer, written again from what
@@ -188,7 +175,7 @@ fn write_layers<const MIPS: bool>(renderer: &mut Renderer, w: &mut Writer) {
         };
         let length = rows * pitch;
         let bytes = ByteRange { offset, length };
-        let texture = gpu.array(write.slot, write.array);
+        let texture = gpu.array(&write, &slot.registered);
         w.push(if MIPS && write.mip > 0 {
             Command::WriteTextureMip(texture, region, bytes, pitch, write.layer, write.mip)
         } else {

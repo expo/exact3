@@ -41,7 +41,12 @@ fn slot_write_updates_the_scene_and_its_reader_only() {
             if seed {
                 let (action, args, _) = s.invocation(target, EventKind::Input, payload).unwrap();
                 s.action_with(action, &args, |turn, state| {
-                    for cell in state.derives.iter().flatten().filter_map(|d| d.alias) {
+                    for cell in state
+                        .derives
+                        .iter()
+                        .flatten()
+                        .filter_map(Derived::alias_cell)
+                    {
                         turn.retain(cell, RootKind::Settlement)?;
                         turn.release(cell, RootKind::Settlement)?;
                     }

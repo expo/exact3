@@ -9,6 +9,6 @@ platform = "linux"
 
 paths = ["toolchain", "cli", "session", "web", "tools/browser", "apps/hello", "apps/notes", "Cargo.lock"]
 
-requires = ["test $(uname -sm | tr ' ' '-') = Linux-x86_64", "test -n \"$EXACT_TOOLCHAIN_PACK_ORIGIN\"", "command -v bun", "rustup target list --installed | rg -q x86_64-unknown-linux-musl"]
+requires = ["test -n \"$EXACT_TOOLCHAIN_PACK_ORIGIN\"", "command -v bun", "rustup target list --installed | grep -Fxq \"$(python3 -Bc 'from toolchain.pack import build_targets; print(build_targets()[1])')\""]
 
 reason = "Only the clean integrated main HEAD is packed into EXACT_TOOLCHAIN_PACK_ORIGIN under home. Keep the last EXACT_TOOLCHAIN_KEEP records (default 3) by a monotonic packing sequence and every archive they reference; commits/<commit>.json records the core and part hashes. Nothing is published."

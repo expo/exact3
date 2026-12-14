@@ -121,6 +121,9 @@ pub(crate) fn after_patch(head_nonempty: bool, split: bool, media: bool) -> &'st
 }
 
 fn push_surface_hooks(plan: &Plan, site: &mut String) {
+    if plan.facts.worlds.has_live_scale() {
+        site.push_str("if(row.worldScale!==undefined)gameScale(node,row.worldScale);");
+    }
     if plan.facts.worlds.enabled() {
         site.push_str("if(row.world)worldMount(node,row.world);");
     }

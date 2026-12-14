@@ -2,6 +2,8 @@ use exact_android::{launch_urls, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use exact_scene::flag;
 
+mod wire;
+
 const LIST_APP: &str = r##"
 type Row = {
   id: string,
@@ -197,6 +199,99 @@ fn find_text_node(session: &Session, needle: &str) -> Option<u32> {
         .find_map(|root| find_text_in(session.snapshot(), root, needle))
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_box_with_a_press_handler_accepts_input_until_disabled() {
+    let plan = compile_plan(
+        r#"
+component App
+  state saved = false
+  action save
+    saved = true
+  view
+    column
+      box role="button" press=save disabled=saved
+        text "Save"
+      box role="button"
+        text "Label"
+      text (saved ? "Done" : "Pending")
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let parent = |label| {
+        let text = find_text_node(&session, label).unwrap();
+        session.snapshot().parent(text).unwrap()
+    };
+    let save = parent("Save");
+    let label = parent("Label");
+    assert_eq!(
+        session.snapshot().tier(save, exact_scene::Host::Uikit),
+        Some(exact_scene::Tier::View)
+    );
+    let press = |session: &mut Session, id, now| {
+        let snapshot = session.snapshot();
+        session.press(
+            snapshot.header.revision,
+            id,
+            snapshot.item(id).unwrap().node.generation,
+            now,
+        )
+    };
+    assert!(!press(&mut session, label, 1));
+    assert!(press(&mut session, save, 2));
+    session.take_and_acknowledge_delta().unwrap();
+    assert!(find_text_node(&session, "Done").is_some());
+    assert!(!press(&mut session, save, 3));
+}
+
+#[test]
+fn a_native_button_measures_its_title_again_when_pressed() {
+    let plan = compile_plan(
+        r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    row:
+      button press=save:
+        text (saved ? "OK" : "Save changes to workspace")
+      button press=save aria-label="Archive":
+        text "Hidden" display="none"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let extra = find_text_node(&session, "Hidden").unwrap();
+    assert_ne!(mirror.nodes[&extra].flags & wire::COVERED, 0);
+    let rev = session.snapshot().header.revision;
+    let caption = find_text_node(&session, "Save changes to workspace").unwrap();
+    assert_eq!(mirror.nodes[&caption].flags & wire::COVERED, 0);
+    let button = session.snapshot().parent(caption).unwrap();
+    let owner = session.snapshot().item(button).unwrap().node;
+    assert!(owner.width > 160.0);
+    assert_eq!(session.snapshot().item(caption).unwrap().node.width, 0.0);
+    assert!(session.press(rev, button, owner.generation, 1));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_ne!(mirror.nodes[&extra].flags & wire::COVERED, 0);
+    assert_eq!(mirror.nodes[&extra].frame[2], 0.0);
+    assert_eq!(find_text_node(&session, "OK"), Some(caption));
+    assert!(session.snapshot().item(button).unwrap().node.width < owner.width);
+}
+
 #[test]
 fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
     let plan = compile_plan(DECLARATIVE_MODAL_APP);
@@ -298,28 +393,50 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
 }
 
 #[test]
+fn apk_contract_build_selects_android_package_admission() {
+    let script = include_str!("../build.sh").replace("\\\n", " ");
+    let command = script
+        .lines()
+        .find_map(|line| line.split_once("--bin contract --"))
+        .unwrap()
+        .1;
+    let args: Vec<_> = command.split_whitespace().collect();
+    assert_eq!(args.first(), Some(&"build"));
+    assert!(args.windows(2).any(|pair| pair == ["--target", "android"]));
+}
+
+#[test]
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
     let script = include_str!("../build.sh");
-    // 1. Verify relative --out canonicalization via real /bin/sh (including spaces and symlinks).
-    let canon_snippet = script
-        .lines()
-        .skip_while(|l| !l.starts_with("out_dir=$(dirname"))
-        .take(5)
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        canon_snippet.contains("cd -P --"),
-        "expected physical canonicalization in build.sh:\n{canon_snippet}"
-    );
+    let stage = script[script.find("out_dir=$(dirname").unwrap()..]
+        .split_once("\n\n")
+        .unwrap()
+        .0;
+    let (_, publish) = script.rsplit_once(" -- \"$@\"\n").unwrap();
     let tmp = std::env::temp_dir().join(format!("exact-hybrid-out-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let spaced = tmp.join("work dir");
     std::fs::create_dir_all(&spaced).unwrap();
+    let expected = spaced.canonicalize().unwrap().join("rel/sub/app.apk");
     let probe = format!(
-        "set -eu\nroot={:?}\nout_apk=\"rel/sub/app.apk\"\n{canon_snippet}\nmkdir -p \"$stage/classes\"\nprintf x > \"$stage/classes/A.class\"\n(cd \"$stage/classes\" && zip -q -r \"$stage/app-classes.jar\" .)\ntest -f \"$stage/app-classes.jar\"\nprintf '%s' \"$out_apk\"\nrm -rf \"$stage\"\n",
-        tmp.to_str().unwrap()
+        r#"set -eu
+root={tmp:?}
+ln -s . alias
+out_apk=alias/rel/sub/app.apk
+{stage}
+printf x > "$stage/classes/A.class"
+(cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
+test -f "$stage/app-classes.jar"
+host_dex() {{ touch "$stage/attempted"; return 1; }}
+touch "$stage/dex-key" "$stage/dex/classes.dex" "$stage/lib/arm64-v8a/libexact_android.so"
+printf verified > "$stage/signed.apk"
+{publish}
+test -f "$stage/attempted"
+test "$(cat "$out_apk")" = verified
+printf '%s' "$out_apk"
+"#
     );
     let out = Command::new("/bin/sh")
         .arg("-c")
@@ -330,17 +447,14 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     let _ = std::fs::remove_dir_all(&tmp);
     assert!(
         out.status.success(),
-        "relative --out staging failed in spaced cwd: {}",
+        "a failed cache write must still publish to the relative output path: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let resolved = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        resolved.starts_with('/') && resolved.ends_with("/work dir/rel/sub/app.apk"),
-        "expected absolute canonical out_apk, got: {resolved}"
-    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.lines().last(), expected.to_str());
 
-    // 2. Verify every run_locked_cdylib_build block in build.sh runs in a subshell so exported
-    //    Android RUSTFLAGS do not leak into subsequent host cargo invocations under POSIX /bin/sh.
+    // Verify every run_locked_cdylib_build block in build.sh runs in a subshell so exported
+    // Android RUSTFLAGS do not leak into subsequent host cargo invocations under POSIX /bin/sh.
     let lines: Vec<&str> = script.lines().collect();
     let mut blocks = 0usize;
     for (idx, line) in lines.iter().enumerate() {
@@ -372,45 +486,35 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
                 .filter(|l| !l.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n");
-            let leak_probe = format!(
-                "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
-            );
-            let out = Command::new("/bin/sh")
-                .env_remove("RUSTFLAGS")
-                .arg("-c")
-                .arg(&leak_probe)
-                .output()
-                .expect("run /bin/sh RUSTFLAGS leak probe");
+            let exports = |body: &str| {
+                let probe = format!(
+                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+                );
+                let out = Command::new("/bin/sh")
+                    .env_remove("RUSTFLAGS")
+                    .arg("-c")
+                    .arg(probe)
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                out.stdout
+            };
             assert!(
-                out.status.success(),
-                "leak probe failed: {}",
-                String::from_utf8_lossy(&out.stderr)
+                exports(&body).is_empty(),
+                "Android RUSTFLAGS leaked out of subshell block #{blocks}"
             );
-            assert!(
-                out.stdout.is_empty(),
-                "Android RUSTFLAGS leaked out of subshell block #{blocks}: {:?}",
-                String::from_utf8_lossy(&out.stdout)
-            );
-            // W1 seeded check: removing the subshell parens leaks RUSTFLAGS into the parent shell.
-            let unisolated: String = body
+            // Removing the subshell must leak the flags.
+            let unisolated = body
                 .lines()
-                .filter(|l| {
-                    let t = l.trim();
-                    t != "(" && t != ")"
-                })
+                .filter(|l| !matches!(l.trim(), "(" | ")"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let seeded = format!(
-                "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{unisolated}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
-            );
-            let seeded_out = Command::new("/bin/sh")
-                .env_remove("RUSTFLAGS")
-                .arg("-c")
-                .arg(&seeded)
-                .output()
-                .expect("run seeded leak probe");
             assert!(
-                !seeded_out.stdout.is_empty(),
+                !exports(&unisolated).is_empty(),
                 "seeded unisolated export must visibly leak RUSTFLAGS"
             );
         }

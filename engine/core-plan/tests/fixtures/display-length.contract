@@ -1,0 +1,9 @@
+component App:
+  state query = "shown"
+  action toggle:
+    query = (query.length == 0 ? "shown" : "")
+  view:
+    view display="block":
+      view height=24 display=(query.length > 0 ? "flex" : "none"):
+        text "#123456"
+      button "Toggle" display="block" press=toggle

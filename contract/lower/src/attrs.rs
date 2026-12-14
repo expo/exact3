@@ -28,7 +28,150 @@ pub(super) fn compile_positional_prop(
     Ok(l.b.code(asm))
 }
 
+// A uniform inset and radius can both vary with the card. Bind the two
+// numbers directly so a live update never constructs or parses CSS.
+fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
+    use contract_syntax::TemplatePart;
+    let mut values = Vec::new();
+    let mut shape = String::new();
+    match &a.value {
+        Expr::Str(s, _) if !s.contains('@') => shape.push_str(s),
+        Expr::Template(parts, _) => {
+            for part in parts {
+                match part {
+                    TemplatePart::Text(text) if !text.contains('@') => shape.push_str(text),
+                    TemplatePart::Expr(expr) => {
+                        shape.push('@');
+                        values.push(expr);
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        _ => return None,
+    }
+    let mut values = values.into_iter();
+    let mut pixels = |word: &str| {
+        let raw = if word == "0" {
+            word
+        } else {
+            word.strip_suffix("px")?
+        };
+        if raw == "@" {
+            return values.next().cloned();
+        }
+        let n = raw.parse::<f32>().ok()?;
+        n.is_finite().then_some(Expr::Number(f64::from(n), a.span))
+    };
+    let body = shape.trim().strip_prefix("inset(")?.strip_suffix(')')?;
+    let mut words = body.split_ascii_whitespace();
+    let inset = pixels(words.next()?)?;
+    let radius = match words.next() {
+        None => Expr::Number(0., a.span),
+        Some("round") => pixels(words.next()?)?,
+        _ => return None,
+    };
+    if words.next().is_some() || matches!(radius, Expr::Number(n, _) if n < 0.) {
+        return None;
+    }
+    Some((inset, radius))
+}
+
 impl Lowerer<'_> {
+    fn encode_drag_list(
+        &mut self,
+        field: &str,
+        span: contract_syntax::Span,
+        ty: &Ty,
+        asm: &mut Asm,
+        depth: &mut u16,
+    ) -> Result<(), LowerError> {
+        if !matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+        {
+            return err(
+                "lower-attr-type",
+                format!("{field} takes a list of strings"),
+                span,
+            );
+        }
+        // Each string owns its terminator so [] and [""] stay distinct.
+        let end = asm.label();
+        asm.each_item(exact_plan::Opcode::Map, end);
+        let base = crate::next_local(depth, span)?;
+        crate::next_local(depth, span)?;
+        asm.load_local(base);
+        asm.call(exact_plan::Stdlib::EncodeURIComponent);
+        asm.str(self.b.str("\n"));
+        asm.simple(exact_plan::Opcode::Concat);
+        asm.place(end);
+        asm.str(self.b.str(""));
+        asm.call(exact_plan::Stdlib::Join);
+        Ok(())
+    }
+
+    fn bind_transfer(
+        &mut self,
+        a: &Attr,
+        scope: &Scope,
+        locals: u16,
+        bindings: &mut Vec<BindingsRow>,
+    ) -> Result<(), LowerError> {
+        use exact_kernel_style::PropId::*;
+        const GUIDE: &str =
+            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, or DataTransfer(files=..., names=...)";
+        let Expr::Call(name, fields, _) = &a.value else {
+            return err("lower-attr-value", GUIDE, a.span);
+        };
+        if name != "DataTransfer" {
+            return err("lower-attr-value", GUIDE, a.span);
+        }
+        let mut seen = Vec::new();
+        for field in fields {
+            let Expr::NamedArg(key, value, span) = field else {
+                return err("lower-attr-value", GUIDE, field.span());
+            };
+            let Some((_, prop)) = crate::vocab::TRANSFER_FIELDS
+                .into_iter()
+                .find(|(name, _)| *name == key)
+            else {
+                return err(
+                    "lower-attr-value",
+                    format!("unsupported transfer field `{key}`, {GUIDE}"),
+                    *span,
+                );
+            };
+            if seen.contains(&prop) {
+                return err(
+                    "lower-attr-value",
+                    format!("duplicate transfer field `{key}`"),
+                    *span,
+                );
+            }
+            seen.push(prop);
+            let code = if matches!(prop, TransferPictures | TransferFiles | TransferNames) {
+                let (mut asm, mut depth) = (Asm::new(), locals);
+                let ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                self.encode_drag_list(key, *span, &ty, &mut asm, &mut depth)?;
+                self.b.code(asm)
+            } else {
+                compile_positional_prop(self, &a.name, value, prop, scope, locals)?
+            };
+            bindings.push(prop_row(prop, code, a.written));
+        }
+        let files = seen.contains(&TransferFiles) || seen.contains(&TransferNames);
+        let valid = if files {
+            seen.len() == 2 && seen.contains(&TransferFiles) && seen.contains(&TransferNames)
+        } else {
+            seen.contains(&TransferText)
+                && (!seen.contains(&TransferPictures) || seen.contains(&TransferHtml))
+                && seen.contains(&TransferType) == seen.contains(&TransferData)
+        };
+        if !valid {
+            return err("lower-attr-value", GUIDE, a.span);
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn attr(
         &mut self,
@@ -141,8 +284,6 @@ impl Lowerer<'_> {
             return Ok(());
         }
         crate::var_tokens::carried(&mut self.cx, a)?;
-        // @ref LLP 1021 §5.3, LLP 1133.025 D11 item 4 — stable menu ids,
-        // never localized titles.
         if a.name == "-exact-menu" {
             crate::menus::check_menu_placement(tag, a)?;
         }
@@ -342,7 +483,21 @@ impl Lowerer<'_> {
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);
-                let code = if syntax == StyleSyntax::IntrinsicHeight {
+                let code = if a.name == "-exact-safe-area-ignore" {
+                    self.check_style(a, rows, &Ty::String, font, scope)?;
+                    let Expr::Str(words, span) = &a.value else {
+                        unreachable!()
+                    };
+                    let value = if words
+                        .split_ascii_whitespace()
+                        .any(|s| matches!(s, "container" | "keyboard"))
+                    {
+                        words.clone()
+                    } else {
+                        format!("container keyboard {words}")
+                    };
+                    self.typed_code(&Expr::Str(value, *span), scope, locals)?.0
+                } else if syntax == StyleSyntax::IntrinsicHeight {
                     let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
                         .unwrap_or(Ty::Unknown);
                     self.check_style(a, rows, &ty, font, scope)?;
@@ -351,7 +506,8 @@ impl Lowerer<'_> {
                     )?;
                     self.typed_code(&wire_value, scope, locals)?.0
                 } else {
-                    let (code, ty) = self.typed_code(&a.value, scope, locals)?;
+                    let (code, ty) =
+                        self.typed_value(&a.value, scope, locals, syntax == StyleSyntax::Motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
                     code
                 };
@@ -369,7 +525,46 @@ impl Lowerer<'_> {
                 bindings.push(prop_row(prop, code, a.written));
             }
             tags::AttrTarget::Prop(prop) => {
+                use exact_kernel_style::PropId;
+                if prop == PropId::LiftInset {
+                    let Some((inset, radius)) = lift_geometry(a) else {
+                        return err(
+                            "lower-attr-value",
+                            "use inset(4px) or inset(-12px round 20px)",
+                            a.span,
+                        );
+                    };
+                    for (key, term) in [(prop, inset), (PropId::LiftRadius, radius)] {
+                        let code =
+                            compile_positional_prop(self, &a.name, &term, key, scope, locals)?;
+                        bindings.push(prop_row(key, code, a.written));
+                    }
+                    return Ok(());
+                }
+                if prop == PropId::LiftBackground
+                    && !matches!(&a.value, Expr::Str(s, _) if matches!(s.as_str(),
+                    "auto" | "transparent" | "-exact-background" | "-exact-grouped-background"
+                    | "-exact-secondary-grouped-background" | "-exact-tertiary-grouped-background"))
+                {
+                    return err(
+                        "lower-attr-value",
+                        "use auto, transparent or a supported background role",
+                        a.span,
+                    );
+                }
                 use values::PropSyntax;
+                if matches!(
+                    prop,
+                    PropId::SmartQuotes | PropId::SmartDashes | PropId::TextReplacement
+                ) && control != Some("field")
+                    && tag != "textarea"
+                {
+                    return err(
+                        "lower-attr-tag",
+                        format!("`{}` belongs on a text input or textarea", a.name),
+                        a.span,
+                    );
+                }
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     PropSyntax::GlassGroup => Some(values::glass_group(&a.value)?),
                     PropSyntax::IntersectMargin => {
@@ -383,6 +578,10 @@ impl Lowerer<'_> {
                 let value = rewritten.as_ref().unwrap_or(&a.value);
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                if prop == PropId::DropReject {
+                    self.encode_drag_list(&a.name, a.span, &ty, &mut asm, &mut depth)?;
+                    ty = Ty::String;
+                }
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
                 if prop == exact_kernel_style::PropId::MidiInputs
                     && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
@@ -427,8 +626,57 @@ impl Lowerer<'_> {
             tags::AttrTarget::Handler(event) => {
                 self.handler(tag, event, control, a, scope, locals, handlers)?;
             }
+            tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())
     }
+}
+
+pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError> {
+    if let Some(a) = expanded
+        .iter()
+        .find(|a| a.name == "-exact-safe-area-ignore")
+    {
+        let aligned = matches!(&a.value, contract_syntax::Expr::Str(s, _) if exact_kernel_style::safe_area::Ignore::parse(s).is_some_and(|i| i.align_bottom));
+        if (aligned && expanded.iter().any(|b| b.name == "navigationKey"))
+            || expanded
+                .iter()
+                .any(|b| matches!(b.name.as_str(), "navigationBack" | "-exact-safe-area"))
+        {
+            return err(
+                "lower-attr-value",
+                "Use one safe-area property on a route or descendant. Only descendants can align",
+                a.span,
+            );
+        }
+    }
+    // @ref LLP 1123 D4 — the opt-out is a content owner's: a route or a
+    // tab panel, whose host clears its chrome. On any other box it would
+    // turn nothing off.
+    if let Some(a) = expanded.iter().find(|a| a.name == "-exact-safe-area") {
+        let owner = expanded.iter().any(|b| {
+            b.name == "navigationKey"
+                || (b.name == "role"
+                    && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel"))
+        });
+        if !owner {
+            return err(
+                    "lower-attr-value",
+                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route (a box with `navigationKey`) or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
+                    a.span,
+                );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
+    if let Some(cancel) = attrs.iter().find(|a| a.name == "pancancel") {
+        if !attrs.iter().any(|a| a.name == "pan") || attrs.iter().any(|a| a.name == "gesture") {
+            return err("lower-layout-pan-cancel",
+                "`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.", cancel.span);
+        }
+    }
+    Ok(())
 }

@@ -75,9 +75,10 @@ impl Game for CounterWorld {
                 }
             }
         }
-        let taps = input
-            .player(Player(0))
+        let player = input.player(Player(0));
+        let taps = player
             .pointers()
+            .chain(player.contacts().map(|(_, p)| p))
             .filter(|p| p.phase == PointerPhase::Down)
             .count() as u32;
         world.query::<&mut Counter>().for_each(|mut c| {
@@ -165,6 +166,34 @@ fn headless(kept: Option<Vec<u8>>, wake: Arc<dyn Fn() + Send + Sync>) -> WorldSe
         kept,
     )
     .expect("world session starts")
+}
+
+#[cfg(exact_game_two_contacts)]
+#[test]
+fn both_contacts_can_begin_again_when_the_world_returns_to_its_window() {
+    use exact_game_core::ContactSlot::{First, Second};
+    let session = headless(None, Arc::new(|| {}));
+    record_reaching(&session, r#"{"value":0,"taps":0}"#).expect("ready");
+    let down = |slot| session.contact(slot, PointerPhase::Down, [8., 8.], 0.);
+    assert!(down(First) && down(Second));
+    record_reaching(&session, r#"{"value":0,"taps":2}"#).expect("both original touches");
+
+    assert!(session.set_visible(false));
+    assert!(session.set_visible(true));
+    assert!(down(First) && down(Second));
+    record_reaching(&session, r#"{"value":0,"taps":4}"#).expect("both slots reopen after hiding");
+
+    assert!(session.set_visible(false));
+    assert!(session.set_suspended(true));
+    assert!(session.set_visible(true));
+    assert!(!down(First), "the world is still suspended");
+    assert!(session.set_visible(false));
+    assert!(session.set_suspended(false));
+    assert!(!down(Second), "the view is still out of the window");
+    assert!(session.set_visible(true));
+    assert!(down(First) && down(Second));
+    record_reaching(&session, r#"{"value":0,"taps":6}"#).expect("two new touches after resuming");
+    session.close();
 }
 
 #[test]

@@ -81,7 +81,7 @@ fn evaluate(
     let result = catch_unwind(AssertUnwindSafe(|| {
         let html = Html::parse_document(source);
         document::encoding(source, &html)?;
-        let doc = Document::parse(&html, path, files)?;
+        let doc = Document::parse(&html, source, path, files)?;
         if !doc.actions.is_empty() {
             let (outcome, reading, a, html_r) =
                 runner::evaluate_scripted(&doc, path, files, font, select)?;
@@ -92,11 +92,10 @@ fn evaluate(
         let case = model::convert(&doc, path, files, font)?;
         let checks = Checks::new(&doc, &case)?;
         area = Some(case.area);
-        html_reading = Some(reading::html(&doc, &case.reading, &case.before_reading));
+        html_reading = Some(reading::html(&doc, &case.reading));
         let nodes = case.nodes.clone();
         let hidden = case.hidden.clone();
         let rtl = case.rtl;
-        let auto_overflow = case.auto_overflow.clone();
         let laid = match case.run() {
             Ok(laid) => laid,
             Err(exact_layout::LayoutRefusal::InvalidLength(_)) => {
@@ -106,7 +105,7 @@ fn evaluate(
                 return Ok((Outcome::Refused(format!("{reason:?}")), Reading::default()));
             }
         };
-        let reading = checks.compare(&doc, &nodes, &hidden, rtl, &auto_overflow, &laid, select)?;
+        let reading = checks.compare(&doc, &nodes, &hidden, rtl, &laid, select)?;
         let outcome = reading
             .difference
             .clone()
@@ -328,8 +327,8 @@ mod seeds {
                 "property border-width-inline-start",
             ),
             (
-                r#"<div id="t" style="margin-trim:block"></div>"#,
-                "property margin-trim",
+                r#"<div id="t" style="margin-trim:inline"></div>"#,
+                "value margin-trim",
             ),
             (
                 r#"<meta charset="windows-1252"><div id="t" data-expected-height="0">é</div>"#,

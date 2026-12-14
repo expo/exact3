@@ -20,7 +20,7 @@ component App:
         column navigationKey=`${e.id}` navigationBar="none" flex=1 min-height=0 width="100%":
           if e.name == "shop":
             scroll overflow-x="scroll" width="100%" height=52:
-              row role="radiogroup" aria-label="Choices" appearance="none" width=440 height=52:
+              row role="radiogroup" aria-label="Choices" testId="fixture-choices" appearance="none" width=440 height=52:
                 for item in [1, 2, 3, 4] key=item:
                   button role="radio" aria-checked=(item == 1) appearance="none" press=press width=100 height=44 testId=`radio-${item}`:
                     text `Item ${item}`

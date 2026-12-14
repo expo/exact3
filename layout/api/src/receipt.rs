@@ -97,6 +97,29 @@ struct DiffOverrides<'a> {
     consumed: &'a mut Vec<NodeKey>,
 }
 pub(crate) type PatchedLive = Pages<(FragmentId, Vec<NodeKey>)>;
+
+fn boundary_patch(live: &PatchedLive, fragment: &Fragment) -> Option<FragmentId> {
+    if fragment.index != 0 {
+        return None;
+    }
+    live.get(&fragment.node).map(|entry| entry.0)
+}
+
+impl<T: LayoutTree> LayoutJob<T> {
+    /// Follow a child edge during a walk of the committed layout. A boundary
+    /// can publish a new subtree while its parent keeps the same placement.
+    /// The job retains ownership of the returned fragment.
+    pub fn published_child(&self, child: FragmentId) -> FragmentId {
+        let live = &self.state.patched_live;
+        if live.is_empty() {
+            return child;
+        }
+        self.arena()
+            .with(child, |f| boundary_patch(live, f))
+            .unwrap_or(child)
+    }
+}
+
 /// Growing the receipt moves at most a chunk. Once its length is known, each
 /// remaining charge copies one chunk into the flat public receipt.
 #[derive(Default)]
@@ -374,11 +397,9 @@ impl ReceiptDiffJob {
                     let b = child(new);
                     if let (Some(visit), Some(ov)) = (&mut a, patches.as_mut()) {
                         let f = &store.fragments.get(&visit.id).expect("unknown fragment").0;
-                        if f.index == 0 {
-                            if let Some(&(live_id, _)) = ov.live.get(&f.node) {
-                                visit.id = live_id;
-                                ov.consumed.push(f.node);
-                            }
+                        if let Some(live_id) = boundary_patch(ov.live, f) {
+                            visit.id = live_id;
+                            ov.consumed.push(f.node);
                         }
                     }
                     Step::Visit(a, b, len)

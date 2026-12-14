@@ -442,6 +442,37 @@ fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
 }
 
 #[test]
+fn default_catalog_depends_on_locale_consumers() {
+    let dir = Dir::new("locale-consumers");
+    let root = dir.write(
+        "app.contract",
+        r#"type Clock = { epochAtZero: number }
+component App:
+  resource wall = exactTime() as shape Clock
+  view:
+    column:
+      text "setLocale"
+      text "resolvedLocale"
+      text wall.epochAtZero.toString()
+"#,
+    );
+    let bare = contract::compile_path(&root).unwrap().encode();
+    dir.write("strings/en.json", r#"{"hello":"Hello"}"#);
+    let unused = contract::compile_path(&root).unwrap();
+    assert!(unused.locale.is_none() && unused.locales.is_empty());
+    assert_eq!(unused.encode(), bare);
+
+    for source in [
+        "component App:\n  action reset:\n    setLocale(\"\")\n  view:\n    button \"Reset\" press=reset\n",
+        "type Clock = { resolvedLocale: string }\ncomponent App:\n  resource wall = exactTime() as shape Clock\n  view:\n    text wall.resolvedLocale\n",
+    ] {
+        dir.write("app.contract", source);
+        let plan = contract::compile_path(&root).unwrap();
+        assert!(plan.locale.is_some() && plan.locales.len() == 1, "{source}");
+    }
+}
+
+#[test]
 fn a_used_style_of_a_roster_name_does_not_shield_a_root_shape() {
     let dir = Dir::new("style-namespace");
     dir.write("styles.contract", "style Pad\n  padding-top=1\n");
@@ -1025,10 +1056,17 @@ fn a_computed_comma_may_begin_another_animation() {
 #[test]
 fn an_alias_never_turns_a_call_into_an_intrinsic() {
     let dir = Dir::new("alias-intrinsic");
-    dir.write("ui.contract", "fn pending(n: number) -> number = n\n");
+    dir.write(
+        "ui.contract",
+        "fn pending(n: number) -> number:\n  n\nfn hasMore(n: number) -> number:\n  n\n",
+    );
     let root = dir.write(
         "app.contract",
-        "use pending as identity from \"./ui.contract\"\ncomponent App\n  view\n    text `${identity(1)}`\n",
+        r#"use { pending as identity, hasMore as quantity } from "./ui.contract"
+component App:
+  view:
+    text `${identity(quantity(1))}`
+"#,
     );
     contract::compile_path(&root).unwrap();
 }

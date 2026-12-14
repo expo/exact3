@@ -8,11 +8,7 @@ use exact_engine_api::Deadline;
 #[cfg(exact_apple_canvas)]
 use exact_engine_api::{Deadlines, Engine, Verdict};
 #[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
-use {
-    exact_engine_api::Event,
-    exact_scene::{Observation, Observed, Phase, Target},
-    std::ffi::c_void,
-};
+use {exact_engine_api::Event, exact_scene::Target, std::ffi::c_void};
 
 /// # Safety
 /// Session is live and exclusive; target is readable. Posts the offset a scroll view shows
@@ -27,22 +23,18 @@ pub unsafe extern "C" fn exact_session_scrolled(
     publication_generation: u32,
     target: *const Target,
     offset: f64,
+    maximum: f64,
+    completed: bool,
 ) -> bool {
     let s = &mut *raw.cast::<Session>();
-    let t = *target;
-    let value = offset.to_string().into_bytes();
-    let record = Observation {
+    let (record, value) = exact_engine_api::scroll_observation(
         session,
-        revision: t.revision,
-        generation: publication_generation,
-        node: t.node,
-        node_generation: t.generation,
-        interaction: 0,
-        kind: Observed::Scroll as u32,
-        phase: Phase::Changed as u32,
-        value_offset: 0,
-        value_count: value.len() as u32,
-    };
+        publication_generation,
+        *target,
+        offset,
+        maximum,
+        completed,
+    );
     s.post(Event::Observed { record, value }) && exact_session_run(raw)
 }
 

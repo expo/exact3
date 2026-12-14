@@ -83,6 +83,16 @@ impl<'a, S: Store> Engine<'a, S> {
         self.origin.as_ref().ok_or(OriginRefusal::NotOpen)
     }
 
+    /// Certify a recovered head before acknowledging a write whose reply was lost.
+    /// A reopen can see a whole batch which has not yet reached durable storage.
+    pub fn confirm_origin(&mut self, expected: OriginHead) -> Result<(), OriginRefusal> {
+        if OriginPort::head(self)? != expected {
+            return Err(OriginRefusal::Damaged);
+        }
+        self.commit_store(&Batch::default(), Durability::Strict)
+            .map_err(store_reason)
+    }
+
     fn origin_edit(&mut self, edit: Edit) -> Result<Option<OriginHead>, OriginRefusal> {
         use OriginRefusal::*;
         let head = OriginPort::head(self)?;

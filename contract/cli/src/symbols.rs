@@ -375,24 +375,18 @@ pub(crate) fn symbols_in(
         }
     };
     let checked = strings.and_then(|strings| {
-        let typed = if file.components.is_empty() {
-            contract_types::check_declarations(&file, strings)
-                .map_err(|e| vec![e])
-                .and_then(|shapes| match &shapes.refused[..] {
-                    [] => Ok((shapes, Vec::new(), None)),
-                    refused => Err(refused.to_vec()),
+        let typed = sources::check_source_types(&file, strings).map_err(|all| {
+            all.into_iter()
+                .map(|e| {
+                    let error = if file.components.is_empty() {
+                        e.into()
+                    } else {
+                        authored_action_hint(&file, e.into())
+                    };
+                    sources.resolve(error)
                 })
-                .map_err(|all| all.into_iter().map(|e| sources.resolve(e.into())))
-                .map_err(Vec::from_iter)
-        } else {
-            contract_types::check_all(&file, false, contract_lower::tags::style, strings)
-                .map(|c| (c.types.shapes, c.types.components, Some(c.expanded)))
-                .map_err(|all| {
-                    (all.into_iter().take(crate::MAX_DIAGNOSTICS))
-                        .map(|e| sources.resolve(authored_action_hint(&file, e.into())))
-                        .collect()
-                })
-        };
+                .collect::<Vec<_>>()
+        });
         // A target without the port refuses the collection whatever else is refused.
         let port = contract_lower::check_collection_port(&file);
         match (typed, port) {
@@ -404,7 +398,7 @@ pub(crate) fn symbols_in(
     });
     let typed = checked.is_ok();
     let mut left_out = Vec::new();
-    let ((shapes, components, expanded), errors) = match checked {
+    let ((types, expanded), errors) = match checked {
         Ok(checked) => (checked, refused.join(Ok(())).err().unwrap_or_default()),
         // A refused check's inferences may be wrong where it refused; its
         // declarations' types are checked before anything is inferred.
@@ -412,12 +406,17 @@ pub(crate) fn symbols_in(
             let (shapes, out) = partial::declared(&file, &tables);
             left_out = out;
             (
-                (shapes, Vec::new(), None),
+                (
+                    Types {
+                        shapes,
+                        components: Vec::new(),
+                    },
+                    None,
+                ),
                 refused.join::<()>(Err(all)).unwrap_err(),
             )
         }
     };
-    let types = Types { shapes, components };
     let aliases = types::aliases(&types.shapes, editor);
     let mut r = Resolver {
         file: &file,
@@ -847,6 +846,33 @@ impl<'a> Resolver<'a> {
                         self.expr(arg);
                     }
                     self.pop_local();
+                } else if let Some(pages) = &r.pages {
+                    self.ty(&pages.cursor_ty);
+                    let token = self.types.shapes.page_cursor(pages).unwrap_or(Ty::Unknown);
+                    let cursor = Ty::Option(Box::new(token));
+                    self.local(
+                        "local",
+                        &pages.cursor,
+                        self.file.names.name(pages.span),
+                        cursor.clone(),
+                    );
+                    for arg in &r.args {
+                        self.expr(arg);
+                    }
+                    self.pop_local();
+                    let page = match self.scope.lookup(&r.name) {
+                        Some((_, Ty::BoundedList(page, _))) => (**page).clone(),
+                        _ => Ty::Unknown,
+                    };
+                    self.local("local", &pages.page, pages.params[0], page);
+                    if let Some(prev) = &pages.prev {
+                        self.local("local", prev, pages.params[1], cursor);
+                    }
+                    self.expr(&pages.next);
+                    if pages.prev.is_some() {
+                        self.pop_local();
+                    }
+                    self.pop_local();
                 } else {
                     for arg in &r.args {
                         self.expr(arg);
@@ -988,7 +1014,9 @@ impl<'a> Resolver<'a> {
                         self.expr(arg);
                     }
                 }
-                Stmt::Refresh { target, span } => {
+                Stmt::Refresh { target, span }
+                | Stmt::More { target, span }
+                | Stmt::Retry { target, span } => {
                     self.target(&["resource"], target, self.file.names.name(*span))
                 }
                 Stmt::If {

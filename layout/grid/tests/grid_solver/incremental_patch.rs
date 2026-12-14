@@ -11,7 +11,17 @@ type Snapshot = (
 
 fn layout_snapshot(job: &LayoutJob<SimpleTree>, id: FragmentId) -> Snapshot {
     let f = job.arena().get(id);
-    (f.size, f.baselines, f.overflow, geometry(job, id))
+    // A nested badge can move without changing the grid or any card's size.
+    let mut boxes = Vec::new();
+    let mut stack = vec![id];
+    while let Some(parent) = stack.pop() {
+        for child in job.arena().get(parent).children.iter() {
+            let live = job.published_child(child.fragment);
+            boxes.push((child.offset, job.arena().get(live).size));
+            stack.push(live);
+        }
+    }
+    (f.size, f.baselines, f.overflow, boxes)
 }
 
 fn solve_unlimited(job: &mut LayoutJob<SimpleTree>, root: NodeKey, width: i32) -> FragmentId {
@@ -27,6 +37,25 @@ fn solve_unlimited(job: &mut LayoutJob<SimpleTree>, root: NodeKey, width: i32) -
             other => panic!("unexpected poll {other:?}"),
         }
     }
+}
+
+fn revalidate_grid(job: &mut LayoutJob, root: NodeKey, width: i32) -> FragmentId {
+    let roots = [(
+        root,
+        ConstraintSpace {
+            available: [Available::Definite(px(width)), Available::MaxContent],
+            ..Default::default()
+        },
+        Solver::Grid,
+    )];
+    let slices = LayoutCheckpoints::default();
+    {
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+    }
+    job.accepted_fragment(root).unwrap()
 }
 
 fn build_sparse_grid(margin_bottom_on_15: f32) -> (SimpleTree, NodeKey, Vec<NodeKey>) {
@@ -68,7 +97,9 @@ fn build_sparse_grid(margin_bottom_on_15: f32) -> (SimpleTree, NodeKey, Vec<Node
 fn sparse_grid_row_height_and_auto_col_patch_matches_fresh_and_rolls_back() {
     let (tree, root, cells) = build_sparse_grid(0.);
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
-    let base_id = solve_unlimited(&mut job, root, 900);
+    job.begin_txn();
+    let base_id = revalidate_grid(&mut job, root, 900);
+    while !job.commit_txn(&mut Budget::new(64)) {}
     let base_snap = layout_snapshot(&job, base_id);
 
     // Grow row 2 via `margin-bottom` on a `1fr` cell (shifts all rows below).
@@ -83,7 +114,7 @@ fn sparse_grid_row_height_and_auto_col_patch_matches_fresh_and_rolls_back() {
 
     job.begin_txn();
     job.txn_set_style(target, grown_style.clone());
-    let grown_id = solve_unlimited(&mut job, root, 900);
+    let grown_id = revalidate_grid(&mut job, root, 900);
     let grown_snap = layout_snapshot(&job, grown_id);
     assert_eq!(
         grown_snap, fresh_grown,
@@ -93,20 +124,20 @@ fn sparse_grid_row_height_and_auto_col_patch_matches_fresh_and_rolls_back() {
 
     // Rollback restores exact base snapshot.
     while job.rollback_txn(&mut Budget::new(64)).is_none() {}
-    let restored_id = solve_unlimited(&mut job, root, 900);
+    let restored_id = job.accepted_fragment(root).unwrap();
     assert_eq!(layout_snapshot(&job, restored_id), base_snap);
 
     // Commit growth, then shrink row height back (`dy < 0`).
     job.begin_txn();
     job.txn_set_style(target, grown_style);
-    let _ = solve_unlimited(&mut job, root, 900);
+    let _ = revalidate_grid(&mut job, root, 900);
     while !job.commit_txn(&mut Budget::new(64)) {}
 
     let mut shrunk_style = job.tree().style(target).clone();
     shrunk_style.margin[2] = LengthValue::Px(0.);
     job.begin_txn();
     job.txn_set_style(target, shrunk_style);
-    let shrunk_id = solve_unlimited(&mut job, root, 900);
+    let shrunk_id = revalidate_grid(&mut job, root, 900);
     assert_eq!(
         layout_snapshot(&job, shrunk_id),
         base_snap,
@@ -185,7 +216,9 @@ fn build_dense_grid(badge_top: f32, badge_w: f32) -> (SimpleTree, NodeKey, NodeK
 fn dense_grid_in_place_card_edit_matches_fresh_and_rolls_back() {
     let (tree, root, badge) = build_dense_grid(6., 32.);
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
-    let base_id = solve_unlimited(&mut job, root, 960);
+    job.begin_txn();
+    let base_id = revalidate_grid(&mut job, root, 960);
+    while !job.commit_txn(&mut Budget::new(64)) {}
     let base_snap = layout_snapshot(&job, base_id);
 
     let (fresh_tree, fresh_root, _) = build_dense_grid(14., 48.);
@@ -199,7 +232,7 @@ fn dense_grid_in_place_card_edit_matches_fresh_and_rolls_back() {
 
     job.begin_txn();
     job.txn_set_style(badge, edited_badge);
-    let patched_id = solve_unlimited(&mut job, root, 960);
+    let patched_id = revalidate_grid(&mut job, root, 960);
     assert_eq!(
         layout_snapshot(&job, patched_id),
         fresh_edited,
@@ -207,7 +240,7 @@ fn dense_grid_in_place_card_edit_matches_fresh_and_rolls_back() {
     );
 
     while job.rollback_txn(&mut Budget::new(64)).is_none() {}
-    let restored_id = solve_unlimited(&mut job, root, 960);
+    let restored_id = job.accepted_fragment(root).unwrap();
     assert_eq!(layout_snapshot(&job, restored_id), base_snap);
 }
 

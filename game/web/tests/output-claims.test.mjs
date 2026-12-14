@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, statfs, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'bun:test';
 import { parseAst } from 'rolldown/parseAst';
@@ -11,12 +11,12 @@ async function fixture(check) {
   const root = await mkdtemp(join(tmpdir(), 'game-output-claim-'));
   const dist = join(root, 'dist');
   const source = await readFile('game/web/build.mjs', 'utf8');
-  const build = async (args = [], mutate = text => text, destination = dist) => {
+  const build = async (args = [], mutate = text => text, destination = dist, env = {}) => {
     const module = join(root, 'build.mjs');
     await writeFile(module, importsAt(mutate(source), resolve('game/web/build.mjs')));
     const child = Bun.spawn([process.execPath, module, '--game', 'drift', ...args], {
       stdout: 'pipe', stderr: 'pipe',
-      env: { ...process.env, GAME_WEB_DIST: destination, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' },
+      env: { ...process.env, GAME_WEB_DIST: destination, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', ...env },
     });
     const watchdog = setTimeout(() => child.kill('SIGKILL'), 60_000);
     try {
@@ -58,6 +58,50 @@ function interruptedPublication(source) {
   assert(line, 'the initial claim publication is present');
   return source.replace(line, line.replace(payload, "'{'") + "\n  process.kill(process.pid, 'SIGKILL');");
 }
+
+test('a new page under a directory link names the volume that would receive it', () => fixture(async ({ root, dist }) => {
+  const alias = join(root, 'alias'), page = join(alias, 'new', 'page');
+  await mkdir(dist);
+  await symlink(dist, alias, 'dir');
+  const checked = await realpath(dist);
+  const low = async path => {
+    await statfs(path);
+    return { bavail: 7, bsize: 1024 ** 3 };
+  };
+  await assert.rejects(builder.assertFreeSpace(page, low), error => error.name === 'DiskCapacityError'
+    && error.message.includes(page) && error.message.includes(checked) && error.message.includes('7 GiB'));
+  assert.deepEqual(await readdir(dist), []);
+}));
+
+test('the page checks each output volume before it claims the delivery directory', () => fixture(async ({ root, dist, build }) => {
+  const native = join(root, 'native'), work = join(root, 'work');
+  const seeded = ['--seed', 'one-session'], content = ['--looks', 'game/fixtures/look-rows/content'];
+  const schema = resolve('game/target/web-seeded-native');
+  const env = { CARGO_TARGET_DIR: native, CARGO_BUILD_BUILD_DIR: work, EXACT_GAME_WEB_TOOLCHAIN: 'stable' };
+  await mkdir(dist);
+  await writeFile(join(dist, 'note'), 'keep');
+  const capacity = low => source => source.replace('read = statfs',
+    `read = async path => ({ bavail: path === ${JSON.stringify(low)} ? 49 : 60, bsize: 2 ** 28 })`);
+  for (const [low, flags] of [
+    [resolve('game/web/target'), ['--development']],
+    [resolve('game/web/target'), ['--toolchain', 'stable']],
+    [resolve(`game/target/web-${builder.NIGHTLY}`), ['--toolchain', builder.NIGHTLY]],
+    [resolve('game/target'), content],
+    [schema, seeded], [schema, [...seeded, ...content]],
+    [native, [...seeded, ...content]], [work, seeded],
+    [native, []], [work, []], [dist, []],
+  ]) {
+    const result = await build(flags, capacity(low), dist, env);
+    assert.notEqual(result.status, 0);
+    const error = result.err.split('\n').find(line => line.startsWith('DiskCapacityError:'));
+    assert(error?.includes(low) && /12\.25 GiB.*15 GiB.*fix:.*volume/.test(error), result.err);
+    assert.equal(await readFile(join(dist, 'note'), 'utf8'), 'keep');
+  }
+  for (const [unused, flags] of [[homedir(), []], [native, seeded]]) {
+    const result = await build(flags, capacity(unused), dist, env);
+    assert.match(result.err, /unclaimed delivery directory.*note/);
+  }
+}), 60_000);
 
 test('a kill inside initial claim publication leaves a recoverable partial temporary file', () => fixture(async ({ dist, build }) => {
   const accept = async (mutate = source => source) => {

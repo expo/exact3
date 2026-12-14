@@ -183,12 +183,13 @@ impl ClipTable {
             return None;
         }
         let [x, y, w, h] = slot.rect;
-        let (min_x, max_x) = (bx as f32, (bx + bw) as f32);
-        let (min_y, max_y) = (by as f32, (by + bh) as f32);
-        let x0 = (x * scale).round().clamp(min_x, max_x) as u32;
-        let y0 = (y * scale).round().clamp(min_y, max_y) as u32;
-        let x1 = ((x + w) * scale).round().clamp(min_x, max_x) as u32;
-        let y1 = ((y + h) * scale).round().clamp(min_y, max_y) as u32;
+        // Pixel bounds are ordered. A runtime f32::clamp links panic formatting into Wasm.
+        let edge = |point: f32, start: u32, extent: u32| {
+            let px = (point * scale).round();
+            px.max(start as f32).min((start + extent) as f32) as u32
+        };
+        let (x0, x1) = (edge(x, bx, bw), edge(x + w, bx, bw));
+        let (y0, y1) = (edge(y, by, bh), edge(y + h, by, bh));
         (x1 > x0 && y1 > y0).then_some(Rect {
             x: x0,
             y: y0,

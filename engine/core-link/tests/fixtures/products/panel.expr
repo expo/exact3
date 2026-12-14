@@ -83,11 +83,11 @@ exact_core_plan::Links {
     routes: Some(exact_core_plan::ROUTES),
     regions: Some(exact_core_plan::keyed_regions_with::<32768>()),
     clips: None,
-    styles: Some(&exact_core_plan::StyleUnit { borders: None, named: None, parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir, paint::{ShadowLayer, ShadowColour::*}}; match b.id {
+    styles: Some(&exact_core_plan::StyleUnit { block: None, display_scope: Some(exact_core_plan::display_in_scope::<false>), borders: None, named: None, parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir, paint::{ShadowLayer, ShadowColour::*}}; match b.id {
         31 if b.written == true && v.as_str() == Some("flex") => Some(Set(Display(exact_core::style_ir::Display::Flex))),
         31 if b.written == true && v.as_str() == Some("none") => Some(Set(Display(exact_core::style_ir::Display::None))),
         66 if b.written == true && v.as_str() == Some("italic") => Some(Set(Keyword(1))),
-        _ => None, } }, bind: Some(exact_core_plan::bind_guarded_style), metric: None, baked: Some(exact_core_plan::baked::prepare_guarded), paint: None, grid: None, math: None, insets: None, typography: None }),
+        _ => None, } }, bind: Some(exact_core_plan::bind_guarded_style), metric: None, baked: Some(exact_core_plan::baked::prepare_guarded), paint: None, offsets: None, grid: None, math: None, font_math: None, insets: None, typography: None }),
     data: None,
     fetches: None,
     theme: None,

@@ -91,12 +91,22 @@ impl<'a> Lowerer<'a> {
         let Some(strings) = &self.types.shapes.strings else {
             return Ok(());
         };
-        let names = self.table_names();
-        let reads_locale = |s| matches!(s, "resolvedLocale" | "setLocale");
-        let default_only = names == ["en"] && self.locale.is_none() && self.format.is_none();
-        if default_only && !self.b.plan().strings.iter().any(reads_locale) {
-            return Ok(());
+        if strings.base == "en"
+            && strings.tables.len() == 1
+            && self.locale.is_none()
+            && self.format.is_none()
+            && !self.sets_locale
+        {
+            let plan = self.b.plan();
+            let projects_locale = plan.resources.iter().any(|row| {
+                plan.str(row.source) == "exactTime"
+                    && plan.field_index(row.ty, "resolvedLocale").is_some()
+            });
+            if !projects_locale {
+                return Ok(());
+            }
         }
+        let names = self.table_names();
         let slot = self.locale_slot()?;
         let formats = self.format.flatten();
         let records = formats.and_then(|_| crate::formats::records(names.iter().copied()));

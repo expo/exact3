@@ -4,11 +4,15 @@ type Product = {
 source products() -> Product[]:
   url "https://wprops.example/rows"
 component Symbols:
+  state changed = false
+  action refresh:
+    changed = true
   resource rows = products() as shape Product[] else empty()
   view:
     column:
+      button "Refresh symbol" press=refresh testId="change-symbol"
       for product in rows key=product.id:
-        image "symbol:add" width=24
+        image (changed ? "symbol:refresh" : "symbol:add") width=24
           height=24
           color="#ff0000"
           alt=(product.id == "1" ? "" : "Add")

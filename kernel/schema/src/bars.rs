@@ -43,8 +43,12 @@ pub mod fact {
     pub const LINK: u32 = 1 << 14;
     /// A plain box (`View`) that may wrap or separate bar items.
     pub const BOX: u32 = 1 << 15;
+    /// Plain text that can supply a native subtitle after the heading.
+    pub const PLAIN_TEXT: u32 = 1 << 16;
+    /// Document metadata has no place in the route's content order.
+    pub const METADATA: u32 = 1 << 17;
     /// Heading `aria-level` (1..=6) shift; 0 when unspecified (ARIA default 2).
-    pub const LEVEL: u32 = 16;
+    pub const LEVEL: u32 = 18;
 
     /// Borrowed node attributes needed to compute navigation bar facts without
     /// constructing `StyleProps` or `PropList`.
@@ -90,7 +94,12 @@ pub mod fact {
             _ => 0,
         };
         [
+            (a.node_type.is_some_and(NodeType::is_metadata), METADATA),
             (heading, HEADING),
+            (
+                a.node_type == Some(NodeType::Text) && a.role.is_none() && !a.has_href,
+                PLAIN_TEXT,
+            ),
             (
                 a.node_type == Some(NodeType::TextInput) && a.control_type == Some("search"),
                 SEARCH,
@@ -159,6 +168,8 @@ pub struct HeaderShape<N> {
     /// Its one heading: the bar's title. None for a header with no heading,
     /// whose bar has no title.
     pub heading: Option<N>,
+    /// The first visible text after the heading outside an item.
+    pub subtitle: Option<N>,
     /// The heading's level: 1 is the screen's own title (UIKit's large
     /// title), any other an inline one; 0 with no heading.
     pub level: u32,
@@ -209,7 +220,7 @@ impl Bar {
     }
 }
 
-const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN;
+const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN | fact::METADATA;
 
 /// Whether any shown node under `node` is a heading.
 pub fn holds_heading<T: Tree>(tree: &T, node: T::Node) -> bool {
@@ -221,6 +232,7 @@ pub fn holds_heading<T: Tree>(tree: &T, node: T::Node) -> bool {
 
 struct Walk<N> {
     headings: Vec<N>,
+    subtitle: Option<N>,
     unplaced: bool,
     leading: Vec<N>,
     trailing: Vec<N>,
@@ -268,6 +280,9 @@ impl<N: Copy + PartialEq> Walk<N> {
             } else if facts & fact::STATUS != 0 && !holds_heading(tree, child) {
                 self.place(child);
             } else {
+                if !self.headings.is_empty() && facts & fact::PLAIN_TEXT != 0 {
+                    self.subtitle.get_or_insert(child);
+                }
                 self.unplaced |= facts & fact::BOX == 0;
                 self.walk(tree, child, back_is_platforms);
             }
@@ -282,12 +297,16 @@ pub fn header_shape<T: Tree>(
     route: T::Node,
     back_is_platforms: bool,
 ) -> Option<HeaderShape<T::Node>> {
-    let header = tree.children(route).into_iter().next()?;
-    if tree.facts(header) & fact::HEADER == 0 {
+    let (header, facts) = tree.children(route).into_iter().find_map(|node| {
+        let facts = tree.facts(node);
+        (facts & fact::METADATA == 0).then_some((node, facts))
+    })?;
+    if facts & fact::HEADER == 0 {
         return None;
     }
     let mut walk = Walk {
         headings: Vec::new(),
+        subtitle: None,
         unplaced: false,
         leading: Vec::new(),
         trailing: Vec::new(),
@@ -320,6 +339,7 @@ pub fn header_shape<T: Tree>(
     Some(HeaderShape {
         header,
         heading,
+        subtitle: walk.subtitle,
         level,
         leading: walk.leading,
         trailing: walk.trailing,

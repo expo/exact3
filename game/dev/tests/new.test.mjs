@@ -283,6 +283,10 @@ describe('new refuses before it writes, and a refusal leaves nothing behind', ()
     assert.deepEqual(deliveries(member, allowance).map(args => args.slice(0, 2)), [['--game', 'game/starter/2d'], ['--game', 'game/starter/2d']]);
     assert.deepEqual(JSON.stringify(await selectGame(deliveries(member)[0])), JSON.stringify(await selectGame(['--game', 'starter-2d'])), 'which the build reads as the page it reads by name');
     assert.deepEqual(deliveries(own, allowance).map(args => args.toSpliced(2, 2)), [['--game', own.dir, ...allowance, '--check', '--record'], ['--game', own.dir, '--check', '--record']]);
+    for (const game of [member, own]) for (const adapter of ['hardware', 'software']) {
+      const check = ['--webgpu', adapter];
+      assert.deepEqual(deliveries(game, allowance, check), deliveries(game, allowance).map(args => [...args, ...check]));
+    }
   });
 
   test('ship builds its second delivery on the engine\'s pinned nightly by name, whatever toolchain the environment names', async () => {

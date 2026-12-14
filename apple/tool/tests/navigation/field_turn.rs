@@ -1440,8 +1440,19 @@ fn rotated_viewport_precedes_scroll_report() -> Result<()> {
                         .map(|byte| u8::try_from(byte.as_u64().unwrap()).unwrap())
                         .collect();
                     assert_eq!(target["value_count"], bytes.len());
-                    let delivered = std::str::from_utf8(&bytes).unwrap().parse::<f64>().unwrap();
-                    assert!((delivered - offset).abs() < 0.001, "{observed}");
+                    let (delivered, maximum) = std::str::from_utf8(&bytes)
+                        .unwrap()
+                        .split_once('/')
+                        .unwrap();
+                    for (value, expected) in [
+                        (delivered, offset),
+                        (maximum, report["maximum"].as_f64().unwrap()),
+                    ] {
+                        assert!(
+                            (value.parse::<f64>().unwrap() - expected).abs() < 0.001,
+                            "{observed}"
+                        );
+                    }
                     if !excess {
                         assert_eq!(turns.len(), 1, "{turns:?}");
                     }

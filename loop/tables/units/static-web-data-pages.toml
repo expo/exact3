@@ -21,6 +21,7 @@ paths = [
   "apps",
   "contract/reference/docs/recipes/corner-overlay.md",
   "contract/tests/fixtures/account/app.json",
+  "engine/core-engine/tests/support/pages.rs",
   "kernel/tables/schema.json",
   "plan/tables/format.json",
 ]

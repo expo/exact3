@@ -19,6 +19,46 @@ final class SceneImageView: UIImageView {
       if firstImageAnimation == nil { layer.removeAnimation(forKey: "exact.firstImage") }
     }
   }
+  weak var edgeBinding: NSLayoutConstraint?
+  private var backdrop: (UIView, UIImageView)?
+  var imageEdges: UInt32 = 0 {
+    didSet { if imageEdges != oldValue { remountEdges() } }
+  }
+  override var preferredSymbolConfiguration: UIImage.SymbolConfiguration? {
+    didSet { backdrop?.1.preferredSymbolConfiguration = preferredSymbolConfiguration }
+  }
+  override var image: UIImage? {
+    get { backdrop?.1.image ?? super.image }
+    set {
+      if let backdrop { backdrop.1.image = newValue } else { super.image = newValue }
+    }
+  }
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if imageEdges != 0 && (window == nil || backdrop == nil) { remountEdges() }
+  }
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    if imageEdges != 0 { remountEdges() }
+  }
+  private func remountEdges() {
+    let bitmap = image
+    backdrop?.0.removeFromSuperview()
+    backdrop = mountImageEdges(self, imageEdges)
+    backdrop?.1.preferredSymbolConfiguration = preferredSymbolConfiguration
+    if backdrop != nil { super.image = nil }
+    image = bitmap
+    updateMode()
+  }
+
+  #if VECTORS
+    weak var templateCatalogue: VectorCatalogue?
+    private func template(_ size: CGSize) -> UIImage? {
+      templateCatalogue?.templateImage(
+        source, points: max(17, size.width, size.height),
+        scale: max(1, traitCollection.displayScale))
+    }
+  #endif
   private weak var loader: ImageLoader?
   private var interest: (URL, UUID)?
   private var assetInterest: (NSString, UUID)?
@@ -29,6 +69,7 @@ final class SceneImageView: UIImageView {
   private var lazyLoading = false
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
+  var loadedKind: UInt32 { kind }
   private var pixels = CGSize.zero, natural = CGSize.zero
   private var loadPriority: ImagePriority = .visible
   var renewed = false
@@ -69,6 +110,8 @@ final class SceneImageView: UIImageView {
   /// previous source, so the entering item asks as a new view asks. The leaving item's request
   /// and natural-size callback are dropped by identity.
   func resetRecycledImage() {
+    preferredSymbolConfiguration = nil
+    imageEdges = 0
     recycledImage = true
     firstImageAnimation = nil
     frame = .zero
@@ -113,17 +156,15 @@ final class SceneImageView: UIImageView {
     if firstImageAnimation != nil { layer.removeAnimation(forKey: "exact.firstImage") }
     (source, image, pixels, natural) = ("", nil, .zero, .zero)
   }
-  #if NAVIGATION
-    func retireImage(keepingDisplay: Bool) {
-      if !keepingDisplay {
-        cancelImage()
-        return
-      }
-      cancelImageRequest()
-      loader = nil
-      onNatural = nil
+  func retireImage(keepingDisplay: Bool) {
+    if !keepingDisplay {
+      cancelImage()
+      return
     }
-  #endif
+    cancelImageRequest()
+    loader = nil
+    onNatural = nil
+  }
   private func cancelImageRequest() {
     if !source.isEmpty { notifyImageMountRemoved(cancelled: interest != nil) }
     identity = UUID()
@@ -179,7 +220,11 @@ final class SceneImageView: UIImageView {
       }
       if source.isEmpty { onNatural?(nil) }
       if kind == 2 {
-        image = UIImage(systemName: source)
+        #if VECTORS
+          image = template(initialSize ?? bounds.size) ?? UIImage(systemName: source)
+        #else
+          image = UIImage(systemName: source)
+        #endif
         if image == nil {
           NSLog(
             "Exact refused image: unknown system symbol %@; choose an installed system symbol",
@@ -198,7 +243,11 @@ final class SceneImageView: UIImageView {
     }
   }
   override func layoutSubviews() {
+    if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
     super.layoutSubviews()
+    #if VECTORS
+      if kind == 2, let resized = template(bounds.size), image !== resized { image = resized }
+    #endif
     if kind != 2 { requestIfSized(false, in: bounds.size) }
     updateMode()
   }
@@ -214,7 +263,8 @@ final class SceneImageView: UIImageView {
     default: mode = .scaleToFill
     }
     if contentMode != mode { contentMode = mode }
-    let clip = fit == 3 || fit == 4 || hasCornerClip
+    if let backdrop, backdrop.1.contentMode != mode { backdrop.1.contentMode = mode }
+    let clip = ((fit == 3 || fit == 4) && backdrop == nil) || hasCornerClip
     if clipsToBounds != clip { clipsToBounds = clip }
   }
   private func requestIfSized(_ changed: Bool, in points: CGSize) {
@@ -295,3 +345,6 @@ final class SceneImageView: UIImageView {
     }
   #endif
 }
+
+@MainActor @inline(__always)
+func mountImageEdges<T: UIView>(_: T, _: UInt32) -> (UIView, UIImageView)? { nil }

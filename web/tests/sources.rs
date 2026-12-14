@@ -11,6 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "support/bun.rs"]
+mod bun;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -171,7 +174,7 @@ component App
   resource result = load() as shape enum<"open","closed">
   view
     column
-      text result testId="answer"
+      text result.toString() testId="answer"
       text (match failure(result) { case some(f) => f.code, case none => "none" }) testId="failure"
 "#;
     let list = r#"type Row = {
@@ -233,6 +236,45 @@ fn enum_publications_match_native_decoding() {
 }
 
 #[test]
+fn decoded_count_renders_outer_and_inner_scalar_items() {
+    let source = r#"source fetched() -> number:
+  url "https://typed.example/count"
+component App:
+  resource count = fetched() as shape number else empty()
+  view:
+    column testId="pairs":
+      for i in range(count) key=i:
+        column:
+          for flag in [false, true] key=(flag ? "yes" : "no"):
+            text `row ${i}: ${flag}`
+"#;
+    let expected = engine(source, "2", 200, &["pairs".into()]);
+    assert_eq!(
+        expected["pairs"],
+        "row 0: falserow 0: truerow 1: falserow 1: true"
+    );
+    for development in [false, true] {
+        let html = build_mode(source, development);
+        assert_eq!(page(&html, "2")["pairs"], expected["pairs"]);
+    }
+}
+
+fn recipe_publications() -> serde_json::Value {
+    let mut pages = serde_json::Map::new();
+    for name in ["after-a-write", "fetch-loading-error"] {
+        let guide = root().join(format!("contract/reference/docs/recipes/{name}.md"));
+        let text = std::fs::read_to_string(guide).unwrap();
+        let (_, block) = text.split_once("```contract\n").expect("Contract example");
+        let (source, _) = block.split_once("\n```").expect("closing fence");
+        pages.insert(
+            name.into(),
+            json!([build(source), build_mode(source, true)]),
+        );
+    }
+    pages.into()
+}
+
+#[test]
 #[ignore = "hourly: sources table matches engine"]
 fn sources_table_matches_engine() {
     let s = source();
@@ -246,7 +288,7 @@ fn sources_table_matches_engine() {
     if let Some(path) = std::env::var_os("EXACT_SOURCES_CASES_OUT") {
         let refusal = engine(&s, "{\"private\":\"hidden\"}", 403, &["failure".into()]);
         let cases = json!({"html":html,"rows":body,"engine":expected,"refusal":refusal,
-            "enums":enum_publications()});
+            "enums":enum_publications(),"recipes":recipe_publications()});
         std::fs::write(path, cases.to_string()).unwrap();
     }
     if std::env::var("EXACT_SOURCES_RECORD").as_deref() == Ok("1") {
@@ -591,10 +633,7 @@ if (!errors.some(e => e.includes('exact: unhandled resource failure [shape]') &&
 }}
 "#
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &harness])
-        .output()
-        .unwrap();
+    let output = bun::run(&harness);
     assert!(
         output.status.success(),
         "bun check failed: {}",

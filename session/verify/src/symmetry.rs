@@ -367,7 +367,7 @@ fn scan_stmts(
                     );
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
 }

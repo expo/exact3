@@ -208,6 +208,13 @@ pub(super) fn capture_count(action: &Action) -> usize {
         .count()
 }
 
+pub(super) fn captures(c: &Component) -> Option<std::sync::Arc<[usize]>> {
+    c.actions
+        .iter()
+        .any(|a| capture_count(a) > 0)
+        .then(|| c.actions.iter().map(capture_count).collect())
+}
+
 impl Scope {
     pub(super) fn action_captures(&self, target: Ref) -> usize {
         match target {
@@ -260,7 +267,9 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
             Vec::new()
         }
         Stmt::Send { args, .. } | Stmt::Command { args, .. } => args.iter().collect(),
-        Stmt::Call { .. } | Stmt::Refresh { .. } => Vec::new(),
+        Stmt::Call { .. } | Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
+            Vec::new()
+        }
     };
     exprs.into_iter().find_map(|e| {
         let (name, span) = inside(e, scope, shapes)?;
@@ -542,7 +551,9 @@ fn has_call(body: &[Stmt]) -> bool {
         | Stmt::Assign { .. }
         | Stmt::Command { .. }
         | Stmt::Send { .. }
-        | Stmt::Refresh { .. } => false,
+        | Stmt::Refresh { .. }
+        | Stmt::More { .. }
+        | Stmt::Retry { .. } => false,
     })
 }
 
@@ -823,7 +834,7 @@ fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Opt
         return None;
     }
     let global = |candidate: &str| {
-        matches!(candidate, "pending" | "failed" | "failure" | "current")
+        contract_syntax::scope::STATUS_CALLS.contains(&candidate)
             || (candidate == "path" && shapes.routes.is_some())
             || shapes.fns.contains_key(candidate)
             || super::Stdlib::from_name(candidate)
@@ -834,7 +845,8 @@ fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Opt
         .keys()
         .map(String::as_str)
         .chain(super::Stdlib::ALL.iter().map(|f| f.name()))
-        .chain(["pending", "failed", "failure", "current", "path"]);
+        .chain(contract_syntax::scope::STATUS_CALLS.iter().copied())
+        .chain(["path"]);
     let mut found = None;
     for candidate in names {
         if !one_spelling_edit(name.as_bytes(), candidate.as_bytes()) || !global(candidate) {

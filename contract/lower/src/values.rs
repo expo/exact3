@@ -171,7 +171,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::OutOfRange { .. } => "out of the row's range".into(),
         StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
         StyleValueError::BadShapeOutside { .. } => "expected none, circle(), ellipse(), inset() with one round radius, or polygon() with at most 64 vertices; lengths are points/px or percentages".into(),
-        StyleValueError::BadClipPath { .. } => "expected none or path() with explicit absolute M/L/Q/C/Z commands and separated finite coordinates".into(),
+        StyleValueError::BadClipPath { .. } => "expected none, a CSS basic shape (inset, circle, ellipse, polygon), a local url(#id), or path() with valid SVG path data".into(),
         StyleValueError::BadAspectRatio { .. } => "expected auto, a ratio (`16 / 9`, or a number), or both (`auto 4 / 3`); numbers are nonnegative".into(),
         StyleValueError::BadBackgroundImage { .. } => "expected none, or up to four of linear-gradient(…), radial-gradient(…) and conic-gradient(…)".into(),
         StyleValueError::BadMaskImage { .. } => "expected none, or one linear-gradient(…), radial-gradient(…) or conic-gradient(…)".into(),
@@ -354,7 +354,14 @@ impl crate::Lowerer<'_> {
         fonts: &[FontUse],
         scope: &Scope,
     ) -> Result<(), LowerError> {
-        check_style_value(&self.cx, a, rows, ty, fonts, scope, &self.types.shapes)
+        let check = |attr: &Attr| {
+            check_style_value(&self.cx, attr, rows, ty, fonts, scope, &self.types.shapes)
+        };
+        check(a)?;
+        if matches!(rows.first(), Some(StyleId::RowGap | StyleId::ColumnGap)) && ty.is_string() {
+            self.check_gap_results(a, check)?;
+        }
+        Ok(())
     }
 }
 pub(crate) fn check_style_value(
@@ -366,6 +373,12 @@ pub(crate) fn check_style_value(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
+    if a.name == "-exact-safe-area-ignore" {
+        return match &a.value {
+            Expr::Str(s, _) if exact_kernel_style::safe_area::Ignore::parse(s).is_some() => Ok(()),
+            _ => err("lower-attr-value", "`-exact-safe-area-ignore` takes distinct literal regions (container, keyboard) and edges (top, right, bottom, left), with `align bottom` only after a bottom-only request", a.span),
+        };
+    }
     // A pin names the design's axes, which the runner resolves (LLP 1121 D5).
     let syntax = row_syntax(rows);
     if syntax == StyleSyntax::ModePins {
@@ -484,10 +497,14 @@ fn style_value(
             }
             // @ref LLP 1081 D5 — `--exact-*` names are the web host's own,
             // but for the safe area an author reads (LLP 1123 D9).
-            let read = ["top", "right", "bottom", "left"]
-                .map(|edge| format!("{}{edge}", exact_kernel_style::style::env::LOCAL_PREFIX));
-            let others = read.iter().fold(v.clone(), |v, name| v.replace(name, ""));
-            if others.to_ascii_lowercase().contains("--exact-") {
+            if v.to_ascii_lowercase()
+                .match_indices("--exact-")
+                .any(|(i, _)| {
+                    let suffix = &v[i + 2..];
+                    let end = suffix.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+                    !crate::var_tokens::host_property(&suffix[..end.unwrap_or(suffix.len())])
+                })
+            {
                 return err(
                     "lower-attr-value",
                     format!("`--exact-*` names are the host's own; write the author's `-exact-` name: `{}=\"{v}\"`", a.name),
@@ -1030,6 +1047,11 @@ pub(crate) fn check_prop_value(
     if let PropSyntax::Media(kind) = syntax {
         media::check(kind, name, value, span)?;
     }
+    if prop == PropId::SafeAreaExtend
+        && !matches!(value, Expr::Str(s, _) if exact_kernel_style::Direction::Ltr.image_edges(s).is_some())
+    {
+        return err("lower-attr-value", "`-exact-safe-area-extend` takes a literal list of distinct edges (top, end, bottom, start) or none", span);
+    }
     if let PropSyntax::ImageHint(allowed) = syntax {
         crate::images::check_value(prop, allowed, value, span)?;
     }
@@ -1135,6 +1157,13 @@ pub(crate) fn check_prop_value(
     }
     // @ref LLP 1116.004 D1.2, LLP 1116.006 D2 — a stack's split on a wide window: off, or the list column's
     // width; or, on a box in the root route, the detail pane's placeholder.
+    if syntax == PropSyntax::SplitWidth && matches!(value, Expr::Str(s, _) if s == "split") {
+        return err(
+            "lower-attr-value",
+            r#"`navigationSplit="split"` needs the keyed pane of a root route in a `stack` loop under a navigation `main` with `navigationBack`. Declare `split` on the parent route to use a different view structure."#,
+            span,
+        );
+    }
     if syntax == PropSyntax::SplitWidth
         && matches!(value, Expr::Str(s, _) if s != "none" && s != "placeholder" && !s.parse::<f64>().is_ok_and(|w| w.is_finite() && w > 0.0))
     {

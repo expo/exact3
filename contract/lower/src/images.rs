@@ -24,10 +24,16 @@ pub(crate) fn check_tag(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
     if tag != "image" {
         #[cfg(test)]
         let hint = tests::lookup(tests::Caller::CheckTag, hint);
-        if let Some(a) = attrs.iter().find(|a| hint(&a.name).is_some()) {
+        if let Some(a) = attrs
+            .iter()
+            .find(|a| hint(&a.name).is_some() || a.name == "-exact-safe-area-extend")
+        {
             return err(
                 "lower-attr-tag",
-                format!("`{}` belongs to `image`; put the hint on an image", a.name),
+                format!(
+                    "`{}` belongs to `image`; put the attribute on an image",
+                    a.name
+                ),
                 a.span,
             );
         }

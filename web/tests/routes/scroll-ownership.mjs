@@ -6,8 +6,9 @@ import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {tool} from '../../../tools/browser/paths.mjs';
 import {site} from '../routed-turn-differential/browser.mjs';
+import {countDoors} from '../route-loading/literal-browser.mjs';
 import {once} from '../support/differential.mjs';
-import {coldEntryTests, coldLinkPlacement} from './scroll-ownership/cold-link.mjs';
+import {coldEntryTests, coldLinkPlacement, deferredRefusal} from './scroll-ownership/cold-link.mjs';
 
 const modes = ['development', 'release'];
 const detailBackCheck = 'Detail restores to the origin after a link before its reset frame';
@@ -91,6 +92,13 @@ function installProbe() {
     }
     return () => windowWrites.length + paneWrites;
   }
+  function countRowReads(caller, record) {
+    const children = Object.getOwnPropertyDescriptor(Element.prototype, 'children');
+    Object.defineProperty(Element.prototype, 'children', {...children, get() {
+      if (this.dataset.testid?.startsWith('ordinary-') && new Error().stack.includes(caller)) record();
+      return children.get.call(this);
+    }});
+  }
   function countRootRefusals() {
     const errors = [], native = window.Error;
     window.Error = new Proxy(native, {apply(target, receiver, args) {
@@ -100,7 +108,7 @@ function installProbe() {
     return errors;
   }
   window.scrollProbe = {node, click, read, set, settle, finished, hold, release,
-    countWindowWrites, countPositionWrites, countRootRefusals,
+    countWindowWrites, countPositionWrites, countRootRefusals, countRowReads,
     placementFrames: () => placementFrames,
     browserFrame: () => new Promise(resolve => request(resolve))};
 }
@@ -631,14 +639,7 @@ async function placementWork(page, {rows, count}) {
     const present = document.querySelectorAll('[data-testid^="ordinary-"]').length;
     const work = {task:0, frame:0, quiet:0};
     let phase = 'task';
-    if (count) {
-      const children = Object.getOwnPropertyDescriptor(Element.prototype, 'children');
-      Object.defineProperty(Element.prototype, 'children', {...children, get() {
-        if (this.dataset.testid?.startsWith('ordinary-') &&
-            new Error().stack.includes('routeScrollers')) work[phase]++;
-        return children.get.call(this);
-      }});
-    }
+    if (count) scrollProbe.countRowReads('routeScrollers', () => work[phase]++);
     set(600);
     node('scroller').scrollTop = 320;
     hold();
@@ -893,64 +894,6 @@ async function postWriteRefusal(page, mode, wheel) {
   return [trace.task, trace.settled];
 }
 
-async function deferredRefusal(page, {dir, regions}, seed) {
-  assert.ok(regions?.templates.other, 'the publication emits the deferred destination');
-  const reply = Promise.withResolvers();
-  await page.route('**/regions/*.js', async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === regions.templates.other) {
-      await reply.promise;
-      return route.fulfill({status:404});
-    }
-    if (seed && path === regions.continuation) {
-      const handler = "async handler(){traversing='link';try{await regionLoad(routeURL(destination).row.name);";
-      const source = readFileSync(join(dir, path), 'utf8');
-      const body = once(source, handler,
-        "async handler(){traversing='link';try{" + earlyReset + 'await regionLoad(routeURL(destination).row.name);');
-      return route.fulfill({body, contentType:'text/javascript'});
-    }
-    return route.fulfill({path:join(dir, path), contentType:'text/javascript'});
-  });
-  try {
-    await page.evaluate(() => scrollProbe.click('open'));
-    await page.getByTestId('item').waitFor();
-    const transfer = page.waitForRequest('**' + regions.templates.other, {timeout:5000});
-    await page.evaluate(async () => {
-      const {click, node, set, hold, settle} = scrollProbe;
-      await settle();
-      set(600);
-      node('pane').scrollTop = 320;
-      const entries = () => navigation.entries().map(entry => [entry.key, entry.getState()]);
-      scrollProbe.beforeDeferred = JSON.stringify([location.pathname, navigation.currentEntry.key, entries()]);
-      scrollProbe.deferredEntries = entries;
-      navigation.addEventListener('navigateerror', event => { window.failedTransfer = event.message; }, {once:true});
-      hold();
-      click('deferred');
-    });
-    await transfer;
-    const task = await page.evaluate(() => {
-      const pane = scrollProbe.node('pane');
-      const offsets = [scrollY, pane.scrollTop];
-      pane.dispatchEvent(new WheelEvent('wheel', {bubbles:true}));
-      return offsets;
-    });
-    reply.resolve();
-    await page.waitForFunction(() => !!window.failedTransfer, undefined, {polling:20});
-    const settled = await page.evaluate(async () => {
-      const {node, release, settle} = scrollProbe;
-      release();
-      await settle();
-      const current = JSON.stringify([location.pathname, navigation.currentEntry.key, scrollProbe.deferredEntries()]);
-      return {error:window.failedTransfer, view:node('item')?.textContent, window:scrollY, pane:node('pane').scrollTop,
-        unchanged:current === scrollProbe.beforeDeferred};
-    });
-    assert.match(settled.error, /Region HTTP 404/);
-    assert.equal(settled.view, 'Item', 'the failed delivery leaves the current view');
-    assert.ok(settled.unchanged, 'failed precommit keeps the address, entries and saved records');
-    return {task, settled:[settled.window, settled.pane]};
-  } finally { reply.resolve(); }
-}
-
 async function retainedTabWork(page, {rows, count}) {
   return page.evaluate(async ({rows, count}) => {
     const {click, node, settle, hold, release} = scrollProbe;
@@ -969,12 +912,9 @@ async function retainedTabWork(page, {rows, count}) {
         if (this === pane && new Error().stack.includes('routeScrollReset')) work[phase]++;
         return parent.get.call(this);
       }});
-      const children = Object.getOwnPropertyDescriptor(Element.prototype, 'children');
-      Object.defineProperty(Element.prototype, 'children', {...children, get() {
-        if (phase === 'task' && this.dataset.testid?.startsWith('ordinary-') &&
-            new Error().stack.includes('routeScrollRestore')) work.ordinary++;
-        return children.get.call(this);
-      }});
+      scrollProbe.countRowReads('routeScrollRestore', () => {
+        if (phase === 'task') work.ordinary++;
+      });
     }
     hold();
     const start = performance.now();
@@ -1051,7 +991,8 @@ export function scrollOwnershipAwaited(rows) {
 }
 
 export function scrollOwnershipTests({test, afterAll}) {
-  let root, host;
+  let root, host, publicationError;
+  const literalFixtures = ['apple-appearance', 'literal-store', 'literal-link'];
   const browsers = new Map();
   const deliveries = new Map();
   afterAll(async () => {
@@ -1060,24 +1001,30 @@ export function scrollOwnershipTests({test, afterAll}) {
     if (root) rmSync(root, {recursive:true, force:true});
   });
 
+  function ensurePublished() {
+    if (host) return;
+    if (publicationError) throw publicationError;
+    try { publish(); } catch (error) {
+      publicationError = error;
+      throw error;
+    }
+  }
+
   function publish() {
     const repo = resolve(import.meta.dir, '../../..');
     const exact = tool(repo, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
     root = mkdtempSync(join(tmpdir(), 'exact-scroll-ownership-'));
-    const fixtures = new Set([...asserted, ...taskPlacement, ...placementChecks].map(([, fixture]) => fixture));
-    fixtures.add('receipt');
-    fixtures.add('receipt-window-only');
-    fixtures.add('deferred-refusal');
-    fixtures.add('fallback-back');
-    fixtures.add('split-handler');
-    for (const rows of [8,64]) fixtures.add('cold-link-placement-'+rows);
-    for (const fixture of ['apple-appearance', 'literal-store', 'literal-link']) fixtures.add(fixture);
+    const fixtures = new Set([
+      ...[...asserted, ...taskPlacement, ...placementChecks].map(([, fixture]) => fixture),
+      'receipt', 'receipt-window-only', 'deferred-refusal', 'fallback-back', 'split-handler',
+      'cold-link-placement-8', 'cold-link-placement-64', ...literalFixtures,
+    ]);
     for (const fixture of fixtures) {
       const coldLink = fixture.startsWith('cold-link-placement');
       const coldRows = coldLink ? Number(fixture.slice('cold-link-placement'.length + 1)) : 0;
       const deferred = fixture === 'deferred-refusal' || coldLink;
       const appearance = fixture === 'apple-appearance';
-      const app = appearance ? join(repo, 'apps', fixture) : join(root, fixture);
+      const app = appearance ? join(repo, 'apps/web-fixture/routes/appearance') : join(root, fixture);
       if (!appearance) {
         mkdirSync(app);
         copyFileSync(join(import.meta.dir, 'history-app.json'), join(app, 'app.json'));
@@ -1091,27 +1038,27 @@ export function scrollOwnershipTests({test, afterAll}) {
           const split = readFileSync(join(import.meta.dir, 'scroll-ownership', 'fallback-back.contract'), 'utf8');
           const source = once(once(once(once(split,
             '  home "/"', '  tab home "/"'),
-            'component FallbackBack', '  tab other "/other" render=build\ncomponent FallbackBack'),
-            '  view\n    main', `  action other
+            'component FallbackBack:', '  tab other "/other" render=build\ncomponent FallbackBack:'),
+            '  view:\n    main', `  action other:
     nav = select(nav, "other")
-  action follow(url: string)
-    if url == "/second"
+  action follow(url: string):
+    if url == "/second":
       nav = back(nav)
-    else
+    else:
       nav = go(nav, url)
-  view
-    main navigate=follow`), '      button press=previous', `      row role="tablist"
-        button role="tab" aria-controls="panel-home" testId="home-tab"
+  view:
+    main navigate=follow`), '      button press=previous', `      row role="tablist":
+        button role="tab" aria-controls="panel-home" testId="home-tab":
           text "Home"
-        button role="tab" aria-controls="panel-other" press=other testId="other-tab"
+        button role="tab" aria-controls="panel-other" press=other testId="other-tab":
           text "Other"
       button press=previous`);
-          const stack = '      for visit in stack(nav) key=visit.id\n';
+          const stack = '      for visit in stack(nav) key=visit.id:\n';
           const rows = source.slice(source.indexOf(stack) + stack.length).trimEnd().split('\n');
           writeFileSync(contract, once(source, stack + rows.join('\n'), [
-            '      for tab in nav.tabs key=tab.name',
-            '        column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0',
-            '          for visit in tab.stack key=visit.id',
+            '      for tab in nav.tabs key=tab.name:',
+            '        column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0:',
+            '          for visit in tab.stack key=visit.id:',
             ...rows.map(row => '    ' + row),
           ].join('\n')));
         } else if (coldRows) {
@@ -1135,17 +1082,23 @@ export function scrollOwnershipTests({test, afterAll}) {
     host = site(root);
   }
 
-  async function observe(fixture, entry, journey, engine, mode, seed, mutate) {
-    if (!host) publish();
+  async function observe(fixture, entry, journey, engine, mode, seed, change) {
+    ensurePublished();
     if (!browsers.has(engine)) browsers.set(engine, suiteBrowser(engine));
     const context = await (await browsers.get(engine)).newContext({viewport:{width:1100, height:850}});
-    const served = host.open({fixture, mode, entry, mutate, fault:mutate?.name});
+    const chunk = change?.seal && change;
+    const served = host.open({fixture, mode, entry, ...(chunk ? {editDocument:chunk.seal} : {mutate:change})});
     try {
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.addInitScript(installProbe);
+      if (chunk) await page.route('**' + chunk.path, route =>
+        route.fulfill({body:chunk.body, contentType:'text/javascript'}));
+      const press = deliveries.get(fixture)?.regions.press && mode === 'release';
+      if (press) await page.addInitScript(countDoors);
       assert.equal((await page.goto(served.url)).status(), 200);
+      if (press) await page.waitForFunction(() => self.doors > 0, null, {timeout:5000});
       await page.evaluate(() => scrollProbe.settle());
       const result = await journey(page, seed);
       assert.deepEqual(errors, []);
@@ -1219,17 +1172,22 @@ export function scrollOwnershipTests({test, afterAll}) {
     }
     const retainedLaw = 'a retained scroller has one ownership consideration per pass and task placement reads zero ordinary rows';
     const retainedWork = {task:1,frame:1,ordinary:0};
+    const retainedOffset = 'the returning tab keeps its mounted pane at its offset';
     const checkRetained = async mutate => {
       const actual = await observe('receipt', '/', page => retainedTabWork(page, {rows, count}),
         'chromium', mode, false, mutate);
-      assert.deepEqual([actual.span,actual.task,actual.settled,actual.same], [rows,320,320,true],
-        'the returning tab keeps its mounted pane at its offset');
+      assert.deepEqual([actual.span,actual.task,actual.settled,actual.same], [rows,320,320,true], retainedOffset);
       if (count) {
         assert.deepEqual(actual.work, retainedWork, retainedLaw);
         console.info('ROUTE_RETAINED_PLACEMENT_WORK', {rows, ...actual.work, taskMs:actual.taskMs, ms:actual.elapsed});
       }
     };
     test(label('retained-work-' + rows, 'chromium', mode), () => checkRetained(), 30_000);
+    if (mode === 'release') {
+      const omitColdMount = source => once(source, 'routeScrollAdd(node);if(row.keep)', 'if(row.keep)');
+      test(label('seed-retained-mount-' + rows, 'chromium', mode), () => seededFailure(
+        () => checkRetained(omitColdMount), retainedOffset, [rows,0,0,true], [rows,320,320,true]), 30_000);
+    }
     if (count) {
       test(label('seed-retained-work-' + rows, 'chromium', mode), () => seededFailure(
         () => checkRetained(seedRetainedRead), retainedLaw, {task:2,frame:2,ordinary:0}, retainedWork), 30_000);
@@ -1269,20 +1227,22 @@ export function scrollOwnershipTests({test, afterAll}) {
       () => check(seedSplitIdentity), assertion, [true,500], [true,0]), 30_000);
   }
   const checkDeferred = async seed => {
-    const trace = await observe('deferred-refusal', '/', page => deferredRefusal(page, deliveries.get('deferred-refusal'), seed),
-      'chromium', 'release');
+    ensurePublished();
+    const trace = await deferredRefusal(observe, deliveries.get('deferred-refusal'), seed, earlyReset);
     assert.deepEqual(trace, {task:[600,320], settled:[600,320]}, deferredCheck);
   };
   test(label('deferred-refusal', 'chromium', 'release'), () => checkDeferred(), 30_000);
   coldEntryTests({test, label, observe, prepare() {
-    if (!host) publish();
+    ensurePublished();
     return {root, publication:deliveries.get('cold-link-placement'), work:deliveries};
   }});
   test(label('seed-deferred-refusal', 'chromium', 'release'), () => seededFailure(
     () => checkDeferred(true), deferredCheck, {task:[0,0], settled:[0,0]}, {task:[600,320], settled:[600,320]}), 30_000);
+  test(label('seed-deferred-failure-frame', 'chromium', 'release'), () => seededFailure(
+    () => checkDeferred('failure'), deferredCheck, {task:[600,320], settled:[0,0]}, {task:[600,320], settled:[600,320]}), 30_000);
 
   for (const engine of engines) for (const mode of modes) {
-    for (const fixture of ['apple-appearance', 'literal-store', 'literal-link']) {
+    for (const fixture of literalFixtures) {
       const name = 'route-selection-' + fixture;
       const selected = fixture !== 'apple-appearance';
       const assertion = 'the publication selects task placement only for plans with route input or writes';

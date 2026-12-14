@@ -246,10 +246,10 @@ fn check_lazy_empty(eager: bool) -> Result<(), String> {
 
 fn check_lazy_drawn(eager: bool) -> Result<(), String> {
     let (first, second) = drawn_solid_pipelines(eager);
-    // 9 eager base pipelines (sockets) + 2 lazy drawn (lit_opaque_sun + depth) + 12 Post::new().lit() = 23.
-    if first != 23 {
+    // 9 eager base pipelines (sockets) + 2 lazy drawn (lit_opaque_sun + depth) + 1 drawn Post::new().lit() step = 12.
+    if first != 12 {
         return Err(format!(
-            "single-solid socket scene expected 23 pipelines on first frame, got {first}"
+            "single-solid socket scene expected 12 pipelines on first frame, got {first}"
         ));
     }
     if second != 0 {
@@ -260,10 +260,10 @@ fn check_lazy_drawn(eager: bool) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let (m_first, m_second) = drawn_model_pipelines(eager);
-        // 4 eager base pipelines (models) + 2 lazy drawn (model lit_opaque_sun + model depth) + 12 Post::new().lit() = 18.
-        if m_first != 18 {
+        // 4 eager base pipelines (models) + 2 lazy drawn (model lit_opaque_sun + model depth) + 1 drawn Post::new().lit() step = 7.
+        if m_first != 7 {
             return Err(format!(
-                "single-model scene expected 18 pipelines on first frame, got {m_first}"
+                "single-model scene expected 7 pipelines on first frame, got {m_first}"
             ));
         }
         if m_second != 0 {
@@ -297,5 +297,5 @@ fn seeded_eager_3d_pipelines_are_refused() {
     assert!(empty_err.contains("eager pipelines"), "{empty_err}");
     let drawn_err = check_lazy_drawn(true)
         .expect_err("SolidsFault::EagerPipelines must fail the drawn lazy pipeline law");
-    assert!(drawn_err.contains("expected 23 pipelines"), "{drawn_err}");
+    assert!(drawn_err.contains("expected 12 pipelines"), "{drawn_err}");
 }

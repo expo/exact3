@@ -3,7 +3,7 @@
 //!
 //! Compiled out of release `wasm32` builds (`0 B` in shipping web deliveries, `P9`).
 
-use crate::core::{AdoptOutcome, Content, ForkBudget, InputEvent, InputKind, Player, PointerPhase};
+use crate::core::{AdoptOutcome, Content, ForkBudget, InputEvent, InputKind, Player};
 use crate::{held, refusal, stated, Origin, Refusal, Renderer, Seed, Session, ViewStorage};
 use exact_game_core::Identity;
 use exact_gpu_device::Format;
@@ -341,11 +341,10 @@ impl<V: ViewStorage> Session<V> {
                         InputKind::Released(name)
                     }
                     InputKind::Axis(name, _) => InputKind::Axis(name, [0.0; 2]),
-                    InputKind::Pointer(mut pointer) => {
-                        pointer.phase = PointerPhase::Cancel;
-                        InputKind::Pointer(pointer)
-                    }
-                    _ => continue,
+                    other => match other.cancelled_pointer() {
+                        Some(cancel) => cancel,
+                        None => continue,
+                    },
                 };
                 s.queue(InputEvent {
                     at,

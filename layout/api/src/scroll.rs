@@ -8,11 +8,11 @@ type U = LayoutUnit;
 const Z: U = U::ZERO;
 
 impl Overflow {
-    /// Compute the two axes together before sizing any box.
+    /// A scrollable axis turns visible overflow on the other axis into
+    /// automatic overflow. An explicitly clipped axis stays non-scrollable.
     pub fn computed_pair([inline, block]: [Self; 2]) -> [Self; 2] {
         let compute = |axis, other: Self| match axis {
             Self::Visible if other.is_scrollable() => Self::Auto,
-            Self::Clip if other.is_scrollable() => Self::Hidden,
             _ => axis,
         };
         [compute(inline, block), compute(block, inline)]

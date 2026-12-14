@@ -4,7 +4,6 @@ import {readFileSync,mkdtempSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {createServer} from 'node:http';
-import {chromium} from 'playwright-core';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {documentFor} from './routes-publication.mjs';
 const root=resolve(import.meta.dir,'../..');
@@ -26,7 +25,7 @@ test('requests match the engine over native fetch and refuse every retained seed
   const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','sources-requests','requests_match_engine','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_REQUESTS_ORIGIN:server.url.origin,EXACT_REQUESTS_RECORD:resolve(dir,'oracle.json')},stdout:'inherit',stderr:'inherit'});
   expect(run.exitCode).toBe(0);
   const data=JSON.parse(readFileSync(resolve(dir,'oracle.json'),'utf8'));
-  browser=await chromium.launch({executablePath:process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':undefined,headless:true});
+  browser=await suiteBrowser();
   async function compare(document,label){
     console.info("native journey: "+label);
     html=document;requests=[];pending=[];const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -106,8 +105,7 @@ test('settled request reuse and invalidation through the routed publication', as
       stdout: 'inherit', stderr: 'inherit',
     });
     expect(build.exitCode).toBe(0);
-    browser = await chromium.launch({headless: true,
-      executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined});
+    browser = await suiteBrowser();
 
     for (const mode of ['release', 'development']) {
       async function run(name, exercise, expected, variant = 'ordinary') {
@@ -267,7 +265,7 @@ test('numeric request bytes match the runner through a typed local server',async
     expect(existsSync(resolve(dir,'values.json')),new TextDecoder().decode(run.stdout)+new TextDecoder().decode(run.stderr)).toBe(true);
     const cases=JSON.parse(readFileSync(resolve(dir,'values.json'),'utf8'));
     expect(cases).toHaveLength(12);
-    browser=await chromium.launch({headless:true,executablePath:process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':undefined});
+    browser=await suiteBrowser();
     const failures=[];
     async function send(document) {
       html=document;seen=[];const page=await browser.newPage(),errors=[];

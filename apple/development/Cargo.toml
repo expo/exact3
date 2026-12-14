@@ -4,8 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-[lib]
-crate-type = ["staticlib", "rlib"]
 [features]
 app-calls = ["dep:serde"]
 canvas-draw = ["exact-apple-session/canvas-draw", "exact-core-engine/canvas-draw"]

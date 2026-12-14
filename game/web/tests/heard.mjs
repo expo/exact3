@@ -4,7 +4,7 @@ import { DELAY } from '../sound.mjs';
 
 // The sounding page's acceptance (LLP 1183.000 F2, F8; LLP 1183 D10). Each check runs on a
 // page of its own; each seed names the behaviour it breaks and the check that refuses it.
-export const soundSeeds = ['sound-drop', 'sound-wait', 'sound-simulation', 'sound-fast', 'sound-hidden', 'sound-eager', 'sound-refusal', 'sound-reopen',
+export const soundSeeds = ['sound-drop', 'sound-master-stale', 'sound-wait', 'sound-simulation', 'sound-fast', 'sound-hidden', 'sound-eager', 'sound-refusal', 'sound-reopen',
   'sound-swap', 'sound-offset', 'sound-suspend', 'sound-close', 'sound-hidden-open', 'sound-unhooked', 'sound-rollback', 'sound-gesture-early', 'sound-take-closed', 'sound-close-waits',
   'sound-close-import', 'sound-close-unguarded', 'sound-import-unheard', 'sound-console-unheard', 'sound-activation-unread', 'sound-gate-kept'];
 export const soundCfg = { 'sound-drop': 'drop-batch', 'sound-wait': 'wait', 'sound-fast': 'fast', 'sound-simulation': 'simulation', 'sound-unhooked': 'unhooked', 'sound-rollback': 'rollback', 'bank-filter': 'bank-filter', 'bank-distance': 'bank-distance' };
@@ -133,6 +133,49 @@ export async function heardChecks(browser, origin, served, only = []) {
     assert.equal(counts.frames, String(600 * TICK), 'the held clock renders the ticks it advances and no more');
     assert(r.peak > 0.1, 'the script is heard in the rendered buffer');
     return { buffer: r.fnv, frames: r.length, apart: r.apart, digest: hex(counts.digest), msPerQuantum: r.ms / r.quanta, quantumMs: 128 / 48, peak: r.peak };
+  });
+  // Measure the first rendered quantum, including any sound queued before the pause.
+  await check('volume', async page => {
+    await live(page, origin, '?held');
+    const meter = `registerProcessor('peak', class extends AudioWorkletProcessor {
+      process([channels]) {
+        let peak = 0;
+        for (const channel of channels) for (const sample of channel) peak = Math.max(peak, Math.abs(sample));
+        this.port.postMessage({ at: currentFrame, peak });
+        return true;
+      }
+    });`;
+    const r = await evaluate(page, `
+      const context = s.context, peaks = [];
+      const url = URL.createObjectURL(new Blob([arg], { type: 'text/javascript' }));
+      try { await context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+      const meter = new AudioWorkletNode(context, 'peak');
+      meter.port.onmessage = e => peaks.push(e.data);
+      s.node.connect(meter).connect(context.destination);
+      const before = await game.advance(60), save = await game.save();
+      const full = await until(() => peaks.at(-1)?.peak, p => p > 0.05);
+      const resume = async level => {
+        await game.suspend(true);
+        await until(() => context.state, state => state === 'suspended');
+        const first = Math.round(context.currentTime * context.sampleRate);
+        await game.volume('master', level);
+        await game.suspend(false);
+        const end = first + 16 * 128;
+        await until(() => peaks.at(-1)?.at, at => at >= end);
+        const blocks = peaks.filter(({ at }) => at >= first && at < end);
+        return { peak: Math.max(...blocks.map(b => b.peak)), count: blocks.length, first: blocks[0]?.at === first };
+      };
+      const muted = await resume(0), quiet = await resume(350);
+      const after = await game.state(), same = JSON.stringify(save) === JSON.stringify(await game.save());
+      meter.disconnect(); meter.port.close();
+      await game.close();
+      return { full, muted, quiet, same: same && before.tick === after.tick && before.hash === after.hash };
+    `, meter);
+    assert(r.muted.first && r.quiet.first && r.muted.count === 16 && r.quiet.count === 16, 'both captures start with the first 16 quanta after resume');
+    assert.equal(r.muted.peak, 0, 'a muted resume leaked queued samples');
+    assert(r.quiet.peak > 0 && r.quiet.peak <= 0.35, 'the second resume plays at the chosen level');
+    assert(r.same, 'volume changed the tick, world hash or save');
+    return r;
   });
   // 2. Live output is audible and continuous, through a worker stall that outlasts the delay.
   await check('live', async page => {

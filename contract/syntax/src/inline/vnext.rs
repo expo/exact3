@@ -21,8 +21,9 @@ pub(super) fn inline_non_compiled_body_uses(
     prop_tys: &BTreeMap<String, Vec<(String, Option<TypeExpr>)>>,
     records: &BTreeSet<String>,
     capture_callers: bool,
-) -> Vec<SyntaxError> {
+) -> (BTreeMap<String, Vec<Instance>>, Vec<SyntaxError>) {
     let mut errors = Vec::new();
+    let mut instances = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
     for idx in 1..called.components.len() {
@@ -48,6 +49,7 @@ pub(super) fn inline_non_compiled_body_uses(
         {
             ascribe_use_args(&mut sub_ex.root.view, prop_tys);
             c.view = sub_ex.root.view;
+            instances.insert(c.name.clone(), sub_ex.instances);
         } else {
             errors.append(&mut sub_err);
         }
@@ -59,7 +61,7 @@ pub(super) fn inline_non_compiled_body_uses(
             ascribe_use_args(&mut c.view, prop_tys);
         }
     }
-    errors
+    (instances, errors)
 }
 
 #[inline(never)]

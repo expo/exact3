@@ -2,6 +2,23 @@
 use exact_game_core::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+#[test]
+fn ordered_look_recognizes_its_channel_among_arbitrary_instance_keys() {
+    let owner = |key: &[u8]| Owner::Instance {
+        scope: (0, 0),
+        key: key.into(),
+    };
+    let bytes = b"\x03\0\0\0hud\xff\xff\xff\xff";
+    assert_eq!(owner(bytes).ordered_ordinal("hud"), Some(u32::MAX));
+    assert_eq!(owner(bytes).ordered_ordinal("map"), None);
+    for n in 0..bytes.len() {
+        assert_eq!(owner(&bytes[..n]).ordered_ordinal("hud"), None);
+    }
+    for i in -8_i32..0 {
+        assert_eq!(owner(&i.to_le_bytes()).ordered_ordinal("hud"), None);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Data)]
 struct A;
 #[derive(Clone, Copy, Debug, PartialEq, Data)]

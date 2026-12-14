@@ -43,6 +43,12 @@ pub(crate) fn fold_js_style_parts(parts: Vec<String>) -> Vec<String> {
     out
 }
 
+/// A split template can remount a row in a document without the original page's class rule.
+pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census::Census) -> bool {
+    census.css_sheet.enabled
+        && !(census.split_regions && crate::active::in_region(plan, plan.node(site)))
+}
+
 /// Whether all style bindings on `site` are compile-time static literals (safe for
 /// 1:1 SSR HTML and JS `row.attrs` class hoisting without dynamic style mismatch).
 pub(crate) fn can_hoist_site(
@@ -210,124 +216,84 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     if body.is_empty() {
         return prefix.into();
     }
-    let decls = split_declarations(body);
-    let mut map: BTreeMap<&str, &str> = BTreeMap::new();
-    for &(k, v) in &decls {
-        map.insert(k, v);
+    use exact_kernel_style::StyleId::*;
+    use std::borrow::Cow;
+
+    type Edges = ([StyleId; 4], [&'static str; 4]);
+    const fn edges(ids: [StyleId; 4]) -> Edges {
+        let [a, b, c, d] = ids;
+        (
+            ids,
+            [
+                styles::css_name(a),
+                styles::css_name(b),
+                styles::css_name(c),
+                styles::css_name(d),
+            ],
+        )
+    }
+    const GROUPS: [(&str, Edges); 3] = [
+        (
+            "padding",
+            edges([PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]),
+        ),
+        (
+            "margin",
+            edges([MarginTop, MarginRight, MarginBottom, MarginLeft]),
+        ),
+        (
+            "border-radius",
+            edges([
+                BorderRadiusTopLeft,
+                BorderRadiusTopRight,
+                BorderRadiusBottomRight,
+                BorderRadiusBottomLeft,
+            ]),
+        ),
+    ];
+
+    fn last<'a>(decls: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
+        decls.iter().rev().find(|(k, _)| *k == key).map(|&(_, v)| v)
     }
 
-    let mut collapsed: Vec<(usize, String, String)> = Vec::with_capacity(decls.len());
-    let mut consumed: BTreeSet<&str> = BTreeSet::new();
-
-    // 1. Padding 4-edge shorthand
-    let pad_ok = ![
-        StyleId::PaddingTop,
-        StyleId::PaddingRight,
-        StyleId::PaddingBottom,
-        StyleId::PaddingLeft,
-    ]
-    .iter()
-    .any(|s| excluded.contains(s));
-    if pad_ok {
-        if let (Some(&t), Some(&r), Some(&b), Some(&l)) = (
-            map.get("padding-top"),
-            map.get("padding-right"),
-            map.get("padding-bottom"),
-            map.get("padding-left"),
-        ) {
-            consumed.extend([
-                "padding-top",
-                "padding-right",
-                "padding-bottom",
-                "padding-left",
-            ]);
-            collapsed.push((
-                prop_order("padding"),
-                "padding".into(),
-                four_edge_short(t, r, b, l),
-            ));
+    let mut decls = split_declarations(body);
+    let mut collapsed: Vec<(usize, &str, Cow<'_, str>)> = Vec::with_capacity(decls.len());
+    // The last declaration wins for a collapsed longhand. Keep duplicates in
+    // source order when a group stays expanded.
+    for (name, (ids, keys)) in GROUPS {
+        if decls.len() < 4 {
+            break;
         }
-    }
-
-    // 2. Margin 4-edge shorthand
-    let mar_ok = ![
-        StyleId::MarginTop,
-        StyleId::MarginRight,
-        StyleId::MarginBottom,
-        StyleId::MarginLeft,
-    ]
-    .iter()
-    .any(|s| excluded.contains(s));
-    if mar_ok {
-        if let (Some(&t), Some(&r), Some(&b), Some(&l)) = (
-            map.get("margin-top"),
-            map.get("margin-right"),
-            map.get("margin-bottom"),
-            map.get("margin-left"),
-        ) {
-            consumed.extend(["margin-top", "margin-right", "margin-bottom", "margin-left"]);
-            collapsed.push((
-                prop_order("margin"),
-                "margin".into(),
-                four_edge_short(t, r, b, l),
-            ));
+        if ids.iter().any(|id| excluded.contains(id)) {
+            continue;
         }
+        let [Some(t), Some(r), Some(b), Some(l)] = keys.map(|key| last(&decls, key)) else {
+            continue;
+        };
+        if name == "border-radius" && [t, r, b, l].iter().any(|v| v.contains('/')) {
+            continue;
+        }
+        decls.retain(|(k, _)| !keys.contains(k));
+        collapsed.push((prop_order(name), name, four_edge_short(t, r, b, l).into()));
     }
-
-    // 3. Border-radius 4-corner shorthand (only simple non-slash radii)
-    let rad_ok = ![
-        StyleId::BorderRadiusTopLeft,
-        StyleId::BorderRadiusTopRight,
-        StyleId::BorderRadiusBottomRight,
-        StyleId::BorderRadiusBottomLeft,
-    ]
-    .iter()
-    .any(|s| excluded.contains(s));
-    if rad_ok {
-        if let (Some(&tl), Some(&tr), Some(&br), Some(&bl)) = (
-            map.get("border-top-left-radius"),
-            map.get("border-top-right-radius"),
-            map.get("border-bottom-right-radius"),
-            map.get("border-bottom-left-radius"),
-        ) {
-            if ![tl, tr, br, bl].iter().any(|v| v.contains('/')) {
-                consumed.extend([
-                    "border-top-left-radius",
-                    "border-top-right-radius",
-                    "border-bottom-right-radius",
-                    "border-bottom-left-radius",
-                ]);
-                collapsed.push((
-                    prop_order("border-radius"),
-                    "border-radius".into(),
-                    four_edge_short(tl, tr, br, bl),
-                ));
+    if !excluded.contains(&RowGap) && !excluded.contains(&ColumnGap) {
+        let keys = ["row-gap", "column-gap"];
+        if let [Some(row), Some(column)] = keys.map(|key| last(&decls, key)) {
+            if row == column {
+                decls.retain(|(k, _)| !keys.contains(k));
+                collapsed.push((prop_order("gap"), "gap", row.into()));
             }
         }
     }
-
-    // 4. Equal row-gap + column-gap -> gap
-    let gap_ok = !excluded.contains(&StyleId::RowGap) && !excluded.contains(&StyleId::ColumnGap);
-    if gap_ok {
-        if let (Some(&rg), Some(&cg)) = (map.get("row-gap"), map.get("column-gap")) {
-            if rg == cg {
-                consumed.extend(["row-gap", "column-gap"]);
-                collapsed.push((prop_order("gap"), "gap".into(), rg.into()));
-            }
-        }
-    }
-
     for (k, v) in decls {
-        if !consumed.contains(k) {
-            collapsed.push((prop_order(k), k.into(), v.into()));
-        }
+        collapsed.push((prop_order(k), k, v.into()));
     }
     collapsed.sort_by_key(|(ord, _, _)| *ord);
 
     let mut out = String::with_capacity(prefix.len() + body.len());
     out.push_str(prefix);
     for (_, k, v) in collapsed {
-        out.push_str(&k);
+        out.push_str(k);
         out.push(':');
         out.push_str(&v);
         out.push(';');
@@ -573,10 +539,8 @@ impl Sheet {
                 .unwrap_or_default();
             let excluded = dynamic_style_ids(plan, id, tag, &census.pointer);
             let normalized = normalize_css(&prefix_str, &body_str, &excluded);
-            if live_styles.is_empty()
-                && census.css_sheet.enabled
-                && can_hoist_site(plan, id, tag, &census.pointer)
-            {
+            let share = can_share_class(plan, NodesId(id as u32), census);
+            if live_styles.is_empty() && share && can_hoist_site(plan, id, tag, &census.pointer) {
                 if !normalized.is_empty() {
                     attrs.push(
                         census
@@ -586,7 +550,7 @@ impl Sheet {
                 }
             } else if !live_styles.is_empty()
                 && !normalized.is_empty()
-                && census.css_sheet.enabled
+                && share
                 && can_hoist_prefix(plan, id, tag, &census.pointer)
             {
                 let live = fold_js_style_parts(live_styles);
@@ -959,6 +923,30 @@ impl Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_completely_static_groups_consume_duplicates() {
+        let body = "margin-top:1px;margin-right:2px;margin-bottom:3px;margin-left:2px;\
+                    margin-top:3px;row-gap:1px;column-gap:2px;row-gap:2px;";
+        let folded = normalize_css("display:flex;", body, &BTreeSet::new());
+        assert!(folded.starts_with("display:flex;"));
+        assert!(folded.contains("margin:3px 2px;"));
+        assert!(folded.contains("gap:2px;"));
+        assert!(!folded.contains("margin-") && !folded.contains("-gap"));
+        let kept = normalize_css(
+            "",
+            body,
+            &BTreeSet::from([StyleId::MarginLeft, StyleId::RowGap]),
+        );
+        assert!(kept.contains("margin-top:1px;margin-top:3px;"));
+        assert!(kept.contains("row-gap:1px;row-gap:2px;"));
+
+        let corners = "border-top-left-radius:1px;border-top-right-radius:1px;\
+                       border-bottom-right-radius:1px;border-bottom-left-radius:1px/2px;";
+        let kept = normalize_css("", corners, &BTreeSet::new());
+        assert!(kept.contains("border-bottom-left-radius:1px/2px;"));
+        assert!(!kept.contains("border-radius:"));
+    }
 
     #[test]
     fn seeded_tx_css_dedup_shorthands_clean_floats_and_compact_rows() {

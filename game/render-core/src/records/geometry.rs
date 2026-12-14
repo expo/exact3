@@ -320,9 +320,10 @@ pub(crate) struct Geometry {
     pub layout: Vec<VertexFormat>,
     pub vertices: Mirror,
     pub indices: Option<Mirror>,
-    pub arrival: Option<Box<dyn crate::arrival::GeometryArrival>>,
-    /// The lowest and the highest index of each range of indices a batch has
-    /// drawn: indices do not change, so a range is read once.
+    /// Number of drawable indices or vertices, excluding any upload padding.
+    pub elements: u32,
+    pub arrival: Option<Box<[crate::mirror::Dirty; 2]>>,
+    /// Bounds of drawn ranges, invalidated on an index write.
     pub(crate) reaches: RefCell<KeyMap<(u32, u32), (u32, u32)>>,
 }
 
@@ -339,20 +340,26 @@ impl Geometry {
             crate::refusal::geometry_vertices(producer, vertices.len(), stride);
         }
         let count = (vertices.len() / stride) as u32;
-        if let Some(indices) = &indices {
+        let elements = indices.as_ref().map_or(count, |v| v.len() as u32);
+        let indices = indices.map(|indices| {
             let Some(highest) = indices.iter().copied().max() else {
                 crate::refusal::geometry_empty_indices(producer);
             };
             if highest >= count {
                 crate::refusal::geometry_index(producer, highest, count);
             }
-        }
-        let bytes = |indices: Vec<u32>| indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+            // Triangle lists can address vertex 0xffff. Only strips reserve it for restart.
+            let width = if highest <= u16::MAX as u32 { 2 } else { 4 };
+            let mut bytes = vec![0; (indices.len() * width).next_multiple_of(4)];
+            pack(&mut bytes, width, &indices);
+            Mirror::of(width, bytes)
+        });
         Geometry {
             scopes: KeySet::new(),
             layout: layout.to_vec(),
             vertices: Mirror::of(stride, vertices),
-            indices: indices.map(|indices| Mirror::of(4, bytes(indices))),
+            indices,
+            elements,
             arrival: None,
             reaches: RefCell::new(KeyMap::new()),
         }
@@ -360,7 +367,7 @@ impl Geometry {
 
     pub fn remember(&mut self, which: usize, first: u32, count: u32) {
         if let Some(arrival) = &mut self.arrival {
-            arrival.remember(which, first, count);
+            arrival[which].mark(first, first + count);
         }
     }
 
@@ -370,24 +377,63 @@ impl Geometry {
         let Some(indices) = &self.indices else {
             return (first, (first + count).saturating_sub(1));
         };
-        let read = || {
-            let words = indices.bytes(first, first + count).chunks_exact(4);
-            let words = words.map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
-            words.fold((u32::MAX, 0), |(low, high), index| {
-                (low.min(index), high.max(index))
-            })
-        };
         let mut reaches = self.reaches.borrow_mut();
         if let Some(&reach) = reaches.get((first, count)) {
             return reach;
         }
-        let reach = read();
+        let bytes = indices.bytes(first, first + count);
+        let mut reach = (u32::MAX, 0);
+        for word in bytes.chunks_exact(indices.stride()) {
+            let index = unpack(word);
+            reach = (reach.0.min(index), reach.1.max(index));
+        }
         reaches.set((first, count), reach);
         reach
     }
 
-    /// How many elements a batch may draw: indices, or vertices when there are none.
-    pub fn len(&self) -> u32 {
-        self.indices.as_ref().unwrap_or(&self.vertices).len()
+    pub fn write_indices(&mut self, first: u32, values: &[u32]) -> u64 {
+        let Some(m) = &mut self.indices else {
+            crate::refusal::geometry_empty_indices("asset")
+        };
+        if u64::from(first) + values.len() as u64 > u64::from(self.elements) {
+            crate::refusal::vertices_range("asset indices", values.len() * 4, first, self.elements);
+        }
+        let Some(&highest) = values.iter().max() else {
+            return 0;
+        };
+        if highest >= self.vertices.len() {
+            crate::refusal::geometry_index("asset", highest, self.vertices.len());
+        }
+        self.reaches.get_mut().clear();
+        if m.stride() == 2 && highest > u16::MAX as u32 {
+            let (words, _) = m.bytes(0, self.elements).as_chunks::<2>();
+            let mut bytes: Vec<_> = words.iter().flat_map(|&[a, b]| [a, b, 0, 0]).collect();
+            pack(&mut bytes[first as usize * 4..], 4, values);
+            *m = Mirror::of(4, bytes);
+            m.mark_all();
+            return u64::from(self.elements) * 4;
+        }
+        // A partial write shares a four-byte word with either neighbour.
+        let width = m.stride();
+        let align = (4 / width) as u32;
+        let start = first - first % align;
+        let end = (first + values.len() as u32).next_multiple_of(align);
+        m.write_run(start, end - start, |out| {
+            pack(&mut out[(first - start) as usize * width..], width, values);
+        })
+    }
+}
+
+fn unpack(word: &[u8]) -> u32 {
+    let mut bytes = [0; 4];
+    bytes[..word.len()].copy_from_slice(word);
+    u32::from_le_bytes(bytes)
+}
+
+fn pack(mut out: &mut [u8], width: usize, values: &[u32]) {
+    for index in values {
+        let (to, rest) = out.split_at_mut(width);
+        to.copy_from_slice(&index.to_le_bytes()[..width]);
+        out = rest;
     }
 }

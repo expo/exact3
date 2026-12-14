@@ -5,7 +5,7 @@ use crate::{
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{EventKind, Opcode, Stdlib, Value};
+use exact_plan::{EventKind, Opcode, Operand, Stdlib, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const TX_BOOT_MARK: &str = "/*tx.region.boot*/";
@@ -229,7 +229,8 @@ pub(crate) fn eligible(
     literal_regions: bool,
     request_regions: bool,
 ) -> bool {
-    if development
+    if plan.facts.replies.enabled()
+        || development
         || fragment
         || embed
         || snapshot
@@ -408,36 +409,33 @@ pub(crate) fn constant_derives(
         }
         let ops = active::walk(plan, vec![d.body]);
         let is_pure = ops.iter().all(|ins| {
-            !matches!(
-                ins.op,
-                Opcode::LoadSlot
-                    | Opcode::LoadResource
-                    | Opcode::PendingResource
-                    | Opcode::FailedResource
-                    | Opcode::FailureResource
-                    | Opcode::CurrentResource
-                    | Opcode::PendingMutation
-                    | Opcode::FailedMutation
-                    | Opcode::FailureMutation
-                    | Opcode::LoadParam
-                    | Opcode::LoadItem
-                    | Opcode::LoadBound
-            ) && !(ins.op == Opcode::Call
-                && matches!(
-                    Stdlib::from_wire(ins.args[0] as u8),
-                    Some(
-                        Stdlib::PerformanceNow
-                            | Stdlib::SearchParam
-                            | Stdlib::Fragment
-                            | Stdlib::SharedFiles
-                            | Stdlib::Frame
-                            | Stdlib::Measure
-                            | Stdlib::RangeFrame
-                            | Stdlib::ElementFromPoint
-                            | Stdlib::ElementsFromPoint
-                            | Stdlib::QuerySelectorAll
-                    )
-                ))
+            !ins.op.operands().contains(&Operand::Idx("resources"))
+                && !matches!(
+                    ins.op,
+                    Opcode::LoadSlot
+                        | Opcode::PendingMutation
+                        | Opcode::FailedMutation
+                        | Opcode::FailureMutation
+                        | Opcode::LoadParam
+                        | Opcode::LoadItem
+                        | Opcode::LoadBound
+                )
+                && !(ins.op == Opcode::Call
+                    && matches!(
+                        Stdlib::from_wire(ins.args[0] as u8),
+                        Some(
+                            Stdlib::PerformanceNow
+                                | Stdlib::SearchParam
+                                | Stdlib::Fragment
+                                | Stdlib::SharedFiles
+                                | Stdlib::Frame
+                                | Stdlib::Measure
+                                | Stdlib::RangeFrame
+                                | Stdlib::ElementFromPoint
+                                | Stdlib::ElementsFromPoint
+                                | Stdlib::QuerySelectorAll
+                        )
+                    ))
         });
         if is_pure {
             pure.insert(i as u32);

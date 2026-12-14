@@ -1,0 +1,46 @@
+component App:
+  state stage = 0
+  action advance:
+    stage = stage + 1
+  view:
+    column:
+      text testId="runs" font-size=17 color="#113355":
+        text "Known "
+        text:
+          text (stage == 2 ? "peak" : "tree") testId="word" font-weight=(stage == 0 ? 600 : 400) color=(stage == 0 ? "#aa3322" : "#116633")
+        text (stage < 2 ? "  🌲" : "")
+      text aria-label="Catalogue":
+        text testId="nestedListOwner" role="listitem":
+          text "Park "
+          text "guide"
+      text testId="listOwner" role="listitem":
+        text "Park "
+        text "guide"
+      text testId="transparent" aria-label="Landmark":
+        text role="none":
+          text "Land"
+      text testId="named" aria-label="Mountain":
+        text testId="span":
+          text "Mount"
+        text "ain"
+      text testId="speech":
+        text "Park "
+        text "decoration" aria-hidden=true
+        text "🌲" aria-label="tree"
+      text testId="spokenLink" href="https://example.org/trees":
+        text "Park "
+        text "decoration" aria-hidden=true
+        text "🌲" aria-label="tree"
+      text testId="reference":
+        text "Visit "
+        text:
+          text "Park" href="https://example.org/park" testId="park"
+        text " or "
+        text href="https://example.org/map" testId="map":
+          text "Map"
+          text "s" color="#aa3322"
+      text testId="guide" href="https://example.org/guide" aria-label="Park guide":
+        text "Park "
+        text "guide" color=(stage == 0 ? "#aa3322" : "#116633")
+      button press=advance:
+        text "Advance"

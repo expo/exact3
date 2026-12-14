@@ -64,6 +64,50 @@ fn publish(name: &str, source: &str, development: bool) -> String {
     html
 }
 #[test]
+fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
+    let source = r#"component App:
+  state count = 0
+  action choose:
+    count = count + 1
+  view:
+    column:
+      button "Choose" testId="choose" press=choose -exact-press-haptic=(count == 0 ? "selection" : "impact-light")
+      button "Quiet" testId="quiet" press=choose
+      button "Off" testId="off" disabled=true press=choose -exact-press-haptic="impact-heavy"
+      if count > 0:
+        button "Again" testId="again" press=choose -exact-press-haptic="impact-rigid"
+      text `${count}` testId="count"
+"#;
+    let html = publish("press-haptic", source, false);
+    assert!(html.contains("navigator.vibrate"));
+    let late = r#"component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      button "Show" press=show
+      if shown:
+        select value="a" aria-label="New" -exact-press-haptic="selection"
+          option "Alpha" value="a"
+"#;
+    let html = publish_one("mounted-press-cue", late, false);
+    assert!(html.contains("navigator.vibrate"));
+    for node in [
+        r#"text "Hello" -exact-press-haptic="selection""#,
+        r#"button "Quiet" -exact-press-haptic="none""#,
+    ] {
+        let html = publish_one(
+            "quiet",
+            &format!("component App:\n  view:\n    {node}\n"),
+            false,
+        );
+        assert!(!html.contains("navigator.vibrate"));
+        assert!(!html.contains("data-exact-press-haptic"));
+    }
+}
+
+#[test]
 fn select_native_element_and_options_publish() {
     for development in [false, true] {
         let html = publish(

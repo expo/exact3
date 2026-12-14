@@ -51,7 +51,7 @@ impl CoreEngine {
         bytes.push(u8::from(env.regions.present));
         bytes.extend_from_slice(&env.display_scale.to_bits().to_le_bytes());
         bytes.extend_from_slice(&env.keyboard_height.to_bits().to_le_bytes());
-        bytes.push(u8::from(self.window.rooted));
+        bytes.push(u8::from(self.window.rooted) | (u8::from(self.window.back_to_first_tab) << 1));
 
         let (_visit_map, _ticket_map) = match self.session.as_ref() {
             None => {

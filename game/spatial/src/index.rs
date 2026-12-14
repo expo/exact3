@@ -86,9 +86,6 @@ pub(crate) struct Index {
     /// For each axis, how many cells that hold an entity lie at each coordinate:
     /// so the least and greatest are those of the cells held now.
     axes: [Axis; 3],
-    /// Scratch of the refresh.
-    changed: Vec<Entity>,
-    marked: Vec<u32>,
     /// What queries work in, kept between them.
     pub scratch: RefCell<Scratch>,
     /// Whether the grid registers [`Offset`], which is read only then.
@@ -112,8 +109,6 @@ impl Index {
             entries: Vec::new(),
             spots: Vec::new(),
             axes: Default::default(),
-            changed: Vec::new(),
-            marked: Vec::new(),
             scratch: RefCell::default(),
             offsets,
             #[cfg(debug_assertions)]
@@ -175,8 +170,8 @@ impl Index {
     }
 
     /// Brings the index up to the world's revision: every row of a world pose, an
-    /// extent or a layer mask marked since it last looked, written or removed, is
-    /// read again; before its first look, every entity is.
+    /// extent, layer mask or registered offset marked since it last looked
+    /// is read once, including removals. The first refresh reads every entity.
     pub fn refresh(&mut self, w: &World, key: &EngineKey) {
         let marks = engine::marks(w, key);
         let now = marks.revision();
@@ -191,53 +186,38 @@ impl Index {
         if since == now {
             return;
         }
-        let (mut changed, mut marked) = (
-            std::mem::take(&mut self.changed),
-            std::mem::take(&mut self.marked),
-        );
-        // Each list comes in entity order; one column's alone needs no sort.
-        changed.clear();
-        changed.extend(marks.changed::<WorldPose>(since));
-        changed.extend(marks.changed::<Extent>(since));
-        changed.extend(marks.changed::<Layers>(since));
-        if self.offsets {
-            changed.extend(marks.changed::<Offset>(since));
-        }
-        if !changed.is_sorted_by_key(|e| e.index) {
-            changed.sort_unstable_by_key(|e| e.index);
-        }
-        changed.dedup();
+        // Refresh finishes before queries start. Both can use the same
+        // row buffer and the same sort for packed u64 keys.
+        let mut marked = std::mem::take(&mut self.scratch.get_mut().found);
         marked.clear();
-        match self.seeded(Seed::ChangedOnly) {
-            true => marked.extend(changed.iter().map(|e| e.index)),
-            // A changed entity's row is among the marked.
-            false => {
-                marked.extend(marks.marked::<WorldPose>(since));
-                marked.extend(marks.marked::<Extent>(since));
-                marked.extend(marks.marked::<Layers>(since));
-                if self.offsets {
-                    marked.extend(marks.marked::<Offset>(since));
-                }
+        if self.seeded(Seed::ChangedOnly) {
+            let row = |e: Entity| u64::from(e.index);
+            marked.extend(marks.changed::<WorldPose>(since).map(row));
+            marked.extend(marks.changed::<Extent>(since).map(row));
+            marked.extend(marks.changed::<Layers>(since).map(row));
+            if self.offsets {
+                marked.extend(marks.changed::<Offset>(since).map(row));
+            }
+        } else {
+            marked.extend(marks.marked::<WorldPose>(since).map(u64::from));
+            marked.extend(marks.marked::<Extent>(since).map(u64::from));
+            marked.extend(marks.marked::<Layers>(since).map(u64::from));
+            if self.offsets {
+                marked.extend(marks.marked::<Offset>(since).map(u64::from));
             }
         }
         if !marked.is_sorted() {
             marked.sort_unstable();
         }
         marked.dedup();
-        // Both lists ascend, so the changed entity of a row is found by a
-        // cursor that only moves forward.
-        let mut next = changed.iter().peekable();
-        for &index in &marked {
+        for &row in &marked {
+            let index = row as u32;
             self.count(|c| c.rows += 1);
-            while next.next_if(|e| e.index < index).is_some() {}
-            let entity = match next.next_if(|e| e.index == index) {
-                Some(e) => Some(*e),
-                None => self.entry(index).map(|e| e.entity),
-            };
-            let entry = entity.and_then(|e| self.read(w, e));
+            // A despawn may have freed the row or replaced it with a new generation.
+            let entry = marks.entity(index).and_then(|e| self.read(w, e));
             self.set(index, entry);
         }
-        (self.changed, self.marked) = (changed, marked);
+        self.scratch.get_mut().found = marked;
         self.since = Some(now);
         self.settle();
     }

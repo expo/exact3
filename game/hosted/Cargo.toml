@@ -26,3 +26,6 @@ exact-game-durable.workspace = true
 exact-game-greybox = { path = "../fixtures/greybox" }
 exact-game-mount = { path = "../mount" }
 exact-game-web-fixture = { path = "../web/fixture" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)'] }

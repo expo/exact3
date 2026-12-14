@@ -4,6 +4,28 @@ import UIKit
 final class SceneSelect: UIButton {
   weak var host: SessionView?
   var selectedValue: String = ""
+  private let indicator = UIImageView(
+    image: UIImage(
+      systemName: "chevron.up.chevron.down",
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 12)))
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    indicator.isHidden = menu == nil
+    guard !indicator.isHidden else { return }
+    if indicator.superview == nil { addSubview(indicator) }
+    indicator.tintColor = .secondaryLabel
+    indicator.sizeToFit()
+    let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+    let inset: CGFloat = 12
+    let width = indicator.bounds.width
+    indicator.center = CGPoint(
+      x: rtl ? inset + width / 2 : bounds.width - inset - width / 2, y: bounds.midY)
+    titleLabel?.textAlignment = .natural
+    titleLabel?.frame = CGRect(
+      x: rtl ? inset + width + 4 : inset, y: 0,
+      width: max(0, bounds.width - 2 * inset - width - 4), height: bounds.height)
+  }
 }
 
 extension SessionView {

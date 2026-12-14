@@ -244,8 +244,19 @@ impl LayoutDriver for TerminalLayoutDriver {
     fn set_insets(&mut self, insets: [i32; 4]) -> Result<(), CoreFault> {
         self.0.set_insets(insets)
     }
+    fn set_root_font(&mut self, body: exact_core::style_ir::BodyFont) -> Result<bool, CoreFault> {
+        self.0.set_root_font(body)
+    }
     fn set_env(&mut self, env: &exact_core::layout_seam::LayoutEnv) -> Result<(), CoreFault> {
         self.0.set_env(env)
+    }
+    fn set_owner(
+        &mut self,
+        id: SlotId,
+        owner: Option<exact_core::layout_seam::OwnerBlock>,
+        container: Option<(i32, Option<i32>)>,
+    ) {
+        self.0.set_owner(id, owner, container);
     }
     fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
         self.0.set_covered(id, covered)

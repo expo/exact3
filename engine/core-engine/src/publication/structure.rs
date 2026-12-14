@@ -17,8 +17,8 @@ use exact_scene::{Entry, Removal, Rows, Sides};
 enum Part {
     /// Held items, a moved child's whole subtree.
     Held(core::ops::Range<usize>),
-    /// The created item at this index.
-    Fresh(usize),
+    /// Adjacent created subtrees in the new preorder.
+    Fresh(core::ops::Range<usize>),
 }
 
 /// One parent's run of changed children: the held items it replaces and its new parts.
@@ -49,18 +49,30 @@ enum Slot {
     Fresh(core::ops::Range<usize>),
 }
 
-/// A created node: its row, its item and its side rows.
 struct Fresh {
-    row: TextNode,
+    id: SlotId,
     item: Item,
-    sides: Sides,
+}
+
+#[test]
+fn created_rows_do_not_reserve_a_set_of_side_tables_per_node() {
+    use core::mem::size_of;
+    let payload = size_of::<(SlotId, Item)>();
+    let reserved = size_of::<Fresh>();
+    assert!(
+        reserved <= payload,
+        "a fresh node reserves {reserved} bytes for {payload} bytes of identity and item"
+    );
 }
 
 /// A structural revision's rows, held beside the last projection until it is published.
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Built {
     numbers: StagedNumbers,
     splices: Vec<Splice>,
     fresh: Vec<Fresh>,
+    /// Created nodes have distinct numbers. Project them into shared tables just as a whole walk does.
+    fresh_rows: Option<Box<Sides>>,
     /// Each rebuilt held node: its place, number, record, new child list and side rows.
     rebuilt: Vec<(usize, u32, Node, Option<Vec<u32>>, Sides)>,
     /// Each removed node's place, number and record key.
@@ -83,6 +95,9 @@ pub(crate) struct Built {
     dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
     #[cfg(exact_native)]
     has_dialogs: bool,
+    /// All menus of rebuilt and new nodes, including those unchanged on the wire.
+    #[cfg(exact_native)]
+    staged_menus: Option<Vec<exact_scene::ContextMenu>>,
     #[cfg(exact_native)]
     links: Option<exact_core_plan::native_tables::NativeTables>,
     #[cfg(test)]
@@ -92,17 +107,139 @@ pub(crate) struct Built {
 use exact_core::scene_delta::TextNode;
 use exact_scene::Node;
 
+#[cfg(all(test, exact_native))]
+#[test]
+fn structural_rows_keep_their_storage_through_native_publication() {
+    let mut built = Built::default();
+    let fresh = built.fresh_rows.get_or_insert_with(Box::default);
+    fresh.texts.insert(2, (Default::default(), "Inbox".into()));
+    let address = fresh.texts[&2].1.as_ptr();
+    built
+        .rows
+        .labels
+        .insert(1, (Default::default(), "Unread".into()));
+    let (_, rows, _) = built.native_change();
+    assert_eq!(rows.labels[&1].1, "Unread");
+    assert_eq!(rows.texts[&2].1.as_ptr(), address, "copied the new text");
+    let copy = rows.clone();
+    assert_ne!(copy.texts[&2].1.as_ptr(), address);
+    built.retain_native_rows(rows);
+    assert_eq!(built.fresh_rows.unwrap().texts[&2].1.as_ptr(), address);
+}
+
+#[test]
+fn structural_rows_move_whole_tables_into_empty_destinations() {
+    let mut rows = Sides::default();
+    for n in 1..=64 {
+        rows.texts.insert(n, (Default::default(), "Subject".into()));
+    }
+    rows.labels.insert(1, (Default::default(), "Unread".into()));
+    let mut held = Sides::default();
+    held.labels.insert(1, (Default::default(), "Read".into()));
+    held.labels.insert(2, (Default::default(), "Draft".into()));
+    let addresses = |s: &Sides| {
+        s.texts
+            .values()
+            .map(core::ptr::from_ref)
+            .collect::<Vec<_>>()
+    };
+    let original = addresses(&rows);
+    assert_ne!(addresses(&rows.clone()), original);
+    crate::carried::merge_sides(&mut held, rows);
+    assert_eq!(held.labels[&1].1, "Unread");
+    assert_eq!(held.labels[&2].1, "Draft");
+    assert_eq!(addresses(&held), original, "rebuilt the text table");
+}
+
+#[test]
+fn splice_keeps_adjacent_created_subtrees_together() {
+    for width in [8, 360, 8_000] {
+        let splice = Splice::new(
+            3,
+            9,
+            1,
+            vec![
+                Slot::Fresh(0..width),
+                Slot::Fresh(width..width + 1),
+                Slot::Held(6..8),
+                Slot::Fresh(width + 1..width + 4),
+            ],
+        );
+        assert_eq!(splice.len(), width + 6);
+        assert_eq!(splice.held, [(6, 8, width + 1)]);
+        assert_eq!(splice.parts.len(), 3, "expanded {width} created nodes");
+    }
+}
+
+#[test]
+fn splice_merges_edits_with_created_runs_in_preorder() {
+    let item = |node| Item {
+        node: Node {
+            node,
+            ..Node::default()
+        },
+        ..Item::default()
+    };
+    let mut built = Built::default();
+    built.fresh = (20..28)
+        .map(|n| Fresh {
+            id: SlotId::initial(n),
+            item: item(n),
+        })
+        .collect();
+    built.items = [12, 3, 10, 1, 6, 7].map(|i| (i, item(i as u32))).into();
+    // An insertion at the end of a deeper parent shares the next run's start.
+    built.splices = vec![
+        Splice::new(3, 3, 2, vec![Slot::Fresh(0..2)]),
+        Splice::new(
+            3,
+            9,
+            1,
+            vec![
+                Slot::Fresh(2..4),
+                Slot::Held(6..8),
+                Slot::Fresh(4..7),
+                Slot::Held(3..4),
+            ],
+        ),
+        Splice::new(11, 11, 1, vec![Slot::Fresh(7..8)]),
+    ];
+    built.index_held();
+    let order = |b: &Built| {
+        b.ordered_items()
+            .iter()
+            .map(|i| i.node.node)
+            .collect::<Vec<_>>()
+    };
+    let expected = [1, 20, 21, 22, 23, 6, 7, 24, 25, 26, 3, 10, 27, 12];
+    assert_eq!(order(&built), expected);
+    built.held.clear();
+    assert_ne!(order(&built), expected, "ignored the moved subtrees");
+}
+
 impl Splice {
-    fn new(at: usize, end: usize, depth: usize, parts: Vec<Part>) -> Self {
+    fn new(at: usize, end: usize, depth: usize, slots: Vec<Slot>) -> Self {
+        let mut parts = Vec::new();
         let mut held = Vec::new();
         let mut offset = 0;
-        for p in &parts {
-            match p {
-                Part::Held(r) => {
+        for slot in slots {
+            match slot {
+                Slot::Held(r) => {
                     held.push((r.start, r.end, offset));
                     offset += r.len();
+                    parts.push(Part::Held(r));
                 }
-                Part::Fresh(_) => offset += 1,
+                Slot::Fresh(r) => {
+                    offset += r.len();
+                    if let Some(Part::Fresh(last)) = parts.last_mut() {
+                        if last.end == r.start {
+                            last.end = r.end;
+                            continue;
+                        }
+                    }
+                    parts.push(Part::Fresh(r));
+                }
+                Slot::Created(_) => unreachable!("each created child is projected"),
             }
         }
         held.sort_unstable();
@@ -120,12 +257,12 @@ impl Splice {
     }
     /// The new run's length.
     fn len(&self) -> usize {
-        self.held()
-            + self
-                .parts
-                .iter()
-                .filter(|p| matches!(p, Part::Fresh(_)))
-                .count()
+        self.parts
+            .iter()
+            .map(|part| match part {
+                Part::Held(r) | Part::Fresh(r) => r.len(),
+            })
+            .sum()
     }
 }
 
@@ -159,23 +296,44 @@ impl Built {
             None => (2 * i + 1, 0, 0),
         }
     }
-    /// Each created item's place in the new preorder.
-    fn fresh_places(&self) -> Vec<((usize, usize, usize), usize)> {
-        let mut places = Vec::new();
-        for (j, s) in self.splices.iter().enumerate() {
+    /// A run of created items is contiguous in the new preorder. A moved
+    /// subtree between two such runs contributes its entire width.
+    fn fresh_runs(&self, mut visit: impl FnMut((usize, usize, usize), core::ops::Range<usize>)) {
+        for (j, splice) in self.splices.iter().enumerate() {
             let mut offset = 0;
-            for p in &s.parts {
-                match p {
-                    Part::Fresh(f) => {
-                        places.push(((2 * s.at, j, offset), *f));
-                        offset += 1;
+            for part in &splice.parts {
+                match part {
+                    Part::Fresh(r) => {
+                        visit((2 * splice.at, j, offset), r.clone());
+                        offset += r.len();
                     }
                     Part::Held(r) => offset += r.len(),
                 }
             }
         }
-        places
     }
+
+    /// Only the rebuilt items can be out of order. Merge them at run
+    /// boundaries because a fresh run contains no held item.
+    fn ordered_items(&self) -> Vec<&Item> {
+        let mut held: Vec<_> = self
+            .items
+            .iter()
+            .map(|(i, item)| (self.place(*i), item))
+            .collect();
+        held.sort_unstable_by_key(|entry| entry.0);
+        let mut held = held.into_iter().peekable();
+        let mut items = Vec::with_capacity(self.items.len() + self.fresh.len());
+        self.fresh_runs(|place, range| {
+            while let Some((_, item)) = held.next_if(|(p, _)| *p < place) {
+                items.push(item);
+            }
+            items.extend(self.fresh[range].iter().map(|f| &f.item));
+        });
+        items.extend(held.map(|(_, item)| item));
+        items
+    }
+
     /// The revision's change: the records in the new preorder, the side rows, and the
     /// removals, nodes in held preorder first, then by table and key, as the comparison of
     /// whole projections orders them.
@@ -190,6 +348,43 @@ impl Built {
         }
     }
 
+    /// Every changed parent is rebuilt, so checking the held paths covers
+    /// inserts inside a dialog as well as edits and removals.
+    #[cfg(exact_native)]
+    pub(crate) fn stage_menus(&mut self, last: &Projection, scene: &exact_scene::Snapshot) -> bool {
+        let dialogs = &last.dialogs;
+        if self
+            .removed
+            .iter()
+            .any(|&(_, n, _)| !dialogs.independent(scene, n, None))
+        {
+            return false;
+        }
+        let mut resolved = Vec::new();
+        for (node, entry) in &self.dialog_updates {
+            if !dialogs.independent(scene, *node, Some(entry)) {
+                return false;
+            }
+            if let Some(menu) = dialogs.menu_for(scene, *node, entry) {
+                side(&mut self.rows, menu);
+                resolved.push(menu);
+            }
+        }
+        self.staged_menus = Some(resolved);
+        // The per-node diff ran before menu targets were resolved.
+        let menus = &mut self.rows.context_menus;
+        self.removals.retain(|r| {
+            if r.table != Table::ContextMenu as u32 || !menus.contains_key(&r.key) {
+                return true;
+            }
+            if menus.get(&r.key) == last.tables.sides.context_menus.get(&r.key) {
+                menus.remove(&r.key);
+            }
+            false
+        });
+        true
+    }
+
     /// Direct delta parts for `walk_native` when no native chrome/composition overlays apply
     /// (`LLP 1250.003` D1: eliminates double `Tables::clone` and `placed()` full-scene maps).
     #[cfg(exact_native)]
@@ -198,41 +393,36 @@ impl Built {
         self.build_delta_parts()
     }
 
+    /// The native producer returns the upserts after validation. They contain
+    /// every created row. Upserts for rebuilt nodes agree with their full rows.
+    #[cfg(exact_native)]
+    pub(crate) fn retain_native_rows(&mut self, rows: Sides) {
+        if let Some(fresh) = self.fresh_rows.as_deref_mut() {
+            *fresh = rows;
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     fn build_delta_parts(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
-        let mut keys: Vec<((usize, usize, usize), Option<usize>, usize)> = (self.fresh_places())
-            .into_iter()
-            .map(|(place, f)| (place, None, f))
-            .collect();
-        for (j, (i, _)) in self.items.iter().enumerate() {
-            keys.push((self.place(*i), Some(j), 0));
-        }
-        keys.sort_unstable_by_key(|k| k.0);
         let mut rows = core::mem::take(&mut self.rows);
-        for f in &self.fresh {
-            #[cfg(test)]
-            if self.defects.drop_fresh_side {
-                continue;
-            }
-            crate::carried::merge_sides(&mut rows, f.sides.clone());
+        if let Some(fresh) = self.fresh_rows.as_deref_mut() {
+            #[cfg(exact_native)]
+            let created = core::mem::take(fresh);
+            #[cfg(not(exact_native))]
+            let created = fresh.clone();
+            crate::carried::merge_sides(&mut rows, created);
         }
-        let items = (keys.iter())
-            .map(|&(_, held, f)| match held {
-                Some(j) => &self.items[j].1,
-                None => &self.fresh[f].item,
-            })
-            .collect();
-
-        let mut order = Order(Vec::new());
-        exact_scene::each_side(&mut order);
-        let rank = |table: u32| order.0.iter().position(|&t| t == table);
         let mut sides = core::mem::take(&mut self.removals);
-        sides.sort_by_key(|r| (rank(r.table), r.key));
+        helpers::sort_removals(&mut sides);
         let node = Table::Node as u32;
-        let held: Vec<Removal> = (self.removed.iter())
-            .map(|&(_, _, key)| Removal::new(key, node))
-            .collect();
-        (items, rows, held.into_iter().chain(sides).collect())
+        let mut removals = Vec::with_capacity(self.removed.len() + sides.len());
+        removals.extend(
+            self.removed
+                .iter()
+                .map(|&(_, _, key)| Removal::new(key, node)),
+        );
+        removals.extend(sides);
+        (self.ordered_items(), rows, removals)
     }
 
     /// Install the revision's rows in the last projection once it is published: the host
@@ -255,8 +445,15 @@ impl Built {
             remove_rows(&mut tables.sides, node);
             crate::carried::merge_sides(&mut tables.sides, fresh);
         }
+        match self.removed.as_slice() {
+            [] => {}
+            [(_, node, _)] => remove_rows(&mut tables.sides, *node),
+            removed => {
+                let gone = removed.iter().map(|&(_, node, _)| node).collect();
+                tables.sides.remove_nodes(&gone);
+            }
+        }
         for &(i, node, _) in &self.removed {
-            remove_rows(&mut tables.sides, node);
             let id = numbers.id(node).ok_or("a removed number names no node")?;
             debug_assert_eq!(last.rows.index(id), Some(i));
             #[cfg(test)]
@@ -275,8 +472,11 @@ impl Built {
                 false => last.keyed.backs.remove(&node),
             };
         }
-        let mut fresh: Vec<Option<Fresh>> = self.fresh.into_iter().map(Some).collect();
-        let mut placed = BTreeSet::new();
+        if let Some(rows) = self.fresh_rows {
+            crate::carried::merge_sides(&mut tables.sides, *rows);
+        }
+        let mut fresh = self.fresh;
+        let mut placed = Vec::with_capacity(fresh.len());
         // A child moved within its parent can leave one splice for another: every splice
         // takes its items before any splice moves them.
         let mut taken = Vec::with_capacity(self.splices.len());
@@ -287,19 +487,11 @@ impl Built {
                     Part::Held(r) => {
                         run.extend(r.clone().map(|j| core::mem::take(&mut tables.items[j])))
                     }
-                    Part::Fresh(f) => {
-                        let f = fresh[*f].take().expect("each created item is placed once");
-                        #[cfg(test)]
-                        let f = match self.defects.drop_fresh_side {
-                            true => Fresh {
-                                sides: Sides::default(),
-                                ..f
-                            },
-                            false => f,
-                        };
-                        crate::carried::merge_sides(&mut tables.sides, f.sides);
-                        placed.insert(f.row.id);
-                        run.push(f.item);
+                    Part::Fresh(r) => {
+                        for f in &mut fresh[r.clone()] {
+                            placed.push(f.id);
+                            run.push(core::mem::take(&mut f.item));
+                        }
                     }
                 }
             }
@@ -350,12 +542,14 @@ impl Built {
                 visits.push(end.wrapping_add_signed(shift)..next);
             }
         }
+        // The visits follow the same splice order as the runs we just assembled.
+        let mut placed = placed.into_iter().peekable();
         let (mut shifted, mut visited) = (0, 0);
         for i in visits.into_iter().flatten() {
             visited += 1;
             let n = tables.items[i].node.node;
             let id = numbers.id(n).ok_or("a published number names no node")?;
-            if placed.remove(&id) {
+            if placed.next_if_eq(&id).is_some() {
                 last.rows.insert(id, i);
             } else {
                 #[cfg(test)]
@@ -365,7 +559,7 @@ impl Built {
                 shifted += u64::from(last.rows.place(id, i));
             }
         }
-        if !placed.is_empty() {
+        if placed.next().is_some() {
             return Err("a created node was not placed among the items".into());
         }
         core.table_work().count(|c| {
@@ -391,7 +585,19 @@ impl Built {
                 for (node, entry) in self.dialog_updates {
                     last.dialogs.apply(node, entry);
                 }
-                last.dialogs.publish(&mut last.tables, self.links)?;
+                if let Some(menus) = self.staged_menus {
+                    for menu in menus {
+                        side(&mut last.tables.sides, menu);
+                    }
+                } else {
+                    last.dialogs.publish(
+                        &mut last.tables,
+                        self.links,
+                        numbers,
+                        &last.rows,
+                        &core.reader(),
+                    )?;
+                }
             }
         }
         Ok(())
@@ -399,6 +605,37 @@ impl Built {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    #[cfg(exact_tier2_text)]
+    pub(super) fn with_text_ancestors(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        mut updates: Vec<TextNode>,
+    ) -> Vec<TextNode> {
+        let reader = core.reader();
+        let mut extras = Vec::new();
+        for row in &updates {
+            let mut cur = row.layout.and_then(|l| l.parent);
+            while let Some(pid) = cur {
+                if self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
+                    if !updates.iter().any(|u| u.id == pid)
+                        && !extras
+                            .iter()
+                            .any(|u: &exact_core::scene_delta::TextNode| u.id == pid)
+                    {
+                        if let Some(prow) = reader.get(pid) {
+                            extras.push(prow);
+                        }
+                    }
+                    cur = reader.get(pid).and_then(|r| r.layout?.parent);
+                } else {
+                    break;
+                }
+            }
+        }
+        updates.extend(extras);
+        updates
+    }
+
     /// The revision `change` makes against `last`, or `None` for a change only a walk can
     /// publish, which the take then builds from the whole projection and counts: a node
     /// moved to another parent; a changed parent inside another parent's run (moved or
@@ -446,6 +683,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             numbers: StagedNumbers::default(),
             splices: Vec::new(),
             fresh: Vec::new(),
+            fresh_rows: None,
             rebuilt: Vec::new(),
             removed: Vec::new(),
             entries: entries.clone(),
@@ -461,6 +699,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             dialog_updates: Vec::new(),
             #[cfg(exact_native)]
             has_dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs,
+            #[cfg(exact_native)]
+            staged_menus: None,
             #[cfg(exact_native)]
             links: self.native.copied(),
             #[cfg(test)]
@@ -632,6 +872,18 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+        // Stage retirements before new keys and back actions can reuse their numbers.
+        for &r in &removed {
+            let i = at(r)?;
+            let node = held[i].node.node;
+            built.removed.push((i, node, held[i].node.key()));
+            if last.keyed.nodes.contains_key(&node) {
+                built.keyed.insert(node, None);
+            }
+            if last.keyed.backs.contains(&node) {
+                built.backs.push((node, false));
+            }
+        }
         let mut parents = alloc::collections::BTreeMap::new();
         for (_, r, part) in events {
             let run = &mut runs[r];
@@ -655,15 +907,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         for run in runs {
             for (at_, end_, slots) in run.splices {
-                let mut parts = Vec::new();
-                for slot in slots {
-                    match slot {
-                        Slot::Held(r) => parts.push(Part::Held(r)),
-                        Slot::Fresh(f) => parts.extend(f.map(Part::Fresh)),
-                        Slot::Created(_) => unreachable!("each created child is projected"),
-                    }
-                }
-                built.splices.push(Splice::new(at_, end_, run.depth, parts));
+                built.splices.push(Splice::new(at_, end_, run.depth, slots));
             }
         }
         built
@@ -673,21 +917,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         // Every held item a splice drops is a removed node, and every removed node is one.
         let replaced: usize = built.splices.iter().map(|s| s.end - s.at).sum();
         let dropped = replaced - built.splices.iter().map(Splice::held).sum::<usize>();
-        for &r in &removed {
-            let i = at(r)?;
-            if !built.drops(i) {
-                return Ok(None);
-            }
-            let node = held[i].node.node;
-            built.removed.push((i, node, held[i].node.key()));
-            if last.keyed.nodes.contains_key(&node) {
-                built.keyed.insert(node, None);
-            }
-            if last.keyed.backs.contains(&node) {
-                built.backs.push((node, false));
-            }
-        }
-        if dropped != removed.len() {
+        if dropped != removed.len() || built.removed.iter().any(|&(i, ..)| !built.drops(i)) {
             return Ok(None);
         }
         built.removed.sort_unstable();
@@ -736,21 +966,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             let children = parents.remove(&id);
             self.rebuild(core, last, i, node, row, children, &mut built)?;
         }
-        for f in 0..built.fresh.len() {
-            let (row, node) = (&built.fresh[f].row, built.fresh[f].item.node.node);
-            if row
-                .properties
-                .string(StringProperty::NavigationBack)
-                .is_some()
-            {
-                built.backs.push((node, true));
-            }
-            if let Some(key) = key_of(row)? {
-                let outlet = outlet(&reader, numbers, &mut staged, row)?;
-                if let Some(outlet) = outlet {
-                    built.keyed.insert(node, Some((key, outlet)));
-                }
-            }
+        #[cfg(test)]
+        if self.defects.drop_fresh_side {
+            built.fresh_rows = None;
         }
         built.numbers = staged;
         self.entries(core, last, numbers, &mut built)?;
@@ -796,11 +1014,23 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .collect::<Result<Vec<u32>, _>>()
                 .map_err(fault)?;
             pending.extend(ids.into_iter().zip(children.iter().copied()).rev());
+            if row
+                .properties
+                .string(StringProperty::NavigationBack)
+                .is_some()
+            {
+                built.backs.push((node, true));
+            }
+            if let Some(key) = key_of(&row)? {
+                if let Some(outlet) = outlet(&reader, numbers, staged, &row)? {
+                    built.keyed.insert(node, Some((key, outlet)));
+                }
+            }
             let host = HostRow {
                 node,
                 generation: row.mount_generation,
                 children,
-                row: row.clone(),
+                row,
                 outlet: None,
                 key: None,
             };
@@ -824,10 +1054,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 )?;
                 built.dialog_updates.push((node, entry));
             }
-            let mut sides = Sides::default();
-            let item = self.row(core, host, &mut sides)?;
+            let sides = built.fresh_rows.get_or_insert_with(Box::default);
+            let item = self.row(core, host, sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
-            built.fresh.push(Fresh { row, item, sides });
+            built.fresh.push(Fresh { id, item });
         }
         Ok(Some(start..built.fresh.len()))
     }
@@ -911,11 +1141,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         numbers: &NodeNumbers,
         built: &mut Built,
     ) -> Result<(), String> {
-        let fresh: alloc::collections::BTreeMap<u32, (usize, usize, usize)> = (built
-            .fresh_places())
-        .into_iter()
-        .map(|(place, f)| (built.fresh[f].item.node.node, place))
-        .collect();
+        if built.entries.is_empty() && last.tables.sides.entries.is_empty() {
+            return Ok(());
+        }
+        let mut fresh = BTreeMap::new();
+        built.fresh_runs(|(at, j, offset), range| {
+            for (i, row) in built.fresh[range].iter().enumerate() {
+                fresh.insert(row.item.node.node, (at, j, offset + i));
+            }
+        });
         let place = |node: u32| -> Result<(usize, usize, usize), String> {
             if let Some(&p) = fresh.get(&node) {
                 return Ok(p);
@@ -970,7 +1204,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let fresh_slots: alloc::collections::BTreeMap<u32, SlotId> = built
                 .fresh
                 .iter()
-                .map(|f| (f.item.node.node, f.row.id))
+                .map(|f| (f.item.node.node, f.id))
                 .collect();
             let reader = core.reader();
             apply_back_guards(

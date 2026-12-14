@@ -127,12 +127,15 @@ async function touchesWithoutContext(mod) {
 async function htmlUsesClipboardItem(mod) {
   const fake = makeClipboard();
   const session = mod.createClipboardSession(fake);
-  const clean = await session.writeHtml('<p onclick="x()">Safe<script>evil()</script></p>', GRANTED);
-  if (fake.touches.join() !== "write" || fake.items.length !== 1) return false;
+  const pending = session.writeHtml('<p onclick="x()">Safe<script>evil()</script></p>', GRANTED);
   const [item] = fake.items;
-  if (!item.promisedAtConstruction || Object.keys(item.entries).join() !== "text/html") return false;
-  const blob = await item.entries["text/html"];
-  return clean === "<p>Safe</p>" && mediaType(blob) === "text/html" && (await blob.text()) === clean;
+  const clean = await pending;
+  if (fake.touches.join() !== "write" || fake.items.length !== 1 || !item?.promisedAtConstruction) return false;
+  const html = await item.entries["text/html"];
+  const plain = await item.entries["text/plain"];
+  if (!html || !plain || Object.keys(item.entries).length !== 2) return false;
+  return clean === "<p>Safe</p>" && mediaType(html) === "text/html" && (await html.text()) === clean
+    && mediaType(plain) === "text/plain" && (await plain.text()) === "Safe";
 }
 
 describe("@exact/clipboard web sanitizers", () => {
@@ -193,11 +196,28 @@ describe("@exact/clipboard web session", () => {
     expect(await htmlUsesClipboardItem(clipboardModule)).toBe(true);
   });
 
+  test("HTML carries the same plain text as the Apple clipboard", async () => {
+    const fake = makeClipboard();
+    const session = createClipboardSession(fake);
+    const cases = VECTORS.html.filter((v) => v.plain !== undefined);
+    expect(cases.length).toBeGreaterThanOrEqual(7);
+    for (const { input, plain } of cases) {
+      await session.writeHtml(input, GRANTED);
+      const blob = await fake.items.pop().entries["text/plain"];
+      expect(await blob.text()).toBe(plain);
+    }
+  });
+
   test("seeded: the non-standard writeHtml branch is refused", async () => {
     const seeded = await mutated("write-html", [[
-      'await writeItem(clipboard, "text/html", new BlobCtor([clean], { type: "text/html" }), "writeHtml");',
-      'if (typeof clipboard?.writeHtml === "function") await clipboard.writeHtml(clean); else await writeItem(clipboard, "text/html", new BlobCtor([clean], { type: "text/html" }), "writeHtml");',
+      'await writeItem(clipboard, "writeHtml",',
+      'if (typeof clipboard?.writeHtml === "function") await clipboard.writeHtml(clean); else await writeItem(clipboard, "writeHtml",',
     ]]);
+    expect(await htmlUsesClipboardItem(seeded)).toBe(false);
+  });
+
+  test("seeded: an HTML-only clipboard item fails the plain-text check", async () => {
+    const seeded = await mutated("no-plain", [[', "text/plain": plainText(clean)', ""]]);
     expect(await htmlUsesClipboardItem(seeded)).toBe(false);
   });
 

@@ -51,8 +51,10 @@ fn check_law(lines: usize, calls: bool, seed: bool) -> Result<(), String> {
         assert!(table.arm(&kind.step(format!("source/{i}/"))));
     }
     let name = if calls { "source/0/" } else { "source/0/item" };
-    assert!(table.deliver(name, calls, |_| Ok(work(name))));
-    assert!(!table.deliver(name, calls, |_| panic!("the counted failure ran out")));
+    assert!(table.deliver(name, (!calls).then_some("GET"), |_| Ok(work(name))));
+    assert!(!table.deliver(name, (!calls).then_some("GET"), |_| panic!(
+        "the counted failure ran out"
+    )));
     let Counts { armed, lookups, .. } = table.counts;
     let reading = format!(
         "calls={calls}, lines={lines}, armed={armed}, lookups={lookups}, releases=2, elapsed={:?}",
@@ -93,18 +95,52 @@ fn a_refused_delivery_leaves_the_count_and_the_longest_live_prefix_wins() {
     let name = "https://fixture.example/a";
     assert!(table.arm(&short.step("https://fixture.example/".into())));
     assert!(table.arm(&long.step(name.into())));
-    assert!(table.deliver(name, false, |reply| {
+    assert!(table.deliver(name, Some("GET"), |reply| {
         assert_eq!(reply, long.reply(name));
         Err("stale generation".into())
     }));
     assert_eq!(table.unmet().len(), 2);
     assert!(table.hits.is_empty());
     for kind in [long, short] {
-        assert!(table.deliver(name, false, |reply| {
+        assert!(table.deliver(name, Some("GET"), |reply| {
             assert_eq!(reply, kind.reply(name));
             Ok(work(name))
         }));
     }
     assert!(table.unmet().is_empty());
     assert_eq!(table.hits.len(), 2);
+}
+
+#[test]
+fn passing_a_fetch_clears_each_method_at_that_prefix() {
+    let mut table = Table::default();
+    let url = "/meals/1";
+    for (prefix, method, status) in [
+        ("/", None, 500),
+        ("/meals", None, 201),
+        ("/meals", Some("POST"), 422),
+    ] {
+        table.arm(&Step::AnswerFetch {
+            prefix: prefix.into(),
+            method: method.map(String::from),
+            status,
+            headers: vec![],
+            body: String::new(),
+            span: Default::default(),
+        });
+    }
+    let served = |table: &mut Table, method, expected| {
+        assert!(table.deliver(url, Some(method), |reply| {
+            assert!(matches!(reply, Reply::Response {status, ..} if status == expected));
+            Ok(work(url))
+        }));
+    };
+    served(&mut table, "POST", 422);
+    served(&mut table, "GET", 201);
+    table.arm(&Step::PassFetch {
+        prefix: "/meals".into(),
+        span: Default::default(),
+    });
+    served(&mut table, "POST", 500);
+    served(&mut table, "GET", 500);
 }

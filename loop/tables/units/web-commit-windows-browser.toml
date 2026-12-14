@@ -1,14 +1,40 @@
+prepare = """
+bun install --frozen-lockfile &&
+CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact &&
+CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test commit-window-drawing --no-run
+"""
 check = "CARGO_INCREMENTAL=0 bun test web/tests/commit-windows/browser.test.mjs"
 
 builds = "The suite builds its publisher, the reference publisher and the drawing fixture through Cargo."
 
-exclusive = ["build-directory", "browser"]
+exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
 
 package = "exact-static-web"
 
-paths = ["web/tests/adoption", "web/tests/commit-windows", "web/tests/commit-window-drawing.rs", "web/src", "tools/browser", "package.json", "bun.lock"]
+paths = [
+    "apps/web-fixture/feed",
+    "apps/web-fixture/turn-shop",
+    "cli",
+    "web/src",
+    "web/tests/adoption",
+    "web/tests/caltrain-home/support.mjs",
+    "web/tests/commit-window-drawing.rs",
+    "web/tests/commit-windows",
+    "web/tests/comparison.mjs",
+    "web/tests/fixtures/covered-request.contract",
+    "web/tests/route-loading/app.json",
+    "web/tests/route-loading/literal-browser.mjs",
+    "web/tests/routes-browser.mjs",
+    "web/tests/routes-disagreements.json",
+    "web/tests/routes-publication.mjs",
+    "web/tests/routes-visible.mjs",
+    "web/tests/support/browser.mjs",
+    "tools/browser",
+    "package.json",
+    "bun.lock",
+]
 
 requires = ["command -v bun"]
 

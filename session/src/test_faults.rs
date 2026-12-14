@@ -62,10 +62,15 @@ pub struct Hit {
     pub reply: Reply,
 }
 
+enum Injection {
+    Failure(Failure),
+    Response(Reply),
+}
+
 struct Armed {
     word: String,
     line: u32,
-    kind: Failure,
+    injection: Injection,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
     met: bool,
@@ -87,45 +92,62 @@ impl Armed {
     }
 }
 
-/// One entry per armed prefix, plus byte edges for a single longest-prefix lookup.
+/// Byte edges select the longest live prefix. Only terminal nodes hold response rules.
 #[derive(Default)]
 struct Prefixes {
     edges: HashMap<(usize, u8), usize>,
-    entries: Vec<Option<Armed>>,
+    entries: Vec<Vec<(Option<String>, Armed)>>,
 }
 
 impl Prefixes {
-    fn node(&mut self, prefix: &str) -> usize {
+    fn insert(&mut self, prefix: &str, method: Option<String>, rule: Armed) -> Option<Armed> {
         if self.entries.is_empty() {
-            self.entries.push(None);
+            self.entries.push(Vec::new());
         }
         let mut node = 0;
         for byte in prefix.bytes() {
             node = *self.edges.entry((node, byte)).or_insert_with(|| {
-                self.entries.push(None);
+                self.entries.push(Vec::new());
                 self.entries.len() - 1
             });
         }
-        node
+        let entries = &mut self.entries[node];
+        if let Some((_, old)) = entries.iter_mut().find(|(m, _)| *m == method) {
+            return Some(std::mem::replace(old, rule));
+        }
+        entries.push((method, rule));
+        None
     }
 
-    fn at(&self, text: &str, live: bool) -> Option<usize> {
-        let mut node = 0;
-        let mut found = None;
-        for byte in text.bytes() {
-            let Some(&next) = self.edges.get(&(node, byte)) else {
-                return live.then_some(found).flatten();
-            };
-            node = next;
-            if live && self.entries[node].as_ref().is_some_and(Armed::live) {
-                found = Some(node);
-            }
-        }
-        if live {
-            found
-        } else {
-            Some(node)
-        }
+    fn path<'a>(&'a self, text: &'a str) -> impl Iterator<Item = usize> + 'a {
+        text.bytes().scan(0, |node, byte| {
+            *node = *self.edges.get(&(*node, byte))?;
+            Some(*node)
+        })
+    }
+
+    fn take(&mut self, prefix: &str) -> Vec<(Option<String>, Armed)> {
+        let node = prefix
+            .bytes()
+            .try_fold(0, |node, byte| self.edges.get(&(node, byte)).copied());
+        node.and_then(|i| self.entries.get_mut(i))
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    fn lookup(&mut self, url: &str, method: &str) -> Option<&mut Armed> {
+        let (node, index) = self
+            .path(url)
+            .filter_map(|node| {
+                self.entries[node]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (m, r))| r.live() && m.as_deref().is_none_or(|m| m == method))
+                    .max_by_key(|(_, (m, _))| m.is_some())
+                    .map(|(index, _)| (node, index))
+            })
+            .last()?;
+        Some(&mut self.entries[node][index].1)
     }
 }
 
@@ -154,11 +176,33 @@ impl Table {
         let armed = |kind, left| Armed {
             word: step.failure_line().expect("a failure step"),
             line: step.span().line,
-            kind,
+            injection: Injection::Failure(kind),
             left,
             met: false,
         };
         match step {
+            Step::AnswerFetch {
+                prefix,
+                method,
+                status,
+                headers,
+                body,
+                ..
+            } => {
+                let rule = Armed {
+                    word: format!("answer fetch {prefix:?}"),
+                    line: step.span().line,
+                    injection: Injection::Response(Reply::Response {
+                        status: *status,
+                        headers: headers.clone(),
+                        body: body.as_bytes().to_vec(),
+                    }),
+                    left: None,
+                    met: false,
+                };
+                let prior = self.fetch.insert(prefix, method.clone(), rule);
+                self.errors.extend(prior.and_then(|r| r.unmet()));
+            }
             Step::FailFetch {
                 prefix,
                 kind,
@@ -172,8 +216,9 @@ impl Table {
                     Some(FetchWord::Status) => FailureKind::Status,
                     Some(FetchWord::Decode) => FailureKind::Decode,
                 };
-                let at = self.fetch.node(prefix);
-                let prior = self.fetch.entries[at].replace(armed(Failure::Fetch(kind), *times));
+                let prior = self
+                    .fetch
+                    .insert(prefix, None, armed(Failure::Fetch(kind), *times));
                 self.errors.extend(prior.and_then(|prior| prior.unmet()));
             }
             Step::FailCall {
@@ -193,11 +238,12 @@ impl Table {
                 self.errors.extend(prior.and_then(|prior| prior.unmet()));
             }
             Step::PassFetch { prefix, .. } => {
-                if let Some(at) = self.fetch.at(prefix, false) {
-                    if let Some(armed) = self.fetch.entries[at].take() {
-                        self.errors.extend(armed.unmet());
-                    }
-                }
+                self.errors.extend(
+                    self.fetch
+                        .take(prefix)
+                        .into_iter()
+                        .filter_map(|(_, r)| r.unmet()),
+                );
                 return true;
             }
             _ => return false,
@@ -211,16 +257,19 @@ impl Table {
     pub fn deliver(
         &mut self,
         name: &str,
-        is_call: bool,
+        method: Option<&str>,
         door: impl FnOnce(Reply) -> Result<Work<CapabilityInfo>, String>,
     ) -> bool {
         #[cfg(test)]
         if self.counts.seed {
-            let _ = self.lookup(name, is_call);
+            let _ = self.lookup(name, method);
         }
-        let selected = self.lookup(name, is_call);
+        let selected = self.lookup(name, method);
         let Some(armed) = selected else { return false };
-        let reply = armed.kind.reply(name);
+        let reply = match &armed.injection {
+            Injection::Failure(kind) => kind.reply(name),
+            Injection::Response(reply) => reply.clone(),
+        };
         match door(reply.clone()) {
             Ok(work) => {
                 armed.met();
@@ -234,15 +283,12 @@ impl Table {
         true
     }
 
-    fn lookup(&mut self, name: &str, is_call: bool) -> Option<&mut Armed> {
+    fn lookup(&mut self, name: &str, method: Option<&str>) -> Option<&mut Armed> {
         #[cfg(test)]
         self.counts.lookup();
-        if is_call {
-            self.calls.get_mut(name).filter(|a| a.live())
-        } else {
-            self.fetch
-                .at(name, true)
-                .and_then(|at| self.fetch.entries[at].as_mut())
+        match method {
+            Some(method) => self.fetch.lookup(name, method),
+            None => self.calls.get_mut(name).filter(|a| a.live()),
         }
     }
 
@@ -252,6 +298,7 @@ impl Table {
             .entries
             .iter()
             .flatten()
+            .map(|(_, rule)| rule)
             .chain(self.calls.values())
             .filter_map(Armed::unmet)
             .collect();

@@ -88,7 +88,17 @@ pub fn tier2_text_promotions(plan: &Plan, skip_nodes: &BTreeSet<u32>) -> Vec<Tie
                 continue;
             }
             let id = u32::from(b.id);
-            if id == S::TextWrapStyle as u32 && literal_string(plan, b.expr) != Some("auto") {
+            if id == S::OverflowWrap as u32
+                && n.node_type != exact_schema::NodeType::TextInput as u8
+                && literal_string(plan, b.expr) == Some("anywhere")
+            {
+                out.push(Tier2Promotion {
+                    node,
+                    property: "overflow_wrap",
+                    reason: "CSS overflow-wrap: anywhere (min-content and line breaks)",
+                });
+            } else if id == S::TextWrapStyle as u32 && literal_string(plan, b.expr) != Some("auto")
+            {
                 out.push(Tier2Promotion {
                     node,
                     property: "text_wrap_style",

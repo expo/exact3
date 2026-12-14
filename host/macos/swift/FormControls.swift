@@ -30,14 +30,20 @@ final class SceneSelectView: NSView {
   var nodeId: UInt32
   weak var host: SessionView?
   let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-  private var optionValues: [String] = []
-  private var optionTitles: [String] = []
+  private struct Choice: Equatable {
+    let title: String
+    let value: String
+    let enabled: Bool
+  }
+
+  private var choices: [Choice] = []
   private var syncing = false
 
   init(nodeId: UInt32, frame: NSRect) {
     self.nodeId = nodeId
     super.init(frame: frame)
     wantsLayer = true
+    popup.autoenablesItems = false
     popup.target = self
     popup.action = #selector(selectionChanged(_:))
     addSubview(popup)
@@ -56,34 +62,39 @@ final class SceneSelectView: NSView {
 
   func resetForRecycle(newId: UInt32) {
     nodeId = newId
-    optionValues.removeAll(keepingCapacity: true)
-    optionTitles.removeAll(keepingCapacity: true)
+    choices.removeAll(keepingCapacity: true)
     popup.removeAllItems()
   }
 
   func configure(
-    options: [(title: String, value: String)],
-    selectedValue: String,
-    disabled: Bool,
-    label: String,
-    testId: String?
+    snapshot: Snapshot, disabled: Bool, label: String, testId: String?
   ) {
     syncing = true
     defer { syncing = false }
-    let titles = options.map(\.title)
-    let values = options.map(\.value)
-    if titles != optionTitles || values != optionValues {
-      optionTitles = titles
-      optionValues = values
+    let options = snapshot.children(nodeId).compactMap { id -> Choice? in
+      guard let node = snapshot.node(id) else { return nil }
+      let title = snapshot.text(id)
+      // An explicit value, including the empty string, occupies the option's label row.
+      let explicit: ExactSceneLabel? = snapshot.row(id, .label)
+      return Choice(
+        title: title, value: explicit == nil ? title : snapshot.name(id),
+        enabled: node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id))
+    }
+    if options != choices {
+      choices = options
       popup.removeAllItems()
-      for title in titles {
-        popup.addItem(withTitle: title)
+      for choice in choices {
+        // NSPopUpButton.addItem(withTitle:) merges equal titles, shifting later indices.
+        let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
+        item.isEnabled = choice.enabled
+        popup.menu?.addItem(item)
       }
     }
-    if let idx = values.firstIndex(of: selectedValue) {
-      popup.selectItem(at: idx)
-    } else if !values.isEmpty {
-      popup.selectItem(at: 0)
+    let value = snapshot.text(nodeId)
+    if let index = choices.firstIndex(where: { $0.value == value })
+      ?? choices.firstIndex(where: { $0.enabled }) ?? choices.indices.first
+    {
+      popup.selectItem(at: index)
     }
     popup.isEnabled = !disabled
     alphaValue = disabled ? 0.45 : 1.0
@@ -93,20 +104,21 @@ final class SceneSelectView: NSView {
   }
 
   func selectValueFromScript(_ value: String) -> Bool {
-    guard let idx = optionValues.firstIndex(of: value) else { return false }
-    popup.selectItem(at: idx)
-    postMacControlValue(
-      host: host, nodeId: nodeId, value: value, emitInput: true, emitChange: true)
+    guard popup.isEnabled,
+      let index = choices.firstIndex(where: { $0.enabled && $0.value == value })
+    else { return false }
+    popup.selectItem(at: index)
+    selectionChanged(popup)
     return true
   }
 
   @objc private func selectionChanged(_ sender: NSPopUpButton) {
-    guard !syncing else { return }
-    let idx = sender.indexOfSelectedItem
-    guard idx >= 0 && idx < optionValues.count else { return }
-    let chosen = optionValues[idx]
+    let index = sender.indexOfSelectedItem
+    guard !syncing, sender.isEnabled, choices.indices.contains(index), choices[index].enabled else {
+      return
+    }
     postMacControlValue(
-      host: host, nodeId: nodeId, value: chosen, emitInput: true, emitChange: true)
+      host: host, nodeId: nodeId, value: choices[index].value, emitInput: true, emitChange: true)
   }
 }
 
@@ -124,7 +136,6 @@ final class SceneCheckboxView: NSView {
     wantsLayer = true
     button.target = self
     button.action = #selector(toggled(_:))
-    button.allowsMixedState = true
     addSubview(button)
   }
 
@@ -154,6 +165,8 @@ final class SceneCheckboxView: NSView {
     syncing = true
     defer { syncing = false }
     button.title = ""
+    // AppKit otherwise cycles from off to mixed on the first click.
+    button.allowsMixedState = indeterminate
     button.state = indeterminate ? .mixed : (checked ? .on : .off)
     button.isEnabled = !disabled
     alphaValue = disabled ? 0.45 : 1.0
@@ -245,6 +258,11 @@ final class SceneRangeView: NSView {
   var nodeId: UInt32
   weak var host: SessionView?
   let slider = NSSlider(frame: .zero)
+
+  // Ignoring the cell alone promotes its value indicator into the parent.
+  override func accessibilityChildren() -> [Any]? {
+    slider.cell?.isAccessibilityElement() == false ? [] : super.accessibilityChildren()
+  }
   private var stepValue: Double = 1.0
   private var syncing = false
 

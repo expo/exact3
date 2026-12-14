@@ -5,26 +5,45 @@ import Foundation
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
   private var sessionView: SessionView?
+  private let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
+  private var started = false
   private var sigtermSource: DispatchSourceSignal?
   var windowRegistryStorage: AnyObject?
+  var keptWindow = MacKeptWindow()
   var appHandle: UnsafeMutableRawPointer?
   var planData: Data = Data()
   var mainMenuControllerStorage: AnyObject?
 
-  static func main() {
+  @MainActor static func main() {
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate
-    let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
-    app.setActivationPolicy(headless ? .accessory : .regular)
+    let headless = delegate.headless
+    app.setActivationPolicy(headless || macAccessory ? .accessory : .regular)
     withExtendedLifetime(delegate) {
-      app.run()
+      if headless {
+        // Offscreen sessions use timers and the main queue. AppKit's event
+        // loop can wait on the login session's text services before either.
+        delegate.startIfNeeded()
+        RunLoop.main.run()
+      } else {
+        app.run()
+      }
     }
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    startIfNeeded()
+  }
+
+  @MainActor private func startIfNeeded() {
+    guard !started else { return }
+    started = true
     installSigtermHandler()
-    installStandardMenuBar()
+    if !macAccessory {
+      installStandardMenuBar()
+      installMacDocumentCommands()
+    }
     let planData: Data
     if macosUsesOrigin {
       planData = Data()
@@ -36,11 +55,16 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
         return
       }
-      planData = loaded
+      planData = loadMacLaunchPlan(self, embedded: loaded)
     }
     self.planData = planData
     if macosHasMultiWindow && !macosUsesOrigin {
-      self.appHandle = createMacExactApp(planData)
+      guard let handle = createMacExactApp(planData) else {
+        NSLog("Could not create the shared window application")
+        NSApp.terminate(nil)
+        return
+      }
+      self.appHandle = handle
     }
     let info = Bundle.main.infoDictionary ?? [:]
     let title =
@@ -53,11 +77,23 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let minHeight = (winDict["minHeight"] as? NSNumber)?.doubleValue ?? 240
 
     let contentRect = NSRect(x: 0, y: 0, width: width, height: height)
+    func makeView() -> SessionView {
+      SessionView(
+        planData: planData, startURL: startURL, frame: contentRect,
+        appHandle: appHandle, sessionId: 1, isPrimary: true, rooted: true)
+    }
+    // The store can open while AppKit builds the window. The engine needs
+    // the attached view's backing scale and safe area before it can open.
+    let earlyView = macOpensStore ? makeView() : nil
+    if let earlyView, !startMacCalls(earlyView, planData) {
+      NSApp.terminate(nil)
+      return
+    }
     let win = ExactWindow(
       contentRect: contentRect,
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered,
-      defer: false)
+      defer: headless)
     win.title = title
     win.minSize = NSSize(width: minWidth, height: minHeight)
     // Optional `--exact-appearance light|dark` flag so automated screenshots can verify both
@@ -78,9 +114,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     win.autorecalculatesKeyViewLoop = false
     win.center()
 
-    let view = SessionView(
-      planData: planData, startURL: startURL, frame: contentRect,
-      appHandle: appHandle, sessionId: 1, isPrimary: true, rooted: true)
+    let view = earlyView ?? makeView()
     view.autoresizingMask = [.width, .height]
     if let explicitAppearance = win.appearance {
       view.appearance = explicitAppearance
@@ -91,21 +125,31 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     self.window = win
     self.sessionView = view
     registerAppWindow(self, win, sessionId: 1)
+    installMacWorkspace(win, view)
 
     view.bootIfNeeded()
-    if ProcessInfo.processInfo.arguments.contains("--exact-background") {
-      win.orderBack(nil)
+    if headless || macAccessory || keptWindow.active {
+      // Ordering even a background window can clamp its size to the screen.
+      win.layoutIfNeeded()
     } else {
       win.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
     }
   }
 
+  func releasePrimaryWindow(_ closed: NSWindow) {
+    guard window === closed else { return }
+    sessionView = nil
+    window = nil
+  }
+
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    true
+    !keptWindow.active
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    let review = reviewMacQuit()
+    guard review == .terminateNow else { return review }
     if let win = window {
       for sheet in win.sheets {
         win.endSheet(sheet)
@@ -118,21 +162,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // `NSApp.terminate(nil)` exits without running `SessionView.deinit`; stop background hosts
     // and unlink `--exact-control-socket` explicitly here (`Wave 5d Bug #2`).
     sessionView?.teardownForTermination()
+    closeMacUpdates(self)
     if let app = appHandle {
       destroyMacExactApp(app)
       appHandle = nil
-    }
-  }
-
-  @objc private func openSettingsMenuAction(_ sender: Any?) {
-    let targetView = (NSApp.keyWindow as? ExactWindow)?.sessionView ?? sessionView
-    if let targetView, dispatchAppSettingsShortcut(targetView) {
-      return
-    }
-    if macosHasMultiWindow {
-      _ = openAuxiliaryAppWindow(
-        self, url: "/settings", title: "Settings", size: NSSize(width: 560, height: 420),
-        targetId: "exact.settings", reuse: true)
     }
   }
 
@@ -148,20 +181,13 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     sigtermSource = src
   }
 
-  private func installStandardMenuBar() {
+  @MainActor private func installStandardMenuBar() {
     let mainMenu = NSMenu()
 
     let appItem = NSMenuItem()
     mainMenu.addItem(appItem)
     let appMenu = NSMenu()
     let name = ProcessInfo.processInfo.processName
-    if macosHasShortcuts || macosHasMultiWindow {
-      let settingsItem = NSMenuItem(
-        title: "Settings…", action: #selector(openSettingsMenuAction(_:)), keyEquivalent: ",")
-      settingsItem.target = self
-      appMenu.addItem(settingsItem)
-      appMenu.addItem(.separator())
-    }
     appMenu.addItem(
       withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
@@ -175,6 +201,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
     editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
     editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    addMacPlainPaste(to: editMenu)
     editMenu.addItem(
       withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     editItem.submenu = editMenu
@@ -190,5 +217,17 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
     NSApp.mainMenu = mainMenu
     NSApp.windowsMenu = windowMenu
+  }
+}
+
+@MainActor func showMacWindow(_ window: ExactWindow) {
+  clearMacReopen(window)
+  guard !ProcessInfo.processInfo.arguments.contains("--exact-background") else { return }
+  if window.isMiniaturized { window.deminiaturize(nil) }
+  window.makeKeyAndOrderFront(nil)
+  if #available(macOS 14, *) {
+    NSApp.activate()
+  } else {
+    NSApp.activate(ignoringOtherApps: true)
   }
 }

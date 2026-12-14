@@ -23,6 +23,8 @@ pub struct EntryDeltaRow {
     pub presentation: u8,
     pub selected: bool,
     pub back_guarded: bool,
+    pub is_back_top: bool,
+    pub is_back_incoming: bool,
 }
 
 impl EntryDeltaRow {
@@ -34,27 +36,12 @@ impl EntryDeltaRow {
 }
 
 /// Extract navigation entries from a settled `Snapshot` together with outlet-local split
-/// column rectangles (`LLP 1212.003` D1, D3).
-pub fn extract_entries(
-    snapshot: &exact_scene::Snapshot,
-    col_rects: &[ColumnRect],
-) -> Vec<EntryDeltaRow> {
-    extract_entries_with(snapshot, col_rects, None)
-}
-
-#[cfg(test)]
-pub fn extract_core_entries(
-    snapshot: &::exact_scene::Snapshot,
-    col_rects: &[ColumnRect],
-    selected_orders: Option<core::ops::Range<u32>>,
-) -> Vec<EntryDeltaRow> {
-    extract_entries_with(snapshot, col_rects, selected_orders)
-}
-
-fn extract_entries_with(
+/// column rectangles and the engine-authoritative `back_top_visit` (`LLP 1212.003` D1, D3).
+pub fn extract_entries_with(
     snapshot: &exact_scene::Snapshot,
     col_rects: &[ColumnRect],
     selected_orders: Option<core::ops::Range<u32>>,
+    back_top_visit: Option<u64>,
 ) -> Vec<EntryDeltaRow> {
     let raw = snapshot.entries();
     if raw.is_empty() {
@@ -71,9 +58,9 @@ fn extract_entries_with(
             !tabbed || entry.stack().is_some()
         };
         #[cfg(not(exact_native))]
-        let selected = selected_orders
-            .as_ref()
-            .map_or(entry.node != 0, |range| range.contains(&entry.order));
+        let selected = selected_orders.as_ref().map_or(entry.node != 0, |range| {
+            range.contains(&entry.stack_order())
+        });
         let col = u8::try_from(entry.column).unwrap_or(0);
         let (col_x, col_w) = if multi_col && entry.modal_group == 0 {
             col_rects
@@ -89,15 +76,109 @@ fn extract_entries_with(
             outlet: entry.outlet,
             col_x,
             col_w,
-            order: entry.order,
+            order: entry.stack_order(),
             modal_group: entry.modal_group,
             column: col,
             presentation: u8::try_from(entry.presentation).unwrap_or(0),
             selected,
             back_guarded: entry.back_guarded(),
+            is_back_top: back_top_visit == Some(entry.visit),
+            is_back_incoming: false,
         });
     }
     out
+}
+
+fn covered_roots(
+    rows: &[EntryDeltaRow],
+    popped: &[u64],
+    tabbed: bool,
+) -> std::collections::BTreeSet<u32> {
+    let active = rows
+        .iter()
+        .filter(|r| !r.is_placeholder() && !popped.contains(&r.visit));
+    exact_scene::Snapshot::covered_entry_roots(active.map(|r| {
+        #[allow(unused_mut)]
+        let mut entry = exact_scene::Entry::new(
+            r.visit,
+            r.node_id,
+            r.outlet,
+            r.order,
+            u32::from(r.presentation),
+            1,
+            r.modal_group,
+            u32::from(r.column),
+        );
+        #[cfg(exact_native)]
+        {
+            entry.presented_stack = u32::from(tabbed && r.selected);
+        }
+        let _ = tabbed;
+        entry
+    }))
+}
+
+/// Mark entries transitioning from covered to uncovered in `exact_scene::Snapshot` (`EntryIndex`)
+/// when `popped` visits are removed by `CoreEngine::back`, applying hidden split exclusion and
+/// active guard refusal (`LLP 1212.003` D3, `P11`/`P12`).
+pub fn mark_back_incoming(
+    rows: &mut [EntryDeltaRow],
+    popped: &[u64],
+    col_rects: &[ColumnRect],
+    tabbed: bool,
+) {
+    for r in rows.iter_mut() {
+        r.is_back_incoming = false;
+    }
+    if rows.is_empty() || popped.is_empty() {
+        return;
+    }
+    let mut tops = rows.iter().filter(|r| r.is_back_top);
+    let Some(top) = tops.next().filter(|r| {
+        r.selected && !r.is_placeholder() && !r.back_guarded && popped.contains(&r.visit)
+    }) else {
+        return;
+    };
+    if tops.next().is_some() {
+        return;
+    }
+    let top_node = top.node_id;
+    let before = covered_roots(rows, &[], tabbed);
+    let after = covered_roots(rows, popped, tabbed);
+    let mut hidden_cols = 0u8;
+    for rect in col_rects {
+        if !rect.visible && rect.column < 8 {
+            hidden_cols |= 1u8 << rect.column;
+        }
+    }
+    let mut split_outlets = Vec::<u32>::new();
+    for r in rows.iter() {
+        if r.selected
+            && !r.is_placeholder()
+            && !popped.contains(&r.visit)
+            && r.modal_group == 0
+            && r.col_w > 0.0
+            && !split_outlets.contains(&r.outlet)
+        {
+            split_outlets.push(r.outlet);
+        }
+    }
+    for r in rows.iter_mut() {
+        let col_hidden = r.modal_group == 0
+            && ((r.column < 8 && (hidden_cols & (1u8 << r.column)) != 0)
+                || (split_outlets.contains(&r.outlet) && r.col_w <= 0.0));
+        if r.selected
+            && r.node_id != 0
+            && r.node_id != top_node
+            && !r.is_placeholder()
+            && !popped.contains(&r.visit)
+            && before.contains(&r.node_id)
+            && !after.contains(&r.node_id)
+            && !col_hidden
+        {
+            r.is_back_incoming = true;
+        }
+    }
 }
 
 /// Append the optional compact `entries` block to `delta_buf`. Writes **0 bytes** when
@@ -111,7 +192,9 @@ pub fn encode_entries_tail(buf: &mut Vec<u8>, entries: &[EntryDeltaRow]) {
     for row in entries {
         let flags = u8::from(row.selected)
             | (u8::from(row.back_guarded) << 1)
-            | (u8::from(row.is_placeholder()) << 2);
+            | (u8::from(row.is_placeholder()) << 2)
+            | (u8::from(row.is_back_top) << 3)
+            | (u8::from(row.is_back_incoming) << 4);
         buf.extend_from_slice(&row.visit.to_le_bytes());
         buf.extend_from_slice(&row.node_id.to_le_bytes());
         buf.extend_from_slice(&row.outlet.to_le_bytes());
@@ -165,31 +248,22 @@ pub fn decode_entries_tail(bytes: &[u8]) -> Option<Vec<EntryDeltaRow>> {
             presentation,
             selected: flags & 1 != 0,
             back_guarded: flags & 2 != 0,
+            is_back_top: flags & 8 != 0,
+            is_back_incoming: flags & 16 != 0,
         });
     }
     Some(out)
 }
 
-/// Selected-tab root-aware API 33+ `OnBackInvokedCallback` enable predicate (`LLP 1212.003` D3).
+/// Engine-authoritative API 33+ `OnBackInvokedCallback` enable predicate (`LLP 1212.003` D3, `P12`).
 ///
-/// Counts ONLY real visits on the selected tab (`selected == true`, excluding
-/// `PLACEHOLDER_VISIT_BIT` `empty=` sentinels) or active modals, so Back at depth 1 on a
-/// multi-tab or open-split app yields cleanly to the Android Launcher.
+/// Returns `true` iff `entries` has a unique `is_back_top` row that is selected and not a split
+/// placeholder (`SceneState.backTopVisit()` additionally excludes mounted `FLAG_DIALOG_ROOT` nodes).
 pub fn predictive_back_enabled(entries: &[EntryDeltaRow]) -> bool {
-    let mut selected_real = 0usize;
-    for row in entries {
-        if !row.selected || row.is_placeholder() {
-            continue;
-        }
-        if row.modal_group != 0 {
-            return true;
-        }
-        selected_real += 1;
-        if selected_real > 1 {
-            return true;
-        }
-    }
-    false
+    let mut tops = entries.iter().filter(|r| r.is_back_top);
+    tops.next()
+        .is_some_and(|r| r.selected && !r.is_placeholder())
+        && tops.next().is_none()
 }
 
 /// True when two sibling entry subtrees belong to the same outlet but distinct split columns

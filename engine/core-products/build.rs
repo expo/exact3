@@ -21,6 +21,14 @@ fn main() {
         ),
         ("colour", "../core-link/tests/fixtures/colour.contract"),
         ("list", "fixtures/list-product.contract"),
+        (
+            "display-fill",
+            "../core-plan/tests/fixtures/display-length-fill.contract",
+        ),
+        (
+            "display-nested",
+            "../core-plan/tests/fixtures/display-length-nested.contract",
+        ),
         ("route", "fixtures/route-product.contract"),
     ] {
         println!("cargo:rerun-if-changed={source}");
@@ -47,6 +55,11 @@ fn main() {
                 contract::compile(source)
             }
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            if name == "display-length" {
+                let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+                builder.theme_entry("flex", "", "#123456");
+                plan = builder.finish().unwrap();
+            }
             if name == "metric" {
                 if variant == "with" {
                     let at = plan
@@ -63,6 +76,12 @@ fn main() {
                         binding.written = false;
                     }
                 }
+            }
+            if name == "offset-basis" {
+                // A sibling's token resolves to the relative child's literal inset.
+                let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+                builder.theme_token("25%", "", "50%", 1, &[]);
+                plan = builder.finish().unwrap();
             }
             let links = exact_core_link::emit(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
             fs::write(output.join(format!("{name}.{variant}.rs")), links).unwrap();

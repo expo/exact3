@@ -1,0 +1,34 @@
+component App:
+  state rows: string[3] = ["One", "Two"]
+  state hint = "One"
+  action expandHint:
+    hint = "Patterns group related controls in this inspector. Adjust the strength, then use the preview to compare several patterns. Choose a different pattern to see its controls and compare the result with the last selection in the editor."
+  action clearHint:
+    hint = ""
+  action show:
+    showModal("library")
+  action reorder:
+    rows = ["Two", "One"]
+  action remove:
+    rows = ["Two", "Three"]
+  view:
+    column:
+      button "Open" press=show
+      button "Expand hint" press=expandHint
+      button "Clear hint" press=clearHint
+      for name in rows key=name:
+        column white-space="nowrap":
+          button name aria-describedby="workspace-hint"
+          text hint id="workspace-hint" role="tooltip" popover="manual" max-width="min(295px, 95vw)" padding=5 border="1px solid black"
+      dialog id="library":
+        button "Expand hint" press=expandHint
+        button "Clear hint" press=clearHint
+        button "Order" press=reorder
+        button "Remove" press=remove
+        column height=100 overflow-y="scroll" testId="scroll":
+          for name in rows key=name:
+            column white-space="nowrap":
+              button aria-describedby="hint" width=240 height=40:
+                text name
+              text (name == "One" ? hint : name) id="hint" role="tooltip" popover="manual" max-width="min(295px, 95vw)" padding=5 border="1px solid black"
+          text "End" height=80

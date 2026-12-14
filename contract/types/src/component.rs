@@ -271,9 +271,11 @@ pub(crate) fn check_component_expanded(
     }
     for r in &c.resources {
         let t = sink.keep(shapes.resolve_value(&r.shape, &format!("resource `{}`", r.name)));
-        let over = r.each.is_some() && t != Ty::Unknown;
-        ct.resources
-            .push(if over { Ty::List(Box::new(t)) } else { t });
+        let visible = crate::each::visible(r, t);
+        if let Some(pages) = &r.pages {
+            sink.keep_unit(shapes.bounded(&visible, pages.span));
+        }
+        ct.resources.push(visible);
     }
     for m in &c.mutations {
         let t = sink.keep(shapes.resolve_value(&m.shape, &format!("mutation `{}`", m.name)));
@@ -459,9 +461,16 @@ pub(crate) fn check_component_expanded(
     {
         let scope = types.component_scope(c, &ct);
         for (i, r) in c.resources.iter().enumerate() {
-            let each = crate::each::args_scope(r, &scope, shapes).0;
-            let scope = each.as_ref().unwrap_or(&scope);
-            sink.keep_unit(crate::each::gate(r, scope, shapes));
+            let result = crate::each::answer(r, &ct.resources[i]);
+            let args = crate::each::args_scope(r, &scope, shapes).0;
+            let arguments = args.as_ref().unwrap_or(&scope);
+            let gate = if let Some(pages) = &r.pages {
+                sink.keep_unit(crate::pages::check_next(pages, &result, &scope, shapes));
+                &scope
+            } else {
+                arguments
+            };
+            sink.keep_unit(crate::each::gate(r, gate, shapes));
             // An argument that failed above is reported there, once.
             let params: Vec<Ty> = r
                 .args
@@ -470,7 +479,7 @@ pub(crate) fn check_component_expanded(
                 .map(|(arg, before)| match before {
                     Ty::Unknown => Ty::Unknown,
                     _ => {
-                        let t = infer(arg, scope, shapes).unwrap_or(Ty::Unknown);
+                        let t = infer(arg, arguments, shapes).unwrap_or(Ty::Unknown);
                         // Every write has now typed the slots; what is still
                         // `?` here has no plan type (a source's parameter
                         // is not filled in by another site).
@@ -488,7 +497,6 @@ pub(crate) fn check_component_expanded(
                     }
                 })
                 .collect();
-            let result = crate::each::answer(r, &ct.resources[i]);
             sink.keep_unit(
                 crate::account::resource(r, &result, shapes)
                     .and_then(|()| record_source(&mut ct, &r.source, params, result, r.span)),
@@ -1187,7 +1195,9 @@ fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
         | Stmt::Assign { .. }
         | Stmt::Command { .. }
         | Stmt::Send { .. }
-        | Stmt::Refresh { .. } => None,
+        | Stmt::Refresh { .. }
+        | Stmt::More { .. }
+        | Stmt::Retry { .. } => None,
     })
 }
 
@@ -1247,7 +1257,7 @@ pub(crate) fn initializer_scope(
     // names, and of those only an action is callable; any other name a
     // call makes is the roster's (`state length = length("abc")`).
     let calls = |name: &str| {
-        !matches!(name, "failed" | "failure" | "pending" | "current")
+        !contract_syntax::scope::STATUS_CALLS.contains(&name)
             && !crate::records::is_record_call(name, shapes)
             && !shapes.fns.contains_key(name)
             && c.actions.iter().any(|a| a.name == name)

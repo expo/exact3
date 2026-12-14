@@ -1,0 +1,29 @@
+component App:
+  state query = "a"
+  state row = "b"
+  action toggleQuery:
+    query = (query.length == 0 ? "a" : "")
+  action toggleRow:
+    row = (row.length == 0 ? "b" : "")
+  view:
+    column:
+      for name, i in [row] key=i:
+        Wrapper():
+          view height=24 display=(name.length > 0 ? "flex" : "none")
+        Wrapper():
+          view height=8
+        Panel(query=query)
+        Panel(query="")
+      button "Query" press=toggleQuery testId="query"
+      button "Row" press=toggleRow testId="row"
+component Wrapper:
+  slot
+  view:
+    view:
+      for j in range(1) key=j:
+        children
+component Panel(query: string):
+  view:
+    view:
+      for j in range(1) key=j:
+        view height=12 display=(query.length > 0 ? "flex" : "none")

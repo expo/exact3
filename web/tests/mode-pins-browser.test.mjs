@@ -1,59 +1,18 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { inBrowsers, modePublications } from './mode-pins/publications.mjs';
 import { modeInkTests } from './mode-pins/ink.mjs';
 import { windowModeTests, windowOrderTests, windowRepairTests, windowWriteBackTests } from './mode-pins/window-browser.mjs';
 
-let directory, server;
-const published = new Map();
-
+let sites, directory, server;
 beforeAll(() => {
-  directory = mkdtempSync(join(tmpdir(), 'exact-mode-pins-'));
-  server = Bun.serve({
-    hostname: '127.0.0.1', port: 0,
-    async fetch(request) {
-      const { pathname: path, searchParams } = new URL(request.url);
-      if (path === '/away') return new Response('<link rel="icon" href="data:,">Left the app', { headers: { 'content-type': 'text/html' } });
-      const fixture = searchParams.get('fixture') ?? request.headers.get('x-mode-fixture') ?? '';
-      const file = Bun.file(join(directory, fixture, path.endsWith('/') ? path + 'index.html' : path));
-      return await file.exists() ? new Response(file, { headers: { 'cache-control': 'no-store' } }) : new Response('Missing fixture', { status: 404 });
-    },
-  });
+  sites = modePublications();
+  ({ directory, server } = sites);
 });
+afterAll(() => sites?.close());
 
-afterAll(() => {
-  server?.stop(true);
-  if (directory) rmSync(directory, { recursive: true, force: true });
-});
-
-function publish(filter, ignored = true, target = ['--test', 'mode_pins']) {
-  if (!published.has(filter)) {
-    const flags = ignored ? ['--', '--ignored'] : [];
-    const cargo = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', ...target, filter, ...flags], {
-      env: { ...process.env, CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '16', EXACT_MODE_PINS_OUT: directory },
-      stdout: 'inherit', stderr: 'inherit',
-    });
-    published.set(filter, cargo.exited.then(code => expect(code).toBe(0)));
-  }
-  return published.get(filter);
-}
-
-async function inBrowsers(run) {
-  const failures = [];
-  for (const name of ['chromium', 'firefox']) {
-    const browser = await suiteBrowser(name, name === 'chromium' ? { needs: ['bfcache'] } : {});
-    try {
-      await run(browser, name);
-    } catch (error) {
-      failures.push(name + ': ' + error.stack);
-    } finally {
-      await browser.close();
-    }
-  }
-  expect(failures).toEqual([]);
-}
+const publish = (...args) => sites.publish(...args);
 
 test('the inherited colour crosses a scheme boundary before and after activation', async () => {
   await publish('scheme_boundary_publications');

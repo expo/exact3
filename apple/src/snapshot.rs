@@ -260,8 +260,19 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
     }
     let scene = &(*raw.cast::<Held>()).scene;
     let (w, h) = scene.item(scroll).map_or((0.0, 0.0), |item| {
-        let (min_x, min_y, max_x, max_y) = walk(scene, &item.children, 0.0, 0.0);
-        ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0))
+        let (w, h) = scene
+            .row::<exact_scene::ScrollExtent>(scroll)
+            .map_or((0., 0.), |(e, _)| (e.width, e.height));
+        if w > 0. && h > 0. {
+            return (w, h);
+        }
+        // The solver unions overflow with the port. A nonoverflowing
+        // axis still needs its actual span under adjusted insets.
+        let (x0, y0, x1, y1) = walk(scene, &item.children, 0.0, 0.0);
+        (
+            if w > 0. { w } else { x1 - x0 },
+            if h > 0. { h } else { y1 - y0 },
+        )
     });
     *width = w;
     *height = h;
@@ -450,6 +461,16 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
 ) -> *const u8 {
     let text = match exact_scene::Table::of(table) {
         #[cfg(exact_native)]
+        Some(exact_scene::Table::DragOffer) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::DragOffer>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
+        Some(exact_scene::Table::DropTarget) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::DropTarget>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
         Some(exact_scene::Table::Href) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::Href>(node as u32)
@@ -475,6 +496,16 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .row::<exact_scene::ChromeItem>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
+        Some(exact_scene::Table::PointerTarget) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::PointerTarget>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
+        Some(exact_scene::Table::AdvisoryTitle) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::AdvisoryTitle>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
         Some(exact_scene::Table::MenuCommand) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::MenuCommand>(node as u32)
@@ -488,6 +519,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
         Some(exact_scene::Table::FieldHints) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::FieldHints>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
+        Some(exact_scene::Table::WebViewSource) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::WebViewSource>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
         Some(exact_scene::Table::VideoMedia) => (*raw.cast::<Held>())
@@ -508,6 +544,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
         Some(exact_scene::Table::BoxShadow) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::BoxShadow>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
+        Some(exact_scene::Table::KeyframeAnim) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::KeyframeAnim>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
         Some(exact_scene::Table::Shortcut) => (*raw.cast::<Held>())
@@ -531,15 +572,122 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
     text.as_ptr()
 }
 
+/// Visits every `Table::Reorder` row in the held snapshot, supplying mounted row geometry
+/// for slots. On an empty list, `row_y` is the published first insertion position.
+///
+/// # Safety
+/// Consumer is live; `ctx` is passed through untouched to `emit`.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_visit_reorders(
+    raw: *const c_void,
+    ctx: *mut c_void,
+    emit: Option<ExactReorderRowEmit>,
+) {
+    if raw.is_null() {
+        return;
+    }
+    let Some(emit) = emit else {
+        return;
+    };
+    let scene = &(*raw.cast::<Held>()).scene;
+    for (row, text) in scene.rows::<exact_scene::Reorder>().values() {
+        let (row_y, row_height) = if row.role == 1 {
+            scene
+                .item(row.row_node)
+                .map_or((0.0, 0.0), |item| (item.node.y, item.node.height))
+        } else {
+            (row.first_y, 0.0)
+        };
+        let out = ExactReorderRow {
+            node: row.node,
+            role: row.role,
+            parent_list: row.parent_list,
+            row_node: row.row_node,
+            flags: row.flags,
+            index: row.index,
+            id_len: row.id_len,
+            row_y,
+            row_height,
+        };
+        emit(ctx, &out, text.as_ptr(), text.len());
+    }
+}
+
 /// # Safety
 /// Consumer and count are live. The title is borrowed until apply. Null means absent.
 #[cfg(exact_scene_admission)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_title(raw: *const c_void, count: *mut usize) -> *const u8 {
     let h = &*raw.cast::<Held>();
-    let title = h.scene.document_title(h.ensure_order());
+    let title = h.scene.document_title(|| h.ensure_all());
     *count = title.map_or(0, str::len);
     title.map_or(ptr::null(), str::as_ptr)
+}
+
+#[cfg(all(test, exact_scene_admission))]
+#[test]
+fn only_tied_active_titles_need_reading_order() {
+    use exact_scene::{Acknowledgement, DocumentTitle, Item, Producer, Tables};
+
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut held = Held::default();
+    let mut check = |children: [u32; 2], titles: &[u32], inert: u32, expected: &str, tie: bool| {
+        let mut tables = Tables {
+            roots: vec![1],
+            ..Tables::default()
+        };
+        for node in [1, children[0], children[1]] {
+            let flags = if node == inert {
+                exact_scene::flag::AUTHOREDINERT
+            } else {
+                0
+            };
+            tables.items.push(Item {
+                node: Node {
+                    node,
+                    generation: 1,
+                    flags,
+                    ..Node::default()
+                },
+                children: if node == 1 { children.to_vec() } else { vec![] },
+            });
+        }
+        for &id in titles {
+            tables
+                .sides
+                .titles
+                .insert(u64::from(id), (DocumentTitle::new(id), id.to_string()));
+        }
+        let revision = producer.next(tables).unwrap().unwrap();
+        let mut count = 0;
+        unsafe {
+            let raw = ptr::from_mut(&mut held).cast();
+            assert!(exact_snapshot_apply(raw, ptr::from_ref(&revision).cast()));
+            let title = exact_snapshot_title(raw, &mut count);
+            if expected.is_empty() {
+                assert!(title.is_null());
+                assert_eq!(count, 0);
+            } else {
+                assert!(!title.is_null());
+                assert_eq!(
+                    core::slice::from_raw_parts(title, count),
+                    expected.as_bytes()
+                );
+            }
+        }
+        assert_eq!(held.all_ready.get(), tie, "titles {titles:?}");
+        assert!(!held.order_ready.get());
+        producer
+            .acknowledge(&Acknowledgement::new(1, revision.header.revision, 1))
+            .unwrap();
+    };
+    check([3, 2], &[], 0, "", false);
+    check([3, 2], &[1], 0, "1", false);
+    check([3, 2], &[1, 3], 0, "3", false);
+    check([3, 2], &[1, 2, 3], 0, "2", true);
+    check([2, 3], &[1, 2, 3], 0, "3", true);
+    check([2, 3], &[1, 2, 3], 3, "2", false);
 }
 
 /// # Safety

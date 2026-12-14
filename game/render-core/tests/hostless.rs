@@ -28,7 +28,7 @@ fn drift() -> Sim {
 // 1. A frame is a function of the drive.
 
 /// The encoded frame of the fixture after 60 ticks at phase 1, each tick drawn.
-const PINNED: u64 = 0xcef3_79d6_01f7_dc53;
+const PINNED: u64 = 0x62a7_00b2_1761_7dc2;
 
 /// Drives the fixture `ticks` ticks, drawing each at two phases. Returns every
 /// frame, encoded, having checked that a device accepts each.
@@ -69,7 +69,20 @@ fn a_frame_is_a_function_of_the_drive(fault: Option<RenderFault>) -> Check {
         first.len(),
         last.len()
     );
-    let mut previous = last.clone();
+    // Reconstruct the steady frame from before compact index bindings.
+    let mut wide = exact_gpu_device::decode(last).unwrap();
+    for command in &mut wide.commands {
+        if let exact_gpu_device::Command::SetIndexBuffer(_, format, 0, size) = command {
+            assert_eq!(*format, exact_gpu_device::IndexFormat::Uint16);
+            *format = exact_gpu_device::IndexFormat::Uint32;
+            *size *= 2;
+        }
+    }
+    let mut previous = encode(&wide);
+    ensure!(
+        digest(&previous) == 0xcef3_79d6_01f7_dc53,
+        "the wide index frame changed"
+    );
     previous[4..8].copy_from_slice(&4u32.to_le_bytes());
     let end = previous.len() - 8;
     let checksum = digest(&previous[..end]);

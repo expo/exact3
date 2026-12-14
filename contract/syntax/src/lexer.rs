@@ -7,7 +7,7 @@
 //! are suppressed while `Newline` is preserved so braced blocks are
 //! indent-insensitive and terminate statements cleanly on line breaks.
 
-use crate::grammar_table::{is_top_level_keyword, CONTINUATION_OPERATORS, OPERATORS};
+use crate::grammar_table::{is_top_level_keyword, match_operator, CONTINUATION_OPERATORS};
 use crate::lex_raw::{scan_raw, split_unit_number, RawKind, RawToken};
 use crate::Span;
 
@@ -352,13 +352,6 @@ impl Lexer {
                 }
                 RawKind::Whitespace | RawKind::Newline => continue,
                 RawKind::Comment => break,
-                RawKind::Slashdash => {
-                    out.push(Token {
-                        kind: TokenKind::Punct("/-"),
-                        span: span_of(rt),
-                        raw_idx: Some(raw_idx),
-                    });
-                }
                 RawKind::Ident => {
                     out.push(Token {
                         kind: TokenKind::Ident(rt.text(src).to_string()),
@@ -484,13 +477,8 @@ impl Lexer {
                         });
                     }
                 }
-                RawKind::Punct => {
-                    let text = rt.text(src);
-                    let op = OPERATORS
-                        .iter()
-                        .copied()
-                        .find(|&p| p == text)
-                        .expect("raw punct is an operator");
+                RawKind::Punct | RawKind::Slashdash => {
+                    let op = match_operator(rt.text(src)).expect("raw punct is an operator");
                     match op {
                         "(" => delims.push(Delim::Paren),
                         "[" => delims.push(Delim::Bracket),

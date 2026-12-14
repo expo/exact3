@@ -42,88 +42,70 @@ pub(crate) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
 
 /// Reject recursive cycles through shapes and tagged enums.
 fn check_cycles(file: &File, shapes: &Shapes) -> Result<(), TypeError> {
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum Node<'a> {
-        Shape(&'a str),
-        Enum(&'a str),
+    // Shape-only cycles have already been checked by check_shape_cycles.
+    if file.enums.is_empty() {
+        return Ok(());
     }
-    let mut edges: BTreeMap<Node<'_>, Vec<(Node<'_>, &str, Span)>> = BTreeMap::new();
-    fn leaf_node<'a>(ty: &'a TypeExpr, shapes: &Shapes) -> Option<Node<'a>> {
-        let mut cur = ty;
-        while let TypeExpr::Option(inner, _)
-        | TypeExpr::List(inner, _)
-        | TypeExpr::BoundedList(inner, _, _) = cur
-        {
-            cur = inner;
-        }
-        let TypeExpr::Named(name, _) = cur else {
-            return None;
-        };
-        if shapes.tagged_enums.contains_key(name) {
-            Some(Node::Enum(name.as_str()))
-        } else if shapes.map.contains_key(name) {
-            Some(Node::Shape(name.as_str()))
-        } else {
-            None
-        }
-    }
+    // Registration rejects duplicate names across both kinds of declaration.
+    let mut fields = BTreeMap::new();
     for s in &file.shapes {
-        let entry = edges.entry(Node::Shape(&s.name)).or_default();
-        for f in &s.fields {
-            if let Some(target) = leaf_node(&f.ty, shapes) {
-                entry.push((target, f.name.as_str(), f.span));
-            }
-        }
+        fields.insert(s.name.as_str(), s.fields.iter().collect::<Vec<_>>());
     }
     for e in &file.enums {
-        let entry = edges.entry(Node::Enum(&e.name)).or_default();
-        for v in &e.variants {
-            for f in &v.fields {
-                if let Some(target) = leaf_node(&f.ty, shapes) {
-                    entry.push((target, f.name.as_str(), f.span));
-                }
-            }
-        }
+        let payload = e.variants.iter().flat_map(|v| &v.fields).collect();
+        fields.insert(e.name.as_str(), payload);
     }
-    let mut state: BTreeMap<Node<'_>, u8> = BTreeMap::new();
-    let nodes: Vec<Node<'_>> = file.enums.iter().map(|e| Node::Enum(&e.name)).collect();
-    for root in nodes {
-        if state.get(&root).copied().unwrap_or(0) != 0 {
+    let mut state = BTreeMap::new();
+    for root in file.enums.iter().map(|e| e.name.as_str()) {
+        if state.contains_key(root) {
             continue;
         }
-        let mut path: Vec<(Node<'_>, usize)> = vec![(root, 0)];
+        let mut path = vec![(root, fields[root].iter())];
         state.insert(root, 1);
-        while let Some(top) = path.last_mut() {
-            let (node, cursor) = *top;
-            top.1 += 1;
-            let list = edges.get(&node).map(Vec::as_slice).unwrap_or_default();
-            let Some(&(next, fname, fspan)) = list.get(cursor) else {
-                state.insert(node, 2);
+        while let Some((name, cursor)) = path.last_mut() {
+            let Some(field) = cursor.next() else {
+                state.insert(*name, 2);
                 path.pop();
                 continue;
             };
-            match state.get(&next).copied().unwrap_or(0) {
-                0 => {
+            let mut leaf = &field.ty;
+            while let TypeExpr::Option(inner, _)
+            | TypeExpr::List(inner, _)
+            | TypeExpr::BoundedList(inner, _, _) = leaf
+            {
+                leaf = inner;
+            }
+            let next = match leaf {
+                TypeExpr::Named(n, _) => n.as_str(),
+                TypeExpr::Action(None, _) => "action",
+                _ => continue,
+            };
+            // Primitive names may also be declared. Follow only actual record or enum references.
+            if !fields.contains_key(next)
+                || !matches!(
+                    shapes.resolve_unbounded(leaf),
+                    Ok(Ty::Record(_) | Ty::TaggedEnum(_))
+                )
+            {
+                continue;
+            }
+            match state.get(next) {
+                None => {
                     state.insert(next, 1);
-                    path.push((next, 0));
+                    path.push((next, fields[next].iter()));
                 }
-                1 => {
-                    fn node_name<'a>(n: Node<'a>) -> &'a str {
-                        match n {
-                            Node::Shape(s) | Node::Enum(s) => s,
-                        }
-                    }
-                    let start = path.iter().position(|&(n, _)| n == next).unwrap_or(0);
-                    let mut cycle: Vec<&str> =
-                        path[start..].iter().map(|&(n, _)| node_name(n)).collect();
-                    cycle.push(node_name(next));
+                Some(1) => {
+                    let start = path.iter().position(|&(n, _)| n == next).unwrap();
+                    let mut cycle: Vec<_> = path[start..].iter().map(|&(n, _)| n).collect();
+                    cycle.push(next);
                     return err(
                         "type-enum-recursive",
                         format!(
-                            "field `{fname}` makes a recursive type cycle ({}); plan values are finite trees",
+                            "field `{}` makes a recursive type cycle ({}); plan values are finite trees",
+                            field.name,
                             cycle.join(" -> ")
                         ),
-                        fspan,
+                        field.span,
                     );
                 }
                 _ => {}
@@ -227,5 +209,23 @@ impl Shapes {
             offset += fields.len();
         }
         None
+    }
+}
+
+#[test]
+fn mixed_cycles_follow_resolved_field_types() {
+    for (name, recursive) in [("string", false), ("action", true), ("Row", true)] {
+        let src = format!(
+            "enum Node = Done | More(value: option<{name}>[])\ntype {name} = {{ back: Node }}\n"
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        let checked = crate::check_declarations(&file, None);
+        if recursive {
+            let err = checked.unwrap_err();
+            assert_eq!(err.id, "type-enum-recursive");
+            assert!(err.message.contains(&format!("Node -> {name} -> Node")));
+        } else {
+            checked.unwrap();
+        }
     }
 }

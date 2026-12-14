@@ -1,0 +1,158 @@
+use super::SwiftHooks;
+
+#[test]
+fn scroll_edge_hooks_are_emitted_only_when_selected() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(!plain.contains("scrollEdgeFaceHook"));
+    assert!(!plain.contains("retireScrollEdgeHook"));
+    assert!(!plain.contains("resetRecycledScrollEdge"));
+    assert!(!plain.contains("closeScrollEdgeHost"));
+    assert!(!plain.contains("ScrollEdge"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        scroll_edge: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(wired.contains("func scrollEdgeFaceHook(_ view: SessionView, _ id: UInt32) { view.syncScrollEdgeFace(id) }"));
+    assert!(wired.contains("func retireScrollEdgeHook(_ view: SessionView, _ id: UInt32, _ child: UIView?, _ departing: Bool) { view.retireScrollEdge(id, child, keepingDisplay: departing) }"));
+    assert!(wired.contains("func resetRecycledScrollEdge(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledScrollEdgeView(id, child) }"));
+    assert!(wired
+        .contains("func closeScrollEdgeHost(_ view: SessionView) { view.detachScrollEdgeHost() }"));
+}
+
+#[test]
+fn refresh_hooks_are_opt_in_and_ios_admission_accepts_refresh_on_scroll_and_list() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    for forbidden in [
+        "RefreshHost",
+        "syncRefresh",
+        "flushPendingBeginRefreshing",
+        "beginRefreshPostedTurn",
+        "reconcileRefresh",
+        "retireRefresh",
+        "resetRecycledRefresh",
+        "detachRefreshHost",
+        "refreshFaceHook",
+    ] {
+        assert!(
+            !plain.contains(forbidden),
+            "default SwiftHooks must not emit refresh hook `{forbidden}`"
+        );
+    }
+
+    let mut wired = String::new();
+    SwiftHooks {
+        refresh: true,
+        row_recycle: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(
+        wired.contains("func closeRefreshHost(_ view: SessionView) { view.detachRefreshHost() }")
+    );
+    assert!(wired.contains(
+        "func refreshFaceHook(_ view: SessionView, _ id: UInt32) { view.syncRefresh(id) }"
+    ));
+    assert!(wired.contains("func flushPendingBeginRefreshingHook(_ view: SessionView) { view.flushPendingBeginRefreshing() }"));
+    assert!(wired.contains("func beginRefreshPostedTurnHook(_ view: SessionView) -> UInt64 { view.beginRefreshPostedTurn() }"));
+    assert!(wired.contains("func reconcileRefreshHost(_ view: SessionView, _ turn: UInt64) { view.reconcileRefresh(completedTurn: turn) }"));
+    assert!(wired.contains("func retireRefreshHook(_ view: SessionView, _ id: UInt32, _ child: UIView, _ keepingDisplay: Bool) { view.retireRefresh(id, child, keepingDisplay: keepingDisplay) }"));
+    assert!(wired.contains("func resetRecycledRefreshHook(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledRefresh(id, child) }"));
+
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let hello = contract::compile_path(&repo_root.join("apps/hello/app.contract")).unwrap();
+    let hello = exact_plan::Plan::decode(&hello.encode()).unwrap();
+    assert!(!exact_core_link::plan_uses_refresh(&hello));
+    assert!(crate::build::CapturedInputs::for_plan(&hello, false, false, false, false).is_none());
+
+    for (name, src) in [
+        (
+            "scroll",
+            r#"component App
+  state busy = false
+  action onRefresh
+    busy = true
+  view
+    scroll refresh=onRefresh refreshing=busy height=200
+      text "Feed"
+"#,
+        ),
+        (
+            "list",
+            r#"component App
+  state busy = false
+  state items = ["a", "b"]
+  action onRefresh
+    busy = true
+  view
+    list refresh=onRefresh refreshing=busy height=200
+      for item in items key=item
+        text item
+"#,
+        ),
+        (
+            "prop-only",
+            r#"component App
+  state busy = false
+  view
+    scroll refreshing=busy height=200
+      text "Feed"
+"#,
+        ),
+    ] {
+        let compiled = contract::compile(src).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let plan = exact_plan::Plan::decode(&compiled.encode()).unwrap();
+        assert!(exact_core_link::plan_uses_refresh(&plan), "{name}");
+        assert!(
+            crate::build::CapturedInputs::for_plan(&plan, false, false, false, false)
+                .is_some_and(|inputs| inputs.shown),
+            "{name} must enable shown native input entry"
+        );
+        crate::admit::admit_ios_plan(&plan, repo_root, false)
+            .unwrap_or_else(|e| panic!("admit_ios_plan refused {name}: {e:?}"));
+    }
+
+    for (name, src, expected_key) in [
+        (
+            "non-scroll-handler",
+            r#"component App
+  state busy = false
+  action onRefresh
+    busy = true
+  view
+    column refresh=onRefresh
+      text "Not a scroll"
+"#,
+            "handlers.refresh-target",
+        ),
+        (
+            "non-scroll-prop",
+            r#"component App
+  state busy = true
+  view
+    column refreshing=busy
+      text "Not a scroll"
+"#,
+            "prop.refreshing-target",
+        ),
+    ] {
+        let compiled = contract::compile(src).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let plan = exact_plan::Plan::decode(&compiled.encode()).unwrap();
+        assert!(!exact_core_link::plan_uses_refresh(&plan), "{name}");
+        let err = crate::admit::admit_ios_plan(&plan, repo_root, false)
+            .expect_err(&format!("admit_ios_plan must refuse {name}"));
+        assert!(
+            err.iter()
+                .any(|r| r.key.as_deref() == Some(expected_key) || r.message.contains(expected_key)),
+            "{name}: expected `{expected_key}` refusal, got {err:?}"
+        );
+    }
+}

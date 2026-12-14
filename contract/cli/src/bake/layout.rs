@@ -118,7 +118,10 @@ fn lower_dim(
     match d {
         Dimension::Auto => auto_default,
         Dimension::Points(v) => LengthValue::Px(*v),
-        Dimension::Percent(p) => LengthValue::Percent(*p / 100.0),
+        Dimension::Percent(p) => match exact_num::roundtrip_basis_points(*p) {
+            Some(bp) => LengthValue::AuthoredPercent(el::AuthoredPercentage::from_basis_points(bp)),
+            None => LengthValue::Percent(*p / 100.),
+        },
         Dimension::Calc(p, v) => LengthValue::Calc(calc.insert(CalcExpression {
             px: f64::from(*v),
             fraction: f64::from(*p) / 100.0,

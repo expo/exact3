@@ -3,8 +3,8 @@ import CoreText
 import Foundation
 
 /// Native CoreText glyph renderer for Tier-2 inline text (`EXGL` v1–v3, `LLP 1186.003` D4) on macOS.
-/// Decodes `ExglWire`, draws via `CTFontDrawGlyphs` using session-owned `CTFontRef`s from
-/// `exact_session_font_ref`, supports mouse drag & double-click word selection, Copy / Select All,
+/// Decodes `ExglWire`, draws via `CTFontDrawGlyphs` using the current frame or session's fonts from
+/// `macTier2FontRef`, supports mouse drag & double-click word selection, Copy / Select All,
 /// BiDi cluster hit-testing, and session-scoped font/locale cache invalidation (`P12`).
 final class MacGlyphTextView: NSView {
   weak var host: SessionView?

@@ -105,8 +105,13 @@ fn session_rows_take_the_hosts_they_list() {
     assert_eq!(envelope.findings[0].id, "cli.host-unsupported");
     let message = "`record` acts on the session's engine, and the session holds no `web`";
     assert_eq!(envelope.findings[0].message, message);
+    let missing_session = if cfg!(unix) {
+        "session.no-app"
+    } else {
+        "cli.host-unsupported"
+    };
     let envelope = run(&["open", "web", "/"]);
-    assert_eq!(envelope.findings[0].id, "session.no-app");
+    assert_eq!(envelope.findings[0].id, missing_session);
     let envelope = run(&["set-token", "web", "note.ink", "--value", "#fff"]);
-    assert_eq!(envelope.findings[0].id, "session.no-app");
+    assert_eq!(envelope.findings[0].id, missing_session);
 }

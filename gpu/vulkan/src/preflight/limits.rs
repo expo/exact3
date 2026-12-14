@@ -16,7 +16,7 @@ pub(crate) struct Formats {
 }
 
 impl Formats {
-    pub(super) fn optimal(&self, format: vk::Format) -> vk::FormatFeatureFlags {
+    pub(crate) fn optimal(&self, format: vk::Format) -> vk::FormatFeatureFlags {
         self.features[&format].optimal_tiling_features
     }
 }

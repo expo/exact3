@@ -174,6 +174,7 @@ fn swift_files_are_formatted() {
         "native-views",
         "glass",
         "shadow",
+        "motion",
         "tabs",
         "fonts",
         "worker",
@@ -460,16 +461,25 @@ fn retired_swift_seeds_have_full_out_of_band_parity() {
 }
 
 #[test]
-fn origin_startup_has_the_next_swift_ceiling_without_applier_credit() {
-    let table = include_str!("../ratchets.toml");
-    let limits: toml::Value = toml::from_str(table).unwrap();
-    assert!(limits["swift_lines"].as_integer().unwrap() >= 9500);
-    // LLP 1245.000 S2 + LLP 1042/1053/1059/1250 + native chrome/dialog/label/modal-sheet fixes:
-    // revision-applying Swift stays honestly counted in applier_lines (not NON_APPLIER), taking
-    // the planned +500 step 9,000 -> 9,500.
-    assert_eq!(limits["applier_lines"].as_integer(), Some(9500));
-    assert!(NON_APPLIER.contains(&"OriginStartup.swift"));
-    assert!(!NON_APPLIER.contains(&"TextArea.swift"));
+fn startup_and_input_count_toward_total_swift_and_presenters_count_toward_both_limits() {
+    for reader in ["OriginStartup.swift", "LaunchMark.swift", "LinkOffer.swift"] {
+        assert!(
+            NON_APPLIER.contains(&reader),
+            "{reader} only reads the scene"
+        );
+    }
+    for presenter in [
+        "DragLinks.swift",
+        "TextArea.swift",
+        "HeaderSearch.swift",
+        "SearchResults.swift",
+        "Inspector.swift",
+    ] {
+        assert!(
+            !NON_APPLIER.contains(&presenter),
+            "{presenter} applies revisions"
+        );
+    }
 }
 
 #[test]
@@ -538,8 +548,13 @@ fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
 
     // 3. Retired ModalOnCompact groups are dismissed & cleared before column sync.
     let dismiss_pos = nav
-        .find("modals.retire(keeping:")
-        .expect("modals.retire call in presentEntries");
+        .find("modals.retire(")
+        .filter(|&pos| {
+            nav[pos + "modals.retire(".len()..]
+                .trim_start()
+                .starts_with("keeping:")
+        })
+        .expect("modals.retire(keeping: ...) call in presentEntries");
     let sync_pos = nav
         .find("syncSplitColumns(")
         .expect("syncSplitColumns call in presentEntries");
@@ -1008,13 +1023,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(glass.contains("func resetRecycledMaterialView(_ id: UInt32, _ view: UIView)"));
     assert!(glass.contains("retire(id, restoringTo: view, on: self, removingNode: false)"));
     assert!(glass.contains("func prepareButtonMaterial(_ id: UInt32)"));
-    let prep_pos = apply
-        .find("prepareButtonMaterialHook(self, id)")
-        .expect("prepareButtonMaterialHook in ApplierApply");
-    let ctrl_pos = apply
-        .find("controlFace(id)")
-        .expect("controlFace in ApplierApply");
-    assert!(prep_pos < ctrl_pos);
+    assert!(apply.contains("prepareButtonMaterialHook(self, id)\n    controlFace(id)"));
 
     // 3. TabBarHost: detach nav on rebuild, selectedTabIndex fallback, iOS 18.0-18.3 disabled,
     // unique UISearchTab guard, releaseAccessory cleanup, and multi-column contentSafeRect.
@@ -1109,13 +1118,68 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let dialogs = include_str!("../swift/Dialogs.swift");
     assert!(chrome.contains("weak var controller: UIViewController?"));
     assert!(chrome.contains("func prune(liveControllers:"));
-    assert!(chrome.contains(
-        "controller.navigationItem.leftItemsSupplementBackButton = !sig.leading.isEmpty"
-    ));
+    assert!(chrome.contains("hidesBackButton = bound != nil"));
+    assert!(chrome.contains("leftItemsSupplementBackButton = bound == nil && !items.isEmpty"));
     assert!(nav.contains("modalEntryGroups().first(where: { $0.group == entry.modal_group })"));
     assert!(carrier.contains("guard let status = UInt16(exactly: response.statusCode) else"));
     assert!(!carrier.contains("exact_carrier_response(UInt16(response.statusCode))"));
     assert!(!dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style))!"));
     assert!(dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style)) ?? .default"));
-    assert!(dialogs.contains("coordinator.animate(alongsideTransition: nil) { _ in completed?() }"));
+    assert!(dialogs.contains(
+        "alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { finishOnce() } }"
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scene_activity_preserves_url_components_and_window_precedence() {
+    let delegate = include_str!("../swift/App.swift");
+    let start = delegate.find("private func activityLocation(").unwrap();
+    let end = start + delegate[start..].find("\n  }\n").unwrap() + "\n  }".len();
+    let method = &delegate[start..end];
+    let probe = r#"
+import Foundation
+struct Scene {
+  METHOD
+  func check() {
+    let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    print(activityLocation(activity) ?? "none")
+    for url in [
+      "https://example.org/workflows/r#job-j",
+      "https://example.org/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202",
+      "https://example.org?x=1&x=2#top",
+      "https://example.org",
+    ] {
+      activity.webpageURL = URL(string: url)
+      print(activityLocation(activity) ?? "none")
+    }
+    activity.userInfo = ["exactUrl": "/window?x=2#state"]
+    print(activityLocation(activity) ?? "none")
+  }
+}
+Scene().check()
+"#;
+    let result = std::process::Command::new("xcrun")
+        .args(["swift", "-e", &probe.replace("METHOD", method)])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "none",
+            "/workflows/r#job-j",
+            "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202",
+            "/?x=1&x=2#top",
+            "/",
+            "/window?x=2#state",
+        ]
+    );
 }

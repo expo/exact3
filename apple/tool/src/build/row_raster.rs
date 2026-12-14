@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 /// Off-main `CoreEngine` worker C header declarations (`LLP 1250.001`, `P2`, `P9`).
-pub(crate) const WORKER_ENGINE_C_HEADER: &str = "\
+pub const WORKER_ENGINE_C_HEADER: &str = "\
 typedef void *(*ExactWorkerCtxCreate)(void);\n\
 typedef void (*ExactWorkerCtxDrop)(void *);\n\
 typedef void (*ExactWorkerStyledMeasure)(void *, const ExactSceneMeasureRun *, size_t, const ExactSceneMeasureParagraph *, const uint8_t *, size_t, float, ExactSceneMetrics *);\n\
@@ -130,7 +130,7 @@ pub(super) fn emit_row_raster_hooks(
         out.push_str(
             "func rowRasterTextStyle(_ snapshot: Snapshot, _ id: UInt32) -> RowRasterTextStyle? {\n\
              \x20 guard let row: ExactSceneTextStyle = snapshot.row(id, .textstyle) else { return RowRasterTextStyle() }\n\
-             \x20 guard (row.family <= 2 || row.family == 5 || row.family == 6) && row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && row.whitespace <= 4 else { return nil }\n\
+             \x20 guard row.hyphens != SceneKernelHyphens.auto.rawValue && (row.family <= 2 || row.family == 5 || row.family == 6) && row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && row.whitespace <= 4 else { return nil }\n\
              \x20 let align: UInt8 = row.alignment == 1 ? 4 : (row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0)))\n\
              \x20 let lines = row.whitespace == 2 ? 1 : row.clamp\n\
              \x20 let ellipsis = lines > 0 && row.overflow == 1\n\
@@ -254,12 +254,18 @@ pub(super) fn attach_row_raster_sources(
 /// Appends optional Swift bridge headers and sources for selected capabilities (`P9`).
 pub(crate) fn attach_optional_bridges(
     app_dir: &Path,
-    flags: (bool, bool, bool, bool),
+    flags: (bool, bool, bool, bool, bool),
     root: &Path,
     header: &mut String,
     sources: &mut Vec<PathBuf>,
 ) -> (bool, bool) {
-    let (gestures, reports, development, simulator) = flags;
+    let (gestures, layout_pan, reports, development, simulator) = flags;
+    if gestures || layout_pan {
+        sources.push(root.join("apple/swift/GestureScroll.swift"));
+    }
+    if layout_pan {
+        sources.push(root.join("apple/transform/LayoutPan.swift"));
+    }
     let ibex_carrier = app_dir.join("app.ibc").is_file();
     if ibex_carrier {
         header.push_str(super::IBEX_CARRIER_C_HEADER);
@@ -331,6 +337,7 @@ mod tests {
         assert!(typo.contains("row.family <= 2 || row.family == 5 || row.family == 6"));
         assert!(typo.contains("let mono = row.family == 5 || row.family == 6"));
         assert!(typo.contains("row.whitespace <= 4"));
+        assert!(typo.contains("row.hyphens != SceneKernelHyphens.auto.rawValue"));
         assert!(typo.contains("whiteSpace: UInt8(row.whitespace)"));
         assert!(!typo.contains("row.family <= 4"));
         assert!(!typo.contains("monospace: row.family == 4"));

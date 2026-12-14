@@ -28,6 +28,7 @@
   - Uses a pre-allocated fixed-slot circular ring (`MAX_HANDOFF_BATCHES = 32`, each slot pre-sized once off the audio thread) so neither `try_push` (frame thread) nor `render_*_realtime` (OS real-time audio thread) allocates or frees heap memory during steady-state playback.
   - Real-time render uses `try_lock()` on both the ring and player state: if contended during a sub-microsecond push or sample-rate reconfiguration, the callback never blocks or priority-inverts (continuing smoothly from the lead buffer or writing silence during reconfiguration).
   - Chunks arbitrary OS callback frame counts into `<= 512`-frame slices matching `Player::reserve`, writing directly into planar (`AVAudioSourceNode`) or interleaved (`AAudio`) caller buffers.
+  - `AudioRenderNode::set_master_volume` accepts 0 through 1000. The node keeps the level across calls to `configure`. Each callback reads one atomic word before the first chunk. It includes whether the setter observed a pause, so even a route that delivered no callbacks while stopped starts at the chosen gain (LLP 1183.000 C4). The real-time tests compare both sample layouts at 48 and 44.1 kHz across interruptions and repeated openings.
   - `configure(sample_rate_hz)` runs off the real-time thread, rejects out-of-range rates (`!(8_000..=192_000)`), clears stale-rate queued batches, rebuilds `Player` from the stored encoded `Audio` bank at `sample_rate_hz`, pre-reserves all buffers, and publishes `active_sample_rate` atomically so frame-thread `Sound` calls `sound.open(sample_rate_hz)` on the next tick.
 - Add opt-in `with_audio_output` / `audio_output` on `exact-game-hosted::HostedWorld` (`0 B` of audio crates in `exact-game-hosted`), automatically syncing `PAUSE_HIDDEN` across `Event::Hide`, `Event::Interrupt`, `Event::Lose`, `Event::Show`, and `Event::Resume`.
 
@@ -44,6 +45,8 @@
 - Add audited `game/android/surface-ffi/src/aaudio.rs` (`#[cfg(target_os = "android")]`, `#[link(name = "aaudio")]`) wrapping NDK `AAudioStreamBuilder` / `AAudioStream` (`OUTPUT`, `PCM_FLOAT`, stereo, `LOW_LATENCY`, `USAGE_GAME`, `CONTENT_TYPE_SONIFICATION`). Data callback invokes `AudioPull::render_interleaved_realtime`; error callback sets an atomic `disconnected` flag and wakes the frame pump (never closing or reopening inside AAudio's error callback). `Drop` closes `AAudioStream` synchronously before reclaiming the callback's `Arc`.
 - Add `#![forbid(unsafe_code)]` `game/android/src/audio.rs` (`MobileAudioController`) managing lazy open, foreground/background pause/resume, safe off-callback disconnect recovery at the new hardware sample rate, bounded failure backoff, and deterministic shutdown.
 - Add defaulted `Library::open_audio` to `game/android/src/product.rs`, drive `MobileAudioController` in `product::run` only when `world.audio_output()` is `Some`, and wire `open_aaudio_stream` in `android/tool/src/world_table.rs` and `game/android/surface/src/lib.rs`.
+
+The game workspace inventory names each unsafe item in the AAudio driver by its crate, file, and Rust signature. Each entry accounts for one item.
 
 ### D4. Shipping consumer (`apps/plant-life`)
 

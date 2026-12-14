@@ -2,6 +2,7 @@
 // superseding, immutable generation directories, live O8/O14 whole-instance transactions,
 // post-commit O9 witness diffing, `restart`/`back`/`quit`, and loopback web+tune server
 // (LLP 1183.009 O6–O17, LLP 1229 D4 Slice 4).
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -726,17 +727,26 @@ export function startWebReloadServer({
   const devRoot = import.meta.dir;
   const webRoot = resolve(import.meta.dir, '../web');
   const engineRoot = resolve(import.meta.dir, '../..');
-  const ringFiles = {
-    'ring.mjs': join(engineRoot, 'gpu/ring/ring.mjs'),
-    'command-reader.mjs': join(engineRoot, 'gpu/ring/command-reader.mjs'),
-    'reply-schema.mjs': join(engineRoot, 'gpu/ring/reply-schema.mjs'),
-    'shared/replies.mjs': join(engineRoot, 'gpu/web/shared/replies.mjs'),
-  };
-  let latestGenEvent = null;
+  const modules = new Map([
+    ['/dev/web-shell.mjs', join(devRoot, 'web-shell.mjs')],
+    ['/dev/web-worker.mjs', join(devRoot, 'web-worker.mjs')],
+    ['/dev/wire.mjs', join(webRoot, 'wire.mjs')],
+    ['/dev/ring/ring.mjs', join(engineRoot, 'gpu/ring/ring.mjs')],
+    ['/dev/ring/command-reader.mjs', join(engineRoot, 'gpu/ring/command-reader.mjs')],
+    ['/dev/ring/reply-schema.mjs', join(engineRoot, 'gpu/ring/reply-schema.mjs')],
+    ['/dev/ring/shared/replies.mjs', join(engineRoot, 'gpu/web/shared/replies.mjs')],
+  ]);
+  let generation;
+  let diagnostic;
 
   const broadcast = (eventName, payload) => {
-    const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-    if (eventName === 'generation') latestGenEvent = chunk;
+    let chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    if (eventName === 'generation') {
+      chunk = `id: ${crypto.randomUUID()}\n${chunk}`;
+      generation = chunk;
+      diagnostic = null;
+    } else if (eventName === 'retry') chunk = generation;
+    else if (eventName === 'diagnostic') diagnostic = chunk;
     for (const c of streams) {
       try {
         c.enqueue(chunk);
@@ -756,12 +766,14 @@ export function startWebReloadServer({
         if (res) return res;
       }
       if (pathname === '/dev/reload/stream') {
+        server.timeout(request, 0);
         let ctrl;
         const body = new ReadableStream({
           start(c) {
             ctrl = c;
             streams.add(c);
-            if (latestGenEvent) c.enqueue(latestGenEvent);
+            if (generation) c.enqueue(generation);
+            if (diagnostic) c.enqueue(diagnostic);
           },
           cancel() {
             streams.delete(ctrl);
@@ -771,28 +783,14 @@ export function startWebReloadServer({
           headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
         });
       }
-      if (pathname === '/dev/web-shell.mjs' || pathname === '/dev/web-worker.mjs') {
-        const file = join(devRoot, pathname.slice('/dev/'.length));
-        return new Response(Bun.file(file), { headers: { 'Content-Type': MIME['.mjs'] } });
+      if (modules.has(pathname)) {
+        return new Response(Bun.file(modules.get(pathname)), { headers: { 'Content-Type': MIME['.mjs'] } });
       }
-      if (pathname === '/dev/wire.mjs') {
-        return new Response(Bun.file(join(webRoot, 'wire.mjs')), {
-          headers: { 'Content-Type': MIME['.mjs'] },
-        });
-      }
-      if (pathname.startsWith('/dev/ring/')) {
-        const rel = pathname.slice('/dev/ring/'.length);
-        if (rel.includes('..')) return new Response('Forbidden', { status: 403 });
-        const file = ringFiles[rel] ?? join(webRoot, 'ring', rel);
-        if (!existsSync(file)) return new Response('Not found', { status: 404 });
-        return new Response(Bun.file(file), {
-          headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },
-        });
-      }
-      if (pathname.startsWith('/gen/')) {
-        const rel = pathname.slice('/gen/'.length);
-        if (rel.includes('..')) return new Response('Forbidden', { status: 403 });
-        const file = join(gensRoot, rel);
+      if (pathname.startsWith('/dev/ring/') || pathname.startsWith('/gen/')) {
+        if (pathname.includes('..')) return new Response('Forbidden', { status: 403 });
+        const file = pathname.startsWith('/gen/')
+          ? join(gensRoot, pathname.slice('/gen/'.length))
+          : join(webRoot, pathname.slice('/dev/'.length));
         if (!existsSync(file)) return new Response('Not found', { status: 404 });
         return new Response(Bun.file(file), {
           headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },
@@ -860,72 +858,96 @@ export function createWebBuildLoop({
   webServer,
   compileWasm,
   generateSchema,
+  singleBuild = false,
   env = process.env,
 }) {
   const snapshotDir = join(cacheRoot, 'snapshot');
-  let gen = 0;
-  let running = false;
-  let pending = false;
+  const inputs = { game, snapshotDir, env };
   let currentRun = null;
+  let pending = false;
+  let published = null;
 
-  const runOnce = async () => {
-    const snap = captureSnapshot(game, snapshotDir, { engineCommit });
-    const built = await compileWasm({ game, snapshotDir, env });
-    if (!built?.ok) {
-      const msg = built?.stderr || built?.message || 'wasm build failed';
-      console.error(`game dev: build failed (${built?.compileMs ?? 0} ms)`);
-      webServer.broadcast('diagnostic', { message: msg });
-      return { ok: false, stage: 'build', message: msg };
-    }
-    const schema = await generateSchema({ game, snapshotDir, env });
-    if (!schema?.ok) {
-      const msg = schema?.stderr || schema?.message || 'schema generation failed';
-      console.error(`game dev: schema failed (${schema?.schemaMs ?? 0} ms)`);
-      webServer.broadcast('diagnostic', { message: msg });
-      return { ok: false, stage: 'schema', message: msg };
-    }
-    const id = ++gen;
-    const genDir = join(cacheRoot, 'gen', String(id));
-    copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
-    writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
-    const info = {
-      gen: id,
-      wasmUrl: `/gen/${id}/fixture.wasm`,
-      schemaUrl: `/gen/${id}/schema.mjs`,
-      snapshotMs: snap.snapshotMs,
-      compileMs: built.compileMs ?? 0,
-      schemaMs: schema.schemaMs ?? 0,
-    };
-    webServer.broadcast('generation', info);
-    console.log(
-      `game dev: gen ${id} ready (snapshot ${snap.snapshotMs} ms, compile ${info.compileMs} ms, schema ${info.schemaMs} ms)`,
-    );
-    return { ok: true, ...info };
-  };
-
-  const trigger = () => {
-    if (running) {
-      pending = true;
-      return currentRun;
-    }
-    running = true;
-    currentRun = (async () => {
-      let last = null;
+  async function runOnce() {
+    let stage = 'snapshot';
+    const timings = {};
+    async function timed(run, key) {
+      const started = performance.now();
+      let result;
       try {
-        do {
-          pending = false;
-          last = await runOnce();
-        } while (pending);
+        result = await run(inputs);
+        if (!result?.ok) throw new Error(result?.stderr || result?.message || `no output from ${stage}`);
+        return result;
       } finally {
-        running = false;
-        currentRun = null;
+        timings[key] = result?.[key] ?? Math.round(performance.now() - started);
       }
-      return last;
-    })();
-    return currentRun;
-  };
+    }
+    try {
+      const { digest, snapshotMs } = captureSnapshot(game, snapshotDir, { engineCommit });
+      if (digest === published?.digest) {
+        webServer.broadcast('retry');
+        if (published.failedEdit) webServer.broadcast('diagnostic', { message: null });
+        published.failedEdit = false;
+        return published.result;
+      }
 
-  return { trigger };
+      stage = 'build';
+      const built = await timed(compileWasm, 'compileMs');
+      if (pending) return;
+      stage = 'schema';
+      const schema = await timed(generateSchema, 'schemaMs');
+      if (pending) return;
+      stage = 'publish';
+      let id = (published?.result.gen ?? 0) + 1;
+      while (existsSync(join(cacheRoot, 'gen', String(id)))) id++;
+      const genDir = join(cacheRoot, 'gen', String(id));
+      copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
+      writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
+      const info = {
+        gen: id,
+        digest,
+        wasmUrl: `/gen/${id}/fixture.wasm`,
+        schemaUrl: `/gen/${id}/schema.mjs`,
+        snapshotMs,
+        ...timings,
+      };
+      webServer.broadcast('generation', info);
+      published = { digest, result: { ok: true, ...info } };
+      console.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${timings.compileMs} ms, schema ${timings.schemaMs} ms)`);
+      return published.result;
+    } catch (error) {
+      if (pending) return;
+      if (published) published.failedEdit = true;
+      const detail = String(error?.message ?? error).trim().replaceAll(snapshotDir, game.dir);
+      const ms = stage === 'build' ? timings.compileMs : stage === 'schema' ? timings.schemaMs : undefined;
+      const problem = `${stage} failed${ms == null ? '' : ` (${ms} ms)`}: ${detail}`;
+      if (singleBuild) throw new Refusal(problem, 'correct the error and run ./game dev --once again');
+      const message = `${problem}\nfix: correct the error and save again to retry`;
+      console.error(`game dev: ${message}`);
+      webServer.broadcast('diagnostic', { stage, message, ...timings });
+      return { ok: false, stage, message, ...timings };
+    }
+  }
+
+  async function drain() {
+    let latest;
+    try {
+      do {
+        pending = false;
+        latest = await runOnce();
+      } while (pending);
+      return latest;
+    } finally {
+      currentRun = null;
+    }
+  }
+
+  function trigger() {
+    pending = true;
+    currentRun ??= Promise.resolve().then(drain);
+    return currentRun;
+  }
+
+  return { trigger, idle: () => currentRun };
 }
 
 /** CLI entry for `game dev [--window] [--port N] [--once]`. */
@@ -980,55 +1002,36 @@ export async function dev(game, args = [], seams = {}) {
     return;
   }
 
-  // Default: web dev loop over loopback HTTP + SSE.
-  const wasmKey = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'wasm32' });
-  const wasmTargetDir = join(cacheRoot, 'target', wasmKey);
-  const hostKey = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'host' });
-  const hostTargetDir = join(cacheRoot, 'target', hostKey);
-  const { keyMap, defaultArgs } = await loadPageShellOptions(game.dir);
-  const webServer = startWebReloadServer({
-    game,
-    cacheRoot,
-    port: opts.port,
-    keyMap,
-    defaultArgs,
-  });
-  console.log(`game dev: serving ${webServer.url}`);
-
+  const forTarget = (target, compile) => {
+    const key = buildCacheKey({ engineCommit: commit, target });
+    const targetDir = join(cacheRoot, 'target', key);
+    return inputs => compile({ ...inputs, targetDir });
+  };
+  const page = await loadPageShellOptions(game.dir);
+  const webServer = startWebReloadServer({ game, cacheRoot, port: opts.port, ...page });
   const buildLoop = createWebBuildLoop({
     game,
     cacheRoot,
     engineCommit: commit,
     webServer,
     env,
-    compileWasm:
-      seams.compileWasm ??
-      (({ game: g, snapshotDir, env: e }) =>
-        compileWasmCandidate({ game: g, snapshotDir, targetDir: wasmTargetDir, env: e })),
-    generateSchema:
-      seams.generateSchema ??
-      (({ game: g, snapshotDir, env: e }) =>
-        generateSchemaSource({ game: g, snapshotDir, targetDir: hostTargetDir, env: e })),
+    singleBuild: opts.once,
+    compileWasm: seams.compileWasm ?? forTarget('wasm32', compileWasmCandidate),
+    generateSchema: seams.generateSchema ?? forTarget('host', generateSchemaSource),
   });
 
-  const first = await buildLoop.trigger();
-  if (!first.ok) {
-    webServer.stop();
-    throw new Refusal(first.message, 'fix the compile error above');
-  }
-  if (opts.once) {
-    webServer.stop();
-    return first;
-  }
-  const watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
-    if (!filename || IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) return;
-    buildLoop.trigger().catch(() => {});
-  });
-  await new Promise(resolveQuit => {
-    process.on('SIGINT', () => {
-      watcher.close();
-      webServer.stop();
-      resolveQuit();
+  let watcher;
+  try {
+    if (opts.once) return await buildLoop.trigger();
+    watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
+      if (!filename || !IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) buildLoop.trigger();
     });
-  });
+    console.log(`game dev: serving ${webServer.url}`);
+    await buildLoop.trigger();
+    await (seams.stopped ?? once(process, 'SIGINT'));
+  } finally {
+    watcher?.close();
+    webServer.stop();
+    await buildLoop.idle();
+  }
 }

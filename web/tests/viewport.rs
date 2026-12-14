@@ -58,7 +58,16 @@ fn publish(
 fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
     let declarations = include_str!("fixtures/viewport/unprovided.contract");
     for field in exact_plan_analysis::viewport::FIELDS.iter().filter(|f| {
-        !["width", "height", "pointer", "accessibilityTextSize"].contains(f)
+        ![
+            "width",
+            "height",
+            "devicePixelRatio",
+            "pointer",
+            "accessibilityTextSize",
+            "prefersColorScheme",
+            "prefersReducedMotion",
+        ]
+        .contains(f)
             && !TOPOLOGY_FIELDS.iter().any(|(field, ..)| field == *f)
     }) {
         let declaration = declarations
@@ -266,6 +275,7 @@ fn viewport_publication() {
     for name in [
         "presence",
         "style",
+        "motion",
         "data",
         "gated",
         "refused",
@@ -873,4 +883,39 @@ fn viewport_topology_publication() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn viewport_select_classes_can_omit_each_others_styles() {
+    let source = r#"type Window = { width: number }
+
+style Compact
+  min-height=46 padding="0 12px" border="1px solid #ddd"
+
+style Wide
+  text-align="start"
+
+component App
+  resource viewport = exactViewport() as shape Window
+  state cuisine = ""
+  action pick(value: string)
+    cuisine = value
+  view
+    select value=cuisine change=pick aria-label="Cuisine"
+      class=(viewport.width < 768 ? Compact : Wide)
+      option "All Cuisines" value=""
+      option "Pizza" value="pizza"
+"#;
+    let (temp, result) = publish("select-classes", source, false, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("select-classes/index.html")).unwrap();
+    for declaration in [
+        "min-height:46px;",
+        "padding-left:12px;",
+        "text-align:start;",
+    ] {
+        assert!(html.contains(declaration), "missing {declaration}");
+    }
+    assert!(!html.contains("min-height:unset;"));
+    assert!(!html.contains("text-align:unset;"));
 }

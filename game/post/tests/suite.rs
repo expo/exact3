@@ -34,5 +34,7 @@ mod lit_regressions;
 mod multipass_depth;
 #[path = "no_naga_or_wgsl.rs"]
 mod no_naga_or_wgsl;
+#[path = "scale.rs"]
+mod scale;
 #[path = "scratch.rs"]
 mod scratch;

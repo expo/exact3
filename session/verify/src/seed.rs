@@ -173,6 +173,9 @@ impl exact_session::Provenance for Panics {
 }
 
 impl crate::walk::Inspect for Panics {
+    fn pending_more(&self, name: &str) -> bool {
+        self.0.pending_more(name)
+    }
     fn scrollable(&self) -> Vec<u32> {
         self.0.scrollable()
     }

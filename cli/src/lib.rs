@@ -93,8 +93,8 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
 /// directories appear in output.
 pub fn public_location(file: &str) -> String {
     let path = Path::new(file);
-    if !path.is_absolute() {
-        return file.to_string();
+    if !path.has_root() {
+        return file.replace(std::path::MAIN_SEPARATOR, "/");
     }
     let parts: Vec<String> = path
         .components()

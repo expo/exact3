@@ -324,87 +324,24 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         now_ms: f64,
         carry: &TerminalCarry,
     ) -> Result<(Session<DATA, SELECT>, Vec<Option<Value>>, CarryReport), String> {
-        let (p, links, used) = (&*self.plan, self.links, &self.used);
-        launchable(now_ms, links)?;
-        #[allow(unused_mut)]
-        let mut inputs = id.into();
-        #[cfg(exact_tier2_text)]
-        let (override_driver, shaper_hook) =
-            (inputs.driver_instance.take(), inputs.shaper_attach.take());
-        #[cfg(not(exact_tier2_text))]
-        let override_driver: Option<Box<dyn exact_core::layout_seam::LayoutDriver>> = None;
-        let points = inputs
-            .viewport_points
-            .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
-        let insets = inputs.insets;
-        let mut session = Session {
-            plan: self.plan.clone(),
-            now_ms,
-            journal: Vec::new(),
-            core: inputs.with_links(
-                if SELECT & crate::BORDERS != 0 {
-                    links.styles.and_then(|s| s.borders)
-                } else {
-                    None
-                },
-                links.styles.and_then(|s| s.named),
-            ),
-            styles: None,
-            state: MountedState::default(),
-            mounted: Sites::default(),
-        };
-        let core = &mut session.core;
-        if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
-            enable(core, insets);
-        }
-        let driver = selection::build_layout_driver(
-            p,
-            links,
-            override_driver,
-            #[cfg(exact_tier2_text)]
-            shaper_hook,
-        )?;
-        core.set_layout_driver(driver);
-        let (order, marker) = translate::schedule(p, links.regions);
-        let stateful = needs_session(p, used, links.opcodes);
-        if SELECT & crate::MOUNTED_STYLE != 0 {
-            session.styles = crate::baked::mount_operands(&session.plan, links, stateful);
-        }
-        let layout = translate::scene::<SELECT>(
-            p,
-            space,
-            links.lookup::<SELECT>(),
-            &mut Default::default(),
-            links,
-            stateful,
-            &order,
-        )?;
-        if SELECT & crate::STATEFUL == 0 || !stateful {
-            session.mounted.names = core
-                .boot_named(&layout, |i| {
-                    p.node(order[i])
-                        .bindings
-                        .iter()
-                        .any(|b| p.binding(b).kind == exact_plan::BindingKind::Prop)
-                })
-                .map_err(crate::boot_refused)?;
-            return Ok((session, Vec::new(), CarryReport::default()));
-        }
         let mut seed = CarrySeed {
             carry,
-            boot_inits: Vec::with_capacity(p.slots.len()),
+            boot_inits: Vec::new(),
             report: CarryReport::default(),
         };
-        let session = mount::stateful_with_carry(
-            session,
-            used,
-            &order,
-            marker,
-            &layout,
+        let session = mount::boot_admitted::<DATA, SELECT, true>(
+            &self.plan,
+            self.links,
+            &self.used,
+            id.into(),
+            space,
             location,
-            exact_core_data::viewport::Sample::from_points(points),
-            links,
-            &mut seed,
+            now_ms,
+            None,
+            exact_core_eval::routes::ViewportGeometry::default(),
+            None,
+            None,
+            Some(&mut seed),
         )?;
         Ok((session, seed.boot_inits, seed.report))
     }

@@ -1,9 +1,10 @@
-//! Only box values that the solver input can represent exactly enter a closed choice.
+//! Closed choices retain the same style values as literal declarations.
 use exact_core::style_ir::{literal, CalcExpr, StylePropId as P, StyleValue as V};
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleProps};
 
 pub(super) fn supports(p: P) -> bool {
     p.limit().is_some()
+        || p.scroll_spacing()
         || p.padding_side().is_some()
         || p.margin_side().is_some()
         || p.border_style_side().is_some()
@@ -27,9 +28,11 @@ pub(super) fn supports(p: P) -> bool {
                 | P::WRAP
                 | P::ALIGN
                 | P::ALIGN_SELF
+                | P::JUSTIFY_ITEMS
                 | P::ALIGN_CONTENT
                 | P::JUSTIFY
                 | P::DISPLAY
+                | P::OVERFLOW_X
                 | P::POSITION
                 | P::WHITE_SPACE
                 | P::TEXT_OVERFLOW
@@ -64,12 +67,9 @@ pub(super) fn lower(
     Some(match patch.get(k) {
         RowValue::Dimension(d) => match d {
             Dimension::Auto => V::Auto,
-            Dimension::Points(n) => units(n, 64.).map(V::Length).or_else(|| {
-                let signed = p.margin_side().is_some()
-                    || matches!(p, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT);
-                (p.font_relative_length() && n.is_finite() && (n >= 0. || signed))
-                    .then(|| V::Points(n.to_bits()))
-            })?,
+            Dimension::Points(n) => units(n, 64.)
+                .map(V::Length)
+                .or_else(|| literal::fractional_points(p, n))?,
             Dimension::Percent(n) => {
                 if let Some(s) = original.as_str().and_then(|s| s.trim().strip_suffix('%')) {
                     let bits = literal::basis_points(s.strip_prefix('-').unwrap_or(s))?;
@@ -105,7 +105,8 @@ pub(super) fn lower(
             if p == P::SHRINK
                 || p == P::FLEX_GROW
                 || p == P::OPACITY
-                || (p.border_width_side().is_some() && units(n as f32, 64.).is_some()) =>
+                || (p.border_width_side().is_some()
+                    && exact_core::layout_seam::point_units(n as f32).is_ok()) =>
         {
             literal::value(p, literal::Literal::Number(n))?
         }

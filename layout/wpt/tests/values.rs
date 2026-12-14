@@ -1,4 +1,5 @@
 use crate::css::space;
+use exact_layout_grid::is_grid_line_name as valid_grid_ident;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -261,17 +262,6 @@ pub fn physical(name: &str, writing: exact_layout::Writing) -> Option<String> {
     Some(format!("{prefix}{physical}"))
 }
 
-fn valid_grid_ident(name: &str) -> bool {
-    let mut chars = name.chars();
-    !matches!(
-        name,
-        "auto" | "span" | "initial" | "inherit" | "unset" | "revert" | "revert-layer"
-    ) && chars
-        .next()
-        .is_some_and(|ch| ch.is_ascii_alphabetic() || matches!(ch, '_' | '-'))
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
-}
-
 fn grid_line(value: &str) -> bool {
     let max = exact_layout_grid::MAX_GRID_TRACKS as u32;
     let parts = words(value);
@@ -358,6 +348,69 @@ fn font_parts(value: &str) -> Option<Declarations> {
     ])
 }
 
+// Grid line and area names are custom identifiers, including inside repeat().
+fn canonical_value(name: &str, value: &str) -> String {
+    match name {
+        "grid-template-areas" if !value.eq_ignore_ascii_case("none") => value.to_owned(),
+        "grid" | "grid-template" | "grid-template-rows" | "grid-template-columns" => {
+            let mut names = false;
+            value
+                .chars()
+                .map(|c| {
+                    match c {
+                        '[' => names = true,
+                        ']' => names = false,
+                        _ => (),
+                    }
+                    if names {
+                        c
+                    } else {
+                        c.to_ascii_lowercase()
+                    }
+                })
+                .collect()
+        }
+        "grid-area" | "grid-column" | "grid-row" | "grid-column-start" | "grid-column-end"
+        | "grid-row-start" | "grid-row-end" => value
+            .split('/')
+            .map(|edge| {
+                edge.split_ascii_whitespace()
+                    .map(|word| {
+                        if word.eq_ignore_ascii_case("span") {
+                            "span"
+                        } else if word.eq_ignore_ascii_case("auto") {
+                            "auto"
+                        } else {
+                            word
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join(" / "),
+        _ => value.to_ascii_lowercase(),
+    }
+}
+
+pub fn expand_static(name: &str, value: &str) -> Result<Declarations, String> {
+    let dimension = name
+        .strip_prefix("min-")
+        .or_else(|| name.strip_prefix("max-"))
+        .unwrap_or(name);
+    if matches!(dimension, "width" | "height" | "inline-size" | "block-size") {
+        // Chromium drops the unsupported fallback before the cascade, even
+        // when it is important. Scripted assignments have separate validation.
+        if value.eq_ignore_ascii_case("-moz-available") {
+            return Ok(Vec::new());
+        }
+        if value.eq_ignore_ascii_case("-webkit-fill-available") {
+            return expand(name, "stretch");
+        }
+    }
+    expand(name, value)
+}
+
 pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
     let name = match name.strip_prefix("-webkit-") {
         Some(
@@ -371,7 +424,7 @@ pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
     if value.is_empty() || value.contains("/*") || value.contains('\\') {
         return Err(bad());
     }
-    let value = value.to_ascii_lowercase();
+    let value = canonical_value(name, value);
     let value = match (name, value.as_str()) {
         ("display", "-webkit-flex") => "flex",
         ("display", "-webkit-inline-flex") => "inline-flex",
@@ -607,6 +660,27 @@ fn alignment(value: &str, position: &str, keywords: &str) -> bool {
     }
 }
 const DISTRIBUTE: &str = "space-around space-evenly space-between";
+pub fn margin_trim(value: &str) -> Result<Option<exact_layout_block::BlockMarginTrim>, String> {
+    use exact_layout_block::BlockMarginTrim::*;
+    match words(value).as_slice() {
+        ["none"] => Ok(None),
+        ["block-start"] => Ok(Some(Start)),
+        ["block-end"] => Ok(Some(End)),
+        ["block"] | ["block-start", "block-end"] | ["block-end", "block-start"] => Ok(Some(Both)),
+        _ => Err("value margin-trim".into()),
+    }
+}
+
+pub fn writing_mode(value: &str) -> Option<exact_layout::WritingMode> {
+    use exact_layout::WritingMode;
+    Some(match value {
+        "horizontal-tb" => WritingMode::HorizontalTb,
+        "vertical-lr" => WritingMode::VerticalLr,
+        "vertical-rl" => WritingMode::VerticalRl,
+        _ => return None,
+    })
+}
+
 fn validate(name: &str, value: &str) -> Result<(), String> {
     let words = words(value);
     let valid = match name {
@@ -614,13 +688,14 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
             value,
             "none block flow-root inline inline-block flex inline-flex grid inline-grid contents",
         ),
-        "position" => one_of(value, "static relative absolute fixed"),
+        "position" => one_of(value, "static relative absolute fixed sticky"),
         "writing-mode" => {
-            if !matches!(value, "horizontal-tb" | "vertical-rl" | "vertical-lr") {
+            if writing_mode(value).is_none() {
                 return Err("writing mode".into());
             }
             true
         }
+        "margin-trim" => margin_trim(value).is_ok(),
         "box-sizing" => one_of(value, "border-box content-box"),
         "direction" => one_of(value, "ltr rtl"),
         "float" => one_of(value, "none left right inline-start inline-end"),
@@ -682,8 +757,11 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         ),
         "grid-auto-rows" | "grid-auto-columns" => words.iter().all(|track| single_track(track)),
         "row-gap" | "column-gap" => value == "normal" || length(value, false, false),
-        "overflow-x" | "overflow-y" => one_of(value, "visible hidden clip auto"),
-        "scrollbar-gutter" => one_of(value, "auto stable"),
+        "overflow-x" | "overflow-y" => one_of(value, "visible hidden clip auto scroll"),
+        "scrollbar-gutter" => matches!(
+            words.as_slice(),
+            ["auto" | "stable"] | ["stable", "both-edges"] | ["both-edges", "stable"]
+        ),
         "scrollbar-width" => one_of(value, "auto thin none"),
         "z-index" => value == "auto" || value.parse::<i32>().is_ok(),
         "font-family" => font_family(value),
@@ -699,6 +777,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         ),
         "overflow-wrap" => one_of(value, "normal anywhere break-word"),
         "text-align" => one_of(value, "start end left right center justify"),
+        "vertical-align" => one_of(value, "baseline top bottom"),
         "background" | "background-color" | "color" => color(value),
         "content" => matches!(value, "''" | "\"\"" | "none" | "normal"),
         "outline" => border(value).is_some(),
@@ -782,7 +861,8 @@ fn tracks(value: &str, explicit: bool) -> bool {
     }
     let stripped;
     let value = if explicit && value.contains(['[', ']']) {
-        let Ok((sizes, _)) = exact_layout_grid::GridLineNames::split_template(value) else {
+        let Ok((sizes, _)) = exact_layout_grid::GridLineNames::split_repeated_template(value, 1)
+        else {
             return false;
         };
         stripped = sizes;
@@ -995,12 +1075,14 @@ impl LineHeight {
         font_size(value, units).map(Self::Px)
     }
     pub fn css(self, size: f32) -> Result<String, String> {
-        let px = match self {
-            Self::Normal => return Ok("normal".into()),
-            Self::Factor(n) => n * size,
-            Self::Px(n) => n,
-        };
-        Ok(format!("{}px", bounded(px)?))
+        match self {
+            Self::Normal => Ok("normal".into()),
+            Self::Factor(n) => {
+                bounded(n * size)?;
+                Ok(n.to_string())
+            }
+            Self::Px(n) => Ok(format!("{}px", bounded(n)?)),
+        }
     }
 }
 
@@ -1035,7 +1117,7 @@ pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, 
     })
 }
 
-pub fn parse_fit_content_tracks(
+pub fn parse_track_list(
     value: &str,
     calc: &mut exact_layout::CalcTable,
     mut auto_repeat: Option<&mut Option<exact_layout::GridAutoRepeat>>,
@@ -1111,7 +1193,7 @@ pub fn parse_fit_content_tracks(
             let (count, list) = body
                 .split_once(',')
                 .ok_or_else(|| "style adapter grid-auto-repeat".to_owned())?;
-            let repeated = parse_fit_content_tracks(list.trim(), calc, None)?;
+            let repeated = parse_track_list(list.trim(), calc, None)?;
             let count = count.trim();
             if matches!(count, "auto-fill" | "auto-fit") {
                 let slot = auto_repeat

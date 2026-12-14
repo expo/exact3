@@ -428,13 +428,10 @@ impl Field {
                             Some(StyleOperand::binding(typed, written)),
                         )
                     }
-                    None if matches!(
-                        value,
-                        Literal::Str(s)
-                            if matches!(s.trim(), "" | "inherit" | "unset" | "initial")
-                    ) || turn
-                        .baked
-                        .is_some_and(|b| b.clears(property, written, value)) =>
+                    None if matches!(value, Literal::Str(s) if literal::clears(s))
+                        || turn
+                            .baked
+                            .is_some_and(|b| b.clears(property, written, value)) =>
                     {
                         if let Some(ordinal) = edge {
                             turn.set_style_choice(id, ordinal, u32::MAX)?;

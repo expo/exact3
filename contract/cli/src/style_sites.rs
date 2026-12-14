@@ -1,8 +1,17 @@
 //! Style locations share the plan-bound development table (LLP 1172.020 E10).
 use super::{Origin, SourceMap};
 use contract_syntax::Span;
+use exact_kernel_style::StyleId;
 
 impl SourceMap {
+    /// Style rows recorded for this node, including dial reads omitted from the plan.
+    pub fn style_rows(&self, node: usize) -> impl Iterator<Item = StyleId> + '_ {
+        self.sites.nodes.get(node).into_iter().flat_map(|site| {
+            let omitted = site.omitted.iter().map(|r| r.0);
+            site.rows.iter().map(|r| r.0).chain(omitted)
+        })
+    }
+
     /// Kinds 3/4/5 are authored/shared/default bindings. Kind 6 holds token links.
     pub(super) fn style_sites(&self, bytes: &[u8]) -> Result<Vec<(u8, u64, Span, Span)>, String> {
         let mut rows = vec![];

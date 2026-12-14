@@ -17,7 +17,17 @@ use motion::{literal_roles, split_top, Part};
 pub use summary::{summary, FileRefSummary};
 
 /// Status intrinsics resolve their target before looking up a function.
-pub const STATUS_CALLS: &[&str] = &["pending", "failed", "failure", "current"];
+pub const STATUS_CALLS: &[&str] = &[
+    "pending",
+    "failed",
+    "failure",
+    "current",
+    "hasMore",
+    "capped",
+    "pendingMore",
+    "failedMore",
+    "failureMore",
+];
 
 /// The namespaces a top-level name lives in. Shapes and `fn`s share one:
 /// both are called as `Name(…)`.
@@ -233,6 +243,14 @@ pub fn sources(file: &mut File) -> std::collections::HashSet<String> {
 
 /// Collect module calls inside one component using the same scope walk as a file.
 pub fn component_sources(component: &mut Component) -> std::collections::HashSet<String> {
+    component_sources_with_commands(component, |_| {})
+}
+
+/// Visit command statements while collecting the component's source names.
+pub fn component_sources_with_commands(
+    component: &mut Component,
+    mut command: impl FnMut(&str),
+) -> std::collections::HashSet<String> {
     let mut seen = Seen::default();
     let mut rewriter = Rewriter {
         scope: &Scope::default(),
@@ -240,6 +258,7 @@ pub fn component_sources(component: &mut Component) -> std::collections::HashSet
         bound: HashMap::new(),
         callable: Vec::new(),
         seen: Some(&mut seen),
+        command: Some(&mut command),
     };
     rewriter
         .component(component, true, None, "")
@@ -270,6 +289,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         bound: HashMap::new(),
         callable: Vec::new(),
         seen,
+        command: None,
     };
     let File {
         names,
@@ -448,6 +468,7 @@ struct Rewriter<'a> {
     callable: Vec<bool>,
     /// Every binding seen, when collecting them.
     seen: Option<&'a mut Seen>,
+    command: Option<&'a mut dyn FnMut(&str)>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -529,7 +550,18 @@ impl Rewriter<'_> {
                     }
                     Some(inner)
                 }
-                None => None,
+                None => {
+                    if let Some(pages) = &mut res.pages {
+                        self.ty(&mut pages.cursor_ty)?;
+                        let params = self
+                            .bind(std::iter::once(pages.page.clone()).chain(pages.prev.clone()));
+                        self.expr(&mut pages.next)?;
+                        self.unbind(params);
+                        Some(self.bind([pages.cursor.clone()]))
+                    } else {
+                        None
+                    }
+                }
             };
             self.exprs(&mut res.args)?;
             if let Some(inner) = inner {
@@ -877,6 +909,9 @@ impl Rewriter<'_> {
                 Stmt::Assign { expr, .. } => self.expr(expr)?,
                 // A send that answers nothing is a statement (LLP 1133.004 D5).
                 Stmt::Command { name, args, .. } => {
+                    if let Some(visit) = &mut self.command {
+                        visit(name);
+                    }
                     self.source(name);
                     self.scope.rename_source(name);
                     self.exprs(args)?
@@ -886,7 +921,7 @@ impl Rewriter<'_> {
                     self.scope.rename_source(source);
                     self.exprs(args)?
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::If {
                     cond,
                     then,

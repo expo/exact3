@@ -830,6 +830,52 @@ fn generated_splice_lists_never_replay() {
 }
 
 #[test]
+fn scrollbar_width_survives_an_unchanged_frame_on_the_wire() {
+    let mut s = laid(81);
+    let id = node(LayoutKind::Scroll, None, &mut s);
+    let mut held = host::Scene::default();
+    let first = s.take_revision().unwrap();
+    held.apply(&first.delta.encode().unwrap()).unwrap();
+    s.acknowledge(first.epoch).unwrap();
+    let rect = held.nodes[&id.slot].frame.unwrap().rect;
+    for width in [1, 2, 0] {
+        s.turn(|turn| {
+            turn.set_style_value(
+                id,
+                StylePropId::SCROLLBAR_WIDTH,
+                Some(StyleOperand::Value(StyleValue::Keyword(width))),
+            )
+        })
+        .unwrap();
+        let revision = s.take_revision().unwrap();
+        let mut bytes = revision.delta.encode().unwrap();
+        let mut original = held.clone();
+        let spans = held.apply(&bytes).unwrap();
+        let frame = held.nodes[&id.slot].frame.unwrap();
+        assert_eq!(frame.rect, rect);
+        assert_eq!(frame.scrollbar_width, width as u8);
+        let fresh = host::read(&s);
+        assert_eq!(host::difference(&held, &fresh), None);
+        if width != 0 {
+            let at = spans
+                .iter()
+                .find(|span| span.field == "extended")
+                .unwrap()
+                .at;
+            let extension = bytes[at];
+            for invalid in [0x30, 0x40, 0x80] {
+                bytes[at] = extension | invalid;
+                assert!(original.clone().apply(&bytes).is_err());
+            }
+            bytes[at] = extension ^ 0x30;
+            original.apply(&bytes).unwrap();
+            assert!(host::difference(&original, &fresh).is_some());
+        }
+        s.acknowledge(revision.epoch).unwrap();
+    }
+}
+
+#[test]
 fn the_host_detects_changed_typography_and_pointer_event_bytes() {
     let mut session = laid(7);
     let text = node(LayoutKind::Text, None, &mut session);

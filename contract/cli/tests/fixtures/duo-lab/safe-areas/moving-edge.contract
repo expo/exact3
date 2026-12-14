@@ -1,0 +1,47 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, frameTop, band, said from "./readouts.contract"
+
+// `moving-edge` (LLP 1123 C8, C11a, D9 "Moving edges"): a hero under a large title reads the moving top edge. The
+// scroller takes the band's top itself (`-exact-safe-area-ignore: container top`), and two heroes along its top pad by
+// their own top observation: the live one follows the band as the title collapses, and the one that chooses
+// `-exact-safe-area-track: observed-max` holds the largest band the route has had, so its content does not move twice as
+// far as the finger. Bar minimization (iOS 27.1, set by Duo Lab's route hatch) moves the edge too.
+component MovingEdgeScreen
+  props
+    routeKey: string
+  state minimizing = false
+  state remembered = -1
+  resource live = exactGeometry("moving-edge-live-content") as shape BoxGeometry
+  resource held = exactGeometry("moving-edge-held-content") as shape BoxGeometry
+  resource chain = exactNativeChain("moving-edge-root") as shape OwnerChain
+  action toggle
+    minimizing = not minimizing
+  // A person's press reads the band, so the screen can compare the held hero with it later
+  action remember
+    remembered = match band(chain, "top") { case some(t) => t, case none => -1 }
+  view
+    column navigationKey=routeKey navigationScroll="moving-edge-scroll" data-title-display="large" data-bar-minimization=(minimizing ? "on-scroll-down" : "never") id="moving-edge-root" class=Route testId="moving-edge-root"
+      header testId="moving-edge-header"
+        text "Moving edge" role="heading" aria-level=1
+      scroll id="moving-edge-scroll" -exact-safe-area-ignore="container top" flex=1 min-height=0 testId="moving-edge-scroll"
+        // The heroes' row has a height of its own, so a hero's padding moves its content and resizes nothing
+        row height="12rem" testId="moving-edge-heroes"
+          column flex=1 padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-system-teal" testId="moving-edge-live"
+            column id="moving-edge-live-content" padding=12 testId="moving-edge-live-content"
+              text "Live" font-weight=600
+          column flex=1 -exact-safe-area-track="observed-max" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-system-indigo" testId="moving-edge-held"
+            column id="moving-edge-held-content" padding=12 testId="moving-edge-held-content"
+              text "Observed max" font-weight=600
+        column padding=16 gap=8
+          text "Remember the band with the title expanded, then scroll. The live hero's content follows the band's top; the other's stays at the largest band the route has had."
+          row gap=8 flex-wrap="wrap"
+            button press=remember buttonStyle="tinted" testId="moving-edge-remember"
+              text "Remember the band"
+            button press=toggle buttonStyle=(minimizing ? "filled" : "bordered") aria-pressed=minimizing testId="moving-edge-minimize"
+              text (minimizing ? "Stop minimizing the bar" : "Minimize the bar on scroll")
+          Reading(id="moving-edge-band", label="Band top now", value=said(band(chain, "top")))
+          Reading(id="moving-edge-remembered", label="Band top remembered", value=(remembered < 0 ? "not yet" : said(some(remembered))))
+          Expect(id="moving-edge-live-follows", says="The live hero's content starts at the band's top", got=frameTop(live), want=band(chain, "top"))
+          Expect(id="moving-edge-held-stays", says="The held hero's content starts at the band remembered with the title expanded", got=frameTop(held), want=(remembered < 0 ? none : some(remembered)))
+          for n in range(30) key=n
+            text `Row ${n + 1}` font-variant-numeric="tabular-nums" padding-top=12 padding-bottom=12
+          ContentRoot(id="moving-edge-root", name="moving-edge")

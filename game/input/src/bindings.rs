@@ -1,4 +1,5 @@
 //! Plain-data bindings table by player, with validation and a canonical text form.
+use crate::control::RelativeAxis;
 use crate::control::{
     channel, control_kind, control_name, key_number, AxisSource, Control, DeviceKind, AXIS_BASE,
 };
@@ -28,7 +29,10 @@ impl Composite {
 }
 impl Default for AxisConfig {
     fn default() -> Self {
-        Self::new(0.0, 1.0).expect("default axis config is valid")
+        Self {
+            dead_zone: 0.0,
+            scale: 1.0,
+        }
     }
 }
 impl AxisConfig {
@@ -146,14 +150,14 @@ pub enum BindingsFault {
 pub(crate) enum EntryKind {
     Action(u16),
     Axis(AxisSource, AxisConfig),
-    Motion(AxisConfig),
+    Relative(RelativeAxis, AxisConfig),
     Composite([u16; 4], AxisConfig),
 }
 impl EntryKind {
     pub(crate) fn channels(&self) -> impl Iterator<Item = u16> {
         let mut numbers = [u16::MAX; 4];
         match self {
-            Self::Motion(_) => numbers[0] = crate::control::MOTION,
+            Self::Relative(source, _) => numbers[0] = crate::control::MOTION + *source as u16,
             Self::Action(c) => numbers[0] = channel(*c),
             Self::Axis(s, _) => {
                 for (slot, a) in numbers.iter_mut().zip(s.axes()) {
@@ -166,7 +170,7 @@ impl EntryKind {
     }
     pub(crate) fn device_kind(&self) -> DeviceKind {
         match self {
-            Self::Motion(_) => DeviceKind::Pointer,
+            Self::Relative(..) => DeviceKind::Pointer,
             Self::Action(c) => control_kind(*c),
             Self::Axis(..) => DeviceKind::Gamepad,
             Self::Composite(..) => DeviceKind::Keyboard,
@@ -174,7 +178,7 @@ impl EntryKind {
     }
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Motion(_) => crate::control::POINTER_MOTION.into(),
+            Self::Relative(source, _) => source.as_str().into(),
             Self::Action(c) => control_name(*c).into(),
             Self::Axis(s, _) => s.as_str().into(),
             Self::Composite(k, _) => k.map(control_name).join("/"),
@@ -255,13 +259,15 @@ impl Bindings {
                         .map(|c| c.number().unwrap())
                         .or_else(|e| loose.then_some(0).ok_or(e))?,
                 ),
-                "axis" if t[3] == crate::control::POINTER_MOTION => {
-                    EntryKind::Motion(parse_opts(&t[4..], line)?)
-                }
                 "axis" => {
-                    let src = AxisSource::parse(t[3]).or(loose.then_some(AxisSource::LeftStick));
-                    let src = src.ok_or_else(|| BindingError::UnknownControl(t[3].into()))?;
-                    EntryKind::Axis(src, parse_opts(&t[4..], line)?)
+                    if let Some(source) = RelativeAxis::parse(t[3]) {
+                        EntryKind::Relative(source, parse_opts(&t[4..], line)?)
+                    } else {
+                        let src =
+                            AxisSource::parse(t[3]).or(loose.then_some(AxisSource::LeftStick));
+                        let src = src.ok_or_else(|| BindingError::UnknownControl(t[3].into()))?;
+                        EntryKind::Axis(src, parse_opts(&t[4..], line)?)
+                    }
                 }
                 "composite" if t.len() >= 7 => EntryKind::Composite(
                     parse_keys([t[3], t[4], t[5], t[6]], loose)?,
@@ -305,7 +311,7 @@ impl Bindings {
         let mut out = String::new();
         for Entry(p, n, kind) in &self.entries {
             let (tag, rhs, cfg) = match kind {
-                EntryKind::Motion(c) => ("axis", crate::control::POINTER_MOTION.into(), Some(*c)),
+                EntryKind::Relative(source, c) => ("axis", source.as_str().into(), Some(*c)),
                 EntryKind::Action(c) => ("action", control_name(*c).into(), None),
                 EntryKind::Axis(s, c) => ("axis", s.as_str().into(), Some(*c)),
                 EntryKind::Composite(k, c) => {
@@ -331,9 +337,7 @@ impl Bindings {
     pub fn each(&self, mut f: impl FnMut(Player, &str, &[&str], Option<AxisConfig>)) {
         for Entry(player, target, kind) in &self.entries {
             match kind {
-                EntryKind::Motion(c) => {
-                    f(*player, target, &[crate::control::POINTER_MOTION], Some(*c))
-                }
+                EntryKind::Relative(source, c) => f(*player, target, &[source.as_str()], Some(*c)),
                 EntryKind::Action(c) => f(*player, target, &[control_name(*c)], None),
                 EntryKind::Axis(s, c) => f(*player, target, &[s.as_str()], Some(*c)),
                 EntryKind::Composite(k, c) => f(*player, target, &k.map(control_name), Some(*c)),
@@ -354,8 +358,8 @@ impl Bindings {
         s: &str,
         cfg: AxisConfig,
     ) -> Result<&mut Self, BindingError> {
-        if s == crate::control::POINTER_MOTION {
-            return self.insert(Entry(p, a.into(), EntryKind::Motion(cfg)));
+        if let Some(source) = RelativeAxis::parse(s) {
+            return self.insert(Entry(p, a.into(), EntryKind::Relative(source, cfg)));
         }
         let src = AxisSource::parse(s).ok_or_else(|| BindingError::UnknownControl(s.into()))?;
         self.insert(Entry(p, a.into(), EntryKind::Axis(src, cfg)))
@@ -383,7 +387,7 @@ impl Bindings {
                 return None;
             }
             match kind {
-                EntryKind::Motion(config) if controls == [crate::control::POINTER_MOTION] => {
+                EntryKind::Relative(source, config) if controls == [source.as_str()] => {
                     Some(*config)
                 }
                 EntryKind::Composite(keys, config) if controls == keys.map(control_name) => {
@@ -394,10 +398,26 @@ impl Bindings {
         })
     }
 
-    /// Whether this player binds a wheel direction.
+    /// Whether this player binds a controller button or axis.
+    pub fn wants_gamepad(&self, player: Player) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.0 == player && e.2.device_kind() == DeviceKind::Gamepad)
+    }
+
+    /// Whether this player binds signed wheel displacement.
+    pub fn wants_wheel_travel(&self, player: Player) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.0 == player && matches!(e.2, EntryKind::Relative(RelativeAxis::Wheel, _)))
+    }
+
+    /// Whether this player binds wheel displacement or a direction.
     pub fn wants_wheel(&self, player: Player) -> bool {
         self.entries.iter().any(|e| {
-            e.0 == player && matches!(e.2, EntryKind::Action(c) if c >= crate::control::WHEEL_BASE)
+            e.0 == player
+                && (matches!(e.2, EntryKind::Action(c) if c >= crate::control::WHEEL_BASE)
+                    || matches!(e.2, EntryKind::Relative(RelativeAxis::Wheel, _)))
         })
     }
 
@@ -406,7 +426,7 @@ impl Bindings {
         self.entries.iter().any(|e| {
             e.0 == player
                 && match e.2 {
-                    EntryKind::Motion(_) => true,
+                    EntryKind::Relative(..) => true,
                     EntryKind::Action(c) => c >= crate::control::WHEEL_BASE,
                     _ => false,
                 }
@@ -427,8 +447,9 @@ impl Bindings {
                 Ok(())
             };
             for e in rows {
-                if let EntryKind::Motion(c) | EntryKind::Axis(_, c) | EntryKind::Composite(_, c) =
-                    e.2
+                if let EntryKind::Relative(_, c)
+                | EntryKind::Axis(_, c)
+                | EntryKind::Composite(_, c) = e.2
                 {
                     c.validate()?;
                 }
@@ -473,7 +494,7 @@ fn overlap(
 
 fn compare(a: &Entry, b: &Entry) -> std::cmp::Ordering {
     let key = |e: &Entry| match &e.2 {
-        EntryKind::Motion(_) => (1, [crate::control::POINTER_MOTION, "", "", ""]),
+        EntryKind::Relative(source, _) => (1, [source.as_str(), "", "", ""]),
         EntryKind::Action(c) => (0, [control_name(*c), "", "", ""]),
         EntryKind::Axis(s, _) => (1, [s.as_str(), "", "", ""]),
         EntryKind::Composite(keys, _) => (2, keys.map(control_name)),

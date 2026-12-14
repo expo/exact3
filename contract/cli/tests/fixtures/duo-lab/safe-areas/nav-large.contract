@@ -1,0 +1,34 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, frameTop, safe, band, said from "./readouts.contract"
+use NavInlineScreen from "./nav-inline.contract"
+
+// `nav-large` (LLP 1123 C8, C9): a large title over the route's scroller. The scroller's native frame reaches under the
+// bar and its top content inset is the band (D13, D14), so at `scrollTop` 0 its first box rests below the expanded
+// title. Scrolling collapses the title: the controller's allocation keeps its size, and the band, the content root and
+// what depends on it follow in one commit with the scroll position kept. Next pushes an inline-titled route, which has
+// its content root from its first frame; an interactive pop that is cancelled samples it again.
+component NavLargeScreen
+  props
+    routeKey: string
+    step: string
+    open: action
+  resource first = exactGeometry("nav-large-first") as shape BoxGeometry
+  resource root = exactGeometry("nav-large-root") as shape BoxGeometry
+  resource chain = exactNativeChain("nav-large-root") as shape OwnerChain
+  view
+    if step == "inline"
+      NavInlineScreen(routeKey=routeKey, name="nav-large-pushed")
+    else
+      column navigationKey=routeKey navigationScroll="nav-large-scroll" id="nav-large-root" class=Route testId="nav-large-root"
+        header testId="nav-large-header"
+          text "Large title" role="heading" aria-level=1
+          button press=open("/safe-areas/nav-large/inline") testId="nav-large-next"
+            text "Next"
+        scroll id="nav-large-scroll" flex=1 min-height=0 testId="nav-large-scroll"
+          column id="nav-large-first" padding=16 gap=8 testId="nav-large-first"
+            text "The scroller reaches under the bar and takes the band as its top content inset. Scroll to collapse the title: the band's top shrinks, and the content root follows it in the same commit."
+            Reading(id="nav-large-band-top", label="Band top now", value=said(band(chain, "top")))
+            ContentRoot(id="nav-large-root", name="nav-large")
+            Expect(id="nav-large-first-top", says="At scroll offset 0 the first box rests at the root's top, below the expanded title", got=frameTop(first), want=frameTop(root))
+            Expect(id="nav-large-first-observes", says="It observes no safe area at the top: the scroller's inset takes the band", got=safe(first, "top"), want=some(0))
+            for n in range(24) key=n
+              text `Row ${n + 1}` font-variant-numeric="tabular-nums" padding-top=12 padding-bottom=12

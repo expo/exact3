@@ -1,6 +1,7 @@
 // Runs the clipboard adapter's sanitizer seam (`exactClipboardSanitize` in
 // `ExactClipboard.swift`) over a cases file and reports every answer that differs.
 // Each line: `html|png <input hex> =<output hex>` or `html|png <input hex> !<wire code>`.
+// An HTML line can end with a fourth field, the expected plain text as =<hex>.
 // Prints `ran <n> mismatches <m>` and exits nonzero on any mismatch.
 
 import ExactClipboardFFI
@@ -27,15 +28,19 @@ for line in cases.split(separator: "\n") {
     fields[0] == "html"
     ? exactClipboardSanitize(input, with: exact_clipboard_sanitize_html)
     : exactClipboardSanitize(input, with: exact_clipboard_sanitize_png)
-  let answer: String
+  var answer: String
   switch result {
   case .success(let clean):
     answer = "=" + clean.map { String(format: "%02x", $0) }.joined()
+    if fields.count == 4 {
+      let plain = exactClipboardPlainText(sanitizedHtml: String(decoding: clean, as: UTF8.self))
+      answer += " =" + plain.utf8.map { String(format: "%02x", $0) }.joined()
+    }
   case .failure(let refusal):
     answer = "!" + refusal.code
   }
   ran += 1
-  if answer != String(fields[2]) {
+  if answer != fields.dropFirst(2).joined(separator: " ") {
     mismatches += 1
     print("case \(ran) (\(fields[0])): answered \(answer)")
   }

@@ -36,16 +36,6 @@ pub enum PositionedStep {
     Place(FragmentId, LayoutPoint),
 }
 
-fn abspos_self_alignment(style: &BoxStyle, axis: usize) -> GridAlignment {
-    if axis == 0 {
-        style.grid_item.justify_self
-    } else if style.grid_item.align_self != GridAlignment::default() {
-        style.grid_item.align_self
-    } else {
-        GridAlignment::Standard(style.align_self)
-    }
-}
-
 fn has_non_stretch_abspos_alignment(style: &BoxStyle, cb_axis: usize) -> bool {
     !matches!(
         abspos_self_alignment(style, cb_axis),
@@ -185,14 +175,24 @@ impl PositionedBox {
                 {
                     space.available[axis] = Available::Definite(fill);
                 }
-                // A replaced box's automatic size is its natural size; only a
-                // non-replaced box without non-stretch self-alignment stretches between insets
-                // (CSS Position 3 §5.1 / CSS Box Alignment 3 §6.2).
-                if axis == 1
-                    && s.size[axis] == LengthValue::Auto
-                    && !s.leaf_sizing.is_replaced()
-                    && !has_non_stretch_abspos_alignment(s, cb_axis)
-                    && !s.min_size[axis].is_intrinsic_keyword()
+                // Explicit stretch fixes the axis before ratio transfer. Normal
+                // alignment preserves a replaced box's natural dimensions.
+                let stretch = match abspos_self_alignment(s, cb_axis) {
+                    GridAlignment::Standard(AlignSelf::Stretch) => true,
+                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => {
+                        axis == 1
+                            && !s.leaf_sizing.is_replaced()
+                            && !(s.aspect_ratio.is_some() && space.fixed[0].is_some())
+                    }
+                    _ => false,
+                };
+                if !stretch || s.size[axis] != LengthValue::Auto {
+                    continue;
+                }
+                if s.leaf_sizing.is_replaced() {
+                    // Only the measured leaf can resolve intrinsic limits on the target.
+                    space.fixed[axis] = Some((fill, Definite(true)));
+                } else if !s.min_size[axis].is_intrinsic_keyword()
                     && !s.max_size[axis].is_intrinsic_keyword()
                 {
                     let padding = resolve_lengths(s.padding, [Some(basis[0]); 4], calc)?;

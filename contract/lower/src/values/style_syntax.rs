@@ -1,6 +1,30 @@
 //! Style syntax interpreted before a binding is emitted.
 use super::{four_sided, tags, Attr, Expr, StyleId};
 
+impl crate::Lowerer<'_> {
+    // A gap accepts fewer units than a box length. Check each known result
+    // before its branch can mount, leaving the original binding intact.
+    pub(super) fn check_gap_results(
+        &self,
+        a: &Attr,
+        check: impl Fn(&Attr) -> Result<(), super::LowerError>,
+    ) -> Result<(), super::LowerError> {
+        let lookup = |name: &str| self.fns.get(name).copied();
+        for result in crate::components_frames::style_results(&a.value) {
+            if let Some(text) = crate::keyframes::computed_string(result, &lookup) {
+                let span = result.span();
+                check(&Attr {
+                    name: a.name.clone(),
+                    value: Expr::Str(text, span),
+                    span,
+                    written: a.written,
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Syntax consumed before a style value can become bytecode.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StyleSyntax {

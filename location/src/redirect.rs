@@ -81,7 +81,13 @@ impl<'a> RedirectTable<'a> {
             }
             for row in routes.rows() {
                 let row_segs: Vec<&str> = parts(row.pattern).collect();
-                if intersects(&row_segs, &segs) {
+                let intersects_pages = routes.static_pages(row.name).is_none_or(|pages| {
+                    !pages.is_empty()
+                        && row_segs.iter().zip(&segs).all(|(route, from)| {
+                            !route.starts_with(':') || from.starts_with(':') || pages.contains(from)
+                        })
+                });
+                if intersects_pages && intersects(&row_segs, &segs) {
                     return Err(bad(rule.from_pattern));
                 }
             }

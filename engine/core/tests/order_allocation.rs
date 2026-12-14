@@ -180,6 +180,38 @@ fn order_edits_survive_each_allocation_refusal() {
 }
 
 #[test]
+fn row_storage_borrows_plain_labels_from_the_receipt() {
+    use exact_core::keyed::{KeyedEdit, Scalar};
+    const BYTES: usize = 2039;
+    for copy in [false, true] {
+        let (mut s, p) = common::mount(false);
+        for ch in ["a", "b"] {
+            let label = ch.repeat(BYTES);
+            let fields = vec![Scalar::U32(0), Scalar::Utf8(label.clone())];
+            let edit = match s.collection(p).unwrap().iter().next() {
+                None => KeyedEdit::Insert { at: 0, fields },
+                Some(id) => KeyedEdit::Update { id, fields },
+            };
+            let receipt = common::receipt(&s, p, vec![edit]);
+            let allocations = s
+                .turn(|t| {
+                    REQUEST.set(Some((BYTES, usize::MAX)));
+                    let receipt = if copy { receipt.clone() } else { receipt };
+                    let result = t.apply_keyed(receipt);
+                    let (_, left) = REQUEST.replace(None).unwrap();
+                    result.map(|()| usize::MAX - left)
+                })
+                .unwrap();
+            let id = s.collection(p).unwrap().iter().next().unwrap();
+            assert_eq!(s.reader().get(id).unwrap().text, label.as_str());
+            // Scene and layout each retain the text. A cloned receipt adds a third copy.
+            assert_eq!(allocations, 2 + usize::from(copy), "{ch}, copy={copy}");
+            common::settle(&mut s);
+        }
+    }
+}
+
+#[test]
 fn a_position_label_reservation_can_refuse_after_an_insertion() {
     use exact_core::keyed::RowBinding;
     const BYTES: usize = 4109;
@@ -216,6 +248,22 @@ fn a_position_label_reservation_can_refuse_after_an_insertion() {
         s.collection(p).unwrap().order().select_logical(1),
         Ok(first)
     );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn order_walk_removes_a_row_once_per_order() {
+    use exact_core::keyed::KeyedEdit;
+    let (mut s, p) = common::mount(true);
+    common::apply(&mut s, p, (0..12).map(|i| common::insert(i, i)).collect());
+    common::settle(&mut s);
+    let before = s.collection(p).unwrap().order().clone();
+    let id = before.select_logical(11).unwrap();
+    let start = s.order_counters(p).tree_steps;
+    common::apply(&mut s, p, vec![KeyedEdit::Delete(id)]);
+    assert_eq!(s.order_counters(p).tree_steps - start, 2);
+    assert_eq!(before.select_logical(11), Ok(id));
+    assert_eq!(s.collection(p).unwrap().order().len(), 11);
 }
 
 #[cfg(debug_assertions)]
@@ -288,6 +336,12 @@ impl Fixed {
 impl exact_core::layout_seam::LayoutDriver for Fixed {
     fn retire(self: Box<Self>) -> exact_core::layout_seam::LayoutRetirement {
         Box::new(|| true)
+    }
+    fn set_root_font(
+        &mut self,
+        _: exact_core::style_ir::BodyFont,
+    ) -> Result<bool, exact_core::CoreFault> {
+        Ok(false)
     }
     fn set_text_source(&mut self, _: &exact_core::layout_seam::TextSource) {}
     fn begin(&mut self) {
@@ -399,7 +453,7 @@ impl Fixed {
                     baseline: height,
                     first_line: 0,
                     participates: true,
-                    scroll: None,
+                    interior: None,
                 })?;
             }
             self.staged.sent[at] = held;
@@ -622,4 +676,155 @@ fn an_equal_public_text_write_needs_no_allocation() {
             result
         })
         .unwrap();
+}
+
+#[test]
+fn walking_an_order_uses_no_heap_stack() {
+    let mut tree = CountedOrderTree::default();
+    for n in [0, 1, 32, 33, 528, 1024] {
+        for i in tree.len()..n {
+            tree.insert_at(i, SlotId::initial(i), i % 3).unwrap();
+        }
+        let mut cursor = tree.iter();
+        for i in 0..n {
+            assert_eq!(cursor.len(), (n - i) as usize);
+            assert_eq!(cursor.next(), Some(SlotId::initial(i)));
+        }
+        assert_eq!(cursor.len(), 0);
+        assert_eq!(cursor.next(), None);
+        for copy in [false, true] {
+            // Count requests without reaching a refusal inside the iterator.
+            REQUEST.set(Some((0, usize::MAX)));
+            let expected = (0..n).map(SlotId::initial);
+            let matches = if copy {
+                tree.iter().collect::<Vec<_>>().into_iter().eq(expected)
+            } else {
+                tree.iter().eq(expected)
+            };
+            let (_, left) = REQUEST.replace(None).unwrap();
+            assert!(matches);
+            assert_eq!(
+                usize::MAX - left > 0,
+                copy && n != 0,
+                "{n} rows, copy={copy}"
+            );
+        }
+    }
+}
+
+#[test]
+fn staging_host_numbers_shares_both_indexes_and_keeps_the_old_generation() {
+    use exact_core::scene_names::{NodeNumbers, StagedNumbers};
+
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<NodeNumbers>();
+    fn mount(session: &mut exact_core::CoreSession, old: &[SlotId], n: usize) -> Vec<SlotId> {
+        if !old.is_empty() {
+            session
+                .turn(|t| old.iter().try_for_each(|&id| t.remove(id)))
+                .unwrap();
+            let epoch = session.take_revision().unwrap().epoch;
+            session.acknowledge(epoch).unwrap();
+        }
+        let ids = session
+            .turn(|t| {
+                (0..n)
+                    .map(|_| t.create_text("row"))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap();
+        let epoch = session.take_revision().unwrap().epoch;
+        session.acknowledge(epoch).unwrap();
+        ids
+    }
+
+    let mut session = exact_core::CoreSession::new(17);
+    let initial = mount(&mut session, &[], 1536);
+    let mut ids = mount(&mut session, &initial, initial.len());
+    let mut held = NodeNumbers::default();
+    let mut staged = StagedNumbers::default();
+    let mut numbers = Vec::new();
+    let reader = session.reader();
+    for &id in &ids {
+        assert_ne!(id.generation, 0);
+        numbers.push(held.stage(&reader, &mut staged, id).unwrap());
+    }
+    held.install(staged).unwrap();
+    let mut alternate = NodeNumbers::default();
+    REQUEST.set(Some((0, usize::MAX)));
+    for &id in ids.iter().step_by(256) {
+        alternate.number(&reader, id).unwrap();
+    }
+    let (_, left) = REQUEST.replace(None).unwrap();
+    assert!(
+        usize::MAX - left <= 12,
+        "allocated a page per sparse number"
+    );
+    for &id in ids.iter().rev() {
+        alternate.number(&reader, id).unwrap();
+    }
+    assert_eq!(alternate, held, "numbering depended on insertion order");
+    held.remember_offset(ids[207], 4.);
+    held.remember_offset(ids[256], 8.);
+    REQUEST.set(Some((0, usize::MAX)));
+    let mut candidate = held.clone();
+    let (_, left) = REQUEST.replace(None).unwrap();
+    assert_eq!(usize::MAX - left, 0, "copied unchanged host numbers");
+
+    let before = ids[207];
+    let old = numbers[207];
+    assert_eq!(candidate.scroll_offset(before), 4.);
+    let after = mount(&mut session, &[before], 1)[0];
+    assert_eq!(before.slot, after.slot);
+    let updated = session.reader();
+    REQUEST.set(Some((0, usize::MAX)));
+    let new = candidate.number(&updated, after).unwrap();
+    let (_, left) = REQUEST.replace(None).unwrap();
+    assert!(
+        usize::MAX - left <= 16,
+        "copied unaffected host number ranges"
+    );
+    assert_eq!(candidate.number(&reader, before), Err(CoreFault::StaleSlot));
+    assert_eq!(
+        candidate.stage(&reader, &mut StagedNumbers::default(), before),
+        Err(CoreFault::StaleSlot)
+    );
+    assert_ne!(new, old);
+    assert_eq!(candidate.id(old), None);
+    assert_eq!(candidate.held(before), None);
+    assert_eq!(candidate.scroll_offset(before), 0.);
+    assert_eq!(candidate.scroll_offset(ids[256]), 8.);
+    candidate.remember_offset(ids[256], 0.);
+    assert_eq!(candidate.scroll_offset(ids[256]), 0.);
+    assert_eq!(held.scroll_offset(ids[256]), 8.);
+    assert_eq!(candidate.held(after), Some(new));
+    assert_eq!(candidate.id(new), Some(after));
+    assert_eq!(held.scroll_offset(before), 4.);
+    assert_eq!(held.held(after), None);
+    assert_eq!(held.id(new), None);
+    for (&id, n) in ids.iter().zip(numbers) {
+        assert_eq!(held.id(n), Some(id));
+        assert_eq!(held.held(id), Some(n));
+        if id != before {
+            assert_eq!(candidate.id(n), Some(id));
+            assert_eq!(candidate.held(id), Some(n));
+        }
+    }
+
+    // Empty entire pages of reverse lookups and compare with a fresh publication.
+    ids[207] = after;
+    let fresh = mount(&mut session, &ids, ids.len());
+    let reader = session.reader();
+    let mut whole = NodeNumbers::default();
+    for &id in fresh.iter().rev() {
+        whole.number(&reader, id).unwrap();
+    }
+    for &id in fresh
+        .iter()
+        .step_by(2)
+        .chain(fresh.iter().skip(1).step_by(2))
+    {
+        candidate.number(&reader, id).unwrap();
+    }
+    assert_eq!(candidate, whole);
 }

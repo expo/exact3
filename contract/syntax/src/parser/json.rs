@@ -8,6 +8,69 @@ use super::*;
 const MAX_JSON_DEPTH: usize = 128;
 
 impl Parser<'_> {
+    pub(super) fn answer_fetch(&mut self, span: Span) -> R<Step> {
+        self.expect_word("fetch")?;
+        let prefix = self.launch_str("answer fetch", "the URL prefix a fetch starts with")?;
+        let method = if self.at_ident("method") {
+            self.next();
+            Some(self.request_method()?)
+        } else {
+            None
+        };
+        self.expect_word("with")?;
+        let status = self.step_number("a final HTTP response status")?;
+        if status.fract() != 0.0
+            || !(200.0..=599.0).contains(&status)
+            || matches!(status as u16, 301 | 302 | 303 | 307 | 308)
+        {
+            return self.err(
+                "syntax-expected-step",
+                "answer fetch needs a final status from 200 to 599 excluding redirects",
+            );
+        }
+        let status = status as u16;
+        let mut headers = Vec::new();
+        while self.at_ident("header") {
+            self.next();
+            let name = self.str_lit("an HTTP header name")?.to_ascii_lowercase();
+            let value = self.str_lit("an HTTP header value")?;
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
+                || value.bytes().any(|c| (c < 32 && c != b'\t') || c == 127)
+            {
+                return self.err(
+                    "syntax-expected-step",
+                    "answer fetch needs a valid HTTP header name and value",
+                );
+            }
+            headers.push((name, value));
+        }
+        let (body, content_type) = match self.peek_kind() {
+            TokenKind::Newline | TokenKind::Eof => (String::new(), "text/plain; charset=utf-8"),
+            TokenKind::Str(_) => (
+                self.str_lit("a response body")?,
+                "text/plain; charset=utf-8",
+            ),
+            _ => (self.json_value(true)?, "application/json"),
+        };
+        if body.len() > 65536 || (matches!(status, 204 | 205 | 304) && !body.is_empty()) {
+            return self.err("syntax-expected-step", "answer fetch takes a body of at most 64 KiB and an empty body for status 204, 205 or 304");
+        }
+        if !headers.iter().any(|(name, _)| name == "content-type") {
+            headers.push(("content-type".into(), content_type.into()));
+        }
+        Ok(Step::AnswerFetch {
+            prefix,
+            method,
+            status,
+            headers,
+            body,
+            span,
+        })
+    }
+
     /// A JSON value from its tokens, as JSON text: a request's body. Its
     /// brackets may span lines. `expected` keeps a number as written.
     pub(super) fn json_value(&mut self, expected: bool) -> R<String> {

@@ -7,6 +7,9 @@ use exact_android_tool::{build_game_with_key, game_signer, verify_bundles, verif
 use std::path::Path;
 use std::time::Instant;
 
+#[path = "fixtures/probe_schedule.rs"]
+mod probe_schedule;
+
 /// The bytes of the stored entry `name`, found by its local header.
 fn stored(apk: &[u8], name: &str) -> Vec<u8> {
     let half = |at: usize| u16::from_le_bytes([apk[at], apk[at + 1]]) as usize;

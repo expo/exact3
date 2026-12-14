@@ -339,42 +339,66 @@ pub fn product() -> Vec<Scenario> {
     }
     out
 }
+pub fn replace_once(source: &mut String, from: &str, to: &str) {
+    let mut matches = source.match_indices(from);
+    let (at, _) = matches
+        .next()
+        .unwrap_or_else(|| panic!("missing fixture text: {from}"));
+    assert!(matches.next().is_none(), "ambiguous fixture text: {from}");
+    source.replace_range(at..at + from.len(), to);
+}
+
 pub fn source(s: &Scenario) -> String {
-    let source = std::fs::read_to_string(app().join("app.contract")).unwrap();
-    let source = if s.style == 1 {
-        source.replace("    column\n", "    column font-size=24\n")
-    } else {
-        source
-    };
+    let mut source = include_str!("../../../apps/web-fixture/feed/app.contract").to_owned();
+    if s.style == 1 {
+        replace_once(&mut source, "    column:\n", "    column font-size=24:\n");
+    }
     let gates = [
         "enabled",
-        "not pending(feed)",
+        "!pending(feed)",
         "failed(feed)",
-        "enabled and not pending(feed)",
-        "enabled and failed(feed)",
+        "enabled && !pending(feed)",
+        "enabled && failed(feed)",
     ];
-    let source = if s.gated == 0 {
-        source
-            .replace(
-                "resource feed = entries(\"feed\") as",
-                "resource feed = entries(\"feed\") when enabled as",
-            )
-            .replace(
-                "resource extra = entries(\"extra\") when enabled as",
-                "resource extra = entries(\"extra\") as",
-            )
-    } else {
-        source
-    };
-    let gate = gates[s.gate].replace("feed", if s.gated == 0 { "extra" } else { "feed" });
-    let source = source.replace("when enabled", &format!("when {gate}"))
-        .replace("  action toggle", "  action refreshExtra\n    refresh extra\n  action toggle")
-        .replace("      button press=toggle", "      button press=refreshExtra testId=\"refresh-extra\"\n        text \"Refresh extra\"\n      button press=toggle")
-        .replace("text `${feed.length}` testId=\"count\"", &format!("text `${{feed.length}}` testId=\"count\" {}", ["width=100","font-size=\"1rem\"","display=\"block\""][s.style]));
-    let row = "          text entry.title testId=`row-${entry.id}`";
-    match s.nesting {
-        1 => source.replace(row, "          match failure(feed)\n            case some(f)\n              text f.code\n            case none\n              text entry.title testId=`row-${entry.id}`"),
-        2 => source.replace("        for entry in feed key=entry.id\n          text entry.title testId=`row-${entry.id}`", "        match failure(feed)\n          case some(f)\n            text \"\"\n          case none\n            for entry in feed key=entry.id\n              text entry.title testId=`row-${entry.id}`"),
-        _ => source,
+    if s.gated == 0 {
+        replace_once(
+            &mut source,
+            "entries(\"feed\") as",
+            "entries(\"feed\") when enabled as",
+        );
+        replace_once(
+            &mut source,
+            "entries(\"extra\") when enabled as",
+            "entries(\"extra\") as",
+        );
     }
+    let gate = gates[s.gate].replace("feed", if s.gated == 0 { "extra" } else { "feed" });
+    replace_once(&mut source, "when enabled", &format!("when {gate}"));
+    replace_once(
+        &mut source,
+        "  action toggle:",
+        "  action refreshExtra:\n    refresh extra\n  action toggle:",
+    );
+    replace_once(&mut source, "      button press=toggle", "      button press=refreshExtra testId=\"refresh-extra\":\n        text \"Refresh extra\"\n      button press=toggle");
+    let count = "text `${feed.length}` testId=\"count\"";
+    let style = ["width=100", "font-size=\"1rem\"", "display=\"block\""][s.style];
+    replace_once(&mut source, count, &format!("{count} {style}"));
+    let row = "          text entry.title testId=`row-${entry.id}`";
+    let each = "        for entry in feed key=entry.id:";
+    match s.nesting {
+        1 => {
+            let inside_row = format!(
+                "          match failure(feed):\n            some(f):\n              text f.code\n            none:\n    {row}"
+            );
+            replace_once(&mut source, row, &inside_row);
+        }
+        2 => {
+            let around_list = format!(
+                "        match failure(feed):\n          some(f):\n            text \"\"\n          none:\n    {each}\n    {row}"
+            );
+            replace_once(&mut source, &format!("{each}\n{row}"), &around_list);
+        }
+        _ => {}
+    }
+    source
 }

@@ -9,6 +9,7 @@ use exact_gpu_device::{Capabilities, Command};
 const FLAT: [VertexFormat; 1] = [VertexFormat::Float32x2];
 const SHADER: &str = r#"
 @vertex fn vertex(@location(0) p: vec2f) -> @builtin(position) vec4f { return vec4f(p, 0.5, 1.0); }
+@vertex fn preferred(@location(0) p: vec2f) -> @builtin(position) vec4f { return vec4f(p, 0.5, 1.0); }
 @fragment fn fragment() -> @location(0) vec4f { return vec4f(1.0, 0.0, 1.0, 1.0); }
 "#;
 
@@ -35,7 +36,9 @@ impl Producer for Waiting {
         }
         let drawn = r.pipeline(lazy());
         for _ in self.unused / 2..self.unused {
-            r.pipeline(lazy());
+            let mut preferred = lazy();
+            preferred.vertex = "preferred".into();
+            r.pipeline(preferred);
         }
         self.held = Some((drawn, geometry));
     }
@@ -56,6 +59,45 @@ impl Producer for Waiting {
     }
 
     fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+}
+
+#[test]
+fn hints_are_ordered_and_leave_unused_handles_pending() {
+    let mut sim = stage(1);
+    direct(&mut sim, 0, |actor| actor.lit = 1);
+    let mut r = Renderer::new(Capabilities::default(), 1, 1);
+    r.add(Waiting {
+        unused: 2,
+        held: None,
+    });
+    let hints = |r: &Renderer| r.pipeline_hints("waiting", "preferred");
+    assert!(hints(&r).commands.is_empty());
+    let mut v = view(64, 64);
+    advance(&mut r, &mut sim, &mut [&mut v], 0);
+    let frame = r.frame(&sim, &v, 1.0, target(0, 1));
+    assert!(r.pipeline_hints("other", "").commands.is_empty());
+    let pending = hints(&r);
+    assert_eq!(
+        exact_gpu_device::encode(&pending),
+        exact_gpu_device::encode(&hints(&r))
+    );
+    let entries: Vec<_> = pending
+        .commands
+        .iter()
+        .map(|c| {
+            let Command::CreateRenderPipeline(handle, desc) = c else {
+                panic!()
+            };
+            assert!(!frame
+                .commands
+                .iter()
+                .any(|cmd| { matches!(cmd, Command::CreateRenderPipeline(h, _) if h == handle) }));
+            let entry = desc.vertex_entry;
+            let start = entry.offset as usize;
+            &pending.bytes[start..start + entry.length as usize]
+        })
+        .collect();
+    assert_eq!(entries, [b"preferred".as_slice(), b"vertex".as_slice()]);
 }
 
 /// Over `frames` frames after the first, each drawing one batch on the lazy

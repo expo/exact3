@@ -317,7 +317,7 @@ impl vte::Perform for State {
         self.ss3 = false;
         if self.pasting {
             match byte {
-                b'\r' | b'\n' => self.push_paste('\n'),
+                b'\r' | b'\n' => self.push_paste(byte as char),
                 b'\t' => self.push_paste('\t'),
                 _ => {}
             }
@@ -347,6 +347,10 @@ impl vte::Perform for State {
             return;
         }
         self.ss3 = false;
+        // Kitty reports a release as event type 3 after the modifier (CSI … ; mods:3 …).
+        if matches!(params.iter().nth(1), Some([_, 3, ..])) {
+            return;
+        }
         let p: Vec<u16> = params
             .iter()
             .map(|sub| sub.first().copied().unwrap_or(0))
@@ -398,41 +402,24 @@ impl vte::Perform for State {
             }
             return;
         }
-        // xterm modifyOtherKeys: ESC [ 27 ; mods ; code ~
-        if action == '~' && p.len() >= 3 && p[0] == 27 {
-            let mods = p[1];
-            let code = p[2];
-            let base = match code {
-                13 => Some("Enter".to_string()),
-                9 => Some("Tab".to_string()),
-                27 => Some("Escape".to_string()),
-                127 => Some("Backspace".to_string()),
-                32 => Some("Space".to_string()),
-                c => char::from_u32(u32::from(c)).map(|ch| ch.to_string()),
-            };
-            if let Some(base) = base {
-                self.out.push(TermInput::Key(format_modified(&base, mods)));
-            }
-            return;
-        }
-        // Kitty keyboard protocol: ESC [ codepoint ; mods u
-        if action == 'u' {
-            let code = p.first().copied().unwrap_or(0);
-            let mods = p.get(1).copied().unwrap_or(1);
-            let base = match code {
-                13 => Some("Enter".to_string()),
-                9 => Some("Tab".to_string()),
-                27 => Some("Escape".to_string()),
-                127 => Some("Backspace".to_string()),
-                32 => Some("Space".to_string()),
-                c => char::from_u32(u32::from(c)).map(|ch| ch.to_string()),
-            };
-            if let Some(base) = base {
-                self.out.push(TermInput::Key(format_modified(&base, mods)));
-            }
-            return;
-        }
+        // Kitty sends CSI code ; mods u, xterm modifyOtherKeys sends CSI 27 ; mods ; code ~.
         let mods = p.get(1).copied().unwrap_or(1);
+        if let (b"", 'u', [code, ..]) | (b"", '~', [27, _, code, ..]) =
+            (intermediates, action, p.as_slice())
+        {
+            let base = match *code {
+                13 => Some("Enter".to_string()),
+                9 => Some("Tab".to_string()),
+                27 => Some("Escape".to_string()),
+                127 => Some("Backspace".to_string()),
+                32 => Some("Space".to_string()),
+                c => char::from_u32(u32::from(c)).map(|ch| ch.to_string()),
+            };
+            if let Some(base) = base {
+                self.out.push(TermInput::Key(format_modified(&base, mods)));
+            }
+            return;
+        }
         let named = match action {
             'A' => Some("ArrowUp"),
             'B' => Some("ArrowDown"),
@@ -479,6 +466,19 @@ impl vte::Perform for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kitty_replies_and_releases_do_not_move_focus() {
+        let mut decoder = Decoder::new();
+        assert!(decoder.feed(b"\x1b[?9u\x1b[9;2:3u\x1b[1;1:3B").is_empty());
+        let back = [TermInput::Key(Key::BackTab)];
+        assert_eq!(decoder.feed(b"\x1b[9;2:1u"), back);
+        assert_eq!(decoder.feed(b"\x1b[27;2;9~"), back);
+        assert_eq!(
+            decoder.feed(b"\x1b[1;1:2B"),
+            [TermInput::Key(Key::Named("ArrowDown"))]
+        );
+    }
 
     #[test]
     fn decoder_handles_trailing_escape_split_csi_and_ss3() {

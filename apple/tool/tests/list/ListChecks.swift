@@ -421,7 +421,8 @@ private final class ListWindowWork {
     var target = report.target
     guard
       exact_session_scrolled(
-        session, report.session, report.publicationGeneration, &target, offset)
+        session, report.session, report.publicationGeneration, &target, offset, report.maximum,
+        false)
     else {
       failures.append("the scroll was refused: \(host.sessionError())")
       return finish()

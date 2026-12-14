@@ -350,3 +350,21 @@ fn shared_axis_selects_the_remaining_contribution() {
         }
     }
 }
+
+#[test]
+fn gamepad_opt_in_follows_each_players_buttons_and_axes() {
+    let mut rules = bindings();
+    let player = Player(0);
+    assert!(!rules.wants_gamepad(player));
+    assert!(rules.wants_gamepad(Player(1)));
+    rules
+        .bind_axis(player, "look", POINTER_MOTION, AxisConfig::default())
+        .unwrap();
+    assert!(!rules.wants_gamepad(player));
+    rules
+        .bind_axis(player, "move", "GamepadLeftStick", AxisConfig::default())
+        .unwrap();
+    assert!(rules.wants_gamepad(player));
+    rules.unbind_player(player);
+    assert!(!rules.wants_gamepad(player));
+}

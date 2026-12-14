@@ -8,7 +8,7 @@ pub(super) struct Getter {
     pub ty: String,
 }
 
-fn record_fields(row: &Value, native: bool) -> Vec<(String, &str)> {
+fn record_fields(row: &Value, native: bool) -> Vec<(String, &str, usize)> {
     let extras = row["native_fields"].as_array().filter(|_| native);
     row["fields"]
         .as_array()
@@ -18,9 +18,13 @@ fn record_fields(row: &Value, native: bool) -> Vec<(String, &str)> {
         .flat_map(|field| {
             let (name, ty) = (field[0].as_str().unwrap(), field[1].as_str().unwrap());
             if matches!(ty, "str" | "list") {
-                vec![(format!("{name}_offset"), "u32"), (format!("{name}_count"), "u32")]
+                vec![(format!("{name}_offset"), "u32", 1), (format!("{name}_count"), "u32", 1)]
             } else {
-                vec![(name.to_owned(), ty)]
+                vec![(
+                    name.to_owned(),
+                    ty,
+                    field[2].get("repeat").and_then(Value::as_u64).unwrap_or(1) as usize,
+                )]
             }
         })
         .collect()
@@ -52,7 +56,7 @@ fn leaves(
     assert_eq!(fields.len(), record.fields.len(), "{}", record.name);
     let mut end = 0;
     let mut gaps = Vec::new();
-    for ((field, ty), layout) in fields.into_iter().zip(record.fields) {
+    for ((field, ty, count), layout) in fields.into_iter().zip(record.fields) {
         assert_eq!(field, layout.name);
         if layout.offset > end {
             gaps.push((format!("before_{field}"), end, layout.offset - end));
@@ -61,8 +65,16 @@ fn leaves(
         path.push(field);
         let offset = base + layout.offset;
         if let Some(child) = rust.get(ty) {
-            assert_eq!(child.stride, layout.width);
-            leaves(rust, declared, native, child, offset, path, getters);
+            assert_eq!(child.stride * count, layout.width);
+            for i in 0..count {
+                if count > 1 {
+                    path.push(i.to_string());
+                }
+                leaves(rust, declared, native, child, offset + i * child.stride, path, getters);
+                if count > 1 {
+                    path.pop();
+                }
+            }
         } else {
             getters.push(Getter {
                 name: name(&path.iter().map(String::as_str).collect::<Vec<_>>()),
@@ -207,6 +219,9 @@ fn check(source: &str) -> Result<(), String> {
                 let ty = rest.split_once("): ")?.1.strip_suffix(" =")?;
                 let terms = body.split_once("rowOffset(index, STRIDE, ")?.1.split_once("))")?.0;
                 let offset = terms.split(" + ").try_fold(0, |sum, term| {
+                    if let Ok(delta) = term.parse::<usize>() {
+                        return Some(sum + delta);
+                    }
                     let (record, key) = term.strip_prefix("Scene")?.split_once('.')?;
                     let value: usize = objects.get(record)?.1.get(key)?.parse().ok()?;
                     Some(sum + value)

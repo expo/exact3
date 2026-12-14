@@ -39,9 +39,14 @@ fn name(s: &str) -> &str {
 const PRINTED: u8 = 0x80;
 /// Each enum an input event holds, by id, with its variants' fingerprints by tag (the
 /// derive's `Printed`). A test holds it to every enum `InputEvent::shape()` holds.
-const PRINTS: [(u64, &[(u32, u64)]); 2] = [
+const PRINTS: &[(u64, &[(u32, u64)])] = &[
     (fnv1a(InputKind::NAME.as_bytes()), InputKind::PRINTS),
     (fnv1a(PointerPhase::NAME.as_bytes()), PointerPhase::PRINTS),
+    #[cfg(exact_game_two_contacts)]
+    (
+        fnv1a(exact_game_core::ContactSlot::NAME.as_bytes()),
+        exact_game_core::ContactSlot::PRINTS,
+    ),
 ];
 /// A variant's fingerprint, or zero where this build holds none for it.
 pub(crate) fn print(id: u64, tag: u32) -> u64 {
@@ -73,6 +78,9 @@ pub(crate) fn metadata(shape: &Shape) -> Vec<u8> {
                     print: print(e.id, v.tag),
                     name: name(v.name).to_owned(),
                 };
+                if out.iter().any(|(id, _)| *id == e.id) {
+                    return;
+                }
                 out.push((e.id, e.variants.iter().map(declared).collect()));
                 for v in &e.variants {
                     v.fields.iter().for_each(|f| walk(&f.shape, out));

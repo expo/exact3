@@ -10,10 +10,12 @@ exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
 exact-core = { path = "../core" }
 exact-kernel-style = { path = "../../kernel/style" }
+exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-core-plan = { path = "../core-plan" }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene" }
 
 [dev-dependencies]
 serde_json = "1"

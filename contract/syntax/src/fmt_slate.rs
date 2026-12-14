@@ -6,17 +6,20 @@
 //! `T?`, `source ... -> T`, `Pattern:` match arms) while preserving comments and blank lines,
 //! gated fail-closed by [`crate::fmt::semantic_eq`] (`P11`, `P13`, `P17`).
 
+mod origin;
+pub(crate) use origin::{authored_errors, Boundaries};
+
 use crate::fmt::{format, semantic_eq};
 use crate::lex_raw::{scan_raw, RawKind, RawToken};
+use crate::lexer::template_expr_end;
 use crate::{parse_source_partial_raw, Span, SyntaxError};
 
 /// Rewrite valid Contract source into canonical Contract Slate v1 syntax and verify
 /// semantic AST equivalence before returning (`P13`, `P17`, `LLP 1248` D3).
 pub fn format_slate(src: &str) -> Result<String, SyntaxError> {
     let before = parse_source_partial_raw(src, 0).map_err(|mut p| p.errors.swap_remove(0))?;
-    let step1 = rewrite_tokens_slate(src);
-    let step2 = rewrite_declarations_and_blocks_slate(&step1);
-    let out = format(&step2)?;
+    let canonical = crate::parser::shorten_optional_types(rewrite_legacy(src));
+    let out = format(&canonical)?;
     let after = parse_source_partial_raw(&out, 0).map_err(|mut p| p.errors.swap_remove(0))?;
     if !semantic_eq(before, after) {
         return Err(SyntaxError {
@@ -29,53 +32,50 @@ pub fn format_slate(src: &str) -> Result<String, SyntaxError> {
     Ok(out)
 }
 
-/// Rewrite legacy pre-Slate Contract source into canonical Contract Slate v1 syntax without
-/// requiring the retired legacy parser, validating that the rewritten result parses cleanly
-/// as Slate v1 (`P13`, `P17`, `LLP 1248` D3).
-pub(crate) fn migrate_to_slate(src: &str) -> Result<String, Vec<SyntaxError>> {
-    let step1 = rewrite_tokens_slate(src);
-    let step2 = rewrite_declarations_and_blocks_slate(&step1);
-    let out = format(&step2).map_err(|e| vec![e])?;
-    parse_source_partial_raw(&out, 0).map_err(|p| p.errors)?;
-    Ok(out)
+/// Rewrite legacy tokens and block headers before applying the parser's source edits.
+pub(crate) fn rewrite_legacy(src: &str) -> String {
+    let tokens = rewrite_tokens_slate(src, |_, _| {});
+    rewrite_declarations_and_blocks_slate(&tokens, |_, _, _| {})
+}
+
+enum TokenContext {
+    File,
+    TemplateExpression,
 }
 
 /// Phase 1: token-level Slate canonicalizations preserving comments, strings, templates,
 /// and exact whitespace:
-/// - `option<T>` -> `T?` (non-nested only)
 /// - `as shape T` on `source` headers -> `-> T`
 /// - `and` / `or` / `not` -> `&&` / `||` / `!` (including inside `${...}` template interpolations,
 ///   outside string/comment/property/test lines)
 /// - `fn name(...): Ret` -> `fn name(...) -> Ret`
-fn rewrite_tokens_slate(src: &str) -> String {
+fn rewrite_tokens_slate(src: &str, mut boundary: impl FnMut(usize, usize)) -> String {
+    let mut out = String::with_capacity(src.len());
+    write_tokens(src, TokenContext::File, 0, &mut out, &mut boundary);
+    out
+}
+
+fn write_tokens(
+    src: &str,
+    context: TokenContext,
+    start: usize,
+    out: &mut String,
+    boundary: &mut impl FnMut(usize, usize),
+) {
     let raw = scan_raw(src);
-    let mut out = String::with_capacity(src.len() + 64);
     let mut i = 0usize;
 
     while i < raw.len() {
         let rt = raw[i];
+        boundary(out.len(), start + rt.start as usize);
         let text = rt.text(src);
 
-        // 1. Non-nested `option<T>` -> `T?` (skip `option<T>[]` which would become `T?[]` vs `(T?)[]`)
-        if rt.kind == RawKind::Ident && text == "option" {
-            if let Some((inner_start, inner_end, close_idx)) = match_simple_option(&raw, i, src) {
-                let followed_by_bracket = next_non_ws(&raw, close_idx + 1)
-                    .is_some_and(|n| raw[n].kind == RawKind::Punct && raw[n].text(src) == "[");
-                let inner_text = &src[raw[inner_start].start as usize..raw[inner_end].end as usize];
-                if !followed_by_bracket
-                    && !inner_text.trim_start().starts_with("option<")
-                    && !inner_text.contains('?')
-                {
-                    out.push_str(inner_text.trim());
-                    out.push('?');
-                    i = close_idx + 1;
-                    continue;
-                }
-            }
-        }
-
-        // 2. `source ... as shape T` -> `source ... -> T`
-        if rt.kind == RawKind::Ident && text == "as" && is_source_header_line(&raw, i, src) {
+        // `source ... as shape T` -> `source ... -> T`
+        if matches!(context, TokenContext::File)
+            && rt.kind == RawKind::Ident
+            && text == "as"
+            && is_source_header_line(&raw, i, src)
+        {
             if let Some(shape_idx) = next_non_ws(&raw, i + 1) {
                 if raw[shape_idx].kind == RawKind::Ident && raw[shape_idx].text(src) == "shape" {
                     out.push_str("->");
@@ -85,14 +85,18 @@ fn rewrite_tokens_slate(src: &str) -> String {
             }
         }
 
-        // 3. `fn name(...): Ret` -> `fn name(...) -> Ret`
-        if rt.kind == RawKind::Punct && text == ":" && is_fn_return_colon(&raw, i, src) {
+        // `fn name(...): Ret` -> `fn name(...) -> Ret`
+        if matches!(context, TokenContext::File)
+            && rt.kind == RawKind::Punct
+            && text == ":"
+            && is_fn_return_colon(&raw, i, src)
+        {
             out.push_str(" ->");
             i += 1;
             continue;
         }
 
-        // 4. `and` / `or` / `not` -> `&&` / `||` / `!`
+        // `and` / `or` / `not` -> `&&` / `||` / `!`
         if rt.kind == RawKind::Ident && matches!(text, "and" | "or" | "not") {
             let prev_is_dot = prev_non_ws(&raw, i).is_some_and(|p| {
                 raw[p].kind == RawKind::Punct && matches!(raw[p].text(src), "." | "?.")
@@ -101,11 +105,9 @@ fn rewrite_tokens_slate(src: &str) -> String {
                 .is_some_and(|n| raw[n].kind == RawKind::Punct && raw[n].text(src) == "=");
             let next_is_colon = next_non_ws(&raw, i + 1)
                 .is_some_and(|n| raw[n].kind == RawKind::Punct && raw[n].text(src) == ":");
-            let next_is_old = text == "not"
-                && next_non_ws(&raw, i + 1)
-                    .is_some_and(|n| raw[n].kind == RawKind::Ident && raw[n].text(src) == "old");
-            let in_opaque = is_opaque_word_line(&raw, i, src);
-            if !prev_is_dot && !next_is_eq && !next_is_colon && !next_is_old && !in_opaque {
+            let opaque_line =
+                matches!(context, TokenContext::File) && is_opaque_word_line(&raw, i, src);
+            if !prev_is_dot && !next_is_eq && !next_is_colon && !opaque_line {
                 match text {
                     "and" => {
                         out.push_str("&&");
@@ -131,9 +133,9 @@ fn rewrite_tokens_slate(src: &str) -> String {
             }
         }
 
-        // 4b. Rewrite `${...}` interpolations inside backtick template literals.
+        // Rewrite `${...}` interpolations inside backtick template literals.
         if rt.kind == RawKind::Template && text.contains("${") {
-            out.push_str(&rewrite_template_slate(text));
+            write_template(text, start + rt.start as usize, out, boundary);
             i += 1;
             continue;
         }
@@ -141,13 +143,16 @@ fn rewrite_tokens_slate(src: &str) -> String {
         out.push_str(text);
         i += 1;
     }
-    out
 }
 
 /// Apply token-level Slate rewrites inside `${...}` interpolations of a backtick template literal.
-fn rewrite_template_slate(tpl: &str) -> String {
+fn write_template(
+    tpl: &str,
+    start: usize,
+    out: &mut String,
+    boundary: &mut impl FnMut(usize, usize),
+) {
     let bytes = tpl.as_bytes();
-    let mut out = String::with_capacity(tpl.len());
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
@@ -158,53 +163,28 @@ fn rewrite_template_slate(tpl: &str) -> String {
         }
         if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
             let expr_start = i + 2;
-            let mut j = expr_start;
-            let mut depth = 1usize;
-            while j < bytes.len() && depth > 0 {
-                match bytes[j] {
-                    b'"' => {
-                        j += 1;
-                        while j < bytes.len() && bytes[j] != b'"' {
-                            if bytes[j] == b'\\' && j + 1 < bytes.len() {
-                                j += 2;
-                            } else {
-                                j += 1;
-                            }
-                        }
-                        if j < bytes.len() {
-                            j += 1;
-                        }
-                    }
-                    b'`' => {
-                        let end = crate::lexer::template_literal_end(tpl, j).unwrap_or(bytes.len());
-                        j = end.max(j + 1);
-                    }
-                    b'{' => {
-                        depth += 1;
-                        j += 1;
-                    }
-                    b'}' => {
-                        depth -= 1;
-                        if depth > 0 {
-                            j += 1;
-                        }
-                    }
-                    _ => j += 1,
-                }
-            }
-            if depth == 0 {
-                out.push_str("${");
-                out.push_str(&rewrite_tokens_slate(&tpl[expr_start..j]));
-                out.push('}');
-                i = j + 1;
-                continue;
-            }
+            let Some(length) = template_expr_end(&tpl[expr_start..]) else {
+                out.push_str(&tpl[i..]);
+                break;
+            };
+            let end = expr_start + length;
+            out.push_str("${");
+            write_tokens(
+                &tpl[expr_start..end],
+                TokenContext::TemplateExpression,
+                start + expr_start,
+                out,
+                boundary,
+            );
+            boundary(out.len(), start + end);
+            out.push('}');
+            i = end + 1;
+            continue;
         }
         let ch = tpl[i..].chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
     }
-    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -223,7 +203,10 @@ enum BraceKind {
 /// - `else if` -> `elif`
 /// - block `case some(x)` / `case none` / `case Variant(...)` -> `some(x):` / `none:` / `Variant(...):`
 /// - `@media (prefers-reduced-motion: reduce)` in styles -> `when env.reducedMotion:`
-fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
+fn rewrite_declarations_and_blocks_slate(
+    src: &str,
+    mut boundary: impl FnMut(usize, usize, usize),
+) -> String {
     let lines: Vec<&str> = src.lines().collect();
     if lines.is_empty() {
         return src.to_string();
@@ -235,8 +218,10 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
     let mut brace_stack: Vec<(usize, BraceKind)> = Vec::new();
     let mut paren_depth: i32 = 0;
     let mut bracket_depth: i32 = 0;
+    let mut multiline_start = 0;
 
     while i < lines.len() {
+        boundary(out.len(), i, 0);
         let raw_line = lines[i];
         let trimmed = raw_line.trim();
         if trimmed.is_empty() || trimmed.starts_with("//") {
@@ -251,14 +236,8 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
         let indent = raw_line.len() - raw_line.trim_start().len();
 
         // Inside multi-line `(...)` or `[...]`: preserve verbatim, tracking delimiter depth.
-        if paren_depth > 0 || bracket_depth > 0 {
-            if brace_stack
-                .last()
-                .is_some_and(|&(_, k)| k == BraceKind::KeepBraced)
-                && code_trimmed.starts_with('}')
-            {
-                brace_stack.pop();
-            }
+        let in_expression = matches!(brace_stack.last(), Some((_, BraceKind::KeepBraced)));
+        if (paren_depth > 0 || bracket_depth > 0) && !in_expression {
             let (dp, db) = line_paren_bracket_delta(code_part);
             paren_depth = (paren_depth + dp).max(0);
             bracket_depth = (bracket_depth + db).max(0);
@@ -284,6 +263,7 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
                         && !code_trimmed.ends_with(':')
                         && !code_trimmed.ends_with('=')
                         && !code_trimmed.ends_with('}')
+                        && !has_indented_clauses(&lines[multiline_start..=i])
                         && !next_is_continued_attr_only(&lines, i + 1, indent)
                     {
                         let lead = &raw_line[..indent];
@@ -296,18 +276,19 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
                         continue;
                     }
                 }
-            } else if ends_with_record_update_open_brace(code_trimmed) {
-                brace_stack.push((indent, BraceKind::KeepBraced));
             }
             out.push_str(raw_line);
             out.push('\n');
             i += 1;
             continue;
         }
+        multiline_start = i;
 
         // Top-level `shape Name` (indented or braced) -> `type Name = { ... }`
         if indent == 0 && code_trimmed.starts_with("shape ") {
-            if let Some((converted, next_i)) = convert_shape_block(&lines, i) {
+            if let Some((converted, next_i)) =
+                convert_shape_block(&lines, i, |at, row, col| boundary(out.len() + at, row, col))
+            {
                 out.push_str(&converted);
                 i = next_i;
                 continue;
@@ -316,7 +297,9 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
 
         // Top-level `enum Name` (non-`=` payload/unit enum) -> `enum Name = ...`
         if indent == 0 && code_trimmed.starts_with("enum ") && !code_trimmed.contains('=') {
-            if let Some((converted, next_i)) = convert_enum_block(&lines, i) {
+            if let Some((converted, next_i)) =
+                convert_enum_block(&lines, i, |at, row, col| boundary(out.len() + at, row, col))
+            {
                 out.push_str(&converted);
                 i = next_i;
                 continue;
@@ -404,19 +387,23 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
             || (code_trimmed.contains("=> match ") && code_trimmed.ends_with('{'))
             || ends_with_record_update_open_brace(code_trimmed)
             || is_inline_match_expr
-            || brace_stack
-                .last()
-                .is_some_and(|&(_, k)| k == BraceKind::KeepBraced)
+            || in_expression
         {
-            if code_trimmed.starts_with('}') {
-                brace_stack.pop();
+            // A case can end with several closing braces. The lexer keeps
+            // braces in string and template literals inside their tokens.
+            for token in scan_raw(code_part) {
+                match token.text(code_part) {
+                    "{" => brace_stack.push((indent, BraceKind::KeepBraced)),
+                    "}" if matches!(brace_stack.last(), Some((_, BraceKind::KeepBraced))) => {
+                        brace_stack.pop();
+                    }
+                    "(" => paren_depth += 1,
+                    ")" => paren_depth = (paren_depth - 1).max(0),
+                    "[" => bracket_depth += 1,
+                    "]" => bracket_depth = (bracket_depth - 1).max(0),
+                    _ => {}
+                }
             }
-            if code_trimmed.ends_with('{') {
-                brace_stack.push((indent, BraceKind::KeepBraced));
-            }
-            let (dp, db) = line_paren_bracket_delta(code_part);
-            paren_depth = (paren_depth + dp).max(0);
-            bracket_depth = (bracket_depth + db).max(0);
             out.push_str(raw_line);
             out.push('\n');
             i += 1;
@@ -640,30 +627,30 @@ fn should_add_block_colon(code: &str, lines: &[&str], line_idx: usize, indent: u
     {
         return false;
     }
+    !has_indented_clauses(&[code]) && !next_is_continued_attr_only(lines, line_idx + 1, indent)
+}
+
+// The opening line distinguishes a resource call followed by `pages` from a
+// view element followed by children, even when both end on a line with `)`.
+fn has_indented_clauses(lines: &[&str]) -> bool {
+    let code = lines[0].trim_start();
     let first = code
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
         .next()
         .unwrap_or("");
-
-    // Continued single-line declarations (mutation/tool/query/resource with indented clauses)
-    // must NOT get a trailing `:` because their indented lines are clause continuations.
-    if matches!(
-        first,
-        "mutation" | "resource" | "tool" | "query" | "state" | "derive"
-    ) {
-        return false;
+    let rest = code[first.len()..].trim_start();
+    match first {
+        "mutation" | "resource" | "tool" | "query" | "state" | "derive" | "atom" => {
+            rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        }
+        "next" => {
+            !rest.starts_with('"')
+                && lines
+                    .iter()
+                    .any(|line| split_line_comment(line).0.contains("=>"))
+        }
+        _ => false,
     }
-    // `atom Name attr=val` with indented `:hover` rows: atom does not take `:`.
-    if first == "atom" {
-        return false;
-    }
-    // `fn name(...) -> T =` already handled by `ends_with('=')`.
-    // Multi-line element whose indented children are ONLY continued `attr=val` lines without children:
-    if next_is_continued_attr_only(lines, line_idx + 1, indent) {
-        return false;
-    }
-    // Indented route child or `when` guard under a route row, or any ordinary block header!
-    true
 }
 
 /// Returns true if the immediately following indented line is a continued `attr=value` line
@@ -740,17 +727,10 @@ fn strip_trailing_open_brace_unbalanced(s: &str) -> Option<&str> {
 fn is_attr_assignment_line(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0usize;
-    if s.starts_with("-webkit-")
-        || s.starts_with("-apple-")
-        || s.starts_with("-exact-")
-        || s.starts_with("--exact-")
-    {
-        while i < bytes.len()
-            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_'))
-        {
-            i += 1;
-        }
-    } else if bytes
+    if s.starts_with('-') {
+        return crate::lex_raw::vendor_attr_dashes(s, 0).is_some();
+    }
+    if bytes
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
     {
@@ -773,7 +753,11 @@ fn is_attr_assignment_line(s: &str) -> bool {
     rest.starts_with('=') && !rest.starts_with("==")
 }
 
-fn convert_shape_block(lines: &[&str], start: usize) -> Option<(String, usize)> {
+fn convert_shape_block(
+    lines: &[&str],
+    start: usize,
+    mut boundary: impl FnMut(usize, usize, usize),
+) -> Option<(String, usize)> {
     let (head_code, head_comment) = split_line_comment(lines[start]);
     let head = head_code.trim();
     let rest = head.strip_prefix("shape ")?.trim();
@@ -802,51 +786,43 @@ fn convert_shape_block(lines: &[&str], start: usize) -> Option<(String, usize)> 
     out.push('\n');
 
     let mut i = start + 1;
-    let mut field_lines: Vec<String> = Vec::new();
     while i < lines.len() {
         let raw = lines[i];
-        let t = raw.trim();
-        if t.is_empty() {
-            field_lines.push(String::new());
-            i += 1;
-            continue;
-        }
-        if t.starts_with("//") {
-            let ind = raw.len() - raw.trim_start().len();
-            if !is_braced && ind == 0 {
-                break;
-            }
-            field_lines.push(raw.to_string());
-            i += 1;
-            continue;
-        }
-        if is_braced && t == "}" {
-            i += 1;
+        if (is_braced && raw.trim() == "}")
+            || (!is_braced && !raw.trim().is_empty() && !raw.starts_with(char::is_whitespace))
+        {
             break;
         }
-        let ind = raw.len() - raw.trim_start().len();
-        if !is_braced && ind == 0 {
-            break;
-        }
-        let (fc, fcmt) = split_line_comment(raw);
-        let mut ft = fc.trim().trim_end_matches(';').trim().to_string();
-        if !ft.ends_with(',') && !ft.is_empty() {
-            ft.push(',');
-        }
-        let mut line = format!("  {ft}");
-        push_comment(&mut line, fcmt);
-        field_lines.push(line);
         i += 1;
     }
-    // Trim trailing blank lines inside the type block so blank lines stay outside `}`.
-    let mut trailing_blanks = 0usize;
-    while field_lines.last().is_some_and(|l| l.is_empty()) {
-        field_lines.pop();
-        trailing_blanks += 1;
-    }
-    for l in field_lines {
-        out.push_str(&l);
+    let fields = &lines[start + 1..i];
+    let trailing_blanks = fields
+        .iter()
+        .rev()
+        .take_while(|raw| raw.trim().is_empty())
+        .count();
+    for (offset, &raw) in fields[..fields.len() - trailing_blanks].iter().enumerate() {
+        let row = start + 1 + offset;
+        boundary(out.len(), row, 0);
+        if raw.trim().starts_with("//") {
+            out.push_str(raw);
+        } else if !raw.trim().is_empty() {
+            let (code, comment) = split_line_comment(raw);
+            let field = code.trim().trim_end_matches(';').trim();
+            out.push_str("  ");
+            let col = raw.len() - raw.trim_start().len();
+            boundary(out.len(), row, col);
+            out.push_str(field);
+            boundary(out.len(), row, col + field.len());
+            if !field.ends_with(',') && !field.is_empty() {
+                out.push(',');
+            }
+            push_comment(&mut out, comment);
+        }
         out.push('\n');
+    }
+    if is_braced && i < lines.len() {
+        i += 1;
     }
     out.push_str("}\n");
     for _ in 0..trailing_blanks {
@@ -855,7 +831,11 @@ fn convert_shape_block(lines: &[&str], start: usize) -> Option<(String, usize)> 
     Some((out, i))
 }
 
-fn convert_enum_block(lines: &[&str], start: usize) -> Option<(String, usize)> {
+fn convert_enum_block(
+    lines: &[&str],
+    start: usize,
+    mut boundary: impl FnMut(usize, usize, usize),
+) -> Option<(String, usize)> {
     let (head_code, head_comment) = split_line_comment(lines[start]);
     let head = head_code.trim();
     let rest = head.strip_prefix("enum ")?.trim();
@@ -869,7 +849,7 @@ fn convert_enum_block(lines: &[&str], start: usize) -> Option<(String, usize)> {
     }
 
     let mut i = start + 1;
-    let mut variants: Vec<(String, String)> = Vec::new();
+    let mut variants = Vec::new();
     let mut has_comments = false;
     let mut trailing_blanks = 0usize;
     while i < lines.len() {
@@ -886,7 +866,7 @@ fn convert_enum_block(lines: &[&str], start: usize) -> Option<(String, usize)> {
                 break;
             }
             has_comments = true;
-            variants.push((String::new(), raw.trim().to_string()));
+            variants.push((i, "", raw.trim()));
             trailing_blanks = 0;
             i += 1;
             continue;
@@ -900,11 +880,11 @@ fn convert_enum_block(lines: &[&str], start: usize) -> Option<(String, usize)> {
             break;
         }
         let (vc, vcmt) = split_line_comment(raw);
-        let vt = vc.trim().trim_end_matches(';').trim().to_string();
+        let vt = vc.trim().trim_end_matches(';').trim();
         if !vcmt.is_empty() {
             has_comments = true;
         }
-        variants.push((vt, vcmt.to_string()));
+        variants.push((i, vt, vcmt));
         trailing_blanks = 0;
         i += 1;
     }
@@ -912,32 +892,49 @@ fn convert_enum_block(lines: &[&str], start: usize) -> Option<(String, usize)> {
         return None;
     }
 
-    let mut out = String::new();
-    let inline_candidate: Vec<&str> = variants
-        .iter()
-        .filter(|(v, _)| !v.is_empty())
-        .map(|(v, _)| v.as_str())
-        .collect();
-    let joined = format!("enum {name} = {}", inline_candidate.join(" | "));
-    if !has_comments && head_comment.is_empty() && joined.len() <= 100 {
-        out.push_str(&joined);
-        out.push('\n');
-    } else {
-        out.push_str(&format!("enum {name} ="));
+    let mut out = format!("enum {name} =");
+    let count = variants.iter().filter(|(_, v, _)| !v.is_empty()).count();
+    let width = out.len()
+        + 1
+        + variants.iter().map(|(_, v, _)| v.len()).sum::<usize>()
+        + count.saturating_sub(1) * 3;
+    let inline = !has_comments && head_comment.is_empty() && width <= 100;
+    if !inline {
         push_comment(&mut out, head_comment);
         out.push('\n');
-        for (v, cmt) in variants {
-            if v.is_empty() {
+    }
+    let mut first = true;
+    for (row, variant, comment) in variants {
+        if variant.is_empty() {
+            if !inline {
                 out.push_str("  ");
-                out.push_str(&cmt);
-                out.push('\n');
-            } else {
-                out.push_str("  | ");
-                out.push_str(&v);
-                push_comment(&mut out, &cmt);
+                out.push_str(comment);
                 out.push('\n');
             }
+            continue;
         }
+        out.push_str(if !inline {
+            "  | "
+        } else if first {
+            " "
+        } else {
+            " | "
+        });
+        let col = lines[row].len() - lines[row].trim_start().len();
+        boundary(out.len(), row, col);
+        out.push_str(variant);
+        boundary(out.len(), row, col + variant.len());
+        if !inline {
+            push_comment(&mut out, comment);
+            out.push('\n');
+        }
+        first = false;
+    }
+    if inline {
+        if first {
+            out.push(' ');
+        }
+        out.push('\n');
     }
     for _ in 0..trailing_blanks {
         out.push('\n');
@@ -1169,38 +1166,6 @@ fn line_paren_bracket_delta(code: &str) -> (i32, i32) {
         }
     }
     (dp, db)
-}
-
-fn match_simple_option(
-    raw: &[RawToken],
-    opt_idx: usize,
-    src: &str,
-) -> Option<(usize, usize, usize)> {
-    let open = opt_idx + 1;
-    if raw.get(open)?.kind != RawKind::Punct || raw[open].text(src) != "<" {
-        return None;
-    }
-    let mut depth = 1usize;
-    let mut j = open + 1;
-    while j < raw.len() {
-        if raw[j].kind == RawKind::Punct {
-            match raw[j].text(src) {
-                "<" => depth += 1,
-                ">" => {
-                    depth -= 1;
-                    if depth == 0 {
-                        if j > open + 1 {
-                            return Some((open + 1, j - 1, j));
-                        }
-                        return None;
-                    }
-                }
-                _ => {}
-            }
-        }
-        j += 1;
-    }
-    None
 }
 
 fn next_non_ws(raw: &[RawToken], mut i: usize) -> Option<usize> {

@@ -202,3 +202,60 @@ fn a_dialog_tracks_only_its_own_root() {
         }
     }
 }
+
+#[test]
+fn a_table_promoted_out_of_a_caption_forms_its_children_like_a_fresh_table() {
+    use exact_core::layout_seam::{Constraints, LayoutKind};
+    use exact_core::style_ir::{Display, StylePropId, StyleValue};
+    let layout = |owner: Option<LayoutKind>| {
+        let (mut s, _) = generated::session(Seed::None, 0);
+        let (parent, table, child) = s
+            .turn(|t| {
+                let parent = owner
+                    .map(|kind| {
+                        t.layout_node(
+                            "",
+                            None,
+                            kind,
+                            Constraints::new(6400, 6400),
+                            Default::default(),
+                        )
+                    })
+                    .transpose()?;
+                let table = t.layout_node(
+                    "",
+                    parent,
+                    LayoutKind::Table,
+                    Constraints::default(),
+                    generated::site(&[(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))]),
+                )?;
+                let child = t.layout_node(
+                    "",
+                    Some(table),
+                    LayoutKind::Container,
+                    Constraints::default(),
+                    generated::site(&[(StylePropId::HEIGHT, StyleValue::Length(2560))]),
+                )?;
+                Ok((parent, table, child))
+            })
+            .unwrap();
+        s.turn(|t| {
+            if let Some(parent) = parent {
+                t.remove(parent)?;
+            }
+            t.layout_node(
+                "",
+                Some(table),
+                LayoutKind::Svg,
+                Constraints::default(),
+                Default::default(),
+            )
+        })
+        .unwrap();
+        [table, child].map(|node| s.reader().get(node).unwrap().layout.unwrap().rect)
+    };
+    let fresh = layout(None);
+    for owner in [LayoutKind::Svg, LayoutKind::Button] {
+        assert_eq!(layout(Some(owner)), fresh, "{owner:?}");
+    }
+}

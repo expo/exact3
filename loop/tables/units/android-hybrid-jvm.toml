@@ -1,0 +1,15 @@
+check = "cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture"
+hourly_seconds = 60.0
+
+unavailable_exit = 77
+
+gate = false
+daily = true
+
+package = "exact-android"
+
+paths = ["android/hybrid", "android/shell/java"]
+
+requires = ['''command -v java >/dev/null 2>&1 && command -v javac >/dev/null 2>&1 && v=$(javac -version 2>&1 | sed -n 's/^javac \([0-9][0-9]*\).*/\1/p' | head -n 1) && [ -n "$v" ] && [ "$v" -ge 17 ] && { [ -x "${KOTLINC:-}" ] || [ -x "/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc" ] || [ -x "$HOME/.local/kotlinc/bin/kotlinc" ] || command -v kotlinc >/dev/null 2>&1; } && [ -f "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/platforms/android-36/android.jar" ]''']
+
+reason = "Compiles the Android hybrid Kotlin host in full and zero-cost stub configurations against android-36/android.jar and runs AndroidHybridRegressionTest on the JVM."

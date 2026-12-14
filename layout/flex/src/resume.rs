@@ -30,6 +30,7 @@ pub(crate) fn item(s: &BoxStyle, parent: &BoxStyle) -> bool {
         && s.order == 0
         && s.flex_grow == 0.
         && s.writing == parent.writing
+        && s.flex_outset.is_none()
         && s.margin == [LengthValue::Px(0.); 4]
         && align(parent, s) != AlignItems::Baseline
 }

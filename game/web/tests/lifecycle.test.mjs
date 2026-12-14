@@ -5,11 +5,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'bun:test';
+import { pageSeams } from '../pages.mjs';
+import { page as kept } from '../store.mjs';
 import { session } from './away-harness.mjs';
 import { compile, deferred, turns } from './lifecycle-cases.mjs';
 
 const sources = { host: await readFile('game/web/host.mjs', 'utf8'), sound: await readFile('game/web/sound.mjs', 'utf8') };
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
+const flags = { LOOKS: false, FRAME_RATE: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
 
 function target(extra = {}) {
   const map = new Map();
@@ -27,7 +29,7 @@ function target(extra = {}) {
 }
 
 /** A host compiled with its build's flags over doubles; `reply` answers each message the worker is posted. */
-function page(source, { hidden = false, transfer = () => ({}), reply = () => ({}), sound = false, audio = {} } = {}) {
+function page(source, { hidden = false, transfer = () => ({}), reply = () => ({}), sound = false, audio = {}, storage } = {}) {
   const win = target(), doc = target({ hidden, querySelector: () => null }), workers = [], errors = [];
   const canvas = target({ focus() {}, setPointerCapture() {}, dataset: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }), transferControlToOffscreen: transfer });
   class Worker {
@@ -46,7 +48,8 @@ function page(source, { hidden = false, transfer = () => ({}), reply = () => ({}
   const env = { ...flags, SOUND: sound, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: 1, performance,
     record: (type, data) => ({ type, ...data }), console: { error: e => errors.push(String(e)) },
     ResizeObserver: class { observe() {} disconnect() {} }, matchMedia: () => target(),
-    loadModule: async () => ({ page: compile(source.sound, { ...audioEnv, window: win, document: doc, navigator: {}, console: { error: e => errors.push(String(e)) } }, 'page') }) };
+    loadModule: async name => name === './store.mjs' ? { default: (_, keys, config) => kept(keys, config, storage) }
+      : { page: compile(source.sound, { ...audioEnv, window: win, document: doc, navigator: {}, console: { error: e => errors.push(String(e)) } }, 'page') } };
   const open = compile(source.host.replace('PAGE_KEYS_SETUP', "const keys = { Space: 'jump' };").replaceAll('import(', 'loadModule('), env, 'open');
   return { open: options => open(canvas, options), win, doc, canvas, workers, errors, audio: audioEnv,
     suspends: () => workers.flatMap(w => w.sent).filter(m => m.type === 'suspend').map(m => m.value),
@@ -63,7 +66,14 @@ function soundDoubles({ resume = context => { context.state = 'running'; }, addM
     async resume() { await doubles.resume(this); }
     async close() { if (this.state === 'closed') throw Error('InvalidStateError: closed twice'); this.state = 'closed'; this.onstatechange?.(); }
   }
-  class AudioWorkletNode { constructor() { this.port = { postMessage() {}, close() {} }; } connect() {} disconnect() {} }
+  class AudioWorkletNode {
+    constructor(context) {
+      context.messages = [];
+      this.port = { postMessage: value => context.messages.push(value), close() {} };
+    }
+    connect() {}
+    disconnect() {}
+  }
   const doubles = { resume, contexts, AudioContext, AudioWorkletNode,
     MessageChannel: class { constructor() { this.port1 = { close() {} }; this.port2 = { close() {} }; } },
     readSidecar: async () => null, decodeRefusal: () => '', fetch: async () => ({}), WebAssembly: { compileStreaming: async () => ({}) },
@@ -169,7 +179,79 @@ cases.worklet = async source => {
   await reopened.close();
 };
 
+cases.volume = async source => {
+  const options = { sound: true, reply: soundReply };
+  const h = page(source, options), game = await h.open({ held: true });
+  const peer = page(source, options), other = await peer.open({ held: true });
+  const audible = ctx => ctx.messages.filter(m => 'volume' in m).map(m => m.volume);
+  await game.volume('master', 0);
+  await h.audio.frames(); await peer.audio.frames();
+  const first = h.audio.contexts[0];
+  assert.deepEqual(audible(first), [0], 'a mute before opening must apply before playback');
+  assert.deepEqual(audible(peer.audio.contexts[0]), [1000]);
+  h.win.dispatch('keydown', { key: ' ' }); await turns();
+  await game.suspend(true);
+  await game.volume('master', 350);
+  for (const invalid of [-1, 1001, NaN, Infinity, 0.1, '5', null]) {
+    await assert.rejects(game.volume('master', invalid), /invalid volume/);
+  }
+  await assert.rejects(game.volume('effects', 50), /invalid volume/);
+  await game.suspend(false);
+  assert.deepEqual(audible(first), [0, 350]);
+  assert.equal(first.state, 'running');
+  await first.close(); await turns();
+  assert.deepEqual(audible(h.audio.contexts[1]), [350], 'reopening lost the level');
+  assert.deepEqual(audible(peer.audio.contexts[0]), [1000], 'another session changed');
+  assert(!h.workers[0].sent.some(({ type }) => ['advance', 'input', 'load'].includes(type)));
+  await game.close(); await other.close();
+  await assert.rejects(game.volume('master', 725), /closed/);
+};
+
+cases.keptVolume = async source => {
+  const sources = { './host.mjs': source.host, './worker.mjs': await readFile('game/web/worker.mjs', 'utf8') };
+  pageSeams(sources, { keys: {}, store: { save: 'world', settings: 'settings', persist: true }, startText: '{}' });
+  const blobs = new Map();
+  let pending;
+  const storage = {
+    get: async name => blobs.get(name),
+    put: async (name, bytes) => { await pending?.promise; blobs.set(name, bytes.slice()); },
+    close() {},
+  };
+  const open = async () => {
+    const h = page({ ...source, host: sources['./host.mjs'] }, { sound: true, reply: soundReply, storage });
+    const game = await h.open({ held: true });
+    await turns(); await h.audio.frames();
+    const levels = () => h.audio.contexts[0].messages.filter(m => 'volume' in m).map(m => m.volume);
+    return { game, levels };
+  };
+  const { game, levels } = await open();
+  await game.volume('music', 800);
+  assert.deepEqual(levels(), [1000]);
+  pending = deferred();
+  const failed = game.volume('master', 0);
+  await turns();
+  assert.deepEqual(levels(), [1000], 'an uncommitted mute reached the mixer');
+  pending.reject(Error('write refused'));
+  await assert.rejects(failed, /write refused/);
+  assert.deepEqual(levels(), [1000]);
+  pending = deferred();
+  const writes = Promise.all([game.volume('master', 0), game.volume('master', 350)]);
+  await turns();
+  assert.deepEqual(levels(), [1000]);
+  pending.resolve();
+  await writes;
+  assert.deepEqual(levels(), [1000, 0, 350]);
+  await game.close();
+  await assert.rejects(game.volume('master', 1000), /closed/);
+  const reopened = await open();
+  assert.deepEqual(reopened.game.settings().volumes, { music: 800, master: 350 });
+  assert.deepEqual(reopened.levels(), [350], 'the first mixer missed a settings-only save');
+  await reopened.game.close();
+};
+
 const titles = {
+  keptVolume: 'only committed master levels reach the mixer, in order and on reopening',
+  volume: 'a held page sets only its own volume before output opens, while suspended and on reopening',
   union: 'host tracks explicit suspend() and document.hidden independently',
   away: 'a page that keeps time away rests while its caller suspends it, it is hidden or it is frozen',
   failedOpen: 'failed open() terminates the worker and leaves no listener',
@@ -179,6 +261,9 @@ const titles = {
 for (const [name, title] of Object.entries(titles)) test(title, () => cases[name](sources));
 
 const seeds = [
+  ['the page ignores the saved level', 'keptVolume', 'sound', 'settings?.volumes.master ?? 1000', '1000'],
+  ['a replacement output forgets master volume', 'volume', 'sound', 'node.port.postMessage({ held, volume });', 'node.port.postMessage({ held, volume: 1000 });'],
+  ['a suspended output drops a master change', 'volume', 'sound', 'node?.port.postMessage({ volume });', 'if (!suspended) node?.port.postMessage({ volume });'],
   ['visibility posts its own part', 'union', 'host', "request('suspend', { value: resting() }).catch(failure); });", "request('suspend', { value: document.hidden }).catch(failure); });"],
   ['suspend() posts its own part', 'union', 'host', "return request('suspend', { value: resting() }); },", "return request('suspend', { value }); },"],
   ['suspend() posts its own part away', 'away', 'host', "return request('suspend', { value: resting() }); },", "return request('suspend', { value }); },"],

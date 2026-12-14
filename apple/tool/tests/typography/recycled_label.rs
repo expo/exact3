@@ -90,16 +90,18 @@ import Foundation
 import UIKit
 
 enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
+enum SceneKernelHyphens: UInt32 { case none, manual, auto }
 enum SceneKernelWhiteSpace: UInt32 { case normal = 0, pre = 1, nowrap = 2, prewrap = 3, preline = 4 }
 enum SceneKernelTextOverflow: UInt32 { case clip = 0, ellipsis = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
 enum SceneKernelFontVariantNumeric: UInt32 { case normal = 0, tabularnums = 1 }
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4, select = 5 }
-enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, material = 5 }
-struct ExactSceneMaterial { var button_style: UInt32 }
+enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, fieldinsets = 5 }
+struct ExactSceneFieldInsets { let top, right, bottom, left: Float }
 enum SceneNativeEvent: UInt32 { case navigate = 1 }
 
 struct ExactSceneTextStyle {
+  var hyphens: UInt32 = 1
   var weight: UInt32 = 0
   var alignment: UInt32 = 0
   var line_height: Float = 0
@@ -143,8 +145,8 @@ final class Snapshot {
   let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
   deinit { raw.deallocate() }
   var texts: [UInt32: String] = [:]
-  var materials: [UInt32: ExactSceneMaterial] = [:]
   var styles: [UInt32: ExactSceneTextStyle] = [:]
+  var insets: [UInt32: ExactSceneFieldInsets] = [:]
   var subtrees: [UInt32: [UInt32]] = [:]
   var parents: [UInt32: Int64] = [:]
   var nodesMap: [UInt32: ExactSceneNode] = [:]
@@ -160,7 +162,7 @@ final class Snapshot {
   }
   func nativeTarget(_ id: UInt32) -> NativeTarget? { nil }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if table == .material { return materials[id] as? T }
+    if table == .fieldinsets { return insets[id] as? T }
     if table == .textstyle { return styles[id] as? T }
     return nil
   }
@@ -187,6 +189,7 @@ func textDecoration(_ dec: UInt32) -> [NSAttributedString.Key: Any] {
 
 func drawsItsOwnText(_ view: UIView) -> Bool { view is UIButton }
 
+typealias PlatformLabel = TypographyLabel
 final class SessionView: UIView {
   var recyclePool: AnyObject?
   var typographyCache: AnyObject?
@@ -244,6 +247,7 @@ struct RecycledLabelMain {
     let para = attrs[.paragraphStyle] as? NSParagraphStyle
     let minLH = para?.minimumLineHeight ?? 0
     let maxLH = para?.maximumLineHeight ?? 0
+    check((para?.hyphenationFactor ?? 0) == 0, "\(context): stale automatic hyphenation")
     let baseline = (attrs[.baselineOffset] as? NSNumber)?.doubleValue ?? 0
     let kern = (attrs[.kern] as? NSNumber)?.doubleValue ?? 0
     let ul = (attrs[.underlineStyle] as? NSNumber)?.intValue ?? 0
@@ -297,7 +301,7 @@ struct RecycledLabelMain {
     snap.texts[3] = "Tracked Heading"
     // Node 4: attributed text with alignment=center (changes alignment without changing line-height).
     snap.styles[4] = ExactSceneTextStyle(
-      alignment: 2, line_height: 36, line_height_set: 1, clamp: 1, overflow: 1)
+      hyphens: SceneKernelHyphens.auto.rawValue, alignment: 2, line_height: 36, line_height_set: 1, clamp: 1, overflow: 1)
     snap.texts[4] = "Centered Tall"
     // Node 5: plain text with default alignment & word-wrap.
     snap.styles[5] = ExactSceneTextStyle()
@@ -467,15 +471,6 @@ struct RecycledLabelMain {
         checkNoStaleAttributes(tl, context: "recycled SceneButton.titleLabel")
       }
 
-      var config = UIButton.Configuration.plain()
-      config.title = "Configured"
-      btn.configuration = config
-      snap.materials[50] = ExactSceneMaterial(button_style: 1)
-      btn.isHighlighted = true
-      host.buttonFace(50)
-      btn.isHighlighted = false
-      check(btn.configuration?.title == "Configured", "legacy title writes must leave configured buttons alone")
-
       let link = LinkTextControl(frame: CGRect(x: 0, y: 0, width: 160, height: 24))
       host.views[60] = link
       snap.styles[60] = snap.styles[6]
@@ -488,6 +483,45 @@ struct RecycledLabelMain {
       host.hrefFace(60)
       check(link.label.text == "Plain Link", "LinkTextControl must display new plain text")
       checkNoStaleAttributes(link.label, context: "LinkTextControl.label attributed->plain")
+    }
+
+    if shouldRun("insets") {
+      let frame = CGRect(x: 0, y: 0, width: 220, height: 64)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      let renderer = UIGraphicsImageRenderer(size: frame.size, format: format)
+      func ink(_ view: UILabel, at origin: CGPoint = .zero) -> CGRect {
+        let image = renderer.image { ctx in
+          ctx.cgContext.translateBy(x: origin.x, y: origin.y)
+          view.layer.render(in: ctx.cgContext)
+        }.cgImage!
+        let data = image.dataProvider!.data!
+        let pixels = CFDataGetBytePtr(data)!
+        var rect = CGRect.null
+        for y in 0..<image.height {
+          for x in 0..<image.width where pixels[y * image.bytesPerRow + x * 4 + 3] > 100 {
+            rect = rect.union(CGRect(x: x, y: y, width: 1, height: 1))
+          }
+        }
+        return rect
+      }
+      for id: UInt32 in [5, 3] {
+        let label = TypographyLabel(frame: frame)
+        let control = TypographyLabel(frame: frame)
+        host.applyLabel(control, id)
+        let plain = ink(control)
+        check(!plain.isNull, "control must draw text")
+        snap.insets[id] = ExactSceneFieldInsets(top: 12, right: 8, bottom: 0, left: 24)
+        check(host.needsTypographyDraw(id), "insets must select a drawing label")
+        host.applyLabel(label, id)
+        let box = frame.inset(by: UIEdgeInsets(top: 12, left: 24, bottom: 0, right: 8))
+        control.frame = box
+        let padded = ink(control, at: box.origin)
+        check(padded != plain && ink(label) == padded, "text must draw in its content box, got \(ink(label)) versus \(padded)")
+        snap.insets[id] = nil
+        host.applyLabel(label, id)
+        check(ink(label) == plain, "a cached label must drop its previous insets")
+      }
     }
 
     print("RECYCLED_LABEL_PASSED")
@@ -514,7 +548,7 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     let href_path = tmp.path().join("Href.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("recycled_label");
-    let defines = ["TYPOGRAPHY", "TEXT_STYLES", "BUTTON"];
+    let defines = ["TYPOGRAPHY", "TEXT_STYLES", "BUTTON", "NATIVE_HINTS"];
 
     fs::write(&recycle_path, &recycle_src).unwrap();
     fs::write(&typo_path, &typo_src).unwrap();

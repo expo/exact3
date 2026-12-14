@@ -13,15 +13,7 @@ impl Scope<'_, '_> {
                 .copied()
         });
         if let Some(j) = token {
-            if let Some(&i) = c.stack.last() {
-                c.refs[i].insert(j);
-                if let Some(&Some(t)) = c.at.last() {
-                    let refs = &mut c.tuple_refs.entry((i, t)).or_default().0;
-                    if !refs.contains(&(j as u32)) {
-                        refs.push(j as u32);
-                    }
-                }
-            }
+            c.note_token(j);
             return Some(c.value(j, self.tuple).ok_or_else(|| FoldError {
                 id: "",
                 message: String::new(),
@@ -91,5 +83,19 @@ impl Names for Scope<'_, '_> {
             return Ok(Named::Role(row.clone()));
         }
         Ok(Named::Unknown)
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn note_token(&mut self, j: usize) {
+        if let Some(&i) = self.stack.last() {
+            self.refs[i].insert(j);
+            if let Some(&Some(t)) = self.at.last() {
+                let refs = &mut self.tuple_refs.entry((i, t)).or_default().0;
+                if !refs.contains(&(j as u32)) {
+                    refs.push(j as u32);
+                }
+            }
+        }
     }
 }

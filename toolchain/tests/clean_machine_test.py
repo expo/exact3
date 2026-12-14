@@ -31,7 +31,7 @@ with a validly signed timestamp at sequence 3, above the timestamp floor. The sa
 published `delivery.js` under Bun's WebCrypto), each of which publishes one release at a time as
 the origin's `update.json` and fetches it and its blobs from there.
 
-Run it on Linux x86-64 or arm64 macOS after packing, as `toolchain/README.md` describes:
+Run it on Linux x86-64, Linux ARM64 or Apple Silicon after packing, as `toolchain/README.md` describes:
 `python3 toolchain/tests/publish_test.py target/debug CleanMachine`.
 """
 import base64
@@ -570,11 +570,7 @@ class CleanMachine(unittest.TestCase):
         print(f"seed clean_run: refused: {refused.exception}")
 
     def host_matrix(self, c):
-        """What the prebuilt CLI can say about native targets here: readiness, and the host-matrix
-        checks of `build android` and `build ios`. None compiles a plan; packaging an APK or an iOS
-        app is not in the pack. Readiness reads the host: an Android SDK under ANDROID_HOME,
-        ANDROID_SDK_ROOT or HOME, which the clean environment has not, and on macOS
-        `/Applications/Xcode.app`."""
+        """Check native SDK readiness and the release build refusals on a clean host."""
         cache = c.root / "cache"
         setup = clean_run(c, "setup --check", [c.o.release, c.root / "notes-v1", c.url, cache, "--",
                                                "setup", "--check", "--json"], c.env)
@@ -595,44 +591,27 @@ class CleanMachine(unittest.TestCase):
         self.ios(c, report)
 
     def ios(self, c, report):
-        """On macOS, iOS is ready exactly when `/Applications/Xcode.app` exists, and `build ios`
-        then reports `local-xcode` without writing to the app; without Xcode both refuse naming
-        Xcode. On Linux, iOS requires a remote prebuilt host (`setup.remote-ios-required`)."""
+        assert report["host"] == c.o.record["target"], report
         ios = report["targets"]["ios"]
-        if IS_MACOS:
-            xcode = Path("/Applications/Xcode.app").exists()
-            assert report["host"] == "aarch64-apple-darwin", report
-            if xcode:
-                assert ios == {"ready": True, "mode": "local-xcode", "remedy": None}, ios
-            else:
-                assert ios["ready"] is False and ios["mode"] is None and "Xcode" in (ios["remedy"] or ""), ios
+        if IS_MACOS and Path("/Applications/Xcode.app").exists():
+            assert ios == {"ready": True, "mode": "local-xcode", "remedy": None}, ios
         else:
-            xcode = False
-            assert report["host"] == "x86_64-unknown-linux-gnu", report
-            assert (ios["ready"] is False and ios["mode"] is None
-                    and "remote" in (ios["remedy"] or "").lower()), ios
+            need = "xcode" if IS_MACOS else "remote"
+            assert ios["ready"] is False and ios["mode"] is None and need in (ios["remedy"] or "").lower(), ios
         for name in APPS:
             app = c.root / f"{name}-v1"
             before = snapshot(app)
-            built = clean_run(c, f"{name}: build ios", [c.o.release, app, c.url, c.root / "cache", "--",
-                                                        "build", "ios", "--json"], c.env)
+            args = [c.o.release, app, c.url, c.root / "cache", "--", "build", "ios", "--release", "--json"]
+            planned = clean_run(c, f"{name}: plan iOS release", [*args, "--plan"], c.env)
+            plan = json.loads(passed(planned))["result"]
+            assert (plan["target"], plan["release"], plan["stampable"]) == ("ios", True, False), plan
+            assert any(reason["kind"] == "release_requires_catalogue_link" for reason in plan["native_reasons"]), plan
+            built = clean_run(c, f"{name}: build iOS release", args, c.env)
             envelope = json.loads(built.stdout)
-            if IS_MACOS and xcode:
-                result = json.loads(passed(built))["result"]
-                assert envelope["verdict"] == "pass", envelope
-                assert (result["target"], result["build_mode"]) == ("ios", "local-xcode"), result
-            else:
-                assert built.returncode != 0 and envelope["verdict"] != "pass", envelope
-                needle = "Xcode" if IS_MACOS else "remote prebuilt host"
-                assert needle in json.dumps(envelope["findings"]), envelope
+            assert built.returncode != 0 and envelope["verdict"] == "findings", envelope
+            assert [f["id"] for f in envelope["findings"]] == ["build.release-requires-catalogue-link"], envelope
             assert snapshot(app) == before, f"{name}: build ios wrote to the app"
-        if IS_MACOS:
-            print(f"ios: Xcode.app {'present' if xcode else 'absent'}; setup reports {ios}; `build ios` "
-                  f"{'plans local-xcode' if xcode else 'refuses naming Xcode'} for notes and shop, "
-                  "running no Xcode tool")
-        else:
-            print(f"ios: setup reports {ios}; `build ios` refuses naming remote prebuilt host "
-                  "for notes and shop")
+        print(f"ios: setup reports {ios}. Both release builds require catalogue linking.")
 
     def assert_served(self, label, fetched):
         for name in APPS:

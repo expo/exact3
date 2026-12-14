@@ -13,7 +13,10 @@ pub struct Sample {
     /// Physical pixels per layout point, or zero when the host supplies no scale.
     pub display_scale: f32,
     pub keyboard_height: f32,
+    pub preferences: u32,
     pub fold: ViewportFold,
+    /// Only iOS maps the host body font to a Dynamic Type category.
+    pub ios_accessibility_text_size: Option<bool>,
 }
 
 impl Default for Sample {
@@ -23,13 +26,26 @@ impl Default for Sample {
 }
 
 impl Sample {
+    pub fn with_host_body(mut self, ios: bool, points: f32) -> Self {
+        // The first accessibility category uses a 28 point preferred body font.
+        self.ios_accessibility_text_size = ios.then_some(points >= 28.);
+        self
+    }
+
+    pub fn resize(&mut self, next: Self, host: f32) -> Option<Self> {
+        let next = next.with_host_body(self.ios_accessibility_text_size.is_some(), host);
+        (*self != next).then(|| core::mem::replace(self, next))
+    }
+
     pub const fn from_points(points: [f32; 2]) -> Self {
         Self {
             points,
             safe_area: [0.0; 4],
             display_scale: 0.0,
             keyboard_height: 0.0,
+            preferences: 0,
             fold: ViewportFold::continuous(),
+            ios_accessibility_text_size: None,
         }
     }
 
@@ -39,7 +55,9 @@ impl Sample {
             safe_area: env.safe_area,
             display_scale: env.display_scale,
             keyboard_height: env.keyboard_height,
+            preferences: 0,
             fold: env.fold,
+            ios_accessibility_text_size: None,
         }
     }
 }
@@ -117,12 +135,28 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
                 "safeAreaRight" => Value::Number(f64::from(safe_right)),
                 "safeAreaBottom" => Value::Number(f64::from(safe_bottom)),
                 "safeAreaLeft" => Value::Number(f64::from(safe_left)),
-                "prefersReducedMotion" | "prefersReducedTransparency" => Value::Bool(false),
-                "prefersContrast" => Value::str("no-preference"),
-                "prefersColorScheme" => Value::str("light"),
+                // Same wire bits as plan analysis's Preferences, without linking
+                // the compiler's viewport analysis into a generated product.
+                "prefersReducedMotion" => Value::Bool(sample.preferences & 1 != 0),
+                "prefersReducedTransparency" => Value::Bool(sample.preferences & 2 != 0),
+                "prefersContrast" => Value::str(match sample.preferences & 12 {
+                    4 => "more",
+                    8 => "less",
+                    12 => "custom",
+                    _ => "no-preference",
+                }),
+                "prefersColorScheme" => Value::str(if sample.preferences & 16 != 0 {
+                    "dark"
+                } else {
+                    "light"
+                }),
                 "colorGamut" => Value::str("srgb"),
                 "dynamicRange" => Value::str("standard"),
-                "displayMode" => Value::str("browser"),
+                "displayMode" => Value::str(if cfg!(target_os = "ios") {
+                    "standalone"
+                } else {
+                    "browser"
+                }),
                 "devicePosture" => Value::str(posture),
                 "horizontalViewportSegments" => Value::Number(f64::from(sample.fold.cols.max(1))),
                 "verticalViewportSegments" => Value::Number(f64::from(sample.fold.rows.max(1))),
@@ -131,7 +165,7 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
                 "update" => Value::str("fast"),
                 "accessibilityTextSize" => {
                     if plan.type_(field.ty).kind == TypeKind::Bool {
-                        Value::Bool(false)
+                        Value::Bool(sample.ios_accessibility_text_size.unwrap_or(false))
                     } else if plan.type_(field.ty).kind == TypeKind::Number {
                         Value::Number(1.0)
                     } else {

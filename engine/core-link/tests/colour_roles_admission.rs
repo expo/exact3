@@ -1,0 +1,155 @@
+//! Lockstep tests asserting `plan_uses_colour_roles == false` implies literal-colour admission
+//! (`--cfg exact_no_scene_colours` / `LITERAL_COLOURS = true`) succeeds (`P11`, `P13`).
+
+#[test]
+fn plan_uses_colour_roles_false_implies_literal_colour_admission_passes() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.join("../..");
+    let mut checked_literal = 0usize;
+    let mut checked_roles = 0usize;
+    for rel in [
+        "apps/hello/app.contract",
+        "apps/notes/app.contract",
+        "apps/shop/app.contract",
+        "apps/caltrain/app.contract",
+        "apps/duo-lab/app.contract",
+        "apps/plant-life/app.contract",
+        "apps/navigation-forms/app.contract",
+        "apps/apple-alerts/app.contract",
+        "apps/apple-fields/app.contract",
+        "apps/apple-gestures/app.contract",
+        "apps/apple-images/app.contract",
+        "apps/apple-navigation/app.contract",
+        "apps/apple-tabs/app.contract",
+        "apps/apple-text/app.contract",
+        "android/hybrid/tests/fixtures/dynamic-colours-demo/app.contract",
+    ] {
+        let plan = contract::compile_path(&root.join(rel))
+            .unwrap_or_else(|e| panic!("compile {rel}: {e:?}"));
+        if !exact_core_link::plan_uses_colour_roles(&plan) {
+            checked_literal += 1;
+            let with_images = exact_core_link::plan_uses_images(&plan);
+            let scene_adm = exact_core_link::plan_uses_color_scheme(&plan)
+                || exact_core_link::plan_uses_accent_color(&plan);
+            exact_core_link::emit_native_with_colours(
+                &plan,
+                with_images,
+                false,
+                true,
+                scene_adm,
+                true,
+            )
+            .unwrap_or_else(|err| {
+                panic!(
+                    "{rel}: plan_uses_colour_roles=false but literal-colour admission refused: {err}"
+                )
+            });
+        } else {
+            checked_roles += 1;
+        }
+    }
+    assert!(checked_literal > 0 && checked_roles > 0);
+}
+
+#[test]
+fn plan_uses_colour_roles_matches_literal_admission_for_computed_borders() {
+    for (label, source, expect_roles) in [
+        (
+            "computed conditional color with omitted border color",
+            r##"component App
+  state active = false
+  view
+    column color=(active ? "#112233" : "#445566") border-top-width=1 border-top-style="solid"
+      text "Hi"
+"##,
+            true,
+        ),
+        (
+            "single-literal derive border color",
+            r##"component App
+  derive bc = "#112233"
+  view
+    column border-top-width=1 border-top-style="solid" border-top-color=bc
+      text "Hi"
+"##,
+            true,
+        ),
+        (
+            "identical-arm conditional border color",
+            r##"component App
+  state active = false
+  view
+    column border-top-width=1 border-top-style="solid" border-top-color=(active ? "#112233" : "#112233")
+      text "Hi"
+"##,
+            true,
+        ),
+        (
+            "distinct-arm conditional literal border color",
+            r##"component App
+  state active = false
+  view
+    column border-top-width=1 border-top-style="solid" border-top-color=(active ? "#112233" : "#445566")
+      text "Hi"
+"##,
+            false,
+        ),
+        // Computed zero border-width is not lowered statically by `BoxStyle::inspect`, leaving
+        // default width 3.0 in `eligibility::tree_gaps` (`paint.border-current-colour`).
+        (
+            "computed-zero-border-width",
+            "component App\n  state w = 0\n  view\n    column border-top-style=\"solid\" border-top-width=w\n      text \"Hi\" color=\"#111111\"\n",
+            true,
+        ),
+        // Static `0rem` is not lowered to `StyleValue::Factor(0.0)` by `BoxStyle::inspect`, so
+        // `plan_uses_colour_roles` refuses to misclassify it as literal-only (and core-plan
+        // rejects non-factor border widths regardless).
+        (
+            "static-rem-zero-border-width",
+            "component App\n  view\n    column border-top-style=\"solid\" border-top-width=\"0rem\"\n      text \"Hi\" color=\"#111111\"\n",
+            true,
+        ),
+        // Static factor `0` border-width IS lowered to zero in `BoxStyle::inspect` -> literal-only.
+        (
+            "static-factor-zero-border-width",
+            "component App\n  view\n    column border-top-style=\"solid\" border-top-width=0\n      text \"Hi\" color=\"#111111\"\n",
+            false,
+        ),
+        // Role-bearing box-shadow must not route into Apple literal fallback under exact_no_scene_colours.
+        (
+            "role-box-shadow",
+            "component App\n  view\n    column box-shadow=\"0 2px 4px CanvasText\"\n      text \"Hi\" color=\"#111111\"\n",
+            true,
+        ),
+        // Literal box-shadow stays literal-only.
+        (
+            "literal-box-shadow",
+            "component App\n  view\n    column box-shadow=\"0 2px 4px rgba(0, 0, 0, 0.2)\"\n      text \"Hi\" color=\"#111111\"\n",
+            false,
+        ),
+        // Role-backed theme colour token inside box-shadow requires dynamic colour admission.
+        (
+            "role-theme-box-shadow",
+            "theme\n  shade=\"CanvasText\"\ncomponent App\n  view\n    column box-shadow=\"0 2px 4px shade\"\n      text \"Hi\" color=\"#111111\"\n",
+            true,
+        ),
+        // Fixed light-dark theme colour token inside box-shadow stays literal-only.
+        (
+            "fixed-light-dark-theme-box-shadow",
+            "theme\n  shade=\"light-dark(#111111,#eeeeee)\"\ncomponent App\n  view\n    column box-shadow=\"0 2px 4px shade\"\n      text \"Hi\" color=\"#111111\"\n",
+            false,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        let uses_roles = exact_core_link::plan_uses_colour_roles(&plan);
+        assert_eq!(uses_roles, expect_roles, "{label}");
+        if !uses_roles {
+            exact_core_link::emit_native_with_colours(&plan, false, false, true, false, true)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "{label}: plan_uses_colour_roles=false but literal admission failed: {err}"
+                    )
+                });
+        }
+    }
+}

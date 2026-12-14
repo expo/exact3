@@ -1,7 +1,7 @@
 //! LLP 1193 D1 bridge wiring `exact-trust` root rotation, atomic root-state
 //! persistence, timestamp freshness, and targets binding into `exact-toolchain`.
 use crate::app_exchange::{self, Checkpoint, Identity, Recorded, Stage, APP_NAME};
-use crate::local::{read_confined_held, read_enrollment_app, ENROLLMENT_APP_LIMIT};
+use crate::local::{open_app_dir, read_confined_held, read_enrollment_app, ENROLLMENT_APP_LIMIT};
 use crate::release::{sync_after_replace, unix_time, ReleaseHead};
 use crate::{io, pin_from, refuse, Result};
 use exact_trust::{
@@ -10,10 +10,9 @@ use exact_trust::{
     TARGETS_LIMIT, TIMESTAMP_LIMIT,
 };
 use rustix::{
-    fs::{mkdirat, openat, renameat, Mode, OFlags, CWD},
+    fs::{mkdirat, openat, renameat, Mode, OFlags},
     io::Errno,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs::{File, Permissions},
@@ -21,41 +20,9 @@ use std::{
     path::Path,
 };
 
-pub const TRUST_STATE_REL: &str = ".exact/trust-state.json";
+use crate::trust_state::{decode_state, encode_state, TRUST_STATE_LIMIT};
+pub use crate::trust_state::{load_state, TRUST_STATE_REL};
 pub(crate) const STATE_NAME: &str = "trust-state.json";
-const TRUST_STATE_LIMIT: u64 = 32 * 1024;
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredTrustState {
-    domain: String,
-    channel: String,
-    root_version: u64,
-    root_text: String,
-    timestamp_seq_floor: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    timestamp_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    timestamp_floor_keys: Option<Vec<String>>,
-    targets_seq_floor: u64,
-    targets_sha256: String,
-    time_floor: u64,
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn hex_decode_32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 || !crate::hex(s, 64) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (byte, pair) in out.iter_mut().zip(s.as_bytes().chunks_exact(2)) {
-        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(out)
-}
 
 /// Explicit enrollment: acquires the app directory
 /// advisory lock, validates an authenticated root envelope, atomically persists
@@ -200,18 +167,6 @@ fn enroll(
     Ok(state)
 }
 
-pub(crate) fn open_app_dir(path: &Path) -> Result<File> {
-    crate::local::directory(CWD, path)
-        .map_err(|error| refuse("toolchain.app-invalid", error.reason))
-}
-
-/// Reads persisted `.exact/trust-state.json` from an enrolled directory without
-/// acquiring any write lock or mutating `app.json` (LLP 1242 D5 read-only catalog mode).
-pub(crate) fn load_state_readonly(app_path: &Path) -> Result<Option<TrustState>> {
-    let app = open_app_dir(app_path)?;
-    load_state(&app)
-}
-
 fn open_exact(app: &File) -> Result<Option<File>> {
     match openat(
         app,
@@ -237,16 +192,6 @@ fn create_exact(app: &File) -> Result<File> {
     }
 }
 
-/// Loads persisted `.exact/trust-state.json` confined beneath `app_dir`.
-/// Returns `Ok(None)` ONLY on genuine `ENOENT`; permission errors, symlinks,
-/// I/O errors, or malformed JSON fail closed with `Err(...)`.
-pub fn load_state(app_dir: &File) -> Result<Option<TrustState>> {
-    match open_exact(app_dir)? {
-        Some(exact) => Ok(load_state_in(&exact)?.map(|(state, _)| state)),
-        None => Ok(None),
-    }
-}
-
 /// The stored state and the file its bytes were read from, with their SHA-256.
 fn load_state_in(exact: &File) -> Result<Option<(TrustState, Recorded)>> {
     let Some((bytes, held)) = read_confined_held(
@@ -258,59 +203,7 @@ fn load_state_in(exact: &File) -> Result<Option<(TrustState, Recorded)>> {
     else {
         return Ok(None);
     };
-    let stored: StoredTrustState = serde_json::from_slice(&bytes).map_err(|_| {
-        refuse(
-            "toolchain.trust-state-invalid",
-            "repair .exact/trust-state.json: malformed trust state JSON",
-        )
-    })?;
-    let timestamp_sha256 = match stored.timestamp_sha256.as_deref() {
-        Some(hex) => Some(hex_decode_32(hex).ok_or_else(|| {
-            refuse(
-                "toolchain.trust-state-invalid",
-                "repair .exact/trust-state.json: invalid timestamp_sha256 hex",
-            )
-        })?),
-        None => None,
-    };
-    let root_bytes = stored.root_text.into_bytes();
-    // Missing `timestamp_floor_keys` (whether from a pre-patch state file or
-    // epoch-history overflow) ALWAYS stays `None` (fail closed against resetting
-    // `timestamp_seq_floor` on future root rotations, since pre-upgrade epoch
-    // membership cannot be proven from only the current root).
-    let timestamp_floor_keys = match stored.timestamp_floor_keys {
-        Some(keys) => {
-            if keys.len() > exact_trust::MAX_ROLE_KEYS * 4
-                || (stored.timestamp_seq_floor > 0 && keys.is_empty())
-                || keys.iter().any(|k| hex_decode_32(k).is_none())
-            {
-                return Err(refuse(
-                    "toolchain.trust-state-invalid",
-                    "repair .exact/trust-state.json: invalid timestamp_floor_keys",
-                ));
-            }
-            Some(keys)
-        }
-        None => None,
-    };
-    let targets_sha256 = hex_decode_32(&stored.targets_sha256).ok_or_else(|| {
-        refuse(
-            "toolchain.trust-state-invalid",
-            "repair .exact/trust-state.json: invalid targets_sha256 hex",
-        )
-    })?;
-    let state = TrustState {
-        domain: stored.domain,
-        channel: stored.channel,
-        root_version: stored.root_version,
-        root_bytes,
-        timestamp_seq_floor: stored.timestamp_seq_floor,
-        timestamp_sha256,
-        timestamp_floor_keys,
-        targets_seq_floor: stored.targets_seq_floor,
-        targets_sha256,
-        time_floor: stored.time_floor,
-    };
+    let state = decode_state(&bytes)?;
     Ok(Some((state, Recorded::of(&bytes, &held))))
 }
 
@@ -324,26 +217,7 @@ pub fn save_state(app: &File, state: &TrustState) -> Result<()> {
 }
 
 fn stage_state<'a>(exact: &'a File, state: &TrustState) -> Result<Stage<'a>> {
-    let root_text = String::from_utf8(state.root_bytes.clone()).map_err(|_| {
-        refuse(
-            "toolchain.trust-state-invalid",
-            "root envelope must be UTF-8",
-        )
-    })?;
-    let stored = StoredTrustState {
-        domain: state.domain.clone(),
-        channel: state.channel.clone(),
-        root_version: state.root_version,
-        root_text,
-        timestamp_seq_floor: state.timestamp_seq_floor,
-        timestamp_sha256: state.timestamp_sha256.map(|h| hex_encode(&h)),
-        timestamp_floor_keys: state.timestamp_floor_keys.clone(),
-        targets_seq_floor: state.targets_seq_floor,
-        targets_sha256: hex_encode(&state.targets_sha256),
-        time_floor: state.time_floor,
-    };
-    let mut bytes = serde_json::to_vec_pretty(&stored).map_err(io)?;
-    bytes.push(b'\n');
+    let bytes = encode_state(state)?;
     Stage::new(exact, &bytes, Permissions::from_mode(0o600))
 }
 
@@ -405,10 +279,10 @@ pub fn verify_and_persist_update(
 /// Verifies that the legacy bridge `ReleaseHead` matches the authenticated
 /// `TargetsMetadata` on every pinned field including `core_sha256`.
 pub fn verify_head_against_targets(head: &ReleaseHead, targets: &TargetsMetadata) -> Result<()> {
-    let record_hex = hex_encode(&targets.manifest_sha256);
+    let record_hex = crate::release::signature_hex(&targets.manifest_sha256);
     let core_ok = targets
         .core_sha256
-        .is_some_and(|c| hex_encode(&c) == head.core_sha256);
+        .is_some_and(|c| crate::release::signature_hex(&c) == head.core_sha256);
     if targets.sequence != head.sequence
         || targets.commit != head.commit
         || targets.target != head.target

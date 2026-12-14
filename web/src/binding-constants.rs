@@ -1,4 +1,4 @@
-//! Evaluate a length only after proving that every input is fixed at build time.
+//! Evaluate a binding only after proving that every input is fixed at build time.
 use crate::{bindings::fixed_slot, plan::Plan};
 use exact_core_eval::{lower, run, Scope, Step, Trap};
 use exact_plan::{Code, Opcode, SlotsId, Stdlib, Value};
@@ -116,6 +116,7 @@ fn pure(f: Stdlib) -> bool {
             | First
             | At
             | ReplaceAll
+            | EscapeHtml
             | Split
             | Slice
             | ParseNumber

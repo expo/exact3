@@ -1,7 +1,7 @@
 //! Automated iOS Simulator parity and W1 seeded-mismatch CI harness for `LLP 1237.001` D2:
 //! extracts the real `measureSingleLineCoreText` function from `apple/swift/Applier.swift`,
 //! compiles it against `UILabel.sizeThatFits` for `arm64-apple-ios16.0-simulator`, and runs
-//! the 5,600-case adversarial Dynamic Type / Unicode / wrap-boundary matrix on Simulator.
+//! the adversarial Dynamic Type / Unicode / wrap-boundary matrix on Simulator.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,8 +43,7 @@ fn extract_swift_function(source: &str, signature: &str) -> String {
 
 fn extract_measure_single_line_coretext(applier_swift: &str) -> String {
     format!(
-        "{}\n\n{}\n\n{}\n\n{}",
-        include_str!("../../swift/TextBreaks.swift"),
+        "{}\n\n{}\n\n{}",
         extract_swift_function(applier_swift, "func clampBaseline("),
         extract_swift_function(applier_swift, "func measureSingleLineCoreText("),
         extract_swift_function(applier_swift, "func measureText("),
@@ -71,7 +70,7 @@ func refUILabel(_ text: String, _ font: UIFont, _ width: Float) -> ExactSceneMet
   label.numberOfLines = 0
   label.text = text
   let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
-  let h = Float(ceil(m.height))
+  let h = Float(m.height)
   let b = h > 0 ? min(max(0, Float(font.ascender)), h) : 0
   return ExactSceneMetrics(width: Float(ceil(m.width)), height: h, baseline: b)
 }}
@@ -104,8 +103,9 @@ for cat in categories {{
     let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
       .withSize(CGFloat(size))
     for text in texts {{
-      var utf8 = Array(text.utf8)
-      for width in widths {{
+      let utf8 = Array(text.utf8)
+      let fit = refUILabel(text, font, .infinity).width
+      for width in widths + [max(0, fit - 1), fit, fit + 1] {{
         let r = refUILabel(text, font, width)
         let candidate: ExactSceneMetrics? = utf8.withUnsafeBufferPointer {{ raw in
           measureSingleLineCoreText(raw, font, width)
@@ -136,15 +136,23 @@ if totalMatched < 2000 {{
   fputs("CTLine fast path hit too few cases: \(totalMatched)\n", stderr)
   exit(3)
 }}
-func plainWidth(_ text: String, _ offer: Float) -> Float {{
-  var metrics = ExactSceneMetrics(width: -1, height: -1, baseline: -1)
-  let bytes = Array(text.utf8)
-  measureText(bytes, bytes.count, 17, offer, &metrics)
-  return metrics.width
-}}
-if plainWidth("The connection failed", -.infinity) != plainWidth("connection", .infinity) {{
-  fputs("Plain text minimum must equal the width of the longest word\n", stderr)
-  exit(6)
+// Exercise both the label fallback and the single-line path through the actual callback.
+for size in sizes {{
+  let font = UIFont.preferredFont(forTextStyle: .body).withSize(CGFloat(size))
+  for text in texts where !text.isEmpty {{
+    let utf8 = Array(text.utf8)
+    for width in widths {{
+      let reference = refUILabel(text, font, width)
+      var metrics = ExactSceneMetrics(width: -1, height: -1, baseline: -1)
+      utf8.withUnsafeBufferPointer {{ buf in
+        measureText(buf.baseAddress, buf.count, size, width, &metrics)
+      }}
+      if metrics != reference {{
+        fputs("Callback mismatch \(text.debugDescription) \(size) \(width) \(metrics) vs \(reference)\n", stderr)
+        exit(5)
+      }}
+    }}
+  }}
 }}
 // Empty text regression: measureText must return (0, 0, 0) for "" so 0 <= baseline <= height.
 for size in sizes {{
@@ -374,8 +382,8 @@ fn seeded_coretext_parity_mismatch_is_refused() {
         .expect("read Applier.swift");
     let measure_fn = extract_measure_single_line_coretext(&applier);
     let seeded = measure_fn.replacen(
-        "Float(ceil(font.lineHeight))",
-        "Float(ceil(font.lineHeight) + 2)",
+        "Float(ceil(font.lineHeight * scale) / scale)",
+        "Float(ceil(font.lineHeight * scale) / scale) + 2",
         1,
     );
     assert_ne!(

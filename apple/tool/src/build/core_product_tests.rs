@@ -43,6 +43,10 @@ fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions(
         Some("links.rs"),
     );
     assert!(hello.iter().any(|a| a.contains(NO_STD)), "{hello:?}");
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    let identified = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), true);
+    let args = core_archive_recipe("out", &identified, Some("links.rs")).unwrap();
+    assert!(!args.iter().any(|a| a.contains(NO_STD)), "{args:?}");
     let notes = recipe(
         "out",
         "aarch64-apple-ios",
@@ -290,7 +294,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     );
     assert!(!hello.iter().any(|a| a.contains(DYNAMIC)), "{hello:?}");
     assert!(!notes.iter().any(|a| a.contains(DYNAMIC)), "{notes:?}");
-    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-typography", "inputs");
+    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-typography", "inputs", &[]);
     assert!(dev.iter().any(|a| a.contains(SELECTS)), "{dev:?}");
     assert!(dev.iter().any(|a| a.contains(DYNAMIC)), "{dev:?}");
     assert!(
@@ -302,15 +306,24 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     let dev_img = dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-typography-images",
+        "rust-vectors-admission-images",
         "inputs",
+        &[],
     );
-    assert!(
-        dev_img
-            .iter()
-            .any(|a| a.contains("exact_typography") && a.contains("exact_canvas_images")),
-        "{dev_img:?}"
-    );
+    let flags = dev_img
+        .iter()
+        .find(|arg| arg.starts_with("build.rustflags="))
+        .unwrap();
+    for cfg in [
+        "exact_typography",
+        "exact_native",
+        "exact_scene_admission",
+        "exact_vectors",
+        "exact_vector_images",
+        "exact_canvas_images",
+    ] {
+        assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
+    }
 }
 
 /// The reference app links no engine, so neither build of the pair exists for it.
@@ -366,16 +379,7 @@ fn only_a_core_product_trades_its_registry_for_generated_links() {
     let plan = contract::compile_path_mapped(&source).unwrap().0;
     for own in [None, Some(Own::Seed), Some(Own::Core)] {
         let (mut header, mut registry) = ("header".to_owned(), "registry".to_owned());
-        let mut selected = Selected {
-            own,
-            observed: false,
-            stress_lab: false,
-            images: false,
-            worlds: false,
-            gestures: false,
-            ibex_carrier: false,
-            links: None,
-        };
+        let mut selected = Selected::of(&own.map_or(BuildAction::Link, BuildAction::LinkOwn));
         selected
             .register(
                 &plan,
@@ -464,6 +468,7 @@ fn every_other_product_links_the_catalogue_archive() {
             options,
             Path::new("/catalogue"),
             ("rust-typography", "aarch64-apple-ios", "transport"),
+            false,
         )
         .unwrap();
     assert_eq!(
@@ -790,4 +795,76 @@ fn unchanged_core_links_keep_cargos_input_timestamp() {
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), stamp);
     generate("other");
     assert_eq!(fs::read_to_string(path).unwrap(), "other");
+}
+
+fn registered_links(plan: &exact_plan::Plan, own: Own) -> String {
+    let mut product = Selected::of(&BuildAction::LinkOwn(own));
+    let (mut header, mut registry) = (String::new(), String::new());
+    product
+        .register(plan, false, false, false, false, &mut header, &mut registry)
+        .unwrap();
+    product.links.unwrap()
+}
+
+#[test]
+fn only_nested_text_selects_paragraph_presentation() {
+    for (source, nested) in [
+        ("    text \"Hello\"", false),
+        ("    column:\n      text \"One\"\n      text \"Two\"", false),
+        ("    text:\n      text \"One\"\n      text \"Two\"", true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n{source}\n")).unwrap();
+        assert_eq!(
+            crate::selection::inline_paragraphs(&plan),
+            nested,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn ios_products_bake_appearance_pairs_and_preserve_transparent_ink() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      text "Continent" color="-exact-secondary-label"
+      text "Invisible" color="transparent"
+"#,
+    )
+    .unwrap();
+    crate::admit_ios_plan(&plan, &root().join("apps/hello"), false).unwrap();
+    for own in [Own::Core, Own::Tier2] {
+        let links = registered_links(&plan, own);
+        let arm = |value: &str| links.lines().find(|line| line.contains(value)).unwrap();
+        let subtitle = arm("\"-exact-secondary-label\"");
+        let pair = [0x3c3c4399_u32, 0xebebf599];
+        assert!(
+            subtitle.contains(&format!("ColorPair({pair:?})")),
+            "{subtitle}"
+        );
+        let transparent = arm("\"transparent\"");
+        assert!(transparent.contains("Set(Color(0))"), "{transparent}");
+    }
+}
+
+#[test]
+fn ios_hello_links_are_byte_identical_without_semantic_colours() {
+    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+    let reference = exact_core_link::emit_native(&plan, false, false, false, false).unwrap();
+    assert_eq!(registered_links(&plan, Own::Core), reference);
+}
+
+#[test]
+fn bar_menu_reader_only_enters_selected_products() {
+    let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    for enabled in [false, true] {
+        own.bar_menus = enabled;
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_bar_menus")),
+            enabled
+        );
+    }
 }

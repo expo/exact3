@@ -337,27 +337,45 @@ fn generated_mask(p: &Plan) -> u32 {
 }
 
 #[test]
+fn scroll_actions_and_hidden_text_select_independent_links() {
+    use exact_core_plan::{HIDDEN_TEXT, SCROLL_ACTIONS};
+    for (scroll, callback) in [
+        (false, ""),
+        (true, " scroll=moved"),
+        (true, " scrollend=settled"),
+    ] {
+        for (hidden, visibility) in [(false, ""), (true, r#" visibility="hidden""#)] {
+            let source = format!(
+                r#"component App
+  state y = 0
+  action moved(x: number, v: number, e: ScrollEvent)
+    y = v
+  action settled
+    y = 1
+  view
+    scroll height=100{callback}
+      view height=200
+        text "Label"{visibility}
+"#
+            );
+            let mask = generated_mask(&contract::compile(&source).unwrap());
+            assert_eq!(
+                (mask & SCROLL_ACTIONS != 0, mask & HIDDEN_TEXT != 0),
+                (scroll, hidden)
+            );
+        }
+    }
+}
+
+#[test]
 fn only_a_virtualized_list_selects_the_window_runtime() {
     use exact_core_plan::{LISTS, WINDOWS};
     let positive = contract::compile(COLUMNS.last().unwrap().0).unwrap();
-    let eager = contract::compile(
-        r#"component App
-  state count = 4
-  action add
-    count = count + 1
-  view
-    list width=120 height=96
-      for n in range(count) key=n
-        view height=24 testId=`row-${n}`
-"#,
-    )
-    .unwrap();
     let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
     for (app, expected) in [("hello", 0), ("notes", 0)] {
         let plan = contract::compile_path(&apps.join(app).join("app.contract")).unwrap();
         assert_eq!(generated_mask(&plan) & (LISTS | WINDOWS), expected, "{app}");
     }
-    assert_eq!(generated_mask(&eager) & (LISTS | WINDOWS), LISTS);
     assert_eq!(
         generated_mask(&positive) & (LISTS | WINDOWS),
         LISTS | WINDOWS
@@ -377,20 +395,44 @@ fn only_a_virtualized_list_selects_the_window_runtime() {
         reason.contains("Regenerate the product links with the virtual-window entry"),
         "{reason}"
     );
-    let mut session = exact_core_plan::boot_linked::<false, { EAGER.selection() }>(
-        &eager,
-        1,
-        Default::default(),
-        "/",
-        0.,
-        EAGER.in_column(exact_core_plan::StyleColumn::Web),
-    )
-    .unwrap();
-    let first = session.target("row-0").unwrap();
-    assert!(session.target("row-4").is_none());
-    session.action(exact_plan::ActionsId(0), &[]).unwrap();
-    assert_eq!(session.target("row-0"), Some(first));
-    assert!(session.target("row-4").is_some());
+    for source in [
+        r#"component App
+  state count = 4
+  action add
+    count = count + 1
+  view
+    list width=120 height=96
+      for n in range(count) key=n
+        view height=24 testId=`row-${n}`
+"#,
+        r#"component App
+  state count = 4
+  action add
+    count = count + 1
+  view
+    row
+      list height=96
+        for n in range(count) key=n
+          view min-width=120 height=24 testId=`row-${n}`
+"#,
+    ] {
+        let eager = contract::compile(source).unwrap();
+        assert_eq!(generated_mask(&eager) & (LISTS | WINDOWS), LISTS);
+        let mut session = exact_core_plan::boot_linked::<false, { EAGER.selection() }>(
+            &eager,
+            1,
+            Default::default(),
+            "/",
+            0.,
+            EAGER.in_column(exact_core_plan::StyleColumn::Web),
+        )
+        .unwrap();
+        let first = session.target("row-0").unwrap();
+        assert!(session.target("row-4").is_none());
+        session.action(exact_plan::ActionsId(0), &[]).unwrap();
+        assert_eq!(session.target("row-0"), Some(first));
+        assert!(session.target("row-4").is_some());
+    }
 }
 
 /// The links hold the navigation choices of the plan they are emitted for: the tabs' bit
@@ -712,107 +754,13 @@ fn a_send_refuses_a_mismatched_wire_signature() {
     }
 }
 
-#[test]
-fn a_reader_of_a_mutation_failure_selects_its_reply_diagnostic() {
-    let source = include_str!("../../../apps/web-fixture/requests/app.contract");
-    let plan = contract::compile(source).unwrap();
-    let mut links = exact_core_link::DYNAMIC.in_column(exact_core_plan::StyleColumn::Web);
-    assert!(links.admit(&plan).unwrap().missing.is_empty());
-    assert!(exact_core_link::emit(&plan)
-        .unwrap()
-        .contains("exact_core_fetch::FAILURE_RECORDS"));
-    links.fetches = Some(exact_core_fetch::FETCHES);
-    assert!(links
-        .admit(&plan)
-        .unwrap()
-        .missing
-        .contains_key("fetches.failure-unlinked"));
-}
-
-#[test]
-fn a_member_request_selects_its_reconciler() {
-    let source = include_str!("../../../apps/web-fixture/src3-items/app.contract");
-    let plan = contract::compile(source).unwrap();
-    let mut links = exact_core_link::DYNAMIC.in_column(exact_core_plan::StyleColumn::Web);
-    assert!(links.admit(&plan).unwrap().missing.is_empty());
-    assert!(exact_core_link::emit(&plan)
-        .unwrap()
-        .contains(".with_members()"));
-    links.data = Some(exact_core_plan::READS);
-    assert!(links
-        .admit(&plan)
-        .unwrap()
-        .missing
-        .contains_key("resources.members-unlinked"));
-}
+#[path = "selected/resources.rs"]
+mod resources;
 
 /// What a metric column decides is emitted as an answer for each column that has one, and
 /// none is taken from the column the building process shows: here a base length an author
 /// names on a box. A base length on a corner, or chosen by state, has no place in the
 /// links yet, and its plan is refused before a product is built.
-#[test]
-fn a_product_carries_an_answer_for_each_column_and_refuses_what_it_cannot() {
-    let app = |sample: &str| {
-        let source = format!(
-            "component App\n  state wide = false\n  action widen\n    wide = !wide\n  view\n    column width=200\n      {sample}\n"
-        );
-        contract::compile(&source).unwrap()
-    };
-    let links = exact_core_link::emit(&app("view margin-left=\"space.xs\"")).unwrap();
-    let row = exact_kernel_style::StyleId::MarginLeft as u16;
-    for (column, points) in [
-        ("Web", 4),
-        ("Ios", 5),
-        ("Mac", 6),
-        ("Neutral", 4),
-        ("Material", 4),
-        ("Terminal", 0),
-    ] {
-        let arm = format!(
-            "({row}, {column}) if b.written && v.as_str() == Some(\"space.xs\") => Some(exact_core_plan::StyleValue::Length({})),",
-            points * 64
-        );
-        assert!(links.contains(&arm), "{arm}\n{links}");
-    }
-    assert_eq!(links.matches("space.xs").count(), 6, "{links}");
-    // The dynamic loader's links for a column answer as that column's arm does.
-    let plan = app("view margin-left=\"radius.md\"");
-    let binding = plan
-        .bindings
-        .iter()
-        .find(|b| b.kind == exact_plan::BindingKind::Style && b.id == row)
-        .unwrap();
-    use exact_core_plan::StyleColumn::*;
-    let mut answers = Vec::new();
-    for column in [Web, Ios, Mac, Neutral, Material, Terminal] {
-        let named = exact_core_link::DYNAMIC.in_column(column);
-        let answer = exact_core_plan::linked_literal(&plan, &binding, named);
-        let own = exact_core_link::dynamic(column);
-        assert_eq!(
-            exact_core_plan::linked_literal(&plan, &binding, own),
-            answer
-        );
-        if !answers.contains(&answer) {
-            answers.push(answer);
-        }
-    }
-    // The web's, the neutral and the Material columns give this length one value; the
-    // iOS, Mac and terminal columns each give their own.
-    assert_eq!(answers.len(), 4, "{answers:?}");
-    assert!(!answers.contains(&None));
-    for sample in [
-        "view width=40 height=40 border-radius=\"radius.md\" background-color=\"#0000ff\"",
-        "view margin-left=(wide ? \"space.xl\" : \"space.xs\")",
-    ] {
-        let refused = exact_core_link::emit(&app(sample));
-        assert!(refused.is_err(), "{sample}: {refused:?}");
-        // The dynamic loader reads both in the column it is given.
-        let plan = app(sample);
-        let dynamic = exact_core_link::dynamic(exact_core_plan::StyleColumn::Mac);
-        assert!(dynamic.admit(&plan).unwrap().missing.is_empty(), "{sample}");
-    }
-}
-
 /// The path of a delivered list, in the decoder, the regions and the session, is selected by
 /// a plan with a keyed region that can match at the list's places, and by no other, and the
 /// links name those regions and the resources they read; the regions are the plan's own, with

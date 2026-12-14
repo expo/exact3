@@ -6,7 +6,7 @@ private final class SubmitObservation {
 extension UITextField {
   @objc fileprivate func submitFromAccessory() {
     guard isFirstResponder else { return }
-    _ = delegate?.textFieldShouldReturn?(self)
+    _ = (textInputHost as UITextFieldDelegate? ?? delegate)?.textFieldShouldReturn?(self)
   }
 }
 extension SessionView {
@@ -60,7 +60,7 @@ extension SessionView {
         || (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit == 0
     }
     guard views[id] === field, session != nil, let snapshot, let node = snapshot.node(id),
-      node.flags & SceneFlag.fieldSubmit != 0, !snapshot.inert(id),
+      node.flags & SceneFlag.fieldSubmit != 0, !snapshot.fieldInert(id),
       field.isEnabled, field.markedTextRange == nil,
       let shown = snapshot.shown(
         ExactSceneTarget(

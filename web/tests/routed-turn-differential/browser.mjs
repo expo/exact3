@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
 import { documentFor } from '../routes-publication.mjs';
 import { editActivation, exactlyOne } from '../support/reply-script.mjs';
+import { routeScripts } from '../support/route-scripts.mjs';
 import { height, reply, width } from './generate.mjs';
 
 function countExceptions(html) {
@@ -15,7 +16,8 @@ function countExceptions(html) {
 }
 
 export function site(root) {
-  const pages = new Map(), failures = [], tables = new Map(), documents = new Map();
+  const pages = new Map(), failures = [], tables = new Map(), shared = new Map();
+  const scripts = routeScripts();
   const server = Bun.serve({
     hostname:'127.0.0.1', port:0, idleTimeout:0,
     fetch(request) {
@@ -39,6 +41,7 @@ export function site(root) {
       if (url.pathname === '/favicon.ico') return new Response(null,{status:204});
       const dir = join(root,'sites',page.fixture,page.mode);
       try {
+        if (url.pathname.startsWith('/regions/')) return scripts.region(dir, url.pathname);
         if (!tables.has(dir)) tables.set(dir, JSON.parse(readFileSync(join(dir,'routes.json'),'utf8')));
         const table = tables.get(dir);
         const row = Array.isArray(table) ? documentFor(table,url.pathname + url.search)
@@ -46,12 +49,14 @@ export function site(root) {
         if (row.redirect) return Response.redirect(new URL(row.redirect,url),row.status);
         if (!row.document) throw Error(`No published document for ${url.pathname}`);
         const path = join(dir,row.document);
-        const variant = `${path}:${page.instrument ? 'counted' : 'plain'}:${page.fault ?? ''}`;
+        const {documents} = page;
+        const variant = `${path}:${page.instrument ? 'counted' : 'plain'}`;
         if (!documents.has(variant)) {
-          let html = readFileSync(path,'utf8');
-          if (page.mutate) html = page.mutate(html);
-          if (page.instrument) html = countExceptions(html);
-          documents.set(variant, html);
+          const edit = page.instrument
+            ? source => countExceptions(page.mutate ? page.mutate(source) : source)
+            : page.mutate;
+          const html = readFileSync(path,'utf8');
+          documents.set(variant, scripts.edit(dir, page.editDocument ? page.editDocument(html) : html, edit));
         }
         const headers = {'content-type':'text/html','cache-control':'no-store'};
         if (page.cold) headers['content-security-policy'] = "script-src 'none'";
@@ -69,12 +74,14 @@ export function site(root) {
     open(job) {
       const name = `case-${serial++}`;
       const work = [];
-      pages.set(name, {...job,work});
+      // Two seeds can share a function name but require different script digests.
+      const documents = job.mutate || job.editDocument ? new Map() : shared;
+      pages.set(name, {...job,work,documents});
       return {
         url:`http://${name}.turn.localhost:${server.port}${job.entry}`,
         work,
         publish(fixture) {
-          pages.set(name, {...job,fixture,work});
+          pages.set(name, {...job,fixture,work,documents});
         },
         close() {
           for (const request of work) request.release();

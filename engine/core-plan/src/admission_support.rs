@@ -33,3 +33,52 @@ pub fn translate(plan: &Plan, space: Constraints, links: Links) -> Result<Vec<u8
         links,
     )
 }
+
+/// Link transport diagnostics only for plans that inspect failure records.
+pub fn needs_failure_records(used: &Counts) -> bool {
+    used.contains_key("opcode.FailureMutation")
+        || used.contains_key("opcode.FailureResource")
+        || used.contains_key("opcode.FailureMoreResource")
+}
+
+/// The unsupported keys, with the repair for a product's list selection.
+pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(), String> {
+    admission.require_supported().map_err(|mut reason| {
+        let gaps = &admission.missing;
+        if SELECT & LISTS == 0 && gaps.contains_key("node.List") {
+            reason.push_str(". Regenerate the product links with the list entry");
+        }
+        if SELECT & LISTS != 0 {
+            lists::repair::<SELECT>(gaps, &mut reason);
+        }
+        reason
+    })
+}
+
+pub(super) fn inspect(
+    p: &Plan,
+    lookup: impl Fn(&str) -> Option<Lower>,
+    scan: &mut code::Scan,
+    links: Links,
+) -> Result<Admission, String> {
+    inspect_selected::<true, { u32::MAX }>(
+        p,
+        lookup,
+        AdmissionHost::CURRENT,
+        scan,
+        links,
+        |_, _| {},
+    )
+}
+
+/// A plan row responsible for a development admission finding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AdmissionSite {
+    Node(exact_plan::NodesId),
+    Handler(exact_plan::NodesId, exact_plan::HandlersId),
+    ModuleSource(exact_plan::StrId),
+    Send(exact_plan::StrId),
+    Binding(exact_plan::BindingsId),
+    NodeBinding(exact_plan::NodesId, exact_plan::BindingsId),
+    Resource(exact_plan::ResourcesId),
+}

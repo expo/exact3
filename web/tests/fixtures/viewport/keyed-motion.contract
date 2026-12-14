@@ -1,0 +1,21 @@
+style Row:
+  transition="background-color 110ms linear"
+  when env.reducedMotion:
+    transition="none"
+component App:
+  state ids = ["a", "b"]
+  state selected = ""
+  action choose(id: string):
+    selected = id
+  action remove:
+    ids = ["b"]
+  view:
+    column:
+      text selected testId="selected"
+      button "Remove" press=remove
+      for item in ids key=item:
+        column:
+          button press=choose(item) style=Row:
+            text item
+          for n in range(1) key=n:
+            text item

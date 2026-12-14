@@ -235,7 +235,7 @@ fn blocked_activation_publications() {
                 "disabled" => ("      column", " disabled=locked"),
                 "inert" => ("      column", " inert=locked"),
                 "ancestor" => ("      column inert=locked", ""),
-                "removed" => ("      if not locked", ""),
+                "removed" => ("      if !locked", ""),
                 _ => unreachable!(),
             };
             let options = options
@@ -255,7 +255,7 @@ fn blocked_activation_publications() {
 fn dirty_control_publications() {
     for n in [0, 8, 64] {
         let siblings = "      input type=\"checkbox\" checked=true aria-label=\"Constant\" testId=\"retained\"\n".repeat(n);
-        let source = format!("component App\n  state on = true\n  state count = 0\n  action bump\n    count = count + 1\n  action toggle\n    on = not on\n  view\n    column\n      input type=\"checkbox\" checked=on aria-label=\"Check\"\n      button press=bump testId=\"bump\"\n        text \"Count\"\n      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n      text `${{count}}` testId=\"count\"\n{siblings}");
+        let source = format!("component App\n  state on = true\n  state count = 0\n  action bump\n    count = count + 1\n  action toggle\n    on = !on\n  view\n    column\n      input type=\"checkbox\" checked=on aria-label=\"Check\"\n      button press=bump testId=\"bump\"\n        text \"Count\"\n      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n      text `${{count}}` testId=\"count\"\n{siblings}");
         publish(&format!("dirty-{n}"), &source);
         publish(
             &format!("dirty-rebuilt-{n}"),
@@ -397,7 +397,7 @@ fn copied_list_counter_publications() {
   action bump
     count = count + 1
   action toggle
-    on = not on
+    on = !on
   view
     column
       input type="checkbox" checked=on aria-label="Live"

@@ -5,11 +5,48 @@ use alloc::collections::BTreeMap;
 use exact_plan::Plan;
 
 impl crate::Links {
-    pub(super) fn supports<const DATA: bool>(
+    fn controls_support<const SELECT: u32>(key: &str) -> bool {
+        // An open tag can select a description whose margins the host cannot supply.
+        if SELECT & crate::PROPERTY_WORDS != 0
+            && matches!(
+                key,
+                "value.prop.semanticTag"
+                    | "value.prop.semanticTag.dl"
+                    | "value.prop.semanticTag.dd"
+            )
+        {
+            return false;
+        }
+        // Lowering uses the same declarations. Controls cannot fill a missing alternative.
+        if matches!(
+            key,
+            "regions.style-binding.computed" | "style.value-unlinked"
+        ) {
+            return false;
+        }
+        key.starts_with("style.")
+            || key.starts_with("value.style.")
+            || key.starts_with("style-binding.")
+            || key.starts_with("handlers.event.")
+            || key.starts_with("node.")
+            || key.starts_with("nodes.")
+            || key.starts_with("prop.")
+            || key.starts_with("value.prop.")
+            || key.starts_with("regions.")
+            || key.starts_with("timers.")
+            || key.starts_with("completion.timers.")
+            || key.starts_with("list.")
+            || key.starts_with("resources.")
+            || key.starts_with("table.")
+            || key.starts_with("theme.")
+    }
+
+    pub(super) fn supports<const DATA: bool, const SELECT: u32>(
         &self,
         key: &str,
         lookup: &impl Fn(&str) -> Option<Lower>,
         routed: bool,
+        controls: bool,
     ) -> bool {
         let data = self.data.filter(|_| DATA);
         let host_facts = data.is_some_and(|d| d.host_facts.is_some());
@@ -21,22 +58,7 @@ impl crate::Links {
                     || (data.is_some_and(|d| d.viewport.is_some())
                         && matches!(key, "resource.exactViewport" | "completion.exactViewport"))
                     || (routed && key == "command.openWindow")
-                    || (self.property_mask & crate::CONTROLS != 0
-                        && (key.starts_with("style.")
-                            || key.starts_with("value.style.")
-                            || key.starts_with("style-binding.")
-                            || key.starts_with("handlers.event.")
-                            || key.starts_with("node.")
-                            || key.starts_with("nodes.")
-                            || key.starts_with("prop.")
-                            || key.starts_with("value.prop.")
-                            || key.starts_with("regions.")
-                            || key.starts_with("timers.")
-                            || key.starts_with("completion.timers.")
-                            || key.starts_with("list.")
-                            || key.starts_with("resources.")
-                            || key.starts_with("table.")
-                            || key.starts_with("theme.")))
+                    || (controls && Self::controls_support::<SELECT>(key))
                     || (data.is_some_and(|d| d.terminal_surface.is_some())
                         && matches!(key, "resource.exactSurface" | "completion.exactSurface"))
                     || (host_facts

@@ -10,24 +10,12 @@
 
 use crate::tags::AttrTarget;
 use exact_kernel_style::StyleId;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-macro_rules! styles {
-    ($(($name:literal, $source:literal, $target:expr),)*) => {
-        /// `(name, provenance, what it lowers to)`.
-        pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[$(($name, $source, $target),)*];
-
-        /// The target of a style attribute, if `name` is one.
-        pub fn lookup(name: &str) -> Option<AttrTarget> {
-            match name {
-                $($name => Some($target),)*
-                _ => None,
-            }
-        }
-    };
-}
-
+/// `(name, provenance, what it lowers to)`.
 #[rustfmt::skip]
-styles! {
+pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("-exact-control-size", "exact LLP 1069.011.001 D8", AttrTarget::Styles(&[StyleId::ControlSize])),
     ("-exact-corner-style", "exact LLP 1069.011.001 D9", AttrTarget::Styles(&[StyleId::ControlCornerStyle])),
     ("filter", "css CSS Filter Effects 1", AttrTarget::Styles(&[StyleId::Filter])),
@@ -155,6 +143,9 @@ styles! {
     ("appearance", "css CSS UI 4", AttrTarget::Styles(&[StyleId::Appearance])),
     // @ref LLP 1104 D6 — the focus ring off, on any element that takes
     // the focus: `outline: none`, the one value either name takes.
+    ("outline-width", "css CSS UI 4", AttrTarget::Styles(&[StyleId::OutlineWidth])),
+    ("outline-color", "css CSS UI 4", AttrTarget::Styles(&[StyleId::OutlineColor])),
+    ("outline-offset", "css CSS UI 4", AttrTarget::Styles(&[StyleId::OutlineOffset])),
     ("outline-style", "css CSS UI 4", AttrTarget::Styles(&[StyleId::OutlineStyle])),
     ("outline", "css CSS UI 4", AttrTarget::Styles(&[StyleId::OutlineStyle])),
     ("-exact-tint-color", "exact LLP 1011", AttrTarget::Styles(&[StyleId::TintColor])),
@@ -293,6 +284,7 @@ styles! {
     ("-exact-hit-slop-left", "exact LLP 1061", AttrTarget::Styles(&[StyleId::HitSlopLeft])),
     // A content owner's clearance of its chrome, per edge (LLP 1123 D4), and
     // the safe area where a box is, as an author sets it (D9).
+    ("-exact-safe-area-ignore", "exact LLP 1263.001 D2", AttrTarget::Styles(&[StyleId::SafeArea])),
     ("-exact-safe-area", "exact LLP 1123 D4", AttrTarget::Styles(&[StyleId::SafeArea])),
     ("--exact-safe-area-inset-top", "exact LLP 1123 D9", AttrTarget::Styles(&[StyleId::LocalInsetTop])),
     ("--exact-safe-area-inset-right", "exact LLP 1123 D9", AttrTarget::Styles(&[StyleId::LocalInsetRight])),
@@ -325,6 +317,8 @@ styles! {
     ("-exact-symbol-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolEffect])),
     ("-exact-press-haptic", "exact LLP 1077", AttrTarget::Styles(&[StyleId::PressHaptic])),
     ("-exact-content-transition", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ContentTransition])),
+    ("-exact-scroll-edge-effect-style", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ScrollEdgeEffect])),
+    ("-exact-scroll-edge-effect-hidden", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ScrollEdgeEffectHidden])),
     ("-exact-scroll-edge-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ScrollEdgeEffect])),
     ("-exact-hover-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::HoverEffect])),
     // @ref LLP 1053.000 — the tint of a box's glass material (`UIGlassEffect.tintColor`).
@@ -377,6 +371,13 @@ styles! {
     ("text-box", "css CSS Inline Layout 3", AttrTarget::Shorthand),
     ("scroll-timeline", "css CSS Scroll Animations 1", AttrTarget::Shorthand),
     ("view-timeline", "css CSS Scroll Animations 1", AttrTarget::Shorthand),
+];
+
+/// The target of a style attribute, if `name` is one.
+pub fn lookup(name: &str) -> Option<AttrTarget> {
+    static TARGETS: LazyLock<HashMap<&str, &AttrTarget>> =
+        LazyLock::new(|| STYLE_NAMES.iter().map(|(name, _, t)| (*name, t)).collect());
+    TARGETS.get(name).copied().cloned()
 }
 
 /// Why a literal `n` written as `name` is no value of the press family's
@@ -474,4 +475,14 @@ pub fn renamed_token(value: &str, rows: &[StyleId]) -> Option<(&'static str, &'s
                 !word(before) && (old.ends_with('(') || !word(after))
             })
         })
+}
+
+#[test]
+fn every_style_name_resolves_to_its_only_row() {
+    let mut names = std::collections::HashSet::new();
+    for (name, _, target) in STYLE_NAMES {
+        assert!(names.insert(name), "duplicate style {name}");
+        assert_eq!(lookup(name).as_ref(), Some(target), "{name}");
+    }
+    assert!(lookup("testId").is_none());
 }

@@ -19,7 +19,8 @@ impl Resident {
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         Self::check(session, app)?;
-        let id = contract::Manifest::read(app)?.id;
+        let manifest = contract::Manifest::read(app)?;
+        let id = manifest.id;
         if !id.split('.').all(|label| {
             !label.is_empty()
                 && label
@@ -33,8 +34,10 @@ impl Resident {
             origin::Target::Resident,
             |errors| contract::format_compile_errors(&errors).into(),
         )?;
+        haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
         let mut admission = Admission::default();
-        inspect(&plan, &map, app, app, &mut admission)?;
+        let canvas = crate::selection::resident_canvas(&plan, app, None)?;
+        inspect(&plan, &map, app, canvas, &mut admission);
         let names = Self::app_sources(&plan.encode())?;
         let worker = if names.is_empty() {
             None
@@ -200,9 +203,11 @@ pub(super) fn admit(
     map: &contract::SourceMap,
     source_app: &Path,
     data_app: &Path,
+    worker_target: Option<&Path>,
 ) -> Result<(crate::selection::CanvasSelection, Vec<u8>)> {
     let mut admission = Admission::default();
-    let qualified = inspect(plan, map, source_app, data_app, &mut admission)?;
+    let canvas = crate::selection::resident_canvas(plan, data_app, worker_target)?;
+    let qualified = inspect(plan, map, source_app, canvas, &mut admission);
     admission.finish()?;
     Ok(qualified)
 }
@@ -211,10 +216,9 @@ fn inspect(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     source_app: &Path,
-    data_app: &Path,
+    mut canvas: crate::selection::CanvasSelection,
     admission: &mut Admission,
-) -> Result<(crate::selection::CanvasSelection, Vec<u8>)> {
-    let mut canvas = crate::selection::resident_canvas(plan, data_app)?;
+) -> (crate::selection::CanvasSelection, Vec<u8>) {
     let located = |node, finding: &str| {
         let message = finding.replace('\n', " ");
         if let Some((file, (start, _))) = map.node(node) {
@@ -224,7 +228,15 @@ fn inspect(
             message
         }
     };
-    let styles = crate::selection::style_refusals(plan);
+    if swift_hooks::needs_gesture_bridge(plan) {
+        let message = "Gesture programs, drag handles and reorder lists require a per-app iOS gesture bridge. Build a standalone app with `exact-apple-tool build simulator core --app <path/to/app.contract>`.";
+        admission.push(
+            Failure::finding(message, &["exact", "open", "ios", "/"]),
+            message.into(),
+        );
+    }
+    let styles =
+        crate::selection::style_refusals_for_product(plan, false, !canvas.drawers.is_empty());
     for (node, name) in styles {
         let original = format!(
             "UIKit cannot present {:?}; remove those styles or add their scene and applier translation",
@@ -268,13 +280,18 @@ fn inspect(
                 "plans combining Canvas and native UITabBarController are not yet supported on Apple";
             admission.push(message.into(), message.into());
         }
+        if exact_core_link::plan_uses_refresh(plan) {
+            let message =
+                "plans combining Canvas and pull-to-refresh are not yet supported on Apple";
+            admission.push(message.into(), message.into());
+        }
     }
-    let vector = exact_vector::bake(plan).unwrap_or_else(|error| {
+    let vector = exact_apple_stamp::vectors::bake(plan).unwrap_or_else(|error| {
         let message = format!("SVG bake refused: {error}");
         admission.push(error.into(), message);
         Vec::new()
     });
-    Ok((canvas, vector))
+    (canvas, vector)
 }
 
 #[cfg(test)]
@@ -295,7 +312,7 @@ mod tests {
         };
         let result = (|| -> Result<()> {
             fs::copy(fixture.join("app.json"), dir.join("app.json")).map_err(|e| e.to_string())?;
-            std::os::unix::fs::symlink(fixture.join("data"), dir.join("data"))
+            crate::tests::link_directory(fixture.join("data"), dir.join("data"))
                 .map_err(|e| e.to_string())?;
             let contract_path = dir.join("app.contract");
 
@@ -310,6 +327,26 @@ mod tests {
             )
             .map_err(|e| e.to_string())?;
             Resident::preflight("canvas-base", &dir)?;
+
+            let snapshot = dir.join(".exact/capture");
+            copy(&dir, &snapshot)?;
+            assert!(!snapshot.join("data").exists());
+            let stamp = prebuilt::stamp_with(
+                "canvas-base",
+                || Err("captured Canvas reached publication".into()),
+                &snapshot.join("app.contract"),
+                &dir,
+                |_| Ok(()),
+                None,
+                None,
+            );
+            let message = stamp.err().unwrap().to_string();
+            assert!(
+                message.contains("captured Canvas reached publication"),
+                "{message}"
+            );
+            assert!(!dir.join("canvas-workers").exists());
+            assert!(!snapshot.join(".exact").exists());
 
             // 2. Explicit `backgroundMaterial="none"` on parent preserves admission.
             fs::write(
@@ -416,14 +453,14 @@ mod tests {
                 r##"component App
   view
     column backgroundMaterial="none"
-      text "Probe" overflow-wrap="anywhere"
+      text "Probe" corner-shape="bevel"
       canvas surface=rectangle(36, "#d02020") width=100 height=32
 "##,
             )
             .expect_err("probe style refusal stops before linking")
             .to_string();
             assert!(
-                standalone_none.contains("overflow_wrap")
+                standalone_none.contains("corner_shape")
                     && !standalone_none
                         .contains("plans combining Canvas and native glass/materials"),
                 "standalone Canvas with backgroundMaterial=\"none\" must not trip material refusal: {standalone_none}"

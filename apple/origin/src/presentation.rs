@@ -8,7 +8,7 @@ use crate::probe::{EditDoor, Probe, ProbeWake};
 use crate::OriginEngine;
 use exact_apple_session::identifiers::{self, Cursor, Receive};
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
-use exact_scene::{Acknowledgement, Observation, Observed, Phase, Target};
+use exact_scene::{Acknowledgement, Observation, Target};
 #[cfg(any(test, feature = "timer"))]
 use std::collections::VecDeque;
 #[cfg(feature = "startup-probe")]
@@ -475,6 +475,12 @@ entry!(exact_origin_view_take(s) -> *mut c_void {
         .map_or(ptr::null_mut(), |revision| Box::into_raw(Box::new(revision)).cast())
 });
 
+entry!(exact_origin_view_take_haptics(s, context: *mut c_void, emit: exact_apple_session::HapticEmit) -> () {
+    if let Some(emit) = emit {
+        s.started.engine.0.take_haptics(|kind| emit(context, kind));
+    }
+});
+
 entry!(exact_origin_view_identifiers(s, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
     let engine = &s.started.engine.0;
     if engine.is_open() {
@@ -503,21 +509,31 @@ entry!(exact_origin_view_refuse(s, ack: *const Acknowledgement) -> bool {
     s.verdict("refuse the revision in flight", |engine| engine.refuse(*ack), &[Verdict::Accepted])
 });
 
-entry!(exact_origin_view_scrolled(s, session: u64, generation: u32, target: *const Target, offset: f64) -> bool {
-    let target = *target;
-    let value = offset.to_string().into_bytes();
-    let record = Observation {
-        session,
-        revision: target.revision,
-        generation,
-        node: target.node,
-        node_generation: target.generation,
-        interaction: 0,
-        kind: Observed::Scroll as u32,
-        phase: Phase::Changed as u32,
-        value_offset: 0,
-        value_count: value.len() as u32,
+entry!(exact_origin_view_scroll_quiet(s, node: u32, min: *mut f64, max: *mut f64) -> bool {
+    let engine = &s.started.engine.0;
+    if !engine.is_open() {
+        return false;
+    }
+    let Some((lo, hi)) = engine.engine().scroll_quiet_interval(node) else {
+        return false;
     };
+    (*min, *max) = (lo, hi);
+    true
+});
+
+// As on the account path, this core neither distinguishes interactive reports
+// nor rebinds a row in place. Keep both callbacks on the origin session.
+entry!(exact_origin_view_scroll_interactive(s, active: bool) -> () {
+    let _ = (s, active);
+});
+
+entry!(exact_origin_view_take_renewed(s, context: *mut c_void, emit: extern "C" fn(*mut c_void, u32)) -> () {
+    let _ = (s, context, emit);
+});
+
+entry!(exact_origin_view_scrolled(s, session: u64, generation: u32, target: *const Target, offset: f64, maximum: f64, completed: bool) -> bool {
+    let (record, value) =
+        exact_engine_api::scroll_observation(session, generation, *target, offset, maximum, completed);
     // A timed origin's scroll waits behind waiting input; alone, it runs after the clock
     // reaches its arrival.
     #[cfg(any(test, feature = "timer"))]

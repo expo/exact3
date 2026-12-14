@@ -1,5 +1,6 @@
 //! The integration laws share one program and one set of fixture games.
 mod games;
+mod publications;
 
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 #[path = "../../render-core/tests/suite/registered.rs"]

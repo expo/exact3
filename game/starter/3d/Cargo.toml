@@ -19,3 +19,4 @@ exact-game-native.workspace = true
 
 [dev-dependencies]
 exact-game-scenario.workspace = true
+exact-gpu-device.workspace = true

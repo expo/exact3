@@ -1,8 +1,7 @@
 use crate::{census::Census, plan::Plan, projection::props};
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_kernel_style::PropId;
-use exact_plan::Value;
-use exact_plan::{Opcode, StrId};
+use exact_plan::{Items, Opcode, StrId, Value};
 
 const SPLIT_MINIMUM_PX: u16 = 900;
 
@@ -22,6 +21,25 @@ pub(crate) fn literal_value(plan: &exact_plan::Plan, value: exact_plan::Code) ->
     let end = code.next()?.ok()?;
     (value.op == Opcode::Str && end.op == Opcode::Return && code.next().is_none())
         .then(|| plan.str(StrId(value.args[0] as u32)))
+}
+
+pub(crate) fn default_binding(
+    plan: &exact_plan::Plan,
+    prop: PropId,
+    expr: exact_plan::Code,
+) -> bool {
+    browser_default(prop, || literal_value(plan, expr))
+}
+
+pub(crate) fn browser_default<'a>(
+    property: PropId,
+    value: impl FnOnce() -> Option<&'a str>,
+) -> bool {
+    match property {
+        PropId::NavigationSplit => value() == Some("none"),
+        PropId::NavigationHistory => value() == Some("back forward"),
+        _ => false,
+    }
 }
 
 pub(crate) fn width(plan: &Plan, site: usize) -> Option<f64> {
@@ -192,6 +210,12 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     if !selected(plan) {
         return String::new();
     }
+    // Only the split's inline axis is fixed. Leave content height intrinsic.
+    let container = if plan.facts.container_units.get() {
+        "container-type:inline-size;"
+    } else {
+        ""
+    };
     if !plan.route_splits.is_empty() {
         let mut style = String::from(
             "[data-route-top=false]{visibility:hidden;pointer-events:none}\
@@ -244,7 +268,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                     "[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=true]~[data-route-split-empty]"
                 );
                 style.push_str(&format!(
-                    "{list},{list_empty},{detail},{empty}{{position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}}\
+                    "{list},{list_empty},{detail},{empty}{{{container}position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}}\
 {list},{list_empty}{{visibility:visible;pointer-events:auto;inset-inline-start:var(--exact-col-offset,0px)!important;inset-inline-end:auto!important;inline-size:var(--exact-col-width,{w}px)!important}}\
 {detail}{{inset-inline-start:var(--exact-detail-offset,{w}px)!important;inset-inline-end:0!important;inline-size:auto!important}}\
 {empty}{{display:block!important;inset-inline-start:var(--exact-detail-offset,{w}px)!important;inset-inline-end:0!important;inline-size:auto!important}}"
@@ -279,8 +303,8 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
             };
             style.push_str(&format!(
                 "@media (horizontal-viewport-segments:2){{\
-[data-route-list][data-route-top=false],[data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
-[data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),[data-route-list][data-route-top=true]~[data-route-split-empty]{{display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+[data-route-list][data-route-top=false],[data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{{container}position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),[data-route-list][data-route-top=true]~[data-route-split-empty]{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
 :dir(rtl) [data-route-list][data-route-top=false],:dir(rtl) [data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
 :dir(rtl) [data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),:dir(rtl) [data-route-list][data-route-top=true]~[data-route-split-empty]{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
 [data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}"
@@ -288,8 +312,12 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         }
         return style;
     }
-    // Legacy `PropId::NavigationSplit` path kept byte-identical (`declared-split-bytes.json`).
-    let mut style = String::from("[data-route-top=false]{visibility:hidden}");
+    // An explicitly visible child can paint through a hidden ancestor.
+    let covered = "[data-route-list][data-route-top=false]";
+    let mut style = format!(
+        "[data-route-top=false]{{visibility:hidden}}\
+         @media (width<{SPLIT_MINIMUM_PX}px){{{covered},{covered} *{{visibility:hidden!important}}}}"
+    );
     let mut widths: Vec<_> = (0..plan.nodes.len())
         .filter_map(|site| width(plan, site))
         .collect();
@@ -301,13 +329,14 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         let detail = format!("{list}~[data-route-top=true]:not([data-route-modal])");
         style.push_str(&format!(
             concat!(
-                "{list},{detail}{{position:absolute!important;box-sizing:border-box!important;",
+                "{list},{detail}{{{container}position:absolute!important;box-sizing:border-box!important;",
                 "min-inline-size:0!important;max-inline-size:none!important}}",
                 "{list}{{visibility:visible;inset-inline-start:0!important;",
                 "inset-inline-end:auto!important;inline-size:{width}px!important}}",
                 "{detail}{{inset-inline-start:{width}px!important;",
                 "inset-inline-end:0!important;inline-size:auto!important}}"
             ),
+            container = container,
             list = list,
             detail = detail,
             width = width,
@@ -317,7 +346,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     style
 }
 
-fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a [Value]> {
+pub(crate) fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a Items> {
     let slot = plan.slot(plan.router?);
     let Value::Record(router) = runner.slot(plan.str(slot.name))? else {
         return None;
@@ -332,7 +361,7 @@ fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a [
         let [name, Value::List(stack)] = &row[..] else {
             return None;
         };
-        (name == tab).then_some(&stack[..])
+        (name == tab).then_some(stack)
     })
 }
 
@@ -510,6 +539,10 @@ pub(crate) fn runtime_for(
             .routes
             .iter()
             .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
+    let authored_inert = plan
+        .bindings
+        .iter()
+        .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::Inert as u16);
     let mut source = include_str!("route-split.js").to_owned();
     // Inner markers (`split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
@@ -518,6 +551,8 @@ pub(crate) fn runtime_for(
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
+        ("split-inert", authored_inert),
+        ("split-embed", embed),
         ("split-control", controls),
         (
             "split-position",

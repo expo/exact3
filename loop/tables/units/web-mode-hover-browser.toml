@@ -1,0 +1,22 @@
+prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test mode_pins --no-run"
+check = '''
+set -e
+export CARGO_INCREMENTAL=0
+export EXACT_MODE_PINS_OUT="${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}/mode-pins"
+mkdir -p "$EXACT_MODE_PINS_OUT"
+cargo test --locked -p exact-static-web --test mode_pins -- --ignored --exact ink::control_hover_token_publications
+CHROME_NO_SANDBOX=1 EXACT_MODE_HOVER_PREBUILT="$EXACT_MODE_PINS_OUT" bun test web/tests/mode-pins/hover.test.mjs
+'''
+
+builds = "Publish the hover fixture once for the Chromium and Firefox checks."
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+daily = true
+platform = "linux"
+
+package = "exact-static-web"
+paths = ["web/src", "web/tests/mode-pins", "web/tests/mode_pins.rs", "web/tests/support/style_session.rs", "forma", "tools/browser", "package.json", "bun.lock"]
+requires = ["command -v bun"]
+
+reason = "Check that hover follows the selected theme and color scheme under a stationary pointer in development and release."

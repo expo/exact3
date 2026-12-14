@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn plain_label_styles_agree_in_per_app_and_stamped_hosts() {
+    for style in [
+        r#"visibility="hidden""#,
+        r#"user-select="none""#,
+        r#"outline-style="none""#,
+    ] {
+        for (element, accepted) in [(r#"text "hello""#, true), ("view", false)] {
+            let source = format!("component App:\n  view:\n    {element} {style}\n");
+            let plan = contract::compile(&source).unwrap();
+            let per_app = selection::style_refusals(&plan);
+            let stamped = exact_apple_stamp::classify::uikit_style_refusals(&plan);
+            assert_eq!(per_app.is_empty(), accepted, "{source}");
+            assert_eq!(stamped, per_app, "{source}");
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 const LIMIT_PROBE: &str = "EXACT_TEST_OPEN_FILE_LIMIT";
 
@@ -63,7 +81,7 @@ fn a_carrier_build_starts_under_a_raised_open_file_limit() {
     let (soft, target) = soft_open_file_limit();
     assert_eq!(soft, 256);
     let missing = std::env::temp_dir().join("exact-no-such-app");
-    assert!(crate::selection::drawing_worker(&missing).is_err());
+    assert!(crate::selection::drawing_worker(&missing, None).is_err());
     assert_eq!(soft_open_file_limit().0, target);
 }
 
@@ -151,7 +169,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
     let unsupported = staging.join("app.contract");
     fs::write(
         &unsupported,
-        "component Hello\n  view\n    text \"Hello\" overflow-wrap=\"anywhere\"\n",
+        "component Hello\n  view\n    text \"Hello\" corner-shape=\"bevel\"\n",
     )
     .unwrap();
     let invalid = build_request_from(&request, &unsupported, prebuild_probe);
@@ -159,7 +177,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
     assert_eq!(invalid.findings[0].id, "apple.check-failed");
     assert_eq!(
         invalid.findings[0].message,
-        "UIKit cannot present overflow_wrap on plan node 0; remove those styles or add their scene and applier translation"
+        "UIKit cannot present corner_shape on plan node 0; remove those styles or add their scene and applier translation"
     );
 
     // Cross-platform styles (cursor, text-transform, box-shadow, content-visibility,
@@ -167,10 +185,34 @@ fn build_request_checks_the_plan_before_prebuilding() {
     let cross_platform = staging.join("app.contract");
     fs::write(
         &cross_platform,
-        "component Hello:\n  view:\n    column cursor=\"pointer\" box-shadow=\"0 1px 3px rgba(0,0,0,0.08)\" content-visibility=\"auto\" contain-intrinsic-height=\"auto 320px\":\n      text \"Hello\" text-transform=\"uppercase\"\n",
+        "component Hello:\n  view:\n    column cursor=\"pointer\" box-shadow=\"0 1px 3px rgba(0,0,0,0.08)\" content-visibility=\"auto\" contain-intrinsic-height=\"auto 320px\":\n      text \"Hello\" text-transform=\"uppercase\" user-select=\"none\" outline-style=\"none\"\n",
     )
     .unwrap();
     let admitted = build_request_from(&request, &cross_platform, prebuild_probe);
+    let clipboard_app = staging.join("app.json");
+    let source = "component App:\n  action copy:\n    copyText(\"diary entry\")\n  view:\n    button \"Copy\" press=copy\n";
+    fs::write(&cross_platform, source).unwrap();
+    fs::write(
+        &clipboard_app,
+        r#"{"app":{"id":"org.example.diary","name":"Diary"},"grants":["clipboard.read"]}"#,
+    )
+    .unwrap();
+    let denied = build_request_from(&request, &cross_platform, prebuild_probe);
+    assert!(
+        denied
+            .findings
+            .iter()
+            .any(|f| f.message.contains("clipboard.write")),
+        "{:?}",
+        denied.findings
+    );
+    fs::write(&cross_platform, source.replace(" press=copy", "")).unwrap();
+    let unused = build_request_from(&request, &cross_platform, prebuild_probe);
+    assert_eq!(
+        unused.findings[0].message, PREBUILD,
+        "{:?}",
+        unused.findings
+    );
     fs::remove_dir_all(staging).unwrap();
     assert_eq!(
         admitted.findings[0].message, PREBUILD,
@@ -189,3 +231,26 @@ mod suspension_image_carrier;
 mod suspension_publication;
 #[path = "../../inputs/suspension_reply_fixture_tests.rs"]
 mod suspension_reply_fixture;
+
+#[cfg(unix)]
+pub(crate) use std::os::unix::fs::symlink as link_directory;
+
+#[cfg(windows)]
+pub(crate) fn link_directory(
+    target: impl AsRef<Path>,
+    link: impl AsRef<Path>,
+) -> std::io::Result<()> {
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command",
+            "New-Item -ItemType Junction -Path $env:EXACT_TEST_LINK -Value $env:EXACT_TEST_TARGET -ErrorAction Stop | Out-Null"])
+        .env("EXACT_TEST_LINK", link.as_ref())
+        .env("EXACT_TEST_TARGET", target.as_ref())
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ))
+    }
+}

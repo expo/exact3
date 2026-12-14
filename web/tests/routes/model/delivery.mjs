@@ -140,10 +140,13 @@ function instrument(source, id, profile, archived, seed) {
   if (seed === 'always-push') source = once(source,
     'stamp(url,nav.tabs.some(([,stack])=>stack.some(e=>e===request.visit)));', 'stamp(url,true);');
   if (seed === 'forward') source = once(source, 'routeRestore();', 'globalThis.dropForward();routeRestore();');
-  source = once(source, 'function routeGates(){',
-    "globalThis.requestsRemembered=()=>typeof requests==='undefined'?Number(typeof pending!=='undefined'&&!!pending):requests.size;globalThis.routeVisits=()=>({requested:new Map(typeof requests==='undefined'?[]:Array.from(requests,([key,request])=>[key,request.visit])),live:nav.tabs?.flatMap(([,stack])=>stack)??nav.stack});function routeGates(){");
   source = once(source, /function routeCommit\((?:visit)?\)\{publishing\+\+;try\{if\(publishing>1\)return;/,
-    '$&globalThis.countPublication();');
+    `globalThis.requestsRemembered=()=>typeof requests==='undefined'?Number(typeof pending!=='undefined'&&!!pending):requests.size;
+     globalThis.routeVisits=()=>({
+       requested:new Map(typeof requests==='undefined'?[]:Array.from(requests,([key,request])=>[key,request.visit])),
+       live:nav.tabs?.flatMap(([,stack])=>stack)??nav.stack
+     });
+     $&globalThis.countPublication();`);
   return once(source, 'function turn(body){', 'function turn(body){globalThis.countTurn();');
 }
 

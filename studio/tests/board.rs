@@ -947,9 +947,11 @@ fn stale_refresh_failure_does_not_poison_newer_revision_or_live_card() {
         panic!("expected edited");
     };
 
-    // Release the failing R1 refresh and drain it.
+    // If R1 has already finished when this tick starts, the same tick can launch R2.
     release_tx.send(()).unwrap();
-    let _ = board.call(Op::Tick { wait_ms: 5_000 }).unwrap();
+    let Ok(Said::Ticked { mut started, .. }) = board.call(Op::Tick { wait_ms: 5_000 }) else {
+        panic!("expected ticked");
+    };
     let shown = board_of(board.call(Op::Read));
     assert!(
         shown.cards[0].refused.is_none(),
@@ -957,10 +959,10 @@ fn stale_refresh_failure_does_not_poison_newer_revision_or_live_card() {
         shown.cards[0]
     );
 
-    // Next tick retries R2 and succeeds.
-    let Ok(Said::Ticked { started, .. }) = board.call(Op::Tick { wait_ms: 5_000 }) else {
+    let Ok(Said::Ticked { started: next, .. }) = board.call(Op::Tick { wait_ms: 5_000 }) else {
         panic!("expected ticked");
     };
+    started.extend(next);
     assert_eq!(started, ["s"]);
     let shown = board_of(board.call(Op::Read));
     assert!(shown.cards[0].current, "{:?}", shown.cards[0]);

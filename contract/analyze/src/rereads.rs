@@ -109,7 +109,7 @@ impl<'a> Walk<'a> {
                         self.reads(e, guard, written, bound, None, &[], None);
                     }
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::Call {
                     action, body, span, ..
                 } => {
@@ -428,7 +428,7 @@ fn provenance(file: &File) -> (BTreeMap<Span, String>, BTreeMap<(Span, Span), Sp
                     }
                 }
                 Stmt::Call { body, .. } => block(body, c, uses),
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             }
         }
     }
@@ -490,7 +490,7 @@ fn later_read<'a>(
                         .any(|arm| later_read(&arm.body, written, derives))
             }
             Stmt::Call { body, .. } => later_read(body, written, derives),
-            Stmt::Refresh { .. } => false,
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => false,
         }
     })
 }

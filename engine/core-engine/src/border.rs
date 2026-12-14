@@ -28,6 +28,11 @@ impl Color {
     }
 }
 
+/// CSS `border-style: inset` shading for an RGBA colour (`P11` single source of truth).
+pub fn inset_rgba(rgba: u32, shadowed: bool) -> u32 {
+    inset_color(Some(Color(rgba)), shadowed).0
+}
+
 fn inset_color(color: Option<Color>, shadowed: bool) -> Color {
     let c = color.unwrap_or(Color(exact_schema::metrics::INSET_CURRENT_RGBA));
     let linear = |v: u8| {
@@ -303,7 +308,7 @@ pub(super) fn project_vector_paint(
 }
 
 #[cfg(exact_canvas_images)]
-pub(super) fn raster_tint(
+pub(super) fn image_tint(
     sides: &mut exact_scene::Sides,
     node: u32,
     row: &exact_core::scene_delta::TextNode,

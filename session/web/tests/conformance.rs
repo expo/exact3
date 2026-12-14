@@ -40,7 +40,9 @@ fn the_web_host_conforms() {
 }
 
 #[test]
-fn journey_publication_names_its_pending_resource_projection() {
+fn collection_journey_presents_its_numbered_rows() {
+    use exact_session_host::{Answered, Host, Record};
+
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path().join("app");
     exact_session::copy_app(
@@ -53,17 +55,19 @@ fn journey_publication_names_its_pending_resource_projection() {
         include_str!("../../tests/scroll/app.contract"),
     )
     .unwrap();
-    let result = Web::launch(&app, scratch.path(), "journey");
-    let error = match result {
-        Ok(_) => {
-            panic!("The pending collection journey must be added to host conformance when admitted")
-        }
-        Err(e) => e,
+    let mut web = Web::launch(&app, scratch.path(), "journey").unwrap();
+    web.send(Record::Open("/".into())).result.unwrap();
+    let Answered::Texts(labels) = web.send(Record::Texts("products".into())).result.unwrap() else {
+        panic!("expected list text");
     };
-    assert!(
-        error.contains("resource text needs a scalar projection"),
-        "{error}"
-    );
+    assert_eq!(labels, (0..40).map(|i| i.to_string()).collect::<Vec<_>>());
+    let mut reference =
+        exact_session_host_engine::Interim::launch(&app, &scratch.path().join("reference"))
+            .unwrap();
+    let failures = exact_session_host_conformance::conform_inputs(&mut web, &mut reference);
+    web.send(Record::Close).result.unwrap();
+    reference.send(Record::Close).result.unwrap();
+    assert_eq!(failures, []);
 }
 
 #[test]

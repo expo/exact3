@@ -75,6 +75,11 @@ fn dataset_reads_runtime(plan: &Plan, code: Code) -> bool {
             | Opcode::LoadResource
             | Opcode::PendingResource
             | Opcode::CurrentResource
+            | Opcode::HasMoreResource
+            | Opcode::CappedResource
+            | Opcode::PendingMoreResource
+            | Opcode::FailedMoreResource
+            | Opcode::FailureMoreResource
             | Opcode::FailedResource
             | Opcode::FailureResource
             | Opcode::PendingMutation
@@ -148,10 +153,20 @@ fn word(key: &Entry) -> Checked<String> {
 }
 
 fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
+    if name
+        .strip_prefix("data-")
+        .and_then(contract_lower::part_colors::property)
+        .is_some()
+    {
+        return Ok(None);
+    }
     let key = quote(name);
     let text = match value.value {
         Some(value) => match format::text(&value) {
-            Some(Some(text)) => quote(&text),
+            Some(Some(text)) => {
+                crate::projection::props::part_rule(plan, name, &text)?;
+                quote(&text)
+            }
             Some(None) => return Ok(None),
             None => {
                 return Err(format!(
@@ -308,18 +323,11 @@ pub(super) struct Word {
     range: Range<usize>,
 }
 
-pub(crate) fn snapshot_words(
-    plan: &Plan,
-    code: Code,
-    mut scope: super::Scope,
-) -> Checked<Vec<String>> {
-    if !dataset_reads_runtime(plan, code) {
-        return Ok(Vec::new());
-    }
+fn layout_words(plan: &Plan, code: Code, mut scope: super::Scope) -> Checked<Vec<Word>> {
     // Find the keys on the expression stack, before any JavaScript is emitted.
     let draft = Plan::new(plan);
     scope.authored_data = Scope::Layout;
-    let words = lower_checked(
+    Ok(lower_checked(
         &draft,
         code,
         &scope,
@@ -327,7 +335,48 @@ pub(crate) fn snapshot_words(
         &mut false,
         None,
     )?
-    .data_words;
+    .data_words)
+}
+
+/// Reserved part colors are literal, even beside live authored data words.
+pub(crate) fn surface_colors<'a>(
+    plan: &'a Plan,
+    code: Code,
+) -> Checked<Vec<(&'static str, &'a str)>> {
+    use exact_plan::{Opcode, StrId};
+    let bytes = plan.code(code);
+    let string = |i: Instruction| (i.op == Opcode::Str).then(|| plan.str(StrId(i.args[0] as u32)));
+    if !exact_plan::bytecode::instructions(bytes)
+        .flatten()
+        .filter_map(&string)
+        .any(|s| contract_lower::part_colors::property(s).is_some())
+    {
+        return Ok(Vec::new());
+    }
+    let mut colors = Vec::new();
+    for Word { name, range } in layout_words(plan, code, Default::default())? {
+        if let Some(prop) = name
+            .strip_prefix("data-")
+            .and_then(contract_lower::part_colors::property)
+        {
+            let mut ops = exact_plan::bytecode::instructions(&bytes[range]);
+            let text = ops
+                .next()
+                .and_then(Result::ok)
+                .and_then(&string)
+                .filter(|_| ops.next().is_none())
+                .ok_or_else(|| format!("{prop} needs literal colors"))?;
+            colors.push((prop, text));
+        }
+    }
+    Ok(colors)
+}
+
+pub(crate) fn snapshot_words(plan: &Plan, code: Code, scope: super::Scope) -> Checked<Vec<String>> {
+    if !dataset_reads_runtime(plan, code) {
+        return Ok(Vec::new());
+    }
+    let words = layout_words(plan, code, scope)?;
     Ok(words
         .into_iter()
         .filter_map(|Word { name, range }| {
@@ -421,7 +470,15 @@ fn infallible_status_recovery(plan: &Plan) -> bool {
     !crate::active::walk(plan, inputs).iter().any(|i| {
         matches!(
             i.op,
-            Opcode::PendingResource | Opcode::FailedResource | Opcode::FailureResource
+            Opcode::PendingResource
+                | Opcode::FailedResource
+                | Opcode::FailureResource
+                | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
         )
     })
 }

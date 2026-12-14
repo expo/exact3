@@ -171,10 +171,15 @@ fn build_for_checked(
                     outcome.result["closure"] = prepared.closure;
                     outcome.findings = prepared.warnings;
                     if !prepared.control_needs.is_empty() {
-                        outcome.text +=
-                            &control::admission::notes(prepared.control_needs.iter().filter_map(
-                                |(file, needs)| Some((file.as_str(), needs.early_input.as_ref()?)),
-                            ));
+                        outcome.text += &control::admission::notes(
+                            prepared.control_needs.iter().filter_map(|(file, needs)| {
+                                Some((
+                                    file.as_str(),
+                                    needs.early_input.as_ref()?,
+                                    needs.early_input_source.as_ref(),
+                                ))
+                            }),
+                        );
                         outcome.result["control_needs"] = json!(prepared.control_needs);
                     }
                     if !prepared.layout_warnings.is_empty() {
@@ -190,6 +195,9 @@ fn build_for_checked(
                     list_hint::attach(&mut outcome.result, &prepared.long_list_hints);
                     if let Some(regions) = prepared.regions {
                         outcome.result["regions"] = regions;
+                    }
+                    if let Some(policies) = prepared.reader_policies {
+                        outcome.result["reader_policies"] = policies;
                     }
                     if !prepared.statuses.is_empty() {
                         outcome.result["statuses"] = json!(prepared.statuses);

@@ -202,18 +202,24 @@ component NoteDetail:
     edit: bool
     visitId: string
   state draft = ""
-  resource detail = oneNote(id) as shape Note else empty()
   action setDraft(v: string):
     draft = v
   action goBack:
     nav = back(nav)
   view:
     column navigationKey=visitId:
-      text detail.title testId="title"
+      NoteSection(note=id)
       text draft testId="draft"
       text (edit ? "editing" : "viewing") testId="mode"
       button "Type" press=setDraft("hi") testId="type"
       button "Back" press=goBack testId="back"
+
+component NoteSection:
+  props:
+    note: number
+  resource detail = oneNote(note) as shape Note else empty()
+  view:
+    text detail.title testId="title"
 "#;
     let (_tmp, html) = build_contract_source("visit_owned_res", app);
     assert!(

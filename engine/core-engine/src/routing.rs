@@ -7,9 +7,55 @@ use exact_scene::{Entry, Presentation, Rows};
 #[derive(Default)]
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
+    inspector: Option<Inspector>,
     #[cfg(exact_native)]
     pub pushed: alloc::collections::BTreeSet<u64>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Inspector {
+    visit: u64,
+    detail: u64,
+    slot: exact_core::SlotId,
+}
+
+impl Entries {
+    fn attach(&mut self, inspector: Inspector) {
+        // The first three partitions belong to the route's split columns.
+        let row = &mut self.rows.get_mut(&inspector.visit).unwrap().0;
+        row.column = 3;
+        row.modal_group = 0;
+        self.inspector = Some(inspector);
+    }
+
+    fn detach(&mut self, visit: u64) {
+        self.inspector = None;
+        let row = &mut self.rows.get_mut(&visit).unwrap().0;
+        row.column = 0;
+        row.modal_group = u32::try_from(visit.saturating_add(1)).unwrap_or(u32::MAX);
+    }
+}
+
+fn inspected_pair(
+    router: &exact_route::Router,
+    entries: &Entries,
+    plan: &Plan,
+) -> Option<(u64, u64)> {
+    let tab = router.tabs.iter().find(|t| t.name == router.tab)?;
+    let [.., detail, info] = tab.stack.as_slice() else {
+        return None;
+    };
+    let base = entries.rows.get(&detail.id)?.0;
+    let panel = entries.rows.get(&info.id)?.0;
+    (base.modal_group == 0
+        && base.column > 0
+        && plan
+            .route_inspectors
+            .binary_search_by_key(&panel.route, |r| r.route.0 + 1)
+            .is_ok())
+    .then_some((detail.id, info.id))
+}
+
 /// The location table's spelling of a router's top visit, which an action may have written
 /// in another spelling: `None` when the table refuses it. A router write is admitted by
 /// this rule and a committed router's URL is spelled by it.
@@ -254,6 +300,11 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             }
         }
     }
+    if !plan.route_inspectors.is_empty() {
+        if let Some((_, visit)) = inspected_pair(&router, &entries, plan) {
+            entries.rows.get_mut(&visit).unwrap().0.presentation = Presentation::Inspector as u32;
+        }
+    }
     Some((url, entries))
 }
 
@@ -295,8 +346,18 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>
     if ROUTES {
         covered.clear();
     }
-    if let Some(projected) = projection::<DATA, ROUTES, SELECT>(plan, session, geom) {
-        (*url, *entries) = projected;
+    if let Some((next_url, mut next)) = projection::<DATA, ROUTES, SELECT>(plan, session, geom) {
+        if let Some(held) = entries.inspector {
+            let pair = session
+                .route()
+                .and_then(|(routes, value)| routes.router(value))
+                .and_then(|router| inspected_pair(&router, &next, plan));
+            if pair == Some((held.detail, held.visit)) && session.reader().get(held.slot).is_some()
+            {
+                next.attach(held);
+            }
+        }
+        (*url, *entries) = (next_url, next);
     }
 }
 
@@ -393,14 +454,113 @@ where
         verdict
     }
 
+    // A keyed lookup can replace a pane without a router write. Clear the
+    // old placement before publishing the new mount, even on a delta turn.
+    pub(super) fn expire_inspector(&mut self) {
+        let Some(held) = self.view.entries.inspector else {
+            return;
+        };
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.reader().get(held.slot).is_none())
+        {
+            self.view.entries.detach(held.visit);
+            self.view.covered.clear();
+            self.view.status.changed(true);
+        }
+    }
+
+    /// Only the controller hosting the presented visit can settle its placement.
+    pub fn attach_inspector(
+        &mut self,
+        visit: u64,
+        owner: exact_engine_api::ContentOwnerId,
+        attached: bool,
+    ) -> Verdict {
+        self.drain();
+        let Some(session) = &self.session else {
+            return Verdict::Idle;
+        };
+        let Some(slot) = session.shown_target(&self.view.numbers, owner.node, owner.generation)
+        else {
+            return Verdict::Idle;
+        };
+        let Some((detail, top)) = session
+            .route()
+            .and_then(|(routes, value)| routes.router(value))
+            .and_then(|router| inspected_pair(&router, &self.view.entries, &self.plan))
+        else {
+            return Verdict::Idle;
+        };
+        if top != visit
+            || !self
+                .view
+                .scene
+                .snapshot()
+                .rows::<Entry>()
+                .get(&visit)
+                .is_some_and(|(row, _)| row.node == owner.node)
+        {
+            return Verdict::Idle;
+        }
+        let report = Inspector {
+            visit,
+            detail,
+            slot,
+        };
+        let entries = &mut self.view.entries;
+        if attached {
+            if entries.inspector == Some(report) {
+                return Verdict::Idle;
+            }
+            entries.attach(report);
+        } else {
+            if entries.inspector != Some(report) {
+                return Verdict::Idle;
+            }
+            entries.detach(visit);
+        }
+        self.view.covered.clear();
+        self.view.status.changed(true);
+        Verdict::Accepted
+    }
+
     /// Pop the selected stack; a root is unchanged.
+    fn live_inspector(&self) -> Option<Inspector> {
+        self.view.entries.inspector.filter(|i| {
+            self.session
+                .as_ref()
+                .is_some_and(|s| s.reader().get(i.slot).is_some())
+        })
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn inspected_detail(&self, top: u64) -> Option<u64> {
+        self.live_inspector()
+            .filter(|i| i.visit == top)
+            .map(|i| i.detail)
+    }
+
     pub(super) fn back(&mut self, writes: &mut Vec<Write>) -> Verdict {
         #[cfg(test)]
         if self.tests.seed == Seed::InertBack {
             return Verdict::Accepted;
         }
+        let inspector = self.live_inspector();
+        let tab = self.tab_return().map(|(_, name)| String::from(name));
         self.navigate(
-            |table, _, _, router| exact_route::back(table, router).0,
+            |table, _, _, router| {
+                if let Some(i) =
+                    inspector.filter(|i| exact_route::top(&router).is_some_and(|e| e.id == i.visit))
+                {
+                    return exact_route::dismiss_group(table, router, i.detail).0;
+                }
+                if let Some(name) = tab {
+                    return exact_route::select(table, router, &name).0;
+                }
+                exact_route::back(table, router).0
+            },
             writes,
         )
     }
@@ -592,6 +752,122 @@ where
         let session = self.session.as_ref()?;
         let range = seat(session);
         (!range.is_empty()).then_some(range)
+    }
+
+    /// Select the Android system Back policy before opening the window.
+    pub fn set_back_to_first_tab(&mut self, enabled: bool) {
+        self.window.back_to_first_tab = enabled;
+    }
+
+    fn tab_return(&self) -> Option<(u64, &str)> {
+        if !ROUTES || !self.window.back_to_first_tab || self.window.rooted {
+            return None;
+        }
+        let (routes, value) = self.session.as_ref()?.route()?;
+        routes.tab_return(value)
+    }
+
+    /// The outgoing visit for a pop or an opted-in tab switch.
+    pub fn back_top_visit(&self) -> Option<u64> {
+        let (r, v) = ROUTES.then(|| self.session.as_ref()?.route())??;
+        r.back_top_visit(v)
+            .or_else(|| self.tab_return().map(|(visit, _)| visit))
+    }
+
+    /// Visit ids removed if `Event::Back` fires right now, including live inspector
+    /// `dismiss_group` truncation (`LLP 1212.003` D3). A `--back-to-first-tab` root switch
+    /// has no predecessor on the selected stack and pops no visits.
+    #[cfg(not(exact_core_no_std))]
+    pub fn back_popped_visits(&self) -> Vec<u64> {
+        let Some((r, v)) = ROUTES.then(|| self.session.as_ref()?.route()).flatten() else {
+            return Vec::new();
+        };
+        let dismiss_root = r
+            .back_top_visit(v)
+            .and_then(|top| self.inspected_detail(top));
+        r.back_popped_visits(v, dismiss_root)
+    }
+
+    /// Queue an Android-fenced `Event::Back`: checked inside `run()` immediately before dispatch
+    /// (after auth-fence sync and due timer work) against pending `showModal` commands and, when
+    /// `expected_visit` is `Some`, against the live top visit. Plain `post(Event::Back)` (used by
+    /// hosts whose native stack pops before notifying the engine) is unaffected.
+    #[cfg(exact_back_fence_active)]
+    pub fn post_back_fenced(&mut self, expected_visit: Option<u64>) -> Verdict {
+        self.back_fences.2 = Verdict::Idle;
+        let v = ROUTES
+            .then(|| self.post(Event::Back))
+            .unwrap_or(Verdict::Dropped);
+        if v == Verdict::Queued {
+            self.push_queue_fence(expected_visit);
+        }
+        v
+    }
+
+    /// Fail-closed fallback when `--cfg exact_back_fence` / `exact_dialogs` is not linked (`P9`, `P13`):
+    /// syncs auth fences first, refuses Back when a dialog show is pending or prior inputs / armed
+    /// deadlines sit ahead of it, and checks the live top visit when `expected_visit` is given.
+    #[cfg(all(not(exact_core_no_std), not(exact_back_fence_active)))]
+    pub fn post_back_fenced(&mut self, expected_visit: Option<u64>) -> Verdict {
+        if !ROUTES {
+            return Verdict::Dropped;
+        }
+        self.sync_auth_fence();
+        #[cfg(exact_native)]
+        if self.has_pending_dialog_show() {
+            return Verdict::Dropped;
+        }
+        if !self.queue.is_empty() || self.deadline().is_some() {
+            return Verdict::Dropped;
+        }
+        if let Some(want) = expected_visit {
+            if self.back_top_visit() != Some(want) {
+                return Verdict::Dropped;
+            }
+        }
+        self.post(Event::Back)
+    }
+
+    /// Dispatch verdict of the most recent input processed by `run()`, independent of any
+    /// unrelated due-timer refusal returned in the same turn.
+    #[cfg(exact_back_fence_active)]
+    pub fn last_dispatch_verdict(&self) -> Verdict {
+        self.back_fences.2
+    }
+
+    /// Fence the most recently queued input against pending `showModal` commands at dispatch time
+    /// (used by Android light-dismiss `RequestClose` so a due timer opening a stacked dialog drops
+    /// the dismissal before invoking `cancel`).
+    #[cfg(all(exact_native, exact_back_fence_active))]
+    pub fn fence_last_queued_for_dialog(&mut self) {
+        self.push_queue_fence(None);
+    }
+
+    #[cfg(exact_back_fence_active)]
+    fn push_queue_fence(&mut self, expected_visit: Option<u64>) {
+        if let Some(len) = self.queue.len().checked_sub(1) {
+            let seq = self.back_fences.0.wrapping_add(len as u64);
+            self.back_fences.1.push((seq, expected_visit));
+        }
+    }
+
+    #[cfg(exact_back_fence_active)]
+    pub(super) fn advance_back_fence_on_pop(&mut self) -> Option<Option<u64>> {
+        self.back_fences.2 = Verdict::Idle;
+        if !self.back_fences.1.is_empty() {
+            let seq = self.back_fences.0;
+            self.back_fences.0 = seq.wrapping_add(1);
+            while self.back_fences.1.first().is_some_and(|&(k, _)| k < seq) {
+                self.back_fences.1.remove(0);
+            }
+            self.back_fences
+                .1
+                .first()
+                .is_some_and(|&(k, _)| k == seq)
+                .then(|| self.back_fences.1.remove(0).1)
+        } else {
+            None
+        }
     }
 
     #[cfg(exact_core_no_std)]

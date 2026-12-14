@@ -3,22 +3,22 @@
 # expect: each fetch reset the origin deadline
 --- a/toolchain/src/fetch.rs
 +++ b/toolchain/src/fetch.rs
-@@ -260,7 +260,8 @@
+@@ -274,7 +274,8 @@
+         unavailable: &'static str,
          bounds: &'static str,
      ) -> Result<Vec<u8>> {
-         let object = path.to_string_lossy().into_owned();
--        let left = self.deadline.remaining(&object)?;
+-        let left = self.deadline.remaining(object)?;
 +        let deadline = Deadline::new()?;
-+        let left = deadline.remaining(&object)?;
-         let url = format!("{}/{}", self.base, path.display());
++        let left = deadline.remaining(object)?;
+         let url = format!("{}/{object}", self.base);
          let dev_ca = self.policy.dev_ca_bundle();
          // Run HTTP directly with `ureq`'s global + connect + recv timeouts so a
-@@ -275,7 +276,7 @@
+@@ -289,7 +290,7 @@
              self.policy.allow_loopback_http,
              dev_ca.as_deref(),
          )?;
--        self.deadline.remaining(&object)?;
-+        deadline.remaining(&object)?;
+-        self.deadline.remaining(object)?;
++        deadline.remaining(object)?;
          observe("read", kind, bytes.len());
          Ok(bytes)
      }

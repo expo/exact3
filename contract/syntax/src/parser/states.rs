@@ -48,6 +48,11 @@ impl Parser<'_> {
                 span,
             });
         }
+        if self.at_part() {
+            self.part_in_state(owner, literal, attrs, &state)?;
+            self.finish(sm, crate::cst::SyntaxKind::StateBlock);
+            return Ok(());
+        }
         if matches!(self.peek_kind(), TokenKind::Punct(":"))
             && !matches!(self.peek2(), TokenKind::Newline | TokenKind::Eof)
         {

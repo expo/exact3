@@ -655,6 +655,7 @@ fn eager(
             value: Some(last.clone()),
             index: Some(items.len() - 1),
             context: Default::default(),
+            lazy: None,
         };
         within(&[frame], scope, |scope| {
             exact_core_eval::run(&key, p, scope).map(|_| ())

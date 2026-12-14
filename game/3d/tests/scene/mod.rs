@@ -54,6 +54,14 @@ pub const CHALK: MaterialId = MaterialId(3);
 pub const CUT: MaterialId = MaterialId(4);
 
 pub fn solids() -> Solids {
+    with_ground(grass())
+}
+
+fn grass() -> Material {
+    Material::new([0.25, 0.4, 0.15]).roughness(0.9)
+}
+
+fn with_ground(ground: Material) -> Solids {
     let mut solids = Solids::new();
     solids.shape(Shape::plane(6.0, 6.0));
     solids.shape(Shape::cuboid(Vec3::splat(0.5)));
@@ -75,7 +83,7 @@ pub fn solids() -> Solids {
             .to_vec(),
         indices: vec![0, 1, 2, 0, 2, 3],
     });
-    solids.material(Material::new([0.25, 0.4, 0.15]).roughness(0.9));
+    solids.material(ground);
     solids.material(Material::new([0.7, 0.1, 0.08]).roughness(0.4));
     solids.material(
         Material::new([1.0, 0.78, 0.34])
@@ -285,11 +293,16 @@ pub fn draw(sim: &Sim, view: &View, renderer: &mut Renderer, phase: f32, create:
     frame
 }
 
-/// The example's frames, in the order a host draws them: the first, and one
-/// half a tick into the next; then the same with the sun's shadows.
+/// Each pair draws the first frame and one half a tick into the next.
+/// The page replays the same pairs through WebGPU, including the grid shader.
 pub fn frames() -> Vec<Frame> {
     let mut frames = frames_with(solids());
     frames.extend(frames_of::<true>(shadowed_solids()));
+    for cell in [0.0, 2.0] {
+        let mut grid = with_ground(grass().grid(cell, 0.055, 0.28));
+        grid.effects();
+        frames.extend(frames_with(grid));
+    }
     frames
 }
 

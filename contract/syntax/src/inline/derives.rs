@@ -79,7 +79,7 @@ pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxEr
         rank: &rank,
         resolve: true,
     };
-    let read = read_outside_derives(c);
+    let read = read_outside_derives(c, &indices);
     let mut reachable: Vec<bool> = c
         .derives
         .iter()
@@ -716,7 +716,10 @@ fn dependencies(expr: &Expr, indices: &BTreeMap<&str, usize>, out: &mut BTreeSet
 /// Every name written in the component's view, states, actions and
 /// resources (their arguments, gates and lists): the derives any of them
 /// may read.
-fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
+fn read_outside_derives<'c>(
+    c: &'c Component,
+    indices: &BTreeMap<&'c str, usize>,
+) -> BTreeSet<&'c str> {
     fn expr<'a>(e: &'a Expr, out: &mut BTreeSet<&'a str>) {
         if let Expr::Ident(name, _) | Expr::Call(name, _, _) = e {
             out.insert(name);
@@ -734,7 +737,7 @@ fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
                     args.iter().for_each(|a| expr(a, out));
                     stmts(body, out);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::If {
                     cond,
                     then,
@@ -788,12 +791,10 @@ fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
         stmts(&a.body, &mut out);
     }
     for r in &c.resources {
-        let each = r
-            .each
-            .iter()
-            .flat_map(|e| std::iter::once(&e.list).chain(&e.key));
-        for e in r.args.iter().chain(&r.gate).chain(each) {
-            expr(e, &mut out);
+        for name in r.request_reads() {
+            if let Some((name, _)) = indices.get_key_value(name.as_str()) {
+                out.insert(*name);
+            }
         }
     }
     out

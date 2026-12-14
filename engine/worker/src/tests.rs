@@ -56,7 +56,7 @@ struct Probe {
     slow: bool,
     retry_due: bool,
     queued: Option<Event>,
-    revision: Option<Revision>,
+    revisions: Receiver<Revision>,
     // An engine need not be Send.
     _local: std::rc::Rc<()>,
 }
@@ -112,7 +112,7 @@ impl Engine for Probe {
         Ok(u.into())
     }
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
-        Ok(self.revision.take())
+        Ok(self.revisions.try_recv().ok())
     }
     fn take_work(&mut self) -> Vec<Work<u64>> {
         vec![]
@@ -134,13 +134,21 @@ struct Harness {
     entered: Receiver<()>,
     release: mpsc::Sender<()>,
     previous: Revision,
+    sibling: mpsc::Sender<Revision>,
 }
 fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
     let (wake, wakes) = channel();
     let (log_tx, log) = channel();
     let (enter, entered) = channel();
     let (release, released) = channel();
-    let worker = Worker::start(
+    let (sibling, revisions) = channel();
+    sibling
+        .send(Revision {
+            utf8: b"previous".to_vec(),
+            ..Revision::default()
+        })
+        .unwrap();
+    let worker = Worker::start_with_window_events(
         capacity,
         move || Probe {
             log: log_tx,
@@ -150,15 +158,25 @@ fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
             slow,
             retry_due: true,
             queued: None,
-            revision: Some(Revision {
-                utf8: b"previous".to_vec(),
-                ..Revision::default()
-            }),
+            revisions,
             _local: std::rc::Rc::new(()),
         },
         move || {
             let _ = wake.send(());
         },
+        Some(|probe: &mut Probe, event| match event {
+            WindowEvent::Page {
+                focused,
+                kept,
+                restores,
+            } => probe.record(format!("page {focused} {kept} {restores}")),
+            #[cfg(exact_host_appkit)]
+            WindowEvent::TextScale(scale) => probe.record(format!("scale {scale}")),
+            WindowEvent::ResizeWithInsets(v, safe) => {
+                probe.record(format!("insets {} {}", v.width, safe.top))
+            }
+            WindowEvent::PresentedDialogs(stack) => probe.record(format!("dialogs {stack:?}")),
+        }),
     )
     .unwrap();
     worker.mailbox.shared.state.lock().unwrap().seed = seed;
@@ -172,8 +190,53 @@ fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
         entered,
         release,
         previous,
+        sibling,
     }
 }
+
+#[test]
+fn pending_input_and_unread_revisions_hold_close_review() {
+    let h = harness(4, true, Seed::None);
+    barrier(&h.worker);
+    assert!(h.worker.is_settled());
+    h.sibling.send(Revision::default()).unwrap();
+    let first = h.worker.post(Event::Press { node: 1 }).unwrap();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(!h.worker.is_settled());
+    h.release.send(()).unwrap();
+    h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(!h.worker.is_settled());
+    h.sibling.send(Revision::default()).unwrap();
+    let second = h.worker.post(Event::Press { node: 2 }).unwrap();
+    barrier(&h.worker);
+    assert_eq!(h.worker.drain().revision_through, first);
+    assert!(!h.worker.is_settled());
+    h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(h.worker.drain().revision_through, second);
+    assert!(h.worker.is_settled());
+}
+
+#[test]
+fn sibling_wakes_an_idle_owner_without_overwriting_an_unread_frame() {
+    let h = harness(1, false, Seed::None);
+    for value in [1, 2] {
+        h.sibling
+            .send(Revision {
+                utf8: vec![value],
+                ..Revision::default()
+            })
+            .unwrap();
+        h.worker.mailbox().request_revision();
+        if value == 1 {
+            h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+    }
+    assert_eq!(h.worker.drain().revision.unwrap().unwrap().utf8, [1]);
+    h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(h.worker.drain().revision.unwrap().unwrap().utf8, [2]);
+    assert!(h.log.try_recv().is_err());
+}
+
 fn barrier(w: &Worker<Probe>) {
     w.turns(0).unwrap();
 }
@@ -281,15 +344,27 @@ fn bounded(seed: Seed) -> bool {
     h.worker.post(Event::Back).unwrap();
     h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     let first = h.worker.post(Event::Press { node: 1 }).unwrap();
+    let reserved = h
+        .worker
+        .resize_with_insets(viewport(2), SafeAreaInsets::default());
     let second = h.worker.post(Event::Press { node: 2 }).unwrap();
     let start = Instant::now();
     let full = h.worker.post(Event::Press { node: 3 });
+    let page = h.worker.set_window_page(false, true, 1);
+    let dialogs = h.worker.set_presented_dialogs(vec![1]);
+    let insets = h
+        .worker
+        .resize_with_insets(viewport(3), SafeAreaInsets::default());
     let elapsed = start.elapsed();
     h.release.send(()).unwrap();
     barrier(&h.worker);
     let notifications = h.worker.drain().notifications;
     let log: Vec<_> = h.log.try_iter().collect();
-    full == Err(Verdict::QueueFull)
+    reserved == Err(Verdict::QueueFull)
+        && full == Err(Verdict::QueueFull)
+        && page == Err(Verdict::QueueFull)
+        && insets == Err(Verdict::QueueFull)
+        && dialogs == Err(Verdict::QueueFull)
         && elapsed < Duration::from_millis(5)
         && log == ["Back", "Press { node: 1 }", "Press { node: 2 }"]
         && [first, second].iter().all(|s| {
@@ -314,7 +389,7 @@ fn schedules() -> Vec<Vec<u64>> {
             (0..16)
                 .map(|_| {
                     rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    (rng >> 32) % 4
+                    (rng >> 32) % 5
                 })
                 .collect()
         })
@@ -335,7 +410,7 @@ fn generated_schedules_are_distinct_and_cover_all_adjacent_calls() {
         pairs.contains(&(0, 2)),
         "a post immediately followed by acknowledgement"
     );
-    assert_eq!(pairs.len(), 16);
+    assert_eq!(pairs.len(), 25);
 }
 fn ordered(seed: Seed) -> bool {
     let h = harness(128, true, seed);
@@ -362,9 +437,27 @@ fn ordered(seed: Seed) -> bool {
                     h.worker.acknowledge(ack(i as u64)).unwrap();
                     expected.push(format!("ack {i}"));
                 }
+                3 => {
+                    let key = i % 2 == 0;
+                    h.worker.set_window_page(key, !key, i as u16).unwrap();
+                    expected.push(format!("page {key} {} {i}", !key));
+                    h.worker.set_presented_dialogs(vec![i, i + 1]).unwrap();
+                    expected.push(format!("dialogs [{i}, {}]", i + 1));
+                }
                 _ => {
                     h.worker.resize(viewport(i)).unwrap();
                     expected.push(format!("resize {i}"));
+                    let top = i + 1;
+                    h.worker
+                        .resize_with_insets(
+                            viewport(i),
+                            SafeAreaInsets {
+                                top: top as f32,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    expected.push(format!("insets {i} {top}"));
                 }
             }
         }
@@ -533,7 +626,7 @@ fn drain_race(seed: Seed) -> bool {
                 slow: false,
                 retry_due: true,
                 queued: None,
-                revision: None,
+                revisions: channel().1,
                 _local: std::rc::Rc::new(()),
             }
         },
@@ -755,9 +848,82 @@ fn worker_shutdown_polls_engine_retire_step_to_completion() {
     assert_eq!(observed.load(Ordering::SeqCst), 4);
 }
 
+fn motion(generation: u32, revision: u64, offset: f64) -> Event {
+    let target = exact_scene::Target::new(revision, 7, 1);
+    let (record, value) = scroll_observation(1, generation, target, offset, 900., false);
+    Event::Observed { record, value }
+}
+
+#[test]
+fn scroll_coalesce_keeps_publication_generations_apart() {
+    let h = harness(4, true, Seed::None);
+    h.worker.post(Event::Back).unwrap();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    let first = h.worker.post_scroll_coalesced(motion(2, 5, 10.)).unwrap();
+    let newer = h.worker.post_scroll_coalesced(motion(2, 6, 20.)).unwrap();
+    let stale = h.worker.post_scroll_coalesced(motion(1, 5, 30.)).unwrap();
+    let older = h.worker.post_scroll_coalesced(motion(1, 4, 35.));
+    let full = h.worker.post_scroll_coalesced(motion(3, 7, 40.));
+    h.worker.acknowledge(ack(6)).unwrap();
+    h.release.send(()).unwrap();
+    barrier(&h.worker);
+    assert_eq!(newer, first);
+    assert_ne!(stale, newer, "a stale generation replaced live motion");
+    assert_eq!(older, Err(Verdict::QueueFull));
+    assert_eq!(full, Err(Verdict::QueueFull));
+    assert_eq!(
+        h.log.try_iter().collect::<Vec<_>>(),
+        [
+            "Back".into(),
+            format!("{:?}", motion(2, 6, 20.)),
+            format!("{:?}", motion(1, 5, 30.)),
+            "ack 6".into()
+        ]
+    );
+}
+
+#[test]
+fn scroll_coalesce_refused_time_keeps_the_last_accepted_sample() {
+    let (release, wait) = channel();
+    let (tx, log) = channel();
+    let times = Mutex::new([10., 11., f64::NAN].into_iter());
+    let worker = Worker::start_with_clock(
+        2,
+        move || {
+            wait.recv_timeout(Duration::from_secs(2)).unwrap();
+            Probe {
+                log: tx,
+                _log_rx: None,
+                entered: channel().0,
+                release: channel().1,
+                slow: false,
+                retry_due: false,
+                queued: None,
+                revisions: channel().1,
+                _local: std::rc::Rc::new(()),
+            }
+        },
+        || {},
+        move || times.lock().unwrap().next().unwrap(),
+        |probe, event, at| probe.record(format!("{at} {event:?}")),
+    )
+    .unwrap();
+    let first = worker.post_scroll_coalesced(motion(1, 1, 10.)).unwrap();
+    let newer = worker.post_scroll_coalesced(motion(1, 2, 20.)).unwrap();
+    let refused = worker.post_scroll_coalesced(motion(1, 3, 300.));
+    release.send(()).unwrap();
+    barrier(&worker);
+    assert_eq!(newer, first);
+    assert_eq!(refused, Err(Verdict::AppRefused));
+    assert_eq!(
+        log.try_iter().collect::<Vec<_>>(),
+        [format!("11 {:?}", motion(1, 2, 20.))]
+    );
+}
+
 #[test]
 fn scroll_coalesce_merges_only_contiguous_tail_and_reserves_settlement() {
-    let h = harness(5, true, Seed::None);
+    let h = harness(7, true, Seed::None);
     let scroll_ev = |node: u32, offset: &str| {
         let value = offset.as_bytes().to_vec();
         Event::Observed {
@@ -792,13 +958,22 @@ fn scroll_coalesce_merges_only_contiguous_tail_and_reserves_settlement() {
     let s3 = h.worker.post_scroll_coalesced(scroll_ev(7, "300")).unwrap();
     assert_ne!(s3, s2, "must never coalesce across an intervening Press");
 
+    let mut end = scroll_ev(7, "310");
+    if let Event::Observed { record, .. } = &mut end {
+        record.phase = Phase::Completed as u32;
+    }
+    let boundary = h.worker.post_scroll_coalesced(end).unwrap();
+    let next = h.worker.post_scroll_coalesced(scroll_ev(7, "320")).unwrap();
+    assert_ne!(s3, boundary);
+    assert_ne!(boundary, next);
+
     // Settlement slot stays available even at the reserved capacity limit.
     h.worker.acknowledge(ack(1)).unwrap();
 
     h.release.send(()).unwrap();
     barrier(&h.worker);
     let got: Vec<String> = h.log.try_iter().collect();
-    assert_eq!(got.len(), 5);
+    assert_eq!(got.len(), 7);
     assert!(
         got[1].contains("[50, 48, 48]"),
         "expected coalesced 200: {}",
@@ -814,5 +989,142 @@ fn scroll_coalesce_merges_only_contiguous_tail_and_reserves_settlement() {
         "expected post-Press 300: {}",
         got[3]
     );
-    assert_eq!(got[4], "ack 1");
+    assert!(got[4].contains("[51, 49, 48]"));
+    assert!(got[5].contains("[51, 50, 48]"));
+    assert_eq!(got[6], "ack 1");
+}
+
+#[test]
+fn scroll_coalesce_preserves_completion_order_under_pressure() {
+    let h = harness(3, true, Seed::None);
+    let scroll = |completed| {
+        let (record, value) =
+            scroll_observation(1, 1, exact_scene::Target::new(1, 7, 1), 60., 90., completed);
+        Event::Observed { record, value }
+    };
+    h.worker.post(Event::Press { node: 99 }).unwrap();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.worker
+        .post_reserving_slot(Event::Press { node: 5 })
+        .unwrap();
+    h.worker.post_scroll_coalesced(scroll(true)).unwrap();
+    assert_eq!(
+        h.worker.post_scroll_coalesced(scroll(false)),
+        Err(Verdict::QueueFull)
+    );
+    h.release.send(()).unwrap();
+    barrier(&h.worker);
+    h.worker
+        .post_reserving_slot(Event::Press { node: 6 })
+        .unwrap();
+    h.worker.acknowledge(ack(1)).unwrap();
+    barrier(&h.worker);
+    let log: Vec<_> = h.log.try_iter().collect();
+    assert_eq!(log.len(), 5, "{log:?}");
+    assert!(log[2].contains(&format!("{:?}", b"60/90")), "{log:?}");
+    assert!(log[3].contains("Press { node: 6 }"), "{log:?}");
+    assert_eq!(log[4], "ack 1");
+}
+
+#[test]
+fn scroll_coalesce_bounds_the_completion_reserve_and_keeps_room_to_acknowledge() {
+    let h = harness(3, true, Seed::None);
+    let end = || {
+        let (record, value) =
+            scroll_observation(1, 1, exact_scene::Target::new(1, 7, 1), 60., 90., true);
+        Event::Observed { record, value }
+    };
+    h.worker.post(Event::Press { node: 99 }).unwrap();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.worker
+        .post_reserving_slot(Event::Press { node: 5 })
+        .unwrap();
+    for _ in 0..3 {
+        h.worker.post_scroll_coalesced(end()).unwrap();
+    }
+    assert_eq!(
+        h.worker.post_scroll_coalesced(end()),
+        Err(Verdict::QueueFull)
+    );
+    h.worker.acknowledge(ack(1)).unwrap();
+    h.release.send(()).unwrap();
+    barrier(&h.worker);
+    let log: Vec<_> = h.log.try_iter().collect();
+    assert_eq!(log.len(), 6, "{log:?}");
+    assert_eq!(log[5], "ack 1");
+}
+
+#[test]
+fn scroll_backpressure_wakes_after_a_quiet_turn() {
+    let h = harness(3, true, Seed::None);
+    h.worker.post(Event::Back).unwrap();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.worker
+        .post_reserving_slot(Event::Press { node: 5 })
+        .unwrap();
+    let motion = || {
+        let (record, value) =
+            scroll_observation(1, 1, exact_scene::Target::new(1, 7, 1), 60., 90., false);
+        Event::Observed { record, value }
+    };
+    let refused = h.worker.post_scroll_or_wake(motion());
+    let acked = h.worker.acknowledge(ack(7));
+    h.release.send(()).unwrap();
+    assert_eq!(refused, Err(Verdict::QueueFull));
+    assert!(acked.is_ok());
+    barrier(&h.worker);
+    assert_eq!(h.wakes.try_iter().count(), 1, "missing retry wake");
+    assert!(h.worker.drain().revision.unwrap().is_none());
+    h.worker.post_scroll_coalesced(motion()).unwrap();
+    barrier(&h.worker);
+    let log: Vec<_> = h.log.try_iter().collect();
+    assert_eq!(log.len(), 4, "{log:?}");
+    assert_eq!(log[2], "ack 7");
+    assert!(log[3].contains(&format!("{:?}", b"60/90")));
+    assert!(h.wakes.try_recv().is_err());
+
+    // A queue with only a settlement slot can never accept this motion.
+    let small = harness(1, false, Seed::None);
+    assert_eq!(
+        small.worker.post_scroll_or_wake(motion()),
+        Err(Verdict::QueueFull)
+    );
+    assert!(
+        small.worker.is_settled(),
+        "waiting forever for an input slot"
+    );
+}
+
+#[test]
+fn reply_backpressure_preserves_order_and_wakes_without_a_revision() {
+    let h = harness(4, true, Seed::None);
+    h.worker.post(Event::Back).unwrap();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut pending = (1..=4)
+        .map(|i| (i, Reply::Called(Ok(vec![i as u8]))))
+        .collect();
+    let result = h.worker.deliver_pending(&mut pending);
+    let settlement = h.worker.acknowledge(ack(7));
+    h.release.send(()).unwrap();
+    assert_eq!(result, Ok(()));
+    assert!(settlement.is_ok());
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending.front(), Some(&(3, Reply::Called(Ok(vec![3])))));
+    h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    barrier(&h.worker);
+    assert!(h.worker.drain().revision.unwrap().is_none());
+    h.worker.deliver_pending(&mut pending).unwrap();
+    assert!(pending.is_empty());
+    barrier(&h.worker);
+    assert_eq!(
+        h.log.try_iter().collect::<Vec<_>>(),
+        [
+            "Back",
+            "deliver 1",
+            "deliver 2",
+            "ack 7",
+            "deliver 3",
+            "deliver 4"
+        ]
+    );
 }

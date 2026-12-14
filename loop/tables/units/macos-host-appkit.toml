@@ -5,6 +5,7 @@ platform = "macos"
 package = "exact-macos"
 paths = [
     "host/macos",
+    "layout/corpus/data/flow-square.ttf",
     "apple",
     "engine",
     "scene",

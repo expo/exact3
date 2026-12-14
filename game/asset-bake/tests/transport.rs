@@ -1,7 +1,5 @@
-//! The transport measurement (LLP 1183.006 B5): a painted sheet and a pixel-art
-//! sheet, made here, as records under brotli against their PNG files. Ignored:
-//! it runs `brotli` and `python3` (for a PNG compressed by zlib at level 9, as a
-//! painting program writes one), and prints what it read.
+//! Transport measurements for baked pictures and sounds (LLP 1183.006 B3, B5).
+//! These run `brotli` and, for PNG compression at zlib level 9, `python3`.
 //!
 //! `cargo test --release -p exact-game-asset-bake --test transport -- --ignored --nocapture`
 
@@ -97,7 +95,47 @@ fn brotli(bytes: &[u8]) -> Option<usize> {
         .spawn()
         .ok()?;
     child.stdin.take()?.write_all(bytes).ok()?;
-    Some(child.wait_with_output().ok()?.stdout.len())
+    let result = child.wait_with_output().ok()?;
+    result.status.success().then_some(result.stdout.len())
+}
+
+/// Compare a chord and low-level noise. Time only the one-time decode into
+/// an existing buffer. The timings are observations and have no pass threshold.
+#[test]
+#[ignore = "requires the brotli command"]
+fn packed_pcm_under_brotli() {
+    use exact_game_asset::record;
+    use exact_game_core::math::sin;
+    use std::{hint::black_box, time::Instant};
+
+    let chord: Vec<_> = (0..48_000)
+        .map(|i| {
+            let t = std::f32::consts::TAU * i as f32 / 48_000.0;
+            ((sin(220.0 * t) + sin(277.0 * t) + sin(330.0 * t)) * 8000.0) as i16
+        })
+        .collect();
+    let mut mix = Mix(17);
+    let hiss = (0..48_000).map(|_| (mix.next() as i16) >> 5).collect();
+    for (name, pcm) in [("chord", chord), ("hiss", hiss)] {
+        let measure = |bytes: Vec<u8>| {
+            let size = brotli(&bytes).expect("run brotli -q 11");
+            let sound = record::sound(&bytes).unwrap();
+            let mut out = vec![0; sound.len()];
+            let start = Instant::now();
+            for _ in 0..100 {
+                sound.samples_into(black_box(&mut out)).unwrap();
+            }
+            let elapsed = start.elapsed() / 100;
+            assert_eq!(out, pcm);
+            (size, elapsed)
+        };
+        let raw = measure(record::write_sound(48_000, 1, &pcm));
+        let packed = measure(record::write_packed_sound(48_000, 1, &pcm));
+        println!("{name} (Brotli bytes, decode time) raw {raw:?}, packed {packed:?}");
+        if name == "chord" {
+            assert!(packed.0 < raw.0);
+        }
+    }
 }
 
 /// `bytes` under Python's zlib at level 9, or none.

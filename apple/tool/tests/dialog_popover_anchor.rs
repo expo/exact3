@@ -10,6 +10,9 @@
 //!    when no invoker view is available (never `host.bounds`).
 //! 3. Paired W1 negative control seeds restoring `sourceRect = host.bounds` MUST fail.
 
+#[path = "navigation/applier_helpers.rs"]
+mod applier_helpers;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -142,6 +145,15 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "-swift-version".to_owned(),
         "5".to_owned(),
     ];
+    for file in ["FieldCommands.swift", "ShareRequest.swift", "Share.swift"] {
+        args.push(
+            repo_root()
+                .join("apple/swift")
+                .join(file)
+                .display()
+                .to_string(),
+        );
+    }
     for f in files {
         args.push(f.to_str().unwrap().to_owned());
     }
@@ -211,10 +223,45 @@ final class Snapshot {
   }
 }
 
+struct ExactSceneAcknowledgement { var revision: UInt64 }
+typealias Receive = @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
+func takeFieldCommands(_ owner: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer, _ send: Receive) -> UInt32 {
+  send(context, 10, 77)
+  send(context, 12, 0x5c71)
+  send(context, 14, 78)
+  send(context, 15, 1)
+  return 1
+}
+func acknowledgeFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement,
+    _ context: UnsafeMutableRawPointer, _ send: Receive) -> UInt32 {
+  guard ack.revision == 2 else {return 0}
+  return takeFieldCommands(owner, context, send)
+}
+
+final class SharePicture: UIView {
+  var captures = 0
+  override func drawHierarchy(in rect: CGRect, afterScreenUpdates: Bool) -> Bool {
+    captures += 1
+    return super.drawHierarchy(in: rect, afterScreenUpdates: afterScreenUpdates)
+  }
+}
+
+final class ShareOwner: UIViewController {
+  var shares = [UIActivityViewController]()
+  override func present(_ vc: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+    guard let sheet = vc as? UIActivityViewController else {fatalError("unexpected presentation")}
+    shares.append(sheet)
+  }
+}
+
 final class SessionView: UIView {
+  var button: (UIViewController, UIBarButtonItem)?
+  func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? { id == 77 ? button : nil }
   var session: UnsafeMutableRawPointer? = nil
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  var departingLayers = Set<CALayer>()
+  lazy var dialogues = DialogHost(self)
   func worked(_ name: String, _ id: UInt32) {}
   func refuse(_ msg: String) {}
   @discardableResult func nativeInput(
@@ -267,6 +314,79 @@ struct DialogPopoverAnchorMain {
     snap.dialogs[4] = ExactSceneDialog(node: 4, kind: 1, commanded: 1, closedby: 1) // .pageSheet
     snap.dialogs[5] = ExactSceneDialog(node: 5, kind: 3, commanded: 1, closedby: 1) // .popover (off-screen invoker)
     host.snapshot = snap
+    do {
+      let child = ShareOwner()
+      rootVC.addChild(child)
+      child.view.frame = CGRect(x: 120, y: 36, width: 410, height: 320)
+      host.addSubview(child.view)
+      child.didMove(toParent: rootVC)
+      let control = UIButton(frame: CGRect(x: 48, y: 32, width: 44, height: 44))
+      let hero = SharePicture(frame: CGRect(x: 10, y: 96, width: 150, height: 64))
+      hero.backgroundColor = .red
+      child.view.addSubview(control)
+      child.view.addSubview(hero)
+      host.views[77] = control
+      host.views[78] = hero
+      let owner = UnsafeMutableRawPointer(bitPattern: 1)!
+      host.session = owner
+      check(!host.applyFieldCommands(owner, nil), "sharing cannot replace explicit focus")
+      check(child.shares.count == 1, "present from the invoking child")
+      let request = AppleShareDecoder.Request(origin: 77)
+      let presentation = UIViewController()
+      presentation.modalPresentationStyle = .popover
+      let anchor = presentation.popoverPresentationController!
+      request.anchor(anchor, in: child.view, source: control, button: nil)
+      check(anchor.sourceItem === control, "track the child control as its safe area moves")
+      let clipped = UIView(frame: CGRect(x: 0, y: 0, width: 80, height: 30))
+      clipped.clipsToBounds = true
+      child.view.addSubview(clipped)
+      clipped.addSubview(control)
+      let fallback = UIViewController()
+      fallback.modalPresentationStyle = .popover
+      let centered = fallback.popoverPresentationController!
+      let withoutPicture = AppleShareDecoder.Request(origin: 77, text: "Text")
+      check(withoutPicture.activity(in: host)?.0 === child, "center in the invoking controller")
+      request.anchor(centered, in: child.view, source: nil, button: nil)
+      check(centered.sourceView === child.view && centered.sourceRect.size == CGSize(width:1,height:1)
+        && centered.permittedArrowDirections.isEmpty, "offscreen control cannot anchor a share")
+      let visible = UIView(frame: CGRect(x: 620, y: 220, width: 84, height: 60))
+      host.addSubview(visible)
+      host.views[79] = visible
+      let choice = AppleShareDecoder.Request(origin: 77, pictures: [79])
+      check(choice.activity(in: host)?.0 === rootVC, "clipped control yields to the visible picture")
+      let old = child.view.frame
+      child.view.frame.origin.y = window.bounds.maxY + 40
+      let pair = AppleShareDecoder.Request(pictures: [78, 79])
+      visible.isHidden = true
+      let before = hero.captures
+      check(pair.activity(in: host) == nil && before > 0 && hero.captures == before,
+        "validate the whole request before capturing any picture")
+      visible.isHidden = false
+      check(pair.activity(in: host)?.0 === rootVC, "clipped child yields to a later visible picture")
+      child.view.frame = old
+      host.views[79] = nil
+      visible.removeFromSuperview()
+      let button = UIBarButtonItem()
+      host.button = (child, button)
+      host.views[77] = nil
+      host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 2))
+      check(child.shares.count == 2, "accepted revision presents once")
+      request.anchor(anchor, in: child.view, source: nil, button: button)
+      check(anchor.sourceItem === button, "use projected bar button")
+      hero.isHidden = true
+      host.applyFieldCommands(owner, nil)
+      check(child.shares.count == 2, "hidden picture refuses the entire request")
+      hero.isHidden = false
+      host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
+      check(child.shares.count == 2, "no partial request or stale delivery")
+      host.views[77] = nil
+      host.views[78] = nil
+      host.session = nil
+      host.button = nil
+      child.willMove(toParent: nil)
+      child.view.removeFromSuperview()
+      child.removeFromParent()
+    }
 
     let dialogs = DialogHost(host)
     let centerFallback = CGRect(x: host.bounds.midX, y: host.bounds.midY, width: 1, height: 1)
@@ -425,15 +545,22 @@ struct DialogPopoverAnchorMain {
 
 #[test]
 fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
+    let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
+    let anim_path = tmp.path().join("AnimHelpers.swift");
     let dialogs_path = tmp.path().join("Dialogs.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("dialog_anchor");
 
+    fs::write(
+        &anim_path,
+        applier_helpers::extract_applier_animation_helpers(&applier_src),
+    )
+    .unwrap();
     fs::write(&dialogs_path, &dialogs_src).unwrap();
     fs::write(&harness_path, ALERT_ANCHOR_HARNESS).unwrap();
-    compile_swift(&[&dialogs_path, &harness_path], &bin);
+    compile_swift(&[&anim_path, &dialogs_path, &harness_path], &bin);
 
     // Verify Dialogs.swift never attaches popoverPresentationController to `.alert` (`r.kind == 0`),
     // and never passes `host.bounds` as a popover `sourceRect`.
@@ -459,7 +586,10 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     let sheet_seed_path = tmp.path().join("DialogsSheetSeed.swift");
     let sheet_seed_bin = tmp.path().join("dialog_anchor_sheet_seed");
     fs::write(&sheet_seed_path, &sheet_seed_src).unwrap();
-    compile_swift(&[&sheet_seed_path, &harness_path], &sheet_seed_bin);
+    compile_swift(
+        &[&anim_path, &sheet_seed_path, &harness_path],
+        &sheet_seed_bin,
+    );
 
     // W1 seed 2: bypassing scrolled-off-screen invoker clipping MUST fail the off-screen check.
     let clip_seed_src = dialogs_src.replacen(
@@ -474,7 +604,10 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     let clip_seed_path = tmp.path().join("DialogsClipSeed.swift");
     let clip_seed_bin = tmp.path().join("dialog_anchor_clip_seed");
     fs::write(&clip_seed_path, &clip_seed_src).unwrap();
-    compile_swift(&[&clip_seed_path, &harness_path], &clip_seed_bin);
+    compile_swift(
+        &[&anim_path, &clip_seed_path, &harness_path],
+        &clip_seed_bin,
+    );
 
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");

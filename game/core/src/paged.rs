@@ -364,32 +364,40 @@ impl<K: Data + Copy + Ord + 'static, V: Data + Copy + 'static> PagedMap<K, V> {
     pub fn changes(&self, before: &Self, mut visit: impl FnMut(K)) {
         self.check();
         before.check();
-        let mut keys = Vec::new();
-        match (&self.rows, &before.rows) {
-            (Some(rows), Some(was)) => rows.changes(was, |i| {
-                for row in [rows.get(i), was.get(i)].into_iter().flatten() {
-                    keys.push(row.key);
-                }
-            }),
-            _ if self.fault_is(7) => keys.extend(self.iter().chain(before.iter()).map(|e| *e.0)),
-            _ => self
-                .index
-                .changes(&before.index, self.fault_is(10), &mut |key| keys.push(*key)),
-        }
-        keys.sort_unstable();
-        keys.dedup();
         let (mut a, mut b) = (Writer::new(), Writer::new());
-        for key in keys {
+        let mut compare = |now: Option<Entry<K, V>>, was: Option<Entry<K, V>>| {
             #[cfg(debug_assertions)]
             self.work().add(exact_game_store::Count::RowMarksProbed, 1);
             a.clear();
             b.clear();
-            let (now, was) = (self.stored(&key), before.stored(&key));
             now.encode(&mut a);
             was.encode(&mut b);
             if self.fault_is(4) || self.fault_is(6) || a.as_bytes() != b.as_bytes() {
-                visit(now.or(was).map_or(key, |entry| entry.key));
+                visit(now.or(was).unwrap().key);
             }
+        };
+        if Self::SET {
+            let walk_all =
+                self.fault_is(7) || (self.fault_is(10) && self.depth() != before.depth());
+            let entry =
+                |key: Option<K>, unit| key.zip(unit).map(|(key, value)| Entry { key, value });
+            self.index
+                .changes(&before.index, !walk_all, &mut |now, was| {
+                    compare(entry(now, self.unit), entry(was, before.unit));
+                });
+            return;
+        }
+        let (rows, was) = (self.rows(), before.rows());
+        let mut keys = Vec::new();
+        rows.changes(was, |i| {
+            for row in [rows.get(i), was.get(i)].into_iter().flatten() {
+                keys.push(row.key);
+            }
+        });
+        keys.sort_unstable();
+        keys.dedup();
+        for key in keys {
+            compare(self.stored(&key), before.stored(&key));
         }
     }
     /// The first differing key in canonical order; retained rows skip shared subtrees.

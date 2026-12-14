@@ -43,7 +43,7 @@ function windowRows(node,row){
   }
   if(state.next===rows)return;
   const before=state.next||[],keys=state.keys,changed=[];
-  /*control.discover-open*/for(let i=0;i<rows.length;i++){
+  /*control.discover-open*/for(let i=/*control.discover-start*/0;i<rows.length;i++){
     /*control.work-discover*/
     if(keys.get(rows[i].key)!==i)changed.push(i);
   }

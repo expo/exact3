@@ -18,7 +18,7 @@ async function capture(seed = '') {
   const run = new Function('counts', 'output', 'recordedFrame', 'crypto', `
     const wasm = { output_arena_len: () => 64 }, pointer = 0;
     const BRIDGE = false; let submission = 0n, growAfterSubmit = false;
-    let suspended = false, recovering = false, repaint = false, losses = 0;
+    let held = true, suspended = false, recovering = false, repaint = false, losses = 0;
     const away = false, attend = () => {}, current = () => {}, submitFrame = () => {}, drain = async () => true, invoke = () => {};
     const decodeReport = () => ({}), state = () => ({ hash: '' });
     ${draw}

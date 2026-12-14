@@ -287,6 +287,33 @@ fn a_spent_commit_refusal_completes_the_app_call_probes() {
 }
 
 #[test]
+fn a_tail_failure_guard_names_its_witness() {
+    use crate::failure_view::{witness, Target};
+    let source = r#"component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  view:
+    column:
+      if pendingMore(feed):
+        text "Loading" testId="waiting"
+      if failedMore(feed):
+        text "Try again" testId="tail"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let head = Target::of(&plan, "feed").unwrap();
+    let tail = Target::Tail(0);
+    assert_eq!(witness(&plan, head), None);
+    assert_eq!(witness(&plan, tail).as_deref(), Some("tail"));
+    let head_only = source.replace("failedMore", "failed").replace("tail", "head");
+    let plan = contract::compile(&head_only).unwrap();
+    assert_eq!(witness(&plan, head).as_deref(), Some("head"));
+    assert_eq!(witness(&plan, tail), None);
+}
+
+#[test]
 fn a_shared_failure_view_reads_the_callers_guard_and_names_its_own_id() {
     let dir = replay::Dir(replay::fresh().unwrap());
     let app = dir.0.join("app.contract");

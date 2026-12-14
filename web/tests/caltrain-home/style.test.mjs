@@ -19,10 +19,13 @@ for (const mode of ['release', 'development']) {
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(site.url.href);
       expect(await color(page)).toBe(await color(cold));
+      const scroll = await page.getByTestId('sky').elementHandle();
       await page.getByTestId('sky-toggle').click();
       expect(await color(page)).not.toBe('rgb(5, 8, 26)');
+      expect(await scroll.evaluate(el => el.isConnected && el.dataset.testid)).toBe('plain-scroll');
       await page.getByTestId('sky-toggle').click();
       expect(await color(page)).toBe('rgb(5, 8, 26)');
+      expect(await scroll.evaluate(el => el.isConnected && el.dataset.testid)).toBe('sky');
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

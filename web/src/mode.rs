@@ -82,6 +82,13 @@ pub(crate) fn folded(plan: &Plan, site: NodesId) -> Option<u32> {
     })
 }
 
+pub(crate) fn control_tuples(plan: &Plan, site: NodesId) -> Tuples {
+    folded(plan, site).map_or_else(
+        || (0..bridge::tuples(plan)).collect(),
+        |tuple| [tuple].into(),
+    )
+}
+
 pub(crate) fn has_pin(plan: &Plan, site: NodesId) -> bool {
     style(plan, &plan.node(site), StyleId::Mode).is_some()
 }
@@ -207,6 +214,13 @@ pub(crate) fn read(
     }
     let previous = bridge::set_tuple(tuple);
     let (result, names) = exact_kernel_style::style::theme::recorded(|| {
+        if b.id == StyleId::Rotate as u16 {
+            let axis = BindingsRow {
+                id: StyleId::RotateAxis as u16,
+                ..*b
+            };
+            bridge::set_binding_style(&mut style, &axis, value, plan)?;
+        }
         bridge::set_binding_style(&mut style, b, value, plan)
     });
     bridge::set_tuple(previous);
@@ -237,10 +251,20 @@ pub(crate) struct Ink {
 }
 
 pub(crate) fn style(plan: &Plan, node: &exact_plan::NodesRow, id: StyleId) -> Option<BindingsRow> {
+    style_binding(plan, node, id).map(|binding| plan.binding(binding))
+}
+
+pub(crate) fn style_binding(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    id: StyleId,
+) -> Option<exact_plan::BindingsId> {
     node.bindings
         .iter()
-        .map(|b| plan.binding(b))
-        .filter(|b| b.kind == BindingKind::Style && b.id == id as u16)
+        .filter(|binding| {
+            let b = plan.binding(*binding);
+            b.kind == BindingKind::Style && b.id == id as u16
+        })
         .last()
 }
 

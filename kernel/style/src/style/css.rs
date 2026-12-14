@@ -61,6 +61,7 @@ pub fn dimension_into(out: &mut String, dimension: &Dimension) {
 /// Returns `false` when `unit` is not emitted in the caller's mode.
 pub fn relative_into(out: &mut String, unit: Unit, value: f32, hairline: Option<&str>) -> bool {
     match unit {
+        Unit::FontMath(expr) => expr.css(out),
         Unit::Rem => {
             number_into(out, value);
             out.push_str("rem");

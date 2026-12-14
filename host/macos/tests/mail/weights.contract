@@ -1,0 +1,31 @@
+component App:
+  state titles = ["Inbox", "Archive", "Unread", "Conversations", "Beautiful", "Follow Up", "Reminders", "Primary", "Later", "Everything", "Important", "Receipts", "Documents", "Messages", "Snoozed", "Starred", "Settings", "Updates", "Files", "All Mail", "Drafts", "Sent", "Trash", "Compose"]
+  state rows = range(80)
+  state heavy = false
+  state offset = 1.0
+  action shift:
+    offset = offset == 1 ? 1.25 : 2.25
+  action toggle:
+    heavy = !heavy
+  view:
+    column width="100%" height="100%":
+      row width=220 height=36 margin-top=offset:
+        box width=(heavy ? 1.25 : 1) height=36
+        row width=150 height=36 background-color="#ddeeff":
+          row width=120 height=36 background-color="#bcddef" testId="panel":
+            box width=3.25 height=36
+            button press=shift margin-top=3.25 testId="chip" width=40.25 height=32 background-color="#0066cc":
+              text "Go"
+            box width=1 height=32 background-color="#ff8888" testId="edge"
+        svg width=24 height=24 viewBox="0 0 24 24" stroke="currentColor" stroke-width=2 fill="none" testId="plus" aria-label="Add":
+          path d="M12 5v14M5 12h14"
+        image "symbol:sf/star.fill" width=24 height=24 aria-label="Favorite" testId="star"
+      button press=toggle testId="switch":
+        text (heavy ? "Regular" : "Heavy") testId="caption"
+      row width=(heavy ? 357 : 2200) flex-wrap="wrap" gap=5 testId="bar":
+        for name in titles key=name:
+          text name font-size=13 font-weight=(heavy ? 650 : 425) flex-shrink=0
+      list virtualized=true width="100%" height=200 testId="rows":
+        for i in rows key=i:
+          row height=40:
+            text "Conversations" font-size=22 font-weight=(heavy ? 501 : 502) font-style="italic" testId=`title-${i}`

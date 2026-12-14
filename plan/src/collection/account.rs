@@ -297,8 +297,7 @@ impl Plan {
                     break;
                 };
                 let read = match (op, op.operands()) {
-                    // A refresh asks for a new answer and reads none.
-                    (Opcode::Refresh, _) => continue,
+                    (Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource, _) => continue,
                     (_, [Operand::Idx("resources")]) => word(bytes, pc + 1) as usize,
                     (_, [Operand::Idx("derives")]) => derives + word(bytes, pc + 1) as usize,
                     (Opcode::LoadSlot, _) => slots + word(bytes, pc + 1) as usize,
@@ -330,6 +329,11 @@ impl Plan {
             {
                 edges(i, self.arg(arg).expr, None);
             }
+        }
+        for pages in &self.resource_pages {
+            let i = pages.resource.0 as usize;
+            edges(i, pages.query_key_expr, None);
+            edges(i, pages.next_expr, None);
         }
         for (i, row) in self.derives.iter().enumerate() {
             edges(derives + i, row.body, row.owner);

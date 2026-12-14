@@ -1,6 +1,6 @@
 //! The compiler's map names authored locations, not generated names or runtime text.
-use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_plan::Plan;
 use serde_json::Value as Json;
 use std::{path::PathBuf, process::Command};
@@ -1381,4 +1381,99 @@ fn a_development_compile_inside_a_verification_publish_keeps_its_caller_records(
     assert_eq!(inside, Some(outside.caller_record_count()));
     let (_, after) = contract::compile_path_mapped(&entry).unwrap();
     assert_eq!(after.caller_record_count(), outside.caller_record_count());
+}
+
+fn shared_head(heading: bool) {
+    let app = App::new(if heading {
+        "inline-head"
+    } else {
+        "shared-head"
+    });
+    let entry = app.write(
+        "app.contract",
+        &format!(
+            r#"component App:
+  view:
+    column:
+      Card(title="one")
+      Card(title="two")
+
+component Card:
+  props:
+    title: string
+  view:
+    column:
+      Head(label=title)
+      Head(label=`second-${{title}}`)
+
+component Head:
+  props:
+    label: string
+  view:
+    text label testId=label{}
+"#,
+            if heading {
+                " role=\"heading\" aria-level=2"
+            } else {
+                ""
+            }
+        ),
+    );
+    let (plan, sites) = contract::compile_path_mapped(&entry).unwrap();
+    assert_eq!(
+        plan.encode(),
+        contract::compile_path(&entry).unwrap().encode()
+    );
+    let map: Json = serde_json::from_str(&sites.json(&plan.encode())).unwrap();
+    let costs = sites.component_costs();
+    for component in ["Card", "Head"] {
+        assert_eq!(
+            costs.iter().find(|c| c.0 == component).unwrap().1,
+            2,
+            "{component}"
+        );
+    }
+    let nodes: Vec<_> = map["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["line"] == 19)
+        .collect();
+    assert_eq!(nodes.len(), if heading { 2 } else { 1 });
+    assert!(nodes.iter().all(|n| n["component"] == "Head"), "{nodes:?}");
+    for (index, node) in nodes.iter().enumerate() {
+        let chain = node["chain"].as_array().unwrap();
+        if heading {
+            assert_eq!(chain.len(), 1);
+            assert_eq!(chain[0]["component"], "Card");
+            assert_eq!(chain[0]["line"], 12 + index);
+        } else {
+            assert!(chain.is_empty());
+        }
+    }
+    let mut uses: Vec<_> = map["component_uses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["line"].as_u64().unwrap())
+        .collect();
+    uses.sort_unstable();
+    assert_eq!(
+        uses,
+        if heading {
+            vec![4, 5]
+        } else {
+            vec![4, 5, 12, 13]
+        }
+    );
+}
+
+#[test]
+fn shared_parent_preserves_its_two_inlined_child_calls() {
+    shared_head(true);
+}
+
+#[test]
+fn shared_parent_names_its_shared_child_declaration() {
+    shared_head(false);
 }

@@ -1,4 +1,4 @@
-//! Apply the parser's repairs to a source file, retaining its comments and layout.
+//! Apply migration repairs to a source file, retaining its comments and layout.
 
 use std::process::ExitCode;
 
@@ -22,7 +22,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match contract_syntax::migrate::migrate(&before) {
+    match contract::CompileSession::new().migrate_path_source(input.as_ref(), &before) {
         Ok(after) => {
             if before != after {
                 if let Err(e) = std::fs::write(input, after) {
@@ -31,7 +31,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
                 }
                 println!("{input}: migrated retired spellings");
             } else {
-                println!("{input}: no retired spellings");
+                println!("{input}: no automatic migration edits");
             }
             ExitCode::SUCCESS
         }

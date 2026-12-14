@@ -5,6 +5,7 @@
 
 const WGSL_MARKERS: &[&str] = &[
     "struct PostPayload",
+    "var scene_filter: sampler",
     "post_srgb_to_linear",
     "post_linear_to_srgb",
     "fn effect(colour: vec4f",
@@ -86,7 +87,20 @@ fn release_post_binary_links_zero_naga_and_zero_wgsl() {
     write_if_changed(scratch.join("Cargo.lock"), &lock_bytes);
     write_if_changed(
         src_dir.join("main.rs"),
-        b"use exact_game_post::{post, AmbientOcclusion, Bloom};\nuse exact_game_render_core::Renderer;\nfn main() {\n    let mut r = Renderer::new(Default::default(), 1, 1);\n    r.record_selections().unwrap();\n    r.add(post!(lit; builtins, AmbientOcclusion, Bloom));\n    std::hint::black_box(r.selections().len());\n}\n",
+        br#"use exact_game_post::{post, AmbientOcclusion, Bloom, ScaledScene};
+use exact_game_render_core::Renderer;
+
+fn main() {
+    let mut lit = Renderer::new(Default::default(), 1, 1);
+    lit.record_selections().unwrap();
+    lit.add(post!(lit; builtins, AmbientOcclusion, Bloom));
+    std::hint::black_box(lit.selections());
+    let mut scaled = Renderer::new(Default::default(), 1, 1);
+    scaled.record_selections().unwrap();
+    scaled.add(ScaledScene::default());
+    std::hint::black_box(scaled.selections());
+}
+"#,
     );
     let map_path = target_dir.join("probe.map");
     #[cfg(target_os = "macos")]

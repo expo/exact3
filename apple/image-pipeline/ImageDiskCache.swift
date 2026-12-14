@@ -505,42 +505,13 @@ final class ImageDiskCache: @unchecked Sendable {
   static func decodeImage(_ source: CGImageSource?, limit: (CGSize) -> CGFloat) throws
     -> (CGImage, CGSize)
   {
-    guard let source,
-      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-      let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
-      let height = props[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
-    else {
-      throw NSError(domain: "image header cannot be decoded", code: 1)
-    }
-    let orientation = (props[kCGImagePropertyOrientation] as? Int) ?? 1
-    let natural =
-      orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-    guard
-      let cg = CGImageSourceCreateThumbnailAtIndex(
-        source, 0,
-        [
-          kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceCreateThumbnailWithTransform: true,
-          kCGImageSourceShouldCacheImmediately: true,
-          kCGImageSourceThumbnailMaxPixelSize: limit(natural),
-        ] as CFDictionary)
-    else {
-      throw NSError(domain: "image pixels cannot be decoded", code: 1)
-    }
-    return (cg, natural)
+    try ImagePixels.decode(source, limit: limit)
   }
 
   static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
     -> LoadedImage
   {
-    let source = CGImageSourceCreateWithData(
-      data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
-    let (cg, natural) = try decodeImage(source) { natural in
-      let x = pixels.width / natural.width
-      let y = pixels.height / natural.height
-      let factor = fit == 4 ? 1 : min(1, fit == 2 || fit == 5 ? min(x, y) : max(x, y))
-      return max(1, ceil(max(natural.width, natural.height) * factor))
-    }
+    let (cg, natural) = try ImagePixels.decode(data, pixels: pixels, fit: fit)
     if fit == 4 {
       let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
       let boxW = max(1, pixels.width.isFinite ? pixels.width : 1)

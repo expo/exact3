@@ -330,7 +330,8 @@ pub(super) fn split_drafts(
             && plan.str(plan.routes[index].pattern) == url
         {
             let shell = format!("routes/{index}.html");
-            let code = emit_dynamic(true)?;
+            let mut code = emit_dynamic(true)?;
+            cold::attach_stack(plan, index, runner.as_ref(), &mut code, true, false)?;
             carries_timers |= !timers.is_empty();
             outcome.shells.push((file.clone(), shell.clone()));
             files.insert(shell.clone(), original.clone().into_bytes());
@@ -345,7 +346,15 @@ pub(super) fn split_drafts(
             query_shells.insert(url.as_str(), (shell, exact_rows.len()));
             exact_rows.push(serde_json::json!({"url":url,"document":file,"head_path":false}));
         }
-        if let Some(code) = script {
+        if let Some(mut code) = script {
+            cold::attach_stack(
+                plan,
+                index,
+                runner.as_ref(),
+                &mut code,
+                dynamic_url,
+                literal_build,
+            )?;
             carries_timers |= !timers.is_empty();
             // A dynamic URL prelude or split paint sheet already installs pane visibility rules.
             let needs_cover = joined
@@ -411,6 +420,7 @@ pub(super) fn split_drafts(
             plan.fetches.is_empty(),
         )?;
         let kernel = chunk(&mut region_files, &continuation);
+        let capture = cold::capture(plan)?;
         let load = |press: Option<&PressRows>, integrity: bool| {
             let manifest = if press.is_none() {
                 full_manifest.get_or_init(|| navigation_manifest(plan, &paths))
@@ -426,6 +436,7 @@ pub(super) fn split_drafts(
                 redirects,
                 literal_build,
                 integrity,
+                &capture,
             )
         };
         let url_module = if let Some(url) = shared_url {

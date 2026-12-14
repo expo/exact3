@@ -952,13 +952,21 @@ where
         }
     }
 
+    pub(crate) fn allows_traversal(&self, node: u32) -> bool {
+        self.companion
+            .nodes
+            .get(&node)
+            .is_none_or(|m| !m.negative_tab_index)
+    }
+
     fn reconcile_focus(&mut self) {
-        let order = self.focusable_order();
+        let mut order = self.focusable_order();
         if let Some(cur) = self.focus {
             if order.contains(&cur) {
                 return;
             }
         }
+        order.retain(|&node| self.allows_traversal(node));
         self.focus = order
             .iter()
             .copied()

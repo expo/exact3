@@ -83,6 +83,13 @@ pub fn parse_f32(s: &str) -> Result<f32, ParseFloatError> {
     parse(s.as_bytes(), &F32).map(|bits| f32::from_bits(bits as u32))
 }
 
+/// The nearest signed hundredth of a percentage point that round-trips to the stored percent.
+pub fn roundtrip_basis_points(percent: f32) -> Option<i32> {
+    let scaled = f64::from(percent) * 100.;
+    let points = (scaled + 0.5_f64.copysign(scaled)) as i32;
+    ((f64::from(points) / 100.) as f32 == percent).then_some(points)
+}
+
 /// `"125%"` as `1.25`: a percentage above 0 in CSS's number syntax
 /// (`[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?%`), so a runner and a page read the
 /// same text the same way (LLP 1121 D6's `setRootFontSize("125%")`).

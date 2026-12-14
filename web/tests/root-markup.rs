@@ -75,6 +75,41 @@ fn constant_markdown_lowers_to_existing_rows() {
 }
 
 #[test]
+fn fixed_markdown_keeps_its_formatting_on_an_interactive_page() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        root().join("apps/hello/app.json"),
+        dir.path().join("app.json"),
+    )
+    .unwrap();
+    let source = r#"component Reader:
+  state dish = "Lunch"
+  derive title = `**${dish}**`
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text title markup="markdown"
+      button press=add:
+        text `${count}`
+"#;
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    for development in [false, true] {
+        let out = dir.path().join(if development { "dev" } else { "release" });
+        let result = exact_static_web::build(&exact_static_web::Build {
+            app: dir.path().into(),
+            out: out.clone(),
+            development,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(html.contains("font-weight:700;\">Lunch</span>"), "{html}");
+    }
+}
+
+#[test]
 fn seeded_mutable_markdown_refuses_before_publication() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(
@@ -82,25 +117,46 @@ fn seeded_mutable_markdown_refuses_before_publication() {
         dir.path().join("app.json"),
     )
     .unwrap();
-    std::fs::write(dir.path().join("app.contract"),"component Reader\n  state source = \"initial\"\n  action change\n    source = \"changed\"\n  view\n    column\n      text source markup=\"markdown\"\n      button press=change\n        text \"Change\"\n").unwrap();
-    for development in [false, true] {
-        let out = dir.path().join("site");
-        let result = exact_static_web::build(&exact_static_web::Build {
-            app: dir.path().into(),
-            out: out.clone(),
-            development,
-            fragment: None,
-        });
-        assert_eq!(result.exit_code, 1);
-        assert_eq!(result.findings.len(), 1);
-        let finding = &result.findings[0];
-        assert_eq!(finding.id, "web.static-required");
-        assert_eq!(
-            finding.message,
-            "`markup=\"markdown\"` on static web renders at build time from constant text or a static `data`/baked resource field; it cannot read mutable state"
+    for (name, state, write) in [
+        (
+            "button",
+            "state source = \"initial\"",
+            "source = \"changed\"",
+        ),
+        (
+            "persisted",
+            "state source = \"initial\" persist",
+            "n = n + 1",
+        ),
+    ] {
+        let source = format!(
+            "component Reader:\n  {state}\n  state n = 0\n  action change:\n    {write}\n  view:\n    column:\n      text source markup=\"markdown\"\n      button press=change:\n        text `Change ${{n}}`\n"
         );
-        assert_eq!(finding.range.as_ref().unwrap().line, 7);
-        assert!(!out.exists());
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        for development in [false, true] {
+            let out = dir.path().join(format!("{name}-{development}"));
+            let result = exact_static_web::build(&exact_static_web::Build {
+                app: dir.path().into(),
+                out: out.clone(),
+                development,
+                fragment: None,
+            });
+            assert_eq!(result.exit_code, 1);
+            assert_eq!(result.findings.len(), 1);
+            let finding = &result.findings[0];
+            assert_eq!(finding.id, "web.static-required");
+            assert_eq!(
+                finding.message,
+                "`markup=\"markdown\"` on static web renders at build time from constant text or a static `data`/baked resource field; it cannot read mutable state"
+            );
+            assert_eq!(finding.range.as_ref().unwrap().line, 8);
+            assert!(finding.fixes[0].title.contains("typed text runs"));
+            assert_eq!(
+                finding.doc,
+                "web/AUTHORING.md#formatted-replies-and-ordered-history"
+            );
+            assert!(!out.exists());
+        }
     }
 }
 

@@ -555,8 +555,6 @@ component App
 
 #[test]
 fn visit_owned_route_resources_typed_path_queries_and_route_navigation() {
-    use exact_engine_api::Reply;
-
     let src = r#"
 routes nav:
   notes "/" NotesList:
@@ -638,6 +636,91 @@ component NoteDetail:
         "expected route resource state refusal, got: {err}"
     );
 
+    let subsection =
+        src.replace(
+            "  resource detail = oneNote(id) as shape Note else empty()\n",
+            "",
+        )
+        .replace(
+            "text detail.title testId=`note-title-${visitId}`",
+            "NoteSection(item=id, visit=visitId)",
+        ) + r#"
+component NoteSection:
+  props:
+    item: number
+    visit: string
+  resource detail = oneNote(item) as shape Note else empty()
+  view:
+    text detail.title testId=`note-title-${visit}`
+"#;
+    let use_site = "NoteSection(item=id, visit=visitId)";
+    let resource = "resource detail = oneNote(item) as shape Note else empty()";
+    for (bad, finding) in [
+        (
+            subsection.replace(use_site, &format!("if edit:\n        {use_site}")),
+            "syntax-child-request-place",
+        ),
+        (
+            subsection.replace(
+                use_site,
+                &format!("for row in [1, 2] key=row:\n        {use_site}"),
+            ),
+            "syntax-child-request-place",
+        ),
+        (
+            subsection.replace(resource, &format!("{resource} keep")),
+            "syntax-child-request-place",
+        ),
+        (
+            subsection
+                .replace(
+                    resource,
+                    "resource detail = oneNote(k) for k in [1, 2] key=k as shape Note",
+                )
+                .replace("text detail.title", "text \"A note\""),
+            "syntax-child-request-place",
+        ),
+        (
+            subsection.replace(
+                resource,
+                &format!("mutation saved as shape Note\n  {resource}"),
+            ),
+            "syntax-child-request-place",
+        ),
+        (
+            subsection
+                .replace("state draft", "state selection = 7\n  state draft")
+                .replace("NoteSection(item=id", "NoteSection(item=selection"),
+            "syntax-child-request-state",
+        ),
+    ] {
+        assert_eq!(contract::compile(&bad).unwrap_err().id, finding);
+    }
+    for app in [src, subsection.as_str()] {
+        exercise_visits(app);
+    }
+    let siblings = subsection.replace(
+        use_site,
+        &format!("{use_site}\n      NoteSection(item=(id + 1), visit=`${{visitId}}-next`)"),
+    );
+    let mut engine = visit_engine(&siblings);
+    engine.open("/notes/4").unwrap();
+    let mut urls: Vec<_> = engine
+        .take_work()
+        .into_iter()
+        .map(|work| work.url)
+        .collect();
+    urls.sort();
+    assert_eq!(
+        urls,
+        [
+            "https://notes.example/notes/4",
+            "https://notes.example/notes/5"
+        ]
+    );
+}
+
+fn visit_engine(src: &str) -> CoreEngine {
     let plan = Plan::decode(&contract::compile(src).expect("compile").encode()).unwrap();
     let inputs = HostInputs {
         viewport: Viewport {
@@ -648,7 +731,13 @@ component NoteDetail:
         platform: Box::new(Measured),
         column: Column::Web,
     };
-    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    CoreEngine::new(&plan, 1, inputs).unwrap()
+}
+
+fn exercise_visits(src: &str) {
+    use exact_engine_api::Reply;
+
+    let mut engine = visit_engine(src);
     assert_eq!(engine.open("/").unwrap(), "/");
     let r0 = engine.take_revision().unwrap().unwrap();
     ack(&mut engine, &r0);
@@ -760,6 +849,22 @@ component NoteDetail:
     ack(&mut engine, &r7);
     // New Visit 3 has fresh empty draft (Visit 1's "Draft 1" was retired)!
     assert_eq!(text_of(&mut engine, "note-draft-3"), "");
+
+    let back = find(&mut engine, "back-3");
+    assert_eq!(engine.post(Event::Press { node: back }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/");
+    assert_eq!(
+        engine.deliver(
+            &work3[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![],
+                body: br#"{"id":3,"title":"Retired"}"#.to_vec(),
+            }
+        ),
+        Verdict::Cancelled
+    );
 }
 
 #[test]

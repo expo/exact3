@@ -117,6 +117,52 @@ impl LookProvider for StubLookProvider {
 }
 
 #[test]
+fn seeded_abandoned_input_log_changes_replay_after_restore() {
+    let mut s = new_session();
+    s.save_checkpoint("start").unwrap();
+    s.press(Player(0), "right").unwrap();
+    s.step(5).unwrap();
+    let abandoned = s.input_log.clone();
+
+    s.restore_checkpoint("start").unwrap();
+    s.step(5).unwrap();
+    let replay = |s: &PlaytestSession<TestGame, TestAdapter>| {
+        exact_game_scenario::drive::<TestGame>(&s.export_drive_bytes().unwrap()).unwrap()[0].world
+    };
+    assert_eq!(replay(&s), s.world_hash());
+    s.input_log = abandoned;
+    assert_ne!(replay(&s), s.world_hash());
+}
+
+#[test]
+fn seeded_replacing_a_checkpoint_does_not_copy_recorded_payloads() {
+    let mut session = new_session();
+    let mut original = Vec::new();
+    for tick in 0..128 {
+        session.save_checkpoint("latest").unwrap();
+        let payload = vec![tick; 1024];
+        original.push(payload.as_ptr());
+        session.message(Player(0), "sample", payload).unwrap();
+        session.step(1).unwrap();
+    }
+    // Count retained allocations instead of timing the allocator.
+    let mut retained = 0;
+    for (index, input) in session.input_log.iter().enumerate() {
+        let exact_game_core::InputKind::Message(message) = &input.event.kind else {
+            panic!("expected a recorded message");
+        };
+        assert_eq!(input.enqueue, Tick(index as u64));
+        retained += usize::from(message.payload.as_ptr() == original[index]);
+    }
+    assert_eq!(retained, original.len());
+    session.restore_checkpoint("latest").unwrap();
+    assert_eq!(session.input_log.iter().count(), 127);
+    let bytes = session.export_capsule_bytes().unwrap();
+    let replay = session.replay_capsule_bytes(&bytes).unwrap();
+    assert_eq!(replay.final_hash, session.world_hash());
+}
+
+#[test]
 fn seeded_mid_drag_failure_restores_sim_and_preserves_delivery() {
     let mut s = new_session();
     let hash_before = s.world_hash();

@@ -1,0 +1,22 @@
+prepare = '''
+set -e
+work=${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}
+mkdir -p "$work/apps/web-fixture" "$work/contract/cli/tests" "$work/js/ibex/sdk-matrix"
+cp -R apps/web-fixture/data "$work/apps/web-fixture/"
+cp -R contract/cli/tests/bell contract/cli/tests/tide "$work/contract/cli/tests/"
+cp js/ibex/sdk-matrix/matrix.toml js/ibex/sdk-matrix/bundle.mjs js/ibex/sdk-matrix/bun.lock js/ibex/sdk-matrix/package.json "$work/js/ibex/sdk-matrix/"
+cd "$work/js/ibex/sdk-matrix"
+bun install --frozen-lockfile --ignore-scripts
+bun bundle.mjs "$work/bundles"
+'''
+check = 'S2_BUNDLES="$EXACT_HOURLY_PRODUCTS/bundles" cargo test --locked --release -p exact-js-ibex --test sdk_matrix_15 -- --ignored --exact pinned_sdk_matrix_on_ibex3 --nocapture'
+
+gate = false
+daily = true
+platform = "linux"
+
+package = "exact-js-ibex"
+paths = ["js/ibex", "js/ibex-compile", "apps/web-fixture/data", "contract/cli/tests/bell", "contract/cli/tests/tide"]
+requires = ["command -v bun"]
+
+reason = "Compare the fifteen pinned SDK bundles with the replay ledger. Build copies of the three local apps under their repository paths because those paths are part of the bundle digests."

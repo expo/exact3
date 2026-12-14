@@ -50,6 +50,13 @@ typedef struct {
     size_t touched_count;
     uint32_t press_calls;
     uint32_t last_pressed_node;
+    uint64_t change_revision;
+    uint32_t changes;
+    double latest;
+    uint32_t scroll_ends;
+    uint32_t renewed;
+    double scroll_offset;
+    double resting_offset;
     uint32_t ack_calls;
     uint64_t last_ack_revision;
     uint32_t dummy_side_row;
@@ -176,10 +183,36 @@ bool exact_session_acknowledge(void *s, const ExactSceneAcknowledgement *ack) {
 }
 bool exact_session_refuse(void *s, const ExactSceneAcknowledgement *ack) { (void)s; (void)ack; return true; }
 void exact_session_keep_turns(void *s) { (void)s; }
-bool exact_session_scrolled(void *s, uint64_t id, uint32_t g, const ExactSceneTarget *t, double o) { (void)s; (void)id; (void)g; (void)t; (void)o; return true; }
+uint64_t test_change_revision(void) { return g_scene.change_revision; }
+uint32_t test_changes(void) { return g_scene.changes; }
+double test_latest(void) { return g_scene.latest; }
+uint32_t test_scroll_ends(void) { return g_scene.scroll_ends; }
+double test_scroll_offset(void) { return g_scene.scroll_offset; }
+double test_resting_offset(void) { return g_scene.resting_offset; }
+bool exact_session_scrolled(void *s, uint64_t id, uint32_t g, const ExactSceneTarget *t, double o, double maximum, bool completed) {
+    (void)s; (void)id; (void)g;
+    if (t->node == 3) {
+        g_scene.change_revision = t->revision;
+        g_scene.changes++;
+        g_scene.latest = o;
+    }
+    if (t->node == 2) {
+        g_scene.scroll_offset = o;
+        if (completed) {
+            g_scene.resting_offset = o;
+            g_scene.scroll_ends++;
+        }
+    }
+    return true;
+}
 bool exact_session_scroll_quiet(void *s, uint32_t n, double *o, double *v) { (void)s; (void)n; (void)o; (void)v; return false; }
 void exact_session_scroll_interactive(void *s, bool a) { (void)s; (void)a; }
-void exact_session_take_renewed(void *s, void *ctx, void (*cb)(void *, uint32_t)) { (void)s; (void)ctx; (void)cb; }
+void test_renew_scroll(void) { g_scene.renewed = 2; }
+void exact_session_take_renewed(void *s, void *ctx, void (*cb)(void *, uint32_t)) {
+    (void)s;
+    if (g_scene.renewed) cb(ctx, g_scene.renewed);
+    g_scene.renewed = 0;
+}
 bool exact_session_live_clock(void *s, ExactNow n) { (void)s; (void)n; return true; }
 bool exact_session_deadline(void *s, double a, double *b, double *c) { (void)s; (void)a; (void)b; (void)c; return false; }
 bool exact_session_wake(void *s, double a) { (void)s; (void)a; return true; }
@@ -277,6 +310,29 @@ const HARNESS_SWIFT: &str = r#"
 import Foundation
 import UIKit
 
+@_silgen_name("test_change_revision")
+func test_change_revision() -> UInt64
+@_silgen_name("test_changes")
+func test_changes() -> UInt32
+@_silgen_name("test_latest")
+func test_latest() -> Double
+@_silgen_name("test_renew_scroll")
+func test_renew_scroll()
+@_silgen_name("test_scroll_ends")
+func test_scroll_ends() -> UInt32
+@_silgen_name("test_scroll_offset")
+func test_scroll_offset() -> Double
+@_silgen_name("test_resting_offset")
+func test_resting_offset() -> Double
+
+final class TestScroll: CompletionScroll {
+  override var animatingOffset: Bool { requestedAnimation }
+  var simulatedTrack = false
+  override var isTracking: Bool { simulatedTrack }
+  var simulatedDrag = false
+  override var isDragging: Bool { simulatedDrag }
+}
+
 @_silgen_name("test_scene_reset")
 func test_scene_reset()
 @_silgen_name("test_scene_set_node")
@@ -365,7 +421,7 @@ struct RowRasterHostSimTests {
     //   Row 50: disqualified by SceneTable.gesture on child (51)
     setNode(1, kind: .box, frame: CGRect(x: 0, y: 0, width: 390, height: 844), parent: -1)
     setNode(
-      2, kind: .box, flags: SceneFlag.scrolls,
+      2, kind: .box, flags: SceneFlag.scrolls | SceneFlag.scrollChanges | SceneFlag.scrollCompletion,
       frame: CGRect(x: 0, y: 0, width: 390, height: 844), parent: 1
     )
 
@@ -406,7 +462,9 @@ struct RowRasterHostSimTests {
     )
     test_scene_set_side_flags(51, false, true)
 
-    let allNodes: [UInt32] = [1, 2, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51]
+    setNode(3, kind: .box, flags: SceneFlag.scrolls | SceneFlag.scrollChanges, frame: .zero, parent: 1)
+    setNode(4, kind: .box, flags: SceneFlag.scrolls, frame: .zero, parent: 1)
+    let allNodes: [UInt32] = [1, 2, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51, 3, 4]
     allNodes.withUnsafeBufferPointer { ptr in
       test_scene_commit_revision(1, 1, ptr.baseAddress, ptr.count)
     }
@@ -483,6 +541,321 @@ struct RowRasterHostSimTests {
     check(tilesAfterReRaster.count == 2, "updated row 10 must re-rasterize off-main")
     let a11yUpdated = flattenAccessibilityLabels(view.accessibilityElements ?? [])
     check(a11yUpdated.contains { $0.label == "Updated Row Title" }, "re-rasterized row 10 must project updated accessibility label")
+
+    let saved = view.views[2]
+    let scroll = TestScroll(frame: window.bounds)
+    scroll.contentSize = CGSize(width: 390, height: 3000)
+    scroll.tag = 2
+    view.views[2] = scroll
+    let before = test_scroll_ends()
+    func move(_ y: CGFloat) {
+      scroll.contentOffset.y = y
+      view.scrollViewDidScroll(scroll)
+      view.flushReports()
+    }
+    view.reports.retire(2)
+    scroll.contentInset.top = 40
+    move(0)
+    check(test_scroll_ends() == before && test_scroll_offset() == 40,
+      "raw zero lies 40 points from the adjusted start without completing a jump")
+    view.reports.applying = true
+    move(-40)
+    view.reports.applying = false
+    let topEnds = test_scroll_ends()
+    scroll.contentInset.top = 65
+    move(-65)
+    check(test_scroll_offset() == 0 && test_scroll_ends() == topEnds,
+      "preserving the adjusted origin must leave scrollTop at zero")
+    view.reports.retire(2)
+    scroll.contentInset.top = 0
+    view.reports.applying = true
+    move(30)
+    view.reports.applying = false
+    view.scrollViewWillBeginDragging(scroll)
+    scroll.simulatedDrag = true
+    move(220)
+    check(test_scroll_offset() == 220, "scroll must not expose a projected offset")
+    scroll.simulatedDrag = false
+    view.scrollViewDidEndDragging(scroll, willDecelerate: true)
+    view.flushReports()
+    check(test_scroll_ends() == before, "layout and liftoff before deceleration cannot settle")
+    view.scrollViewDidEndDecelerating(scroll)
+    view.flushReports()
+    view.scrollViewDidEndDecelerating(scroll)
+    view.flushReports()
+    check(test_scroll_ends() == before + 1, "one completion after momentum")
+    view.scrollViewWillBeginDragging(scroll)
+    view.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    view.flushReports()
+    check(test_scroll_ends() == before + 1, "no movement cannot settle")
+    scroll.simulatedDrag = true
+    move(310)
+    view.scrollViewDidEndDecelerating(scroll)
+    view.flushReports()
+    check(test_scroll_ends() == before + 1, "a new drag interrupted deceleration")
+    scroll.simulatedDrag = false
+    view.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    view.flushReports()
+    check(test_scroll_ends() == before + 2, "the new drag ended without momentum")
+    move(400)
+    check(test_scroll_ends() == before + 3, "one completion for a direct jump")
+    scroll.requestedAnimation = true
+    move(420)
+    scroll.scrollRectToVisible(CGRect(x: 4, y: 430, width: 10, height: 20), animated: true)
+    move(430)
+    check(test_scroll_ends() == before + 3, "a visible reveal must not interrupt an animation")
+    view.scrollViewDidEndScrollingAnimation(scroll)
+    view.flushReports()
+    check(test_scroll_ends() == before + 4, "an animation ends on the delegate callback")
+    scroll.simulatedDrag = true
+    move(500)
+    view.resetRecycledScroll(2, scroll)
+    scroll.simulatedDrag = false
+    view.scrollViewDidEndDecelerating(scroll)
+    view.flushReports()
+    check(test_scroll_ends() == before + 4, "the replacement cannot inherit a completion")
+    move(scroll.contentSize.height - scroll.bounds.height)
+    let landed = test_scroll_ends()
+    scroll.bounds.size.height += 100
+    move(scroll.contentSize.height - scroll.bounds.height)
+    check(test_scroll_ends() == landed, "clamping to a shorter range outside apply is not a jump")
+    scroll.contentInset.top = 40
+    view.scrollViewDidScroll(scroll)
+    view.flushReports()
+    check(test_scroll_ends() == landed, "inset adjustments outside apply cannot settle")
+    scroll.contentSize.height += 500
+    move(425)
+    check(test_scroll_ends() == landed + 1, "a distinct jump after growth must finish")
+    move(scroll.contentSize.height - scroll.bounds.height)
+    view.scrollViewWillBeginDragging(scroll)
+    scroll.simulatedDrag = true
+    let held = test_scroll_ends()
+    scroll.bounds.size.height += 80
+    move(scroll.contentSize.height - scroll.bounds.height)
+    scroll.simulatedDrag = false
+    view.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    view.flushReports()
+    let stationary = test_scroll_ends() == held
+
+    let jumps = test_scroll_ends()
+    scroll.contentOffset.y = 210
+    view.scrollViewDidScroll(scroll)
+    scroll.requestedAnimation = true
+    move(250)
+    let firstJump = test_scroll_ends() == jumps + 1 && test_resting_offset() == 250
+    move(290)
+    view.scrollViewDidEndScrollingAnimation(scroll)
+    view.flushReports()
+    let lastJump = test_scroll_ends() == jumps + 2 && test_resting_offset() == 330
+    check(stationary && firstJump && lastJump,
+      "resize while tracking: \(stationary), jump before animation: \(firstJump), animation end: \(lastJump)")
+    let changes = TestScroll(frame: window.bounds)
+    let prefetch = TestScroll(frame: window.bounds)
+    let originals = (view.views[3], view.views[4])
+    for (id, scroller) in [(3, changes), (4, prefetch)] {
+      scroller.tag = id
+      scroller.contentSize = scroll.contentSize
+      view.views[UInt32(id)] = scroller
+      view.scrollViewWillBeginDragging(scroller)
+    }
+    for initial in [UIScrollView(frame: window.bounds), TestScroll(frame: window.bounds)] {
+      initial.tag = 4
+      initial.contentSize = scroll.contentSize
+      view.reports.retire(4)
+      view.views[4] = initial
+      view.recordMountedScrollOrigins([4])
+      initial.contentOffset.y = CGFloat(mainAxis(initial).maximum)
+      view.scrollViewDidScroll(initial)
+      check(view.reports.pending[4]?.view === initial,
+        "the first reach-only jump must stay pending until the scene can retire it")
+    }
+    view.reports.retire(4)
+    view.views[4] = prefetch
+    view.scrollViewWillBeginDragging(prefetch)
+    changes.simulatedDrag = true
+    let start = test_changes()
+    changes.contentOffset.y = 100
+    view.scrollViewDidScroll(changes)
+    let firstPending = test_changes() == start
+    prefetch.contentOffset.y = 180
+    view.scrollViewDidScroll(prefetch)
+    let stillPending = test_changes() == start
+    scroll.contentOffset.y = 340
+    view.scrollViewDidScroll(scroll)
+    view.scrollViewWillBeginDragging(scroll)
+    let separateJump = test_changes() == start && test_scroll_ends() == jumps + 3
+    changes.contentOffset.y = 200
+    view.scrollViewDidScroll(changes)
+    view.flushReports()
+    check(firstPending && stillPending && separateJump && test_changes() == start + 1 && test_latest() == 200,
+      "expected one authored offset at 200 despite prefetch, got \(test_changes() - start)")
+    scroll.contentInset.top = 100
+    move(64.0 / 3)
+    let fractional = test_scroll_ends()
+    scroll.contentInset.top = 0
+    move(64.0 / 3)
+    check(test_scroll_ends() == fractional, "removing an inset at a fractional origin cannot finish a scroll")
+    move(64.0 / 3 + 0.25)
+    check(test_scroll_ends() == fractional + 1, "a fractional jump must still finish")
+    scroll.simulatedTrack = true
+    move(130)
+    scroll.simulatedTrack = false
+    let trackedJump = test_scroll_ends() == fractional + 2
+    view.scrollViewWillBeginDragging(scroll)
+    view.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    view.flushReports()
+    check(trackedJump && test_scroll_ends() == fractional + 2,
+      "a jump under a resting touch must finish before another gesture")
+    let prior = test_scroll_ends()
+    view.scrollViewWillBeginDragging(scroll)
+    scroll.simulatedDrag = true
+    scroll.contentOffset.y = 120
+    view.scrollViewDidScroll(scroll)
+    scroll.simulatedDrag = false
+    view.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    let lifted = test_scroll_ends() == prior + 1 && test_resting_offset() == 120
+    move(200)
+    check(lifted && test_scroll_ends() == prior + 2 && test_resting_offset() == 200,
+      "a direct jump before the run-loop wait cannot replace the lift position")
+    scroll.contentOffset.y = 245
+    view.scrollViewDidScroll(scroll)
+    move(265)
+    check(test_scroll_ends() == prior + 3 && test_resting_offset() == 265,
+      "consecutive direct jumps without an end callback coalesce to the last offset")
+    changes.simulatedDrag = false
+    view.scrollViewDidEndDragging(changes, willDecelerate: false)
+    view.flushReports()
+    let firstChange = test_changes()
+    changes.contentOffset.y = 245
+    view.scrollViewDidScroll(changes)
+    view.scrollViewWillBeginDragging(scroll)
+    scroll.simulatedDrag = true
+    scroll.contentOffset.y = 365
+    view.scrollViewDidScroll(scroll)
+    scroll.simulatedDrag = false
+    view.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    check(test_changes() == firstChange + 1 && test_latest() == 245,
+      "a change-only jump cannot wait behind another scroller's take")
+    move(0)
+    let atTop = test_scroll_ends()
+    scroll.scrollRectToVisible(CGRect(x: 0, y: -120, width: 10, height: 20), animated: true)
+    move(90)
+    check(test_scroll_ends() == atTop + 1 && test_resting_offset() == 90,
+      "an unreachable reveal must not strand the next jump")
+    let beforeTop = test_scroll_ends()
+    check(view.scrollViewShouldScrollToTop(scroll), "allow the status bar gesture")
+    move(310)
+    view.scrollViewWillBeginDragging(scroll)
+    scroll.simulatedDrag = true
+    move(295)
+    scroll.simulatedDrag = false
+    view.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    move(320)
+    check(test_scroll_ends() == beforeTop + 2 && test_resting_offset() == 320,
+      "an interrupted scroll to top cannot keep later jumps active")
+    view.reports.retire(2)
+    scroll.bounds.size = CGSize(width: 320, height: 600)
+    scroll.contentSize = CGSize(width: 500, height: 450)
+    scroll.contentOffset = CGPoint(x: 100, y: 0)
+    view.scrollViewDidScroll(scroll)
+    view.flushReports()
+    let horizontal = test_scroll_ends()
+    scroll.bounds.size = CGSize(width: 600, height: 320)
+    scroll.contentOffset = .zero
+    view.scrollViewDidScroll(scroll)
+    view.flushReports()
+    check(test_scroll_ends() == horizontal, "axis change settled a stationary view")
+    move(80)
+    check(test_scroll_ends() == horizontal + 1 && test_resting_offset() == 80,
+      "a jump on the new axis must complete")
+    scroll.contentSize.height = 2000
+    view.reports.retire(2)
+    scroll.bounds.size = CGSize(width: 320, height: 400)
+    scroll.contentSize = CGSize(width: 320, height: 200)
+    scroll.contentInset.top = 40
+    move(0)
+    let short = test_scroll_ends()
+    scroll.contentSize.height = 800
+    move(0)
+    check(test_scroll_ends() == short && test_scroll_offset() == 40,
+      "range expansion at raw zero cannot finish a scroll")
+    move(15)
+    check(test_scroll_ends() == short + 1 && test_resting_offset() == 55,
+      "a real jump after range expansion must finish")
+    func jumpToInsetStart() -> Bool {
+      let count = test_scroll_ends()
+      move(-40)
+      move(-40)
+      return test_scroll_ends() == count + 1 && test_resting_offset() == 0
+    }
+    view.reports.retire(2)
+    view.resetRecycledScroll(8, scroll)
+    view.adoptRecycledViews([(2, scroll, nil)])
+    let recycledJump = jumpToInsetStart()
+    test_renew_scroll()
+    view.resetRenewedViews([2])
+    let renewedJump = jumpToInsetStart()
+    check(recycledJump && renewedJump,
+      "first jump to inset start after adoption \(recycledJump) and renewal \(renewedJump)")
+    for start: CGFloat in [0, -40] {
+      view.reports.retire(2)
+      let fresh = TestScroll(frame: window.bounds)
+      fresh.contentSize = CGSize(width: 390, height: 3000)
+      fresh.contentInset.top = 40
+      fresh.contentOffset.y = start
+      fresh.tag = 2
+      view.views[2] = fresh
+      view.recordMountedScrollOrigins([2])
+      let first = test_scroll_ends()
+      fresh.contentOffset.y = -40 - start
+      view.scrollViewDidScroll(fresh)
+      view.flushReports()
+      view.scrollViewDidScroll(fresh)
+      view.flushReports()
+      check(test_scroll_ends() == first + 1 && test_resting_offset() == Double(-start),
+        "a first jump from raw \(start) must finish once")
+    }
+    view.reports.retire(2)
+    view.views[2] = scroll
+    view.recordMountedScrollOrigins([2])
+    let lastFrame = test_scroll_ends()
+    scroll.requestedAnimation = true
+    move(100)
+    scroll.requestedAnimation = false
+    scroll.contentOffset.y = 120
+    view.scrollViewDidScroll(scroll)
+    view.scrollViewDidEndScrollingAnimation(scroll)
+    let atRest = test_scroll_ends() == lastFrame + 1 && test_resting_offset() == 160
+    move(180)
+    check(atRest && test_scroll_ends() == lastFrame + 2 && test_resting_offset() == 220,
+      "an inactive final frame must settle before a jump in the same turn")
+    let retiredEnds = test_scroll_ends()
+    scroll.contentOffset.y = 390
+    view.scrollViewDidScroll(scroll)
+    check(view.reports.pending[2]?.completed == true, "missing jump before replacement")
+    test_scene_commit_revision(3, 0, nil, 0)
+    view.reports.applying = true
+    view.scrollViewDidScroll(scroll)
+    view.reports.applying = false
+    view.flushReports()
+    check(test_scroll_ends() == retiredEnds, "layout cannot inherit a jump after revision change")
+    changes.simulatedDrag = true
+    changes.contentOffset.y = 280
+    view.scrollViewDidScroll(changes)
+    test_scene_commit_revision(4, 0, nil, 0)
+    changes.contentOffset.y = 290
+    view.flushReports()
+    check(test_change_revision() == 4 && test_latest() == 290,
+      "read the held view again after a new scene replaces the measured one")
+    let delivered = test_changes()
+    changes.contentOffset.y = 320
+    view.scrollViewDidScroll(changes)
+    setNode(3, gen: 2, kind: .box, flags: SceneFlag.scrolls | SceneFlag.scrollChanges, frame: .zero, parent: 1)
+    test_scene_commit_revision(5, 0, nil, 0)
+    view.flushReports()
+    check(test_changes() == delivered, "a recycled view cannot inherit an active offset")
+    (view.views[3], view.views[4]) = originals
+    view.views[2] = saved
 
     // 5. Dispose tears down RowRasterHost cleanly.
     view.dispose()

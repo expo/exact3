@@ -69,7 +69,7 @@ final class SplitHost {
           ?? makeNav(view: view, outlet: outlet, frame: frame, factory: makeNavController)
         columnNavs[k] = nav
       }
-      nav.view.frame = frame
+      columnContainer(nav).view.frame = frame
       if nav.viewControllers != stack { nav.setViewControllers(stack, animated: false) }
       nav.view.layoutIfNeeded()
     }
@@ -83,9 +83,10 @@ final class SplitHost {
       let nav = col == 0 ? view.navigation[outlet] : columnNavs[key(outlet, col)]
       guard let nav else { continue }
       let frame = frames[idx]
-      if nav.view.frame != frame {
-        nav.view.frame = frame
-        nav.view.layoutIfNeeded()
+      let host = columnContainer(nav)
+      if host.view.frame != frame {
+        host.view.frame = frame
+        host.view.layoutIfNeeded()
       }
     }
   }
@@ -148,19 +149,29 @@ final class SplitHost {
   ) -> UINavigationController {
     let nav = factory(outlet)
     nav.delegate = view
-    view.hostViewController()?.addChild(nav)
-    view.addSubview(nav.view)
-    nav.view.frame = frame
-    nav.didMove(toParent: nav.parent)
+    let host = makeColumnContainer(view, nav)
+    view.hostViewController()?.addChild(host)
+    view.addSubview(host.view)
+    host.view.frame = frame
+    host.didMove(toParent: host.parent)
+    if host !== nav { host.view.layoutIfNeeded() }
     return nav
   }
 
   private func removeNav(forKey k: UInt64) {
     guard let nav = columnNavs.removeValue(forKey: k) else { return }
-    nav.willMove(toParent: nil)
-    nav.view.removeFromSuperview()
-    nav.removeFromParent()
+    let host = columnContainer(nav)
+    host.willMove(toParent: nil)
+    host.view.removeFromSuperview()
+    host.removeFromParent()
   }
+}
+
+@inline(__always) private func makeColumnContainer<T: UIView>(
+  _ view: T, _ nav: UINavigationController
+) -> UIViewController { nav }
+@inline(__always) private func columnContainer<T: UIViewController>(_ nav: T) -> UIViewController {
+  nav
 }
 
 // Default zero-cost split column rect hook when `FoldHost.swift` is not linked (`P9`).

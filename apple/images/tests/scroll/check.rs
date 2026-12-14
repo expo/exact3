@@ -1,7 +1,8 @@
 use super::*;
 use std::path::Path;
 
-const SCROLL_ENTRY: unsafe extern "C" fn(*mut c_void, u64, *const Target, f64) -> bool = scroll;
+const SCROLL_ENTRY: unsafe extern "C" fn(*mut c_void, u64, *const Target, f64, f64, bool) -> bool =
+    scroll;
 const SESSION: u64 = 28;
 
 struct Measure;
@@ -108,6 +109,8 @@ unsafe fn scroll_checked<const SEED: u8>(
         session,
         t,
         offset,
+        10_000.,
+        false,
     )
 }
 
@@ -171,7 +174,7 @@ impl Host {
     }
 
     fn report(&self, target: Target) -> bool {
-        unsafe { SCROLL_ENTRY(self.0, 28, &target, 10_000.) }
+        unsafe { SCROLL_ENTRY(self.0, 28, &target, 10_000., 10_000., false) }
     }
 
     fn seeded_report<const SEED: u8>(&self, target: Target) -> bool {
@@ -331,6 +334,8 @@ fn core_also_drops_the_middle_offset_after_rows_are_replaced() {
             snapshot.header.generation,
             &first,
             115.,
+            200.,
+            false,
         )
     });
     let engine = base.engine().unwrap();
@@ -702,6 +707,51 @@ fn scroll_drops_a_covered_node_still_in_its_kernel_slot() {
     assert_eq!(engine.node_generation(first.node), Some(first.generation));
     assert!(!s.images.scroll_target::<false>(engine, first).unwrap());
 }
+#[test]
+fn image_scrollend_batch_keeps_surviving_targets_only() {
+    for retire in [false, true] {
+        let action = if retire { "    keep = false" } else { "" };
+        let source = format!(
+            r#"component App:
+  state keep = true
+  state count = 0
+  action first:
+    count = count + 1
+{action}
+  action second:
+    count = count + 10
+  view:
+    column width="100%":
+      image "symbol:star" width=16 height=16
+      text `Count: ${{count}}` testId="count"
+      scroll height=100 testId="first" scrollend=first:
+        view height=600 flex-shrink=0
+      if keep:
+        scroll height=100 testId="second" scrollend=second:
+          view height=600 flex-shrink=0
+"#
+        );
+        let plan = contract::compile(&source).unwrap().encode();
+        let mut host = Host(
+            ImageSession::build::<true>(SESSION, || engine_for(&plan))
+                .unwrap()
+                .into_raw(),
+        );
+        host.session().base.keep_turns();
+        host.publish();
+        let first = host.target("first");
+        let second = host.target("second");
+        let count = host.target("count");
+        assert!(unsafe { SCROLL_ENTRY(host.0, SESSION, &first, 65., 10_000., true) });
+        assert!(unsafe { SCROLL_ENTRY(host.0, SESSION, &second, 95., 10_000., true) });
+        assert_eq!(
+            host.edges(count),
+            [if retire { "Count: 1" } else { "Count: 11" }]
+        );
+        assert_eq!(dropped(host.turns().last().unwrap(), second), retire);
+    }
+}
+
 fn batch<const SEED: u8>() -> Result<(), &'static str> {
     let mut host = Host::new();
     let first = host.target("first");
@@ -736,7 +786,9 @@ fn malformed_scroll_refuses_before_running_earlier_input() {
     let remove = host.target("remove");
     assert!(host.press(remove));
     let before = host.turns().len();
-    assert!(!unsafe { SCROLL_ENTRY(host.0, 28, &first, f64::NAN) });
+    for (offset, maximum) in [(f64::NAN, 10_000.), (20., f64::INFINITY), (20., -1.)] {
+        assert!(!unsafe { SCROLL_ENTRY(host.0, 28, &first, offset, maximum, false) });
+    }
     assert_eq!(host.turns().len(), before);
     assert_eq!(host.session().pending.len(), 1);
     assert!(host.session().base.image_error().contains("finite offset"));

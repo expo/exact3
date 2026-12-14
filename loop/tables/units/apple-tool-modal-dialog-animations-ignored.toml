@@ -1,0 +1,14 @@
+check = "cargo test -p exact-apple-tool --test modal_dialog_animations -- --ignored --nocapture"
+
+exclusive = ["simulator"]
+
+gate = false
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "Compiles production Navigation.swift, ModalPresent.swift, Dialogs.swift, and Applier helpers into UIWindowScene probes on an owned iOS simulator to verify modal sheet and DialogHost animation lifecycle, race safety, departing-layer retention, retried modal Back guards, zero UIKit unbalanced appearance transitions warnings, and paired W1 negative seeds."

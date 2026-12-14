@@ -161,9 +161,16 @@ macro_rules! companion {
             #[cfg(any(feature = "reports", test))]
             #[export_name = concat!($prefix, "scrolled")]
             pub unsafe extern "C" fn scroll(
-                raw: *mut c_void, session: u64, target: *const Target, offset: f64,
+                raw: *mut c_void,
+                session: u64,
+                target: *const Target,
+                offset: f64,
+                maximum: f64,
+                completed: bool,
             ) -> bool {
-                scroll_input::<0>(&mut *raw.cast::<SelectedSession>(), DISPATCH, session, target, offset)
+                scroll_input::<0>(
+                    &mut *raw.cast::<SelectedSession>(), DISPATCH, session, target, offset, maximum, completed,
+                )
             }
 
             $(entry!($extra, $prefix);)*

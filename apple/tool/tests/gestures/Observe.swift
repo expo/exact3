@@ -40,19 +40,25 @@ final class Observe: XCTestCase {
     XCTAssertTrue(photo.waitForExistence(timeout: 5), "photo-card missing (\(flavor))")
     let initialPhotoMinX = photo.frame.minX
     let photoStart = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+    // The action counts the release but leaves both authored transforms unchanged.
+    photoStart.press(forDuration: 0.05, thenDragTo: photoStart.withOffset(CGVector(dx: 46, dy: 0)))
+    XCTAssertTrue(app.staticTexts["Photo commits: 1"].waitForExistence(timeout: 5))
+    let centered = NSPredicate { element, _ in
+      guard let card = element as? XCUIElement else { return false }
+      return abs(card.frame.minX - initialPhotoMinX) < 1
+    }
+    expectation(for: centered, evaluatedWith: photo)
+    waitForExpectations(timeout: 3)
     let photoEnd = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
     photoStart.press(forDuration: 0.05, thenDragTo: photoEnd)
     XCTAssertTrue(
-      app.staticTexts["Photo commits: 1"].waitForExistence(timeout: 5),
+      app.staticTexts["Photo commits: 2"].waitForExistence(timeout: 5),
       "transformrelease commit action did not fire (\(flavor))"
     )
+    XCTAssertGreaterThan(photo.frame.minX - initialPhotoMinX, 60)
     photo.doubleTap()
-    Thread.sleep(forTimeInterval: 0.7)
-    XCTAssertLessThan(
-      abs(photo.frame.minX - initialPhotoMinX),
-      16,
-      "Double-tap did not spring photo-card back to origin (\(flavor))"
-    )
+    expectation(for: centered, evaluatedWith: photo)
+    waitForExpectations(timeout: 3)
 
     // 4. Hold + Drag (sequence(long-press, pan)) -> 0.55s hold commits longpress, drag commits panrelease!
     let holdCard = app.descendants(matching: .any).matching(identifier: "hold-drag-card").firstMatch
@@ -192,6 +198,155 @@ final class Observe: XCTestCase {
       doneCol.frame.minX - 8,
       "c1 did not visually move into col-done (\(flavor))"
     )
+  }
+
+  @MainActor
+  func testPanUnderBadgeOverlay() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.map-overlay-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let reading = app.staticTexts["reading"]
+    XCTAssertTrue(reading.waitForExistence(timeout: 8))
+    typealias Sample = (latitude: Double, longitude: Double, right: CGFloat, bottom: CGFloat)
+    func sample(_ state: String, when ready: (Sample) -> Bool = { _ in true }) throws -> Sample {
+      let deadline = Date().addingTimeInterval(5)
+      var label = ""
+      repeat {
+        label = reading.label
+        let parts = label.split(separator: " ")
+        if parts.count == 5, parts[0] == state,
+          let lat = Double(parts[1]), let lon = Double(parts[2]),
+          let x = Double(parts[3]), let y = Double(parts[4])
+        {
+          let result: Sample = (lat, lon, x, y)
+          if ready(result) { return result }
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+      } while Date() < deadline
+      return try XCTUnwrap(nil, "No \(state) map reading matching the gesture. Last was \(label)")
+    }
+    func badge(_ name: String, at safe: Sample) -> XCUIElement {
+      let button = app.buttons["toggle-badges"]
+      XCTAssertTrue(button.waitForExistence(timeout: 5))
+      XCTAssertEqual(button.label, name)
+      XCTAssertTrue(button.isHittable)
+      XCTAssertEqual(button.frame.midX, safe.right - 53, accuracy: 0.5)
+      XCTAssertEqual(button.frame.width, 48, accuracy: 0.5)
+      XCTAssertEqual(button.frame.height, 46, accuracy: 0.5)
+      XCTAssertEqual(button.frame.maxY, safe.bottom - 16, accuracy: 0.5)
+      return button
+    }
+    func checkCenter(_ a: Sample, _ b: Sample) {
+      XCTAssertEqual(a.latitude, b.latitude, accuracy: 0.0001)
+      XCTAssertEqual(a.longitude, b.longitude, accuracy: 0.0001)
+    }
+    let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+    let mid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+    // Use MapKit’s fitted latitude within the requested span as the baseline.
+    let start = try sample("closed") {
+      abs($0.longitude + 122.4) < 0.001 && abs($0.latitude - 37.79) < 0.1
+    }
+    _ = badge("Show badges", at: start)
+    right.press(forDuration: 0.15, thenDragTo: left, withVelocity: 260, thenHoldForDuration: 0.3)
+    let east = try sample("closed") { $0.longitude > start.longitude + 0.005 }
+    badge("Show badges", at: east).tap()
+    let opened = try sample("open")
+    checkCenter(east, opened)
+    _ = badge("Hide badges", at: opened)
+    // A shorter return pan must leave the center east of its original location.
+    left.press(forDuration: 0.15, thenDragTo: mid, withVelocity: 260, thenHoldForDuration: 0.3)
+    let middle = try sample("open") { $0.longitude < east.longitude - 0.005 }
+    XCTAssertGreaterThan(middle.longitude, start.longitude + 0.005)
+    badge("Hide badges", at: middle).tap()
+    let closed = try sample("closed")
+    checkCenter(middle, closed)
+    _ = badge("Show badges", at: closed)
+  }
+
+  @MainActor
+  func testSpringLoadedDrop() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.spring-links-core.release")
+    for (name, card) in [
+      ("Plain", false), ("Plain", true), ("Collections", false), ("Collections", true),
+      ("Tiles", true), ("Tiles corner", true), ("Tiles rejected", true),
+    ] {
+      app.launch()
+      defer { app.terminate() }
+      let field = app.textFields["Source"]
+      XCTAssertTrue(field.waitForExistence(timeout: 8))
+      let sourceEdge = app.navigationBars["Places"].frame.maxY
+      XCTAssertEqual(field.frame.minY, sourceEdge + 16, accuracy: 0.5)
+      XCTAssertEqual(field.value as? String, "Landmark")
+
+      let rejected = name == "Tiles rejected"
+      let start: XCUICoordinate
+      if card {
+        start = app.links[rejected ? "Existing" : "Card"].coordinate(
+          withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      } else {
+        start = field.coordinate(withNormalizedOffset: .zero)
+          .withOffset(CGVector(dx: 34, dy: field.frame.height / 2))
+        start.doubleTap()
+      }
+      let corner = name == "Tiles corner" || rejected
+      let tiles = name.hasPrefix("Tiles")
+      let link = app.links[tiles ? "Tiles" : name]
+      XCTAssertTrue(link.isHittable)
+      let center = link.coordinate(
+        withNormalizedOffset: CGVector(dx: corner ? 0.94 : 0.5, dy: tiles ? 0.35 : 0.5))
+      let held = center.screenPoint
+      start.press(forDuration: 0.8, thenDragTo: center, withVelocity: 280, thenHoldForDuration: 2.5)
+
+      let destination = app.textFields["Destination"]
+      if name == "Plain" {
+        XCTAssertTrue(link.isHittable)
+        XCTAssertFalse(destination.exists)
+        if card {
+          XCTAssertTrue(app.staticTexts["Card phases SE"].waitForExistence(timeout: 5))
+        }
+      } else if tiles {
+        let label = app.staticTexts["Round tile"].frame
+        let tile = CGRect(
+          origin: label.origin, size: CGSize(width: label.width, height: label.width))
+        XCTAssertTrue(tile.contains(held))
+        XCTAssertEqual(CGPath(ellipseIn: tile, transform: nil).contains(held), !corner)
+        XCTAssertTrue(app.staticTexts["Tile phases SE"].waitForExistence(timeout: 5))
+        if rejected {
+          XCTAssertTrue(app.staticTexts["Receiver None"].exists)
+          XCTAssertTrue(app.staticTexts["Preview None"].exists)
+          XCTAssertTrue(app.staticTexts["Location 0 0"].exists)
+          continue
+        }
+        let receiver = corner ? "Receiver Rear" : "Receiver Front"
+        XCTAssertTrue(app.staticTexts[receiver].waitForExistence(timeout: 5))
+        let preview = corner ? "Preview Rear 0 0" : "Preview Front 0 0"
+        XCTAssertTrue(app.staticTexts[preview].exists)
+        XCTAssertTrue(app.staticTexts["Members 42"].waitForExistence(timeout: 5))
+        let location = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Location '"))
+          .firstMatch
+        let values = location.label.split(separator: " ").compactMap { Double($0) }
+        guard values.count == 2 else { return XCTFail("Missing drop coordinates") }
+        XCTAssertEqual(values[0], held.x, accuracy: 1)
+        XCTAssertEqual(values[1], app.navigationBars["My tiles"].frame.maxY, accuracy: 0.5)
+      } else {
+        XCTAssertTrue(app.staticTexts["Opened 1"].waitForExistence(timeout: 5))
+        let detailEdge = app.navigationBars["Detail"].frame.maxY
+        print(
+          "Spring-loaded drop, source bar ends at \(sourceEdge), detail bar ends at \(detailEdge), field begins at \(destination.frame.minY)"
+        )
+        XCTAssertEqual(destination.frame.minY, detailEdge, accuracy: 0.5)
+        let expected = card ? "Sierra" : "Landmark"
+        XCTAssertTrue(app.staticTexts["Received \(expected)"].waitForExistence(timeout: 5))
+        XCTAssertEqual(destination.value as? String, expected)
+        XCTAssertTrue(destination.frame.contains(held))
+        if card {
+          XCTAssertTrue(app.staticTexts["Detail phases SE"].waitForExistence(timeout: 5))
+        }
+      }
+    }
   }
 
   func testDevelopment() { driveGestures("development") }

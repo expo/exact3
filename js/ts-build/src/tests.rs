@@ -407,7 +407,16 @@ fn seeded_checker_paths_stay_inside_the_snapshot() {
                 stderr: Vec::new(),
             })
         };
-        check::types(Path::new("tsc"), &stage, &req, "", &runner).unwrap_err()
+        check::types(
+            Path::new("tsc"),
+            &stage,
+            &req,
+            "",
+            &runner,
+            None,
+            &Default::default(),
+        )
+        .unwrap_err()
     };
     let escape = format!("{}/../outside.ts", stage.display());
     let err = check(0, &escape);
@@ -425,4 +434,99 @@ fn seeded_checker_paths_stay_inside_the_snapshot() {
     assert_eq!(helper_error.col, 3);
     let generated = failure("__exact_check.ts").location.unwrap();
     assert_eq!(generated.file, app.path().join("app.ts"));
+}
+
+#[test]
+fn seeded_hoisting_is_opt_in_and_never_mixes_versions_of_one_package() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let shared = root.path().join("node_modules/pkg");
+    let local = app.join("node_modules/pkg");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(app.join("app.ts"), "import 'pkg/extra';").unwrap();
+    fs::write(shared.join("extra.ts"), "export const value = 1;").unwrap();
+    let req = BuildRequest {
+        app_dir: &app,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let extra = "node_modules/pkg/extra.ts";
+    assert!(!snapshot::copy(&req).unwrap().path().join(extra).exists());
+    let staged_extra = || {
+        let staged = snapshot::copy_hoisted(&req, &mut Default::default()).unwrap();
+        staged.path().join(extra).exists()
+    };
+    assert!(staged_extra());
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("index.ts"), "export const value = 2;").unwrap();
+    assert!(!staged_extra());
+}
+
+#[test]
+fn seeded_checker_uses_the_reachable_graph_and_rechecks_a_changed_dependency() {
+    let app = tempfile::tempdir().unwrap();
+    let source = concat!(
+        "/// <reference path=\"./ambient.d.ts\" />\n",
+        "import './helper';\n",
+        "//# sourceMappingURL=app.js.map\n",
+    );
+    fs::write(app.path().join("app.ts"), source).unwrap();
+    fs::write(app.path().join("ambient.d.ts"), "type Name = string;").unwrap();
+    fs::write(app.path().join("unrelated.ts"), " ".repeat(256 * 1024)).unwrap();
+    let helper = app.path().join("helper.ts");
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let tools = Tools {
+        checker: "tsc".into(),
+        bundler: "esbuild".into(),
+    };
+    for (prefix, small) in [
+        ("", true),
+        (&" ".repeat(128 * 1024), false),
+        ("type PickKeys<T> = { [K in keyof T]: T[K] };", false),
+        ("type Filter<T> = T extends string ? T : never;", false),
+        ("type Pair<T extends string> = `${T}:${T}`;", false),
+        ("type Letters = 'A' | 'B';", false),
+        ("", true),
+    ] {
+        let contents = format!("{prefix}export const a: Name = 'a';");
+        fs::write(&helper, &contents).unwrap();
+        let err = build_with_output(&tools, &req, &|cmd| {
+            assert_eq!(cmd.get_program(), "tsc");
+            let stage = cmd.get_current_dir().unwrap();
+            assert_eq!(fs::read_to_string(stage.join("helper.ts"))?, contents);
+            assert!(stage.join("ambient.d.ts").is_file());
+            assert!(!stage.join("unrelated.ts").exists());
+            assert_eq!(
+                fs::read_to_string(stage.join("app.ts"))?,
+                source.replace("//#", "// ")
+            );
+            let explicit = |key: &str| cmd.get_envs().any(|(name, _)| name == key);
+            let memory_defaults =
+                small && env::var_os("GOGC").is_none() && env::var_os("GOMEMLIMIT").is_none();
+            assert_eq!(explicit("GOGC"), memory_defaults);
+            assert_eq!(explicit("GOMEMLIMIT"), memory_defaults);
+            assert_eq!(
+                explicit("GOMAXPROCS"),
+                small
+                    && env::var_os("GOMAXPROCS").is_none()
+                    && std::thread::available_parallelism().is_ok_and(|n| n.get() > 4)
+            );
+            Err(std::io::Error::other("stop at checker"))
+        })
+        .unwrap_err();
+        assert_eq!(err.message, "stop at checker");
+    }
 }

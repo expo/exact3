@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MASK_GEOM: u8 = 1 << 0;
 const MASK_PAINT: u8 = 1 << 1;
@@ -14,8 +14,11 @@ const MASK_CHILDREN: u8 = 1 << 5;
 const MASK_TEXT_STR: u8 = 1 << 6;
 const MASK_META_STR: u8 = 1 << 7;
 const ENTRIES_MAGIC: u32 = 0x454E_5452;
+const AX_VALUE_TAIL_MAGIC: u32 = exact_android::AX_VALUE_TAIL_MAGIC;
 const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
+const VECTOR_TAIL_MAGIC: u32 = 0x4558_5643;
+const TRANSFORM_TAIL_MAGIC: u32 = 0x4558_5446;
 const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 
 pub const PRESSABLE: u32 = 1 << 0;
@@ -35,10 +38,15 @@ pub struct Node {
     pub parent: u32,
     pub frame: [f32; 4],
     pub inert: bool,
+    pub ax_value: u32,
     pub clip: Option<[f32; 4]>,
     pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
+    pub border_colors: [u32; 4],
+    pub text_color: u32,
+    pub has_text_color: bool,
+    pub pointer_none: bool,
     pub opacity: Option<f32>,
     pub children: Vec<u32>,
     pub text: String,
@@ -53,6 +61,7 @@ pub struct Node {
 pub struct Entry {
     pub node: u32,
     pub modal_group: u32,
+    pub presentation: u8,
     pub selected: bool,
 }
 
@@ -63,6 +72,7 @@ pub struct Applied {
     pub whole: bool,
     pub encoded: usize,
     pub removed: usize,
+    pub masks: HashMap<u32, u8>,
 }
 
 /// The node table built from every delta applied in order.
@@ -134,9 +144,17 @@ impl Mirror {
         }
         let _renewed = r.ids();
         let count = r.u32() as usize;
+        let mut seen_nodes: HashSet<u32> = HashSet::with_capacity(count);
+        let mut expected_valued: HashSet<u32> = HashSet::new();
+        let mut masks = HashMap::with_capacity(count);
         for _ in 0..count {
             let id = r.u32();
+            assert!(
+                seen_nodes.insert(id),
+                "duplicate node record {id} in wire delta"
+            );
             let mask = r.u8();
+            masks.insert(id, mask);
             if !self.nodes.contains_key(&id) {
                 assert!(
                     mask & MASK_GEOM != 0,
@@ -149,17 +167,35 @@ impl Mirror {
                 node.kind = r.u8();
                 node.role = r.u8();
                 node.flags = r.u32();
+                assert_ne!(
+                    node.flags
+                        & (exact_android::FLAG_AX_EXPANDED | exact_android::FLAG_AX_COLLAPSED),
+                    exact_android::FLAG_AX_EXPANDED | exact_android::FLAG_AX_COLLAPSED,
+                    "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node {id}"
+                );
                 node.parent = r.u32();
                 node.frame = [r.f32(), r.f32(), r.f32(), r.f32()];
                 node.inert = r.u8() != 0;
+                if node.flags & exact_android::FLAG_AX_VALUED != 0 {
+                    expected_valued.insert(id);
+                } else {
+                    expected_valued.remove(&id);
+                    node.ax_value = 0;
+                }
             }
             if mask & MASK_PAINT != 0 {
                 node.background = r.u32();
-                r.take(48);
+                r.take(16);
+                node.border_colors = [r.u32(), r.u32(), r.u32(), r.u32()];
+                r.take(16);
             }
             if mask & MASK_TEXT_STYLE != 0 {
-                // Colour, size, weight, line height, alignment, flags (numerals|italic), opacity, fit, font_family.
-                r.take(4 + 4 + 2 + 4 + 1 + 1);
+                // Colour, size, weight, line height, alignment, flags (numerals|italic|color_set), opacity, fit, font_family.
+                node.text_color = r.u32();
+                r.take(4 + 2 + 4 + 1);
+                let text_flags = r.u8();
+                node.has_text_color = (text_flags & 16) != 0;
+                node.pointer_none = (text_flags & 32) != 0;
                 node.opacity = Some(r.f32());
                 r.take(1 + 2);
             }
@@ -196,6 +232,11 @@ impl Mirror {
                 };
             }
         }
+        if bytes[r.at..].starts_with(b"MOTN") {
+            r.take(4);
+            let count = r.u32() as usize;
+            r.take(count * 56);
+        }
         let gestures = r.u32() as usize;
         for _ in 0..gestures {
             let _ = r.u32();
@@ -224,14 +265,47 @@ impl Mirror {
                 let _col = (r.f32(), r.f32());
                 let _order = r.u32();
                 let modal_group = r.u32();
-                let (_column, _presentation, flags, _pad) = (r.u8(), r.u8(), r.u8(), r.u8());
+                let (_column, presentation, flags, _pad) = (r.u8(), r.u8(), r.u8(), r.u8());
                 self.entries.push(Entry {
                     node,
                     modal_group,
+                    presentation,
                     selected: flags & 1 != 0,
                 });
             }
         }
+        let mut seen_valued: HashSet<u32> = HashSet::new();
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == AX_VALUE_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let n = r.u32() as usize;
+            assert!(n > 0, "empty AXVL tail must not be emitted");
+            assert_eq!(
+                n,
+                expected_valued.len(),
+                "AXVL tail count {n} does not match valued nodes {}",
+                expected_valued.len()
+            );
+            for _ in 0..n {
+                let id = r.u32();
+                let val = r.u32();
+                assert!(
+                    val <= exact_android::AX_VALUE_MAX,
+                    "ax_value {val} exceeds AX_VALUE_MAX for node {id}"
+                );
+                assert!(
+                    expected_valued.contains(&id) && seen_valued.insert(id),
+                    "unexpected or duplicate AXVL entry for node {id}"
+                );
+                self.nodes.get_mut(&id).expect("AXVL node exists").ax_value = val;
+            }
+        }
+        assert_eq!(
+            seen_valued.len(),
+            expected_valued.len(),
+            "missing AXVL tail for valued nodes"
+        );
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == GLYPH_TAIL_MAGIC
         {
@@ -270,6 +344,46 @@ impl Mirror {
                 let _src = r.string();
             }
         }
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let _whole_vec = r.u8();
+            let rems = r.u32() as usize;
+            for _ in 0..rems {
+                let _ = r.u32();
+            }
+            let upserts = r.u32() as usize;
+            for _ in 0..upserts {
+                let _id = r.u32();
+                let _site = r.u32();
+                let _flags = r.u8();
+                let _cur = r.u32();
+                let ovs = r.u32() as usize;
+                for _ in 0..ovs {
+                    let _rel = r.u32();
+                    let _pflags = r.u8();
+                    let _fill = r.u32();
+                    let _stroke = r.u32();
+                    let _pcur = r.u32();
+                }
+            }
+        }
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == TRANSFORM_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let _whole_tf = r.u8();
+            let rems = r.u32() as usize;
+            for _ in 0..rems {
+                let _ = r.u32();
+            }
+            let upserts = r.u32() as usize;
+            for _ in 0..upserts {
+                let _id = r.u32();
+                let _ = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32());
+            }
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == DIALOG_TAIL_MAGIC
@@ -285,6 +399,7 @@ impl Mirror {
             whole,
             encoded: count,
             removed: removed.len(),
+            masks,
         }
     }
 
@@ -311,15 +426,25 @@ impl Mirror {
         out
     }
 
-    /// Every node the view reaches from its roots without crossing an inert node or dialog root.
+    /// Every node the view reaches from its roots, descending through an authored-inert ancestor
+    /// when an active modal entry escapes it while never exposing inert or dialog-root nodes.
     pub fn reachable(&self) -> Vec<u32> {
+        let has_modal = self.entries.iter().any(|e| {
+            e.modal_group != 0 || e.presentation == exact_scene::Presentation::Sheet as u8
+        });
         let mut out = Vec::new();
         let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
         while let Some(id) = stack.pop() {
             let Some(node) = self.nodes.get(&id) else {
                 continue;
             };
-            if node.inert || node.flags & DIALOG_ROOT != 0 {
+            if node.flags & DIALOG_ROOT != 0 {
+                continue;
+            }
+            if node.inert {
+                if has_modal && node.flags & COVERED == 0 {
+                    stack.extend(node.children.iter().rev().copied());
+                }
                 continue;
             }
             out.push(id);

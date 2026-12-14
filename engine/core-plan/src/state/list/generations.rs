@@ -12,18 +12,31 @@ pub(in crate::state) struct Mounts {
     pub(in crate::state) live: BTreeMap<SlotId, u32>,
 }
 
-pub(super) fn subtree(turn: &Turn<'_>, root: SlotId) -> Vec<SlotId> {
-    let mut result = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        result.push(node);
-        if let Some(children) = turn.collection(node) {
-            let next: Vec<_> = children.iter().collect();
-            pending.extend(next.into_iter().rev());
-        }
-    }
-    result
+#[derive(Default)]
+pub(super) struct Walk {
+    pending: Vec<SlotId>,
 }
+
+impl Walk {
+    pub(super) fn subtree<'a, 's>(
+        &'a mut self,
+        turn: &'a Turn<'s>,
+        root: SlotId,
+    ) -> impl Iterator<Item = SlotId> + use<'a, 's> {
+        self.pending.clear();
+        self.pending.push(root);
+        core::iter::from_fn(move || {
+            let node = self.pending.pop()?;
+            if let Some(children) = turn.collection(node) {
+                let start = self.pending.len();
+                self.pending.extend(children.iter());
+                self.pending[start..].reverse();
+            }
+            Some(node)
+        })
+    }
+}
+
 impl Mounts {
     pub(super) fn keep_or_take(&mut self, node: SlotId) {
         if !self.live.contains_key(&node) {
@@ -48,16 +61,17 @@ impl Mounts {
     pub(super) fn exchange(
         &mut self,
         mounted: &[Mounted],
-        retired: Vec<Vec<SlotId>>,
+        retired: &[SlotId],
+        walk: &mut Walk,
         turn: &Turn<'_>,
     ) {
         for m in mounted.iter().filter(|m| matches!(m.child, Child::Row(_))) {
             let id = m.slot.unwrap();
             if !self.live.contains_key(&id) {
-                let nodes = subtree(turn, id);
-                for &n in nodes[1..].iter().chain(nodes.first()) {
-                    self.take(n)
+                for node in walk.subtree(turn, id).skip(1) {
+                    self.take(node);
                 }
+                self.take(id);
             }
         }
         for m in mounted
@@ -69,9 +83,7 @@ impl Mounts {
                 self.take(id)
             }
         }
-        for nodes in &retired {
-            self.retire(nodes)
-        }
+        self.retire(retired);
     }
 }
 

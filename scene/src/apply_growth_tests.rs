@@ -207,6 +207,195 @@ fn appending_a_leaf_does_not_read_its_ancestor_chain() {
         appended[i] = work.parent_reads;
     }
     assert_growth(appended, 4).unwrap();
+
+    let (mut writes, mut seeded) = ([0; 3], [0; 3]);
+    let (mut lookups, mut repeated) = ([0; 3], [0; 3]);
+    for (i, width) in SIZES.into_iter().enumerate() {
+        let mut base = Snapshot { header: header(1, 1), roots: vec![1], ..Snapshot::default() };
+        base.put_item(node_item(1, 1, 0., 0, (2..=width).collect()));
+        for id in 2..=width {
+            base.put_item(node_item(id, 1, 0., 0, vec![]));
+            base.parents.insert(id, 1);
+        }
+        let list = node_item(1, 1, 0., 0, (2..=width + 1).collect());
+        let leaf = node_item(width + 1, 1, 0., 0, vec![]);
+        let append =
+            encode(header(2, 0), &[1], &[&list, &leaf], &Sides::default(), vec![]).unwrap();
+        let (after, work) = apply_edit(&base, &append, ApplySeed::None);
+        let (walk, extra) = apply_edit(&base, &append, ApplySeed::WalkUnchangedParents);
+        assert_eq!(after.parents, walk.parents);
+        assert_eq!(after.parent(width + 1), Some(1));
+        writes[i] = work.parent_writes;
+        seeded[i] = extra.parent_writes;
+        lookups[i] = work.parent_reads;
+        repeated[i] = extra.parent_reads;
+    }
+    assert_growth(lookups, 1).unwrap();
+    assert!(assert_growth(repeated, 1).unwrap_err().contains("exceed bound"));
+    assert_growth(writes, 1).unwrap();
+    assert!(assert_growth(seeded, 1).unwrap_err().contains("exceed bound"));
+}
+
+#[test]
+fn an_insertion_reuses_both_ends_of_the_held_list() {
+    for width in SIZES {
+        let children: Vec<_> = (2..=width).collect();
+        let mut base = Snapshot { header: header(1, 1), roots: vec![1], ..Snapshot::default() };
+        base.put_item(node_item(1, 1, 0., 0, children.clone()));
+        for &id in &children {
+            base.put_item(node_item(id, 1, 0., 0, vec![]));
+            base.parents.insert(id, 1);
+        }
+        for at in [0, children.len() / 2, children.len()] {
+            let mut next = children.clone();
+            next.insert(at, width + 1);
+            let list = node_item(1, 1, 0., 0, next);
+            let leaf = node_item(width + 1, 1, 0., 0, vec![]);
+            let delta =
+                encode(header(2, 0), &[1], &[&list, &leaf], &Sides::default(), vec![]).unwrap();
+            let (after, work) = apply_edit(&base, &delta, ApplySeed::None);
+            let (full, extra) = apply_edit(&base, &delta, ApplySeed::WalkUnchangedParents);
+            assert_eq!(after.tables(), full.tables());
+            assert_eq!(after.parents, full.parents);
+            assert_eq!(work.listings, 2);
+            assert!(extra.listings > width as usize);
+        }
+    }
+}
+
+#[test]
+fn nested_list_rows_share_the_walk_to_the_root() {
+    let mut reads = [0; 3];
+    for (i, depth) in SIZES.into_iter().enumerate() {
+        let mut base = Snapshot { header: header(1, 1), roots: vec![1], ..Snapshot::default() };
+        for id in 1..=depth {
+            let children = if id < depth { vec![id + 1] } else { vec![] };
+            base.put_item(node_item(id, 1, 0., 0, children));
+            if id > 1 {
+                base.parents.insert(id, id - 1);
+            }
+        }
+        let rows = (1..=32).map(|i| depth + i * 2);
+        let mut items = vec![node_item(depth, 1, 0., 0, rows.clone().collect())];
+        for row in rows {
+            items.push(node_item(row, 1, 0., 0, vec![row + 1]));
+            items.push(node_item(row + 1, 1, 0., 0, vec![]));
+        }
+        let delta = encode(
+            header(2, 0),
+            &[1],
+            &items.iter().collect::<Vec<_>>(),
+            &Sides::default(),
+            vec![],
+        )
+        .unwrap();
+        let (after, work) = apply_edit(&base, &delta, ApplySeed::None);
+        let (walk, extra) = apply_edit(&base, &delta, ApplySeed::WalkUnchangedParents);
+        assert_eq!(after.parents, walk.parents);
+        assert_eq!(after.tables(), walk.tables());
+        reads[i] = work.parent_reads;
+        assert!(extra.parent_reads > depth as usize);
+    }
+    assert_growth(reads, 100).unwrap();
+}
+
+#[test]
+fn moving_a_root_under_its_grandchild_refuses_the_first_live_node() {
+    let leaf = node_item(1, 1, 0., 0, vec![]);
+    let root = node_item(2, 1, 0., 0, vec![1, 3]);
+    let middle = node_item(3, 1, 0., 0, vec![4]);
+    let tip = node_item(4, 1, 0., 0, vec![]);
+    let other = node_item(5, 1, 0., 0, vec![]);
+    let whole = encode(
+        header(1, 1),
+        &[2, 5],
+        &[&root, &leaf, &middle, &tip, &other],
+        &Sides::default(),
+        vec![],
+    )
+    .unwrap();
+    let mut base = Snapshot::default();
+    base.apply(&whole).unwrap();
+
+    let moved = node_item(2, 1, 0., 0, vec![3]);
+    let parent = node_item(4, 1, 0., 0, vec![2]);
+    let removed = vec![Removal::new(leaf.node.key(), Table::Node as u32)];
+    let delta = encode(header(2, 0), &[5], &[&parent, &moved], &Sides::default(), removed).unwrap();
+    for seed in [ApplySeed::CloneReference, ApplySeed::None] {
+        let mut scene = base.clone();
+        let result = scene.apply_seeded(&delta, seed);
+        assert_eq!(result.unwrap_err(), "node 2 is its own ancestor; publish one tree");
+        assert_eq!(scene.tables(), base.tables());
+        assert_eq!(scene.parents, base.parents);
+        assert_eq!(scene.header, base.header);
+    }
+}
+
+#[test]
+fn retiring_runs_skip_membership_searches_without_erasing_holes() {
+    for end in [361, u32::MAX] {
+        let start = end - 359;
+        let hole = start + 174;
+        for gap in [false, true] {
+            let mut snapshot = Snapshot::default();
+            // Include both ends, a possible survivor between them and an outsider.
+            for node in [start - 1, start, hole, end] {
+                let label = Label { node, ..Label::default() };
+                snapshot.sides.labels.insert(node.into(), (label, format!("label {node}")));
+            }
+            let gone: Ids = (start..=end).filter(|&node| !gap || node != hole).collect();
+            let mut reference = snapshot.sides.labels.clone();
+            for id in &gone {
+                reference.remove(&u64::from(*id));
+            }
+            snapshot.reset_work();
+            assert_eq!(snapshot.sides.remove_nodes(&gone), 4);
+            assert_eq!(snapshot.sides.labels, reference);
+            let searches = snapshot.work.finish().retirement_searches;
+            assert_eq!(searches, if gap { 4 } else { 0 });
+        }
+    }
+}
+
+#[test]
+fn retiring_a_list_checks_only_the_rows_of_a_sparse_table() {
+    let (mut reads, mut seeded) = ([0; 3], [0; 3]);
+    for (i, width) in SIZES.into_iter().enumerate() {
+        let mut base = Snapshot { header: header(1, 1), roots: vec![1], ..Snapshot::default() };
+        base.put_item(node_item(1, 1, 0., 0, (2..=width).collect()));
+        for id in 2..=width {
+            base.put_item(node_item(id, 1, 0., 0, vec![]));
+            base.parents.insert(id, 1);
+        }
+        for node in [2, width / 2, width] {
+            let label = Label { node, ..Label::default() };
+            base.sides.labels.insert(node.into(), (label, format!("row {node}")));
+        }
+        // One key returns at a new generation. Its old label still leaves.
+        let root = node_item(1, 1, 0., 0, vec![2, width]);
+        let new = node_item(2, 2, 0., 0, vec![]);
+        let removed = (2..width)
+            .map(|id| Removal::new(base.item(id).unwrap().node.key(), Table::Node as u32))
+            .collect();
+        let delta = encode(header(2, 0), &[1], &[&root, &new], &Sides::default(), removed).unwrap();
+        let mut refused = delta.clone();
+        refused.removals.push(Removal::new(2, Table::Label as u32));
+        let mut unchanged = base.clone();
+        assert!(unchanged.apply(&refused).is_err());
+        assert_eq!(unchanged.tables(), base.tables());
+
+        let (after, work) = apply_edit(&base, &delta, ApplySeed::None);
+        let (reference, extra) = apply_edit(&base, &delta, ApplySeed::CloneReference);
+        assert_eq!(after.tables(), reference.tables());
+        assert_eq!(after.sides.labels.len(), 1);
+        assert_eq!(after.sides.labels[&u64::from(width)].1, format!("row {width}"));
+        assert_eq!(after.item(2), Some(&new));
+        assert_eq!(work.retirement_searches, 0);
+        reads[i] = work.side_rows;
+        seeded[i] = extra.side_rows;
+    }
+    assert_eq!(reads, [3; 3]);
+    assert!(assert_growth(seeded, 3).unwrap_err().contains("exceed bound"));
 }
 
 #[test]
@@ -293,7 +482,7 @@ fn core_ios_fallback_reads_follow_the_change() {
         }
         let gone: Ids = [unnamed].into_iter().collect();
         base.reset_work();
-        assert_eq!(base.held_unbound(&gone, &Ids::new(), |_| true), None);
+        assert_eq!(base.held_unbound(&gone, &Upserts::default(), |_| true), None);
         scans[i] = base.work.finish().entry_reads;
         let top = u64::from(1 + visits);
         base.sides.entries.get_mut(&top).unwrap().0.order = 0;

@@ -159,23 +159,26 @@ fn reordered(names: bool) -> Vec<u8> {
 /// fingerprint, the hash of its enum's and its own declared names, and no two are equal.
 #[test]
 fn each_input_variant_carries_the_fingerprint_of_its_declared_names() {
-    fn walk(shape: &Shape, out: &mut Vec<(u64, u64)>) {
+    fn walk(shape: &Shape, out: &mut Vec<(u64, u64)>, seen: &mut std::collections::BTreeSet<u64>) {
         match shape {
-            Shape::Enum(e) => {
+            Shape::Enum(e) if seen.insert(e.id) => {
                 for v in &e.variants {
                     let print = crate::events::print(e.id, v.tag);
                     out.push((print, data::variant_fingerprint(e.name, v.name)));
-                    v.fields.iter().for_each(|f| walk(&f.shape, out));
+                    v.fields.iter().for_each(|f| walk(&f.shape, out, seen));
                 }
             }
-            Shape::Record(r) => r.fields.iter().for_each(|f| walk(&f.shape, out)),
-            Shape::Seq(s, _) | Shape::Array(s, _) | Shape::Option(s) => walk(s, out),
+            Shape::Record(r) => r.fields.iter().for_each(|f| walk(&f.shape, out, seen)),
+            Shape::Seq(s, _) | Shape::Array(s, _) | Shape::Option(s) => walk(s, out, seen),
             _ => {}
         }
     }
     let mut prints = Vec::new();
-    walk(&InputEvent::shape(), &mut prints);
-    assert_eq!(prints.len(), InputKind::PRINTS.len() + 4, "{prints:x?}");
+    walk(&InputEvent::shape(), &mut prints, &mut Default::default());
+    let expected = InputKind::PRINTS.len() + exact_game_core::PointerPhase::PRINTS.len();
+    #[cfg(exact_game_two_contacts)]
+    let expected = expected + exact_game_core::ContactSlot::PRINTS.len();
+    assert_eq!(prints.len(), expected, "{prints:x?}");
     assert!(
         prints.iter().all(|(print, named)| print == named),
         "{prints:x?}"

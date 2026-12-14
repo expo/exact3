@@ -60,6 +60,32 @@ pub fn validate_apple_version(field: &str, raw: &str) -> Result<(), StampError> 
     }
 }
 
+/// Resolve the same deployment requirement for a stamped host and a per-app link.
+pub fn minimum_os(
+    manifest: &contract::Manifest,
+    host_minimum: Option<&str>,
+) -> Result<String, StampError> {
+    let version = match manifest.json.pointer("/host/ios/minimumOS") {
+        Some(value) => value.as_str().ok_or_else(|| {
+            StampError::new(
+                "stamp.invalid-version",
+                "host.ios.minimumOS must be a string",
+            )
+        })?,
+        None => host_minimum.unwrap_or("17.0"),
+    };
+    validate_apple_version("MinimumOSVersion", version)?;
+    if let Some(floor) = host_minimum {
+        if parse_ver(version) < parse_ver(floor) {
+            return Err(StampError::new(
+                "stamp.minimum-os-too-low",
+                format!("host.ios.minimumOS {version:?} < host minimum {floor}"),
+            ));
+        }
+    }
+    Ok(version.to_owned())
+}
+
 pub fn sanitize_bundle_stem(name: &str) -> String {
     let stem: String = name
         .chars()
@@ -73,9 +99,16 @@ pub fn sanitize_bundle_stem(name: &str) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlternativeName {
+    pub name: String,
+    pub pronunciation: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlistOptions {
     pub bundle_id: String,
     pub display_name: Option<String>,
+    pub alternative_names: Vec<AlternativeName>,
     pub bundle_name: String,
     pub executable_name: String,
     pub short_version: String,
@@ -101,10 +134,32 @@ pub struct PlistOptions {
 }
 
 impl PlistOptions {
+    /// Include the spoken names from a schema-checked app manifest.
+    pub fn with_app_names(mut self, manifest: &contract::Manifest) -> Self {
+        self.alternative_names = manifest
+            .json
+            .pointer("/host/ios/alternativeNames")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                Some(AlternativeName {
+                    name: row.get("name")?.as_str()?.to_owned(),
+                    pronunciation: row
+                        .get("pronunciationHint")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned),
+                })
+            })
+            .collect();
+        self
+    }
+
     pub fn minimal(bundle_id: impl Into<String>, bundle_name: impl Into<String>) -> Self {
         Self {
             bundle_id: bundle_id.into(),
             display_name: None,
+            alternative_names: Vec::new(),
             bundle_name: bundle_name.into(),
             executable_name: "Hello".into(),
             short_version: "1.0".into(),
@@ -176,6 +231,18 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     w.str_entry("CFBundleVersion", &opts.build_version);
     w.str_entry("CFBundleShortVersionString", &opts.short_version);
     w.nl();
+    if !opts.alternative_names.is_empty() {
+        w.0.push_str("<key>INAlternativeAppNames</key><array>");
+        for entry in &opts.alternative_names {
+            w.0.push_str("<dict>");
+            w.str_entry("INAlternativeAppName", &entry.name);
+            if let Some(hint) = &entry.pronunciation {
+                w.str_entry("INAlternativeAppNamePronunciationHint", hint);
+            }
+            w.0.push_str("</dict>");
+        }
+        w.0.push_str("</array>\n");
+    }
     w.str_entry("MinimumOSVersion", &opts.minimum_os);
     w.0.push_str("<key>UIDeviceFamily</key><array>");
     for fam in &opts.device_family {
@@ -384,6 +451,9 @@ pub fn derive_plan_grants(plan: &Plan) -> BTreeSet<String> {
     if plan.slots.iter().any(|s| s.persist) {
         grants.insert("storage.persist".into());
     }
+    if exact_core_plan::clipboard_writer_required(plan) {
+        grants.insert("clipboard.write".into());
+    }
     for module in &plan.modules {
         let pkg = plan.str(module.package);
         if !pkg.is_empty() {
@@ -445,24 +515,30 @@ pub fn render_privacy_manifest(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn options_from_manifest(
+#[derive(Clone, Copy, Default)]
+pub struct BundleOverrides<'a> {
+    pub bundle_id: Option<&'a str>,
+    pub version: Option<&'a str>,
+    pub build_number: Option<&'a str>,
+}
+
+pub(crate) fn options_from_manifest(
     manifest: &contract::Manifest,
-    bundle_id_override: Option<&str>,
-    version_override: Option<&str>,
-    build_number_override: Option<&str>,
+    flavor: crate::Flavor,
+    overrides: BundleOverrides<'_>,
     executable_name: &str,
     sdk: Option<SdkMetadata>,
-    icon_files: Vec<String>,
 ) -> Result<(PlistOptions, EntitlementsOptions), StampError> {
-    let bundle_id = bundle_id_override.unwrap_or(&manifest.id).to_string();
+    let bundle_id = overrides.bundle_id.unwrap_or(&manifest.id).to_string();
     validate_bundle_id(&bundle_id)?;
-    let short_version = version_override
+    let short_version = overrides
+        .version
         .or_else(|| manifest.version())
         .unwrap_or("1.0.0")
         .to_string();
     validate_apple_version("CFBundleShortVersionString", &short_version)?;
-    let build_version = build_number_override
+    let build_version = overrides
+        .build_number
         .or_else(|| manifest.build_number("ios"))
         .unwrap_or("1")
         .to_string();
@@ -476,24 +552,10 @@ pub fn options_from_manifest(
         .and_then(|v| v.as_str())
         .unwrap_or(&manifest.name)
         .to_string();
-    let minimum_os = ios
-        .get("minimumOS")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-        .or_else(|| sdk.as_ref().map(|s| s.minimum_os_version.clone()))
-        .unwrap_or_else(|| "17.0".into());
-    validate_apple_version("MinimumOSVersion", &minimum_os)?;
-    if let Some(sdk_meta) = &sdk {
-        if parse_ver(&minimum_os) < parse_ver(&sdk_meta.minimum_os_version) {
-            return Err(StampError::new(
-                "stamp.minimum-os-too-low",
-                format!(
-                    "host.ios.minimumOS {minimum_os:?} < host minimum {}",
-                    sdk_meta.minimum_os_version
-                ),
-            ));
-        }
-    }
+    let minimum_os = minimum_os(
+        manifest,
+        sdk.as_ref().map(|s| s.minimum_os_version.as_str()),
+    )?;
 
     let device_family = match ios.get("deviceFamily").and_then(|v| v.as_array()) {
         Some(arr) if !arr.is_empty() => arr
@@ -587,6 +649,7 @@ pub fn options_from_manifest(
     let plist = PlistOptions {
         bundle_id,
         display_name: Some(display_name),
+        alternative_names: Vec::new(),
         bundle_name: manifest.name.clone(),
         executable_name: executable_name.into(),
         short_version,
@@ -608,15 +671,16 @@ pub fn options_from_manifest(
         high_refresh: game_mode,
         game_mode,
         multiple_scenes: false,
-        icon_files,
+        icon_files: Vec::new(),
         app_fonts: Vec::new(),
         sdk,
         usage_descriptions: BTreeMap::new(),
-    };
+    }
+    .with_app_names(manifest);
     let entitlements = EntitlementsOptions {
         associated_domains,
         keychain_access_groups: Vec::new(),
-        get_task_allow: true,
+        get_task_allow: flavor == crate::Flavor::Development,
     };
     Ok((plist, entitlements))
 }

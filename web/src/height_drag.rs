@@ -2,9 +2,9 @@ use crate::plan::Plan;
 use exact_diag::Diagnostic;
 use exact_kernel_style::{PropId, StyleId};
 use exact_motion::{Property, SpringConfig, TimingFunction, TransitionProperty, Transitions};
-use exact_plan::{BindingKind, EventKind, NodesId, Opcode, RegionKind, Value};
-use std::fmt::Write;
+use exact_plan::{BindingKind, EventKind, NodesId, Opcode};
 use std::path::Path;
+use std::{collections::BTreeMap, fmt::Write};
 
 pub(crate) fn releases(plan: &Plan) -> bool {
     plan.view_handlers()
@@ -17,21 +17,20 @@ pub(crate) fn admit(
     app: &Path,
     snapshot: bool,
 ) -> Result<bool, Box<Diagnostic>> {
-    shape(plan)
-        .and_then(|shape| match shape {
-            Some(shape) if snapshot => Err((
-                shape.target,
+    checked(plan).as_ref().map_err(Clone::clone)
+        .and_then(|drags| match drags.targets.first_key_value() {
+            Some((&site, _)) if snapshot => Err((
+                NodesId(site),
                 "heightrelease needs a live document. Publish the sheet on a live route.".into(),
             )),
-            Some(shape) => validate(plan, shape).map(|()| true),
-            None => Ok(false),
+            present => Ok(present.is_some()),
         })
         .map_err(|(site, message)| {
             let range = crate::provenance::range(map, site.0 as usize, app);
             let mut error = crate::diagnostic::refusal(
                 crate::diagnostic::STATIC,
                 message,
-                "Use one sheet with inline numeric height. Omit the transition or write a quoted literal.",
+                "Bind the target’s inline height to numeric state. Use transition values the publisher can determine from the binding.",
             );
             match range {
                 Ok(range) => error.range = Some(range),
@@ -41,23 +40,29 @@ pub(crate) fn admit(
         })
 }
 
-pub(crate) struct Shape {
-    target: NodesId,
-    transition: Transitions,
+#[derive(Default)]
+pub(crate) struct HeightDrags {
+    targets: BTreeMap<u32, Vec<Transitions>>,
+    handles: BTreeMap<u32, u32>,
 }
 
 type Refusal = (NodesId, String);
+pub(crate) type Checked = Result<HeightDrags, Refusal>;
 
-fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
+fn checked<'a>(plan: &'a Plan<'_>) -> &'a Checked {
+    plan.facts.height_drag.get_or_init(|| shape(plan))
+}
+
+fn shape(plan: &Plan) -> Checked {
     use crate::projection::props;
+    let mut selected = HeightDrags::default();
     if !releases(plan)
         && !plan
             .view_bindings()
             .any(|b| b.kind == BindingKind::Prop && b.id == PropId::HeightDragFor as u16)
     {
-        return Ok(None);
+        return Ok(selected);
     }
-    let mut selected: Option<Shape> = None;
     for (site, node) in plan.view_nodes() {
         if !crate::regions::included(plan, node.parent, node.arm)
             || crate::bindings::dead_length_site(plan, &node)
@@ -70,7 +75,7 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
             .iter()
             .any(|id| plan.handler(id).event == EventKind::Heightrelease);
         let property = props::binding(plan, site, PropId::HeightDragFor);
-        if release && property.is_none() && crate::motion::node_has_gesture(plan, site) {
+        if release && property.is_none() && crate::events::node_has_gesture(plan, site) {
             continue;
         }
         let binding = match (release, property) {
@@ -94,26 +99,18 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
             handle,
             "heightDragFor must name a strict ancestor with a literal id. Move the handle inside its target and write the same quoted id on both nodes.".into(),
         ))?;
-        if selected
-            .as_ref()
-            .is_some_and(|shape| shape.target == target)
-        {
+        selected.handles.insert(handle.0, target.0);
+        let std::collections::btree_map::Entry::Vacant(slot) = selected.targets.entry(target.0)
+        else {
             continue;
-        }
-        if selected.is_some() || repeats(plan, target) {
-            return Err((target, "Height drag needs one target per document. Keep a single sheet with a heightDragFor handle.".into()));
-        }
-        let transition = crate::mode::style(plan, &plan.node(target), StyleId::Transition)
-            .map_or(Some("none"), |b| literal(plan, b.expr))
-            .ok_or_else(|| (
-                target,
-                "Height drag target transition must be constant. Write the transition as a quoted literal on the target.".into(),
-            ))?;
-        let transition = Transitions::parse(transition).map_err(|error| (
-            target,
-            format!("Height drag transition {transition:?} is invalid ({error}). Write a quoted CSS transition."),
-        ))?;
-        selected = Some(Shape { target, transition });
+        };
+        let node = plan.node(target);
+        let choices = match crate::mode::style(plan, &node, StyleId::Transition) {
+            None => vec![Transitions::default()],
+            Some(binding) => transition_choices(plan, target, &binding)?,
+        };
+        validate(plan, target, &choices)?;
+        slot.insert(choices);
     }
     Ok(selected)
 }
@@ -126,27 +123,60 @@ fn literal<'a>(plan: &'a Plan, code: exact_plan::Code) -> Option<&'a str> {
         .then(|| plan.str(exact_plan::StrId(value.args[0] as u32)))
 }
 
-fn validate(plan: &Plan, shape: Shape) -> Result<(), Refusal> {
-    let node = plan.node(shape.target);
+fn transition_choices(
+    plan: &Plan,
+    target: NodesId,
+    binding: &exact_plan::BindingsRow,
+) -> Result<Vec<Transitions>, Refusal> {
+    let node = plan.node(target);
+    let scope = crate::projection::props::site_scope(plan, node.parent, node.arm);
+    let mut words = std::collections::BTreeSet::new();
+    if let Some(word) = literal(plan, binding.expr) {
+        words.insert(word.to_owned());
+    } else if let Some(value) = crate::bindings::fixed_value(plan, binding.expr) {
+        let word = value
+            .as_str()
+            .ok_or_else(|| (target, "Height drag transition needs CSS text.".to_owned()))?;
+        words.insert(word.to_owned());
+    } else {
+        crate::expr::finite(plan, binding.expr, &scope, &mut |value| {
+            let word = value.as_str().ok_or("transition needs CSS text")?;
+            words.insert(word.to_owned());
+            Ok(String::new())
+        }).map_err(|_| (target, "Height drag target transition needs a finite choice of CSS transitions. Write a literal or select between authored transitions.".into()))?;
+    }
+    let mut choices = Vec::new();
+    for word in words {
+        let transition = Transitions::parse(&word).map_err(|error| (target,
+            format!("Height drag transition {word:?} is invalid ({error}). Write a valid CSS transition.")))?;
+        if !choices.contains(&transition) {
+            choices.push(transition);
+        }
+    }
+    Ok(choices)
+}
+
+fn validate(plan: &Plan, target: NodesId, choices: &[Transitions]) -> Result<(), Refusal> {
+    let node = plan.node(target);
     if crate::mode::style(plan, &node, StyleId::Height).is_none_or(|binding| {
         !binding.written || !crate::bindings::stops::binds_numeric_state(plan, binding.expr)
     }) {
         return Err((
-            shape.target,
+            target,
             "Height drag target height must be an inline number bound to state. Write height=sheetPx using numeric state on the target.".into(),
         ));
     }
-    for row in &shape.transition.0 {
+    for row in choices.iter().flat_map(|t| &t.0) {
         let property = css_property(row.property).map_err(|why| {
             (
-                shape.target,
+                target,
                 format!("Height drag transition {why}. Use a property the web publisher prints, such as height."),
             )
         })?;
         if let TimingFunction::Spring(config) = row.timing {
             if spring_segments(config).1 > MAX_SEGMENTS {
                 return Err((
-                    shape.target,
+                    target,
                     format!("Height drag transition spring on {property} exceeds {MAX_SEGMENTS} CSS segments. Use a slower spring."),
                 ));
             }
@@ -164,92 +194,120 @@ fn parent(plan: &Plan, id: NodesId) -> Option<NodesId> {
     crate::bindings::containing_node(plan, node.parent, node.arm)
 }
 
-fn repeats(plan: &Plan, site: NodesId) -> bool {
-    let (mut parent, mut arm) = (Some(site), None);
-    let mut visit_panes = Vec::new();
-    let mut tabs = None;
-    loop {
-        if let Some(id) = parent {
-            let node = plan.node(id);
-            if let Some(key) =
-                crate::projection::props::binding(plan, id.0 as usize, PropId::NavigationKey)
-            {
-                let scope = crate::projection::props::site_scope(plan, node.parent, node.arm);
-                visit_panes.extend(
-                    exact_plan::bytecode::instructions(plan.code(key.expr))
-                        .flatten()
-                        .filter(|op| op.op == Opcode::LoadItem)
-                        .filter_map(|op| scope.frame_region(op.args[0])),
-                );
-            }
-            (parent, arm) = (node.parent, node.arm);
-            continue;
+pub(crate) fn selected<'a>(plan: &'a Plan<'_>) -> Option<&'a HeightDrags> {
+    checked(plan)
+        .as_ref()
+        .ok()
+        .filter(|drags| !drags.targets.is_empty())
+}
+
+pub(crate) fn attributes(plan: &Plan, site: NodesId, mut emit: impl FnMut(&str, u32)) {
+    if let Some(shape) = selected(plan) {
+        if shape.targets.contains_key(&site.0) {
+            emit("data-exact-height-target", site.0);
         }
-        let Some(id) = arm else {
-            return false;
-        };
-        let region_id = plan.arm(id).region;
-        let region = plan.region(region_id);
-        if region.kind == RegionKind::Each && tabs != Some(region_id) {
-            if let Some(router_tabs) = crate::route_scroll::entry_tabs(plan, region_id)
-                .filter(|_| visit_panes.contains(&region_id))
-            {
-                // The active visit owns the target while covered panes are inert.
-                tabs = router_tabs;
-            } else if !crate::expr::constant(plan, region.subject, &crate::expr::Scope::default())
-                .is_some_and(|value| matches!(value, Value::List(items) if items.len() <= 1))
-            {
-                return true;
-            }
+        if let Some(&target) = shape.handles.get(&site.0) {
+            emit("data-exact-height-for", target);
         }
-        (parent, arm) = (region.parent, region.arm);
     }
 }
 
-pub(crate) fn selected<'a>(plan: &'a Plan<'_>) -> Option<&'a Shape> {
-    plan.facts
-        .height_drag
-        .get_or_init(|| shape(plan).ok().flatten())
-        .as_ref()
-}
+impl HeightDrags {
+    fn dynamic_choices(&self) -> impl Iterator<Item = &Transitions> {
+        self.targets.values().filter(|v| v.len() > 1).flatten()
+    }
 
-pub(crate) fn target(plan: &Plan, site: NodesId) -> bool {
-    selected(plan).is_some_and(|shape| shape.target == site)
-}
+    pub(crate) fn choice_declaration(
+        &self,
+        transition: &Transitions,
+        css: &mut String,
+    ) -> Result<(), String> {
+        if let Some(choice) = self.dynamic_choices().position(|t| t == transition) {
+            let held = held_transition(transition)?;
+            write!(
+                css,
+                "--exact-height-choice:d{choice};--exact-height-hold:{held};"
+            )
+            .unwrap();
+        }
+        Ok(())
+    }
 
-impl Shape {
     pub(crate) fn style(&self) -> Result<String, String> {
-        let mut css = String::new();
-        for row in &self.transition.0 {
-            if row.property != TransitionProperty::Property(Property::Height) {
-                append_transition(&mut css, row)?;
+        let mut css = String::from(":where([data-exact-height-target]){box-sizing:border-box}:where([data-exact-height-handle]){touch-action:pan-x pinch-zoom}[data-exact-hold-height]{transition:height 0s!important}");
+        for (target, choices) in &self.targets {
+            let held = match choices.as_slice() {
+                [only] => held_transition(only)?,
+                _ => {
+                    // A nested drawer starts with its own defaults even when a transition is omitted.
+                    write!(css, r#":where([data-exact-height-target="{target}"]){{--exact-height-choice:none;--exact-height-hold:height 0s}}"#).unwrap();
+                    "var(--exact-height-hold)".into()
+                }
+            };
+            if held != "height 0s" {
+                write!(css, r#"[data-exact-height-target="{target}"][data-exact-hold-height]{{transition:{held}!important}}"#).unwrap();
             }
         }
-        if !css.is_empty() {
-            css.push(',');
-        }
-        Ok(format!(
-            ":where([data-exact-height-handle]){{touch-action:pan-x pinch-zoom}}[data-exact-hold-height]{{transition:{css}height 0s!important}}"
-        ))
+        Ok(css)
     }
 
     pub(crate) fn script(&self, out: &mut String) {
-        let Some(height) = self.transition.matching(Property::Height) else {
+        let fixed = self.targets.iter().filter_map(|(target, choices)| {
+            let [only] = choices.as_slice() else {
+                return None;
+            };
+            Some((target.to_string(), only))
+        });
+        let varying = self
+            .dynamic_choices()
+            .enumerate()
+            .map(|(i, t)| (format!("d{i}"), t));
+        let mut configs = Vec::new();
+        for (key, transitions) in fixed.chain(varying) {
+            if let Some(height) = transitions.matching(Property::Height) {
+                if let TimingFunction::Spring(config) = height.timing {
+                    configs.push(format!(
+                        "{key}:[{},{},{},{}]",
+                        config.stiffness, config.damping, config.mass, height.delay
+                    ));
+                }
+            }
+        }
+        if configs.is_empty() {
             return;
-        };
-        let TimingFunction::Spring(config) = height.timing else {
-            return;
-        };
+        }
+        let varying = self.targets.iter().filter(|(_, choices)| choices.len() > 1);
+        let reads_choice = varying.clone().next().is_some();
+        configs.extend(varying.map(|(site, _)| format!("{site}:true")));
         use exact_motion::spring::{MAX_DURATION, REST_THRESHOLD, SAMPLE_RATE};
         let limit = (MAX_DURATION * SAMPLE_RATE) as u32;
         write!(
             out,
-            "const heightSpringRate={SAMPLE_RATE},heightSpringLimit={limit},heightSpringRest={REST_THRESHOLD},heightSpringConfig=[{},{},{},{}];",
-            config.stiffness, config.damping, config.mass, height.delay
+            "const heightSpringRate={SAMPLE_RATE},heightSpringLimit={limit},heightSpringRest={REST_THRESHOLD},heightSpringConfigs={{{}}};",
+            configs.join(",")
         )
         .unwrap();
+        if reads_choice {
+            out.push_str("function heightSpringConfig(target){const config=heightSpringConfigs[target.dataset.exactHeightTarget];return config===true?heightSpringConfigs[getComputedStyle(target).getPropertyValue('--exact-height-choice').trim()]:config}");
+        } else {
+            out.push_str("function heightSpringConfig(target){return heightSpringConfigs[target.dataset.exactHeightTarget]}");
+        }
         out.push_str(include_str!("height-drag-spring.js"));
     }
+}
+
+fn held_transition(transitions: &Transitions) -> Result<String, String> {
+    let mut held = String::new();
+    for row in &transitions.0 {
+        if row.property != TransitionProperty::Property(Property::Height) {
+            append_transition(&mut held, row)?;
+        }
+    }
+    if !held.is_empty() {
+        held.push(',');
+    }
+    held.push_str("height 0s");
+    Ok(held)
 }
 
 pub(crate) fn transition_css(transitions: &Transitions, plan: &Plan) -> Result<String, String> {

@@ -2,16 +2,7 @@
 
 use super::*;
 
-fn omitted_style_rows(
-    attr: &Attr,
-) -> impl Iterator<Item = (exact_kernel_style::StyleId, Span, String)> + '_ {
-    let Expr::Str(name, _) = &attr.value else {
-        unreachable!("an omitted style reads a literal token name")
-    };
-    tags::rows(attr)
-        .into_iter()
-        .map(move |row| (row, attr.span, name.clone()))
-}
+use crate::class::omitted_style_rows;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
@@ -110,14 +101,24 @@ impl Lowerer<'_> {
             )
             .collect();
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
+        let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
+        let cover = (tag == "list" || primary) && grouped::covers_viewport(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
         let (class_label, mut expanded) = crate::class::rows_mapped(
             attrs,
             &styles,
             &unwritten,
+            cover.then_some((&*self, tag.as_str())),
             self.sites.is_some().then_some(&mut class_choices),
         )?
         .unzip();
+        if primary && cover {
+            sheet.extend(crate::class::scroll_sheet(
+                attrs,
+                expanded.as_deref().unwrap_or_default(),
+                *span,
+            ));
+        }
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
             grouped::shadow::class_rows(rows, card);
         }
@@ -337,6 +338,8 @@ impl Lowerer<'_> {
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
+        controls::check_search_results(tag, parent_tag, expanded)?;
+        controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
@@ -354,7 +357,8 @@ impl Lowerer<'_> {
         let mut sections = None;
         let (expanded, children) = match grouped {
             Some(style) => {
-                listed = [grouped::list_rows(style, *span), expanded.to_vec()].concat();
+                let defaults = grouped::list_rows(style, *span, cover, expanded);
+                listed = [defaults, expanded.to_vec()].concat();
                 sections = Some(grouped::sections(
                     style,
                     children,
@@ -424,6 +428,13 @@ impl Lowerer<'_> {
         let expanded = back.as_deref().unwrap_or(expanded);
         values::check_glass_group(&t, expanded)?;
         let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
+        if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
+            return err(
+                "lower-keyboardgeometrychange-root",
+                "`keyboardgeometrychange` belongs to the root `main`".to_string(),
+                *span,
+            );
+        }
         if tag == "scroll" {
             scroll_bounds::check(
                 expanded,
@@ -632,9 +643,7 @@ impl Lowerer<'_> {
                 ));
                 &[][..]
             }
-            // @ref LLP 1069.001 D1, LLP 1069.002 D1 — HTML's `switch`
-            // and `multiple`.
-            [word] if self.control_word(tag, word, control, &mut bindings)? => &[][..],
+            [word] if self.control_word(tag, word, control, expanded, &mut bindings)? => &[][..],
             all => all,
         };
         if let Some(first) = positional.first() {
@@ -696,6 +705,7 @@ impl Lowerer<'_> {
             if native::leftover(tag, a)
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
+                || dataset::paint_part(&a.name)
                 || dataset::word(&a.name).is_some()
             {
                 continue;
@@ -877,23 +887,8 @@ impl Lowerer<'_> {
                 );
             }
         }
-        // @ref LLP 1123 D4 — the opt-out is a content owner's: a route or a
-        // tab panel, whose host clears its chrome. On any other box it would
-        // turn nothing off.
-        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-safe-area") {
-            let owner = expanded.iter().any(|b| {
-                b.name == "navigationKey"
-                    || (b.name == "role"
-                        && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel"))
-            });
-            if !owner {
-                return err(
-                    "lower-attr-value",
-                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route (a box with `navigationKey`) or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
-                    a.span,
-                );
-            }
-        }
+        crate::attrs::check_owner_clearance(expanded)?;
+        crate::attrs::check_layout_pan(expanded)?;
         // @ref LLP 1057.003 C6 — a transform drag needs both halves:
         // the page's geometry and the release. A handle with one is
         // never admitted by any host, so it would sit inert, unsaid.
@@ -1400,14 +1395,16 @@ impl Lowerer<'_> {
                     &self.styles,
                 );
             }
+            let origins = origins.as_deref().expect("site origins");
+            sites.record_bindings(id, self.b.plan(), attrs, &bindings, origins);
             debug_assert_eq!(sites.nodes.len(), id.0 as usize);
             let mut site = sites::node_site(
                 *span,
-                self.components.active_instance.unwrap_or(*instance),
+                self.components.active_instance.unwrap_or(0) + *instance,
                 parent.map(|p| p.0).or(self.site_parent),
                 button,
                 &bindings,
-                origins.as_deref().expect("site origins"),
+                origins,
                 look_sites,
             );
             site.component_def = self.components.active_def;

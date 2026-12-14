@@ -1,0 +1,47 @@
+{
+  "magic_ascii": "EXKA",
+  "magic_bytes": [69, 88, 75, 65],
+  "version": 1,
+  "max_anims": 8,
+  "max_stops": 32,
+  "max_direction": 3,
+  "max_fill_mode": 3,
+  "press_flags": {
+    "has_opacity": 1,
+    "opacity_absolute": 2,
+    "has_scale": 4,
+    "has_bg": 8
+  },
+  "anim_flags": {
+    "has_enter": 1,
+    "has_exit": 2
+  },
+  "entry_flags": {
+    "infinite": 1,
+    "paused": 2
+  },
+  "prop_mask": {
+    "opacity": 1,
+    "translate": 2,
+    "scale": 4,
+    "rotate": 8,
+    "background": 16
+  },
+  "easing_kinds": [
+    "linear",
+    "ease",
+    "ease_in",
+    "ease_out",
+    "ease_in_out",
+    "cubic_bezier"
+  ],
+  "header": {
+    "bytes": 7,
+    "fields": [
+      ["magic", "u8[4]"],
+      ["version", "u8"],
+      ["enter_count", "u8"],
+      ["exit_count", "u8"]
+    ]
+  }
+}

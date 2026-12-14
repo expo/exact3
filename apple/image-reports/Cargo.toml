@@ -5,9 +5,6 @@ version.workspace = true
 license.workspace = true
 publish = false
 
-[lib]
-crate-type = ["staticlib", "rlib"]
-
 [features]
 gestures = ["exact-apple-images/gestures"]
 ibex-carrier = ["exact-apple-images/ibex-carrier"]

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
-import { interceptPublication, serve } from './support.mjs';
+import { interceptPublication, openRoutedSample, serve } from './support.mjs';
 
 const publication = process.env.EXACT_CALTRAIN_SITE;
 
@@ -206,18 +206,16 @@ for (const mode of ['release', 'development']) {
     const browser = await suiteBrowser();
     try {
       const page = await browser.newPage();
-      const chunks = new Set(), errors = [];
+      const errors = [];
       page.on('pageerror', error => errors.push(error.message));
-      page.on('request', request => {
-        if (new URL(request.url()).pathname.startsWith('/regions/')) chunks.add(request.url());
-      });
-      await page.goto(site.url.href);
+      const chunks = await openRoutedSample(page, site.url.href, mode);
       const literal = 'routeInput(destination,owner); document.currentScript.remove(); adopt(r,view());turn(()=>{});';
       expect(await page.getByTestId('literal').textContent()).toBe(literal);
       await page.getByTestId('dark').click();
       await page.getByTestId('link').click();
       await page.getByTestId('detail').waitFor();
-      expect(chunks.size).toBe(mode === 'release' ? 3 : 0);
+      expect(chunks.length).toBe(new Set(chunks).size);
+      expect(chunks.length).toBe(mode === 'release' ? 3 : 0);
       expect(await page.getByTestId('literal').textContent()).toBe(literal);
       expect(await page.locator('html').evaluate(node => node.style.colorScheme)).toBe('dark');
       expect(errors).toEqual([]);

@@ -301,17 +301,16 @@ pub fn source(s: &Scenario) -> String {
     let statuses: String = (0..count)
         .map(|i| status.replace("saved0", &format!("saved{i}")))
         .collect();
+    let save = "  action save:\n    send saved0 = rename(currentId, title)\n";
+    assert_eq!(source.matches(save).count(), 1, "saves fixture action");
     source = source
         .replace(&declaration, &rows)
-        .replace(
-            "  action save\n    send saved0 = rename(currentId, title)\n",
-            &format!("  action save\n{sends}"),
-        )
+        .replace(save, &format!("  action save:\n{sends}"))
         .replace(&status, &statuses);
     let gate = match s.case.as_str() {
         "gate-slot" => " when enabled",
         "gate-pending" => " when pending(saved0)",
-        "gate-not-pending" => " when not pending(saved0)",
+        "gate-not-pending" => " when !pending(saved0)",
         _ => "",
     };
     source = source.replace(
@@ -340,16 +339,16 @@ pub fn source(s: &Scenario) -> String {
         );
     }
     if s.case == "arguments" {
-        source=source.replace("  action pair\n    send saved0 = rename(currentId, title)\n    send saved0 = rename(currentId, title)\n    writes = writes + 1", "  action pair\n    send saved0 = rename(currentId, title)\n    send saved0 = rename(currentId, title)\n    title = \"say \\\"hi\\\"\"\n    currentId = \"a/b ?\"");
+        source=source.replace("  action pair:\n    send saved0 = rename(currentId, title)\n    send saved0 = rename(currentId, title)\n    writes = writes + 1", "  action pair:\n    send saved0 = rename(currentId, title)\n    send saved0 = rename(currentId, title)\n    title = \"say \\\"hi\\\"\"\n    currentId = \"a/b ?\"");
     }
     if s.case == "action-status" {
         source = source.replace(
-            "  action save\n    send saved0 = rename(currentId, title)\n",
-            "  action save\n    send saved0 = rename(currentId, title)\n    captured = `${failed(saved0)}`\n",
+            save,
+            "  action save:\n    send saved0 = rename(currentId, title)\n    captured = `${failed(saved0)}`\n",
         );
     }
     if s.hide {
-        source=source.replace("  action changeId", "  mutation departing as shape Note refreshes list\n  action leaveSave\n    send departing = rename(currentId, title)\n  action changeId").replace("      text captured", "      button press=leaveSave testId=\"leaveSave\"\n        text \"Save before leaving\" testId=\"leave-label\"\n      text captured");
+        source=source.replace("  action changeId", "  mutation departing as shape Note refreshes list\n  action leaveSave:\n    send departing = rename(currentId, title)\n  action changeId").replace("      text captured", "      button press=leaveSave testId=\"leaveSave\":\n        text \"Save before leaving\" testId=\"leave-label\"\n      text captured");
     }
     if s.case == "send-order" {
         source = source.replace(
@@ -399,7 +398,7 @@ pub fn source(s: &Scenario) -> String {
         source = source.replace("    title = value", body);
     }
     if s.case == "removed-row" {
-        source = source.replace("          text note.title testId=`row-${note.id}`", "          button press=save testId=`button-${note.id}`\n            text note.title testId=`row-${note.id}`");
+        source = source.replace("          text note.title testId=`row-${note.id}`", "          button press=save testId=`button-${note.id}`:\n            text note.title testId=`row-${note.id}`");
     }
     source
 }

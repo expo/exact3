@@ -269,8 +269,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                                             obs.parent_run = parent_run;
                                             obs.pending_matched = 0;
                                             if self.state.txn.active
-                                                && (node.index as usize)
-                                                    < self.state.txn.initial_slots
+                                                && !self.state.txn.inserted(node)
                                                 && !self.state.txn.observed_saved.contains(&node)
                                             {
                                                 self.state.txn.undo.push(TxnUndo::ObservedHeader {

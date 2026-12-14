@@ -23,6 +23,8 @@ fn header_derives_exact_world_exports_mechanically_including_1225_004_additions(
         "_exact_world_pointer",
         "_exact_world_key",
         "_exact_world_key_usage",
+        "_exact_world_gamepad_ready",
+        "_exact_world_gamepad_left",
         "_exact_world_gamepad_button",
         "_exact_world_gamepad_axis",
         "_exact_world_post_message",
@@ -48,7 +50,7 @@ fn header_derives_exact_world_exports_mechanically_including_1225_004_additions(
             "header-derived set missing {required}: {exports:?}"
         );
     }
-    assert_eq!(exports.len(), 25, "unexpected export drift: {exports:?}");
+    assert_eq!(exports.len(), 27, "unexpected export drift: {exports:?}");
     assert!(expected_world_exports("/* exact_world_mount() */").is_err());
 }
 

@@ -13,7 +13,7 @@ exact-game-render-core.workspace = true
 exact-gpu-device.workspace = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(web_seed_linked)', 'cfg(web_seed_devices)', 'cfg(exact_sound_seed, values(any()))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)', 'cfg(web_seed_linked)', 'cfg(web_seed_devices)', 'cfg(exact_sound_seed, values(any()))'] }
 
 [dev-dependencies]
 exact-game-2d.workspace = true
@@ -21,3 +21,8 @@ exact-game-camera.workspace = true
 exact-game-post.workspace = true
 exact-game-drift.workspace = true
 exact-game-replay.workspace = true
+
+[[example]]
+name = "appkit_sessions"
+path = "examples/appkit/session.rs"
+crate-type = ["staticlib"]

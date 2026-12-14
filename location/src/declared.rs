@@ -6,7 +6,7 @@ use crate::*;
 use alloc::{string::String, vec::Vec};
 
 /// One declared route row.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Declared<'a> {
     pub name: &'a str,
     pub pattern: &'a str,
@@ -14,6 +14,7 @@ pub struct Declared<'a> {
     pub parent: Option<usize>,
     pub tab: bool,
     pub notfound: bool,
+    pub pages: Option<StaticPages>,
 }
 
 const MAIN_ONLY: &[Place<'static>] = &[Place::Main];
@@ -137,7 +138,10 @@ pub(crate) fn with_table_typed<T>(
             }
         })
         .collect();
-    let table = Routes::new(&routes)?;
+    let table = Routes::with_static_pages(
+        &routes,
+        rows.iter().filter_map(|r| Some((r.name, r.pages.clone()?))),
+    )?;
     f(&table, &param_defs, &routes)
 }
 

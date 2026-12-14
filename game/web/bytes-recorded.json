@@ -20,12 +20,8 @@
     "tierAllowance": {"bytes": 29696, "for": "every capability crate the tier admits, linked with Lantern Field's own rules and content, reads over the tier's budget for those crates, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "lantern-field-stable": {
-    "total": 279874,
-    "grow": [
-      {"bytes": 547, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"},
-      {"bytes": 16005, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"},
-      {"bytes": 1379, "for": "reconciled in-place post parameter reads, post pipeline updates, and LLP 1232 delivery sync"}
-    ],
+    "total": 287696,
+    "grow": [],
     "tierAllowance": {"bytes": 72704, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, over Lantern Field's own excess on nightly, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "sounding-nightly": {
@@ -39,16 +35,16 @@
     "tierAllowance": {"bytes": 43008, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "belfry-nightly": {
-    "total": 300189,
+    "total": 298585,
     "grow": []
   },
   "belfry-stable": {
-    "total": 344535,
+    "total": 342524,
     "grow": [],
     "tierAllowance": {"bytes": 37888, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "easel-nightly": {
-    "total": 200790,
+    "total": 199688,
     "grow": []
   },
   "easel-stable": {
@@ -86,12 +82,12 @@
     "tierAllowance": {"bytes": 35840, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "plant-life-nightly": {
-    "total": 382211,
+    "total": 381173,
     "grow": [],
     "tierAllowance": {"bytes": 73728, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a model's material draws five pictures from one text (LLP 1183.007 L6), and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"}
   },
   "plant-life-stable": {
-    "total": 439992,
+    "total": 431245,
     "grow": [],
     "tierAllowance": {"bytes": 131072, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"}
   },
@@ -114,13 +110,15 @@
     "tierAllowance": {"bytes": 17408, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "wharf-nightly": {
-    "total": 282286,
+    "total": 281112,
     "grow": []
   },
   "cairn-nightly": {
     "total": 315743,
-    "grow": [],
-    "tierAllowance": {"bytes": 9216, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "grow": [
+      {"bytes": 2323, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."}
+    ],
+    "tierAllowance": {"bytes": 11264, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."}
   },
   "wharf-stable": {
     "total": 315285,
@@ -129,44 +127,52 @@
   },
   "cairn-stable": {
     "total": 348427,
-    "grow": [],
-    "tierAllowance": {"bytes": 41984, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "grow": [
+      {"bytes": 2373, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."}
+    ],
+    "tierAllowance": {"bytes": 44032, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."}
   },
   "lantern-isle-nightly": {
     "total": 329846,
-    "grow": [],
-    "tierAllowance": {"bytes": 23552, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "grow": [
+      {"bytes": 2536, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."}
+    ],
+    "tierAllowance": {"bytes": 25600, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."}
   },
   "lantern-isle-stable": {
     "total": 362544,
-    "grow": [],
-    "tierAllowance": {"bytes": 56320, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "grow": [
+      {"bytes": 2534, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."}
+    ],
+    "tierAllowance": {"bytes": 58368, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."}
   },
   "starter-2d-stable": {
-    "total": 183716,
+    "total": 182069,
     "grow": [],
     "tierAllowance": {"bytes": 20480, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "starter-2d-nightly": {
-    "total": 161018,
+    "total": 159693,
     "grow": []
   },
   "greybox-nightly": {
     "total": 312473,
-    "grow": []
+    "grow": [
+      {"bytes": 2827, "for": "Grey Box polls standard gamepads and reconciles held controls with saved actions (LLP 1226.002 D3). In one checkout the page grew from 312,092 to 315,300 Brotli bytes, 2,827 above the 312,473 record. The opt-in adds 2,282 Wasm, 572 host, 326 worker and 28 HTML bytes."}
+    ]
   },
   "greybox-stable": {
-    "total": 368351,
+    "total": 359576,
     "grow": [],
     "tierAllowance": {"bytes": 40960, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and 3D lighting presets, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"}
   },
   "plant-life-contract-web-nightly": {
-    "total": 384585,
+    "total": 383475,
     "grow": [],
     "tierAllowance": {"bytes": 72704, "for": "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"}
   },
   "plant-life-contract-web-stable": {
-    "total": 442485,
+    "total": 433452,
     "grow": [],
     "tierAllowance": {"bytes": 131072, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"}
   },
@@ -175,18 +181,27 @@
     "grow": []
   },
   "starter-3d-stable": {
-    "total": 262045,
+    "total": 254087,
     "grow": [],
     "tierAllowance": {"bytes": 36864, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"}
   },
   "vector-swarm-contract-web-nightly": {
-    "total": 219186,
+    "total": 214656,
     "grow": [],
     "tierAllowance": {"bytes": 53248, "for": "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"}
   },
   "vector-swarm-contract-web-stable": {
-    "total": 246929,
+    "total": 241673,
     "grow": [],
     "tierAllowance": {"bytes": 80896, "for": "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"}
+  },
+  "starter-3d-low-stable": {
+    "total": 243524,
+    "grow": [],
+    "tierAllowance": {"bytes": 20480, "for": "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps."}
+  },
+  "starter-3d-low-nightly": {
+    "total": 216492,
+    "grow": []
   }
 }

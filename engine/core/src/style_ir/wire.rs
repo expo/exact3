@@ -20,6 +20,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
     use StyleValue as V;
     Ok(match tag {
         1 => V::Length(i32::from_le_bytes(bytes(input)?)),
+        30 => V::ControllerMargin(i32::from_le_bytes(bytes(input)?)),
         2 => V::Percent(i32::from_le_bytes(bytes(input)?)),
         3 => V::Auto,
         4 => V::Color(u32::from_le_bytes(bytes(input)?)),
@@ -53,6 +54,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         ),
         12 => V::Keyword(short(input)?),
         14 => V::NamedFont(short(input)?),
+        29 => V::LengthRamp(byte(input)?),
         28 => V::CappedFont(short(input)?, u32::from_le_bytes(bytes(input)?)),
         15 => V::HeadingWeight,
         18 => V::ColorRole(byte(input)?),
@@ -77,8 +79,9 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
             u32::from_le_bytes(bytes(input)?),
         ]),
         25 => V::Math(u32::from_le_bytes(bytes(input)?)),
+        31 => V::MathPx(short(input)?, bytes(input)?),
         26 => V::Rem(u32::from_le_bytes(bytes(input)?)),
-        29 => V::Hairline,
+        32 => V::Hairline,
         27 => V::GridPlacement([
             u32::from_le_bytes(bytes(input)?),
             u32::from_le_bytes(bytes(input)?),
@@ -151,6 +154,7 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
     };
     match value {
         V::Length(x) => word(1, x as u32),
+        V::ControllerMargin(x) => word(30, x as u32),
         V::Percent(x) => word(2, x as u32),
         V::Auto => out.push(3),
         V::Color(x) => word(4, x),
@@ -162,6 +166,7 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.push(12);
             out.extend_from_slice(&k.to_le_bytes());
         }
+        V::LengthRamp(id) => out.extend_from_slice(&[29, id]),
         V::NamedFont(id) => {
             out.push(14);
             out.extend_from_slice(&id.to_le_bytes());
@@ -198,7 +203,12 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&h.to_le_bytes());
         }
         V::Math(id) => word(25, id),
-        V::Hairline => out.push(29),
+        V::Hairline => out.push(32),
+        V::MathPx(id, bits) => {
+            out.push(31);
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&bits);
+        }
         V::Rem(bits) => word(26, bits),
         V::GridPlacement([a, b]) => {
             out.push(27);
@@ -391,4 +401,28 @@ impl StyleIr {
     pub fn decode_sandboxed(input: &[u8]) -> Result<Self, CoreFault> {
         Self::decode_bounded(input, 16_384, 64)
     }
+}
+
+#[test]
+fn linked_lengths_round_trip_only_on_sizes_and_positions_with_a_finite_term() {
+    let size = |id, px: f64| StyleValue::MathPx(id, px.to_le_bytes());
+    let value = size(7, -17.375);
+    let mut encoded = Vec::new();
+    write_value(&mut encoded, value);
+    assert_eq!(read_value(encoded[0], &mut &encoded[1..]), Ok(value));
+    assert!(read_value(encoded[0], &mut &encoded[1..10]).is_err());
+    for property in [
+        StylePropId::HEIGHT,
+        StylePropId::WIDTH,
+        StylePropId::TOP,
+        StylePropId::RIGHT,
+        StylePropId::BOTTOM,
+        StylePropId::LEFT,
+    ] {
+        assert!(property.accepts(value));
+    }
+    assert!(!StylePropId::PAD_TOP.accepts(value));
+    assert!(!StylePropId::WIDTH.accepts(size(0, 1.)));
+    assert!(!StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
+    assert!(core::mem::size_of::<StyleValue>() <= 12);
 }

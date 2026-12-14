@@ -1,0 +1,73 @@
+type PageState = { visibilityState: string, persisted: bool, restores: number, hasFocus: bool }
+
+routes nav:
+  home "/"
+  note "/note" window=reuse:
+    when signedIn else redirect login
+  away "/away"
+  login "/login"
+
+component App:
+  resource page = exactPage() as shape PageState
+  state signedIn = true
+  state rows = range(80)
+  state requests = 0
+  state starred = false
+  action putAway:
+    exitFullscreen()
+    setWindowOpacity(0.375)
+    hideWindow()
+    focus("missing-field")
+  action bringBack:
+    focus()
+    setWindowOpacity(1)
+    requests = requests + 1
+  action chain:
+    hideWindow()
+    focus()
+    setWindowOpacity(0.75)
+  action popOut:
+    openWindow(path("note"))
+  action again:
+    openWindow(path("note"))
+    requests = requests + 1
+  action fresh:
+    openWindow(path("note"), reuse=false)
+  action star:
+    starred = !starred
+  action leave:
+    nav = push(nav, "/away")
+  action signOut:
+    signedIn = false
+    nav = reset(nav, "/login")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      text `${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}` testId="page"
+      if top(nav).name == "home":
+        column:
+          list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40 testId="rows":
+            for i in rows key=`r${i}`:
+              row height=40:
+                button press=popOut testId=`open-${i}`:
+                  text `Message ${i}`
+          button press=again testId="again":
+            text `Reuse ${requests}` testId="requests"
+          button press=fresh testId="fresh":
+            text "New window"
+          button press=putAway testId="hide":
+            text "Hide inbox"
+          button press=bringBack testId="show":
+            text "Show inbox"
+          button press=chain testId="chain":
+            text "Hide and show"
+          button press=signOut testId="sign-out":
+            text "Sign out"
+      if top(nav).name == "note":
+        button press=star testId="star":
+          text (starred ? "Starred" : "Message") testId="title"
+        button press=leave testId="leave":
+          text "Leave"
+      if top(nav).name == "away":
+        text "Other" testId="other"
+      if top(nav).name == "login":
+        text "Signed out" testId="login"

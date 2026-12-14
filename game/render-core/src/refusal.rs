@@ -70,6 +70,7 @@ macro_rules! refusals {
 }
 
 refusals! {
+    mip_texture(binding: u32, width: u32, height: u32, levels: usize) = "E0612": "invalid mip texture at binding {binding} ({width}×{height}, {levels} levels). Supply a positive size and tightly packed RGBA8 levels from the base through at most 1×1, under 4 GiB per frame";
     frame_buffer() = "E0610": "invalid frame buffer declaration: use distinct nonzero bindings, aligned positive sizes and at most eight storage buffers per stage";
     frame_write() = "E0611": "invalid frame buffer write: use a declared binding and an aligned range inside its size";
     payload_run() = "E0603": "a payload run needs a positive length and a declared payload size: register the size and request at least one record";

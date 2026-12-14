@@ -1,6 +1,8 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
 use crate::{expr::Scope, plan::Plan, resource::slots};
-use exact_plan::bytecode::instructions;
+use exact_plan::bytecode::{
+    instructions, page_derive, page_projection, Instruction, PageProjection,
+};
 use exact_plan::{Code, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +30,83 @@ pub(crate) fn runtime(scoped: bool, journal: bool) -> Result<String, String> {
         "const identity=id+'|'+key,old=deriveCache.get(identity);",
         "const identity=id+'|'+key;scopeUse('d',identity);const old=deriveCache.get(identity);",
     )
+}
+
+fn field_view(flat: PageProjection) -> String {
+    format!("pageView(resources[{}],{})", flat.resource, flat.field)
+}
+
+fn loaded_view(plan: &Plan, op: Opcode, id: u32) -> Option<(String, exact_plan::TypesId)> {
+    match op {
+        Opcode::LoadResource => {
+            let resource = exact_plan::ResourcesId(id);
+            plan.pagination(resource)?;
+            let item = plan.type_(plan.resource(resource).ty).elem?;
+            Some((format!("pageView(resources[{id}],-1)"), item))
+        }
+        Opcode::LoadDerive => {
+            page_derive(plan, id as usize).map(|flat| (field_view(flat), flat.item))
+        }
+        _ => None,
+    }
+}
+
+/// A virtualized subject can visit the staged suffix without requesting the aggregate.
+pub(crate) fn page_view(plan: &Plan, code: Code) -> Option<String> {
+    Some(typed_view(plan, code)?.0)
+}
+
+pub(crate) fn scalar_page_item(plan: &Plan, scope: &Scope, depth: u64) -> bool {
+    use exact_plan::TypeKind::{Bool, Number, String};
+    if plan.resource_pages.is_empty() {
+        return false;
+    }
+    scope
+        .frame_region(depth)
+        .and_then(|id| typed_view(plan, plan.region(id).subject))
+        .is_some_and(|(_, item)| matches!(plan.type_(item).kind, Bool | Number | String))
+}
+
+fn typed_view(plan: &Plan, code: Code) -> Option<(String, exact_plan::TypesId)> {
+    if plan.resource_pages.is_empty() {
+        return None;
+    }
+    let body = plan.code(code);
+    if let Some(flat) = page_projection(plan, body) {
+        return Some((field_view(flat), flat.item));
+    }
+    let mut ops = instructions(body);
+    let first = ops.next()?.ok()?;
+    if ops.next()?.ok()?.op != Opcode::Return || ops.next().is_some() {
+        return None;
+    }
+    loaded_view(plan, first.op, first.args[0] as u32)
+}
+
+pub(crate) fn length_input(
+    plan: &Plan,
+    ops: &[Instruction],
+    callback_end: Option<usize>,
+) -> Option<String> {
+    if plan.resource_pages.is_empty() {
+        return None;
+    }
+    let length = ops.get(1)?;
+    if callback_end == Some(length.pc)
+        || length.op != Opcode::Call
+        || length.args[0] != exact_plan::Stdlib::Length as u64
+    {
+        return None;
+    }
+    Some(loaded_view(plan, ops[0].op, ops[0].args[0] as u32)?.0)
+}
+
+pub(crate) fn resource_input(plan: &Plan, id: u32) -> String {
+    if plan.pagination(exact_plan::ResourcesId(id)).is_some() {
+        format!("resources[{id}].version")
+    } else {
+        format!("resources[{id}].value")
+    }
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
@@ -62,6 +141,10 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     let (_, start, _, _) = scope.component_def.unwrap();
                     format!("$p[{}]", id - start)
                 }
+                Opcode::LoadDerive if page_derive(plan, id as usize).is_some() => {
+                    pending.push(plan.derives[id as usize].body);
+                    continue;
+                }
                 Opcode::LoadDerive
                     if !conditional && !lazy_input(plan, id) && scope.component_def.is_none() =>
                 {
@@ -71,7 +154,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     pending.push(plan.derives[id as usize].body);
                     continue;
                 }
-                Opcode::LoadResource => format!("resources[{id}].value"),
+                Opcode::LoadResource => resource_input(plan, id),
                 Opcode::PendingResource => format!("resources[{id}].pending"),
                 Opcode::FailedResource => format!("resources[{id}].failed"),
                 Opcode::FailureResource => format!("resources[{id}].failure"),
@@ -79,7 +162,10 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                 Opcode::FailedMutation | Opcode::FailureMutation => {
                     format!("mutations[{id}].failure")
                 }
-                _ => continue,
+                op => match crate::expr::page_read(op, id) {
+                    Some(value) => value,
+                    None => continue,
+                },
             };
             inputs.insert(projected(&ops[at + 1..], value));
         }
@@ -98,7 +184,25 @@ fn lazy_input(plan: &Plan, id: u32) -> bool {
     crate::expr::capture_thunk(plan, derive) || read_may_refuse(plan, id)
 }
 
+#[derive(Default)]
+pub(crate) struct BodyChecks {
+    read: std::cell::OnceCell<bool>,
+    candidate: std::cell::OnceCell<bool>,
+}
+
+/// Cache only checks of the declared body. Route selection still decides if it validates.
+fn checks<'a>(plan: &'a Plan, id: u32) -> &'a BodyChecks {
+    &plan
+        .facts
+        .derive_checks
+        .get_or_init(|| plan.derives.iter().map(|_| BodyChecks::default()).collect())[id as usize]
+}
+
 pub(crate) fn read_may_refuse(plan: &Plan, id: u32) -> bool {
+    *checks(plan, id).read.get_or_init(|| check_read(plan, id))
+}
+
+fn check_read(plan: &Plan, id: u32) -> bool {
     let derive = &plan.derives[id as usize];
     let body = derive.body;
     let ops = crate::active::walk(plan, vec![body]);
@@ -168,6 +272,9 @@ fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> St
 
 pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String> {
     let d = &plan.derives[id as usize];
+    if let Some(flat) = page_derive(plan, id as usize) {
+        return Ok(format!("{}.value", field_view(flat)));
+    }
     let owner = scope.owner(plan, d.owner)?;
     let args = if d.owner.is_none() {
         String::new()
@@ -197,6 +304,8 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
         }
         let mut declared = d.owner.map(|a| Scope::at_arm(plan, a)).unwrap_or_default();
         declared.turns = true;
+        // A cached root can be reached first by either a view or a request.
+        declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
         declared.ordered = string_checks(plan, d.body)
             || instructions(plan.code(d.body)).any(|i| {
                 i.is_ok_and(|i| i.op == Opcode::LoadDerive && lazy_input(plan, i.args[0] as u32))
@@ -298,7 +407,10 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
     let mut boot = String::new();
     let mut boot_ranges = false;
     let mut ranges = BTreeMap::<usize, Vec<usize>>::new();
-    for (id, derive) in plan.derives.iter().enumerate() {
+    // Validation keys are settlement ranks; dN and work counters still use authored IDs.
+    let ids = exact_core_engine::derive_evaluation_order(plan)?;
+    for (rank, &id) in ids.iter().enumerate() {
+        let derive = &plan.derives[id];
         if derive.owner.is_some() || derive.unsettled {
             continue;
         }
@@ -315,7 +427,7 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
                 }
                 for slot in edits {
                     let index = slots(plan).binary_search(slot).map_err(|_| "derive slot")?;
-                    ranges.entry(index).or_default().push(id);
+                    ranges.entry(index).or_default().push(rank);
                 }
             }
         } else if validates(plan, id as u32) {
@@ -324,14 +436,17 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
             }
             let invoke = call(plan, id as u32, &Scope::default())?;
             boot.push_str(&format!("{invoke};"));
-            eager.push(id);
+            eager.push(rank);
         }
     }
     if !boot_ranges {
         boot.clear();
     }
     if ranges.is_empty() {
-        let checks = eager.iter().map(|id| format!("d{id}('');")).collect();
+        let checks = eager
+            .iter()
+            .map(|&rank| format!("d{}('');", ids[rank]))
+            .collect();
         return Ok((String::new(), checks, boot));
     }
     let row = ranges
@@ -346,7 +461,7 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
         .chain(eager.iter().copied())
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|id| format!("{id}:d{id}"))
+        .map(|rank| format!("{rank}:d{}", ids[rank]))
         .collect::<Vec<_>>()
         .join(",");
     let edge = if plan.facts.development {
@@ -433,6 +548,11 @@ pub(crate) fn validator_disjoint_on_route(plan: &Plan, id: u32) -> bool {
                 | Opcode::FailedResource
                 | Opcode::FailureResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
         ) || (i.op == Opcode::Call
             && matches!(
                 exact_plan::Stdlib::from_wire(i.args[0] as u8),
@@ -496,7 +616,8 @@ pub(crate) fn route_validators(plan: &Plan) -> Vec<u32> {
             let d = &plan.derives[id as usize];
             d.owner.is_none()
                 && !d.unsettled
-                && validation_candidate(plan, d.body)
+                && page_derive(plan, id as usize).is_none()
+                && candidate(plan, id)
                 && !validator_disjoint_on_route(plan, id)
         })
         .collect()
@@ -506,7 +627,8 @@ pub(crate) fn route_validators(plan: &Plan) -> Vec<u32> {
 // can cut off an enclosing subtree without entering its retained instances.
 pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
     let d = &plan.derives[id as usize];
-    if d.owner.is_some() || d.unsettled {
+    // The page transaction validates the projected list before exposing the new version.
+    if d.owner.is_some() || d.unsettled || page_derive(plan, id as usize).is_some() {
         return false;
     }
     if indexed_range(plan, d) {
@@ -530,7 +652,13 @@ pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
             }
         }
     }
-    validation_candidate(plan, d.body)
+    candidate(plan, id)
+}
+
+fn candidate(plan: &Plan, id: u32) -> bool {
+    *checks(plan, id)
+        .candidate
+        .get_or_init(|| validation_candidate(plan, plan.derives[id as usize].body))
 }
 
 pub(crate) fn string_checks(plan: &Plan, body: Code) -> bool {

@@ -1,0 +1,222 @@
+// Duo Lab's safe-area screens (LLP 1123 §"Duo Lab"): each opens at its location and its readouts say what it
+// expects, so on iOS each test reads the verdicts the screen prints, on whatever device the run picks: the iPhone Duo
+// open or closed, or the iPhone 18 Pro. The web has no counterpart for most of these forms (D17); its tests check what a
+// browser does instead. `contract/cli/tests/it/duo_lab.rs` lays the same screens out headlessly.
+
+test "the keyboard screen's list ends at the safe area with the keys down" on ios
+  at "/safe-areas/keyboard"
+  clock settle
+  expect text "sa-keyboard-content-verdict" == "as expected"
+  expect text "sa-keyboard-list-verdict" == "as expected"
+  expect text "sa-keyboard-readings-verdict" == "as expected"
+  expect text "sa-keyboard-guide-verdict" == "as expected"
+
+test "the keyboard screen's content root ends at the keys" on ios
+  at "/safe-areas/keyboard"
+  clock settle
+  tap "sa-keyboard-show"
+  await keyboard overlap
+  expect focused "sa-keyboard-field"
+  expect text "sa-keyboard-content-verdict" == "as expected"
+  expect text "sa-keyboard-list-verdict" == "as expected"
+  expect layout "sa-keyboard-field" bottom <= layout "sa-keyboard-list" bottom
+  expect text "sa-keyboard-readings-verdict" == "as expected"
+  expect text "sa-keyboard-guide-verdict" == "as expected"
+
+test "each column of the resizes-content screen ends where it says" on ios
+  at "/safe-areas/keyboard-resize"
+  await keyboard overlap
+  expect focused "sa-resize-field"
+  expect text "sa-resize-content-verdict" == "as expected"
+  expect text "sa-resize-columns-verdict" == "as expected"
+
+test "the tracking screen's composer rests on the keys" on ios
+  at "/safe-areas/keyboard-tracking"
+  await keyboard overlap
+  expect focused "sa-tracking-field"
+  expect text "sa-tracking-docked-verdict" == "as expected"
+  expect text "sa-tracking-field-verdict" == "as expected"
+  expect text "sa-tracking-near-verdict" == "as expected"
+  expect text "sa-tracking-away-verdict" == "as expected"
+
+test "the composer, the pane and the controls lie in the content root" on ios
+  at "/safe-areas/composer"
+  await keyboard overlap
+  expect focused "sa-composer-field"
+  expect text "sa-composer-controls-verdict" == "as expected"
+  expect text "sa-composer-pane-verdict" == "as expected"
+  expect text "sa-composer-list-verdict" == "as expected"
+  expect text "sa-composer-composer-verdict" == "as expected"
+  tap "sa-composer-mine"
+  expect focused "sa-composer-field"
+  tap "sa-composer-send"
+  expect focused "sa-composer-field"
+  expect text "sa-composer-composer-verdict" == "as expected"
+  expect text "sa-composer-list-verdict" == "as expected"
+
+test "the edge art reaches the edges and the text stays clear" on ios
+  at "/safe-areas/edge-art"
+  clock settle
+  expect text "sa-art-hero-verdict" == "as expected"
+  expect text "sa-art-body-verdict" == "as expected"
+  expect text "sa-art-foot-verdict" == "as expected"
+
+test "each box takes the edges it ignores" on ios
+  at "/safe-areas/ignore"
+  clock settle
+  expect text "sa-ignore-band-verdict" == "as expected"
+  expect text "sa-ignore-top-verdict" == "as expected"
+  expect text "sa-ignore-text-verdict" == "as expected"
+  expect text "sa-ignore-sides-verdict" == "as expected"
+  expect text "sa-ignore-bottom-verdict" == "as expected"
+  expect text "sa-ignore-aligned-verdict" == "as expected"
+
+test "the web has no ignore: each box stays where CSS places it" on web
+  at "/safe-areas/ignore"
+  clock settle
+  expect text "sa-ignore-band-value" == "unavailable"
+  expect layout "sa-ignore-top" top >= layout "screen-sa-ignore" top + 1
+
+test "padding keeps 16 points or the safe area, and safe-area padding lays children in" on ios
+  at "/safe-areas/padding"
+  clock settle
+  expect text "sa-padding-row-verdict" == "as expected"
+  expect text "sa-padding-own-verdict" == "as expected"
+  expect text "sa-padding-inner-verdict" == "as expected"
+  expect text "sa-padding-taker-verdict" == "as expected"
+  expect text "sa-padding-auto-verdict" == "as expected"
+
+test "an additional inset adds, takes away clamped, and goes" on ios
+  at "/safe-areas/additional"
+  clock settle
+  expect text "sa-additional-content-verdict" == "as expected"
+  expect text "sa-additional-box-verdict" == "as expected"
+  expect text "sa-additional-child-verdict" == "as expected"
+  tap "sa-additional-positive"
+  clock settle
+  expect text "sa-additional-box-verdict" == "as expected"
+  expect text "sa-additional-child-verdict" == "as expected"
+  tap "sa-additional-negative"
+  clock settle
+  expect text "sa-additional-child-verdict" == "as expected"
+  tap "sa-additional-route-negative"
+  clock settle
+  expect text "sa-additional-content-verdict" == "as expected"
+  tap "sa-additional-route-positive"
+  clock settle
+  expect text "sa-additional-content-verdict" == "as expected"
+  tap "sa-additional-none"
+  clock settle
+  expect text "sa-additional-content-verdict" == "as expected"
+  expect text "sa-additional-child-verdict" == "as expected"
+
+test "the list lies between the bars" on ios
+  at "/safe-areas/bars"
+  clock settle
+  expect text "sa-bars-filters-verdict" == "as expected"
+  expect text "sa-bars-toolbar-verdict" == "as expected"
+  expect text "sa-bars-second-verdict" == "as expected"
+  expect text "sa-bars-side-verdict" == "as expected"
+  expect text "sa-bars-list-verdict" == "as expected"
+
+test "the route's view moves between its bars and its text stays" on ios
+  at "/safe-areas/extended-layout"
+  clock settle
+  expect text "sa-extended-view-verdict" == "as expected"
+  expect text "sa-extended-raw-verdict" == "as expected"
+  tap "sa-extended-none"
+  clock settle
+  expect text "sa-extended-view-verdict" == "as expected"
+  expect text "sa-extended-raw-verdict" == "as expected"
+  expect text "sa-extended-text-verdict" == "as expected"
+  tap "sa-extended-top"
+  clock settle
+  expect text "sa-extended-text-verdict" == "as expected"
+  tap "sa-extended-all"
+  clock settle
+  expect text "sa-extended-text-verdict" == "as expected"
+
+test "reach moves no layout and no observation" on ios
+  at "/safe-areas/reach"
+  clock settle
+  expect text "sa-reach-bottoms-verdict" == "as expected"
+  expect text "sa-reach-observed-verdict" == "as expected"
+  expect text "sa-reach-list-verdict" == "as expected"
+
+test "extension moves no layout" on ios
+  at "/safe-areas/extend"
+  clock settle
+  expect text "sa-extend-picture-verdict" == "as expected"
+  expect text "sa-extend-foot-verdict" == "as expected"
+
+test "the list's adjusted inset is the band in every adjustment mode" on ios
+  at "/safe-areas/scroll-policies"
+  clock settle
+  expect text "sa-scroll-adjusted-verdict" == "as expected"
+  tap "sa-scroll-mode-never"
+  clock settle
+  expect text "sa-scroll-adjusted-verdict" == "as expected"
+  tap "sa-scroll-authored"
+  clock settle
+  expect text "sa-scroll-adjusted-verdict" == "as expected"
+
+test "each ancestor's insets read in CSS as the chain gives them" on ios
+  at "/safe-areas/ancestors"
+  clock settle
+  expect text "sa-anc-kinds-verdict" == "as expected"
+  expect text "sa-anc-numbers-verdict" == "as expected"
+  expect text "sa-anc-relations-verdict" == "as expected"
+  tap "sa-anc-open"
+  clock settle
+  expect text "sa-anc-sheet-presenter-verdict" == "as expected"
+
+test "a capture hands its holder's observation down, across a sheet" on ios
+  at "/safe-areas/captures"
+  clock settle
+  expect text "sa-cap-strip-verdict" == "as expected"
+  expect text "sa-cap-held-verdict" == "as expected"
+  expect text "sa-cap-invalid-verdict" == "as expected"
+  tap "sa-cap-open"
+  clock settle
+  expect text "sa-cap-across-verdict" == "as expected"
+
+test "a name no ancestor declares and a cycle read their fallbacks" on web
+  at "/safe-areas/captures"
+  clock settle
+  expect text "sa-cap-invalid-verdict" == "as expected"
+
+test "each box's margins are UIKit's" on ios
+  at "/safe-areas/margins"
+  clock settle
+  expect text "sa-margins-route-verdict" == "as expected"
+  expect text "sa-margins-plain-verdict" == "as expected"
+  expect text "sa-margins-preserving-verdict" == "as expected"
+  expect text "sa-margins-readable-verdict" == "as expected"
+  expect text "sa-margins-corners-verdict" == "as expected"
+
+test "container units are shares of the content root, and a fact branches a commit later"
+  at "/safe-areas/geometry"
+  clock settle
+  expect text "sa-geometry-units-verdict" == "as expected"
+  expect text "sa-geometry-spaces-verdict" == "as expected"
+
+test "a text area reaches the foot while its box keeps the content root" on ios
+  at "/safe-areas/native-views"
+  clock settle
+  expect text "sa-native-area-verdict" == "as expected"
+
+test "a reader with no fixed point is listed unsettled" on ios
+  at "/safe-areas/feedback"
+  clock settle
+  expect text "sa-feedback-settled-verdict" == "as expected"
+  expect text "sa-feedback-unsettled-verdict" == "as expected"
+
+test "the composer ends with its route"
+  at "/safe-areas/web-owners"
+  clock settle
+  expect text "sa-web-composer-verdict" == "as expected"
+
+test "a box in a route reads the document's band through CSS" on web
+  at "/safe-areas/web-owners"
+  clock settle
+  expect text "sa-web-band-value" == "0 0 0 0"

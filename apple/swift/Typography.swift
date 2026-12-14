@@ -1,12 +1,25 @@
 import CoreText
 import UIKit
 
-// UIKit's fixed line height puts its extra leading above the baseline. Moving the
-// baseline up by half that leading puts equal space above and below the font box.
+// Size an explicit line in CSS pixels. Round the two font metrics separately,
+// then put the smaller half of the leading above the baseline. The line itself
+// keeps its fractional height, including when the leading is negative.
+func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
+  guard let height else { return font.ascender }
+  return floor((height + font.ascender.rounded() + font.descender.rounded()) / 2)
+}
+
+// A label may lay out a copy with extra break hints. Each insertion is one
+// UTF-16 unit at the reported boundary in the original string.
+@MainActor protocol ProjectedTextLabel: UILabel {
+  var textContentBounds: CGRect { get }
+  func layoutText(_ source: NSAttributedString, insertedAt: (Int) -> Void) -> NSAttributedString
+}
+
 func lineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment,
   _ mode: NSLineBreakMode = .byWordWrapping, _ spacing: CGFloat = 0,
-  _ direction: NSWritingDirection = .natural
+  _ direction: NSWritingDirection = .natural, hyphenate: Bool = false
 ) -> [NSAttributedString.Key: Any] {
   let (p, tab) = (NSMutableParagraphStyle(), (" " as NSString).size(withAttributes: [.font: font]))
   (p.alignment, p.lineBreakMode, p.baseWritingDirection, p.tabStops, p.defaultTabInterval) = (
@@ -17,21 +30,101 @@ func lineAttributes(
   ]
   if let height {
     (p.minimumLineHeight, p.maximumLineHeight) = (height, height)
-    attributes[.baselineOffset] = (height - font.ascender + font.descender) / 2
+    // UIKit places the baseline one unrounded descent above the line bottom.
+    attributes[.baselineOffset] = height + font.descender - typographyBaseline(font, height)
   }
   p.lineBreakStrategy = []
+  if hyphenate { p.hyphenationFactor = 1 }
   // A zero kern disables the font's own kerning; normal leaves that attribute absent.
   if spacing != 0 { attributes[.kern] = spacing }
   return attributes
 }
+
+// Keep soft break hints in the layout copy. The published string still owns
+// accessibility, inline attributes, selection and copy offsets.
+func prewrappedLayout(
+  _ text: NSAttributedString, insertedAt: (Int) -> Void = { _ in }
+) -> NSAttributedString {
+  var result: NSMutableAttributedString?
+  var start = 0
+  var previous: UInt16 = 0
+  var before: UInt16 = 0
+  for (offset, unit) in text.string.utf16.enumerated() {
+    defer { (before, previous) = (previous, unit) }
+    guard (0x21...0x7E).contains(unit) else { continue }
+    let hint: String
+    switch previous {
+    case 0x2F:
+      // Keep ASCII path segments together until they need an emergency break.
+      hint = "\u{2060}"
+    case 0x3A where unit == 0x2B:
+      // A colon and plus sign in an option such as -X:+trace stay together.
+      hint = "\u{2060}"
+    case 0x2D:
+      // Permit a break in release-123, but leave a negative number whole.
+      func letter(_ value: UInt16) -> Bool { (0x61...0x7A).contains(value | 0x20) }
+      func digit(_ value: UInt16) -> Bool { (0x30...0x39).contains(value) }
+      guard letter(unit) || (digit(unit) && (letter(before) || digit(before))) else { continue }
+      hint = "\u{200B}"
+    default:
+      continue
+    }
+    if result == nil { result = NSMutableAttributedString() }
+    result?.append(text.attributedSubstring(from: NSRange(start..<offset)))
+    let attributes = text.attributes(at: offset - 1, effectiveRange: nil)
+    result?.append(NSAttributedString(string: hint, attributes: attributes))
+    insertedAt(offset)
+    start = offset
+  }
+  guard let result else { return text }
+  result.append(text.attributedSubstring(from: NSRange(start..<text.length)))
+  return result
+}
+
+private func needsPrewrapHints(_ text: String) -> Bool {
+  text.utf8.contains { $0 == 0x2F || $0 == 0x2D || $0 == 0x3A }
+}
+
+private struct TextInsets: Equatable {
+  init() {}
+  #if NATIVE_HINTS
+    private var edges = UIEdgeInsets.zero
+    @MainActor init(_ host: SessionView, _ id: UInt32) {
+      if let row: ExactSceneFieldInsets = host.snapshot?.row(id, .fieldinsets) {
+        edges = UIEdgeInsets(
+          top: CGFloat(row.top), left: CGFloat(row.left),
+          bottom: CGFloat(row.bottom), right: CGFloat(row.right))
+      }
+    }
+    var isEmpty: Bool { edges == .zero }
+    func inset(_ bounds: CGRect) -> CGRect { bounds.inset(by: edges) }
+  #else
+    init(_: SessionView, _: UInt32) {}
+    var isEmpty: Bool { true }
+    func inset(_ bounds: CGRect) -> CGRect { bounds }
+  #endif
+}
+
 private protocol TypographyApplied: UILabel {
   var applied: (ObjectIdentifier, String, TypographyAttrKey, UInt32)? { get set }
 }
 final class PlainTypographyLabel: UILabel, TypographyApplied {
   fileprivate var applied: (ObjectIdentifier, String, TypographyAttrKey, UInt32)?
 }
-final class TypographyLabel: UILabel, TypographyApplied {
+class TypographyLabel: UILabel, TypographyApplied, ProjectedTextLabel {
   fileprivate var hadTracking = false, suppressedDraw = false, skipKernScan = false
+  fileprivate var wrapHints = false {
+    didSet { if wrapHints != oldValue { setNeedsDisplay() } }
+  }
+  func layoutText(_ source: NSAttributedString, insertedAt: (Int) -> Void) -> NSAttributedString {
+    wrapHints ? prewrappedLayout(source, insertedAt: insertedAt) : source
+  }
+  var textContentBounds: CGRect { contentInsets.inset(bounds) }
+  fileprivate var contentInsets = TextInsets() {
+    didSet {
+      if oldValue != contentInsets { setNeedsDisplay() }
+    }
+  }
   private var inSelfDrawingControl = false
   fileprivate var applied: (ObjectIdentifier, String, TypographyAttrKey, UInt32)?
   override var attributedText: NSAttributedString? {
@@ -62,16 +155,18 @@ final class TypographyLabel: UILabel, TypographyApplied {
     skipKernScan = false
   }
   fileprivate func resetRecycledTypographyState() {
+    contentInsets = TextInsets()
     skipKernScan = true
     attributedText = nil
     text = nil
-    (applied, skipKernScan) = (nil, false)
+    (applied, skipKernScan, wrapHints) = (nil, false, false)
   }
   // UIKit retains private tracking after removing its public attribute. A projection
   // of the whole current string has no history and keeps the mounted view's identity.
   private func projection(_ label: UILabel, paint: Bool = false) -> UILabel {
-    (label.attributedText, label.numberOfLines) = (attributedText, numberOfLines)
     if paint { label.textColor = textColor.resolvedColor(with: traitCollection) }
+    let content = wrapHints ? attributedText.map { prewrappedLayout($0) } : attributedText
+    (label.attributedText, label.numberOfLines) = (content, numberOfLines)
     return label
   }
   override func didMoveToSuperview() {
@@ -94,9 +189,12 @@ final class TypographyLabel: UILabel, TypographyApplied {
       suppressedDraw = true
       return
     }
-    hadTracking
-      ? projection(UILabel(frame: bounds), paint: true).drawText(in: bounds)
-      : super.drawText(in: rect)
+    let projected = hadTracking || wrapHints
+    let content = contentInsets.inset(projected ? bounds : rect)
+    guard !content.isEmpty else { return }
+    projected
+      ? projection(UILabel(frame: bounds), paint: true).drawText(in: content)
+      : super.drawText(in: content)
   }
   var lineHeight: CGFloat? {
     guard let t = attributedText, t.length > 0,
@@ -136,9 +234,6 @@ extension SessionView {
   func cachedTypographyFont(_ base: UIFont, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32)
     -> UIFont
   {
-    let base =
-      base.fontDescriptor.object(forKey: .textStyle) != nil
-      ? .systemFont(ofSize: base.pointSize, weight: .regular) : base
     guard weight != 0 || slant != 0 || numeric != 0 else { return base }
     let (cache, key) = (
       typoCache, TypographyFontKey(base: base, weight: weight, slant: slant, numeric: numeric)
@@ -156,7 +251,10 @@ extension SessionView {
     return raw - 1 == SceneKernelDirection.rtl.rawValue ? .rightToLeft : .leftToRight
   }
   func needsTypographyDraw(_ id: UInt32) -> Bool {
-    if (textStyle(id)?.spacing ?? 0) != 0 || (views[id] as? TypographyLabel)?.hadTracking == true {
+    if textStyle(id)?.whitespace == SceneKernelWhiteSpace.prewrap.rawValue { return true }
+    if !TextInsets(self, id).isEmpty || (textStyle(id)?.spacing ?? 0) != 0
+      || views[id] is TypographyLabel
+    {
       return true
     }
     var at = snapshot?.parent(id) ?? -1
@@ -180,6 +278,8 @@ extension SessionView {
     if let cached = label as? TypographyApplied { cached.applied = nil }
   }
   func applyTypography(_ label: UILabel, _ id: UInt32, text rawText: String? = nil) {
+    // Insets can change while the attributes and outer frame stay the same.
+    (label as? TypographyLabel)?.contentInsets = TextInsets(self, id)
     let row = textStyle(id)
     let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let (text, white) = (rawText ?? label.text ?? "", row?.whitespace ?? 0)
@@ -192,10 +292,18 @@ extension SessionView {
     let (spacing, dir, dec) = (
       CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0
     )
+    let hyphenate = row?.hyphens == SceneKernelHyphens.auto.rawValue
+    let prewrap = white == SceneKernelWhiteSpace.prewrap.rawValue
+    if let paragraph = inlineParagraph(self, id, label, height, dir, hyphenate, white) {
+      (label as? TypographyLabel)?.wrapHints = prewrap && needsPrewrapHints(paragraph.string)
+      (label as? TypographyApplied)?.applied = nil
+      if label.attributedText?.isEqual(to: paragraph) != true { label.attributedText = paragraph }
+      return
+    }
     let packed =
       UInt64(label.textAlignment.rawValue & 0xff) | (UInt64(mode.rawValue & 0xff) << 8)
       | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)
-      | (height != nil ? 1 << 56 : 0)
+      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)
     let (key, cache) = (
       TypographyAttrKey(
         font: label.font, height: Double(height ?? 0).bitPattern,
@@ -206,7 +314,9 @@ extension SessionView {
       label as? TypographyApplied, label as? TypographyLabel
     )
     if let prev = cached?.applied, prev == next { return }
-    if height == nil && spacing == 0 && dec == 0 && dir == .natural
+    typo?.wrapHints = prewrap && needsPrewrapHints(text)
+    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural
+      && typo?.wrapHints != true
       && typo?.hadTracking != true && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)
     {
@@ -222,7 +332,8 @@ extension SessionView {
     let attributes =
       cache.attrs[key]
       ?? {
-        var built = lineAttributes(label.font, height, label.textAlignment, mode, spacing, dir)
+        var built = lineAttributes(
+          label.font, height, label.textAlignment, mode, spacing, dir, hyphenate: hyphenate)
         built.merge(textDecoration(dec)) { _, new in new }
         if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
         cache.attrs[key] = built
@@ -246,6 +357,13 @@ extension SessionView {
       if let cached = label as? TypographyApplied { cached.applied = nil }
     }
   }
+}
+@inline(__always) private func inlineParagraph<T: UIView>(
+  _: T, _: UInt32, _: UILabel, _: CGFloat?, _: NSWritingDirection, _: Bool, _: UInt32
+)
+  -> NSAttributedString?
+{
+  nil
 }
 func paragraphSettings(_ clamp: UInt32, _ overflow: UInt32, _ whitespace: UInt32) -> (
   Int, NSLineBreakMode

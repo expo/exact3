@@ -319,3 +319,29 @@ fn a_new_window_starts_without_the_old_turn_or_wheel_fraction() {
     }
     assert_ne!(live.session.hash().unwrap(), loaded.session.hash().unwrap());
 }
+
+#[test]
+fn volume_preserves_held_input_and_a_failed_write_keeps_the_last_level() {
+    let directory = Directory::new("volume");
+    let (mut world, _) = held::run(&options(&directory.0), &Command::default()).unwrap();
+    world.apply(Event::Rebind(rebound())).unwrap();
+    world.apply(Event::Key("KeyD".into(), true)).unwrap();
+    let keys = world.held().to_vec();
+    assert!(keys
+        .iter()
+        .any(|held| matches!(held, exact_game_native::Held::Key(code) if code == "KeyD")));
+    let before = (world.session.hash().unwrap(), world.session.save().unwrap());
+    world.volume(7, 350).unwrap();
+    assert_eq!(world.held(), keys);
+    assert_eq!(
+        (world.session.hash().unwrap(), world.session.save().unwrap()),
+        before
+    );
+
+    let mut storage = store(&directory.0);
+    storage.put("whole-save", b"truncated").unwrap();
+    assert!(world.volume(7, 0).is_err());
+    assert_eq!(world.session.settings().volumes()[0].level, 350);
+    assert_eq!(storage.get("whole-save").unwrap().unwrap(), b"truncated");
+    assert_eq!(world.held(), keys);
+}

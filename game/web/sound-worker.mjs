@@ -1,7 +1,5 @@
 // The worker's part of sound (LLP 1183.000 F2), fetched only by a game that registers it:
 // it runs beside the session and posts each tick's batch to the audio thread.
-// A ledger's keys, five words each (tick, kind, placed, source, n), as strings to compare.
-const keys = (memory, at, n) => { const w = new BigUint64Array(memory.buffer, at, n); return Array.from({ length: n / 5 }, (_, i) => w.slice(5 * i, 5 * i + 5).join(':')); };
 
 export function worker(wasm, session, hz) {
   const sound = wasm.sound_new(session);
@@ -24,7 +22,6 @@ export function worker(wasm, session, hz) {
       if (value.open) { wasm.sound_open(sound, value.open); take(); }
       if (value.close) { wasm.sound_close(sound); port = undefined; }
       // Test sound seam.
-      return { cues: Number(count(0)), history: Number(count(1)), dropped: Number(count(2)), paused: Number(count(3)), beyond: Number(count(4)), keys: keys(wasm.memory, wasm.sound_keys(sound), wasm.sound_keys_len(sound)) };
     },
   };
 }

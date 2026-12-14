@@ -262,6 +262,115 @@ fn seeded_app_data_utf16_visits_and_argument_refusal() {
 #[path = "app_data_publication_tests.rs"]
 mod publication;
 
+const STREAM_AND_PAGES: &str = r#"
+source changes() -> string:
+  url "https://requests.example/changes"
+component App:
+  state latest = ""
+  resource title = localTitle() as shape string
+  resource event = changes()
+  resource feed = changes()
+    pages cursor: string
+    next page => some(page)
+    limit 2
+  action record:
+    latest = event
+  view:
+    column:
+      text title
+      text latest
+      text feed.length.toString()
+"#;
+
+fn stream_and_pages(
+    resource: &str,
+) -> Result<(exact_plan::Plan, crate::live_replies::Replies), String> {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "name": "History",
+        "app": {"id": "dev.exact.history", "name": "History"},
+        "event_streams": {(resource): {"on_event": "record"}}
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let entry = app.path().join("app.contract");
+    std::fs::write(&entry, STREAM_AND_PAGES).unwrap();
+    let (compiled, map) = contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
+    let replies = crate::live_replies::Replies::read(&manifest, &Plan::new(&compiled), &map)?;
+    Ok((compiled, replies))
+}
+
+#[test]
+fn a_fixed_get_cannot_be_both_a_page_chain_and_an_event_stream() {
+    let refusal = stream_and_pages("feed")
+        .err()
+        .expect("a page needs one reply per request");
+    assert!(refusal.contains("feed") && refusal.contains("paginated"));
+}
+
+#[test]
+fn rust_bake_keeps_the_event_reader_off_the_adjacent_page_chain() {
+    let (compiled, replies) = stream_and_pages("event").unwrap();
+    let entry = rust_plan::Entry::new(&compiled).unwrap();
+    let baked = entry.evaluate(|_| Ok(Value::str("Catalog"))).unwrap();
+    let folded = entry.fold(baked).unwrap();
+    let mut plan = Plan::new(&folded);
+    plan.facts.replies = replies;
+    assert_eq!(plan.str(plan.resources[0].name), "event");
+    assert!(plan.pagination(exact_plan::ResourcesId(1)).is_some());
+    let mut js = String::new();
+    crate::live_replies::emit(&plan, &mut crate::census::Census::default(), &mut js);
+    assert!(
+        js.starts_with("const eventStreams={0:"),
+        "{}",
+        js.lines().next().unwrap_or_default()
+    );
+}
+
+#[test]
+fn rust_bake_retains_the_runtime_page_chain_after_a_fixed_answer() {
+    let source = r#"type Page = { token: string? }
+source catalog(after: string?) -> Page:
+  url "https://requests.example/catalog"
+  method "POST"
+  body json
+component App:
+  resource title = localTitle() as shape string
+  resource feed = catalog(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    when !pending(title) && !failed(title)
+  action advance:
+    more feed
+  view:
+    column:
+      text title
+      text feed.length.toString()
+      button "More" press=advance
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let entry = rust_plan::Entry::new(&compiled).unwrap();
+    let baked = entry.evaluate(|_| Ok(Value::str("Catalog"))).unwrap();
+    let folded = entry.fold(baked).unwrap();
+    assert_eq!(folded.resources.len(), 1);
+    assert_eq!(folded.str(folded.resources[0].name), "feed");
+    let page = folded.pagination(exact_plan::ResourcesId(0)).unwrap();
+    assert_eq!(page.max_pages, 3);
+    // Both title status reads fold to the same constant.
+    let mut key = instructions(folded.code(page.query_key_expr));
+    assert_eq!(key.next().unwrap().unwrap().op, Opcode::LoadDerive);
+    assert_eq!(key.next().unwrap().unwrap().op, Opcode::List);
+
+    let varying = source
+        .replace("    when !pending(title) && !failed(title)\n", "")
+        .replace("localTitle()", "localTitle(hasMore(feed))")
+        .replace("catalog(cursor)", "catalog(some(\"fixed\"))")
+        .replace("page => page.token", "page => some(\"next\")");
+    let compiled = contract::compile(&varying).unwrap();
+    let refusal = rust_plan::Entry::new(&compiled).err().unwrap();
+    assert_eq!(refusal.id, "web.rust-bake-carrier");
+}
+
 #[test]
 fn rust_bake_preserves_nested_record_answers_when_folding_resources() {
     let source = r#"type Departure = { at: number, train: string }

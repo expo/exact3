@@ -72,8 +72,9 @@ impl HomeAnswers {
         );
         for (name, args, answer) in &self.0 {
             let args = Value::list(args.clone()).to_bytes();
-            let answer = bake_answer(name, answer.clone()).to_bytes();
-            writeln!(source, "{name:?} => decode(args, &{args:?}, &{answer:?}),").unwrap();
+            write!(source, "{name:?} => fixed(args, &{args:?}, ").unwrap();
+            literal(&mut source, &bake_answer(name, answer.clone()));
+            source.push_str("),\n");
         }
         source.push_str(
             r#"other => Err(DataError::UnknownSource(other.into())),
@@ -81,15 +82,57 @@ impl HomeAnswers {
 }
 }
 
-fn decode(args: &[Value], expected: &[u8], answer: &[u8]) -> Result<Value, DataError> {
+enum Row {
+    Text(&'static str),
+    Number(f64),
+    List(&'static [Row]),
+    Record(&'static [Row]),
+}
+
+fn value(row: &Row) -> Value {
+    match row {
+        Row::Text(text) => Value::str(*text),
+        Row::Number(n) => Value::Number(*n),
+        Row::List(rows) => Value::list(rows.iter().map(value).collect()),
+        Row::Record(rows) => Value::record(rows.iter().map(value).collect()),
+    }
+}
+
+fn fixed(args: &[Value], expected: &[u8], answer: Row) -> Result<Value, DataError> {
     if Value::list(args.to_vec()).to_bytes() != expected {
         return Err(DataError::BadArguments("expected fixed Home publication arguments".into()));
     }
-    Value::from_bytes(answer).map_err(|error| DataError::Unavailable(format!("{error:?}")))
+    Ok(value(&answer))
 }
 "#,
         );
         fs::write(entry, source).unwrap();
+    }
+}
+
+// A fresh decode of the entire timetable exhausts the evaluator's fuel.
+// Supply typed literals with the same station, departure and field order.
+fn literal(out: &mut String, v: &Value) {
+    match v {
+        Value::Number(n) => write!(out, "Row::Number({n:?})").unwrap(),
+        Value::List(items) | Value::Record(items) => {
+            out.push_str(if matches!(v, Value::List(_)) {
+                "Row::List(&["
+            } else {
+                "Row::Record(&["
+            });
+            for part in items.iter() {
+                literal(out, part);
+                out.push(',');
+            }
+            out.push_str("])");
+        }
+        text => write!(
+            out,
+            "Row::Text({:?})",
+            text.as_str().expect("fixed timetable text")
+        )
+        .unwrap(),
     }
 }
 

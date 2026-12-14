@@ -1,5 +1,4 @@
-//! Relative offsets (CSS Position 3 §3.3). The resumable positioning step
-//! lives with block layout, which holds absolute positioning.
+//! Relative offsets and absolute self-alignment (CSS Position 3).
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -32,4 +31,15 @@ pub fn relative_offset(
         x: shift(reverse[0], left, right),
         y: shift(reverse[1], top, bottom),
     })
+}
+
+/// The child’s own alignment in a logical axis of its containing block.
+pub fn abspos_self_alignment(style: &BoxStyle, axis: usize) -> GridAlignment {
+    if axis == 0 {
+        style.grid_item.justify_self
+    } else if style.grid_item.align_self != GridAlignment::default() {
+        style.grid_item.align_self
+    } else {
+        GridAlignment::Standard(style.align_self)
+    }
 }

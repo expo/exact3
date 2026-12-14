@@ -149,6 +149,71 @@ fn count_bright_pixels(rgba: &[u8], w: u32, h: u32, y0: u32, y1: u32) -> usize {
 }
 
 #[test]
+fn busy_painter_defers_banner_work_but_keeps_the_swarm_and_telemetry_live() {
+    use exact_game_vector_swarm::{SwarmOverlay, VectorSwarm, IDENTITY, SEED};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Lines(AtomicUsize);
+    impl exact_game_host::OsTextBridge for Lines {
+        fn shape_line(&self, _: &str, _: f32, _: bool) -> Option<Vec<u8>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+        fn rasterize_glyph(&self, _: u32, _: u16, _: f32) -> Option<Vec<u8>> {
+            None
+        }
+    }
+    let sim = exact_game_core::Sim::new::<VectorSwarm>(Args::default(), SEED, IDENTITY).unwrap();
+    let lines = Arc::new(Lines(AtomicUsize::new(0)));
+    let telemetry = std::rc::Rc::new(std::cell::Cell::default());
+    let mut overlay = SwarmOverlay::new(Capabilities::INDIRECT_FIRST_INSTANCE, telemetry.clone());
+    let format = Format::Rgba8Unorm;
+    overlay.init_wgsl(format, 1);
+    overlay.set_host_os_text_bridge("Test", lines.clone());
+    let draw = |overlay: &mut SwarmOverlay| {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        overlay
+            .encode_frame(&sim, Handle::new(1, 1), [320, 480], 1, format, &mut frame)
+            .unwrap();
+        assert!(frame
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::DrawIndexedIndirect(..))));
+        frame.commands.iter().find_map(|c| match c {
+            Command::ReadTexture { into, .. } => Some(*into),
+            _ => None,
+        })
+    };
+    let id = draw(&mut overlay).expect("painter creation");
+    let charge = telemetry.get().painter_charged_kib;
+    assert!(charge > 0);
+    assert_eq!(lines.0.load(Ordering::Relaxed), 2);
+    assert_eq!(draw(&mut overlay), None);
+    assert_eq!(lines.0.load(Ordering::Relaxed), 2);
+    let busy = telemetry.get();
+    assert_eq!(busy.frames_encoded, 2);
+    assert_eq!(busy.painter_charged_kib, charge);
+    assert!(busy.painter_ready && busy.indirect_active);
+    overlay.observe_replies(&[exact_gpu_device::Reply {
+        submission: SubmissionId(1),
+        generation: 1,
+        body: ReplyBody::Readback {
+            id,
+            width: 1,
+            height: 1,
+            format: Format::R8Unorm,
+            bytes: vec![0],
+        },
+    }]);
+    assert!(draw(&mut overlay).is_some());
+    assert_eq!(lines.0.load(Ordering::Relaxed), 4);
+}
+
+#[test]
 fn seeded_vector_swarm_falls_back_cleanly_without_indirect_capability() {
     let captured =
         exact_game_bake::capture_shaders(&spec(), TargetKind::MetalMacOs).expect("capture");
@@ -200,6 +265,143 @@ fn seeded_vector_swarm_falls_back_cleanly_without_indirect_capability() {
     let mut hud2 = String::new();
     let _ = no_ind.record(&mut hud2).expect("record");
     assert!(hud2.contains(r#""indirect":false"#), "hud2={hud2}");
+}
+
+#[test]
+fn seeded_overlap_keeps_the_later_visible_drone_on_top() {
+    use exact_game_vector_swarm::{Drone, SwarmOverlay, VectorSwarm, IDENTITY, MAX_DRONES, SEED};
+    use exact_gpu_device::{ColorLoad, SampleCount, Scalar, Size, TextureDesc, TextureUsage};
+
+    enum Case {
+        Full,
+        Adjacent,
+        Sparse,
+        Swapped,
+        Empty,
+    }
+    // Put a cyan and a pink drone on each cell. At the centre, the top
+    // color depends only on input order, even as the two meshes rotate.
+    let centre = |i: usize| (4 + 8 * (i % 8), 20 + 8 * ((i % 32) / 8));
+    let args = Args {
+        initial_drones: MAX_DRONES as u32,
+    };
+    let mut sim = exact_game_core::Sim::new::<VectorSwarm>(args, SEED, IDENTITY).unwrap();
+    let format = Format::Rgba8Unorm;
+    for caps in [
+        Capabilities::INDIRECT_FIRST_INSTANCE,
+        Capabilities::default(),
+    ] {
+        let mut dev = pollster::block_on(exact_gpu_wgpu::WgpuDevice::new(caps)).unwrap();
+        #[cfg(target_os = "macos")]
+        let mut metal = exact_gpu_metal::MetalDevice::new(caps).unwrap();
+        let mut overlay = SwarmOverlay::new(caps, Default::default());
+        let cases = [
+            Case::Full,
+            Case::Adjacent,
+            Case::Sparse,
+            Case::Swapped,
+            Case::Empty,
+        ];
+        for (step, case) in cases.into_iter().enumerate() {
+            let sparse = matches!(case, Case::Sparse | Case::Swapped);
+            let reversed = matches!(case, Case::Swapped);
+            let empty = matches!(case, Case::Empty);
+            sim.edit(|w| {
+                for (slot, (_, mut d)) in w.query::<&mut Drone>().iter().enumerate() {
+                    let i = match case {
+                        Case::Adjacent => slot / 2 + (slot % 2) * 32,
+                        Case::Swapped => slot ^ 32,
+                        _ => slot,
+                    };
+                    let (x, y) = centre(i);
+                    d.x = if sparse && i == 63 {
+                        0.98
+                    } else {
+                        x as f32 / 32.0 - 1.0
+                    };
+                    d.y = y as f32 / 32.0 - 1.0;
+                    d.radius = 0.1;
+                    d.kind = u32::from(i >= 32);
+                    d.alive = !empty && (!sparse || i < 32 || i % 4 != 1);
+                }
+            });
+            let picture = Handle::new(step as u32, 1);
+            let desc = TextureDesc {
+                size: Size {
+                    width: 64,
+                    height: 64,
+                },
+                format,
+                usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                samples: SampleCount::One,
+                layers: 0,
+            };
+            let mut frame = Frame {
+                commands: vec![Command::CreateTexture(picture, desc)],
+                bytes: vec![],
+            };
+            overlay
+                .encode_frame(&sim, picture, [64, 64], 1, format, &mut frame)
+                .unwrap();
+            if step > 0 {
+                // Only the two uniforms and the snapshot change between draws.
+                assert_eq!(frame.bytes.len(), 2 * 16 + MAX_DRONES * 32);
+            }
+            // The isolated overlay has no backdrop pass.
+            for command in &mut frame.commands {
+                if let Command::BeginRenderPass(pass) = command {
+                    pass.colors[0].load = ColorLoad::Clear([Scalar(0); 4]);
+                }
+            }
+            frame.commands.push(Command::ReadTexture {
+                texture: picture,
+                into: 1,
+            });
+            let id = SubmissionId(step as u64 + 1);
+            let check = |pixels: &[u8]| {
+                if empty {
+                    assert!(
+                        pixels.iter().all(|&b| b == 0),
+                        "stale instances after culling all drones"
+                    );
+                    return;
+                }
+                if sparse {
+                    // The live drone at x = 0.98 would cover the last pixel.
+                    let edge = (centre(31).1 * 64 + 63) * 4;
+                    assert_eq!(pixels[edge + 3], 0, "out-of-bounds drone was drawn");
+                }
+                for i in 0..32 {
+                    let (x, y) = centre(i);
+                    let p = (y * 64 + x) * 4;
+                    let [red, green, blue, alpha] = *pixels[p..].first_chunk().unwrap();
+                    assert!(blue > 150 && alpha == 255, "missing drone {i}");
+                    let pink = !sparse || (i % 4 != 1 && i != 31);
+                    assert_eq!(
+                        red > green,
+                        pink && !reversed,
+                        "{caps:?} step {step} pair {i}"
+                    );
+                }
+            };
+            check(&submit_and_drain(&mut dev, id, &frame, Some(1)).1.unwrap());
+            #[cfg(target_os = "macos")]
+            {
+                use exact_gpu_manifest::{MetalMathMode, MetalTarget};
+                if step == 0 {
+                    let mut baked = exact_gpu_bake::rewrite_frames(
+                        &[frame],
+                        MetalTarget::MacOs,
+                        MetalMathMode::DefaultFast,
+                    )
+                    .unwrap();
+                    metal.register_shaders(baked.metal_variants).unwrap();
+                    frame = baked.frames.pop().unwrap();
+                }
+                check(&submit_and_drain(&mut metal, id, &frame, Some(1)).1.unwrap());
+            }
+        }
+    }
 }
 
 #[test]

@@ -24,7 +24,7 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
         let script = format!(
             "{}{definition};{snippet}{}",
             crate::expr::SCRIPT_START,
-            "})();</script>"
+            "function commitView(){patch(r,prepared);routeCommit();}})();</script>"
         );
         let document = Document {
             cold: Default::default(),

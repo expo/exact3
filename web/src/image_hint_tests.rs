@@ -156,8 +156,41 @@ fn seeded_invalid_image_hint_does_not_compile() {
     for (name, allowed) in [
         ("loading", ["lazy", "eager"].as_slice()),
         ("fetchpriority", ["high", "low", "auto"].as_slice()),
+        ("decoding", ["sync", "async", "auto"].as_slice()),
     ] {
         let error = publish(&format!("{name}=\"invalid\""), false).unwrap_err();
         assert!(allowed.iter().all(|v| error.contains(v)), "{error}");
+    }
+}
+
+#[test]
+fn image_decoding_and_native_edges_preserve_source_and_loading() {
+    for value in ["sync", "async", "auto"] {
+        let html = publish(
+            &format!(
+                r#"decoding="{value}" -exact-safe-area-extend="top start end" object-fit="cover""#
+            ),
+            true,
+        )
+        .unwrap();
+        let tag = html
+            .split_once("<img ")
+            .unwrap()
+            .1
+            .split('>')
+            .next()
+            .unwrap();
+        assert_eq!(tag.matches("decoding=").count(), 1, "{tag}");
+        assert!(tag.contains(&format!(r#"decoding="{value}""#)), "{tag}");
+        assert!(
+            tag.contains("src=\"/hero.png\"") && tag.contains("loading=\"lazy\""),
+            "{tag}"
+        );
+        assert!(!tag.contains("safe-area-extend"));
+        assert!(!html.contains("decoding:'async'"), "duplicate live default");
+    }
+    for bad in ["", "sideways", "top top", "top none"] {
+        let error = publish(&format!(r#"-exact-safe-area-extend="{bad}""#), false).unwrap_err();
+        assert!(error.contains("safe-area-extend"), "{error}");
     }
 }

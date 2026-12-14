@@ -41,15 +41,17 @@ impl<V: ViewStorage> Session<V> {
     /// make no move outside a contact; one a host queues itself is queued, and no
     /// tick admits it.
     pub(crate) fn queue(&mut self, event: InputEvent) -> Result<(), Refusal> {
-        let p = match &event.kind {
-            InputKind::Pointer(p) => *p,
-            _ => return self.enqueue(event),
+        let Some((slot, p)) = event.kind.pointer_sample() else {
+            return self.enqueue(event);
         };
-        let key = (event.player, p.view);
+        let key = (event.player, p.view, slot);
         let next = event.at == self.sim_mut().tick();
         let holds = self.taped.is_some() || !self.seeded(Seed::CoalesceOnlyTaped);
         if p.phase == PointerPhase::Move && next && holds && !self.supplied {
-            let anchor = self.sim_mut().contact_anchor(event.player, p.view);
+            let anchor = match slot {
+                Some(slot) => self.sim_mut().slot_anchor(event.player, p.view, slot),
+                None => self.sim_mut().contact_anchor(event.player, p.view),
+            };
             let latest_only = self.seeded(Seed::HoldLatestOnly);
             held::hold(self.sim_mut().held_moves(), event, anchor, latest_only);
             return Ok(());
@@ -103,18 +105,21 @@ impl<V: ViewStorage> Session<V> {
     fn release_taped(&mut self, at: usize, held: InputEvent) -> Result<(), Refusal> {
         let (when, player) = (held.at, held.player);
         let kept = match held.kind {
-            InputKind::Pointer(p) if !self.seeded(Seed::RefusedMoveDropped) => Some(p),
-            _ => None,
+            InputKind::Pointer(p) => InputKind::Pointer(p),
+            #[cfg(exact_game_two_contacts)]
+            InputKind::Contact(slot, p) => InputKind::Contact(slot, p),
+            _ => unreachable!("held moves belong to pointers"),
         };
         let queued = self.enqueue(held);
-        if let (Err(_), Some(p)) = (&queued, kept) {
-            let kind = InputKind::Pointer(p);
-            let held = InputEvent {
-                at: when,
-                player,
-                kind,
-            };
-            self.sim_mut().held_moves().insert(at, held);
+        if queued.is_err() && !self.seeded(Seed::RefusedMoveDropped) {
+            self.sim_mut().held_moves().insert(
+                at,
+                InputEvent {
+                    at: when,
+                    player,
+                    kind: kept,
+                },
+            );
         }
         queued
     }
@@ -258,10 +263,17 @@ impl<V: ViewStorage> Session<V> {
     }
 }
 
-/// The contact a pointer event is of: its player and view.
-pub(crate) fn contact(event: &InputEvent) -> (exact_game_core::Player, u32) {
-    match &event.kind {
-        InputKind::Pointer(p) => (event.player, p.view),
-        _ => (event.player, u32::MAX),
-    }
+/// Identifies a held move within a player's view.
+pub(crate) fn contact(
+    event: &InputEvent,
+) -> (
+    exact_game_core::Player,
+    u32,
+    Option<exact_game_core::ContactSlot>,
+) {
+    let (slot, p) = event
+        .kind
+        .pointer_sample()
+        .expect("held moves belong to pointers");
+    (event.player, p.view, slot)
 }

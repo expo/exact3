@@ -1,0 +1,26 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, frameTop, safe from "./readouts.contract"
+
+// `nav-search` (LLP 1123 C10): a search field in the route's header is bar chrome (LLP 1075.003, header search): UIKit
+// shows it in the navigation bar, and the band holds it, so the content root starts below the field while it shows.
+component NavSearchScreen
+  props
+    routeKey: string
+  state query = ""
+  resource first = exactGeometry("nav-search-first") as shape BoxGeometry
+  resource root = exactGeometry("nav-search-root") as shape BoxGeometry
+  action search(value: string)
+    query = value
+  view
+    column navigationKey=routeKey navigationScroll="nav-search-scroll" id="nav-search-root" class=Route testId="nav-search-root"
+      header testId="nav-search-header"
+        text "Search" role="heading" aria-level=1
+        input type="search" value=query input=search placeholder="Search the rows" aria-label="Search the rows" testId="nav-search-field"
+      scroll id="nav-search-scroll" flex=1 min-height=0 testId="nav-search-scroll"
+        column id="nav-search-first" padding=16 gap=8 testId="nav-search-first"
+          text "The search field is the bar's. The band's top holds it while it shows, so the first box starts below it."
+          Reading(id="nav-search-query", label="Query", value=(query == "" ? "(empty)" : query))
+          ContentRoot(id="nav-search-root", name="nav-search")
+          Expect(id="nav-search-first-top", says="The first box starts at the root's top, below the field", got=frameTop(first), want=frameTop(root))
+          Expect(id="nav-search-first-observes", says="It observes no safe area at the top", got=safe(first, "top"), want=some(0))
+          for n in range(16) key=n
+            text `Row ${n + 1}` font-variant-numeric="tabular-nums" padding-top=12 padding-bottom=12

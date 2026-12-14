@@ -14,6 +14,8 @@ pub(crate) struct LocalScope<'a> {
     pub(crate) locals: &'a mut u16,
 }
 
+struct ValueScope<'a>(&'a Scope, &'a mut u16, bool);
+
 /// A host command's arguments in the order its hosts read them. `share`'s
 /// are named (LLP 1069.003 D1) and lower as `(title, text, url, files)`,
 /// `None` for an absent one, so the plan's `Command` op stays positional.
@@ -135,6 +137,19 @@ pub(crate) fn compile(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
+    compile_value(l, asm, e, scope, locals, false)
+}
+
+/// Motion tokens belong to returned values. Conditions, match subjects and
+/// arguments are ordinary expressions, even inside a motion shorthand.
+pub(crate) fn compile_value(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    e: &Expr,
+    scope: &Scope,
+    locals: &mut u16,
+    motion: bool,
+) -> Result<Ty, LowerError> {
     if l.fn_budget.depth > 0 {
         if l.fn_budget.steps >= MAX_FN_STEPS {
             return err(
@@ -153,7 +168,7 @@ pub(crate) fn compile(
             return Ok(ty);
         }
     }
-    emit(l, asm, e, scope, locals)
+    emit(l, asm, e, scope, locals, motion)
 }
 
 /// Bounds inline `fn` expansion: its depth, and the calls expanded and
@@ -181,7 +196,16 @@ fn emit(
     e: &Expr,
     scope: &Scope,
     locals: &mut u16,
+    motion: bool,
 ) -> Result<Ty, LowerError> {
+    // A shared helper may also supply plain text. Substitute at the literal
+    // of this expansion only, without copying or walking the whole function.
+    let timed = if motion && l.fn_budget.depth > 0 {
+        crate::motion::helper_literal(e, crate::theme::motion_tokens(&l.cx))
+    } else {
+        None
+    };
+    let e = timed.as_ref().unwrap_or(e);
     Ok(match e {
         Expr::Number(n, _) => {
             asm.number(*n);
@@ -321,7 +345,7 @@ fn emit(
             asm.field(field_operand(index, field, *span)?);
             ty
         }
-        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, scope, locals),
+        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, motion)),
         Expr::RecordUpdate { base, fields, span } => {
             return compile_record_update(l, asm, base, fields, *span, scope, locals)
         }
@@ -338,9 +362,9 @@ fn emit(
                 }
             }
         }
-        Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, scope, locals)?,
+        Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion))?,
         Expr::Ternary(c, a, b, _) => {
-            compile_ternary(l, asm, e, c, a, b, LocalScope { scope, locals })?
+            compile_ternary(l, asm, e, c, a, b, ValueScope(scope, locals, motion))?
         }
         Expr::ParseId {
             entity,
@@ -394,12 +418,12 @@ fn emit(
             some,
             none,
             ..
-        } => compile_opt_match(l, asm, subject, var, some, none, LocalScope { scope, locals })?,
+        } => compile_opt_match(l, asm, subject, var, some, none, ValueScope(scope, locals, motion))?,
         Expr::Let {
             name, value, body, ..
-        } => compile_let(l, asm, name, value, body, scope, locals)?,
+        } => compile_let(l, asm, name, value, body, ValueScope(scope, locals, motion))?,
         Expr::Typed(value, ty, span) => {
-            let t = compile(l, asm, value, scope, locals)?;
+            let t = compile_value(l, asm, value, scope, locals, motion)?;
             contract_types::ascribe(&t, value, ty, &l.types.shapes, *span, scope).map_err(|e| LowerError {
                 id: e.id,
                 message: e.message,
@@ -425,21 +449,21 @@ fn compile_template(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
-    // Component expansion can make every interpolated string literal.
-    // Reuse should then cost the same as spelling the final text once.
-    if parts.iter().all(|part| {
-        matches!(
-            part,
-            TemplatePart::Text(_) | TemplatePart::Expr(Expr::Str(..))
-        )
+    // Expanded component props can leave a wholly literal template. Use
+    // the evaluator's number spelling so it links as the same static text.
+    if parts.iter().all(|part| match part {
+        TemplatePart::Text(_) | TemplatePart::Expr(Expr::Str(..)) => true,
+        TemplatePart::Expr(Expr::Number(n, _)) => n.is_finite(),
+        _ => false,
     }) {
-        let text: String = parts
-            .iter()
-            .map(|part| match part {
-                TemplatePart::Text(text) | TemplatePart::Expr(Expr::Str(text, _)) => text.as_str(),
+        let mut text = String::new();
+        for part in parts {
+            match part {
+                TemplatePart::Text(s) | TemplatePart::Expr(Expr::Str(s, _)) => text.push_str(s),
+                TemplatePart::Expr(Expr::Number(n, _)) => exact_num::push_js(*n, &mut text),
                 _ => unreachable!(),
-            })
-            .collect();
+            }
+        }
         asm.str(l.b.str(&text));
         return Ok(Ty::String);
     }
@@ -476,8 +500,7 @@ fn compile_call(
     name: &str,
     args: &[Expr],
     span: contract_syntax::Span,
-    scope: &Scope,
-    locals: &mut u16,
+    ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
         let colon = l.b.str(":");
@@ -491,8 +514,7 @@ fn compile_call(
         return crate::tagged_enums::compile_format_id(l, asm, args, span, scope, locals);
     }
     if name == "path" && !l.fns.contains_key(name) {
-        let template = l.path_expr(args, span, scope)?;
-        return compile(l, asm, &template, scope, locals);
+        return l.compile_path(asm, args, span, scope, locals);
     }
     if !l.fns.contains_key(name) && contract_types::strings::is_text_call(name, scope) {
         return l.text_call(asm, args, span, scope, locals);
@@ -537,6 +559,20 @@ fn compile_call(
             return Ok(Ty::Bool);
         }
         return Ok(Ty::Option(Box::new(Ty::Record("Failure".into()))));
+    }
+    if let Some(op) = contract_types::page_status(name) {
+        let [Expr::Ident(target, _)] = args else {
+            return err("lower-pages-status", "name one paginated resource", span);
+        };
+        let Some((Ref::Resource(i), _)) = scope.lookup(target) else {
+            return err("lower-pages-status", "name a paginated resource", span);
+        };
+        asm.op(op, &[exact_plan::asm::Arg::Idx(l.resources[i as usize].0)]);
+        return Ok(if op == Opcode::FailureMoreResource {
+            Ty::Option(Box::new(Ty::Record("Failure".into())))
+        } else {
+            Ty::Bool
+        });
     }
     if name == "current" {
         // Typed already: one name, a resource (LLP 1161.001 D2).
@@ -627,7 +663,7 @@ fn compile_call(
                 .collect(),
         );
         l.fn_budget.depth += 1;
-        let body = compile(l, asm, shared, &inner, locals);
+        let body = compile_value(l, asm, shared, &inner, locals, motion);
         l.fn_budget.depth -= 1;
         body?;
         for _ in &f.params {
@@ -717,8 +753,7 @@ fn compile_binary(
     op: BinOp,
     a: &Expr,
     b: &Expr,
-    scope: &Scope,
-    locals: &mut u16,
+    ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     match op {
         BinOp::And | BinOp::Or => {
@@ -746,7 +781,7 @@ fn compile_binary(
             Ok(Ty::Bool)
         }
         _ => {
-            let ta = compile(l, asm, a, scope, locals)?;
+            let ta = compile_value(l, asm, a, scope, locals, motion && op == BinOp::Add)?;
             let cross_a_to_str = matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::Number))
                 && matches!(
@@ -756,7 +791,7 @@ fn compile_binary(
             if cross_a_to_str {
                 asm.call(Stdlib::ToString);
             }
-            let tb = compile(l, asm, b, scope, locals)?;
+            let tb = compile_value(l, asm, b, scope, locals, motion && op == BinOp::Add)?;
             if matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::String))
                 && matches!(tb, Ty::Id(_, contract_syntax::IdCarrier::Number))
@@ -800,7 +835,7 @@ fn compile_ternary(
     c: &Expr,
     a: &Expr,
     b: &Expr,
-    LocalScope { scope, locals }: LocalScope<'_>,
+    ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     compile(l, asm, c, scope, locals)?;
     let key = e as *const Expr;
@@ -821,7 +856,7 @@ fn compile_ternary(
     let otherwise = asm.label();
     let end = asm.label();
     asm.jump_if_false(otherwise);
-    let ta_res = compile(l, asm, a, scope, locals);
+    let ta_res = compile_value(l, asm, a, scope, locals, motion);
     let ta = match ta_res {
         Ok(ta) => ta,
         Err(err) => {
@@ -836,7 +871,7 @@ fn compile_ternary(
     }
     asm.jump(end);
     asm.place(otherwise);
-    let tb_res = compile(l, asm, b, scope, locals);
+    let tb_res = compile_value(l, asm, b, scope, locals, motion);
     let tb = match tb_res {
         Ok(tb) => tb,
         Err(err) => {
@@ -864,7 +899,7 @@ fn compile_opt_match(
     var: &str,
     some: &Expr,
     none: &Expr,
-    LocalScope { scope, locals }: LocalScope<'_>,
+    ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     let bound_ty = match compile(l, asm, subject, scope, locals)? {
         Ty::Option(t) => *t,
@@ -882,13 +917,13 @@ fn compile_opt_match(
         Ref::Local(u32::from(index)),
         bound_ty,
     )]);
-    let ta = compile(l, asm, some, &inner, locals)?;
+    let ta = compile_value(l, asm, some, &inner, locals, motion)?;
     *locals -= 1;
     asm.drop_local();
     asm.jump(end);
     asm.place(is_none);
     asm.simple(Opcode::Pop);
-    let tb = compile(l, asm, none, scope, locals)?;
+    let tb = compile_value(l, asm, none, scope, locals, motion)?;
     asm.place(end);
     Ok(ta.unify(&tb).unwrap_or(Ty::Unknown))
 }
@@ -900,8 +935,7 @@ fn compile_let(
     name: &str,
     value: &Expr,
     body: &Expr,
-    scope: &Scope,
-    locals: &mut u16,
+    ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     // Evaluated once, then read from the locals stack, as an inline
     // `match` binds its value.
@@ -910,7 +944,7 @@ fn compile_let(
     let index = crate::next_local(locals, value.span())?;
     let mut inner = scope.clone();
     inner.push_let(name, u32::from(index), ty);
-    let ty = compile(l, asm, body, &inner, locals)?;
+    let ty = compile_value(l, asm, body, &inner, locals, motion)?;
     *locals -= 1;
     asm.drop_local();
     Ok(ty)

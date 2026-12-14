@@ -74,15 +74,15 @@ pub(super) fn slate_legacy_fix(
             }
         }
         "type-legacy-record-copy" => {
-            let (cs, ce, rep) = rewrite_legacy_record_copy(text, start)?;
+            let edit = record_copy_replacement(text, error.span)?;
             return Some(single_edit_fix(
-                format!("Rewrite record copy as `{rep}`"),
+                format!("Rewrite record copy as `{}`", edit.text),
                 FixApplicability::MachineApplicable,
                 file_display,
                 text,
-                cs,
-                ce,
-                rep,
+                edit.start,
+                edit.end,
+                edit.text,
             ));
         }
         _ => {}
@@ -90,112 +90,101 @@ pub(super) fn slate_legacy_fix(
     None
 }
 
-/// Rewrite `Shape(base, field=val, ...)` (where `base_start` is the start of `base`)
-/// into `base with { field: val, ... }` (or `base` if no field updates follow).
-fn rewrite_legacy_record_copy(text: &str, base_start: usize) -> Option<(usize, usize, String)> {
-    let bytes = text.as_bytes();
-    let mut i = base_start;
-    while i > 0 && bytes[i - 1].is_ascii_whitespace() {
-        i -= 1;
-    }
-    if i == 0 || bytes[i - 1] != b'(' {
+/// The type checker identifies the constructor. Keep its argument spelling, including
+/// comments, and group a compound base before applying a postfix update or field read.
+pub(crate) fn record_copy_replacement(
+    text: &str,
+    span: contract_syntax::Span,
+) -> Option<super::TextReplacement> {
+    let (start, name_end) = super::span_byte_range(text, span)?;
+    use contract_syntax::lex_raw::{scan_raw, RawKind};
+
+    let src = text.get(name_end..)?;
+    let tokens = scan_raw(src);
+    let open = tokens.iter().position(|t| !t.is_trivia())?;
+    if tokens[open].text(src) != "(" {
         return None;
     }
-    let open_paren = i - 1;
-    let mut name_end = open_paren;
-    while name_end > 0 && bytes[name_end - 1].is_ascii_whitespace() {
-        name_end -= 1;
-    }
-    let mut name_start = name_end;
-    while name_start > 0
-        && (bytes[name_start - 1].is_ascii_alphanumeric() || bytes[name_start - 1] == b'_')
-    {
-        name_start -= 1;
-    }
-    if name_start == name_end || !bytes[name_start].is_ascii_uppercase() {
-        return None;
-    }
-    let mut depth_paren = 0usize;
-    let mut depth_brace = 0usize;
-    let mut depth_bracket = 0usize;
-    let mut arg_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut arg_start = open_paren + 1;
-    let mut j = open_paren + 1;
-    let mut close_paren = None;
-    while j < bytes.len() {
-        match bytes[j] {
-            b'"' => {
-                j += 1;
-                while j < bytes.len() && bytes[j] != b'"' {
-                    j += if bytes[j] == b'\\' && j + 1 < bytes.len() {
-                        2
-                    } else {
-                        1
-                    };
+
+    let mut args = Vec::new();
+    let mut first = open + 1;
+    let mut depth = 0usize;
+    let mut stream = tokens.iter().enumerate().skip(first);
+    let close = loop {
+        let (i, token) = stream.next()?;
+        match token.text(src) {
+            "," | ")" if depth == 0 => {
+                args.push(&tokens[first..i]);
+                if token.text(src) == ")" {
+                    break token;
                 }
-                if j < bytes.len() {
-                    j += 1;
-                }
-                continue;
+                first = i + 1;
             }
-            b'`' => {
-                j += 1;
-                while j < bytes.len() && bytes[j] != b'`' {
-                    j += if bytes[j] == b'\\' && j + 1 < bytes.len() {
-                        2
-                    } else {
-                        1
-                    };
-                }
-                if j < bytes.len() {
-                    j += 1;
-                }
-                continue;
-            }
-            b'(' => depth_paren += 1,
-            b')' => {
-                if depth_paren == 0 && depth_brace == 0 && depth_bracket == 0 {
-                    arg_ranges.push((arg_start, j));
-                    close_paren = Some(j);
-                    break;
-                }
-                depth_paren = depth_paren.saturating_sub(1);
-            }
-            b'{' => depth_brace += 1,
-            b'}' => depth_brace = depth_brace.saturating_sub(1),
-            b'[' => depth_bracket += 1,
-            b']' => depth_bracket = depth_bracket.saturating_sub(1),
-            b',' if depth_paren == 0 && depth_brace == 0 && depth_bracket == 0 => {
-                arg_ranges.push((arg_start, j));
-                arg_start = j + 1;
-            }
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
             _ => {}
         }
-        j += 1;
+    };
+
+    let (base, fields) = args.split_first()?;
+    let base_start = tokens[open].end as usize;
+    let base_end = base.last()?.end as usize;
+    let base_text = &src[base_start..base_end];
+    let simple = base
+        .iter()
+        .any(|t| t.kind == RawKind::Ident && t.text(src) == base_text.trim());
+    let mut result = src[..tokens[open].start as usize].to_owned();
+    if simple {
+        result.push_str(base_text.trim());
+    } else {
+        result.push_str(&format!("({base_text})"));
     }
-    let close_paren = close_paren?;
-    let args: Vec<&str> = arg_ranges
-        .into_iter()
-        .map(|(s, e)| text[s..e].trim())
-        .filter(|s| !s.is_empty())
-        .collect();
-    let (base, rest) = args.split_first()?;
-    if rest.is_empty() {
-        return Some((name_start, close_paren + 1, (*base).to_string()));
-    }
-    let mut fields = Vec::with_capacity(rest.len());
-    for item in rest {
-        let eq = item.find('=')?;
-        let fname = item[..eq].trim();
-        let val = item[eq + 1..].trim();
-        if fname.is_empty() || val.is_empty() || item[eq..].starts_with("==") {
-            return None;
+
+    if !fields.is_empty() {
+        let end = close.start as usize;
+        let mut cursor = base_end + 1;
+        let mut updated = String::new();
+        for (index, field) in fields.iter().enumerate() {
+            let mut significant = field.iter().filter(|t| !t.is_trivia());
+            let Some(name) = significant.next() else {
+                if index + 1 != fields.len() {
+                    return None;
+                }
+                break;
+            };
+            let eq = significant.next()?;
+            if name.kind != RawKind::Ident || eq.text(src) != "=" || significant.next().is_none() {
+                return None;
+            }
+            updated.push_str(&src[cursor..eq.start as usize]);
+            updated.push(':');
+            cursor = eq.end as usize;
+            if !src[cursor..].starts_with(char::is_whitespace) {
+                updated.push(' ');
+            }
         }
-        fields.push(format!("{fname}: {val}"));
+        if updated.is_empty() {
+            result.push_str(&src[cursor..end]);
+        } else {
+            updated.push_str(&src[cursor..end]);
+            result.push_str(" with {");
+            if !updated.starts_with(char::is_whitespace) {
+                result.push(' ');
+            }
+            result.push_str(&updated);
+            if !updated.ends_with(char::is_whitespace) {
+                result.push(' ');
+            }
+            result.push('}');
+        }
     }
-    Some((
-        name_start,
-        close_paren + 1,
-        format!("{base} with {{ {} }}", fields.join(", ")),
-    ))
+    // The call's parentheses also made newlines inside field expressions insignificant.
+    if src[..close.start as usize].contains('\n') {
+        result = format!("({result})");
+    }
+    Some(super::TextReplacement {
+        start,
+        end: name_end + close.end as usize,
+        text: result,
+    })
 }

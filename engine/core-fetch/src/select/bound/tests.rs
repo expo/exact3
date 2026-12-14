@@ -29,6 +29,52 @@ fn declared(shapes: &str, ty: &str, pointer: &str, body: &str) -> Plan {
     ))
 }
 
+#[test]
+fn a_page_refuses_the_first_excess_item_before_reserving_or_expanding_it() {
+    let p = source(
+        "type Row = { a: string?, b: string? }\ntype Page = { rows: Row[1]? }",
+        "Page",
+        "/data",
+    );
+    let (row, ty) = (&p.fetches[0], p.resources[0].ty);
+    let body = br#"{"data":{"rows":[{},{}]}}"#;
+    // The root, rows, the first row and its two absent fields fit exactly.
+    let decode = |body: &[u8], nodes| crate::page::<true>(&p, row, ty, body, (nodes, 0));
+    assert!(decode(br#"{"data":{"rows":[{}]}}"#, 5).is_ok());
+    assert_eq!(decode(body, 4).unwrap_err().message(), None);
+    let too_many = decode(body, 5).unwrap_err();
+    assert_eq!(
+        too_many.message(),
+        Some("read: list exceeds the declared maximum 1")
+    );
+    let wrong = decode(br#"{"data":{"rows":[false,{}]}}"#, 5).unwrap_err();
+    assert_eq!(wrong.message(), Some("read: the reply does not match Page"));
+    assert_eq!(
+        crate::page::<false>(&p, row, ty, body, (5, 0))
+            .unwrap_err()
+            .message(),
+        Some("it failed")
+    );
+}
+
+#[test]
+fn a_refused_page_reports_the_envelope_without_projecting_its_data_again() {
+    let p = graphql(ONE, "One", "/data");
+    let decode = |body: &[u8]| {
+        crate::page::<true>(&p, &p.fetches[0], p.resources[0].ty, body, (2, 0)).unwrap_err()
+    };
+    let error = decode(br#"{"errors":[{"message":"offline"}],"data":{}}"#);
+    assert_eq!(error.message(), Some("read: offline"));
+    assert_eq!(
+        decode(b"{}").message(),
+        Some("read: the reply has nothing at `/data`")
+    );
+    assert!(decode(b"{")
+        .message()
+        .unwrap()
+        .starts_with("read: the reply is not JSON"));
+}
+
 fn both(plan: &Plan, body: &str) -> (Option<Value>, Option<Value>) {
     let (row, ty) = (&plan.fetches[0], plan.resources[0].ty);
     let converted = decode(plan, row, ty, body.as_bytes(), None).0;

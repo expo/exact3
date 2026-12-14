@@ -8,6 +8,7 @@
 use crate::api::{self, Answer, Code, Mount, Op, Refused, Revisions, Until};
 use crate::Carries;
 mod between;
+mod layout;
 mod replies;
 #[path = "selection.rs"]
 mod selection;
@@ -473,6 +474,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::State(read) => Answer::State(self.read_state(&read)),
             Op::Screen => Answer::Screen(self.engine.screen()),
+            Op::Layout(measures) => Answer::Layout(self.layout(&measures)),
             Op::Show(target) => return Ok(Answer::Shown(self.show(target))),
             Op::Post(event) => Answer::Verdict(self.engine.post(event)),
             Op::Input(event) => {

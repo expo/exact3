@@ -29,25 +29,8 @@ impl CoreEngine {
         host: HostInputs,
         accounts: bool,
     ) -> Result<Self, String> {
-        use exact_core_plan::{tabs, IMAGES, TABS};
         let plan = plan.into_plan();
-        let base = exact_core_link::dynamic(host.column);
-        static ACCOUNT_SOURCES: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
-            .with_viewport()
-            .with_host_facts()
-            .with_members()
-            .with_accounts();
-        let property_mask = (base.property_mask & !TABS) | tabs(&plan) | IMAGES;
-        let links = Links {
-            data: if accounts {
-                Some(&ACCOUNT_SOURCES)
-            } else {
-                base.data
-            },
-            theme: Some(exact_core_plan::FULL_THEME),
-            property_mask,
-            ..base
-        };
+        let links = exact_core_link::development(&plan, host.column, accounts);
         Self::selected(plan, id, host, links)
     }
 
@@ -118,24 +101,60 @@ where
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
         use exact_core::scene_delta::StringProperty;
-        let (Some(view), Some(session)) = (&self.view.last, &mut self.session) else {
+        let Some(session) = &self.session else {
             return;
         };
         if !session.needs_geometry(self.admitted.used()) {
             return;
         }
+        // A hostless session can run actions without ever taking a revision.
+        // Read the same settled boxes as a layout assertion in that case.
+        #[cfg(all(feature = "development", not(exact_core_product)))]
+        let walked;
+        let tables = match &self.view.last {
+            Some(view) => &view.tables,
+            #[cfg(all(feature = "development", not(exact_core_product)))]
+            None if self.inspect.dev.is_some() => {
+                let Ok(Some(current)) = self.walk() else {
+                    return;
+                };
+                walked = current;
+                &walked
+            }
+            None => return,
+        };
+        let session = self.session.as_mut().expect("open session");
         let reader = session.reader();
-        let mut origins = std::collections::BTreeMap::new();
+        let mut content_origins = std::collections::BTreeMap::new();
         let mut frames = std::collections::BTreeMap::new();
-        for item in &view.tables.items {
+        for item in &tables.items {
             let n = &item.node;
             if let Some(row) = reader.resolve(n.node).and_then(|id| reader.get(id)) {
                 let parent = row.layout.and_then(|l| l.parent);
                 let (px, py) = parent
-                    .and_then(|p| origins.get(&p).copied())
+                    .and_then(|p| content_origins.get(&p).copied())
                     .unwrap_or_default();
                 let (x, y) = (px + n.x as f64, py + n.y as f64);
-                origins.insert(row.id, (x, y));
+                // The port stays in place. Only its children travel with the document.
+                let mut content = (x, y);
+                if n.flags & exact_scene::flag::SCROLLS != 0 {
+                    if let Some((top, _)) = session.observed_window_position(row.id) {
+                        content.1 -= top;
+                    } else {
+                        let offset = self.view.numbers.scroll_offset(row.id);
+                        if offset != 0.
+                            && session
+                                .core()
+                                .computed_style(row.id)
+                                .is_some_and(|style| Self::horizontal_scroll(&style))
+                        {
+                            content.0 -= offset;
+                        } else {
+                            content.1 -= offset;
+                        }
+                    }
+                }
+                content_origins.insert(row.id, content);
                 if let Ok(Some(id)) = row.properties.owned(StringProperty::Id) {
                     if !id.is_empty() {
                         frames.insert(id, [x, y, n.width as f64, n.height as f64]);
@@ -662,7 +681,25 @@ where
     }
 
     /// Drain all currently queued events (used by wrapper engines that drain before sync).
+    /// Drops any dispatch-fenced input fail-closed (`P13`) because raw `Vec<Event>` cannot carry
+    /// fence metadata across the transfer.
     pub fn take_posted_events(&mut self) -> Vec<Event> {
+        #[cfg(exact_back_fence_active)]
+        if !self.back_fences.1.is_empty() {
+            let base = self.back_fences.0;
+            let fenced = core::mem::take(&mut self.back_fences.1);
+            return self
+                .queue
+                .drain(..)
+                .enumerate()
+                .filter(|&(i, _)| {
+                    !fenced
+                        .iter()
+                        .any(|&(k, _)| k == base.wrapping_add(i as u64))
+                })
+                .map(|(_, item)| item.event)
+                .collect();
+        }
         self.queue.drain(..).map(|item| item.event).collect()
     }
 

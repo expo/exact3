@@ -1,0 +1,36 @@
+component App:
+  state customBrand = false
+  state query = ""
+  action toggleBrand:
+    customBrand = !customBrand
+  action editQuery(v: string):
+    query = v
+  view:
+    column width="100%" height="100%" box-sizing="border-box" background-color="Canvas" padding=16 gap=12 testId="root":
+      text "Material You Dynamic Colour" font-size=22 font-weight=700 color="CanvasText" testId="title"
+      text "OS system_* roles with live light/dark and accent scopes" font-size=14 color="-exact-secondary-label"
+      column background-color="-exact-grouped-background" border-radius=16 padding=14 gap=10:
+        row gap=10 align-items="center":
+          button press=toggleBrand background-color="AccentColor" border-radius=12 padding="10 16" testId="primary-cta":
+            text "AccentColor CTA" font-weight=600 color="AccentColorText"
+          button press=toggleBrand background-color="ButtonFace" border-radius=12 padding="10 16" testId="secondary-cta":
+            text "ButtonFace" font-weight=600 color="ButtonText"
+        column height=1 width="100%" background-color="-exact-separator"
+        input value=query input=editQuery placeholder="Dynamic field surface & hint" aria-label="Search" width="100%" height=44 border-radius=10 testId="search-field"
+        row gap=8:
+          column background-color="-exact-system-red" border-radius=8 padding="4 10":
+            text "Error" font-size=12 font-weight=600 color="AccentColorText"
+          column background-color="-exact-system-green" border-radius=8 padding="4 10":
+            text "Success" font-size=12 font-weight=600 color="#FFFFFF"
+      column accent-color=(customBrand ? "light-dark(#fde047, #93c5fd)" : "light-dark(#b4361e, #ff9b90)") background-color="-exact-secondary-grouped-background" border-radius=16 padding=14 gap=8 testId="brand-card":
+        text "Scoped accent-color" font-size=15 font-weight=600 color="CanvasText"
+        row gap=10 align-items="center":
+          button press=toggleBrand background-color="AccentColor" border-radius=10 padding="8 14" testId="brand-cta":
+            text (customBrand ? "High-Contrast Ink" : "Crimson Brand") font-weight=600 color="AccentColorText"
+          column accent-color="auto":
+            text "Auto OS Reset" font-size=14 font-weight=600 color="LinkText" testId="auto-reset"
+      column color-scheme="dark" background-color="Canvas" border-radius=16 padding=14 gap=6 testId="dark-card":
+        text "Forced dark color-scheme" font-size=15 font-weight=600
+        text "Uses device dark Material You roles inside a light host" font-size=13 color="-exact-secondary-label"
+        button press=toggleBrand align-self="flex-start" background-color="AccentColor" border-radius=10 padding="8 14" testId="dark-cta":
+          text "Dark Primary" font-weight=600 color="AccentColorText"

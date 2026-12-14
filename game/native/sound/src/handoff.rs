@@ -8,7 +8,7 @@
 use crate::ring::{Receiver, Sender};
 use crate::{Format, Seed};
 use exact_game_audio::Refused;
-use exact_game_audio_player::{Count, Player};
+use exact_game_audio_player::{output::OutputVolume, Count, Player};
 use exact_game_core::data::Reader;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
@@ -44,6 +44,7 @@ pub struct Callback {
     pub(crate) link: Arc<Link>,
     /// The session's suspension, which silences the output and stops the player.
     pub(crate) suspended: Arc<AtomicBool>,
+    pub(crate) volume: Arc<OutputVolume>,
     pub(crate) counts: Arc<Counts>,
     pub(crate) channels: usize,
     /// Commands taken from the queue.
@@ -84,6 +85,7 @@ impl Callback {
             true => (lead - crate::DELAY as i64).max(0) as usize + 1,
             false => 1,
         };
+        self.volume.apply(&mut self.player);
         self.player.render(frames * k);
         let (left, right) = self.player.output.split_at(frames * k);
         let (silent, swapped) = (self.is(Seed::Silent), self.is(Seed::Swapped));

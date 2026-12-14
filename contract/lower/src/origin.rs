@@ -769,7 +769,9 @@ fn write_bound<'a>(
             | Stmt::Assign { .. }
             | Stmt::Command { .. }
             | Stmt::Send { .. }
-            | Stmt::Refresh { .. } => count,
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => count,
         };
     }
     Ok(count)

@@ -26,7 +26,13 @@ pub fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), DecodeEr
             return Err(DecodeError::InvalidRelativeLength);
         }
         previous = Some(row);
-        let unit = match r.u8()? {
+        let tag = r.u8()?;
+        if tag == 7 && matches!(id, StyleId::FontSize | StyleId::LineHeight) {
+            let expr = crate::style::Comparison::decode_font(r, id)?;
+            style.relative.put(id, Some((Unit::FontMath(expr), 1.0)));
+            continue;
+        }
+        let unit = match tag {
             0 => Unit::Rem,
             1 => Unit::Em,
             2 => Unit::TextStyle(r.u8()?),
@@ -67,7 +73,7 @@ pub fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), DecodeEr
             ),
             _ => return Err(DecodeError::InvalidRelativeLength),
         };
-        if super::of(id, &StyleValue::Text(text.into())).ok().flatten() != Some((unit, n)) {
+        if super::of(id, &StyleValue::Text(text.into())).ok().flatten() != Some((unit.clone(), n)) {
             return Err(DecodeError::InvalidRelativeLength);
         }
         style.relative.put(id, Some((unit, n)));
@@ -87,6 +93,7 @@ mod tests {
             "-exact-title1",
             "min(-exact-body, 20px)",
             "3vmin",
+            "min(1rem, clamp(12px, 3vw, 22px))",
         ] {
             let mut style = StyleProps::default();
             style
@@ -111,6 +118,60 @@ mod tests {
         let mut decoded = StyleProps::decode_patch(&mut r).unwrap();
         decode(&mut decoded, &mut r).unwrap();
         assert_eq!(decoded, style);
+    }
+
+    #[test]
+    fn line_height_math_round_trips_lengths_but_rejects_percentages() {
+        let mut style = StyleProps::default();
+        let leading = StyleId::LineHeight;
+        for css in [
+            "min(0.875rem, 16px)",
+            "clamp(12px, 4vw, 20px)",
+            "calc(2rem - 8px)",
+        ] {
+            style
+                .set_dynamic(leading, &StyleValue::Text(css.into()))
+                .unwrap();
+            assert!(matches!(
+                style.relative.get(leading),
+                Some((Unit::FontMath(_), _))
+            ));
+            round_trip(style.clone());
+        }
+        for css in [
+            "min(100%, 16px)",
+            "calc(2px + 0%)",
+            "min(1ch, 20px)",
+            "max(2lh, 0px)",
+            "calc(1cqw + 1px)",
+            "max(env(safe-area-inset-top), 15px)",
+            "min(1rem,)",
+        ] {
+            assert!(
+                style
+                    .set_dynamic(leading, &StyleValue::Text(css.into()))
+                    .is_err(),
+                "{css}"
+            );
+        }
+
+        // A retained percentage is a legal font size. Retagging it must fail at decode too.
+        let mut font = StyleProps::default();
+        font.set_dynamic(
+            StyleId::FontSize,
+            &StyleValue::Text("max(120%, 12px)".into()),
+        )
+        .unwrap();
+        round_trip(font.clone());
+        style
+            .relative
+            .put(leading, font.relative.get(StyleId::FontSize));
+        let mut w = Writer::new();
+        encode(&style.relative, &mut w);
+        assert_eq!(
+            decode(&mut style, &mut Reader::new(w.as_slice())),
+            Err(DecodeError::InvalidRelativeLength)
+        );
     }
 
     #[test]

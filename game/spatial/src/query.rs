@@ -467,16 +467,16 @@ impl<'a> View<'a> {
     fn near(&self, requests: &[Nearest], mut each: impl FnMut(usize, Near)) {
         let mut s = self.scratch();
         self.search(requests, &mut s, true);
-        for (r, (front, q)) in s.fronts.iter_mut().zip(requests).enumerate() {
+        for (r, (front, _request)) in s.fronts.iter_mut().zip(requests).enumerate() {
             front.chosen(|d, i| {
-                let (entity, distance) = (self.entity(i), root(d) as f32);
-                assert!(
-                    distance.is_finite() || !self.checked(),
-                    "{entity} is {} from the point {:?} a nearest query asks about, farther \
-                     than an f32 holds; ask from a nearer point, or with a greatest distance",
-                    root(d),
-                    q.point
-                );
+                let (entity, away) = (self.entity(i), root(d));
+                let distance = away as f32;
+                if !distance.is_finite() && self.checked() {
+                    refuse!("{entity} is farther than an f32 holds; ask from a nearer point, or with a greatest distance";
+                        "{entity} is {away} from the point {:?} a nearest query asks about, farther \
+                         than an f32 holds; ask from a nearer point, or with a greatest distance",
+                        _request.point);
+                }
                 each(r, Near { entity, distance });
             });
         }

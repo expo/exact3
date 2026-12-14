@@ -284,6 +284,67 @@ pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
     branches.is_empty() && joins.is_empty()
 }
 
+/// A list of scalar text has no per-item state to retire. The containing
+/// row owns its one cached expansion. Other lists still need scoped keys.
+pub(crate) fn passive_lists(plan: &Plan) -> bool {
+    use exact_core_regions::template::delivered;
+    use exact_kernel_style::NodeType;
+    use exact_plan::RegionKind;
+    if !plan.facts.release_single_session
+        || plan.facts.derive_cache.get()
+        || plan.mutations.is_empty()
+        || plan.router.is_some()
+    {
+        return false;
+    }
+    *plan.facts.passive_lists.get_or_init(|| {
+        if !plan.component_uses.is_empty()
+            || !plan.resource_pages.is_empty()
+            || plan.slots.iter().any(|s| s.owner.is_some())
+            || crate::bindings::graph_controls(plan)
+            || crate::mode::retained(plan)
+        {
+            return false;
+        }
+        let mut lists = plan
+            .regions
+            .iter()
+            .filter(|r| r.kind == RegionKind::Each)
+            .peekable();
+        lists.peek().is_some()
+            && lists.all(|r| {
+                let Some(id) = r.parent else { return false };
+                let container = plan.node(id);
+                if r.arm.is_some()
+                    || container.arm.is_some()
+                    || container.node_type != NodeType::View as u8
+                    || plan.nodes_at(Some(id), None).next().is_some()
+                    || plan.regions_at(Some(id), None).count() != 1
+                    || delivered::resource(plan.code(r.subject)).is_none()
+                    || !delivered::own(plan.code(r.key))
+                {
+                    return false;
+                }
+                let arm = r.arms.iter().next();
+                let mut rows = plan.nodes_at(None, arm);
+                let Some((index, row)) = rows.next() else {
+                    return false;
+                };
+                let child = Some(exact_plan::NodesId(index as u32));
+                rows.next().is_none()
+                    && plan.regions_at(None, arm).next().is_none()
+                    && plan.nodes_at(child, arm).next().is_none()
+                    && plan.regions_at(child, arm).next().is_none()
+                    && row.node_type == NodeType::Text as u8
+                    && row.handlers.len == 0
+                    && row.bindings.iter().all(|b| {
+                        let code = plan.binding(b).expr;
+                        delivered::own(plan.code(code)) && is_proven_o1_scalar_leaf(plan, code)
+                    })
+            })
+    })
+}
+
 pub(crate) fn enter_row(
     plan: &Plan,
     id: usize,
@@ -291,7 +352,13 @@ pub(crate) fn enter_row(
     scope: &Scope,
     development: bool,
 ) -> Result<(Option<RowPlan>, Option<Scope>), String> {
-    if shaped || !plan.facts.binding_graph.get() {
+    if shaped
+        || !plan.facts.binding_graph.get()
+        || (passive_lists(plan)
+            && !plan
+                .regions_at(Some(exact_plan::NodesId(id as u32)), None)
+                .any(|(_, r)| r.kind == exact_plan::RegionKind::Each))
+    {
         return Ok((None, None));
     }
     let rp = crate::bindings::row_plan(plan, id, scope, development)?;

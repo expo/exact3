@@ -12,6 +12,7 @@ struct Control {
     hidden: bool,
     tinted: bool,
     overlay: bool,
+    scenery: bool,
 }
 #[derive(Clone, Copy, Default, Data)]
 struct Args {
@@ -50,6 +51,9 @@ impl Game for Scene {
         let control = *w.resource::<Control>();
         let library = w.resource::<Library>();
         p.global(|out| {
+            if control.scenery {
+                out.instance("scenery").look(ModelLook::of(Model(1)));
+            }
             out.instance("sun")
                 .look(exact_game_3d::Sun::new(Vec3::new(-0.7, -0.3, -1.0), 1000.0));
         });
@@ -337,6 +341,102 @@ fn a_freed_slot_cannot_enter_another_views_frame() {
     assert!(!r.wants_frame(&sim, &a));
 }
 #[test]
+fn a_waiting_model_takes_a_slot_when_its_holder_leaves() {
+    let (mut sim, mut v, mut r, state) = setup(Args::default(), 1, 8);
+    let waiting = sim.edit(|w| {
+        let e = w.spawn(Transform(Pose::IDENTITY));
+        let mut playing = Playing::new(ClipId::of("turn"), Mode::Loop);
+        playing.seek(32768);
+        playing.set_rate(0);
+        w.insert(e, playing);
+        e
+    });
+    let waiting = Owner::Entity(waiting);
+    let expected = state.node(None, &owner(), (sim.tick(), 0.5), 1).unwrap();
+    r.advance(&mut sim, &mut [&mut v], 0, &Settings::default());
+    let report = r.report(&sim, &v, 0.5);
+    assert!(report
+        .rejected
+        .iter()
+        .any(|r| r.reason == "A-animate-capacity" && r.owner == waiting));
+    let Owner::Entity(first) = owner() else {
+        unreachable!()
+    };
+    sim.edit(|w| {
+        assert!(w.despawn(first));
+    });
+    r.advance(&mut sim, &mut [&mut v], 0, &Settings::default());
+    assert!(r.report(&sim, &v, 0.5).rejected.is_empty());
+    assert_eq!(
+        state.node(None, &waiting, (sim.tick(), 0.5), 1),
+        Some(expected)
+    );
+}
+
+#[test]
+fn a_waiting_model_draws_its_own_pose_after_a_slot_opens() {
+    let draw = |capacity| {
+        let (mut sim, mut v, mut r, _) = setup(Args::default(), capacity, 8);
+        sim.edit(|w| {
+            let waiting = w.spawn(Transform(Pose {
+                translation: Vec3::new(-1.5, 0.0, 0.0),
+                ..Pose::IDENTITY
+            }));
+            let mut playing = Playing::new(ClipId::of("turn"), Mode::Loop);
+            playing.seek(49152);
+            playing.set_rate(0);
+            w.insert(waiting, playing);
+        });
+        r.advance(&mut sim, &mut [&mut v], 0, &Settings::default());
+        let before = animation_scene::frame(&sim, &v, &mut r, 1.0, true);
+        let Owner::Entity(first) = owner() else {
+            unreachable!()
+        };
+        sim.edit(|w| assert!(w.despawn(first)));
+        r.advance(&mut sim, &mut [&mut v], 0, &Settings::default());
+        let after = animation_scene::frame(&sim, &v, &mut r, 1.0, false);
+        device::draw(&mut device::device().expect("adapter"), &[before, after])
+    };
+    let reference = draw(2);
+    let limited = draw(1);
+    assert!(reference[1].iter().step_by(4).any(|&red| red > 20));
+    assert!(limited[0] != reference[0], "waiting pose was not visible");
+    assert!(
+        limited[1] == reference[1],
+        "the recovered draw still uses the rest pose"
+    );
+}
+
+#[test]
+fn a_waiting_overlay_recovers_when_a_world_owner_leaves() {
+    let (mut sim, mut v, mut r, _) = setup(Args::default(), 1, 8);
+    let mut overlay = view(1);
+    sim.edit(|w| w.resource_mut::<Control>().overlay = true);
+    r.advance(
+        &mut sim,
+        &mut [&mut v, &mut overlay],
+        0,
+        &Settings::default(),
+    );
+    let refused = r.report(&sim, &overlay, 0.5);
+    assert!(refused
+        .rejected
+        .iter()
+        .any(|r| r.overlay && r.reason == "A-animate-capacity"));
+    sim.edit(|w| w.resource_mut::<Control>().hidden = true);
+    r.advance(
+        &mut sim,
+        &mut [&mut v, &mut overlay],
+        0,
+        &Settings::default(),
+    );
+    let recovered = r.report(&sim, &overlay, 0.5);
+    assert!(recovered.rejected.is_empty());
+    assert_eq!(recovered.capacities[0].used, 1);
+    assert_eq!(recovered.capacities[0].refused, 0);
+}
+
+#[test]
 fn excess_instances_keep_a_fallback_and_other_instances() {
     let (mut sim, mut v, mut r, state) = setup(Args::default(), 1, 8);
     let before = state.node(None, &owner(), (sim.tick(), 0.5), 1).unwrap();
@@ -351,10 +451,40 @@ fn excess_instances_keep_a_fallback_and_other_instances() {
         .iter()
         .any(|r| r.reason == "A-animate-capacity"));
     assert_eq!(report.seen.len(), 2);
+    let mut slots = report.capacities[0];
+    assert_eq!(slots.code, "A-animate-capacity");
+    assert_eq!(
+        (slots.used, slots.peak, slots.capacity, slots.refused),
+        (1, 1, 1, 1)
+    );
     assert_eq!(
         state.node(None, &owner(), (sim.tick(), 0.5), 1),
         Some(before)
     );
+    sim.edit(|w| w.resource_mut::<Control>().hidden = true);
+    r.advance(&mut sim, &mut [&mut v], 0, &Settings::default());
+    slots.used = 0;
+    slots.refused = 0;
+    assert_eq!(r.report(&sim, &v, 0.5).capacities, [slots]);
+    sim.edit(|w| w.resource_mut::<Control>().scenery = true);
+    r.advance(&mut sim, &mut [&mut v], 0, &Settings::default());
+    slots.used = 1;
+    assert_eq!(r.report(&sim, &v, 0.5).capacities, [slots]);
+    let mut overlay = view(1);
+    sim.edit(|w| {
+        let mut control = w.resource_mut::<Control>();
+        control.scenery = false;
+        control.overlay = true;
+    });
+    r.advance(
+        &mut sim,
+        &mut [&mut v, &mut overlay],
+        0,
+        &Settings::default(),
+    );
+    for view in [&v, &overlay] {
+        assert_eq!(r.report(&sim, view, 0.5).capacities, [slots]);
+    }
 }
 
 #[test]

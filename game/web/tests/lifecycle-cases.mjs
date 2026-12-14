@@ -4,7 +4,7 @@ export const deferred = () => { let resolve, reject; const promise = new Promise
 export const turns = async () => { for (let i = 0; i < 96; i++) await Promise.resolve(); };
 export const settled = async promise => { let done = false, error; promise.then(() => { done = true; }, e => { done = true; error = e; }); await turns(); check(done, 'operation must settle without its retired dependency'); if (error) throw error; };
 export const compile = (source, env, name) => new Function('env', `with(env) { ${source.replace(/^import .*;$/gm, '').replaceAll('export ', '').replaceAll('import.meta.url', "'https://example.test/worker.mjs'")}\nreturn ${name}; }`)(env);
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
+const flags = { LOOKS: false, FRAME_RATE: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
 const record = (type, data) => ({ type, ...data });
 
 export async function pageHost(source, options = {}) {
@@ -69,6 +69,7 @@ export function gameWorker(source, options = {}) {
   }); } });
   const device = {
     generation: () => { if (freed) throw Error('released device'); return generation; }, capabilities: () => 0, lost: () => loss.promise,
+    prewarm() {},
     hold() {}, attach: async () => { if (options.earlyLoss) { options.earlyLoss = false; dead = true; loss.resolve(); } }, resize: async () => {},
     submit_bytes() { submits++; uploads++; uploaded = true; if (delayed) waiting = begin('upload'); },
     free() { raw.destroy(); }, pending: () => !!waiting || dead,

@@ -134,25 +134,6 @@ fn web_refusal_preserves_the_previous_publication() {
     assert_eq!(std::fs::read(index).unwrap(), saved);
 }
 
-/// Publishes the app `EXACT_ACCOUNT_BUILD` names, `[app, out, development]`, for the browser
-/// suite `auth-cookie-opfs.test.mjs`.
-#[test]
-#[ignore = "run by web/tests/auth-cookie-opfs.test.mjs"]
-fn account_publication() {
-    let (app, out, development): (std::path::PathBuf, std::path::PathBuf, bool) =
-        serde_json::from_str(&std::env::var("EXACT_ACCOUNT_BUILD").unwrap()).unwrap();
-    let result = build(&Build {
-        app,
-        out: out.clone(),
-        development,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:#?}", result.findings);
-    // The envelope a publisher records beside the site, from which a publication host serves.
-    let record = format!("{}.json", out.display());
-    std::fs::write(record, serde_json::to_string(&result).unwrap()).unwrap();
-}
-
 const COOKIE_SOURCE: &str = include_str!("auth-cookie/app.contract");
 const COOKIE_MANIFEST: &str = include_str!("auth-cookie/app.json");
 

@@ -2,7 +2,8 @@
 //! Keeps `mutation.rs` and `region_tx.rs` modular and under the 1,500-line file cap.
 use crate::{active::events, plan::Plan};
 
-/// Unified release single-session optimization predicate.
+/// Drawing arguments participate in binding dependencies. The delivery and
+/// cold patch predicates below still keep the drawing hooks in the runtime.
 pub(crate) fn release_single_session(
     plan: &Plan,
     options: &crate::Build,
@@ -17,7 +18,6 @@ pub(crate) fn release_single_session(
         && !crate::routes::visit_state(plan)
         && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
-        && !plan.facts.drawings.enabled()
         && (tx_split || plan.nodes.len() >= 48)
 }
 
@@ -252,21 +252,6 @@ pub(crate) fn prune_dead_mutation_runtime(
     runtime
 }
 
-/// Specialize `scopeRetire` inside the binding-scope header on release non-tabbed
-/// single-session documents with a zero-Map cold-boot fast path (`!old`) and
-/// allocation-free diff walk.
-pub(crate) fn optimize_scope_retire(plan: &Plan, development: bool, head: String) -> String {
-    if development
-        || (!plan.facts.tx_split && (crate::routes::visit_state(plan) || plan.nodes.len() < 48))
-    {
-        return head;
-    }
-    head.replace(
-        "function scopeRetire(old,next){const locals=new Map(),entries=new Map(),add=(map,key,n)=>map.set(key,(map.get(key)||0)+n);function walk(a,b){if(a===b)return;for(const [field,changes]of [['locals',locals],['entries',entries]]){for(const key of a?.[field]||[])if(!b?.[field].has(key))add(changes,key,-1);for(const key of b?.[field]||[])if(!a?.[field].has(key))add(changes,key,1);}for(const [id,scope]of a?.children||[])walk(scope,b?.children.get(id));for(const [id,scope]of b?.children||[])if(!a?.children.has(id))walk(null,scope);}walk(old,next);for(const [key,n]of locals){const count=(scopeRefs.get(key)||0)+n;if(count)scopeRefs.set(key,count);else{scopeRefs.delete(key);routeLocals.delete(key);}}for(const [key,n]of entries){const count=(cacheRefs.get(key)||0)+n;if(count)cacheRefs.set(key,count);else{cacheRefs.delete(key);const cache=key[0]==='b'?bindingCache:key[0]==='r'?regionCache:deriveCache;cache.delete(key.slice(2));}}}",
-        "function scopeRetire(old,next){if(!old){if(!next)return;function addAll(s){for(const k of s.locals)scopeRefs.set(k,(scopeRefs.get(k)||0)+1);for(const k of s.entries)cacheRefs.set(k,(cacheRefs.get(k)||0)+1);for(const c of s.children.values())addAll(c);}addAll(next);return;}const locals=new Map(),entries=new Map();function walk(a,b){if(a===b)return;if(a){for(const k of a.locals)if(!b||!b.locals.has(k))locals.set(k,(locals.get(k)||0)-1);for(const k of a.entries)if(!b||!b.entries.has(k))entries.set(k,(entries.get(k)||0)-1);}if(b){for(const k of b.locals)if(!a||!a.locals.has(k))locals.set(k,(locals.get(k)||0)+1);for(const k of b.entries)if(!a||!a.entries.has(k))entries.set(k,(entries.get(k)||0)+1);}if(a)for(const[id,s]of a.children)walk(s,b?b.children.get(id):null);if(b)for(const[id,s]of b.children)if(!a||!a.children.has(id))walk(null,s);}walk(old,next);for(const[k,n]of locals){const c=(scopeRefs.get(k)||0)+n;if(c)scopeRefs.set(k,c);else{scopeRefs.delete(k);routeLocals.delete(k);}}for(const[k,n]of entries){const c=(cacheRefs.get(k)||0)+n;if(c)cacheRefs.set(k,c);else{cacheRefs.delete(k);(k[0]==='b'?bindingCache:k[0]==='r'?regionCache:deriveCache).delete(k.slice(2));}}}",
-    )
-}
-
 /// Remove the unused `function adopt(parent,rows){...}` declaration when `coldPatch`
 /// handles cold boot without an early-press fallback path.
 fn strip_adopt_fn(runtime: &mut String) {
@@ -307,10 +292,11 @@ fn strip_adopt_fn(runtime: &mut String) {
     }
 }
 
-/// Emit `applyWrite` with dead `ended`/`mode` branches pruned when release `tx_split` has
-/// no resources.
+/// Slot writes invalidate pending work only when the plan declares mutations.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
-    if newest_only_no_resources(plan, development) {
+    if plan.mutations.is_empty() {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
+    } else if newest_only_no_resources(plan, development) {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
     } else if no_resources(plan, development) {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
@@ -388,6 +374,7 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
 pub(crate) fn cold_patch_eligible(
     plan: &Plan,
     development: bool,
+    restore_readers: bool,
     split_regions: bool,
     focus: bool,
     retire: bool,
@@ -403,8 +390,13 @@ pub(crate) fn cold_patch_eligible(
         || (!split_regions && !crate::routes::visit_state(plan) && plan.nodes.len() >= 48);
     scope_ok
         && !development
+        // Restored readers and queued gestures bind to the original nodes during adoption.
+        && !restore_readers
         && !crate::resource::sources::platforms(plan)
         && !focus
+        // Repeated controls need the runtime instance IDs and references before
+        // a dialog command can address them. Cold adoption skips those writes.
+        && !crate::projection::nodes::scoped_ids(plan)
         && !retire
         && !list_windows
         && !has_virtualized_list(plan)
@@ -533,19 +525,18 @@ pub(crate) fn expr_pure_static(
         let disallowed_op = matches!(
             ins.op,
             Opcode::LoadSlot
-                | Opcode::LoadResource
-                | Opcode::PendingResource
-                | Opcode::FailedResource
-                | Opcode::FailureResource
-                | Opcode::CurrentResource
                 | Opcode::PendingMutation
                 | Opcode::FailedMutation
                 | Opcode::FailureMutation
-        ) || (!allow_local_item
-            && matches!(
-                ins.op,
-                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound
-            ));
+        ) || ins
+            .op
+            .operands()
+            .contains(&exact_plan::Operand::Idx("resources"))
+            || (!allow_local_item
+                && matches!(
+                    ins.op,
+                    Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound
+                ));
         let disallowed_call = ins.op == Opcode::Call
             && matches!(
                 Stdlib::from_wire(ins.args[0] as u8),
@@ -1300,26 +1291,29 @@ pub(crate) fn emit_source_tables(
     }
     js.push_str("],resources=[");
     for (i, row) in plan.resources.iter().enumerate() {
-        if crate::resource::sources::platform(plan, row) {
-            js.push_str(&crate::resource::sources::platform_row(plan, row)?);
-            js.push(',');
-            census.record(format!("resource {i}"), "script");
-            continue;
-        }
-        if crate::world::resource(plan, row) {
-            js.push_str(&crate::world::resource_row(plan, row)?);
-            js.push(',');
-            census.record(format!("resource {i}"), "script");
-            continue;
-        }
-        if crate::app_data::esm::resource(plan, row) {
-            js.push_str(&crate::app_data::esm::resource_row(plan, row)?);
+        let special = if let Some(page) = plan.pagination(exact_plan::ResourcesId(i as u32)) {
+            reply_source |= !crate::app_data::esm::resource(plan, row);
+            Some(crate::resource::sources::paginated_row(plan, page)?)
+        } else if crate::resource::sources::platform(plan, row) {
+            Some(crate::resource::sources::platform_row(plan, row)?)
+        } else if crate::world::resource(plan, row) {
+            Some(crate::world::resource_row(plan, row)?)
+        } else if crate::app_data::esm::resource(plan, row) {
+            Some(crate::app_data::esm::resource_row(plan, row)?)
+        } else {
+            None
+        };
+        if let Some(special) = special {
+            js.push_str(&special);
             js.push(',');
             census.record(format!("resource {i}"), "script");
             continue;
         }
         reply_source = true;
-        if crate::resource::sources::keyed(plan) {
+        // Issue scalar and page requests in declaration order before item members.
+        if crate::resource::sources::keyed(plan)
+            && (plan.resource_pages.is_empty() || !row.each.is_empty())
+        {
             js.push_str(&crate::resource::sources::keyed_row(plan, row)?);
             js.push(',');
             census.record(format!("resource {i}"), "script");
@@ -1332,13 +1326,14 @@ pub(crate) fn emit_source_tables(
             .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == plan.str(row.source))
             .ok_or("mutation refresh needs a declared source")?;
         let args = crate::resource::sources::arguments(plan, row)?;
-        let gates = row
-            .gate
-            .iter()
-            .map(|a| crate::resource::expr(plan, plan.arg(a).expr))
-            .collect::<Result<Vec<_>, _>>()?;
+        let request = if !plan.resource_pages.is_empty() {
+            format!("inputs:()=>[{args}],request:args=>pageRequest({source},args)")
+        } else {
+            format!("request:()=>requestFor({source},[{args}])")
+        };
+        let gates = crate::resource::sources::gates(plan, row)?;
         js.push_str(&format!(
-            "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",
+            "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{request},decode:v=>{},source:{},origin:{}}},",
             initial,
             crate::mutation::resource_gate(&gates, &initial),
             crate::admission::auth::seen(
@@ -1367,9 +1362,9 @@ pub(crate) fn emit_source_tables(
         let then_fn = row
             .then
             .map(|id| {
-                let body = census.expression(
+                let body = census.action_expression(
                     plan,
-                    plan.action(id).body,
+                    id,
                     &crate::expr::Scope::default(),
                     &format!("mutation:{mutation_id}"),
                 );
@@ -1421,9 +1416,9 @@ pub(crate) fn emit_hoisted_mutations(
             let then_fn = row
                 .then
                 .map(|id| {
-                    let body = census.expression(
+                    let body = census.action_expression(
                         plan,
-                        plan.action(id).body,
+                        id,
                         &crate::expr::Scope::default(),
                         &format!("mutation:{mutation_id}"),
                     );
@@ -1466,9 +1461,9 @@ pub(crate) fn emit_sibling_mutation_registration(
         let then_fn = row
             .then
             .map(|id| {
-                let body = census.expression(
+                let body = census.action_expression(
                     plan,
-                    plan.action(id).body,
+                    id,
                     &crate::expr::Scope::default(),
                     &format!("mutation:{m}"),
                 );

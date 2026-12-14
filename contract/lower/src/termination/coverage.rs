@@ -42,6 +42,7 @@ body_kinds! {
     SurfaceArgument => "surface arguments": surface_args [expr],
     RouteGuard => "route guards": route_guards [predicate],
     State => "state initializers": slots [init],
+    Pages => "page expressions": resource_pages [query_key_expr, next_expr],
     Resource => "resources": resources [],
 }
 

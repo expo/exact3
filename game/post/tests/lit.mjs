@@ -52,10 +52,17 @@ async function pixels(bytes) {
 }
 export async function check() {
   const {instance}=await WebAssembly.instantiate(await (await fetch('./lit.wasm')).arrayBuffer(),{});
-  const {memory,lit_frames}=instance.exports, at=lit_frames(), view=new DataView(memory.buffer);
+  const {memory,lit_frames}=instance.exports;
+  // Check the initial data only. The compiler's debug names do not ship.
+  const data = new TextDecoder().decode(memory.buffer);
+  for (const name of ['SceneScale', 'HudRect', 'HudSprite', 'HudText', 'HudNumber']) {
+    if (data.includes(name)) throw Error('delivery data retains the sidecar name ' + name);
+  }
+  const at=lit_frames(), view=new DataView(memory.buffer);
   const end=at+4+view.getUint32(at,true), frames=[];
   for(let p=at+4;p<end;) { const n=view.getUint32(p,true);p+=4;frames.push(new Uint8Array(memory.buffer,p,n).slice());p+=n; }
   const native=(await (await fetch('./native.json')).json()).concat(await (await fetch('./bloom.json')).json()), failures=[], digests=[];
+  if (frames.length !== native.length) failures.push('number of frames differs');
   for(const [i,frame] of frames.entries()) {
     const a=hash(frame),b=hash(hex(native[i].frame));digests.push(a);
     if(a!==b) failures.push('frame digest '+i+': '+a+' != '+b);

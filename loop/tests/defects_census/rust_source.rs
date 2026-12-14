@@ -15,6 +15,7 @@ pub struct Scan {
     module_path: Regex,
     include: Regex,
     launch: Regex,
+    fixture_launch: Regex,
     argument: Regex,
     noise: Regex,
     character: Regex,
@@ -22,6 +23,10 @@ pub struct Scan {
 
 impl Scan {
     pub fn new() -> Self {
+        let bun = concat!(
+            r#"Command::new\("bun"\)\s*"#,
+            r#"\.args\(\s*\[\s*"test"\s*,((?:\s*"[.\w/-]+\.test\.mjs"\s*,)*\s*"[.\w/-]+\.test\.mjs"\s*,?\s*)\]\s*\)\s*"#,
+        );
         Self {
             token: Regex::new(concat!(
                 r"\bmod\s+\w+\s*[;{]|\binclude\s*!\s*\(",
@@ -43,10 +48,20 @@ impl Scan {
                 r#"concat!\(\s*env!\("CARGO_MANIFEST_DIR"\),\s*"/([.\w/-]+\.rs)"\s*,?\s*\))\s*\)\s*;"#,
             ))
             .unwrap(),
-            launch: Regex::new(concat!(
-                r#"^\s*assert!\(std::process::Command::new\("bun"\)\s*"#,
-                r#"\.args\(\s*\[\s*"test"\s*,((?:\s*"[.\w/-]+\.test\.mjs"\s*,)*\s*"[.\w/-]+\.test\.mjs"\s*,?\s*)\]\s*\)\s*"#,
-                r"\.current_dir\(generate::root\(\)\)\s*\.status\(\)\s*\.unwrap\(\)\s*\.success\(\)\s*\);",
+            launch: Regex::new(&format!(
+                r"^\s*assert!\(std::process::{bun}\.current_dir\(generate::root\(\)\)\s*\.status\(\)\s*\.unwrap\(\)\s*\.success\(\)\s*\);",
+            ))
+            .unwrap(),
+            // Only accept a direct launch after the temporary directory and fixture bindings.
+            // A search anywhere in the body would also count an unused or conditional command.
+            fixture_launch: Regex::new(&format!(
+                concat!(
+                    r"^\s*let \w+\s*=\s*tempfile::tempdir\(\)\.unwrap\(\);\s*",
+                    r"let (?:\w+|\(\w+(?:,\s*\w+)+\))\s*=\s*\w+\(\w+\.path\(\)\);\s*",
+                    r"let \w+\s*=\s*{}\.current_dir\(root_dir\(\)\)\s*",
+                    r#"(?:\.env\("[A-Z_0-9]+",\s*(?:&\w+|"[\w,]+")\)\s*)+\.output\(\);"#,
+                ),
+                bun,
             ))
             .unwrap(),
             argument: Regex::new(r#""([^"]+)""#).unwrap(),
@@ -103,7 +118,12 @@ impl Scan {
                         return Err(format!("{path}#{name}: duplicate ignored Rust test name"));
                     }
                     if !ignored {
-                        if let Some(launch) = self.launch.captures(&text[end + decl[0].len()..]) {
+                        let body = &text[end + decl[0].len()..];
+                        if let Some(launch) = self
+                            .launch
+                            .captures(body)
+                            .or_else(|| self.fixture_launch.captures(body))
+                        {
                             let args = launch.get(1).unwrap().as_str();
                             let files = self
                                 .argument

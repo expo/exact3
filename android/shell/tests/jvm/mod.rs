@@ -260,6 +260,34 @@ impl ActivityFixture {
 }
 
 #[test]
+fn world_forwards_removals_only_while_ready_and_unregisters_before_teardown() {
+    let fixture = ActivityFixture::new("world-input");
+    fixture.compile(JAVA);
+    let classes = &fixture.classes.0;
+    checked(
+        Command::new(fixture.home.join("bin/javac"))
+            .args(["--release", "17", "-sourcepath"])
+            .arg(&fixture.sources)
+            .arg("-d")
+            .arg(classes)
+            .arg(
+                fixture
+                    .sources
+                    .join("../../java/dev/exact/shell/ExactWorldSurface.java"),
+            )
+            .arg(fixture.sources.join("dev/exact/shell/WorldInputTest.java")),
+    );
+    fixture.link(BOUNDARY_FINGERPRINT);
+    checked(
+        Command::new(fixture.home.join("bin/java"))
+            .arg(format!("-Djava.library.path={}", classes.display()))
+            .arg("-cp")
+            .arg(classes)
+            .arg("dev.exact.shell.WorldInputTest"),
+    );
+}
+
+#[test]
 fn java_activity_shows_and_dismisses_launch_and_frame_failures() {
     let activity = ActivityFixture::new("activity");
     activity.compile(JAVA);

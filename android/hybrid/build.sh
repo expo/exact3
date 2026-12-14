@@ -2,14 +2,14 @@
 set -eu
 
 # Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--allow-cleartext] [--origin <from>=<to>]
+# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>]
 # `--origin` sends requests whose URL starts with <from> to <to> instead (a local replay server
 # reached through `adb reverse`). It is local-dev only: it needs `--allow-cleartext`, and the
 # verifier refuses the rewrite in a release APK. Without it the APK carries no rewrite.
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--allow-cleartext] [--origin <from>=<to>]" >&2
+    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>]" >&2
     exit 2
 fi
 
@@ -21,6 +21,7 @@ app_name=""
 profile="web"
 use_core="0"
 force_tier2="0"
+back_to_first_tab="0"
 allow_cleartext="0"
 origin=""
 origin_set="0"
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
         --name) app_name="$2"; shift 2 ;;
         --profile) profile="$2"; shift 2 ;;
         --core) use_core="1"; shift ;;
+        --back-to-first-tab) back_to_first_tab="1"; shift ;;
         --tier2) force_tier2="1"; shift ;;
         --allow-cleartext) allow_cleartext="1"; shift ;;
         --origin) origin="${2-}"; origin_set="1"; shift 2 ;;
@@ -84,15 +86,20 @@ world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
 world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
 
 run_locked_cdylib_build() {
-    lock_file="$1"
-    dest_so="$2"
-    shift 2
-    python3 - "$lock_file" "$dest_so" "$@" <<'PYEOF'
+    python3 - "$@" <<'PYEOF'
 import fcntl, json, os, shutil, subprocess, sys
-lock_path, dest_so, *cmd = sys.argv[1:]
+from pathlib import Path
+lock_path, dest_so, links, *cmd = sys.argv[1:]
 os.makedirs(os.path.dirname(lock_path), exist_ok=True)
 with open(lock_path, "w") as lf:
     fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    if links:
+        # Cargo tracks both the include! path and its mtime across builds.
+        path = Path(lock_path).with_name("core-links.rs")
+        source = Path(links).read_bytes()
+        if not path.exists() or path.read_bytes() != source:
+            path.write_bytes(source)
+        os.environ["EXACT_CORE_LINKS"] = str(path)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
     found = None
     assert proc.stdout is not None
@@ -148,6 +155,7 @@ if [ -n "$world_game" ]; then
 fi
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
+ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
 kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
 if [ ! -x "$kotlinc" ] && [ -x "$HOME/.local/kotlinc/bin/kotlinc" ]; then
@@ -194,7 +202,7 @@ echo "[1/6] Compiling Contract plan from $app_dir/app.contract..."
 # `--json` reports refusals and warnings as one value, before the plan-size prose; it is shown
 # only when the build refuses.
 if ! cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p contract --bin contract -- \
-    build "$app_dir/app.contract" -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
+    build "$app_dir/app.contract" --target android -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
     cat "$stage/contract.json" >&2
     exit 1
 fi
@@ -206,27 +214,36 @@ cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-de
     gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
-has_images=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+# Decode the plan once. The answers follow the query order.
+cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
-    --has-images "$stage/assets/app.plan")
-has_clock=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    --has-clock "$stage/assets/app.plan")
-has_video=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    --has-video "$stage/assets/app.plan")
-has_fonts=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    --has-fonts "$stage/assets/app.plan")
-has_font_typography=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    --has-font-typography "$stage/assets/app.plan")
-has_color_scheme=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    --has-color-scheme "$stage/assets/app.plan")
-has_dialogs=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    --has-dialogs "$stage/assets/app.plan")
+    --has-images --has-clock --has-app-sources --has-video --has-transforms --has-hrefs --has-vectors --has-fonts \
+    --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs \
+    "$stage/assets/app.plan" > "$stage/plan-flags"
+read -r has_images has_clock has_ibc has_video has_transforms has_hrefs has_vectors has_fonts \
+    has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs < "$stage/plan-flags"
+rm -f "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
+if [ "$has_ibc" = "1" ]; then
+    if [ ! -s "$stage/assets/app.ibc" ]; then
+        echo "error: app sources require nonempty assets/app.ibc" >&2
+        exit 1
+    fi
+else
+    rm -f "$stage/assets/app.ibc"
+fi
+if [ "$has_vectors" = "1" ]; then
+    cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+        -p exact-android-tool --bin exact-android-tool -- \
+        bake-vectors "$stage/assets/app.plan" "$stage/assets/vectors.bin" >/dev/null
+fi
+has_scene_admission=0
+if [ "$has_color_scheme" = "1" ] || [ "$has_accent_color" = "1" ]; then
+    has_scene_admission=1
+fi
+has_predictive_back="0"
+if [ "$has_routes" = "1" ]; then
+    has_predictive_back="1"
+fi
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -237,9 +254,6 @@ if [ "$has_fonts" = "1" ]; then
         -p exact-core-link --bin exact-core-link -- \
         --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
 fi
-has_tier2=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    --tier2-text "$stage/assets/app.plan")
 if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
@@ -250,7 +264,7 @@ fi
 if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
     rustflags="--cfg exact_typography $rustflags"
 fi
-if [ "$has_color_scheme" = "1" ]; then
+if [ "$has_scene_admission" = "1" ]; then
     rustflags="--cfg exact_scene_admission $rustflags"
 fi
 if [ "$has_clock" = "1" ]; then
@@ -262,100 +276,121 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
-cargo_tier2_flags=""
+if [ "$has_predictive_back" = "1" ]; then
+    rustflags="--cfg exact_back_fence $rustflags"
+fi
+if [ "$has_colour_roles" = "1" ]; then
+    rustflags="--cfg exact_dynamic_colours $rustflags"
+else
+    rustflags="--cfg exact_no_scene_colours $rustflags"
+fi
+if [ "$has_transforms" = "1" ]; then
+    rustflags="--cfg exact_transforms $rustflags"
+fi
+if [ "$has_hrefs" = "1" ]; then
+    rustflags="--cfg exact_hrefs $rustflags"
+fi
+vector_cfg=""
+if [ "$has_vectors" = "1" ]; then
+    vector_cfg="--cfg exact_vectors"
+    if [ "$has_images" = "1" ]; then
+        vector_cfg="$vector_cfg --cfg exact_vector_images"
+    fi
+    rustflags="$vector_cfg $rustflags"
+fi
+cargo_feature_flags=""
+if [ "$back_to_first_tab" = "1" ]; then
+    cargo_feature_flags="--features back-to-first-tab"
+fi
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
-    cargo_tier2_flags="--features tier2-text"
+    cargo_feature_flags="$cargo_feature_flags --features tier2-text"
+fi
+if [ "$has_paragraphs" = "1" ]; then
+    cargo_feature_flags="$cargo_feature_flags --features inline-text"
+fi
+if [ "$has_ibc" = "1" ]; then
+    cargo_feature_flags="$cargo_feature_flags --features ibex-carrier"
 fi
 jni_map_file="$root/target/android/jni.map"
 if [ "$has_dialogs" = "1" ]; then
     jni_map_file="$root/target/android/jni-dialogs.map"
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-    Java_exact_android_DialogNative_*;
-  local:
-    *;
-};
-MAP
-else
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-  local:
-    *;
-};
-MAP
 fi
+if [ "$has_ibc" = "1" ]; then
+    jni_map_file="${jni_map_file%.map}-ibc.map"
+fi
+if [ "$has_colour_roles" = "1" ]; then
+    jni_map_file="${jni_map_file%.map}-colours.map"
+fi
+if [ "$has_hrefs" = "1" ]; then
+    jni_map_file="${jni_map_file%.map}-hrefs.map"
+fi
+{
+    echo "{"
+    echo "  global:"
+    echo "    Java_exact_android_Native_*;"
+    if [ "$has_dialogs" = "1" ]; then
+        echo "    Java_exact_android_DialogNative_*;"
+    fi
+    if [ "$has_ibc" = "1" ]; then
+        echo "    Java_exact_android_IbexNative_*;"
+    fi
+    if [ "$has_colour_roles" = "1" ]; then
+        echo "    Java_exact_android_DynamicPaletteNative_*;"
+    fi
+    if [ "$has_hrefs" = "1" ]; then
+        echo "    Java_exact_android_HrefNative_*;"
+    fi
+    echo "  local:"
+    echo "    *;"
+    echo "};"
+} > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     mv "$stage/jni.map" "$jni_map_file"
 fi
 rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
+# Admit every plan at build time (P13), including the generic engine.
+link_extra_flags=""
+if [ "$has_images" = "1" ]; then
+    link_extra_flags="$link_extra_flags --images"
+fi
+if [ "$has_tier2" = "1" ]; then
+    link_extra_flags="$link_extra_flags --tier2"
+fi
+# The emitter admits the plan in the device's selection (native tables, typography,
+# image nodes, and Tier-2 inline drivers when the plan uses them): a plain host build
+# links no native table and the product refuses every plan with a native property at
+# boot. Each selection builds in its own directory, apart from the other host builds' flags.
+link_cfg="--cfg exact_native"
+if [ -n "$vector_cfg" ]; then link_cfg="$link_cfg $vector_cfg"; fi
+if [ "$has_images" = "1" ]; then
+    link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
+fi
+if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
+    link_cfg="$link_cfg --cfg exact_typography"
+fi
+if [ "$has_scene_admission" = "1" ]; then
+    link_cfg="$link_cfg --cfg exact_scene_admission"
+fi
+if [ "$has_tier2" = "1" ]; then
+    link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
+fi
+if [ "$has_colour_roles" != "1" ]; then
+    link_cfg="$link_cfg --cfg exact_no_scene_colours"
+fi
+# shellcheck disable=SC2086
+CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}" RUSTFLAGS="$link_cfg" \
+cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
+links=""
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
-    link_extra_flags=""
-    if [ "$has_images" = "1" ]; then
-        link_extra_flags="$link_extra_flags --images"
-    fi
-    if [ "$has_tier2" = "1" ]; then
-        link_extra_flags="$link_extra_flags --tier2"
-    fi
-    # The emitter admits the plan in the device's selection (native tables, typography,
-    # image nodes, and Tier-2 inline drivers when the plan uses them): a plain host build
-    # links no native table and the product refuses every plan with a native property at
-    # boot. Each selection builds in its own directory, apart from the other host builds' flags.
-    link_cfg="--cfg exact_native"
-    if [ "$has_images" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
-    fi
-    if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_typography"
-    fi
-    if [ "$has_color_scheme" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_scene_admission"
-    fi
-    if [ "$has_tier2" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
-    fi
-    # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
-    cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-        -p exact-core-link --bin exact-core-link -- \
-        "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
-    export EXACT_CORE_LINKS="$stage/core-links.rs"
+    links="$stage/core-links.rs"
     rustflags="--cfg exact_core_product $rustflags"
-else
-    # Fail closed at build time (P13) if the plan uses constructs unadmitted by engine/core.
-    link_extra_flags=""
-    if [ "$has_images" = "1" ]; then
-        link_extra_flags="$link_extra_flags --images"
-    fi
-    if [ "$has_tier2" = "1" ]; then
-        link_extra_flags="$link_extra_flags --tier2"
-    fi
-    link_cfg="--cfg exact_native"
-    if [ "$has_images" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
-    fi
-    if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_typography"
-    fi
-    if [ "$has_color_scheme" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_scene_admission"
-    fi
-    if [ "$has_tier2" = "1" ]; then
-        link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
-    fi
-    # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
-    cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-        -p exact-core-link --bin exact-core-link -- \
-        "$stage/assets/app.plan" "$stage/core-links-check.rs" $link_extra_flags
 fi
 sysroot=$(rustc --print sysroot 2>/dev/null || true)
-android_lock="$root/target/android/android-target-$pkg.lock"
+# All packages build and copy the same Cargo cdylib.
+android_lock="$root/target/android/android-target.lock"
 if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
     # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
     (
@@ -363,10 +398,11 @@ if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src
         export RUSTC_BOOTSTRAP=1 \
             CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
             CC_aarch64_linux_android="$clang" \
+            AR_aarch64_linux_android="$ar_bin" \
             RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
-        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" \
             cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-            --config "profile.${profile}.strip=false" -p exact-android $cargo_tier2_flags \
+            --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
             --target aarch64-linux-android --message-format=json-render-diagnostics \
             -Z build-std=std,panic_abort
     )
@@ -375,10 +411,11 @@ else
         # shellcheck disable=SC2086
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
             CC_aarch64_linux_android="$clang" \
+            AR_aarch64_linux_android="$ar_bin" \
             RUSTFLAGS="$rustflags"
-        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" \
             cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-            --config "profile.${profile}.strip=false" -p exact-android $cargo_tier2_flags \
+            --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
             --target aarch64-linux-android --message-format=json-render-diagnostics
     )
 fi
@@ -442,7 +479,7 @@ if [ -n "$world_game" ]; then
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
         export CC_aarch64_linux_android="$clang"
         export RUSTFLAGS="--cfg exact_baked_shaders -C link-arg=-Wl,-z,max-page-size=16384"
-        run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" \
+        run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" \
             cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
             --release --target aarch64-linux-android \
             --message-format=json-render-diagnostics \
@@ -470,6 +507,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_images" = "1" ] && [ "$base" = "ImageStoreStub.kt" ]; then
         continue
     fi
+    if [ "$has_paragraphs" = "1" ] && [ "$base" = "ParagraphStub.kt" ]; then
+        continue
+    fi
     if [ "$has_tier2" = "1" ] && [ "$base" = "Tier2HostStub.kt" ]; then
         continue
     fi
@@ -477,6 +517,21 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
         continue
     fi
     if [ "$has_clock" = "1" ] && [ "$base" = "DeadlineWakeStub.kt" ]; then
+        continue
+    fi
+    if [ "$has_vectors" = "1" ] && [ "$base" = "ExactVectorRendererStub.kt" ]; then
+        continue
+    fi
+    if [ "$has_colour_roles" = "1" ] && [ "$base" = "ExactDynamicPaletteStub.kt" ]; then
+        continue
+    fi
+    if [ "$has_transforms" = "1" ] && [ "$base" = "ExactTransformsStub.kt" ]; then
+        continue
+    fi
+    if [ "$has_hrefs" = "1" ] && [ "$base" = "ExactExternalLinkStub.kt" ]; then
+        continue
+    fi
+    if [ "$has_ibc" = "1" ] && [ "$base" = "ExactIbexBootStub.kt" ]; then
         continue
     fi
     if [ "$has_video" = "1" ] && [ "$base" = "ExactVideoHostStub.kt" ]; then
@@ -488,6 +543,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_predictive_back" = "1" ] && [ "$base" = "ExactPredictiveBackStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
 if [ "$has_clock" = "1" ]; then
@@ -496,8 +554,28 @@ fi
 if [ "$has_video" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
 fi
+if [ "$has_ibc" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+fi
+if [ "$has_transforms" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/transforms/ExactTransforms.kt"
+fi
+if [ "$has_hrefs" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/links/ExactExternalLink.kt"
+fi
+if [ "$has_colour_roles" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/colours/ExactDynamicPalette.kt"
+fi
+if [ "$has_vectors" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/vectors/ExactVectorRenderer.kt"
+fi
 if [ "$has_dialogs" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt"
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt $root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
+fi
+if [ "$has_predictive_back" = "1" ]; then
+    for pbf in "$root"/android/hybrid/app/src/main/java/exact/android/predictiveback/*.kt; do
+        kt_sources="$kt_sources $pbf"
+    done
 fi
 if [ "$has_fonts" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
@@ -507,6 +585,9 @@ if [ "$has_images" = "1" ]; then
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
         kt_sources="$kt_sources $imf"
     done
+fi
+if [ "$has_paragraphs" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/paragraph/Paragraph.kt"
 fi
 if [ "$has_tier2" = "1" ]; then
     for tf in "$root"/android/hybrid/app/src/main/java/exact/android/tier2/*.kt; do
@@ -519,46 +600,119 @@ if [ -n "$world_game" ]; then
         "$root/android/shell/java/dev/exact/shell/ExactWorldGlyphs.java"
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
 fi
-compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
-if [ -n "$kotlin_compiler_jar" ]; then
+# Reuse one verified host DEX across Contract edits. Keep the world Java build,
+# custom runners and release profiles on the full compiler path.
+host_dex() {
+    [ "$profile" = host-dev ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
     # shellcheck disable=SC2086
-    java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-        -jvm-target 17 \
-        -no-stdlib \
-        -no-reflect \
-        -classpath "$compile_cp" \
-        -d "$stage/classes" \
-        $kt_sources
+    python3 - "$1" "$stage" "$root" "$kotlinc" "$kotlin_stdlib" "$r8_jar" "$android_jar" $kt_sources <<'PYEOF'
+from hashlib import sha256
+from pathlib import Path
+import os, shutil, sys, tempfile
+
+mode, stage, root, compiler, *inputs = sys.argv[1:]
+stage, root = Path(stage), Path(root)
+java = Path(shutil.which("java") or "").resolve()
+modules = java.parent.parent / "lib/modules"
+kotlin = Path(compiler).resolve()
+libs = kotlin.parent.parent / "lib"
+if not modules.is_file() or not (libs / "kotlin-compiler.jar").is_file():
+    sys.exit(1)
+if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resolve() != java:
+    sys.exit(1)
+if any(os.getenv(k) for k in ("JAVACMD", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+                               "JDK_JAVA_OPTIONS", "KOTLIN_RUNNER", "KOTLIN_COMPILER", "KOTLIN_TOOL")):
+    sys.exit(1)
+
+recipe = root / "android/hybrid"
+key = sha256()
+for path in [recipe / "build.sh", recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro", recipe / "app/proguard-hrefs.pro", java, modules,
+             kotlin, *sorted(libs.glob("*.jar")), *map(Path, inputs)]:
+    key.update(os.fsencode(path) + b"\0")
+    digest = sha256()
+    try:
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except FileNotFoundError:
+        sys.exit(1)
+    key.update(digest.digest())
+
+dex = stage / "dex/classes.dex"
+before = stage / "dex-key"
+cache = root / "target/android/host.dex"
+if mode == "load":
+    before.write_bytes(key.digest())
+    if not cache.is_file():
+        sys.exit(1)
+    record = cache.read_bytes()
+    key.update(record[32:])
+    if record[:32] != key.digest():
+        sys.exit(1)
+    dex.write_bytes(record[32:])
+elif before.read_bytes() == key.digest() and list(dex.parent.glob("*.dex")) == [dex]:
+    content = dex.read_bytes()
+    key.update(content)
+    try:
+        with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+            fresh = Path(tmp) / cache.name
+            fresh.write_bytes(key.digest() + content)
+            fresh.replace(cache)
+    except OSError as error:
+        sys.exit(str(error))
+PYEOF
+}
+
+if host_dex load; then
+    echo "Reusing verified host DEX."
+    rm "$stage/dex-key"
 else
-    # shellcheck disable=SC2086
-    "$kotlinc" \
-        -jvm-target 17 \
-        -no-reflect \
-        -classpath "$compile_cp" \
-        -d "$stage/classes" \
-        $kt_sources
+    compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
+    if [ -n "$kotlin_compiler_jar" ]; then
+        # shellcheck disable=SC2086
+        java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+            -jvm-target 17 \
+            -no-stdlib \
+            -no-reflect \
+            -classpath "$compile_cp" \
+            -d "$stage/classes" \
+            $kt_sources
+    else
+        # shellcheck disable=SC2086
+        "$kotlinc" \
+            -jvm-target 17 \
+            -no-reflect \
+            -classpath "$compile_cp" \
+            -d "$stage/classes" \
+            $kt_sources
+    fi
+
+    (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
+    if [ -f "$r8_jar" ]; then
+        set -- --release --min-api "$api_level" --lib "$android_jar" \
+            --pg-conf "$root/android/hybrid/app/proguard-rules.pro"
+        if [ "$has_ibc" = "1" ]; then
+            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-ibex.pro"
+        fi
+        if [ "$has_hrefs" = "1" ]; then
+            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
+        fi
+        java -cp "$r8_jar" com.android.tools.r8.R8 "$@" \
+            --output "$stage/dex" \
+            "$stage/app-classes.jar" \
+            "$kotlin_stdlib"
+    else
+        "$build_tools/d8" \
+            --release \
+            --min-api "$api_level" \
+            --lib "$android_jar" \
+            --output "$stage/dex" \
+            "$stage/app-classes.jar" \
+            "$kotlin_stdlib"
+    fi
 fi
 
-echo "[4/6] Packaging DEX & APK..."
-(cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
-if [ -f "$r8_jar" ]; then
-    java -cp "$r8_jar" com.android.tools.r8.R8 \
-        --release \
-        --min-api "$api_level" \
-        --lib "$android_jar" \
-        --pg-conf "$root/android/hybrid/app/proguard-rules.pro" \
-        --output "$stage/dex" \
-        "$stage/app-classes.jar" \
-        "$kotlin_stdlib"
-else
-    "$build_tools/d8" \
-        --release \
-        --min-api "$api_level" \
-        --lib "$android_jar" \
-        --output "$stage/dex" \
-        "$stage/app-classes.jar" \
-        "$kotlin_stdlib"
-fi
+echo "[4/6] Packaging APK..."
 
 if [ -n "$world_game" ]; then
     sed -e "s/EXACT_PACKAGE/$pkg/g" \
@@ -611,6 +765,8 @@ fi
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
     -0 .plan \
+    -0 .ibc \
+    -0 .bin \
     -0 .shaders \
     -0 .assets \
     -0 .name \
@@ -668,8 +824,12 @@ fi
 if [ "$allow_cleartext" = "1" ]; then
     set -- "$@" --allow-cleartext
 fi
+if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
 cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-android-tool --bin exact-android-tool -- "$@"
 
 mv "$stage/signed.apk" "$out_apk"
+if [ -f "$stage/dex-key" ] && ! host_dex save; then
+    echo "Published $out_apk without updating the host DEX cache." >&2
+fi
 ls -lh "$out_apk" "$stage/lib/arm64-v8a/"*.so "$stage/dex/classes.dex"

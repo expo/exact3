@@ -687,26 +687,20 @@ fn captured_grid_placement_and_flex_column_declaration_are_admitted() {
 
 #[test]
 fn overflow_axes_are_computed_together() {
+    use exact_layout::Overflow::{Auto, Clip, Hidden, Scroll, Visible};
+
     let cases = [
+        ("overflow-y:hidden", [Auto, Hidden]),
+        ("overflow-y:hidden;overflow-x:clip", [Clip, Hidden]),
+        ("overflow-x:hidden;overflow-y:clip", [Hidden, Clip]),
+        ("overflow-x:auto;overflow-y:clip", [Auto, Clip]),
+        ("overflow-x:clip;overflow-y:scroll", [Clip, Scroll]),
         (
-            "overflow-y:hidden",
-            [exact_layout::Overflow::Auto, exact_layout::Overflow::Hidden],
+            "writing-mode:vertical-rl;overflow-x:hidden;overflow-y:clip",
+            [Clip, Hidden],
         ),
-        (
-            "overflow-y:hidden;overflow-x:clip",
-            [exact_layout::Overflow::Hidden; 2],
-        ),
-        (
-            "overflow-x:scroll",
-            [exact_layout::Overflow::Scroll, exact_layout::Overflow::Auto],
-        ),
-        (
-            "overflow-x:clip",
-            [
-                exact_layout::Overflow::Clip,
-                exact_layout::Overflow::Visible,
-            ],
-        ),
+        ("overflow-x:scroll", [Scroll, Auto]),
+        ("overflow-x:clip", [Clip, Visible]),
     ];
     for (css, expected) in cases {
         let style = style::compute(css, None, &mut exact_layout::CalcTable::default()).unwrap();

@@ -1,0 +1,133 @@
+component App:
+  state rows = range(80)
+  state reversed = false
+  state paused = false
+  state recent = true
+  state shown = false
+  state log = ""
+  state filtering = false
+  state query = ""
+  state title = ""
+  state editorLog = ""
+  state choosing = false
+  state command = ""
+  state secondary = ""
+  state ran = ""
+  state captureLog = ""
+  action outerKey(k: string):
+    captureLog = captureLog + "O"
+  action commandKey(k: string, e: KeyboardEvent):
+    captureLog = captureLog + e.code
+    if k == "Enter":
+      ran = command
+      choosing = false
+      blur()
+    if k == "Escape":
+      choosing = false
+      blur()
+  action targetKey(k: string):
+    captureLog = captureLog + "T"
+  action onEditorKey(k: string, e: KeyboardEvent):
+    if e.isComposing:
+      editorLog = editorLog + "M"
+    else:
+      editorLog = editorLog + e.code
+      if k == "Escape":
+        blur()
+      if k == "ArrowUp":
+        filtering = false
+  action flip:
+    reversed = !reversed
+  action choose:
+    recent = !recent
+  action pause:
+    paused = !paused
+  action show:
+    shown = !shown
+  action inbox(k: string):
+    if k == "/":
+      filtering = true
+    else:
+      if k == "p":
+        command = ""
+        choosing = true
+      else:
+        log = log + (k == "k" ? "K" : "I")
+  action search(k: string):
+    log = log + "S"
+  action own(k: string):
+    log = log + "B"
+  action palette(k: string):
+    log = log + "P"
+  view:
+    column width="100%" height="100%":
+      input(bind=title, keydown=onEditorKey, aria-label="Title", testId="title", width=180, height=30)
+      row height=40:
+        button press=flip testId="flip":
+          text (reversed ? "Restore" : "Swap") testId="order"
+        button press=pause testId="pause":
+          text (paused ? "Resume" : "Pause") testId="enabled"
+        button press=show aria-keyshortcuts="Meta+U" testId="show":
+          text (shown ? "Close" : "Open") testId="palette"
+        button press=pause aria-keyshortcuts="Meta+D" disabled=(!shown):
+          text "Disable"
+        button press=pause aria-keyshortcuts="Meta+G" display=(shown ? "flex" : "none") testId="hide-command":
+          text "Collapse"
+      if shown:
+        column keydown=palette:
+          button press=pause aria-keyshortcuts="Meta+Y":
+            text "Commands"
+      for pane in (reversed ? ["search", "inbox"] : ["inbox", "search"]) key=pane:
+        column height=44:
+          if pane == "inbox":
+            column keydown=inbox:
+              button press=flip testId="inbox":
+                text "Inbox"
+          if pane == "search":
+            column inert=paused:
+              row keydown=search testId="panel":
+                button press=flip testId="search":
+                  text "Search"
+                button press=flip keydown=own testId="own":
+                  text "Details"
+      column aria-hidden=paused:
+        row role="radiogroup" aria-label="Period" testId="period" width=200 height=32:
+          button role="radio" aria-checked=recent width=100 height=32 press=choose testId="today":
+            text "Today"
+          button role="radio" aria-checked=(!recent) width=100 height=32 press=choose testId="week":
+            text "Week"
+      row aria-hidden=paused height=32:
+        input(value="Text", aria-label="Name", width=100, height=26, testId="detail-field")
+        input(type="checkbox", checked=false, aria-label="Read", width=22, height=22, testId="mark")
+        input type="checkbox" switch checked=false aria-label="Flag" testId="flag" width=50 height=28
+        input(type="range", value=10, min=0, max=100, aria-label="Size", testId="size", width=88, height=24)
+        textarea(value="Note", aria-label="Notes", testId="notes", width=86, height=30)
+        button press=flip testId="details":
+          text "Details"
+        column:
+          text "Mailbox" testId="caption"
+          text "Decoration" aria-hidden=true testId="decoration"
+      text(log, testId="log")
+      if filtering:
+        input(autofocus=true, bind=query, keydown=onEditorKey, testId="query-field", aria-label="Filter", width=180, height=30)
+        text(query, testId="query")
+        text(editorLog, testId="editor-log")
+      if choosing:
+        column keycapture=outerKey:
+          column keycapture=commandKey testId="capture-panel":
+            input(autofocus=true, bind=command, testId="command-field", aria-label="Command", width=180, height=30)
+            input(bind=secondary, keydown=targetKey, testId="secondary-field", aria-label="Secondary", width=180, height=30)
+      text(secondary, testId="secondary")
+      text(ran, testId="ran")
+      text(command, testId="command")
+      text(captureLog, testId="capture-log")
+      row:
+        column aria-hidden=paused:
+          list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40 testId="messages" aria-label=(reversed ? "Search results" : "Inbox"):
+            for i in rows key=`m${i}`:
+              row height=40:
+                text `Message ${i}`
+        column inert=paused:
+          scroll width=160 height=80 testId="preview" aria-label="Preview":
+            column height=480 flex-shrink=0:
+              text "Body"

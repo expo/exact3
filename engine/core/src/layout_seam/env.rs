@@ -216,6 +216,22 @@ impl LayoutRegions {
         Ok(())
     }
 
+    /// Convert a region report to layout units without losing fractional points.
+    pub fn units(&self) -> Option<[[i32; 4]; 5]> {
+        if !self.present {
+            return None;
+        }
+        let mut bands = [[0; 4]; 5];
+        for (band, edges) in bands.iter_mut().zip(self.edges) {
+            *band = LayoutEnv {
+                safe_area: edges,
+                ..Default::default()
+            }
+            .safe_area_units()?;
+        }
+        Some(bands)
+    }
+
     /// Return the four `[top, right, bottom, left]` insets for `region` (`0..5`) when
     /// `present` is true, otherwise fall back to `safe_area`.
     pub fn edges_or(&self, region: u8, safe_area: [f32; 4]) -> [f32; 4] {
@@ -255,6 +271,8 @@ pub struct LayoutEnv {
     pub display_scale: f32,
     /// Software keyboard occlusion height in CSS points (`0.0` when hidden).
     pub keyboard_height: f32,
+    /// Distance from the placed document bottom to the host bottom, in points.
+    pub keyboard_gap: f32,
 }
 
 impl Default for LayoutEnv {
@@ -266,6 +284,7 @@ impl Default for LayoutEnv {
             fold: ViewportFold::continuous(),
             display_scale: 0.0,
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         }
     }
 }
@@ -307,6 +326,9 @@ impl LayoutEnv {
             return Err(
                 "display scale must give a finite positive pixel length or be zero when unknown",
             );
+        }
+        if !self.keyboard_gap.is_finite() || self.keyboard_gap < 0.0 {
+            return Err("keyboard_gap must be finite and non-negative");
         }
         if !self.keyboard_height.is_finite() || self.keyboard_height < 0.0 {
             return Err("keyboard_height must be finite and non-negative");

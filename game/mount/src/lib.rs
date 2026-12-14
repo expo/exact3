@@ -7,6 +7,8 @@ mod host;
 mod ledger;
 mod record;
 mod windows;
+#[cfg(exact_game_two_contacts)]
+pub use channel::ContactEdge;
 pub use channel::{channel, channel_with_wake, Handle, Notices, Posted, Unsent, UnsentKind};
 pub use exact_gpu_device::{FrameExecutor, NoticeWake, TargetKind, Wait};
 pub use forecast::Forecast;

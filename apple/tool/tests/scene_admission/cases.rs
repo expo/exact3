@@ -15,7 +15,6 @@ include!("colour.rs");
 const AWAITED: &[&str] = &[];
 const AWAITED_TRANSITIONS: &[&str] = &[
     "open alert refuses action and projection changes together",
-    "active Head survives projected header coverage",
     "sheet and action menu keep live authored appearance",
     "fractional tint role names its refusal and repair",
     PRESS_BEFORE_VIEWPORT,
@@ -1001,7 +1000,6 @@ fn an_active_head_survives_native_bar_coverage() -> Result<()> {
     )?;
     let source = source(&[]);
     fs::write(&source, include_str!("header-head.contract")).map_err(|e| e.to_string())?;
-    let mut findings = Vec::new();
     for development in [false, true] {
         let product = build::build_app_from(
             Options {
@@ -1024,24 +1022,22 @@ fn an_active_head_survives_native_bar_coverage() -> Result<()> {
         assert_eq!(before["navigationBarsHidden"], json!([false]), "{before}");
         assert_eq!(after["navigationBarsHidden"], json!([true]), "{after}");
         assert_eq!(after["sessions"][0]["refusal"], "", "{after}");
-        assert_eq!(before["coveredHeads"], 1, "{before}");
-        if after["coveredHeads"] != 0 {
-            findings.push(format!(
-                "development={development} bar hidden: expected no covered Heads, read {}",
-                after["coveredHeads"]
-            ));
-        }
+        assert_eq!(
+            before["headOrder"],
+            json!(["Document title", "History"]),
+            "{before}"
+        );
+        assert_eq!(before["coveredHeads"], 2, "{before}");
+        assert_eq!(after["coveredHeads"], 0, "{after}");
         for (mode, tree) in [("bar projected", before), ("bar hidden", after)] {
-            if tree["admission"]["title"] != "Document title" {
-                findings.push(format!(
-                    "development={development} {mode}: expected Document title, read {}",
-                    tree["admission"]["title"]
-                ));
-            }
+            assert_eq!(
+                tree["admission"]["title"], "Document title",
+                "development={development} {mode}: {tree}"
+            );
         }
     }
     device.delete()?;
-    transition("active Head survives projected header coverage", findings)
+    Ok(())
 }
 
 #[test]

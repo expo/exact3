@@ -99,6 +99,22 @@ pub enum Direction {
     },
 }
 
+impl Direction {
+    /// The unit direction, or the signs for a corner whose angle awaits the box.
+    pub fn axis(self) -> ([f32; 2], bool) {
+        match self {
+            Self::Angle(deg) => {
+                let (sin, cos) = deg.to_radians().sin_cos();
+                ([sin, -cos], false)
+            }
+            Self::Corner { right, bottom } => (
+                [if right { 1. } else { -1. }, if bottom { 1. } else { -1. }],
+                true,
+            ),
+        }
+    }
+}
+
 /// CSS `<radial-extent>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extent {
@@ -580,28 +596,9 @@ impl Gradient {
         let (w, h) = (width.max(0.0), height.max(0.0));
         match self.kind {
             GradientKind::Linear(direction) => {
-                // The corner's angle makes the 50% line join the other two
-                // corners (CSS Images 3 §3.1.1).
-                let (sin, cos) = match direction {
-                    Direction::Angle(deg) => deg.to_radians().sin_cos(),
-                    Direction::Corner { right, bottom } => {
-                        let (x, y) = (if right { h } else { -h }, if bottom { w } else { -w });
-                        let n = x.hypot(y);
-                        if n == 0.0 {
-                            (0.0, 1.0)
-                        } else {
-                            (x / n, -y / n)
-                        }
-                    }
-                };
-                // The line through the centre, long enough that its ends'
-                // perpendiculars touch the box's corners.
-                let half = (w * sin.abs() + h * cos.abs()) / 2.0;
-                let (cx, cy) = (w / 2.0, h / 2.0);
-                Geometry::Linear {
-                    start: (cx - sin * half, cy + cos * half),
-                    end: (cx + sin * half, cy - cos * half),
-                }
+                let (axis, corner) = direction.axis();
+                let [start, end] = exact_schema::gradient::line([w, h], axis, corner);
+                Geometry::Linear { start, end }
             }
             GradientKind::Conic { from, at } => Geometry::Conic {
                 center: (at[0].resolve(w), at[1].resolve(h)),
@@ -817,7 +814,8 @@ fn matching(text: &str, open: usize) -> Option<usize> {
 
 /// Split at `sep` outside parentheses, pieces trimmed; whitespace splits
 /// drop empty pieces.
-fn split_top(text: &str, sep: char) -> Vec<&str> {
+/// CSS components separated outside parenthesized functions.
+pub fn split_top(text: &str, sep: char) -> Vec<&str> {
     let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0);
     for (i, c) in text.char_indices() {
         match c {

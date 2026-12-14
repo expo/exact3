@@ -315,6 +315,84 @@ fn seeded_each_budget_unchecked_is_refused() {
 }
 
 #[test]
+fn pack_pcm_changes_one_record_and_preserves_facts_and_budgets() {
+    let path = "sfx/chord.wav";
+    let samples = [i16::MIN, i16::MAX, 0, 1, -1, 2, 1024];
+    let pcm: Vec<_> = samples.into_iter().flat_map(i16::to_le_bytes).collect();
+    let source = wav(1, 1, 12_000, 16, &pcm);
+    let mut i = inputs(
+        &[(path, source.clone()), ("sfx/other.wav", source)],
+        vec![
+            declared(path, 2, &["ticks"], 1),
+            declared("sfx/other.wav", 2, &[], 2),
+        ],
+    );
+    let raw = baked(&i, Seeds::default()).expect("raw");
+    let original = record_of(&raw, path);
+    assert_eq!(original[7], 0);
+    assert_eq!(original[16..], pcm);
+    i.files.push((
+        format!("{path}.import"),
+        b"group \"start\"\npack-pcm\n".to_vec(),
+    ));
+    let packed = bake(&i, &raw.memo, Seeds::default()).expect("packed");
+    assert_eq!(packed.work.decoded, 1);
+    assert_eq!(record_of(&packed, "sfx/other.wav"), original);
+    let bytes = record_of(&packed, path);
+    assert_eq!(bytes[7], 1);
+    assert_eq!(
+        bytes[16..],
+        [255, 1, 6, 3, 250, 16, 236, 255, 0, 0, 0, 255, 0, 7]
+    );
+    let mut decoded = [0; 7];
+    record::sound(&bytes)
+        .unwrap()
+        .samples_into(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, samples);
+    assert_eq!(packed.facts, raw.facts);
+    assert_eq!(packed.ledger, raw.ledger);
+    // Moving the flag changes the source line of a diagnostic, never the key.
+    i.files.last_mut().unwrap().1 = b"pack-pcm\n".to_vec();
+    let warm = bake(&i, &packed.memo, Seeds::default()).expect("warm");
+    assert_eq!(warm.work.decoded, 0);
+    assert_eq!(warm.catalogue, packed.catalogue);
+
+    // A raw record with its correct digest under the packed key still needs
+    // replacing, even though both records have the same length.
+    let mut wrong = packed.memo;
+    for made in wrong.0.values_mut() {
+        *made = raw.memo.0.values().next().unwrap().clone();
+    }
+    let repaired = bake(&i, &wrong, Seeds::default()).expect("repaired");
+    assert_eq!(repaired.work.decoded, 1);
+    assert_eq!(repaired.catalogue, packed.catalogue);
+
+    i.files.pop();
+    let reset = bake(&i, &warm.memo, Seeds::default()).expect("raw again");
+    assert_eq!(reset.catalogue, raw.catalogue);
+    assert_eq!(reset.records, raw.records);
+}
+
+#[test]
+fn pack_pcm_requires_a_single_flag_beside_a_sound() {
+    for (path, setting) in [
+        ("music.wav", "pack-pcm\npack-pcm"),
+        ("music.wav", "// music\npack-pcm yes"),
+        ("tiles.png", "// tiles\npack-pcm"),
+        ("tree.glb", "// model\npack-pcm"),
+    ] {
+        let import = format!("{path}.import");
+        let i = inputs(&[(path, vec![]), (&import, setting.into())], vec![]);
+        let errors = baked(&i, Seeds::default()).err().expect("refused");
+        let e = &errors[0];
+        assert_eq!(e.file, format!("assets/{import}"));
+        assert_eq!((e.line, e.fault.id), (2, "A-setting"));
+        assert!(e.fault.fix.contains("pack-pcm"), "{e}");
+    }
+}
+
+#[test]
 fn a_sound_outside_start_is_refused_naming_its_setting() {
     let files = [
         ("sfx/thud.wav", wav(1, 1, 8_000, 16, &[0; 8])),

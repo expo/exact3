@@ -58,7 +58,180 @@ object HttpTransportTest {
         testPooledBackendFailureRedactionWithoutNetworkIo()
         testOwnerCoordinatorCatchesSyncBackendThrowWithoutWedging()
         testPlatformUrlValidationAndRequestTimeoutGuard()
-        println("HttpTransportTest: all 13 cases passed")
+        testAbortAdoptedLaunchRequest()
+        testPreloadStartRefusalDoesNotBlockLaunch()
+        testLaunchCleanup()
+        if (args.isNotEmpty()) testShopPost(args.single())
+        println("HttpTransportTest: all cases passed")
+    }
+
+    private val requestBody = """{"query":"query Home { products { title } }"}""".toByteArray()
+    private val launchUrl = "https://shop.example.test/graphql"
+    private val launchHeaders = listOf("Content-Type" to "application/json")
+
+    private fun launchCache(vararg urls: String): ExactPreloadCache {
+        val frame = java.nio.ByteBuffer.allocate(2048).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun text(s: String) {
+            val bytes = s.toByteArray()
+            frame.putShort(bytes.size.toShort()).put(bytes)
+        }
+        frame.put("EXLS".toByteArray()).putShort(1).putShort(0).putLong(0).put(urls.size.toByte())
+        for (url in urls) {
+            text("POST")
+            text(url)
+            frame.put(1)
+            text("Content-Type")
+            text("application/json")
+            frame.putInt(requestBody.size).put(requestBody)
+        }
+        return ExactPreloadCache { path ->
+            if (path != "launch.exls") throw IOException()
+            frame.array().inputStream(0, frame.position())
+        }
+    }
+
+    private class LaunchBackend : HttpBackend {
+        val calls = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        val replies = mutableMapOf<String, (HttpReply) -> Unit>()
+        var reject: String? = null
+        var onStart: () -> Unit = {}
+
+        override fun execute(
+            method: String,
+            url: String,
+            headers: List<Pair<String, String>>,
+            body: ByteArray,
+            maxBytes: Int,
+            priority: Int,
+            onDone: (HttpReply) -> Unit,
+        ): HttpCallHandle {
+            calls.add(url)
+            onStart()
+            if (url == reject) throw IllegalArgumentException("cannot start $url")
+            replies[url] = onDone
+            return object : HttpCallHandle {
+                override fun cancel() {
+                    cancelled.add(url)
+                    onDone(HttpReply(200, emptyList(), byteArrayOf(1)))
+                }
+            }
+        }
+    }
+
+    private fun testPreloadStartRefusalDoesNotBlockLaunch() {
+        val other = "$launchUrl/second"
+        val backend = LaunchBackend().apply { reject = launchUrl }
+        val transport = HttpTransport(backend, ownsBackend = false)
+        val cache = launchCache(launchUrl, other)
+        val ready = cache.startExlsPreload(transport) { it(); true }
+        requireTrue(ready.isDone) { "owner stuck before session creation" }
+        requireEquals(2, ready.get()?.preUrlRows?.size, "both launch rows decoded")
+        requireEquals(listOf(launchUrl, other), backend.calls, "second row still starts")
+        val first = cache.take("POST", launchUrl, launchHeaders, requestBody)!!
+        val refused = first.get(2, TimeUnit.SECONDS)
+        requireEquals(HTTP_FAIL_REFUSED, refused.failureKind, "startup refusal reaches loader")
+        requireTrue(!refused.failureMessage.orEmpty().contains(launchUrl)) { "launch URL leaked" }
+        backend.replies.getValue(other)(HttpReply(200, emptyList(), byteArrayOf(2)))
+        val second = cache.take("POST", other, launchHeaders, requestBody)!!
+        requireEquals(200, second.get(2, TimeUnit.SECONDS).status, "other row answered")
+    }
+
+    private fun testAbortAdoptedLaunchRequest() {
+        val backend = LaunchBackend()
+        val transport = HttpTransport(backend, ownsBackend = false)
+        val cache = launchCache(launchUrl, launchUrl)
+        cache.startExlsPreload(transport) { it(); true }.get(2, TimeUnit.SECONDS)
+        requireEquals(listOf(launchUrl), backend.calls, "duplicate launch row coalesced")
+        requireEquals(null, cache.take("POST", launchUrl, launchHeaders, byteArrayOf(0)), "distinct query")
+        val adopted = cache.take("POST", launchUrl, launchHeaders, requestBody)!!
+        requireEquals(null, cache.take("POST", launchUrl, launchHeaders, requestBody), "single adoption")
+        val coordinator = OwnerHttpCoordinator(
+            transport, { error("unexpected log") }, { _, _ -> error("late completion") },
+            { _, _, _ -> error("late failure") },
+        )
+        val tasks = ArrayDeque<() -> Unit>()
+        coordinator.dispatchPreloaded(41L, adopted, { tasks.addLast(it) }, { error("late drain") })
+        requireTrue(coordinator.abortOnOwner(41L)) { "abort did not retire adopted loading state" }
+        requireTrue(!coordinator.abortOnOwner(41L)) { "repeated abort retired twice" }
+        requireEquals(listOf(launchUrl), backend.cancelled, "abort reached actual launch request")
+        while (tasks.isNotEmpty()) tasks.removeFirst().invoke()
+        requireTrue(coordinator.tracker.isSettled(false)) { "launch still waiting for cancelled POST" }
+    }
+
+    private fun testLaunchCleanup() {
+        val unclaimed = "$launchUrl/other"
+        val backend = LaunchBackend()
+        val transport = HttpTransport(backend, ownsBackend = false)
+        val cache = launchCache(launchUrl, unclaimed)
+        cache.startExlsPreload(transport) { it(); true }.get(2, TimeUnit.SECONDS)
+        val adopted = cache.take("POST", launchUrl, launchHeaders, requestBody)!!
+        cache.finishLaunch()
+        requireEquals(listOf(unclaimed), backend.cancelled, "only unclaimed work cancelled")
+        requireEquals(null, cache.take("POST", unclaimed, launchHeaders, requestBody), "no stale reuse")
+        val tracker = PendingHttpTracker()
+        tracker.register(12L, adopted)
+        tracker.clear()
+        requireEquals(listOf(unclaimed, launchUrl), backend.cancelled, "owner teardown cancels adoption")
+
+        val closing = launchCache(launchUrl, unclaimed)
+        val late = LaunchBackend().apply { onStart = closing::finishLaunch }
+        closing.startExlsPreload(HttpTransport(late, false)) { it(); true }.get(2, TimeUnit.SECONDS)
+        requireEquals(listOf(launchUrl), late.calls, "no dispatch after teardown")
+        requireEquals(late.calls, late.cancelled, "teardown during dispatch cancels late handle")
+    }
+
+    /** Pass the output of gen-launch-exls for apps/shop to replay its real launch request. */
+    private fun testShopPost(path: String) {
+        val bytes = java.io.File(path).readBytes()
+        val home = ExlsReader.decode(bytes, allowCleartextHttp = false)!!.preUrlRows.single()
+        requireEquals("https://shop.example/api", home.url, "Shop origin before loopback rewrite")
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val transport = HttpTransport(PooledUrlConnectionBackend(), ownsBackend = true)
+        val requests = AtomicInteger()
+        val received = CompletableFuture<ByteArray>()
+        val data = """{"data":{"collections":{"nodes":[]},"products":{"nodes":[]}}}""".toByteArray()
+        server.createContext("/api") { exchange ->
+            exchange.use {
+                requests.incrementAndGet()
+                if (it.requestMethod == "POST" && it.requestHeaders.getFirst("Content-Type") == "application/json") {
+                    received.complete(it.requestBody.readBytes())
+                }
+                it.sendResponseHeaders(200, data.size.toLong())
+                it.responseBody.write(data)
+            }
+        }
+        server.start()
+        try {
+            val cache = ExactPreloadCache { name ->
+                when (name) {
+                    "launch.exls" -> bytes.inputStream()
+                    "exact-origin.txt" -> "https://shop.example\nhttp://127.0.0.1:${server.address.port}".byteInputStream()
+                    else -> throw IOException()
+                }
+            }
+            val launch = cache.startExlsPreload(transport) { it(); true }.get(2, TimeUnit.SECONDS)!!
+            val row = launch.preUrlRows.single()
+            val future = cache.take(row.method, row.url, row.headers, row.body)!!
+            cache.finishLaunch()
+            val delivered = CompletableFuture<HttpReply>()
+            val coordinator = OwnerHttpCoordinator(
+                transport, { error(it) }, { _, reply -> delivered.complete(reply) },
+                { _, _, _ -> error("Shop launch failed") },
+            )
+            val queue = java.util.concurrent.LinkedBlockingQueue<() -> Unit>()
+            coordinator.dispatchPreloaded(1L, future, { queue.add(it) }, {})
+            queue.poll(5, TimeUnit.SECONDS)?.invoke() ?: error("missing Shop reply")
+            requireTrue(received.get(2, TimeUnit.SECONDS).contentEquals(row.body)) { "changed POST body" }
+            val reply = delivered.get(2, TimeUnit.SECONDS)
+            requireEquals(200, reply.status, "Shop status")
+            requireTrue(data.contentEquals(reply.body)) { "wrong Shop response" }
+            requireEquals(1, requests.get(), "single Shop POST")
+            requireTrue(coordinator.tracker.isSettled(false)) { "Shop still pending" }
+        } finally {
+            transport.shutdown()
+            server.stop(0)
+        }
     }
 
     private fun testCancelBeforeCompletionUnblocksSettled() {

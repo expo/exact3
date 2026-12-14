@@ -61,3 +61,46 @@ fn static_publication_preserves_manifest_admission_issues() {
         std::panic::resume_unwind(error);
     }
 }
+
+#[test]
+fn a_rostered_clipboard_writer_ships_only_when_the_page_can_call_it() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        serde_json::json!({
+            "app": {"id": "example.copy", "name": "Copy"},
+            "grants": ["clipboard.write"],
+            "packages": {(exact_pkg_clipboard::PACKAGE_ID): {}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for (view, active) in [
+        (r#"button "Copy" press=copy"#, true),
+        (r#"text "Hello""#, false),
+    ] {
+        let source = format!(
+            r#"app App uses [clipboard]
+component App:
+  action copy:
+    copyText("hello")
+  view:
+    {view}
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let out = app.path().join(if active { "active" } else { "quiet" });
+        let result = build(&Build {
+            app: app.path().into(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(
+            out.join("exact-pkg/clipboard/clipboard.mjs").is_file(),
+            active
+        );
+        assert_eq!(out.join("exact-modules.mjs").is_file(), active);
+    }
+}

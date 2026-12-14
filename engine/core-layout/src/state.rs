@@ -49,7 +49,10 @@ impl CoreLayoutDriver {
             env_before: _,
             covered: _,
             covered_before: _,
-            math: _,
+            math,
+            math_slot: _,
+            observations: _,
+            observations_before: _,
             tables,
             tables_before,
             terminal_tables: _,
@@ -82,7 +85,7 @@ impl CoreLayoutDriver {
             let first_line = (first_line, n.first_baseline);
             let _ = writeln!(
                 out,
-                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} scroll {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
+                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} interior {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
                 n.key,
                 n.parent,
                 n.kind,
@@ -95,7 +98,7 @@ impl CoreLayoutDriver {
                 n.placed_offset,
                 n.size,
                 n.baseline,
-                n.scroll,
+                n.interior,
                 n.participates,
                 n.last_delta,
                 n.style,
@@ -136,6 +139,9 @@ impl CoreLayoutDriver {
             text_runs_before.is_some(),
             styled_before.is_some()
         );
+        if let Some(math) = math {
+            let _ = writeln!(out, "box math root {:?} kept {:?}", math.root, math.before);
+        }
         for (kind, computed, solved) in styled {
             let _ = writeln!(out, "styled {kind:?} {computed:?}\n  {solved:?}");
         }

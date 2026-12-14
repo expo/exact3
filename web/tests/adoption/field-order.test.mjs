@@ -103,7 +103,7 @@ for (const mode of ['release','development']) {
           if(cdp){
             await page.context().grantPermissions(['clipboard-read','clipboard-write']);
             await page.evaluate(()=>navigator.clipboard.writeText('paste'));
-            await field.press('Control+v');
+            await field.press('ControlOrMeta+v');
           }else await field.evaluate(n=>{
             n.value='paste';n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste'}));
           });

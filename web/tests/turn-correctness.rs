@@ -37,7 +37,9 @@ fn publish_with(
             Path::new(&dest).join(format!("{name}.html")),
         )
         .unwrap();
-        if name.starts_with("member-request-") {
+        if name.starts_with("member-request-")
+            || (name.starts_with("member-selector-") && out.join("regions").is_dir())
+        {
             std::fs::rename(&out, Path::new(&dest).join(name)).unwrap();
         }
     }
@@ -59,7 +61,7 @@ fn covered_request_direct_entries_publish() {
     assert!(std::env::var_os("EXACT_TURN_CASES").is_some());
     for (mode, development) in [("release", false), ("dev", true)] {
         publish(
-            &format!("member-request-{mode}"),
+            &format!("member-request-direct-{mode}"),
             include_str!("fixtures/covered-request.contract"),
             development,
         );
@@ -147,9 +149,9 @@ fn covered_owner_fixture_publishes() {
 #[test]
 fn covered_conditional_owner_fixture_publishes() {
     let source = include_str!("fixtures/turn-covered.contract");
-    let from = "for id in (shown ? [0,1] : [1]) key=id\n                Editor(id=id)";
+    let from = "for id in (shown ? [0, 1] : [1]) key=id:\n                Editor(id=id)";
     assert_eq!(source.matches(from).count(), 1);
-    covered_publications("covered-arm", &source.replace(from, "for id in [0,1] key=id\n                if id != 0 or shown\n                  Editor(id=id)"));
+    covered_publications("covered-arm", &source.replace(from, "for id in [0, 1] key=id:\n                if id != 0 || shown:\n                  Editor(id=id)"));
 }
 
 #[test]
@@ -196,9 +198,9 @@ fn signed_zero_slot_fixture_publishes() {
 fn covered_nested_owner_fixture_publishes() {
     let source = include_str!("fixtures/turn-covered.contract");
     let from =
-        "              for id in (shown ? [0,1] : [1]) key=id\n                Editor(id=id)";
+        "              for id in (shown ? [0, 1] : [1]) key=id:\n                Editor(id=id)";
     assert_eq!(source.matches(from).count(), 1);
-    covered_publications("covered-nested", &source.replace(from, "              column\n                for id in (shown ? [0,1] : [1]) key=id\n                  Editor(id=id)"));
+    covered_publications("covered-nested", &source.replace(from, "              column:\n                for id in (shown ? [0, 1] : [1]) key=id:\n                  Editor(id=id)"));
 }
 
 fn covered_publications(name: &str, source: &str) {
@@ -211,20 +213,20 @@ fn covered_members_cache_miss_fixture_publishes() {
     let source = replace_fixture(
         include_str!("fixtures/covered-routed.contract"),
         "  state detailGate = true",
-        "  state detailGate = true\n  state opened = false\n  action openPane\n    opened = true",
+        "  state detailGate = true\n  state opened = false\n  action openPane:\n    opened = true",
     );
     let source = replace_fixture(
         &source,
         r#"      text `${count}` testId="count""#,
-        r#"      button press=openPane testId="open-pane"
+        r#"      button press=openPane testId="open-pane":
         text "Open pane"
       text `${range(limit).length}`
       text `${count}` testId="count""#,
     );
     let source = replace_fixture(
         &source,
-        "          if visit.name != \"\"\n            column navigationKey=`${visit.id}`",
-        r#"          if visit.name != "detail" or opened
+        "          if visit.name != \"\":\n            column navigationKey=`${visit.id}`",
+        r#"          if visit.name != "detail" || opened:
             column navigationKey=`${visit.id}` testId=`pane-${visit.name}`"#,
     );
     let source = replace_fixture(
@@ -235,8 +237,8 @@ fn covered_members_cache_miss_fixture_publishes() {
     let source = replace_fixture(
         &source,
         r#"    input value=draft input=edit testId=`draft-${id}` aria-label="Row draft""#,
-        r#"    column height=76 overflow-y="auto" testId=`draft-scroll-${id}`
-      column height=176 flex-shrink=0
+        r#"    column height=76 overflow-y="auto" testId=`draft-scroll-${id}`:
+      column height=176 flex-shrink=0:
         input value=draft input=edit testId=`draft-${id}` aria-label="Row draft"
         input testId=`draft-local-${id}` aria-label="Local draft"
         input type="checkbox" testId=`draft-check-${id}` aria-label="Mark draft""#,
@@ -247,7 +249,7 @@ fn covered_members_cache_miss_fixture_publishes() {
         "  state opened = false
   state checkFailure = true
   derive resourceState = failed(rows) ? \"failed\" : \"ready\"
-  action recover
+  action recover:
     checkFailure = false",
     );
     let failing = replace_fixture(
@@ -261,9 +263,9 @@ fn covered_members_cache_miss_fixture_publishes() {
         "                Detail(gate=detailGate, limit=limit)
 ",
         "                Detail(gate=detailGate, limit=limit)
-      button press=recover testId=\"recover\"
+      button press=recover testId=\"recover\":
         text \"Recover\"
-      text `${range((checkFailure and (failed(rows) or rows.length > 8)) ? -1 : 0).length}`
+      text `${range((checkFailure && (failed(rows) || rows.length > 8)) ? -1 : 0).length}`
 ",
     );
     for (development, mode) in [(false, "release"), (true, "dev")] {
@@ -355,16 +357,16 @@ fn covered_members_fixture_publishes() {
     );
     let editor = |source: &str, at: &str| {
         let rows =
-            format!("{at}button press=pressRow testId=`row-${{row}}`\n{at}  text `Row ${{row}}`");
+            format!("{at}button press=pressRow testId=`row-${{row}}`:\n{at}  text `Row ${{row}}`");
         let source = replace_fixture(
             source,
             &rows,
             &format!(
-                "{at}column\n{at}  button press=pressRow testId=`row-${{row}}`\n{at}    text `Row ${{row}}`\n{at}  Editor(id=row)"
+                "{at}column:\n{at}  button press=pressRow testId=`row-${{row}}`:\n{at}    text `Row ${{row}}`\n{at}  Editor(id=row)"
             ),
         );
         format!(
-            "{source}\ncomponent Editor\n  props\n    id: number\n  state draft = \"\"\n  action edit(value: string)\n    draft = value\n  view\n    input value=draft input=edit testId=`draft-${{id}}` aria-label=\"Draft\"\n"
+            "{source}\ncomponent Editor:\n  props:\n    id: number\n  state draft = \"\"\n  action edit(value: string):\n    draft = value\n  view:\n    input value=draft input=edit testId=`draft-${{id}}` aria-label=\"Draft\"\n"
         )
     };
     let resource_editor = editor(source, "                    ");
@@ -374,12 +376,12 @@ fn covered_members_fixture_publishes() {
     let routed_counts = replace_fixture(
         routed,
         "  state detailGate = true\n",
-        "  state detailGate = true\n  state homeKey = \"\"\n  action homeRekey\n    homeKey = \"changed\"\n",
+        "  state detailGate = true\n  state homeKey = \"\"\n  action homeRekey:\n    homeKey = \"changed\"\n",
     );
     let routed_counts = replace_fixture(
         &routed_counts,
-        "      button press=gate testId=\"gate\"\n",
-        "      button press=homeRekey testId=\"home-rekey\"\n        text \"Change Home keys\"\n      button press=gate testId=\"gate\"\n",
+        "      button press=gate testId=\"gate\":\n",
+        "      button press=homeRekey testId=\"home-rekey\":\n        text \"Change Home keys\"\n      button press=gate testId=\"gate\":\n",
     );
     let routed_counts = replace_fixture(
         &replace_fixture(
@@ -394,7 +396,7 @@ fn covered_members_fixture_publishes() {
         let lines = source.lines().collect::<Vec<_>>();
         let start = lines
             .iter()
-            .position(|line| *line == "              if visit.name == \"collection\"")
+            .position(|line| *line == "              if visit.name == \"collection\":")
             .unwrap();
         let end = start
             + lines[start + 1..]
@@ -404,7 +406,7 @@ fn covered_members_fixture_publishes() {
             + 1;
         let mut result = lines[..start].join("\n") + "\n";
         for (depth, layer) in layers.iter().enumerate() {
-            result.push_str(&format!("{}{layer}\n", " ".repeat(14 + 2 * depth)));
+            result.push_str(&format!("{}{layer}:\n", " ".repeat(14 + 2 * depth)));
         }
         for line in &lines[start..end] {
             result.push_str(&format!("{}{line}\n", " ".repeat(2 * layers.len())));
@@ -416,7 +418,7 @@ fn covered_members_fixture_publishes() {
             &replace_fixture(
                 routed,
                 "  tab home \"/\"\n  tab collection \"/collection\"\n  tab detail \"/detail\"\n  notfound",
-                "  home \"/\" render=build\n    collection \"/collection\" render=build\n    detail \"/detail\" render=build\n  notfound render=build",
+                "  home \"/\" render=build:\n    collection \"/collection\" render=build\n    detail \"/detail\" render=build\n  notfound render=build",
             ),
             "    nav = select(nav, name)",
             "    nav = name == \"home\" ? back(nav) : name == \"detail\" ? push(nav, \"/detail\") : push(nav, \"/collection\")",
@@ -426,16 +428,16 @@ fn covered_members_fixture_publishes() {
     let panels = replace_fixture(
         &replace_fixture(
             routed,
-            "component App\n",
+            "component App:\n",
             "type Panel = {\n  id: number,\n  name: string,\n}\n\ncomponent App:\n  state panels = [Panel(id=1, name=\"home\"), Panel(id=2, name=\"collection\"), Panel(id=3, name=\"detail\")]\n",
         ),
-        "      for tab in nav.tabs key=tab.name\n        for visit in tab.stack key=visit.id",
-        "      if shown\n        for visit in panels key=visit.id",
+        "      for tab in nav.tabs key=tab.name:\n        for visit in tab.stack key=visit.id",
+        "      if shown:\n        for visit in panels key=visit.id",
     );
     let shared_stack = replace_fixture(
         shared,
         "  tab home \"/\"\n  tab collection \"/collection\"\n  tab detail \"/detail\"",
-        "  home \"/\" render=build\n    collection \"/collection\" render=build\n    detail \"/detail\" render=build",
+        "  home \"/\" render=build:\n    collection \"/collection\" render=build\n    detail \"/detail\" render=build",
     );
     let shared_stack = replace_fixture(
         &shared_stack,
@@ -452,8 +454,8 @@ fn covered_members_fixture_publishes() {
         let source = replace_fixture(
             source,
             r#"    input value=draft input=edit testId=`draft-${id}` aria-label="Row draft""#,
-            r#"    column height=76 overflow-y="auto" testId=`draft-scroll-${id}`
-      column height=176 flex-shrink=0
+            r#"    column height=76 overflow-y="auto" testId=`draft-scroll-${id}`:
+      column height=176 flex-shrink=0:
         input value=draft input=edit testId=`draft-${id}` aria-label="Row draft"
         input testId=`draft-local-${id}` aria-label="Local draft"
         input type="checkbox" testId=`draft-check-${id}` aria-label="Mark draft""#,
@@ -498,6 +500,7 @@ fn covered_members_fixture_publishes() {
         if digest {
             failures.extend(covered_fallback_digest(name, &site));
         }
+        site
     };
     for development in [false, true] {
         let mode = if development { "dev" } else { "release" };
@@ -523,16 +526,16 @@ fn covered_members_fixture_publishes() {
             let leaf = replace_fixture(
                 &replace_fixture(
                     routed,
-                    "                if draft == \"hint\"\n                  text \"Hint\"\n",
+                    "                if draft == \"hint\":\n                  text \"Hint\"\n",
                     "",
                 ),
-                "  action refuse\n    limit = -1",
-                "  action refuse\n    draft = \"refused text\"",
+                "  action refuse:\n    limit = -1",
+                "  action refuse:\n    draft = \"refused text\"",
             );
             let leaf = replace_fixture(
                 &leaf,
-                "              if visit.name == \"collection\"\n                text draft",
-                "              if visit.name == \"collection\"\n                text draft testId=\"pane-draft\"",
+                "              if visit.name == \"collection\":\n                text draft",
+                "              if visit.name == \"collection\":\n                text draft testId=\"pane-draft\"",
             );
             publish(
                 &format!("member-draft-leaf-{mode}"),
@@ -563,13 +566,6 @@ fn covered_members_fixture_publishes() {
             ("member-routed-count", &routed_counts),
             ("member-retire-window", &window_editor),
             ("member-retire-resource", &resource_editor),
-            ("member-shared", shared),
-            ("member-shared-window", &shared_window),
-            ("member-shared-scroller", &shared_scroller),
-            ("member-shared-equal", &shared_equal),
-            ("member-routed", routed),
-            ("member-selector-3", &small_selector),
-            ("member-selector-12", &large_selector),
             ("member-request", request),
             ("member-request-group", &request_group),
         ] {
@@ -594,14 +590,14 @@ fn covered_members_fixture_publishes() {
             ("member-shared-equal", &shared_equal, 13443, 21327),
             (
                 "member-routed",
-                include_str!("fixtures/covered-routed.contract"),
+                routed,
                 13530, // Visit slots retain their accepted values and roll back edited cells.
                 21404,
             ),
             ("member-selector-3", &small_selector, 10367, 17753),
             ("member-selector-12", &large_selector, 11081, 19032),
         ] {
-            let site = publish(&format!("{name}-{mode}"), source, development);
+            let site = check(&format!("{name}-{mode}"), source, development, false);
             let document = site.result["files"]
                 .as_array()
                 .unwrap()
@@ -622,25 +618,6 @@ fn covered_members_fixture_publishes() {
                 ));
             }
         }
-        publish(&format!("members-{mode}"), source, development);
-        publish(&format!("member-window-{mode}"), &viewport, development);
-        publish(&format!("member-scroller-{mode}"), &scroller, development);
-        publish(&format!("member-equal-{mode}"), &equal, development);
-        publish(
-            &format!("member-routed-count-{mode}"),
-            &routed_counts,
-            development,
-        );
-        publish(
-            &format!("member-retire-window-{mode}"),
-            &window_editor,
-            development,
-        );
-        publish(
-            &format!("member-retire-resource-{mode}"),
-            &resource_editor,
-            development,
-        );
         for gates in [1, 16] {
             check(
                 &format!("member-gates-{gates}-{mode}"),
@@ -651,7 +628,7 @@ fn covered_members_fixture_publishes() {
         }
     }
     member_vector_fixtures_publish(|name, source, development| {
-        check(name, source, development, false)
+        check(name, source, development, false);
     });
 
     for (app, documents) in [
@@ -752,18 +729,18 @@ fn member_vector_fixtures_publish(mut publish: impl FnMut(&str, &str, bool)) {
     );
     let request = replace_fixture(
         &request,
-        "    enabled = not enabled",
-        "    detailGate = not detailGate\n  action flipExtra\n    extra = not extra",
+        "    enabled = !enabled",
+        "    detailGate = !detailGate\n  action flipExtra:\n    extra = !extra",
     );
     let request = replace_fixture(
         &request,
-        "          column navigationKey=`${visit.id}`",
-        "          column navigationKey=`${visit.id}`\n            text `${extra}`",
+        "          column navigationKey=`${visit.id}`:",
+        "          column navigationKey=`${visit.id}`:\n            text `${extra}`",
     );
     let request = replace_fixture(
         &request,
-        "            if visit.name == \"detail\"\n              if enabled",
-        "            if visit.name == \"detail\"\n              if detailGate",
+        "            if visit.name == \"detail\":\n              if enabled",
+        "            if visit.name == \"detail\":\n              if detailGate",
     );
     let request = replace_fixture(
         &request,
@@ -776,20 +753,20 @@ fn member_vector_fixtures_publish(mut publish: impl FnMut(&str, &str, bool)) {
         "              text `${visit.id}` testId=\"detail-id\"\n              if detailGate",
     );
     let extra = replace_fixture(&request,
-        "            if top(nav).name == \"detail\"\n              for copy in [0] key=copy\n                if visit.name == \"detail\"",
-        "            if visit.name == \"home\"\n              if top(nav).name == \"detail\"\n                if extra");
-    let extra = replace_fixture(&extra, "              input input=edit", "              button press=flipExtra testId=\"flip-extra\"\n                text \"Flip extra\"\n              input input=edit");
-    let array = replace_fixture(&member_selector(2, true), "component App\n",
+        "            if top(nav).name == \"detail\":\n              for copy in [0] key=copy:\n                if visit.name == \"detail\"",
+        "            if visit.name == \"home\":\n              if top(nav).name == \"detail\":\n                if extra");
+    let extra = replace_fixture(&extra, "              input input=edit", "              button press=flipExtra testId=\"flip-extra\":\n                text \"Flip extra\"\n              input input=edit");
+    let array = replace_fixture(&member_selector(2, true), "component App:\n",
         "source feed(request: number) -> number[]:\n  url \"https://covered.example/rows/{request}\"\n\ncomponent App:\n  resource rows = feed(0) as shape number[] else empty()\n");
     let array = replace_fixture(
         &array,
-        "    main navigationKey=`${top(nav).id}`\n",
-        "    main navigationKey=`${top(nav).id}`\n      text `${rows.length}` testId=\"loaded\"\n",
+        "    main navigationKey=`${top(nav).id}`:\n",
+        "    main navigationKey=`${top(nav).id}`:\n      text `${rows.length}` testId=\"loaded\"\n",
     );
     let array = replace_fixture(
         &array,
-        "              if enabled\n                for row in [0] key=row",
-        "              if enabled\n                for row in rows key=row",
+        "              if enabled:\n                for row in [0] key=row",
+        "              if enabled:\n                for row in rows key=row",
     );
     for development in [false, true] {
         let mode = if development { "dev" } else { "release" };
@@ -846,14 +823,23 @@ fn distinct_member_version_references_are_linear() {
                 development,
                 |out| {
                     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-                    let readers: Vec<_> = html
+                    // A large route table can move the reader into an imported region.
+                    let mut scripts = String::new();
+                    for import in html.split("import(\"regions/").skip(1) {
+                        let (file, _) = import.split_once('"').unwrap();
+                        scripts.push_str(
+                            &std::fs::read_to_string(out.join("regions").join(file)).unwrap(),
+                        );
+                    }
+                    scripts.push_str(&html);
+                    let readers: Vec<_> = scripts
                         .match_indices("function j")
                         .filter_map(|(start, tail)| {
-                            let body = &html[start + tail.len()..];
+                            let body = &scripts[start + tail.len()..];
                             let (reader, _) = body.split_once('}')?;
                             let params = reader.split_once("){")?.0;
                             (params.ends_with(",m") || params.ends_with(",m,w,n,t"))
-                                .then_some(&html[start..start + tail.len() + reader.len() + 1])
+                                .then_some(&scripts[start..start + tail.len() + reader.len() + 1])
                         })
                         .collect();
                     let [reader] = readers.as_slice() else {
@@ -937,7 +923,8 @@ fn gate_references(reader: &str) -> usize {
 
 fn member_selector(arms: usize, distinct: bool) -> String {
     use std::fmt::Write;
-    let mut source = String::from("routes nav\n  tab zhome \"/\"\n");
+    let mut source = String::from("routes nav:\n  tab zhome \"/\"");
+    source.push_str(if arms > 1 { ":\n" } else { "\n" });
     for arm in 1..arms {
         writeln!(source, "    arm{arm:02} \"/arm{arm:02}\"").unwrap();
     }
@@ -945,7 +932,7 @@ fn member_selector(arms: usize, distinct: bool) -> String {
         r#"  tab away "/away"
   notfound
 
-component App
+component App:
   state count = 0
   state enabled = true
 "#,
@@ -956,33 +943,33 @@ component App
         }
     }
     source.push_str(
-        r#"  action visit(path: string)
+        r#"  action visit(path: string):
     nav = push(nav, path)
-  action cover
+  action cover:
     nav = select(nav, "away")
-  action increment
+  action increment:
     count = count + 1
-  action toggle
-    enabled = not enabled
+  action toggle:
+    enabled = !enabled
 "#,
     );
     if distinct {
         for gate in 1..arms {
             writeln!(
                 source,
-                "  action toggle{gate}\n    enabled{gate} = not enabled{gate}"
+                "  action toggle{gate}:\n    enabled{gate} = !enabled{gate}"
             )
             .unwrap();
         }
     }
     source.push_str(
-        r#"  view
-    main navigationKey=`${top(nav).id}`
-      button press=cover testId="away"
+        r#"  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=cover testId="away":
         text "Cover"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
-      button press=toggle testId="toggle"
+      button press=toggle testId="toggle":
         text "Toggle"
       text `${count}` testId="count"
 "#,
@@ -990,18 +977,18 @@ component App
     for arm in 1..arms {
         writeln!(
             source,
-            "      button press=visit(\"/arm{arm:02}\") testId=\"go-{arm}\"\n        text \"Open\""
+            "      button press=visit(\"/arm{arm:02}\") testId=\"go-{arm}\":\n        text \"Open\""
         )
         .unwrap();
         if distinct {
             writeln!(
                 source,
-                "      button press=toggle{arm} testId=\"toggle-{arm}\"\n        text \"Toggle {arm}\""
+                "      button press=toggle{arm} testId=\"toggle-{arm}\":\n        text \"Toggle {arm}\""
             )
             .unwrap();
         }
     }
-    source.push_str("      for tab in nav.tabs key=tab.name\n        for visit in tab.stack key=visit.id\n          column navigationKey=`${visit.id}`\n");
+    source.push_str("      for tab in nav.tabs key=tab.name:\n        for visit in tab.stack key=visit.id:\n          column navigationKey=`${visit.id}`:\n");
     for arm in (1..arms).chain([0]) {
         let name = if arm == 0 {
             "zhome".into()
@@ -1015,10 +1002,10 @@ component App
         };
         writeln!(
             source,
-            r#"            if visit.name == "{name}"
+            r#"            if visit.name == "{name}":
               text `${{count}}`
-              if {gate}
-                for row in [0] key=row
+              if {gate}:
+                for row in [0] key=row:
                   text "{name}" testId=`visit-${{visit.id}}`"#
         )
         .unwrap();
@@ -1030,7 +1017,7 @@ fn stack_members(source: &str) -> String {
     let stack = replace_fixture(
         source,
         "  tab home \"/\"\n  tab search \"/search\"",
-        "  home \"/\" render=build\n    search \"/search\" render=build",
+        "  home \"/\" render=build:\n    search \"/search\" render=build",
     );
     let stack = replace_fixture(
         &stack,
@@ -1042,7 +1029,7 @@ fn stack_members(source: &str) -> String {
 
 fn stack_visit_loop(source: &str) -> String {
     let tabs =
-        "      for tab in nav.tabs key=tab.name\n        for visit in tab.stack key=visit.id\n";
+        "      for tab in nav.tabs key=tab.name:\n        for visit in tab.stack key=visit.id:\n";
     assert_eq!(source.matches(tabs).count(), 1);
     let (root, views) = source.split_once(tabs).unwrap();
     let end = views
@@ -1056,13 +1043,13 @@ fn stack_visit_loop(source: &str) -> String {
         .map(|line| &line[2..])
         .collect::<Vec<_>>()
         .join("\n");
-    format!("{root}      for visit in stack(nav) key=visit.id\n{visits}\n{rest}")
+    format!("{root}      for visit in stack(nav) key=visit.id:\n{visits}\n{rest}")
 }
 
 fn window_members(source: &str) -> String {
     let viewport = replace_fixture(
         source,
-        "component App\n",
+        "component App:\n",
         "type Window = {\n  height: number,\n}\n\ncomponent App:\n  resource window = exactViewport() as shape Window\n",
     );
     let viewport = replace_fixture(
@@ -1086,7 +1073,7 @@ fn gated_members(gates: usize) -> String {
             &format!("  state gate{i} = true\n  state count = 0"),
         );
         source.push_str(&format!(
-            "                if gate{i}\n                  for id in [0] key=id\n                    button press=increment testId=`row-${{id + {i}}}`\n                      text `${{id}}`\n"
+            "                if gate{i}:\n                  for id in [0] key=id:\n                    button press=increment testId=`row-${{id + {i}}}`:\n                      text `${{id}}`\n"
         ));
     }
     source

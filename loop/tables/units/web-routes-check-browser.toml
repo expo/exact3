@@ -1,13 +1,36 @@
-check = "bun test web/tests/routes/browser.test.mjs"
+prepare = """
+bun install --frozen-lockfile &&
+export CARGO_INCREMENTAL=0 &&
+cargo build --locked -p exact-cli --bin exact &&
+cargo test --locked -p exact-web-routes-check --no-run &&
+cargo test --locked --release -p exact-web-routes-check --no-run &&
+cargo test --locked -p exact-static-web --test cold-entries --test routed_turn_differential --no-run
+"""
+check = "CARGO_INCREMENTAL=0 bun test web/tests/routes/browser.test.mjs"
 
-builds = "The script can compile generated app or oracle products through Cargo."
+builds = "Compile the publisher and both route profiles before the browser fixtures start their timers."
 
-exclusive = ["build-directory", "browser"]
+exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
 
 package = "exact-web-routes-check"
 
-paths = ["web", "apps/web-fixture/routes", "location", "route", "engine"]
+paths = [
+    "apple/tool/tests/simulator/notes.rs",
+    "apps/hello",
+    "apps/notes",
+    "apps/web-fixture",
+    "cli",
+    "engine",
+    "location",
+    "route",
+    "web",
+    "tools/browser",
+    "package.json",
+    "bun.lock",
+]
+
+requires = ["command -v bun"]
 
 reason = "Native routed anchors, scalar and row arguments, cold addresses, browser entries and authored navigate compare with the copied runner; six emitted behavior seeds are refused. The history commit matrix runs development and release publications against the awaited assertion ledger, including Navigation API compatibility and cold window restoration."

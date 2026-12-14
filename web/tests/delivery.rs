@@ -203,15 +203,13 @@ fn hello_without_delivery_config_emits_zero_delivery_bytes() {
     assert!(!html.contains("data-exact-delivery"));
 }
 
-#[test]
-fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_suite() {
-    let tmp = tempfile::tempdir().unwrap();
+fn delivery_vectors(dir: &Path) -> (std::path::PathBuf, Arc<AtomicBool>, thread::JoinHandle<()>) {
     let keys = Keys::generate();
     let base_now = current_unix_secs() - 120;
     let root_text = build_root(&keys, 1, base_now);
 
     // 1. Opt into web delivery on notes (which emits nested routes/0.html + index.html + 404.html).
-    let app_dir = tmp.path().join("app");
+    let app_dir = dir.join("app");
     fs::create_dir_all(&app_dir).unwrap();
     for entry in fs::read_dir(root_dir().join("apps/notes")).unwrap() {
         let entry = entry.unwrap();
@@ -220,7 +218,7 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
         }
     }
 
-    let plain_out = tmp.path().join("plain-site");
+    let plain_out = dir.join("plain-site");
     let plain_env = build(&Build {
         app: app_dir.clone(),
         out: plain_out,
@@ -257,7 +255,7 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
     .unwrap();
 
     // Fragment builds must skip delivery attachment completely.
-    let frag_out = tmp.path().join("frag-site");
+    let frag_out = dir.join("frag-site");
     let frag_env = build(&Build {
         app: app_dir.clone(),
         out: frag_out.clone(),
@@ -272,7 +270,7 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
     assert!(!frag_out.join("delivery.json").exists());
     assert!(!frag_out.join("delivery.js").exists());
 
-    let out = tmp.path().join("site");
+    let out = dir.join("site");
     let env = build(&Build {
         app: app_dir.clone(),
         out: out.clone(),
@@ -301,7 +299,7 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
     );
 
     // 2. Forged root self-signature in delivery.json must fail BOTH `check()` AND `build()`!
-    let bad_app = tmp.path().join("bad-app");
+    let bad_app = dir.join("bad-app");
     fs::create_dir_all(&bad_app).unwrap();
     for name in ["app.json", "app.contract"] {
         let src = root_dir().join("apps/hello").join(name);
@@ -318,7 +316,7 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
     .unwrap();
     let check_diags = check(&Build {
         app: bad_app.clone(),
-        out: tmp.path().join("bad-check"),
+        out: dir.join("bad-check"),
         development: false,
         fragment: None,
     });
@@ -328,7 +326,7 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
     );
     let bad_env = build(&Build {
         app: bad_app,
-        out: tmp.path().join("bad-site"),
+        out: dir.join("bad-site"),
         development: false,
         fragment: None,
     });
@@ -395,7 +393,7 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
         }
     });
 
-    let vectors_path = tmp.path().join("vectors.json");
+    let vectors_path = dir.join("vectors.json");
     let vectors = serde_json::json!({
         "modulePath": out.join("delivery.js"),
         "bootstrap": bootstrap,
@@ -408,18 +406,21 @@ fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_sui
         "badBlob": bad_blob,
     });
     fs::write(&vectors_path, serde_json::to_vec(&vectors).unwrap()).unwrap();
+    (vectors_path, stop, server)
+}
 
-    let status = Command::new("bun")
+#[test]
+fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_suite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (vectors, stop, server) = delivery_vectors(tmp.path());
+    let result = Command::new("bun")
         .args(["test", "web/tests/delivery.test.mjs"])
         .current_dir(root_dir())
-        .env("EXACT_WEB_DELIVERY_VECTORS", &vectors_path)
-        .output()
-        .expect("bun test runs");
-
-    // Shut down server BEFORE asserting / joining so failures can never hang in accept().
+        .env("EXACT_WEB_DELIVERY_VECTORS", &vectors)
+        .output();
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap();
-
+    let status = result.expect("bun test runs");
     assert!(
         status.status.success(),
         "bun web delivery suite failed:\nstdout:\n{}\nstderr:\n{}",
@@ -881,17 +882,8 @@ fn p9_comparison_refuses_a_changed_byte_and_an_extra_file() {
     refused("an extra file", "extra.js");
 }
 
-/// Runs the browser suite on `engines`, with `module` served in place of `delivery.js`.
-fn run_browser_suite(vectors: &Path, engines: &str, module: Option<&Path>) -> (bool, String) {
-    let mut cmd = Command::new("bun");
-    cmd.args(["test", "web/tests/delivery-browser.test.mjs"])
-        .current_dir(root_dir())
-        .env("EXACT_WEB_DELIVERY_BROWSER", vectors)
-        .env("EXACT_WEB_DELIVERY_ENGINES", engines);
-    if let Some(module) = module {
-        cmd.env("EXACT_WEB_DELIVERY_BROWSER_MODULE", module);
-    }
-    let out = cmd.output().expect("bun test runs");
+fn browser_result(result: std::io::Result<std::process::Output>) -> (bool, String) {
+    let out = result.expect("bun test runs");
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), text)
@@ -902,7 +894,13 @@ fn run_browser_suite(vectors: &Path, engines: &str, module: Option<&Path>) -> (b
 fn real_browsers_stage_refuse_and_roll_back_signed_releases() {
     let tmp = tempfile::tempdir().unwrap();
     let vectors = browser_vectors(tmp.path());
-    let (passed, text) = run_browser_suite(&vectors, "chromium,firefox,webkit", None);
+    let result = Command::new("bun")
+        .args(["test", "web/tests/delivery-browser.test.mjs"])
+        .current_dir(root_dir())
+        .env("EXACT_WEB_DELIVERY_BROWSER", &vectors)
+        .env("EXACT_WEB_DELIVERY_ENGINES", "chromium,firefox,webkit")
+        .output();
+    let (passed, text) = browser_result(result);
     println!("{text}");
     assert!(passed, "the browser delivery suite failed:\n{text}");
     assert_eq!(text.matches("delivery-browser ").count(), 3, "{text}");
@@ -967,7 +965,14 @@ fn seeded_browser_delivery_mutations_are_refused() {
         }
         let path = tmp.path().join(format!("browser-seed-{index}.js"));
         fs::write(&path, text).unwrap();
-        let (passed, output) = run_browser_suite(&vectors, "chromium", Some(&path));
+        let result = Command::new("bun")
+            .args(["test", "web/tests/delivery-browser.test.mjs"])
+            .current_dir(root_dir())
+            .env("EXACT_WEB_DELIVERY_BROWSER", &vectors)
+            .env("EXACT_WEB_DELIVERY_ENGINES", "chromium")
+            .env("EXACT_WEB_DELIVERY_BROWSER_MODULE", &path)
+            .output();
+        let (passed, output) = browser_result(result);
         // Bun prints the failing source beside the error; the error line itself must name the step.
         let error = |line: &&str| {
             ["AssertionError", "Error:", "error:"]

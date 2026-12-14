@@ -403,7 +403,7 @@ component Home
         text "Visible Inert Text" testId="inert-text"
         button press=noop testId="inert-btn"
           text "Inert Button"
-      link href="/detail" testId="go-detail"
+      link href="/detail" color="#2563EB" testId="go-detail"
         text "Open Detail"
 
 component Detail

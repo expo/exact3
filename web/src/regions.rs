@@ -181,6 +181,17 @@ fn continuation(
         .ok_or("Continuation view definition")?;
     let view = Edit::at(start, definition, Some(view.into()));
     edits.push(&view);
+    // A control can enlarge the row writer after the transaction template is assembled.
+    // Locate the commit in the final script, outside the authored view.
+    let install = Edit::template(
+        document.view.end,
+        script
+            .get(document.view.end..end)
+            .ok_or("Continuation turn")?,
+        "patch(r,prepared);routeCommit();",
+        "if(traversing!=='install')patch(r,prepared);routeCommit();",
+    )?;
+    edits.push(&install);
     edits.sort_by_key(|edit| edit.range.start);
     let Handoff {
         literal_build,
@@ -248,14 +259,12 @@ fn continuation(
     }
     js.push_str("regionState.retire?.();");
     if timers {
-        js.push_str(
-            "if(regionState.clock){regionState.clock(T,clockKeys(),c.now());tick(T.map(t=>t.k));}",
-        );
+        js.push_str("if(regionState.clock){regionState.clock(T,clockKeys(),c.now());tick();}");
     }
     js.push_str(concat!(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;record=null;",
-        "if(regionState.depart?.key)regionDepart.set(regionState.depart.key,{scope:routeScope,router:nav,focus:regionState.depart.focus,focusVisit:routeTop()[0],focusFrame:null,scroll:{visit:routeTop()[0],window:regionState.depart.window,nodes:[]}});",
+        "regionState.depart=null;",
         "patch(r,source);",
     ));
     if document.early_controls {
@@ -267,7 +276,8 @@ fn continuation(
     if !redirects {
         js.push_str("return ()=>{");
     }
-    js.push_str("traversing='link';try{");
+    // The browser has committed the URL. Keep the source mounted until the entry accepts its stamp.
+    js.push_str("traversing='install';try{");
     js.push_str(if literal_build {
         "paint();"
     } else if redirects {
@@ -275,6 +285,8 @@ fn continuation(
     } else {
         "routeInput(destination,r.querySelector('[data-route-navigate]'));"
     });
+    // A refused view keeps the committed address. Only a failed stamp restores the source entry.
+    js.push_str("if(traversing==='stamp'&&verdict==='CommitRefused')return turn.error;");
     if covering {
         js.push_str("if(verdict==='Accepted'&&regionState.needsCover)");
         js.push_str(&crate::output::covering_script_if(true, tabpanel_covering));
@@ -371,6 +383,7 @@ pub(crate) fn record_policies(
             files,
             import_map,
             split.verified_template_modules,
+            false,
         )?;
         #[cfg(test)]
         {

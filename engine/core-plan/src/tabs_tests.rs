@@ -199,6 +199,10 @@ const CROSS_WINDOW_PANELS: &str = r#"component App
 "#;
 
 fn panel_windows(p: &exact_plan::Plan) -> Session {
+    panel_windows_with(p, DYNAMIC)
+}
+
+fn panel_windows_with(p: &exact_plan::Plan, links: Links) -> Session {
     boot_selected(
         p,
         7,
@@ -208,7 +212,7 @@ fn panel_windows(p: &exact_plan::Plan) -> Session {
         Links {
             regions: Some(TAB_REGIONS),
             columns: Some(&TAB_COLUMNS),
-            ..DYNAMIC
+            ..links
         },
     )
     .unwrap()
@@ -291,6 +295,90 @@ fn a_refused_panel_opening_keeps_both_windows_at_their_previous_rows_and_offsets
     assert!(s.take_revision().is_none());
     s.report_window(ports[0], 0.).unwrap();
     assert_eq!(s.target("body-a"), Some(body));
+}
+
+#[test]
+fn a_panel_opened_in_a_kept_list_reads_the_local_written_on_that_turn() {
+    use exact_plan::EventKind;
+    let source = r#"component App:
+  view:
+    column navigationKey="none" navigationBack="back" position="relative":
+      for group in ["one"] key=group:
+        LocalTabs()
+
+component LocalTabs:
+  state selected = "a"
+  state label = "old"
+  action open:
+    label = "new"
+    selected = "b"
+  view:
+    column:
+      row role="tablist":
+        button role="tab" aria-controls="panel-a" aria-selected=(selected == "a") aria-label="A" height=24
+        button role="tab" aria-controls="panel-b" aria-selected=(selected == "b") aria-label="B" height=24 press=open testId="open"
+      if selected == "a":
+        column role="tabpanel" id="panel-a" position="static" height=12:
+          view navigationKey="none" height=12 testId="body-a"
+      list virtualized=true listStyle="none" estimated-item-height=24 height=96 width=120 testId="feed":
+        for item in range(100) key=item:
+          column height=24 testId=`item-${item}`:
+            if item == 0:
+              column role="tabpanel" id="panel-b" position="static" height=12 testId="waiting":
+                text label navigationKey="none" testId="body-b"
+"#;
+    let eager = source.replace("virtualized=true", "virtualized=true padding=4");
+    let mixed = eager.clone()
+        + r#"      list virtualized=true listStyle="none" estimated-item-height=24 height=96 width=120 testId="sibling":
+        for j in range(100) key=j:
+          view height=24 testId=`sibling-${j}`
+"#;
+    let deepen = |s: &str| {
+        s.replace(
+            "        LocalTabs()",
+            "        column:\n          for leaf in [1] key=leaf:\n            LocalTabs()",
+        )
+    };
+    let nested = deepen(&mixed);
+    let nested_eager = deepen(&eager);
+    let selected = nested.replace("state selected = \"a\"", "state selected = \"b\"");
+    let development = Links {
+        theme: Some(FULL_THEME),
+        ..DYNAMIC
+    };
+    for (source, links, padded, sibling, starts_open) in [
+        (source, DYNAMIC, false, false, false),
+        (mixed.as_str(), development, true, true, false),
+        (eager.as_str(), development, true, false, false),
+        (selected.as_str(), development, true, true, true),
+        (nested.as_str(), development, true, true, false),
+        (nested_eager.as_str(), development, true, false, false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(crate::tab_panels(&plan), 2);
+        assert!(plan.slots.iter().all(|s| s.owner.is_some()));
+        let mut live = panel_windows_with(&plan, links);
+        assert_eq!(live.target("item-99").is_some(), padded);
+        assert_eq!(live.target("sibling-0").is_some(), sibling);
+        assert!(live.target("sibling-99").is_none());
+        let port = live.target("feed").unwrap();
+        let panel = live.target("waiting").unwrap();
+        assert_eq!(live.target("body-a").is_none(), starts_open);
+        assert_eq!(live.target("body-b").is_some(), starts_open);
+        if let Some(body) = live.target("body-b") {
+            assert_eq!(live.reader().get(body).unwrap().text, "old");
+            assert_eq!(live.core().layout_output(body).unwrap().parent, Some(panel));
+        }
+        let open = live.target("open").unwrap();
+        live.dispatch(open, EventKind::Press, None).unwrap();
+        assert!(live.target("body-a").is_none());
+        let body = live
+            .target("body-b")
+            .unwrap_or_else(|| panic!("missing panel with padded={padded}, sibling={sibling}"));
+        assert_eq!(live.reader().get(body).unwrap().text, "new");
+        assert_eq!(live.core().layout_output(body).unwrap().parent, Some(panel));
+        assert_eq!(live.target("feed"), Some(port));
+    }
 }
 
 #[test]

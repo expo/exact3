@@ -71,7 +71,7 @@ const uint8_t *exact_account_view_error(void *view, size_t *len);
 bool exact_account_view_acknowledge(void *view, const ExactSceneAcknowledgement *ack);
 bool exact_account_view_refuse(void *view, const ExactSceneAcknowledgement *ack);
 bool exact_account_view_scrolled(void *view, uint64_t session, uint32_t generation,
-                                 const ExactSceneTarget *target, double offset);
+                                 const ExactSceneTarget *target, double offset, double maximum, bool completed);
 bool exact_account_view_press(void *view, const ExactSceneTarget *target);
 bool exact_account_view_text(void *view, const ExactSceneTarget *target, const uint8_t *bytes,
                              size_t len);

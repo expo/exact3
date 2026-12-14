@@ -128,6 +128,50 @@ fn gamepad_left_stick_walks_and_south_jumps_through_hosted_world() {
 }
 
 #[test]
+fn leaving_a_pad_keeps_another_source_down_until_focus_is_lost() {
+    use exact_game_core::InputKind;
+    let mut world = ready_world();
+    let jump = DeviceEvent::Pad(7, Pad::Button(GamepadButton::South, true));
+    let walk = DeviceEvent::Pad(7, Pad::Axis(GamepadAxis::LeftX, 1.0));
+    let key = DeviceEvent::Key("Space".into(), true);
+    let mut tick = 0;
+    let mut send = |events: &[DeviceEvent]| {
+        let at = HostTime(tick * 16_666_667 + 1);
+        for event in events {
+            let input = match event {
+                DeviceEvent::Focus(focused) => Input::Focus {
+                    at,
+                    focused: *focused,
+                },
+                event => Input::Device {
+                    at,
+                    event: event.clone(),
+                },
+            };
+            world.admit(input).unwrap();
+        }
+        step_ticks(&mut world, tick, 2);
+        tick += 2;
+        let held = world.session().sim().unwrap().holding();
+        let jump = held
+            .iter()
+            .any(|e| matches!(&e.kind, InputKind::Pressed(n) if n == "jump"));
+        let walk = held
+            .iter()
+            .any(|e| matches!(&e.kind, InputKind::Axis(n, v) if n == "move" && v[0] > 0.0));
+        (jump, walk)
+    };
+    let leave = DeviceEvent::Pad(7, Pad::Left);
+    assert_eq!(send(&[jump.clone(), walk.clone(), key]), (true, true));
+    assert_eq!(send(&[leave.clone()]), (true, false));
+    assert_eq!(send(&[jump.clone(), walk.clone()]), (true, true));
+    assert_eq!(send(&[DeviceEvent::Focus(false)]), (false, false));
+    assert_eq!(send(&[jump.clone(), walk, leave.clone()]), (false, false));
+    assert_eq!(send(&[DeviceEvent::Focus(true), jump]), (true, false));
+    assert_eq!(send(&[leave]), (false, false));
+}
+
+#[test]
 fn non_finite_gamepad_axis_is_refused() {
     let mut world = ready_world();
     let err = world

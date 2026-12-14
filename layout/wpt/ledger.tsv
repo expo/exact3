@@ -1,18 +1,27 @@
 directory	selected	matched	differs	unsupported	refused	trapped	matched-sha256
-css/CSS2	18	4	0	14	0	0	3ce5b03b6433665e08578d0caedff66153c11948b6b8e0736279bf3a521927f4
-css/css-align	107	58	0	49	0	0	06e1d4a65ff1f0b23950636221054b041cfffda2f2d070ab9f3685d95e5bb21d
-css/css-box	8	0	0	8	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+css/CSS2	18	13	0	5	0	0	3fc1a34dcbc5f5af880ead3de4f7d774f8ecb9feaafcc160a6c09cb3586d08dd
+css/css-align	107	66	0	41	0	0	fc6b8518584a21126a6d587276a5b464a2c816e04d95b5270af51a5892222bbb
+css/css-box	8	8	0	0	0	0	29ee2e2d1c95a7bd161c8574e92f4e9275ac41e4fbafb335b16f3d9c4f33ffff
 css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-flexbox	235	82	0	153	0	0	7a8115182c31d2d32ec394b812357ae4a06e23fc686a3864b3235dd890fcf8da
-css/css-grid	574	187	0	387	0	0	f02ba323e98495d53754f99d100a310c7b88cfdab1f6b21056786dcdf7694cd5
+css/css-flexbox	235	101	0	134	0	0	2530300b4228dfe1de61568a467db4412c7d86a76e7f0a6cd0b363e9194a0eb8
+css/css-grid	574	226	0	348	0	0	763bd999802a43ea5195ab86483376023c50a49d6ad9621bc62763aa6da62d19
 css/css-position	4	0	0	4	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-sizing	100	14	0	86	0	0	d4c118bc8311c196d77bdb5c9c4a13a2904b2981e4056189971e665aa93d7156
-css/css-values	10	0	0	10	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+css/css-sizing	100	33	0	67	0	0	2d0abda0d00aa96670cfc62737651a5181ab3776c752f2b68518239a43c6336e
+css/css-values	10	5	0	5	0	0	d5d5b8d11b4eb3640e3e269bbe75a6ce034d70b965edea27dca035d5bec5bbfe
 # matched files
 css/CSS2/floats/zero-space-between-floats-001.html
 css/CSS2/floats/zero-space-between-floats-002.html
 css/CSS2/floats/zero-space-between-floats-003.html
 css/CSS2/floats/zero-space-between-floats-004.html
+css/CSS2/normal-flow/containing-block-percent-margin-bottom.html
+css/CSS2/normal-flow/containing-block-percent-margin-left.html
+css/CSS2/normal-flow/containing-block-percent-margin-right.html
+css/CSS2/normal-flow/containing-block-percent-margin-top.html
+css/CSS2/normal-flow/containing-block-percent-padding-bottom.html
+css/CSS2/normal-flow/containing-block-percent-padding-left.html
+css/CSS2/normal-flow/containing-block-percent-padding-right.html
+css/CSS2/normal-flow/containing-block-percent-padding-top.html
+css/CSS2/normal-flow/unresolvable-min-height.html
 css/css-align/abspos/align-self-htb-ltr-htb.html
 css/css-align/abspos/align-self-htb-ltr-vlr.html
 css/css-align/abspos/align-self-htb-ltr-vrl.html
@@ -52,6 +61,10 @@ css/css-align/abspos/justify-self-vrl-ltr-vrl.html
 css/css-align/abspos/justify-self-vrl-rtl-htb.html
 css/css-align/abspos/justify-self-vrl-rtl-vlr.html
 css/css-align/abspos/justify-self-vrl-rtl-vrl.html
+css/css-align/abspos/stretch-intrinsic-size-htb-htb.html
+css/css-align/abspos/stretch-intrinsic-size-htb-vrl.html
+css/css-align/abspos/stretch-intrinsic-size-vrl-htb.html
+css/css-align/abspos/stretch-intrinsic-size-vrl-vrl.html
 css/css-align/blocks/align-content-block-float-001.html
 css/css-align/blocks/justify-self-htb-ltr-htb.html
 css/css-align/blocks/justify-self-htb-ltr-vlr.html
@@ -71,6 +84,19 @@ css/css-align/blocks/justify-self-vrl-ltr-vrl.html
 css/css-align/blocks/justify-self-vrl-rtl-htb.html
 css/css-align/blocks/justify-self-vrl-rtl-vlr.html
 css/css-align/blocks/justify-self-vrl-rtl-vrl.html
+css/css-align/blocks/safe-justify-self-htb.html
+css/css-align/blocks/safe-justify-self-vlr.html
+css/css-align/blocks/safe-justify-self-vrl.html
+css/css-align/content-distribution/default-overflow-alignment-single-axis-scroll-container.html
+css/css-box/margin-trim/block-container-block-end-last-child-with-border.html
+css/css-box/margin-trim/block-container-block-end-nested-last-child-with-border.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-at-bottom.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-margin-trim.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-multiple-times.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-once.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-vert-lr.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets.html
+css/css-flexbox/abspos/abspos-descendent-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-content-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-002.html
@@ -84,6 +110,8 @@ css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-002.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-003.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html
+css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-001.html
+css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-002.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-003.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-004.html
 css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-001.html
@@ -106,8 +134,12 @@ css/css-flexbox/align-content-horiz-002.html
 css/css-flexbox/align-content-vert-001a.html
 css/css-flexbox/align-content-vert-001b.html
 css/css-flexbox/align-content-wrap-005.html
+css/css-flexbox/alignment/flex-align-baseline-005.html
+css/css-flexbox/alignment/flex-align-baseline-006.html
+css/css-flexbox/alignment/flex-align-baseline-007.html
 css/css-flexbox/alignment/flex-content-alignment-with-abspos-001.html
 css/css-flexbox/box-sizing-min-max-sizes-001.html
+css/css-flexbox/column-flex-child-with-overflow-scroll.html
 css/css-flexbox/column-reverse-gap.html
 css/css-flexbox/columns-height-set-via-top-bottom.html
 css/css-flexbox/flex-aspect-ratio-img-column-011.html
@@ -115,10 +147,17 @@ css/css-flexbox/flex-base-size-ignores-min-max-width-001.html
 css/css-flexbox/flex-base-size-ignores-min-max-width-002.html
 css/css-flexbox/flex-basis-014.html
 css/css-flexbox/flex-basis-min-content-dynamic-001.html
+css/css-flexbox/flex-item-min-max-width-intrinsic-contribution-001.html
 css/css-flexbox/flex-item-percentage-height-img-001.html
+css/css-flexbox/flex-minimum-height-flex-items-009.html
+css/css-flexbox/flex-minimum-height-flex-items-010.html
 css/css-flexbox/flex-minimum-height-flex-items-012.html
 css/css-flexbox/flex-minimum-size-001.html
+css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html
+css/css-flexbox/flexbox-justify-content-wmvert-002.html
+css/css-flexbox/flexbox-justify-content-wmvert-003.html
 css/css-flexbox/flexbox-lines-must-be-stretched-by-default.html
+css/css-flexbox/flexbox_justifycontent-center-overflow.html
 css/css-flexbox/flexbox_justifycontent-rtl-001.html
 css/css-flexbox/flexbox_justifycontent-rtl-002.html
 css/css-flexbox/flexitem-no-margin-collapsing.html
@@ -137,11 +176,16 @@ css/css-flexbox/image-as-flexitem-size-006.html
 css/css-flexbox/image-as-flexitem-size-006v.html
 css/css-flexbox/image-as-flexitem-size-007.html
 css/css-flexbox/image-as-flexitem-size-007v.html
+css/css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html
 css/css-flexbox/intrinsic-size/col-wrap-004.html
 css/css-flexbox/intrinsic-size/col-wrap-005.html
 css/css-flexbox/intrinsic-size/col-wrap-010.html
 css/css-flexbox/intrinsic-size/col-wrap-baseline-001.html
+css/css-flexbox/intrinsic-size/col-wrap-dynamic-002.html
 css/css-flexbox/intrinsic-size/col-wrap-grid-item-001.html
+css/css-flexbox/intrinsic-size/col-wrap-percentage-001.html
+css/css-flexbox/intrinsic-size/percentage-gap-001.html
+css/css-flexbox/justify-content-006.html
 css/css-flexbox/multiline-min-max.html
 css/css-flexbox/multiline-min-preferred-width.html
 css/css-flexbox/orthogonal-writing-modes-and-intrinsic-sizing.html
@@ -162,6 +206,8 @@ css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-005.html
 css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-006.html
 css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-007.html
 css/css-grid/abspos/positioned-grid-items-should-not-create-implicit-tracks-001.html
+css/css-grid/alignment/grid-align-baseline-003.html
+css/css-grid/alignment/grid-align-baseline-004.html
 css/css-grid/alignment/grid-alignment-implies-size-change-001.html
 css/css-grid/alignment/grid-alignment-implies-size-change-002.html
 css/css-grid/alignment/grid-alignment-implies-size-change-003.html
@@ -216,9 +262,13 @@ css/css-grid/alignment/grid-block-axis-alignment-auto-margins-001.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-002.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-003.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-004.html
+css/css-grid/alignment/grid-block-axis-alignment-auto-margins-005.html
+css/css-grid/alignment/grid-block-axis-alignment-auto-margins-006.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-007.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-001.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-002.html
+css/css-grid/alignment/grid-column-axis-alignment-positioned-items-003.html
+css/css-grid/alignment/grid-column-axis-alignment-positioned-items-004.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-005.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-006.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-007.html
@@ -227,13 +277,21 @@ css/css-grid/alignment/grid-column-axis-alignment-positioned-items-009.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-010.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-011.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-017.html
+css/css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-001.html
+css/css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-002.html
 css/css-grid/alignment/grid-content-alignment-second-pass-001.html
+css/css-grid/alignment/grid-content-alignment-second-pass-002.html
 css/css-grid/alignment/grid-content-alignment-with-abspos-001.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-001.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-002.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-003.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-004.html
+css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-005.html
+css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-006.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-007.html
+css/css-grid/alignment/grid-item-aspect-ratio-justify-self-001.html
+css/css-grid/alignment/grid-justify-baseline-003.html
+css/css-grid/alignment/grid-justify-baseline-004.html
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-001.html
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-002.html
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-003.html
@@ -315,32 +373,60 @@ css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-013.html
 css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-014.html
 css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-015.html
 css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-016.html
+css/css-grid/alignment/grid-self-alignment.html
 css/css-grid/grid-definition/explicit-grid-size-001.html
 css/css-grid/grid-definition/flex-content-resolution-columns-001.html
 css/css-grid/grid-definition/flex-content-resolution-columns-002.html
 css/css-grid/grid-definition/flex-factor-sum-less-than-1-001.html
 css/css-grid/grid-definition/grid-auto-explicit-rows-001.html
+css/css-grid/grid-definition/grid-auto-fill-rows-001.html
+css/css-grid/grid-definition/grid-auto-fit-rows-001.html
 css/css-grid/grid-definition/grid-auto-repeat-intrinsic-001.html
 css/css-grid/grid-definition/grid-auto-repeat-min-max-size-001.html
+css/css-grid/grid-definition/grid-change-auto-repeat-tracks.html
 css/css-grid/grid-definition/grid-percentage-rows-indefinite-height-002.html
 css/css-grid/grid-items/grid-item-border-box-sizing-001.html
 css/css-grid/grid-items/grid-item-fixed-margin-001.html
 css/css-grid/grid-items/grid-item-fixed-max-height-001.html
 css/css-grid/grid-items/grid-item-fixed-max-width-001.html
+css/css-grid/grid-items/grid-item-min-contribution-behaves-as-auto-001.html
+css/css-grid/grid-items/grid-item-min-max-width-contribution-001.html
+css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html
+css/css-grid/grid-model/fixed-width-intrinsic-width-should-exclude-scrollbar-001.html
 css/css-grid/grid-model/grid-float-002.html
+css/css-grid/implicit-grids/grid-implicit-columns-auto-resolution-001.html
+css/css-grid/implicit-grids/grid-implicit-rows-auto-resolution-001.html
 css/css-grid/implicit-grids/grid-item-placed-in-trailing-implicit-column-001.html
+css/css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001.html
+css/css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001.html
+css/css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001.html
+css/css-grid/layout-algorithm/grid-auto-columns-content-resolution-001.html
+css/css-grid/layout-algorithm/grid-auto-rows-content-resolution-001.html
 css/css-grid/layout-algorithm/grid-container-percentage-001.html
 css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-001.html
 css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-002.html
 css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-003.html
 css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-004.html
+css/css-grid/layout-algorithm/grid-find-fr-size-gutters-002.html
 css/css-grid/layout-algorithm/grid-flex-tracks-item-with-border-001.html
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-001.html
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-lr-001.html
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-lr-002.html
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rl-001.html
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rl-002.html
+css/css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001.html
+css/css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001.html
+css/css-grid/layout-algorithm/grid-percentage-tracks-intrinsic-container-001.html
+css/css-grid/placement/grid-container-change-grid-tracks-recompute-child-positions-001.html
+css/css-grid/placement/grid-container-change-named-grid-recompute-child-positions-001.html
+css/css-grid/placement/grid-implicit-columns-for-items-locked-to-row-001.html
+css/css-grid/placement/grid-implicit-track-placement-001.html
+css/css-grid/placement/grid-negative-line-placement-001.html
+css/css-grid/placement/grid-placement-negative-integer-explicit-grid-001.html
+css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-container.html
 css/css-sizing/aspect-ratio/fractional-aspect-ratio.html
+css/css-sizing/aspect-ratio/replaced-element-042.html
+css/css-sizing/aspect-ratio/replaced-element-044.html
 css/css-sizing/keyword-min-max-width-with-fixed-width-contribution.html
 css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html
 css/css-sizing/min-max-width-contribution-box-sizing.html
@@ -349,8 +435,29 @@ css/css-sizing/stretch/content-contribution-001.html
 css/css-sizing/stretch/flex-item-height-001.html
 css/css-sizing/stretch/flex-item-height-002.html
 css/css-sizing/stretch/flex-item-height-003.html
+css/css-sizing/stretch/flex-line-001.html
+css/css-sizing/stretch/flex-line-002.html
+css/css-sizing/stretch/flex-line-003.html
+css/css-sizing/stretch/flex-line-004.html
+css/css-sizing/stretch/flex-line-005.html
 css/css-sizing/stretch/grid-item-height-001.html
 css/css-sizing/stretch/indefinite-1.html
 css/css-sizing/stretch/indefinite-5.html
 css/css-sizing/stretch/indefinite-6.html
 css/css-sizing/stretch/replaced-stretch-height-001.html
+css/css-sizing/stretch/stretch-block-size-002.html
+css/css-sizing/stretch/stretch-block-size-003.html
+css/css-sizing/stretch/stretch-inline-size-002.html
+css/css-sizing/stretch/stretch-inline-size-003.html
+css/css-sizing/svg-intrinsic-size-001.html
+css/css-sizing/svg-intrinsic-size-002.html
+css/css-sizing/svg-intrinsic-size-003.html
+css/css-sizing/svg-intrinsic-size-004.html
+css/css-sizing/svg-intrinsic-size-009.html
+css/css-sizing/svg-intrinsic-size-010.html
+css/css-sizing/svg-intrinsic-size-011.html
+css/css-values/viewport-units-gutter-001.html
+css/css-values/viewport-units-gutter-002.html
+css/css-values/viewport-units-gutter-006.html
+css/css-values/viewport-units-gutter-007.html
+css/css-values/viewport-units-gutter-008.html

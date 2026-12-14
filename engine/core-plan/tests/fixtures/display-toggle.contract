@@ -1,0 +1,9 @@
+component App:
+  state shown = "flex"
+  action toggle:
+    shown = (shown == "flex" ? "none" : "flex")
+  view:
+    view:
+      view display=shown height=24
+      button "Toggle" press=toggle
+      text shown

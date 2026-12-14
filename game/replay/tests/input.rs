@@ -437,3 +437,90 @@ fn unmarked_development_frame_is_refused_without_a_decode() {
         "E0761"
     );
 }
+
+#[cfg(exact_game_two_contacts)]
+#[test]
+fn one_thumb_keeps_steering_while_the_other_jumps_in_live_and_replayed_ticks() {
+    use ContactSlot::{First, Second};
+    use PointerPhase::{Cancel, Down, Move, Up};
+
+    #[derive(Default, Clone, Copy, Data)]
+    struct Controls {
+        steering: bool,
+        jump_held: bool,
+        jumps: u32,
+        position: i32,
+    }
+    components! { resources: [Controls] }
+    struct Gamepad;
+    impl Game for Gamepad {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new().list(list())
+        }
+        fn setup(w: &mut World, _: &()) {
+            w.insert_resource(Controls::default());
+        }
+        fn tick(w: &mut World, input: &Input, _: &()) {
+            let mut controls = w.resource_mut::<Controls>();
+            for (slot, p) in input.player(Player(0)).contacts() {
+                let held = matches!(p.phase, Down | Move);
+                match slot {
+                    First => {
+                        controls.steering = held;
+                        controls.position = p.position[0];
+                    }
+                    Second => {
+                        controls.jump_held = held;
+                        controls.jumps += u32::from(p.phase == Down);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut live = Sim::new::<Gamepad>((), 0, Identity::default()).unwrap();
+    let mut record = Recorder::start(&live, 1).unwrap();
+    let steps: &[&[(ContactSlot, PointerPhase, i32)]] = &[
+        &[(First, Down, 10), (First, Move, 20), (Second, Down, 90)],
+        &[(Second, Up, 90), (First, Move, 30)],
+        &[(Second, Down, 85), (First, Up, 30)],
+        &[(Second, Cancel, 85)],
+        &[(First, Down, 15), (Second, Down, 95)],
+        &[(First, Cancel, 15), (Second, Cancel, 95)],
+    ];
+    let expected = [
+        (true, true, 1, 20),
+        (true, false, 1, 30),
+        (false, true, 2, 30),
+        (false, false, 2, 30),
+        (true, true, 3, 15),
+        (false, false, 3, 15),
+    ];
+    let mut hashes = Vec::new();
+    for (samples, state) in steps.iter().zip(expected) {
+        for &(slot, phase, x) in *samples {
+            let p = Pointer {
+                position: [x, 0],
+                view_size: [100, 100],
+                view: 0,
+                phase,
+                ray: None,
+            };
+            event(&mut live, InputKind::Contact(slot, p));
+        }
+        live.step(1);
+        let c = live.world().resource::<Controls>();
+        assert_eq!((c.steering, c.jump_held, c.jumps, c.position), state);
+        record.observe(&live).unwrap();
+        hashes.push(live.hash());
+    }
+    let source = record.finish().unwrap();
+    let capsule = Capsule::from_text(&source.to_text().unwrap()).unwrap();
+    let capsule = Capsule::decode(&capsule.encode()).unwrap();
+    let mut replay = Replay::open::<Gamepad>(&capsule, Identity::default()).unwrap();
+    for (index, hash) in hashes.iter().enumerate() {
+        replay.step_to(Tick(index as u64 + 1)).unwrap();
+        assert_eq!(replay.sim().hash(), *hash);
+    }
+}

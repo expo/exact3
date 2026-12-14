@@ -30,6 +30,7 @@ ts-imports = [
 ]
 
 [dependencies]
+cssparser = { version = "0.37.0", default-features = false }
 contract-analyze = { path = "../analyze" }
 contract-lower = { path = "../lower" }
 contract-syntax = { path = "../syntax" }
@@ -56,7 +57,7 @@ icu_casemap = { version = "2.3", default-features = false, features = ["compiled
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The app manifest, diagnostics and source maps as JSON; plan digests.
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["raw_value"] }
 regex = "1"
 glob = "0.3"
 # npm version ranges of a web provider's `implements`.

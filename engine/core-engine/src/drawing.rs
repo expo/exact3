@@ -415,6 +415,20 @@ where
         self.core.record_external_delivery(ticket, verdict)
     }
 
+    fn update_viewport(
+        &mut self,
+        update: impl FnOnce(&mut CoreEngine<DATA, EDITS, ROUTES, SELECT>) -> Verdict,
+    ) -> Verdict {
+        if let Err(verdict) = self.drain_events() {
+            return verdict;
+        }
+        let verdict = update(&mut self.core);
+        if verdict == Verdict::Accepted {
+            self.committed_inputs();
+        }
+        verdict
+    }
+
     fn drain_events(&mut self) -> Result<(), Verdict> {
         loop {
             let verdict = self.run();
@@ -488,7 +502,24 @@ where
                 Event::Shown {
                     revision, input, ..
                 } => {
-                    if let Some(inner) = translate(*revision) {
+                    let inner = translate(*revision);
+                    #[cfg(exact_native)]
+                    let inner = if let Event::Submit { target } = input.as_mut() {
+                        // Text and Return can share a stamp even after the host displays the text.
+                        let previous = self.previous.filter(|s| s.outer == *revision);
+                        let stamp = inner.or_else(|| previous.map(|s| s.inner));
+                        let Some(inner) = stamp.filter(|_| target.revision == *revision) else {
+                            self.core.queue.pop_front();
+                            #[cfg(exact_back_fence_active)]
+                            let _ = self.core.advance_back_fence_on_pop();
+                            return Verdict::Dropped;
+                        };
+                        target.revision = inner;
+                        Some(inner)
+                    } else {
+                        inner
+                    };
+                    if let Some(inner) = inner {
                         *revision = inner;
                         #[cfg(exact_native)]
                         if let Event::Native { target, .. } = input.as_mut() {
@@ -584,14 +615,7 @@ where
     }
 
     fn resize(&mut self, viewport: Viewport) -> Verdict {
-        if let Err(verdict) = self.drain_events() {
-            return verdict;
-        }
-        let verdict = self.core.resize(viewport);
-        if verdict == Verdict::Accepted {
-            self.committed_inputs();
-        }
-        verdict
+        self.update_viewport(|core| core.resize(viewport))
     }
 
     fn acknowledge(&mut self, _: Acknowledgement) -> Verdict {
@@ -639,14 +663,7 @@ where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
-        if let Err(verdict) = self.drain_events() {
-            return verdict;
-        }
-        let verdict = self.core.resize_with_insets(viewport, insets);
-        if verdict == Verdict::Accepted {
-            self.committed_inputs();
-        }
-        verdict
+        self.update_viewport(|core| core.resize_with_insets(viewport, insets))
     }
 }
 
@@ -657,14 +674,22 @@ where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn resize_with_sample(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
-        if let Err(verdict) = self.drain_events() {
-            return verdict;
-        }
-        let verdict = self.core.resize_with_sample(sample);
-        if verdict == Verdict::Accepted {
-            self.committed_inputs();
-        }
-        verdict
+        self.resize_placed(sample, 0.)
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreDrawing<DATA, EDITS, ROUTES, SELECT>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    /// Apply native placement before drawing the committed frame.
+    pub fn resize_placed(&mut self, sample: exact_engine_api::ViewportSample, gap: f32) -> Verdict {
+        self.update_viewport(|core| core.resize_placed(sample, gap))
+    }
+
+    pub fn keyboard_settled(&mut self, height: f32) -> Verdict {
+        self.update_viewport(|core| core.keyboard_settled(height))
     }
 }
 

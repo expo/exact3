@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 62,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -70,7 +70,17 @@
     "layoutRtl",
     "fieldMultiline",
     "imageLazy",
-    "autofocus"
+    "autofocus",
+    "nativeContextMenu",
+    "scrollbarHidden",
+    "scrollbarThin",
+    "scrollChanges",
+    "scrollCompletion",
+    "suppressFocusRing",
+    "fieldBare",
+    "keyCapture",
+    "stickyTopHeader",
+    "heightDragPinnedBottom"
   ],
   "roles": [
     {
@@ -127,7 +137,15 @@
     },
     {
       "name": "alert",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "swift_flag": "STATUS_ANNOUNCEMENTS",
+        "element": true,
+        "traits": [
+          "staticText"
+        ],
+        "source": "https://developer.apple.com/documentation/uikit/uiaccessibility/notification/announcement https://developer.apple.com/documentation/uikit/uiaccessibilitypriority/high"
+      },
       "name_from": "author",
       "control": false
     },
@@ -238,6 +256,7 @@
     {
       "name": "dialog",
       "uikit": null,
+      "appkit": "",
       "name_from": "author",
       "control": false
     },
@@ -399,7 +418,7 @@
     },
     {
       "name": "menu",
-      "uikit": null,
+      "uikit": "",
       "appkit": "",
       "name_from": "author",
       "control": false,
@@ -424,14 +443,14 @@
     },
     {
       "name": "menuitem",
-      "uikit": null,
+      "uikit": "button",
       "appkit": "button",
       "name_from": "content",
       "control": true
     },
     {
       "name": "menuitemcheckbox",
-      "uikit": null,
+      "uikit": "button",
       "appkit": "button",
       "name_from": "content",
       "control": true
@@ -589,7 +608,12 @@
     },
     {
       "name": "separator",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "value": "percent",
+        "source": "An authored divider exposes its label and range. A focusable splitter with a key handler accepts UIKit increment and decrement actions."
+      },
       "appkit": "",
       "name_from": "author",
       "control": false
@@ -835,6 +859,32 @@
       "word": "true",
       "uikit": "",
       "source": "aria-invalid=\"true\": Wave 3 scene delta (LLP 1209.005 D3) for form-field validation state"
+    },
+    {
+      "name": "displayNone",
+      "uikit": "",
+      "source": "A subtree with display: none contributes neither paint nor a name. A visible inline run or button caption can also have no box."
+    },
+    {
+      "name": "liveOff",
+      "prop": "accessibilityLive",
+      "word": "off",
+      "uikit": "",
+      "source": "aria-live=\"off\": explicit Wave 3 live-region disable overriding implicit status/alert/log politeness (LLP 1209.005 D1/D3)"
+    },
+    {
+      "name": "collapsed",
+      "prop": "accessibilityExpanded",
+      "word": "false",
+      "uikit": "",
+      "source": "aria-expanded=\"false\": explicit Wave 3 collapsed state distinct from omitted aria-expanded (LLP 1209.005 D1/D3)"
+    },
+    {
+      "name": "vertical",
+      "prop": "accessibilityOrientation",
+      "word": "vertical",
+      "uikit": "",
+      "source": "A vertical separator moves left and right. A horizontal separator moves up and down."
     }
   ],
   "relations": [
@@ -872,6 +922,12 @@
       "from": [
         "modal-on-compact",
         "modalOnCompact"
+      ]
+    },
+    {
+      "name": "inspector",
+      "from": [
+        "inspector"
       ]
     }
   ],
@@ -1096,7 +1152,11 @@
       "presented": [
         "appkit"
       ],
-      "uikit_refusal": "Checkbox (`input type=\"checkbox\"`). Use a `button` with `aria-pressed` or add UIKit Checkbox presentation."
+      "uikit_refusal": {
+        "key": "host.ios.unpresented-control.checkbox",
+        "description": "Checkbox (`input type=\"checkbox\"`)",
+        "guidance": "Use a `button` with `aria-pressed` or add UIKit Checkbox presentation."
+      }
     },
     {
       "name": "Switch",
@@ -1136,7 +1196,11 @@
         "android": "Nothing"
       },
       "presented": [],
-      "uikit_refusal": "Radio (`input type=\"radio\"`). Use `button` controls or add UIKit Radio presentation."
+      "uikit_refusal": {
+        "key": "host.ios.unpresented-control.radio",
+        "description": "Radio (`input type=\"radio\"`)",
+        "guidance": "Use `button` controls or add UIKit Radio presentation."
+      }
     },
     {
       "name": "Select",
@@ -1196,7 +1260,11 @@
         "android": "Nothing"
       },
       "presented": [],
-      "uikit_refusal": "File (`input type=\"file\"`). Add UIKit document picker presentation or remove the file input."
+      "uikit_refusal": {
+        "key": "host.ios.unpresented-control.file",
+        "description": "File (`input type=\"file\"`)",
+        "guidance": "Add UIKit document picker presentation or remove the file input."
+      }
     },
     {
       "name": "Date",
@@ -1215,7 +1283,11 @@
         "android": "Nothing"
       },
       "presented": [],
-      "uikit_refusal": "Date (`input type=\"date\"`). Add UIKit UIDatePicker presentation or remove the date input."
+      "uikit_refusal": {
+        "key": "host.ios.unpresented-control.date",
+        "description": "Date (`input type=\"date\"`)",
+        "guidance": "Add UIKit UIDatePicker presentation or remove the date input."
+      }
     },
     {
       "name": "Time",
@@ -1234,7 +1306,11 @@
         "android": "Nothing"
       },
       "presented": [],
-      "uikit_refusal": "Time (`input type=\"time\"`). Add UIKit UIDatePicker presentation or remove the time input."
+      "uikit_refusal": {
+        "key": "host.ios.unpresented-control.time",
+        "description": "Time (`input type=\"time\"`)",
+        "guidance": "Add UIKit UIDatePicker presentation or remove the time input."
+      }
     },
     {
       "name": "DateTimeLocal",
@@ -1253,7 +1329,11 @@
         "android": "Nothing"
       },
       "presented": [],
-      "uikit_refusal": "DateTimeLocal (`input type=\"datetime-local\"`). Add UIKit UIDatePicker presentation or remove the datetime input."
+      "uikit_refusal": {
+        "key": "host.ios.unpresented-control.datetime-local",
+        "description": "DateTimeLocal (`input type=\"datetime-local\"`)",
+        "guidance": "Add UIKit UIDatePicker presentation or remove the datetime input."
+      }
     },
     {
       "name": "Progress",
@@ -1296,7 +1376,11 @@
       "from": [
         "Canvas"
       ],
-      "uikit_refusal": "Canvas. Add a UIKit surface and renderer or remove the Canvas.",
+      "uikit_refusal": {
+        "key": "host.ios.unpresented-canvas",
+        "description": "Canvas",
+        "guidance": "Add a UIKit surface and renderer or remove the Canvas."
+      },
       "uikit_drawer": true,
       "uikit_gpu_children_only": {
         "selection": "resident with a registered Canvas 2D drawer",
@@ -1324,7 +1408,10 @@
         "painted": "View",
         "android": "View"
       },
-      "presented": []
+      "presented": [
+        "appkit"
+      ],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Video",
@@ -1425,6 +1512,16 @@
     {
       "name": "Text",
       "rows": "texts",
+      "native_fields": [
+        [
+          "selectable",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ]
+      ],
       "presented": true,
       "key": [
         "node"
@@ -1572,7 +1669,7 @@
           "u32",
           [
             0,
-            3
+            4
           ]
         ],
         [
@@ -1594,16 +1691,16 @@
           "u32",
           [
             0,
-            2
+            3
           ],
-          "adaptive split column ordinal (0..=2); distinct from outlet (scene container NodeId) and modal_group (LLP 1212.000 D2)"
+          "adaptive split column ordinal (0..=3); distinct from outlet (scene container NodeId) and modal_group (LLP 1212.000 D2)"
         ]
       ],
       "rules": {
         "presented_stack": "Tab-stack selection exclusively (0 for non-tabbed roots or inactive tabs).",
         "modal_group": "Modal presentation group id exclusively (0 for non-modal entries; nonzero identifies the modal root and its pushed descendants).",
-        "column": "Adaptive split column ordinal exclusively (0..=2); outlet remains the navigation container scene NodeId.",
-        "presentation": "Selects Push (0), Sheet (1), FullScreen (2), or ModalOnCompact (3)."
+        "column": "Adaptive split column ordinal (0..=2, or 3 for an attached inspector); outlet remains the navigation container scene NodeId.",
+        "presentation": "Selects Push (0), Sheet (1), FullScreen (2), ModalOnCompact (3), or Inspector (4). An inspector is a sheet while modal_group is nonzero and occupies the trailing partition 3 when attached."
       }
     },
     {
@@ -1787,6 +1884,11 @@
       "name": "ClipRect",
       "rows": "clips",
       "presented": true,
+      "raises": {
+        "uikit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
       "key": [
         "node"
       ],
@@ -1958,6 +2060,14 @@
         [
           "family",
           "u32"
+        ],
+        [
+          "hyphens",
+          "u32",
+          [
+            0,
+            2
+          ]
         ]
       ]
     },
@@ -2011,6 +2121,15 @@
           "0 platform default, otherwise kernel ObjectFit discriminant plus one"
         ],
         [
+          "extend",
+          "u32",
+          [
+            0,
+            15
+          ],
+          "LLP 1263.001 D2. Paint beyond the sharp box at the top, right, bottom and left edges (bits 0 through 3)."
+        ],
+        [
           "tint",
           "u32",
           [
@@ -2026,6 +2145,84 @@
         [
           "dark",
           "u32"
+        ],
+        [
+          "symbol_ink",
+          "u32",
+          [
+            0,
+            255
+          ],
+          "One-based kernel color role for a symbol using current color. Zero uses the tint or the platform default."
+        ],
+        [
+          "symbol_rendering",
+          "u32",
+          [
+            0,
+            3
+          ],
+          "Kernel SymbolRendering for an SF Symbol."
+        ],
+        [
+          "palette_count",
+          "u32",
+          [
+            0,
+            3
+          ],
+          "Number of ordered palette colors. Transparent is a color."
+        ],
+        [
+          "palette_1_light",
+          "u32"
+        ],
+        [
+          "palette_1_dark",
+          "u32"
+        ],
+        [
+          "palette_1_role",
+          "u32",
+          [
+            0,
+            44
+          ],
+          "One plus the kernel color index, or zero for an explicit pair."
+        ],
+        [
+          "palette_2_light",
+          "u32"
+        ],
+        [
+          "palette_2_dark",
+          "u32"
+        ],
+        [
+          "palette_2_role",
+          "u32",
+          [
+            0,
+            44
+          ],
+          "One plus the kernel color index, or zero for an explicit pair."
+        ],
+        [
+          "palette_3_light",
+          "u32"
+        ],
+        [
+          "palette_3_dark",
+          "u32"
+        ],
+        [
+          "palette_3_role",
+          "u32",
+          [
+            0,
+            44
+          ],
+          "One plus the kernel color index, or zero for an explicit pair."
         ]
       ],
       "feature": "images"
@@ -2090,6 +2287,33 @@
             0,
             1
           ]
+        ],
+        [
+          "multiple",
+          "u32",
+          [
+            0,
+            1
+          ],
+          "LLP 1253.000 D4. A list of addresses in an email field."
+        ],
+        [
+          "markdown",
+          "u32",
+          [
+            0,
+            1
+          ],
+          "LLP 1253.000 D5. Style the source of a Markdown text area."
+        ],
+        [
+          "substitutions_off",
+          "u32",
+          [
+            0,
+            7
+          ],
+          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2) or text replacement (4)."
         ],
         [
           "secure",
@@ -2301,14 +2525,6 @@
             0,
             1
           ]
-        ],
-        [
-          "width",
-          "f32"
-        ],
-        [
-          "height",
-          "f32"
         ]
       ]
     },
@@ -2330,27 +2546,35 @@
           "u32"
         ],
         [
-          "axes",
+          "x_align",
           "u32",
           [
-            1,
+            0,
             3
           ]
         ],
         [
-          "x_from",
+          "y_align",
+          "u32",
+          [
+            0,
+            3
+          ]
+        ],
+        [
+          "x",
           "f32"
         ],
         [
-          "x_to",
+          "y",
           "f32"
         ],
         [
-          "y_from",
+          "width",
           "f32"
         ],
         [
-          "y_to",
+          "height",
           "f32"
         ]
       ]
@@ -2370,6 +2594,14 @@
         ],
         [
           "external",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "springload",
           "u32",
           [
             0,
@@ -2430,6 +2662,10 @@
           "f32"
         ],
         [
+          "target_depth",
+          "u32"
+        ],
+        [
           "spec",
           "str"
         ]
@@ -2481,6 +2717,10 @@
         [
           "id_len",
           "u32"
+        ],
+        [
+          "first_y",
+          "f32"
         ],
         [
           "text",
@@ -2540,6 +2780,20 @@
           "u32"
         ],
         [
+          "back",
+          "u32"
+        ],
+        [
+          "title_weight",
+          "u32",
+          [0, 1000],
+          "Heading's own font weight, or zero for the platform title font."
+        ],
+        [
+          "subtitle",
+          "u32"
+        ],
+        [
           "title",
           "str"
         ]
@@ -2575,12 +2829,16 @@
           "u32"
         ],
         [
+          "results",
+          "u32"
+        ],
+        [
           "spec",
           "str"
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 passive readout. The spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 passive readout; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -2935,6 +3193,62 @@
         [
           "tz",
           "f32"
+        ],
+        [
+          "scale",
+          "f32"
+        ],
+        [
+          "angle",
+          "f32"
+        ],
+        [
+          "axis_x",
+          "f32"
+        ],
+        [
+          "axis_y",
+          "f32"
+        ],
+        [
+          "axis_z",
+          "f32"
+        ],
+        [
+          "continuous",
+          "u32"
+        ],
+        [
+          "touch_action",
+          "u32"
+        ],
+        [
+          "transitions",
+          "u32"
+        ],
+        [
+          "scale_timing",
+          "TransitionTiming"
+        ],
+        [
+          "opacity_timing",
+          "TransitionTiming"
+        ],
+        [
+          "translate_timing",
+          "TransitionTiming"
+        ],
+        [
+          "height_timing",
+          "TransitionTiming"
+        ],
+        [
+          "layout_timing",
+          "TransitionTiming"
+        ],
+        [
+          "background_timing",
+          "TransitionTiming"
         ]
       ],
       "raises": {
@@ -3099,6 +3413,22 @@
         [
           "dark",
           "u32"
+        ],
+        [
+          "caret",
+          "u32",
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          "caret_light",
+          "u32"
+        ],
+        [
+          "caret_dark",
+          "u32"
         ]
       ],
       "raises": {
@@ -3107,6 +3437,7 @@
         "android": "Nothing"
       },
       "rules": {
+        "caret": "AppKit uses the same inherit, auto and rgba tags as accent. Auto stops inheritance and restores the system insertion point colour.",
         "scheme": "An authored light or dark applies to the node and its descendants. An omitted or inherited value and a bound normal follow the surrounding scheme, ultimately that of the window.",
         "accent": "An authored colour gives the node and its descendants their tint. Auto reads the window tint. Omission and inherit follow the enclosing view's tint."
       }
@@ -3167,6 +3498,36 @@
       "feature": "vectors"
     },
     {
+      "name": "ScrollExtent",
+      "rows": "scroll_extents",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "width",
+          "f32"
+        ],
+        [
+          "height",
+          "f32"
+        ],
+        [
+          "keyboard_dismissal",
+          "u32",
+          [
+            0,
+            4
+          ]
+        ]
+      ]
+    },
+    {
       "name": "GlyphLines",
       "rows": "glyph_lines",
       "feature": "tier2_text",
@@ -3187,6 +3548,551 @@
           "str"
         ]
       ]
+    },
+    {
+      "name": "FieldInsets",
+      "rows": "field_insets",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "top",
+          "f32"
+        ],
+        [
+          "right",
+          "f32"
+        ],
+        [
+          "bottom",
+          "f32"
+        ],
+        [
+          "left",
+          "f32"
+        ]
+      ]
+    },
+    {
+      "name": "WebViewSource",
+      "rows": "webview_sources",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "src",
+          "str"
+        ]
+      ]
+    },
+    {
+      "name": "AdvisoryTitle",
+      "rows": "advisory_titles",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "text",
+          "str"
+        ]
+      ]
+    },
+    {
+      "name": "PointerTarget",
+      "rows": "pointer_targets",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "down",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "motion",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "up",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "text",
+          "str"
+        ]
+      ]
+    },
+    {
+      "name": "DragOffer",
+      "rows": "drag_offers",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "plain_end",
+          "u32"
+        ],
+        [
+          "html_end",
+          "u32"
+        ],
+        [
+          "type_end",
+          "u32"
+        ],
+        [
+          "data_end",
+          "u32"
+        ],
+        [
+          "assets_end",
+          "u32"
+        ],
+        [
+          "has_pictures",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_start",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_end",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "lift_shape",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "lift_inset",
+          "f32"
+        ],
+        [
+          "lift_radius",
+          "f32",
+          "finite_nonneg"
+        ],
+        [
+          "lift_ground",
+          "u32",
+          [
+            0,
+            5
+          ]
+        ],
+        [
+          "payload",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
+      "name": "DropTarget",
+      "rows": "drop_targets",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "type_end",
+          "u32"
+        ],
+        [
+          "drag_enter",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_over",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_leave",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "payload",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
+      "name": "PressCue",
+      "rows": "press_cues",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "cue",
+          "u32",
+          [
+            1,
+            7
+          ],
+          "One plus the HAPTIC_KINDS index of the touch-down cue."
+        ]
+      ]
+    },
+    {
+      "name": "ForegroundBlur",
+      "rows": "foreground_blurs",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "radius",
+          "f32"
+        ]
+      ]
+    },
+    {
+      "name": "ScrollEdge",
+      "rows": "scroll_edges",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "effect",
+          "u32",
+          [
+            0,
+            3
+          ]
+        ],
+        [
+          "soft",
+          "u32",
+          [
+            0,
+            63
+          ]
+        ],
+        [
+          "hard",
+          "u32",
+          [
+            0,
+            63
+          ]
+        ],
+        [
+          "hidden",
+          "u32",
+          [
+            0,
+            63
+          ]
+        ]
+      ],
+      "rules": {
+        "effect": "0=automatic, 1=soft, 2=hard, 3=none (ScrollEdgeEffect ordinal, LLP 1172.002 E7)",
+        "soft": "Top, right, bottom, left, start and end in bit order. Logical sides take precedence.",
+        "hard": "Same edge order as soft.",
+        "hidden": "Same edge order as soft, independent of style."
+      }
+    },
+    {
+      "name": "Refresh",
+      "rows": "refreshes",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32",
+          [
+            0,
+            3
+          ]
+        ]
+      ],
+      "rules": {
+        "flags": "bit 0 refreshing, bit 1 has_handler"
+      }
+    },
+    {
+      "name": "PressFeedback",
+      "rows": "press_feedback",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "opacity",
+          "f32",
+          [
+            0.0,
+            1.0
+          ]
+        ],
+        [
+          "scale",
+          "f32",
+          "finite_nonneg"
+        ],
+        [
+          "bg_light",
+          "u32"
+        ],
+        [
+          "bg_dark",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32",
+          [
+            0,
+            15
+          ]
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg"
+      }
+    },
+    {
+      "name": "KeyframeAnim",
+      "rows": "keyframe_anims",
+      "feature": "native",
+      "presented": true,
+      "text_codec": "exka",
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32",
+          [
+            0,
+            3
+          ]
+        ],
+        [
+          "wire",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "flags": "bit 0 has_enter, bit 1 has_exit; wire is base64-encoded EXKA v1 enter+exit keyframe payload"
+      }
+    },
+    {
+      "name": "LinearGradient",
+      "rows": "gradients",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "start_x",
+          "f32"
+        ],
+        [
+          "start_y",
+          "f32"
+        ],
+        [
+          "end_x",
+          "f32"
+        ],
+        [
+          "end_y",
+          "f32"
+        ],
+        [
+          "light",
+          "GradientRamp"
+        ],
+        [
+          "dark",
+          "GradientRamp"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box."
+      }
+    },
+    {
+      "name": "TextSelection",
+      "rows": "text_selections",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "enabled",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
     },
     {
       "name": "ColourRoles",
@@ -3361,6 +4267,14 @@
       "isolation",
       "overflow_x",
       "overflow_y",
+      "scroll_padding_top",
+      "scroll_padding_right",
+      "scroll_padding_bottom",
+      "scroll_padding_left",
+      "scroll_margin_top",
+      "scroll_margin_right",
+      "scroll_margin_bottom",
+      "scroll_margin_left",
       "appearance",
       "line_height",
       "line_clamp",
@@ -3387,6 +4301,7 @@
       "font_size",
       "font_weight",
       "text_align",
+      "hyphens",
       "line_height",
       "line_clamp",
       "text_overflow",
@@ -3401,9 +4316,12 @@
     ],
     "images": [
       "object_fit",
+      "symbol_palette",
+      "symbol_rendering",
       "tint_color"
     ],
     "typography": [
+      "hyphens",
       "line_height",
       "line_clamp",
       "text_overflow",
@@ -3452,6 +4370,80 @@
     }
   ],
   "records": [
+    {
+      "name": "GradientStop",
+      "fields": [
+        [
+          "at",
+          "f32"
+        ],
+        [
+          "rgba",
+          "u32"
+        ]
+      ]
+    },
+    {
+      "name": "GradientRamp",
+      "fields": [
+        [
+          "count",
+          "u32"
+        ],
+        [
+          "stops",
+          "GradientStop",
+          {
+            "repeat": 16
+          }
+        ]
+      ]
+    },
+    {
+      "name": "TransitionTiming",
+      "fields": [
+        [
+          "curve",
+          "u32"
+        ],
+        [
+          "duration",
+          "f32"
+        ],
+        [
+          "delay",
+          "f32"
+        ],
+        [
+          "stiffness",
+          "f32"
+        ],
+        [
+          "damping",
+          "f32"
+        ],
+        [
+          "mass",
+          "f32"
+        ],
+        [
+          "x1",
+          "f32"
+        ],
+        [
+          "y1",
+          "f32"
+        ],
+        [
+          "x2",
+          "f32"
+        ],
+        [
+          "y2",
+          "f32"
+        ]
+      ]
+    },
     {
       "name": "Header",
       "fields": [
@@ -3795,8 +4787,8 @@
       ]
     }
   ],
-  "core_version": 20,
-  "typography_version": 23,
+  "core_version": 61,
+  "typography_version": 63,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -3810,8 +4802,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 37,
-  "admission_version": 38,
+  "native_version": 96,
+  "admission_version": 97,
   "field_traits": {
     "content": [
       [
@@ -4090,6 +5082,11 @@
     "placeholder",
     "autocapitalize",
     "autocomplete",
+    "autocorrect",
+    "spellcheck",
+    "smartQuotes",
+    "smartDashes",
+    "textReplacement",
     "enterKeyHint",
     "inputMode"
   ],
@@ -4197,8 +5194,60 @@
       23
     ],
     [
-      "refresh",
+      "transform-geometry",
       24
+    ],
+    [
+      "pointer-down",
+      25
+    ],
+    [
+      "pointer-move",
+      26
+    ],
+    [
+      "pointer-up",
+      27
+    ],
+    [
+      "refresh",
+      28
+    ],
+    [
+      "pan",
+      29
+    ],
+    [
+      "drag-start",
+      30
+    ],
+    [
+      "drag-end",
+      31
+    ],
+    [
+      "local-drop",
+      32
+    ],
+    [
+      "local-enter",
+      33
+    ],
+    [
+      "local-over",
+      34
+    ],
+    [
+      "local-leave",
+      35
+    ],
+    [
+      "local-drop-previewed",
+      36
+    ],
+    [
+      "pan-cancel",
+      37
     ]
   ],
   "native_field_events": [],
@@ -4227,17 +5276,30 @@
   ],
   "native_style_groups": {
     "accent_color": "colour_scope",
+    "caret_color": "colour_scope",
     "color_scheme": "colour_scope",
     "placeholder_color": "fields",
     "opacity": "effects",
     "pointer_events": "effects",
+    "scrollbar_width": "indicators",
     "scroll_snap_type": "snap",
     "scroll_snap_align": "snap",
     "glass_tint": "material",
     "box_shadow": "shadows",
+    "background_image": "gradients",
     "translate": "transforms",
     "translate_percent": "transforms",
-    "translate_z": "transforms"
+    "translate_z": "transforms",
+    "scroll_edge_effect": "scroll_edge",
+    "scroll_edge_effect_hidden": "scroll_edge",
+    "press_haptic": "press_feedback",
+    "filter": "foreground_blur",
+    "press_opacity": "press_feedback",
+    "press_opacity_to": "press_feedback",
+    "press_scale": "press_feedback",
+    "press_background_color": "press_feedback",
+    "animation": "keyframe_anim",
+    "exit_animation": "keyframe_anim"
   },
   "appearance_sources": {
     "hit-testing": "https://developer.apple.com/documentation/uikit/uiview/hittest(_:with:)",
@@ -4355,10 +5417,10 @@
       }
     ]
   },
-  "vector_version": 107,
-  "typography_vector_version": 109,
-  "native_vector_version": 123,
-  "admission_vector_version": 124,
+  "vector_version": 147,
+  "typography_vector_version": 148,
+  "native_vector_version": 181,
+  "admission_vector_version": 182,
   "vector_kinds": [
     {
       "name": "Svg",

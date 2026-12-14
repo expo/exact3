@@ -2,5 +2,10 @@
   "app": {
     "name": "AppleGestures",
     "id": "com.exact.apple-gestures"
+  },
+  "apple": {
+    "haptics": {
+      "impact-rigid": "haptics/snap.ahap"
+    }
   }
 }

@@ -117,6 +117,7 @@ fn pure(call: Stdlib) -> bool {
             | Ceil
             | StartsWith
             | ReplaceAll
+            | EscapeHtml
             | SortBy
             | Split
             | EncodeURIComponent
@@ -181,7 +182,7 @@ impl Forest {
         match &landing[..] {
             [Value::List(reply), Value::List(places), _, _, Value::List(raw_runs)] => {
                 let row = &p.regions[region as usize];
-                let old_len = kept.unique_len()?;
+                let old_len = kept.unique_len(false)?;
                 if !Items::ptr_eq(&items, reply) || !own_item_only(p.code(row.key)) {
                     return None;
                 }
@@ -208,15 +209,7 @@ impl Forest {
                     let index = place.as_number()? as usize;
                     let item = items.get(index)?;
                     let mut frame = Own {
-                        frame: Item {
-                            region: Some(region),
-                            value: Some(item),
-                            index: Some(index),
-                            outer: scope,
-                            context: Default::default(),
-                            initializing: Default::default(),
-                            track_owned: false,
-                        },
+                        frame: Item::row(scope, Some(region), item, index),
                         beyond: Default::default(),
                     };
                     let raw = run(key, p, &mut frame).ok()?;
@@ -262,15 +255,7 @@ impl Forest {
                         continue;
                     }
                     let mut frame = Own {
-                        frame: Item {
-                            region: Some(region),
-                            value: Some(item),
-                            index: Some(index),
-                            outer: scope,
-                            context: Default::default(),
-                            initializing: Default::default(),
-                            track_owned: false,
-                        },
+                        frame: Item::row(scope, Some(region), item, index),
                         beyond: Default::default(),
                     };
                     let key = run(key, p, &mut frame).ok()?;
@@ -340,7 +325,7 @@ mod tests {
             assert!(!own(&outer), "{op:?} of an enclosing occurrence");
         }
     }
-    const REFUSED: [&str; 22] = [
+    const REFUSED: [&str; 29] = [
         "LoadSlot",
         "LoadDerive",
         "LoadResource",
@@ -363,6 +348,13 @@ mod tests {
         "FailedMutation",
         "FailureMutation",
         "CurrentResource",
+        "MoreResource",
+        "RetryResource",
+        "HasMoreResource",
+        "CappedResource",
+        "PendingMoreResource",
+        "FailedMoreResource",
+        "FailureMoreResource",
     ];
 
     /// Each library entry that answers from the router, the clock, the plan's words or the

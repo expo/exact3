@@ -5,6 +5,9 @@ mod delivery_fixture;
 #[path = "fixtures/modules.rs"]
 mod modules_fixture;
 
+#[path = "fixtures/probe_schedule.rs"]
+mod probe_schedule;
+
 use std::{collections::BTreeMap, fs, path::PathBuf, time::Instant};
 
 const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";

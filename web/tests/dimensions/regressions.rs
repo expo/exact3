@@ -1,4 +1,4 @@
-use super::{html, plain_length_publications, publish, SHEET};
+use super::{fs, html, plain_length_publications, publish, Path, SHEET};
 use std::collections::BTreeMap;
 
 #[test]
@@ -25,6 +25,21 @@ fn unwritten_child_lengths_keep_their_publications() {
         })
         .collect::<BTreeMap<_, _>>();
     assert_eq!(actual, expected, "complete child-length publications");
+}
+
+#[test]
+fn responsive_font_sizes_are_css_in_both_publications() {
+    let size = "min(1rem, clamp(12px, 3vw, 22px))";
+    let source = format!("component App:\n  view:\n    text \"Diary\" font-size=\"{size}\"\n");
+    for development in [false, true] {
+        let (dir, result) = publish(&source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let document = html(dir.path());
+        assert!(
+            document.contains(&format!("font-size:{size};")),
+            "{document}"
+        );
+    }
 }
 
 #[test]
@@ -142,4 +157,27 @@ pub(super) fn option_lengths() -> impl Iterator<Item = (String, String)> {
             )
         })
     })
+}
+
+#[test]
+fn svg_pattern_lengths_reach_the_tile_attributes() {
+    for (mode, development) in [("release", false), ("development", true)] {
+        let (temp, result) = publish(include_str!("pattern.contract"), development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let page = fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        let pattern = page
+            .split_once("<pattern ")
+            .unwrap()
+            .1
+            .split('>')
+            .next()
+            .unwrap();
+        assert!(
+            pattern.contains("width=\"18") && pattern.contains("height=\"18"),
+            "{pattern}"
+        );
+        if let Some(out) = std::env::var_os("EXACT_DIMENSION_SHEET") {
+            fs::write(Path::new(&out).join(format!("pattern-{mode}.html")), page).unwrap();
+        }
+    }
 }

@@ -72,6 +72,39 @@ fn a_motion_token_varies_by_no_axis_and_is_no_other_rows() {
     assert_eq!(e.id, "forma-kind", "{e:?}");
 }
 
+#[test]
+fn motion_helpers_resolve_returned_tokens_only_for_motion_rows() {
+    let view = r#"keyframes appear:
+  from opacity=0
+  to opacity=1
+fn fade() -> string = "appear duration.fast easing.standard both"
+fn intro(mode: string) -> string = (mode == "duration.fast" ? "none" : fade())
+fn slide(on: bool) -> string = (on ? "translate duration.fast easing.standard" : "none")
+component App:
+  state on = true
+  state mode = "go"
+  view:
+    column animation=(on ? intro(mode) : "none") transition=slide(on):
+      text fade()
+"#;
+    let path = app("helpers", &[("app.forma", DESIGN), ("app.contract", view)]);
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
+    let strings: Vec<&str> = plan.strings.iter().collect();
+    for expected in [
+        "appear 150ms cubic-bezier(0.2, 0, 0, 1) both",
+        "translate 150ms cubic-bezier(0.2, 0, 0, 1)",
+        "appear duration.fast easing.standard both",
+        "duration.fast",
+    ] {
+        assert!(
+            strings.contains(&expected),
+            "missing {expected:?} in {strings:?}"
+        );
+    }
+    assert!(!strings.contains(&"translate duration.fast easing.standard"));
+    assert!(!strings.contains(&"150ms"));
+}
+
 /// An edit to a motion token, or to a dial it folds from, rebuilds: the
 /// session's class, which scrubs and the live table read.
 #[test]

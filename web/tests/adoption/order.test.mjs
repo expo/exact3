@@ -81,7 +81,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     try{
       await page.goto(origin.url,{waitUntil:'commit'});await origin.requested;
       await page.getByTestId('press').click();
-      if(kind==='check')await control.check();else await control.press('End');
+      if(kind==='check')await control.check();else await control.press('s');
       await page.getByTestId('press').click();
       origin.release();await page.waitForLoadState();
       expect([await page.getByTestId('submitted').textContent(),await page.getByTestId('choices').textContent()])
@@ -183,7 +183,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         expect(await control.evaluate(n=>n.type==='checkbox'?n.checked:n.value)).toBe(kind==='check'?true:'b');
         await page.getByTestId('press').click();
         if(act==='change after press'){
-          if(kind==='check')await control.uncheck();else await control.press('Home');
+          if(kind==='check')await control.uncheck();else await control.press('f');
         }
         await activateLoaded(page);
       }else{

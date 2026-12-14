@@ -239,3 +239,57 @@ fn batched_image_sizes_skip_mismatched_generation_and_changed_source_but_refuse_
     let second_after = scene.item(second_node).unwrap().node;
     assert_eq!((second_after.width, second_after.height), (90., 45.));
 }
+
+#[test]
+fn a_missing_caption_glyph_clears_only_the_matching_native_face() {
+    let plan = contract::compile(
+        r#"component App:
+  state show = true
+  action toggle:
+    show = !show
+  view:
+    column:
+      button testId="button" press=toggle:
+        image (show ? "symbol:sf/map.fill" : "symbol:sf/exact.unavailable") testId="mark"
+        text "Trail"
+      image "symbol:sf/exact.unavailable" testId="single"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        91,
+        HostInputs {
+            viewport: VIEWPORT,
+            platform: Box::new(Fixed),
+            column: Column::Web,
+        },
+    )
+    .unwrap();
+    engine.set_native_button_sizing(true);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let id = find(&mut engine, "mark");
+    let single = find(&mut engine, "single");
+    let good = size_report(&scene, id, "map.fill", 122., 40.);
+    assert_eq!(engine.image_sizes(&[good.clone()]), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    press(&mut engine, "button");
+    present(&mut engine, &mut scene);
+    let missing = size_report(&scene, id, "exact.unavailable", 0., 0.);
+    let other = size_report(&scene, single, "exact.unavailable", 0., 0.);
+    assert_eq!(
+        engine.image_sizes(&[missing.clone(), other]),
+        Verdict::AppRefused
+    );
+    assert_eq!(engine.image_sizes(&[missing.clone()]), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(engine.image_sizes(&[missing.clone()]), Verdict::Idle);
+    press(&mut engine, "button");
+    present(&mut engine, &mut scene);
+    assert_eq!(engine.image_sizes(&[good.clone()]), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(engine.image_sizes(&[missing]), Verdict::Dropped);
+    assert_eq!(engine.image_sizes(&[good]), Verdict::Idle);
+}

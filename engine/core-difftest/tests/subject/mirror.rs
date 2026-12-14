@@ -150,10 +150,12 @@ impl Mirror {
                         // Border, scroll bounds, typography and pointer events, in wire order.
                         if extended {
                             let which = r.take(1)?[0];
-                            if which == 0 || which & !15 != 0 {
+                            // The upper nibble holds the indicator width without a payload.
+                            if which == 0 || which >> 4 > 2 {
                                 return Err("malformed layout extension".into());
                             }
-                            for (bit, size) in [49, 20, 11, 1].into_iter().enumerate() {
+                            // Four bounds and three overflow measurements, each 32 bits.
+                            for (bit, size) in [49, 7 * 4, 11, 1].into_iter().enumerate() {
                                 if which & (1 << bit) != 0 {
                                     r.take(size)?;
                                 }

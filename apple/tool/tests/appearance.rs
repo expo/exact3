@@ -1,6 +1,8 @@
 //! Authored alpha, inherited pointer gates, disabled ink and content-position snapping.
 #[path = "hourly/mod.rs"]
 mod hourly;
+#[path = "appearance/solid_direct_corner_radius.rs"]
+mod solid_direct_corner_radius;
 use exact_apple_tool::{
     build::{self, Options},
     root,
@@ -76,7 +78,7 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     failures.len()
                 );
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 69, "{row}");
+                    assert_eq!(row["comparisons"], 114, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(
@@ -225,6 +227,25 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
     let probe_swift = r#"import UIKit
 
 typealias SceneScrollBase = SceneTapScroll
+func bindLinkDestination(_: SessionView, _: UIView) {}
+@MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
+    if policy & 4 != 0 {
+        return LayoutPan { [weak host] sample in
+            if case .move(let point) = sample { host?.moves.append(point.x) }
+        }
+    }
+    return ScrollPolicyPan(target: nil, action: nil)
+}
+func syncBoxShadowTransformHook(_: SessionView, _: UInt32, _: CATransform3D) {}
+func reapplyMotionTransformsHook(_: SessionView, _: SceneRevision) {}
+
+func nativeSearchField(_ view: UIView?) -> Bool { false }
+@MainActor
+func floatingSearchEditor(_ controller: UINavigationController) -> UIView? {
+    controller.viewIfLoaded?.subviews.last?.subviews.first as? UISearchTextField
+}
+func hasGestureBridge(_ view: UIView) -> Bool { false }
+func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 
 func isSceneScrollSurface(_ view: UIView) -> Bool {
     view is SceneScroll && !CommandLine.arguments.contains("--scroll-surface-occludes")
@@ -248,6 +269,9 @@ final class Snapshot {
     var childrenMap: [UInt32: [UInt32]] = [:]
     var effects: [UInt32: ExactSceneEffect] = [:]
     var orderList: [UInt32] = []
+    var gradient: ExactSceneLinearGradient?
+    var transform: ExactSceneTransform?
+    func tier(_ node: ExactSceneNode) -> SceneTier { .view }
 
     var all: [UInt32] { orderList }
     var order: [UInt32] { orderList }
@@ -256,15 +280,23 @@ final class Snapshot {
     func children(_ id: UInt32) -> [UInt32] { childrenMap[id] ?? [] }
     func role(_ id: UInt32) -> SceneRole { .none }
     func name(_ id: UInt32) -> String { "" }
-    func text(_ id: UInt32) -> String { "" }
+    var reader: ExactSceneText?
+    var readerText = "One mountain"
+    func text(_ id: UInt32) -> String { id == reader?.node ? readerText : "" }
     func font(_ id: UInt32) -> Float? { nil }
     func inert(_ id: UInt32) -> Bool { false }
+    func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+        nodesMap[id]?.generation == generation && !inert(id)
+    }
     func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
     func nativeTarget(_ id: UInt32) -> NativeTarget? {
         nodesMap[id].map { NativeTarget(target: ExactSceneTarget(revision: 1, node: id, generation: $0.generation)) }
     }
     func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+        if table == .text, id == reader?.node { return reader as? T }
+        if table == .lineargradient, id == gradient?.node { return gradient as? T }
         if table == .effect { return effects[id] as? T }
+        if table == .transform, id == transform?.node { return transform as? T }
         return nil
     }
     func add(_ id: UInt32, parent: Int64, kind: SceneKind, flags: UInt32, frame: CGRect,
@@ -293,16 +325,36 @@ func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 func observeLaunchForeground(_ screen: ScreenController) {}
 
+typealias PlatformLabel = UILabel
 final class SessionView: UIView {
+    var moves: [CGFloat] = []
     let identity: UInt64
     var snapshot: Snapshot? = Snapshot()
     var views: [UInt32: UIView] = [:]
     var layers: [UInt32: CALayer] = [:]
+    var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]
+    var inkCache: [UInt64: UIColor] = [:]
+    var paintOrderNodes = Set<UInt32>()
+    func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
+    func takePooledLayer() -> CALayer? { nil }
+    func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }
+    func frameLayer(_ layer: CALayer, _ rect: CGRect) { layer.frame = rect }
+    func placeLayer(_ layer: CALayer, below: CALayer, in parent: CALayer) {
+        parent.insertSublayer(layer, below: below)
+    }
     var navigation: [UInt32: UINavigationController] = [:]
     let dialogues = DialogStub()
     var started = false
 
-    init(frame: CGRect, identity: UInt64, openAtCreation: Bool = true) {
+    func dispose() {}
+    func isWindowAtURL(_ url: String) -> Bool { false }
+    func exportWindowRestorationActivity() -> NSUserActivity? { nil }
+    func syncWindowAuthFence() {}
+    func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }
+    func splitColumnNavs() -> [UINavigationController] { [] }
+
+    init(frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
+         exactApp: UnsafeMutableRawPointer?, isPrimary: Bool, rooted: Bool) {
         self.identity = identity
         super.init(frame: frame)
     }
@@ -314,6 +366,7 @@ final class SessionView: UIView {
     func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] { [] }
     func refuse(_ message: String) {}
     func notifyExternalHrefCompleted(_ destination: String, _ opened: Bool) {}
+    func textStyle(_ id: UInt32) -> ExactSceneTextStyle? { nil }
     func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
     func styleText(_ label: UILabel, _ id: UInt32) {}
     func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { packedColour(light, dark) }
@@ -442,6 +495,224 @@ final class SessionView: UIView {
         return (btn, field, link, underBtn, hoverLabel, blockedBox, restoredBtn)
     }
 
+    private func checkParagraph(_ s: Snapshot, _ check: (Bool, String) -> Void) {
+        let id: UInt32 = 90
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 60)
+        var row = ExactSceneText()
+        row.node = id
+        s.reader = row
+        check(selectableParagraphType(self, id, UILabel.self) == UILabel.self, "plain label replaced")
+        row.selectable = 1
+        s.reader = row
+        check(selectableParagraphType(self, id, UILabel.self) == SelectableParagraph.self, "selection missing")
+        let reader = SelectableParagraph(frame: frame, textContainer: nil)
+        s.add(id, parent: -1, kind: .text, flags: 0, frame: frame)
+        views[id] = reader
+        addSubview(reader)
+        defer {
+            reader.removeFromSuperview()
+            s.reader = nil
+            views.removeValue(forKey: id)
+        }
+        style(id)
+        check(!reader.isEditable && reader.isSelectable && !reader.isScrollEnabled, "unexpected editor or scroll owner")
+        check(reader.contentInsetAdjustmentBehavior == .never && reader.textContainerInset == .zero
+              && reader.textContainer.lineFragmentPadding == 0, "reader inset its own lines")
+        reader.selectedRange = NSRange(location: 4, length: 8)
+        style(id)
+        check(reader.selectedTextRange.flatMap { reader.text(in: $0) } == "mountain", "restyle dropped the selected word")
+        reader.isAccessibilityElement = false
+        reader.accessibilityTraits = []
+        resetRecycledParagraph(self, reader)
+        check(reader.isAccessibilityElement && reader.accessibilityTraits.contains(.staticText),
+              "recycled paragraph lost its accessibility element")
+        check(reader.selectedRange.length == 0, "recycled selection")
+        reader.selectedRange = NSRange(location: 4, length: 8)
+        s.readerText = "Two lakes"
+        style(id)
+        check(reader.text == "Two lakes" && reader.selectedRange.length == 0 && reader.frame == frame,
+              "replacing text kept the old range or moved the reader")
+    }
+
+    private func checkGradient(_ s: Snapshot, _ check: (Bool, String) -> Void) {
+        let id: UInt32 = 89
+        let box = SceneBox(frame: CGRect(x: 0, y: 0, width: 64, height: 80))
+        s.add(id, parent: -1, kind: .box, flags: 0, frame: box.frame)
+        views[id] = box
+        let parent = UIView(frame: box.frame)
+        addSubview(parent)
+        parent.addSubview(box)
+        defer {
+            views.removeValue(forKey: id)
+            parent.removeFromSuperview()
+        }
+        var row = ExactSceneLinearGradient()
+        row.node = id
+        row.start_x = 0.5
+        row.end_x = 0.5
+        row.start_y = 1
+        row.light.count = 3
+        row.light.stops.0 = ExactSceneGradientStop(at: 0, rgba: 204)
+        row.light.stops.1 = ExactSceneGradientStop(at: 0.5, rgba: 0)
+        row.light.stops.2 = ExactSceneGradientStop(at: 1, rgba: 0)
+        row.dark = row.light
+        row.dark.stops.0.rgba = 255
+        s.gradient = row
+        parent.overrideUserInterfaceStyle = .light
+        style(id)
+        guard let gradient = box.layer.sublayers?.first as? CAGradientLayer else {
+            check(false, "missing gradient layer")
+            return
+        }
+        check(gradient.frame == box.bounds && gradient.startPoint.y == 1 && gradient.endPoint.y == 0,
+              "the gradient reversed or missed the box")
+        check(gradient.locations == [0,0.5,1], "the transparent half lost its stop")
+        let colors = gradient.colors as? [CGColor]
+        check(abs((colors?.first?.alpha ?? 0) - 0.8) < 0.01 && colors?.last?.alpha == 0,
+              "the alpha ramp changed")
+        parent.overrideUserInterfaceStyle = .dark
+        if #available(iOS 17, *) {
+            parent.updateTraitsIfNeeded()
+            box.updateTraitsIfNeeded()
+        }
+        check(box.traitCollection.userInterfaceStyle == .dark, "the box did not inherit dark mode")
+        check((gradient.colors as? [CGColor])?.first?.alpha == 1, "the gradient missed inherited appearance")
+        box.bounds.size.width = 120
+        style(id)
+        check(box.layer.sublayers?.count == 1 && gradient.frame == box.bounds,
+              "resize replaced the gradient or left it behind")
+        check((gradient.colors as? [CGColor])?.first?.alpha == 1, "the gradient ignored the local appearance")
+        s.gradient = nil
+        style(id)
+        check(gradient.superlayer == nil, "none retained the gradient")
+    }
+
+    private func checkScalePivot(_ s: Snapshot, _ check: (Bool, String) -> Void) {
+        let id: UInt32 = 88
+        let box = UIView(frame: CGRect(x: 0, y: 0, width: 240, height: 80))
+        views[id] = box
+        addSubview(box)
+        defer {
+            retireTransform(id)
+            views.removeValue(forKey: id)
+            s.transform = nil
+            box.removeFromSuperview()
+        }
+        var row = ExactSceneTransform()
+        row.node = id
+        row.transitions = 1 | 32
+        row.scale_timing.duration = 1
+        row.translate_timing.duration = 1
+        let presenter = TransformHost.ensure(on: self)
+        func present(_ scale: Float) {
+            row.scale = scale
+            row.tx = -Float(box.bounds.width) * 0.5 * (1 - scale)
+            s.transform = row
+            presenter.sync(id, on: self)
+            if scale < 1 && box.bounds.width == 240 {
+                check(box.layer.animation(forKey: "exact.transform.scale.x") != nil,
+                      "scale committed one frame before its animation")
+            }
+            CATransaction.flush()
+            presenter.finish(in: self)
+        }
+        present(1)
+        check((box.layer.animationKeys() ?? []).isEmpty, "a new box animated on mount")
+        present(0.5)
+        for (key, start, end) in [("scale.x", 1.0, 0.5), ("scale.y", 1.0, 0.5), ("translation.x", 0.0, -60.0)] {
+            let animation = box.layer.animation(forKey: "exact.transform." + key) as? CABasicAnimation
+            check((animation?.fromValue as? NSNumber)?.doubleValue == start, key + " jumped to its destination")
+            check((animation?.toValue as? NSNumber)?.doubleValue == end, key + " lost the scale origin")
+        }
+        box.layer.removeAllAnimations()
+        box.bounds.size.width = 288
+        present(0.5)
+        check(box.layer.transform.m41 == -72, "scale pivot kept the old width")
+        check(box.layer.animation(forKey: "exact.transform.translation.x") == nil,
+              "resizing started a second scale transition")
+
+        let name = "exact.backgroundColor"
+        let red = UIColor.red.cgColor
+        let blue = UIColor.blue.cgColor
+        box.layer.backgroundColor = red
+        row.transitions = 64
+        row.background_timing.duration = 0.35
+        present(1)
+        check(box.layer.animation(forKey: name) == nil, "animated first paint")
+        let backing = CALayer()
+        backing.speed = 0
+        backing.timeOffset = 10
+        layers[id] = backing
+        box.layer.backgroundColor = nil
+        backing.backgroundColor = blue
+        presenter.finish(in: self)
+        let fade = backing.animation(forKey: name) as? CABasicAnimation
+        check(fade != nil && fade!.fromValue as! CGColor == red && fade!.toValue as! CGColor == blue,
+              "lost the old color when moving to a separate paint layer")
+        check(abs((fade?.duration ?? 0) - 0.35) < 0.001, "lost authored color duration")
+        presenter.finish(in: self)
+        check((backing.animation(forKey: name) as? CABasicAnimation)?.beginTime == fade?.beginTime,
+              "unrelated update restarted the color clock")
+        backing.timeOffset += 0.12
+        detachBackgroundPaint(self, id)
+        layers.removeValue(forKey: id)
+        box.layer.speed = 0
+        box.layer.timeOffset = 2
+        box.layer.backgroundColor = blue
+        presenter.finish(in: self)
+        let moved = box.layer.animation(forKey: name)
+        check(abs((moved?.beginTime ?? 0) - 1.88) < 0.001 && moved?.duration == fade?.duration,
+              "changing the paint owner restarted the background clock")
+        check(backing.animation(forKey: name) == nil, "the pooled layer kept its clock")
+        row.background_timing.duration = 0
+        present(1)
+        check(box.layer.animation(forKey: name) == nil, "none left a background clock")
+        box.layer.speed = 1
+        box.layer.timeOffset = 0
+
+        // A rotated layer's diagonal entries include the cosine of the angle.
+        row.transitions = 1
+        row.axis_z = 1
+        row.angle = 90
+        row.tx = 0
+        for value: Float in [1, 0.5] {
+            row.scale = value
+            s.transform = row
+            presenter.sync(id, on: self)
+        }
+        let rotated = box.layer.animation(forKey: "exact.transform.scale.x") as? CABasicAnimation
+        check((rotated?.fromValue as? NSNumber)?.doubleValue == 1 &&
+              (rotated?.toValue as? NSNumber)?.doubleValue == 0.5,
+              "rotation changed the scale endpoints")
+
+        // An action can remove a transition on its very first movement.
+        var node = ExactSceneNode()
+        node.node = id
+        node.generation = 1
+        s.nodesMap[id] = node
+        defer { s.nodesMap.removeValue(forKey: id) }
+        row.touch_action = 4 | 8
+        s.transform = row
+        presenter.sync(id, on: self)
+        let gate = box.gestureRecognizers?.first as? LayoutPan
+        gate?.track(.began, translation: CGPoint(x: 1, y: 0), velocity: .zero)
+        check(moves == [1], "a layout pan failed to attach")
+        row.transitions = 0
+        s.transform = row
+        presenter.sync(id, on: self)
+        check(gate === box.gestureRecognizers?.first, "turning off easing retired a live pan")
+        gate?.track(.changed, translation: CGPoint(x: 3, y: 0), velocity: .zero)
+        check(moves == [1, 2], "turning off easing lost the current contact")
+        node.generation = 2
+        s.nodesMap[id] = node
+        presenter.sync(id, on: self)
+        let next = box.gestureRecognizers?.first as? LayoutPan
+        gate?.track(.began, translation: CGPoint(x: 4, y: 0), velocity: .zero)
+        check(moves == [1, 2] && gate !== next, "a recycled view retained the prior contact")
+        next?.track(.began, translation: CGPoint(x: 5, y: 0), velocity: .zero)
+        check(moves == [1, 2, 5], "a recycled view lost its new pan")
+    }
+
     private func runHitChecks() {
         var failures: [String] = []
         func check(_ cond: Bool, _ msg: String) { if !cond { failures.append(msg) } }
@@ -451,6 +722,9 @@ final class SessionView: UIView {
             return
         }
 
+        checkParagraph(s, check)
+        checkGradient(s, check)
+        checkScalePivot(s, check)
         checkScrollHits(window, s, check)
 
         // Case 1: Pushed UINavigationController route whose root view is SceneContent.
@@ -470,6 +744,39 @@ final class SessionView: UIView {
 
         let (rBtn, rField, rLink, rUnder, rHover, _, rRestored) = mountControls(in: routeContent, base: 10, s: s)
         window.layoutIfNeeded()
+
+        // A navigation controller can host a floating bar beside its page.
+        // Publish the whole control group once, including the close button.
+        let rail = UIView()
+        let editor = UISearchTextField()
+        rail.addSubview(editor)
+        rail.addSubview(UIButton())
+        nav.view.addSubview(rail)
+        func published() -> [UIView] {
+            rootAccessibility { [rBtn] }.compactMap { $0 as? UIView }
+        }
+        let exposed = published()
+        check(exposed.filter { $0 === rail }.count == 1, "missing native bar outside the navigation bar")
+        check(exposed.filter { $0 === nav.navigationBar }.count == 1, "missing or repeated navigation bar")
+        check(!exposed.contains { $0 === editor }, "the floating bar already publishes the editor")
+        check(exposed.filter { $0 === rBtn }.count == 1 &&
+              !exposed.contains { routeContent.isDescendant(of: $0) }, "a page was published twice")
+        rail.accessibilityElementsHidden = true
+        check(!published().contains { $0 === rail || $0 === editor }, "a hidden bar leaked")
+        rail.accessibilityElementsHidden = false
+        nav.view.accessibilityElementsHidden = true
+        check(published() == [rBtn], "covered navigation controls remained accessible")
+        nav.view.accessibilityElementsHidden = false
+        let enclosing = UIView(frame: bounds)
+        addSubview(enclosing)
+        enclosing.addSubview(nav.view)
+        enclosing.accessibilityElementsHidden = true
+        check(published() == [rBtn], "controls escaped a covered ancestor")
+        enclosing.accessibilityElementsHidden = false
+        check(published().filter { $0 === rail }.count == 1, "uncovered bar did not return once")
+        addSubview(nav.view)
+        enclosing.removeFromSuperview()
+        rail.removeFromSuperview()
 
         check(rHover.isUserInteractionEnabled, "route setup: hover label should have interaction enabled")
         let hitRouteBtn = window.hitTest(center(of: rBtn, in: window), with: nil)
@@ -592,7 +899,19 @@ final class SessionView: UIView {
                 .join("apple/swift/ScrollTouch.swift")
                 .display()
                 .to_string(),
+            root()
+                .join("apple/selection/SelectableParagraph.swift")
+                .display()
+                .to_string(),
             root().join("apple/swift/Style.swift").display().to_string(),
+            root()
+                .join("apple/gradient/NativeGradient.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/gradient/UIKitGradient.swift")
+                .display()
+                .to_string(),
             root()
                 .join("apple/swift/NativeAppearance.swift")
                 .display()
@@ -603,6 +922,22 @@ final class SessionView: UIView {
                 .display()
                 .to_string(),
             root().join("apple/swift/Href.swift").display().to_string(),
+            root()
+                .join("apple/transform/TransitionTiming.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/transform/TransformHost.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/transform/LayoutPan.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/swift/GestureScroll.swift")
+                .display()
+                .to_string(),
             dir.join("Probe.swift").display().to_string(),
             stub_obj.display().to_string(),
             "-o".into(),

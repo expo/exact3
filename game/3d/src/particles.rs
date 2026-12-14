@@ -248,31 +248,35 @@ fn validate_emitter(emitter: &Emitter3D, origin: Vec3) -> Option<Tick> {
 }
 
 fn burst_end_tick(emitter: &Emitter3D) -> Option<Tick> {
-    assert!(
-        emitter.life[0].is_finite()
-            && emitter.life[0] >= 0.0
-            && emitter.life[1].is_finite()
-            && emitter.life[1] >= emitter.life[0],
-        "A-particle-emitter: life [{}, {}] must be finite, non-negative, and ordered (life[1] >= life[0])",
-        emitter.life[0],
-        emitter.life[1]
-    );
-    assert!(
-        emitter.tick_hz.is_finite() && emitter.tick_hz >= 0.0,
-        "A-particle-emitter: tick_hz {} must be finite and non-negative",
-        emitter.tick_hz
-    );
+    // Ordinary panics in a web delivery report a code without formatting the values.
+    const WEB_DELIVERY: bool = cfg!(all(target_arch = "wasm32", not(debug_assertions)));
+    let [min, max] = emitter.life;
+    let hz = emitter.tick_hz;
+    if !(min.is_finite() && min >= 0.0 && max.is_finite() && max >= min) {
+        if WEB_DELIVERY {
+            panic!("A-particle-emitter: life must be finite, non-negative, and ordered");
+        }
+        panic!("A-particle-emitter: life [{min}, {max}] must be finite, non-negative, and ordered (life[1] >= life[0])");
+    }
+    if !hz.is_finite() || hz < 0.0 {
+        if WEB_DELIVERY {
+            panic!("A-particle-emitter: tick_hz must be finite and non-negative");
+        }
+        panic!("A-particle-emitter: tick_hz {hz} must be finite and non-negative");
+    }
     if emitter.looping {
         return None;
     }
     // Match `particles.wgsl` clamps: effective rate >= 1.0 Hz, effective life >= 0.05 s.
-    let eff_hz = emitter.tick_hz.max(1.0);
-    let eff_life = emitter.life[1].max(emitter.life[0]).max(0.05);
+    let eff_hz = hz.max(1.0);
+    let eff_life = max.max(min).max(0.05);
     let raw_ticks = eff_life * eff_hz;
-    assert!(
-        raw_ticks.is_finite(),
-        "A-particle-emitter: effective duration ({eff_life} * {eff_hz}) overflowed f32"
-    );
+    if !raw_ticks.is_finite() {
+        if WEB_DELIVERY {
+            panic!("A-particle-emitter: effective duration overflowed f32");
+        }
+        panic!("A-particle-emitter: effective duration ({eff_life} * {eff_hz}) overflowed f32");
+    }
     let dur = (raw_ticks.ceil() as u64).saturating_add(2);
     Some(Tick(emitter.start_tick.saturating_add(dur)))
 }
@@ -338,12 +342,7 @@ impl Producer for Particles3D {
             if e.looping {
                 return Some(Tick(u64::MAX));
             }
-            if let Some(end) = e.end_tick {
-                max_end = Some(match max_end {
-                    Some(cur) if cur.0 >= end.0 => cur,
-                    _ => end,
-                });
-            }
+            max_end = max_end.max(e.end_tick);
         }
         max_end
     }

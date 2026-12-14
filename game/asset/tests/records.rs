@@ -115,6 +115,113 @@ fn named_rectangles_and_a_sound_read_back() {
 }
 
 #[test]
+fn packed_sound_reads_separate_channel_histories_and_byte_planes() {
+    // Each lane crosses the sign boundary. The two final frames also depend
+    // on the oldest sample in the three-sample history.
+    let mut bytes = b"EXAR\x02\x02\x02\x01\x80\xbb\0\0\x0a\0\0\0".to_vec();
+    bytes.extend([2, 1, 82, 81, 254, 255, 251, 2, 182, 185]);
+    bytes.extend([0, 0, 2, 2, 248, 248, 248, 249, 253, 253]);
+    let mut out = [0; 10];
+    let before = ALLOCATIONS.with(Cell::get);
+    let s = record::sound(&bytes).expect("packed stereo");
+    s.samples_into(&mut out).expect("sized");
+    assert_eq!(ALLOCATIONS.with(Cell::get), before);
+    assert_eq!((s.rate, s.channels, s.frames()), (48_000, 2, 5));
+    assert_eq!(out, [1, -1, 300, -300, i16::MIN, i16::MAX, -1, 1, 4, -3]);
+    assert_eq!(record::write_packed_sound(s.rate, 2, &out), bytes);
+}
+
+#[test]
+fn packed_pcm_preserves_every_sample_and_the_mixer_bank() {
+    use exact_game_audio::{Audio, Samples, Source};
+
+    let values: Vec<_> = (i16::MIN..=i16::MAX).map(i16::reverse_bits).collect();
+    for (channels, rate) in [(1, 12_000), (2, 48_000)] {
+        let bank = |pcm: &[i16]| {
+            let samples = match channels {
+                1 => Samples::mono(rate, pcm),
+                _ => Samples::stereo(rate, pcm),
+            };
+            Audio::new().sound("cue", Source::Samples(samples)).encode()
+        };
+        for frames in [1, 2, 3, values.len() / channels as usize] {
+            let pcm = &values[..frames * channels as usize];
+            let bytes = record::write_packed_sound(rate, channels, pcm);
+            let sound = record::sound(&bytes).unwrap();
+            assert_eq!((sound.rate, sound.frames()), (rate, frames as u32));
+            let mut out = vec![0; sound.len()];
+            sound.samples_into(&mut out).unwrap();
+            assert_eq!(out, pcm);
+            let replay = Audio::decode(&bank(&out)).unwrap();
+            assert_eq!(replay.encode(), bank(pcm));
+        }
+    }
+}
+
+#[test]
+fn malformed_packed_sounds_and_wrong_output_sizes_are_refused_before_writing() {
+    use exact_game_asset::Refused;
+
+    let bytes = record::write_packed_sound(12_000, 2, &[0, -1, 2, 3]);
+    for (at, value, why) in [
+        (6, 0, Refused::Field),
+        (6, 3, Refused::Field),
+        (7, 2, Refused::Field),
+        (12, 0, Refused::Empty),
+        (12, 3, Refused::Samples),
+        (12, 2, Refused::Length),
+        (12, 6, Refused::Length),
+    ] {
+        let mut bad = bytes.clone();
+        bad[at] = value;
+        assert_eq!(record::sound(&bad).err(), Some(why));
+    }
+    let mut bad = bytes.clone();
+    bad[8..12].fill(0);
+    assert_eq!(record::sound(&bad).err(), Some(Refused::Empty));
+    let mut bad = bytes.clone();
+    // A 32-bit byte count would wrap to the size of this four-sample body.
+    bad[15] = 0x80;
+    assert_eq!(record::sound(&bad).err(), Some(Refused::Length));
+    let sound = record::sound(&bytes).unwrap();
+    for n in [3, 5] {
+        let mut out = [42; 5];
+        assert_eq!(sound.samples_into(&mut out[..n]), Err(Refused::Length));
+        assert_eq!(out, [42; 5]);
+    }
+}
+
+#[test]
+fn a_bundle_preserves_a_packed_sound_and_refuses_every_short_prefix() {
+    use exact_game_asset::{catalogue, model_picture::Encoding, AssetBundle, AssetFamily, Refused};
+    use exact_game_core::data::Hasher;
+
+    let pcm = [1, -1, 300, -300, i16::MIN, i16::MAX];
+    let record = record::write_packed_sound(48_000, 2, &pcm);
+    let mut hasher = Hasher::new();
+    hasher.bytes(&record);
+    let entry = Entry {
+        digest: hasher.finish(),
+        bytes: record.len() as u32,
+        ..hostile::entries().0[2]
+    };
+    let bundle = AssetBundle {
+        families: vec![AssetFamily {
+            encoding: Encoding::Rgba8,
+            catalogue: catalogue::write(0, [0, 0], &[entry], &[]),
+        }],
+        records: vec![(entry.digest, record)],
+    };
+    let mut bytes = bundle.encode().unwrap();
+    assert_eq!(AssetBundle::decode(&bytes).unwrap(), bundle);
+    for n in 0..bytes.len() {
+        assert_eq!(AssetBundle::decode(&bytes[..n]), Err(Refused::Short), "{n}");
+    }
+    bytes.push(0);
+    assert_eq!(AssetBundle::decode(&bytes), Err(Refused::Length));
+}
+
+#[test]
 fn every_hostile_record_is_refused_with_its_code() {
     for case in cases() {
         let got = std::panic::catch_unwind(|| read(case.what, &case.bytes));

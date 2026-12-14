@@ -41,9 +41,11 @@ pub(crate) fn dynamic_numeric_style(
     ) {
         return Ok(None);
     }
-    // Only take the numeric shortcut when the binding reads a numeric component prop
-    // (or def-local numeric derive) directly, so non-numeric/token expressions still
-    // run through `expr::finite`.
+    // A numeric prop can feed a string like `25%`. Let the checked length
+    // printer keep the expression's unit, just as it does for an inline use.
+    if matches!(printer, Printer::Length) && crate::bindings::styles::numeric(b).is_some() {
+        return Ok(None);
+    }
     let ops = exact_plan::bytecode::instructions(plan.code(b.expr))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{e:?}"))?;
@@ -187,7 +189,7 @@ fn emit_action_prop_arg(
         } else {
             let mut action_scope = scope.clone();
             action_scope.ordered = true;
-            census.expression(plan, target.body, &action_scope, &site)
+            census.action_expression(plan, ua.target, &action_scope, &site)
         };
     let mut inner = call_body;
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {

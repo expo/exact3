@@ -15,6 +15,10 @@ extension SessionView {
   func resetRecycledButton(_ view: UIView) {
     guard let button = view as? SceneButton else { return }
     button.slop = .zero
+    if button.image(for: .normal) != nil {
+      button.setImage(nil, for: .normal)
+      button.setPreferredSymbolConfiguration(nil, forImageIn: .normal)
+    }
     if button.configuration != nil { button.configuration = nil }
     if let label = button.titleLabel {
       clearAttributedForTypography(self, label)
@@ -24,7 +28,9 @@ extension SessionView {
       label.lineBreakMode = .byTruncatingMiddle
     }
   }
-  func buttonFace(_ id: UInt32) {
+  func buttonFace(
+    _ id: UInt32, symbolSource: ((Snapshot, inout [UInt32]) -> (UInt32, UIImage)?)? = nil
+  ) {
     guard let snapshot = snapshot, let button = views[id] as? SceneButton else { return }
     let slop: ExactSceneSlop? = snapshot.row(id, .slop)
     button.slop =
@@ -33,11 +39,22 @@ extension SessionView {
           top: -CGFloat($0.top), left: -CGFloat($0.left), bottom: -CGFloat($0.bottom),
           right: -CGFloat($0.right))
       } ?? .zero
+    var ids = snapshot.subtree([id])
+    // Resolve the symbol before the title so the two fonts stay independent.
+    if let symbolSource {
+      if let (node, image) = symbolSource(snapshot, &ids) {
+        button.setImage(image, for: .normal)
+        button.setPreferredSymbolConfiguration(
+          UIImage.SymbolConfiguration(font: platformFont(node)), forImageIn: .normal)
+      } else if button.image(for: .normal) != nil {
+        button.setImage(nil, for: .normal)
+        button.setPreferredSymbolConfiguration(nil, forImageIn: .normal)
+      }
+    }
     // A configuration owns the title, typography and state transitions together
     if let material: ExactSceneMaterial = snapshot.row(id, .material), material.button_style != 0 {
       return
     }
-    let ids = snapshot.subtree([id])
     if let label = button.titleLabel { clearAttributedForTypography(self, label) }
     button.setTitle(
       ids.map { snapshot.text($0) }.filter { !$0.isEmpty }.joined(separator: " "), for: .normal)

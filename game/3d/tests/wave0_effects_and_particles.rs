@@ -456,35 +456,19 @@ fn particles_refuse_invalid_emitter_before_mutating_prior_state() {
     settle_frame(&mut r, &sim, &v0);
     assert!(r.wants_frame(&sim, &v0));
 
-    let invalid_cases = [
-        {
-            let mut e = valid;
-            e.life = [f32::NAN, 1.0];
-            e
-        },
-        {
-            let mut e = valid;
-            e.life = [-0.5, 1.0];
-            e
-        },
-        {
-            let mut e = valid;
-            e.life = [2.0, 1.0];
-            e
-        },
-        {
-            let mut e = valid;
-            e.tick_hz = -10.0;
-            e
-        },
-        {
-            let mut e = valid;
-            e.life = [1.0, f32::MAX];
-            e.tick_hz = 2.0;
-            e
-        },
-    ];
-    for bad in invalid_cases {
+    for (life, tick_hz, detail) in [
+        ([f32::NAN, 1.0], 10.0, "life [NaN, 1]"),
+        ([-0.5, 1.0], 10.0, "life [-0.5, 1]"),
+        ([2.0, 1.0], 10.0, "life [2, 1]"),
+        (valid.life, -10.0, "tick_hz -10"),
+        (valid.life, f32::INFINITY, "tick_hz inf"),
+        ([1.0, f32::MAX], 2.0, " * 2) overflowed f32"),
+    ] {
+        let bad = Emitter3D {
+            life,
+            tick_hz,
+            ..valid
+        };
         let mut sim_case = Sim::new::<ParticleGame>((), 1, Identity::default()).unwrap();
         let mut v_case = View::new(
             ViewId(0),
@@ -517,7 +501,12 @@ fn particles_refuse_invalid_emitter_before_mutating_prior_state() {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             r_case.sync(&sim_case, &[&mut v_case]);
         }));
-        assert!(result.is_err(), "invalid emitter must panic fail-closed");
+        let panic = result.expect_err("invalid emitter must panic fail-closed");
+        let message = panic.downcast_ref::<String>().expect("timing diagnostic");
+        assert!(
+            message.starts_with("A-particle-emitter: ") && message.contains(detail),
+            "{message}"
+        );
 
         // Restore valid view overlay and re-sync: the prior valid global emitter
         // must still be intact with seen.len() == 1 and zero corrupted entries!

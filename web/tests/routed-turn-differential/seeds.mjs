@@ -1,43 +1,24 @@
-import { parseAst } from 'rolldown/parseAst';
+import { editActivation, exactlyOne, syntax } from '../support/reply-script.mjs';
 import { identical, once, shortest } from '../support/differential.mjs';
 import { compare } from './compare.mjs';
 import { modes, schedules } from './generate.mjs';
 
-function* syntax(node) {
-  if (!node || typeof node !== 'object') return;
-  if (node.type) yield node;
-  for (const child of Object.values(node)) {
-    if (Array.isArray(child)) for (const entry of child) yield* syntax(entry);
-    else yield* syntax(child);
-  }
-}
-
-function exactlyOne(items, subject) {
-  if (items.length !== 1) throw Error(`Expected one ${subject}, found ${items.length}`);
-  return items[0];
-}
-
 function omitInput(html, testId, chooseKept, chooseInput) {
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(script => ({
-    script, nodes:[...syntax(parseAst(script[1]))],
-  }));
-  const {script, nodes} = exactlyOne(scripts.filter(({nodes}) => nodes.some(node =>
-    node.type === 'FunctionDeclaration' && node.id?.name === 'kept')), 'activation script');
-  const source = script[1];
-  const property = (record, name) => record.properties?.find(p => p.key?.name === name || p.key?.value === name)?.value;
-  const rows = nodes.filter(node => node.type === 'ObjectExpression' &&
-    property(property(node,'attrs') ?? {}, 'data-testid')?.value === testId);
-  const row = exactlyOne(rows, testId + ' row');
-  const call = chooseKept(nodes, row, property);
-  if (call?.callee?.name !== 'kept' || call.arguments[2].type !== 'ArrayExpression') {
-    throw Error(`Expected a declared input array for ${testId}`);
-  }
-  const inputs = call.arguments[2];
-  const dropped = exactlyOne(inputs.elements.filter(chooseInput), testId + ' input');
-  const replacement = '[' + inputs.elements.filter(node => node !== dropped)
-    .map(node => source.slice(node.start,node.end)).join(',') + ']';
-  const at = script.index + '<script>'.length;
-  return html.slice(0, at + inputs.start) + replacement + html.slice(at + inputs.end);
+  return editActivation(html, (nodes, root, source) => {
+    const property = (record, name) => record.properties?.find(p => p.key?.name === name || p.key?.value === name)?.value;
+    const rows = nodes.filter(node => node.type === 'ObjectExpression' &&
+      property(property(node,'attrs') ?? {}, 'data-testid')?.value === testId);
+    const row = exactlyOne(rows, testId + ' row');
+    const call = chooseKept(nodes, row, property);
+    if (call?.callee?.name !== 'kept' || call.arguments[2].type !== 'ArrayExpression') {
+      throw Error(`Expected a declared input array for ${testId}`);
+    }
+    const inputs = call.arguments[2];
+    const dropped = exactlyOne(inputs.elements.filter(chooseInput), testId + ' input');
+    const replacement = '[' + inputs.elements.filter(node => node !== dropped)
+      .map(node => source.slice(node.start,node.end)).join(',') + ']';
+    return [[inputs.start, inputs.end, replacement]];
+  });
 }
 
 const faults = [

@@ -311,6 +311,7 @@ component NotFound
             parent: None,
             tab: true,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "note",
@@ -318,6 +319,7 @@ component NotFound
             parent: Some(0),
             tab: false,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "other",
@@ -325,6 +327,7 @@ component NotFound
             parent: Some(0),
             tab: false,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "browse",
@@ -332,6 +335,7 @@ component NotFound
             parent: None,
             tab: true,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "secret",
@@ -339,6 +343,7 @@ component NotFound
             parent: Some(3),
             tab: false,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "login",
@@ -346,6 +351,7 @@ component NotFound
             parent: None,
             tab: false,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "notfound",
@@ -353,6 +359,7 @@ component NotFound
             parent: None,
             tab: false,
             notfound: true,
+            pages: None,
         },
     ];
     let mode_variants = ["Read", "Edit"];
@@ -837,17 +844,20 @@ function makeRichEnv(extra = {}) {
   })()`, ctx);
   eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'select enforces routeAdmit on target tab top');
 
-  // go #fragment preservation without mutating original published stack tuple!
-  const goRes = vm.runInContext(`(() => {
+  const visits = vm.runInContext(`(() => {
     s0 = true; s1 = true; s2 = true;
-    const st1 = routeMove('open', nav, '/notes/42');
-    const origFrag = st1.stack.at(-1)[5];
-    const st2 = routeMove('go', st1, '/notes/42#sec');
-    return { origAfter: st1.stack.at(-1)[5], newFrag: st2.stack.at(-1)[5], sameId: st1.stack.at(-1)[0] === st2.stack.at(-1)[0] };
+    const note = routeMove('open', nav, '/notes/42');
+    const same = routeMove('go', note, '/notes/42#sec');
+    const fromBrowse = routeMove('go', routeMove('select', same, 'browse'), '/notes/42#details');
+    const back = routeMove('go', routeMove('select', fromBrowse, 'browse'), '/notes/42');
+    return [note, same, fromBrowse, back].map(state => [state.tab, state.stack.at(-1)[0], state.stack.at(-1)[5]]);
   })()`, ctx);
-  eq(goRes.origAfter, '', 'go does not mutate published entry tuple');
-  eq(goRes.newFrag, 'sec', 'go updates fragment on matched entry');
-  eq(goRes.sameId, true, 'go preserves VisitId');
+  const id = visits[0][1];
+  eq(visits, [['home', id, ''], ['home', id, 'sec'], ['home', id, 'details'], ['home', id, 'details']],
+    'go updates only the new tuple and keeps the fragment on a return without one');
+
+  const shared = vm.runInContext(`routeMove('go', routeMove('open', routeMove('push', nav, '/browse'), '/login'), '/browse').tab`, ctx);
+  eq(shared, 'home', 'go takes the first matching retained tab');
 
   // W1 Seed 5: dropping go fragment update fails parity!
   const seededGoCode = cfg.richCodecAndWin.replace("out.stack[found]=[...out.stack[found].slice(0,5),f];", ";");

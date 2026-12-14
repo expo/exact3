@@ -1,6 +1,8 @@
+use crate::local::CWD;
 use crate::{hex, http, io, local, refuse, release, Result, LIMIT};
-use release::{blob_path, observe, HEAD_FILE, HEAD_LIMIT, RECORD_LIMIT};
-use rustix::fs::CWD;
+use release::{blob_name, observe};
+#[cfg(any(unix, test))]
+use release::{HEAD_FILE, HEAD_LIMIT, RECORD_LIMIT};
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -62,15 +64,15 @@ impl<'a> Origin<'a> {
         }))
     }
 
+    #[cfg(any(unix, test))]
     pub(crate) fn head(&self) -> Result<Vec<u8>> {
-        let path = Path::new(HEAD_FILE);
         let unavailable = "toolchain.offline";
         match self {
             Self::Directory(directory) => directory.read(HEAD_FILE, move |root| {
-                release::read_at(root, path, HEAD_LIMIT, "head", unavailable)
+                release::read_at(root, Path::new(HEAD_FILE), HEAD_LIMIT, "head", unavailable)
             }),
             Self::Url(url) => url.get(
-                path,
+                HEAD_FILE,
                 HEAD_LIMIT,
                 "head",
                 unavailable,
@@ -83,23 +85,7 @@ impl<'a> Origin<'a> {
     /// Returns `Ok(None)` ONLY on confirmed absence (local `ENOENT` or HTTP `404`);
     /// permission errors, HTTP 403/500, redirects, timeouts, and I/O errors fail closed.
     pub(crate) fn optional_trust(&self, relative: &str, limit: u64) -> Result<Option<Vec<u8>>> {
-        let rel = PathBuf::from("trust").join(relative);
-        match self {
-            Self::Directory(directory) => {
-                let label = rel.to_string_lossy().into_owned();
-                let root = directory.root.clone();
-                directory.deadline.run(&label, move || {
-                    local::read_confined_optional(&root, &rel, limit, "toolchain.trust-invalid")
-                })
-            }
-            Self::Url(url) => url.get_optional(
-                &rel,
-                limit,
-                "trust",
-                "toolchain.trust-unavailable",
-                "toolchain.trust-invalid",
-            ),
-        }
+        self.optional_metadata(format!("trust/{relative}"), limit, "trust")
     }
 
     /// Reads an immutable hash-addressed catalog history page `catalog/<sha256>.txt`
@@ -115,34 +101,37 @@ impl<'a> Origin<'a> {
                 "catalog page digest must be 64 lowercase hex digits",
             ));
         }
-        let rel = PathBuf::from("catalog").join(format!("{sha256}.txt"));
+        self.optional_metadata(format!("catalog/{sha256}.txt"), limit, "catalog")
+    }
+
+    fn optional_metadata(&self, object: String, limit: u64, kind: &str) -> Result<Option<Vec<u8>>> {
         match self {
             Self::Directory(directory) => {
-                let label = rel.to_string_lossy().into_owned();
-                let root = directory.root.clone();
-                directory.deadline.run(&label, move || {
-                    local::read_confined_optional(&root, &rel, limit, "toolchain.trust-invalid")
+                let path = PathBuf::from(&object);
+                directory.read(&object, move |root| {
+                    local::read_confined_optional(root, &path, limit, "toolchain.trust-invalid")
                 })
             }
             Self::Url(url) => url.get_optional(
-                &rel,
+                &object,
                 limit,
-                "catalog",
+                kind,
                 "toolchain.trust-unavailable",
                 "toolchain.trust-invalid",
             ),
         }
     }
 
-    pub(crate) fn record(&self, path: &Path) -> Result<Vec<u8>> {
+    #[cfg(any(unix, test))]
+    pub(crate) fn record(&self, name: &str) -> Result<Vec<u8>> {
+        let object = format!("commits/{name}");
         match self {
             Self::Directory(directory) => {
-                let object = format!("commits/{}", path.display());
-                let path = path.to_owned();
+                let path = PathBuf::from(name);
                 directory.read(&object, move |root| release::read_record(root, &path))
             }
             Self::Url(url) => url.get(
-                &Path::new("commits").join(path),
+                &object,
                 RECORD_LIMIT,
                 "record",
                 "toolchain.record-invalid",
@@ -158,13 +147,11 @@ impl<'a> Origin<'a> {
                 "expected a lowercase SHA-256 hash",
             ));
         }
-        let path = blob_path(hash);
+        let name = blob_name(hash);
         match self {
             Self::Directory(directory) => {
                 let hash = hash.to_owned();
-                directory.read(&path.to_string_lossy(), move |root| {
-                    release::read_blob(root, &hash, size)
-                })
+                directory.read(&name, move |root| release::read_blob(root, &hash, size))
             }
             Self::Url(url) => {
                 let bounds = if size.is_some() {
@@ -173,7 +160,7 @@ impl<'a> Origin<'a> {
                     "toolchain.archive-truncated"
                 };
                 let bytes = url.get(
-                    &path,
+                    &name,
                     size.unwrap_or(LIMIT),
                     "archive",
                     "toolchain.archive-unavailable",
@@ -194,11 +181,11 @@ pub(crate) struct Directory {
 }
 
 impl Directory {
-    fn read(
+    fn read<T: Send + 'static>(
         &self,
         object: &str,
-        read: impl FnOnce(&File) -> Result<Vec<u8>> + Send + 'static,
-    ) -> Result<Vec<u8>> {
+        read: impl FnOnce(&File) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let root = self.root.clone();
         self.deadline.run(object, move || read(&root))
     }
@@ -285,21 +272,20 @@ impl<'a> Download<'a> {
 
     fn get(
         &self,
-        path: &Path,
+        object: &str,
         limit: u64,
         kind: &str,
         unavailable: &'static str,
         bounds: &'static str,
     ) -> Result<Vec<u8>> {
-        let object = path.to_string_lossy().into_owned();
-        let left = self.deadline.remaining(&object)?;
-        let url = format!("{}/{}", self.base, path.display());
+        let left = self.deadline.remaining(object)?;
+        let url = format!("{}/{object}", self.base);
         let dev_ca = self.policy.dev_ca_bundle();
         // Run HTTP directly with `ureq`'s global + connect + recv timeouts so a
         // deadline closes the socket; a CA bundle is read under the same deadline.
         let bytes = http::get_bounded(
             &url,
-            &object,
+            object,
             limit,
             left,
             unavailable,
@@ -307,26 +293,25 @@ impl<'a> Download<'a> {
             self.policy.allow_loopback_http,
             dev_ca.as_deref(),
         )?;
-        self.deadline.remaining(&object)?;
+        self.deadline.remaining(object)?;
         observe("read", kind, bytes.len());
         Ok(bytes)
     }
 
     fn get_optional(
         &self,
-        path: &Path,
+        object: &str,
         limit: u64,
         kind: &str,
         unavailable: &'static str,
         bounds: &'static str,
     ) -> Result<Option<Vec<u8>>> {
-        let object = path.to_string_lossy().into_owned();
-        let left = self.deadline.remaining(&object)?;
-        let url = format!("{}/{}", self.base, path.display());
+        let left = self.deadline.remaining(object)?;
+        let url = format!("{}/{object}", self.base);
         let dev_ca = self.policy.dev_ca_bundle();
         let maybe = http::get_bounded_optional(
             &url,
-            &object,
+            object,
             limit,
             left,
             unavailable,
@@ -334,10 +319,14 @@ impl<'a> Download<'a> {
             self.policy.allow_loopback_http,
             dev_ca.as_deref(),
         )?;
-        self.deadline.remaining(&object)?;
+        self.deadline.remaining(object)?;
         if let Some(bytes) = &maybe {
             observe("read", kind, bytes.len());
         }
         Ok(maybe)
     }
 }
+
+#[cfg(test)]
+#[path = "fetch_tests.rs"]
+mod tests;

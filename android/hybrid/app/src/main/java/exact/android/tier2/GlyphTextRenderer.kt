@@ -63,7 +63,7 @@ class GlyphTextRenderer {
         }
 
         val fallbackColor = if (isDarkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
-        val defaultArgb = if (node.textColor != 0) node.textColor else fallbackColor
+        val defaultArgb = if (node.hasTextColor) node.textColor else fallbackColor
 
         for (line in doc.lines) {
             for (run in line.runs) {

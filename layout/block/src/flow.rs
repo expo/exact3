@@ -201,7 +201,7 @@ impl Child {
         let mut space = f.child_space(ctx, node);
         let parent_style = ctx.tree.style(ctx.node);
         let parent_writing = parent_style.writing;
-        let m = sides(s.margin, space.percent_basis[0], ctx.tree.calc_table())?;
+        let m = block_margins(s, space.percent_basis[0], ctx.tree.calc_table())?;
         let lm = logical::LogicalMargins::from_physical(parent_writing, m);
         let float = s.float != FloatSide::None;
         let strut = if float {

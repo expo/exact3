@@ -12,6 +12,26 @@
 //! pose slots, draw records, their order, the pass schedule and every device
 //! resource; a producer turns its looks into records and says how they are drawn.
 //!
+//! # Filtering distant scenery
+//!
+//! In [`Producer::register`], give [`Registrar::mip_texture`] the levels of
+//! an immutable RGBA8 texture from largest to smallest. This 4×2 base has
+//! one 2×1 level. The chain may stop before 1×1.
+//!
+//! ```
+//! use exact_game_render_core::{Filter, Registrar};
+//! use exact_gpu_device::AddressMode;
+//!
+//! fn terrain(r: &mut Registrar<'_>, near: Vec<u8>, far: Vec<u8>) {
+//!     r.mip_texture(1, [4, 2], vec![near, far]);
+//!     r.sampler_address(2, Filter::Linear, AddressMode::Repeat, Filter::Linear);
+//! }
+//! ```
+//!
+//! In the fragment shader, sample the `texture_2d<f32>` with `textureSample`.
+//! The last argument to [`Registrar::sampler_address`] blends adjacent levels
+//! when set to [`Filter::Linear`]. [`Registrar::sampler`] picks the nearest level.
+//!
 //! # What a producer cannot reach
 //!
 //! Each refusal below has a twin that differs only by the fix and compiles.
@@ -112,6 +132,7 @@ pub use producer::{
 };
 pub use records::Record;
 pub use renderer::{RenderCounters, RenderFault, Renderer};
+pub use report::Capacity;
 pub use schedule::{PassCamera, PassTarget, ScheduledPass, SCHEDULE};
 pub use shader::Shader;
 pub use snippet::{FieldBlend, ShaderSnippet, SnippetField, SnippetValue};

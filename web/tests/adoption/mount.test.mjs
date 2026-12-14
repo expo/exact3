@@ -4,21 +4,22 @@ import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {tool} from '../../../tools/browser/paths.mjs';
 import {observedBrowser as suiteBrowser} from './observed-browser.mjs';
+import {regionScripts} from './sites.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const shop = readFileSync(join(root,'apps/web-fixture/turn-shop/app.contract'),'utf8');
-const withoutRefresh = shop.replace('      button press=refresh testId="refresh"\n        text "Refresh"\n','');
-const outside = shop.replace('  state quantity','  state visible = false\n  action show\n    visible = true\n  state quantity')
-  .replace('      column testId="rows"', '      button press=show testId="show"\n        text "Show"\n      if visible\n        input value=quantity input=edit testId="outside" aria-label="Outside quantity"\n      column testId="rows"');
+const withoutRefresh = shop.replace('      button press=refresh testId="refresh":\n        text "Refresh"\n','');
+const outside = shop.replace('  state quantity','  state visible = false\n  action show:\n    visible = true\n  state quantity')
+  .replace('      column testId="rows"', '      button press=show testId="show":\n        text "Show"\n      if visible:\n        input value=quantity input=edit testId="outside" aria-label="Outside quantity"\n      column testId="rows"');
 const sources = {
-  requested:shop.replace(/^(  tab [^\n]+|    (?:collection|product|other) "[^"]+"|  notfound)$/gm,'$1 render=request')
-    .replace('      button press=refresh','      button press=edit("7") testId="seven"\n        text "Seven"\n      button press=refresh'),
-  refresh:shop, change:shop.replace('input value=quantity input=edit','input value=quantity change=edit'), dead:withoutRefresh, absent:withoutRefresh.replace('  action refresh\n    refresh products\n',''),
+  requested:shop.replace(/^(  tab [^:\n]+|    (?:collection|product|other) "[^"]+"|  notfound)(:?)$/gm,'$1 render=request$2')
+    .replace('      button press=refresh','      button press=edit("7") testId="seven":\n        text "Seven"\n      button press=refresh'),
+  refresh:shop, change:shop.replace('input value=quantity input=edit','input value=quantity change=edit'), dead:withoutRefresh, absent:withoutRefresh.replace('  action refresh:\n    refresh products\n',''),
   mutation:withoutRefresh.replace('as shape Product then added','as shape Product refreshes products'),
   outside, mixed:shop.replace('      column testId="rows"', '      input type="checkbox" checked=(quantity == "1") testId="check" aria-label="Quantity equals one"\n      column testId="rows"'),
 };
 let temp;
-const html = new Map();
+const publications = new Map();
 beforeAll(() => {
   temp = mkdtempSync(join(tmpdir(),'web-mount-'));
   const cmd = tool(root,'exact',['-p','exact-cli','--bin','exact']);
@@ -33,11 +34,42 @@ beforeAll(() => {
       if (mode === 'development') args.push('--dev');
       const result = Bun.spawnSync([cmd,...args]);
       if (result.exitCode) throw Error(name+' '+result.stdout+result.stderr);
-      html.set(name+mode,readFileSync(join(out,'index.html'),'utf8'));
+      const html = readFileSync(join(out,'index.html'),'utf8');
+      const imports = [...html.matchAll(/import\("(regions\/[\w-]+\.js)"\)/g)].map(m=>'/'+m[1]);
+      publications.set(name+mode,{out,html,imports});
     }
   }
 },120000);
 afterAll(() => { if (temp) rmSync(temp,{recursive:true}); });
+
+function shopSite(name, mode, reply) {
+  const {out,html,imports} = publications.get(name+mode);
+  const requested = [];
+  const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch(req) {
+    const path = new URL(req.url).pathname;
+    if (path === '/') {
+      return new Response(document,{headers:{'content-type':'text/html'}});
+    }
+    if (path.startsWith('/regions/')) {
+      requested.push(path);
+      if (imports.includes(path)) return new Response(chunk(path),{
+        headers:{'content-type':'text/javascript','cache-control':'no-store'},
+      });
+    }
+    return reply(path,req) ?? new Response(null,{status:404});
+  }});
+  const local = text => text.replaceAll('https://turn.example',server.url.origin);
+  const {seal,chunk} = regionScripts(out,local);
+  const document = seal(local(html));
+  return {
+    url:server.url, stop:()=>server.stop(true),
+    // Back can reuse the document bytes but still create a new module graph.
+    checkImports(activations=1) {
+      const expected = Array.from({length:activations},()=>imports).flat();
+      expect(requested.sort()).toEqual(expected.sort());
+    },
+  };
+}
 
 function observe() {
   window.mounts = [];
@@ -56,28 +88,27 @@ function observe() {
 
 test('a page with only fresh editors ships no cold input queue', () => {
   for (const shape of ['refresh','mutation','outside','mixed']) for (const mode of ['development','release']) {
-    const document = html.get(shape+mode);
-    expect(document.includes('const staged=new Map()')).toBe(false);
-    expect(document.includes('function controlAdopt(')).toBe(false);
+    const {out,html,imports} = publications.get(shape+mode);
+    for (const source of [html,...imports.map(path=>readFileSync(join(out,path),'utf8'))]) {
+      expect(source.includes('const staged=new Map()')).toBe(false);
+      expect(source.includes('function controlAdopt(')).toBe(false);
+    }
   }
 });
 
 test('an unreachable refresh selects no release writer bytes', () => {
-  expect(html.get('deadrelease')===html.get('absentrelease')).toBe(true);
+  expect(publications.get('deadrelease').html).toBe(publications.get('absentrelease').html);
 });
 
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   for (const shape of ['refresh','mutation','outside','mixed']) test([engine,mode,'mount',shape].join('/'), async () => {
     let rows = [], paths = [];
-    const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch(req) {
-      const path = new URL(req.url).pathname;
+    const server = shopSite(shape,mode,path=>{
       if (path === '/products' || path === '/cart') {
         paths.push(path);
         return Response.json(path === '/products' ? rows : rows[0]);
       }
-      return new Response(html.get(shape+mode).replaceAll('https://turn.example',server.url.origin),
-        {headers:{'content-type':'text/html'}});
-    }});
+    });
     const browser = await suiteBrowser(engine), page = await browser.newPage();
     try {
       await page.addInitScript(observe);
@@ -88,6 +119,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       const row = page.getByTestId('quantity');
       await row.waitFor();
       const operations = n => mounts.filter(([target])=>target===n).map(([,op])=>op);
+      expect(await row.inputValue()).toBe('1');
       const quantity = await row.evaluate(operations);
       await row.fill('9');
       expect(await page.getByTestId('accepted').textContent()).toBe('9');
@@ -95,13 +127,14 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         await page.getByTestId('show').click();
         const field = page.getByTestId('outside');
         expect(await field.inputValue()).toBe('9');
-        expect(await field.evaluate(operations)).toEqual(['equal write']);
+        expect(await field.evaluate(operations)).toEqual([]);
       }
       expect(paths).toEqual(shape==='mutation'?['/products','/cart','/products']:['/products','/products']);
       // A field mounted after activation listens for no key-up or blur: those release the hold
       // of a draft typed before activation (LLP 1172.011.000 D11), which it cannot have.
-      expect(quantity).toEqual(['equal write']);
-    } finally { await page.context().close(); await browser.close(); server.stop(true); }
+      expect(quantity).toEqual([]);
+      server.checkImports();
+    } finally { await page.context().close(); await browser.close(); server.stop(); }
   });
 }
 
@@ -119,15 +152,12 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
   for (const [remount, replies] of Object.entries(remounts)) for (const need of ['focus and selection','unseen draft']) {
     test.todo([engine,mode,'remount',remount,need].join('/'), async () => {
       let rows = [], held;
-      const server = Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req) {
-        if (new URL(req.url).pathname === '/products') {
-          const reply = rows, gate = held;
-          if (gate) { gate.arrived.resolve(); await gate.release.promise; }
-          return Response.json(reply);
-        }
-        return new Response(html.get((need==='unseen draft'?'change':'refresh')+mode).replaceAll('https://turn.example',server.url.origin),
-          {headers:{'content-type':'text/html'}});
-      }});
+      const server = shopSite(need==='unseen draft'?'change':'refresh',mode,async path=>{
+        if (path !== '/products') return new Response(null,{status:404});
+        const reply = rows, gate = held;
+        if (gate) { gate.arrived.resolve(); await gate.release.promise; }
+        return Response.json(reply);
+      });
       const browser = await suiteBrowser(engine), page = await browser.newPage();
       try {
         await page.goto(server.url.href);
@@ -168,7 +198,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
           await page.keyboard.type('4');
           expect(await frame()).toEqual(['1234','1234']);
         }
-      } finally { held?.release.resolve(); await page.context().close(); await browser.close(); server.stop(true); }
+      } finally { held?.release.resolve(); await page.context().close(); await browser.close(); server.stop(); }
     }, 20000);
   }
 }
@@ -177,19 +207,16 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
   for (const history of ['none','recreated','cached']) {
     test([engine,mode,'resource reply',history].join('/'), async () => {
       const request = Promise.withResolvers(), release = Promise.withResolvers(), returned=Promise.withResolvers();
-      let reads = 0, chunks = 0;
-      const server = Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req) {
-        const path = new URL(req.url).pathname;
+      let reads = 0;
+      const server = shopSite('requested',mode,async (path,req)=>{
         if (path === '/products') {
           if (++reads === 2) { request.resolve(); await release.promise; }
           return Response.json([{id:0,price:'0.50'}]);
         }
-        if (path.startsWith('/regions/')) { chunks++; return new Response(null,{status:404}); }
         if (path === '/returned') { returned.resolve(await req.json()); return new Response(null,{status:204}); }
         if (path === '/outside') return new Response('Outside',{headers:{'content-type':'text/html'}});
-        return new Response(html.get('requested'+mode).replaceAll('https://turn.example',server.url.origin),
-          {headers:{'content-type':'text/html'}});
-      }});
+        return new Response(null,{status:404});
+      });
       const cached = history==='cached';
       const options = engine==='firefox' ? {firefoxUserPrefs:{'browser.sessionhistory.max_total_viewers':cached?8:0,'fission.bfcacheInParent':cached}} : cached?{needs:['bfcache'],ignoreDefaultArgs:['--disable-back-forward-cache']}:{};
       const browser = await suiteBrowser(engine,options);
@@ -233,8 +260,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
             expect(await frame()).toEqual(['1','1','1']);
           }
         }
-        expect(chunks).toBe(0);
-      } finally { release.resolve(); await page.context().close(); await browser.close(); server.stop(true); }
+        server.checkImports(history==='recreated'?2:1);
+      } finally { release.resolve(); await page.context().close(); await browser.close(); server.stop(); }
     },12000);
   }
 }

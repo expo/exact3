@@ -116,6 +116,11 @@ fn fixture(remove: bool) -> String {
     }
     source += &format!("      text \"{TEXT}\" font-size=24 testId=\"unsaid\"\n");
     source += &format!("      h1 \"{TEXT}\" font-size=24 font-weight=600 testId=\"heading600\"\n");
+    for weight in WEIGHTS {
+        source += &format!(
+            "      text \"{TEXT}\" role=\"heading\" aria-level=2 font-size=24 font-weight={weight} testId=\"role{weight}\"\n"
+        );
+    }
     source
 }
 
@@ -242,6 +247,7 @@ fn text_styles_presented() -> Result<()> {
                             ("unsaid".to_string(), None, 4),
                             ("heading600".to_string(), Some(600), 4),
                         ];
+                        cases.extend(WEIGHTS.map(|w| (format!("role{w}"), Some(w), 4)));
                         for i in 0..4 {
                             for j in 0..3 {
                                 let weight = (state != 2).then_some(if state == 0 {
@@ -318,7 +324,7 @@ fn text_styles_presented() -> Result<()> {
         }
         assert_eq!(
             observations.len(),
-            1632,
+            4 * 2 * 6 * 2 * (17 + WEIGHTS.len()),
             "every native case must produce a readback"
         );
         fs::write(
@@ -339,6 +345,37 @@ fn text_styles_presented() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn selectable_prose_requires_passive_uikit_text_or_a_box() {
+    for (content, accepted) in [
+        (
+            "column user-select=\"text\":\n      text \"One\"\n      text \"Two\"",
+            true,
+        ),
+        (r#"text "One" user-select="text""#, true),
+        (r#"text "One" user-select="none""#, true),
+        (r#"text "One" user-select="all""#, false),
+        (r#"input aria-label="Name" user-select="text""#, false),
+    ] {
+        let source = format!("component App:\n  view:\n    {content}\n");
+        let plan = contract::compile(&source).unwrap();
+        if accepted {
+            assert_eq!(
+                exact_apple_tool::selection::native_hints(&plan),
+                content.contains("user-select=\"text\""),
+                "the scene must carry the selection row for {content}"
+            );
+        }
+        let refused = exact_apple_tool::selection::style_refusals(&plan);
+        assert_eq!(refused.is_empty(), accepted, "{source}\n{refused:?}");
+        let stamped = exact_apple_stamp::classify::uikit_style_refusals(&plan);
+        assert_eq!(stamped.is_empty(), accepted, "{source}\n{stamped:?}");
+        if !accepted {
+            assert_eq!(refused[0].1, "user_select");
+        }
+    }
 }
 
 #[test]
@@ -377,6 +414,9 @@ fn product_text_build_presents_each_qualified_style() {
 
 #[path = "typography/line_height.rs"]
 mod typography;
+
+#[path = "typography/multiline.rs"]
+mod multiline;
 
 #[path = "typography/paragraph.rs"]
 mod paragraph;

@@ -55,6 +55,31 @@ const NONE: Constraints = Constraints {
     height: 0,
 };
 
+#[test]
+fn a_native_overlay_fills_its_opposing_insets() {
+    let mut s = session();
+    let space = Constraints::new(300 * 64, 200 * 64);
+    let frame = site(&[
+        (StylePropId::POSITION, StyleValue::Keyword(1)),
+        (StylePropId::WIDTH, px(300)),
+        (StylePropId::HEIGHT, px(200)),
+    ]);
+    let overlay = site(&[
+        (StylePropId::POSITION, StyleValue::Keyword(2)),
+        (StylePropId::TOP, px(10)),
+        (StylePropId::RIGHT, px(20)),
+        (StylePropId::BOTTOM, px(30)),
+        (StylePropId::LEFT, px(40)),
+    ]);
+    let native = s
+        .turn(|t| {
+            let root = t.layout_node("", None, LayoutKind::Container, space, frame)?;
+            t.layout_node("", Some(root), LayoutKind::NativeView, NONE, overlay)
+        })
+        .unwrap();
+    assert_eq!(rect(&s, native), in_px(40, 10, 240, 160));
+}
+
 /// The browser's recording `position/abs_left_top` puts a sole absolutely positioned
 /// box of 30 by 40 with `left: 10` and `top: 20` at its insets in the viewport.
 #[test]
@@ -182,6 +207,12 @@ struct Recorder {
     frames: Rc<RefCell<Vec<LayoutDelta>>>,
 }
 impl LayoutDriver for Recorder {
+    fn set_root_font(
+        &mut self,
+        body: exact_core::style_ir::BodyFont,
+    ) -> Result<bool, exact_core::CoreFault> {
+        self.inner.set_root_font(body)
+    }
     fn set_text_source(&mut self, source: &TextSource) {
         self.inner.set_text_source(source);
     }

@@ -7,7 +7,7 @@
 //! fixtures, mixed/non-tab bars, vertical rails, and `appearance="none"` hand-drawn tab
 //! bars unchanged.
 
-use super::publication::{insert, side};
+use super::publication::{insert, side, Sites};
 use exact_core::{
     scene_delta::{columns::Value, ReaderProjection, StringProperty},
     scene_names::NodeNumbers,
@@ -17,9 +17,25 @@ use exact_scene::{Covered, TabBar, TabBarAccessory, TabBarItem, Tables};
 use exact_schema::PropId;
 use std::collections::{BTreeMap, BTreeSet};
 
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(super) fn publish_tab_bars(
+        &self,
+        reader: &ReaderProjection,
+        numbers: &NodeNumbers,
+        tables: &mut Tables,
+    ) {
+        // Portable hosts draw the authored tabs. A native bar replaces them.
+        #[cfg(exact_canvas_images)]
+        let emit_covered = !self.portable_symbols;
+        #[cfg(not(exact_canvas_images))]
+        let emit_covered = true;
+        publish(&self.plan, reader, numbers, tables, emit_covered);
+    }
+}
+
 /// Publish `Table::TabBar`, `Table::TabBarItem`, `Table::TabBarAccessory`, and `Table::Covered`
 /// for a qualifying horizontal root `role="tablist"` in a tabbed router plan.
-pub(super) fn publish_tab_bars(
+fn publish(
     plan: &exact_plan::Plan,
     reader: &ReaderProjection,
     numbers: &NodeNumbers,

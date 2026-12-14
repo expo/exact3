@@ -296,6 +296,7 @@ async function draftHistoryWork(page, size, mode) {
 
 async function keptHistoryWork(page, size, mode) {
   const work = await page.evaluate(`(() => {
+    matrix.node('password').focus();
     const calls=matrix.calls.length,native=navigation.updateCurrentEntry;
     let records=0;
     navigation.updateCurrentEntry=function(...args){records++;return native.apply(this,args);};
@@ -353,7 +354,12 @@ async function receiptPresentation(page, kind, {frame}, mode) {
   await page.evaluate(`matrix.node('${kind}').click();
     if (matrix.node('notice').open) matrix.node('notice').close();`);
   await frame(page);
-  if (mode === 'dev') assert.equal(await page.evaluate('document.body.routeCheck.frame().removed.length'), 1);
+  if (mode === 'dev') {
+    const retired = await page.evaluate('document.body.routeCheck.frame().removed');
+    const detail = saved.router.stack.at(-1)[0];
+    assert.deepEqual(retired, kind === 'replace' ? [detail,detail+1] : [detail+1],
+      'the push retires the popped visit and Replace also retires the detail');
+  }
   await page.evaluate(`matrix.node('bump').focus({preventScroll:true});
     matrix.node('scroll').scrollTop=75; scrollTo(0,110);`);
   const before = await read();
@@ -450,6 +456,9 @@ async function compoundStamp(page) {
 
 async function entryRecordWork(page, size, scroll, mode) {
   const work = await page.evaluate(`(async()=>{
+    // Focusing the field can start a deferred release session and stamp its first entry.
+    const field=matrix.node('draft');
+    field.focus();
     const nativeRead=NavigationHistoryEntry.prototype.getState;
     const nativeWrite=navigation.updateCurrentEntry;
     let reads=0;
@@ -458,8 +467,6 @@ async function entryRecordWork(page, size, scroll, mode) {
     navigation.updateCurrentEntry=function(change){writes.push(change.state);return nativeWrite.call(this,change);};
     const start=performance.now();
     try{
-      const field=matrix.node('draft');
-      field.focus();
       matrix.node('push').click();
       const capture={reads,writes:writes.length,focus:writes[0]?.focus?.length>0,scroll:!!writes[0]?.scroll};
       reads=0;

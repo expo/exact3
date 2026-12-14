@@ -1,15 +1,12 @@
 //! Portable checkout-free unsigned iOS development-host stamper (`LLP 1242` D3, D6).
 
-use crate::classify::{classify_and_compile, ClassifyRequest, PlanClassification};
+use crate::classify::{classify_and_compile, ClassifyRequest, DevelopmentHost, PlanClassification};
 use crate::fs_confined::{
     clean_relative, copy_dir_confined, dir_bytes, join_confined, read_no_follow, write_file_mode,
 };
 use crate::host_manifest::{HostPackManifest, HostPartPin};
-use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_entitlements_plist, render_info_plist,
-    render_privacy_manifest, sanitize_bundle_stem,
-};
-use crate::{Flavor, SdkTarget, StampError, StepEvent};
+use crate::plist::{render_info_plist, sanitize_bundle_stem, BundleOverrides};
+use crate::{SdkTarget, StampError, StepEvent};
 use exact_session_host::{BuildPublication, BuildRecord, BuildStatus, BuildStep};
 use exact_toolchain_api::{HostEnvironment, Target};
 use serde::{Deserialize, Serialize};
@@ -152,12 +149,18 @@ pub fn stamp_with_signer(
     let t1 = Instant::now();
     let compiled = classify_and_compile(&ClassifyRequest {
         app_dir: req.app_dir,
-        flavor: Flavor::Development,
+        overrides: BundleOverrides {
+            bundle_id: req.bundle_id_override,
+            version: req.version_override,
+            build_number: req.build_number_override,
+        },
         sdk: req.sdk,
         host_target: req.host_target,
         host_env: req.host_env,
-        host_manifest: &verified.manifest,
-        part_pin: req.part_pin,
+        development_host: Some(DevelopmentHost {
+            manifest: &verified.manifest,
+            part_pin: req.part_pin,
+        }),
     })?;
     if !compiled.classification.stampable {
         let summary = compiled
@@ -187,13 +190,9 @@ pub fn stamp_with_signer(
 
     on_step(StepEvent::start("vectors"));
     let t2 = Instant::now();
-    let has_svg = compiled
-        .plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == exact_schema::NodeType::Svg as u8);
+    let has_svg = crate::vectors::needed(&compiled.plan);
     let vector_data = if has_svg {
-        exact_vector::bake(&compiled.plan).map_err(|e| {
+        crate::vectors::bake(&compiled.plan).map_err(|e| {
             StampError::new("stamp.svg-bake-failed", format!("SVG bake failed: {e}"))
         })?
     } else if verified.template.engine == "interim" {
@@ -226,20 +225,9 @@ pub fn stamp_with_signer(
     let bundle_name = format!("{stem}.app");
     let bundle_path = output.path().join(&bundle_name);
     copy_dir_confined(&verified.bundle_dir, &bundle_path, true)?;
-    let icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
-    let (mut plist_opts, ent_opts) = options_from_manifest(
-        &compiled.manifest,
-        req.bundle_id_override,
-        req.version_override,
-        req.build_number_override,
-        &verified.template.executable_name,
-        Some(verified.manifest.sdk.clone()),
-        icon_files,
-    )?;
+    let mut plist_opts = compiled.plist;
+    plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
     plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);
-    let grants: Vec<String> = derive_plan_grants(&compiled.plan).into_iter().collect();
-    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
-    let privacy = render_privacy_manifest(&grant_refs, &verified.template.required_privacy_apis);
 
     write_file_mode(
         &bundle_path.join("Info.plist"),
@@ -248,7 +236,7 @@ pub fn stamp_with_signer(
     )?;
     write_file_mode(
         &bundle_path.join("PrivacyInfo.xcprivacy"),
-        privacy.as_bytes(),
+        compiled.classification.privacy_manifest.as_bytes(),
         false,
     )?;
     write_file_mode(&bundle_path.join("hello.plan"), &compiled.plan_bytes, false)?;
@@ -300,7 +288,7 @@ pub fn stamp_with_signer(
     let entitlements_path = output.path().join("entitlements.plist");
     write_file_mode(
         &entitlements_path,
-        render_entitlements_plist(&ent_opts).as_bytes(),
+        compiled.classification.entitlements.as_bytes(),
         false,
     )?;
 

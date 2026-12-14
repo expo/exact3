@@ -87,10 +87,27 @@ impl StylePropId {
     pub const TEXT_TRANSFORM: Self = Self(71);
     pub const GRID_COLUMN: Self = Self(72);
     pub const GRID_ROW: Self = Self(73);
-    const LAST: Self = Self::GRID_ROW;
+    pub const SAFE_AREA: Self = Self(74);
+    pub const SCROLLBAR_WIDTH: Self = Self(75);
+    pub const SCROLL_PADDING: [Self; 4] = [Self(76), Self(77), Self(78), Self(79)];
+    pub const SCROLL_MARGIN: [Self; 4] = [Self(80), Self(81), Self(82), Self(83)];
+    pub const JUSTIFY_ITEMS: Self = Self(84);
+    const LAST: Self = Self::JUSTIFY_ITEMS;
+    pub fn font_math(self) -> bool {
+        matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
+    }
+    pub fn scroll_spacing(self) -> bool {
+        (Self::SCROLL_PADDING[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
+    }
+    pub fn scroll_margin(self) -> bool {
+        (Self::SCROLL_MARGIN[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
+    }
     pub fn margin_side(self) -> Option<usize> {
+        self.side(Self::MARGIN_TOP)
+    }
+    fn side(self, first: Self) -> Option<usize> {
         self.0
-            .checked_sub(Self::MARGIN_TOP.0)
+            .checked_sub(first.0)
             .filter(|&n| n < 4)
             .map(usize::from)
     }
@@ -104,34 +121,18 @@ impl StylePropId {
         }
     }
     pub fn border_width_side(self) -> Option<usize> {
-        self.0
-            .checked_sub(Self::BORDER_WIDTH_TOP.0)
-            .filter(|&n| n < 4)
-            .map(usize::from)
+        self.side(Self::BORDER_WIDTH_TOP)
     }
     pub fn border_style_side(self) -> Option<usize> {
-        self.0
-            .checked_sub(Self::BORDER_STYLE_TOP.0)
-            .filter(|&n| n < 4)
-            .map(usize::from)
+        self.side(Self::BORDER_STYLE_TOP)
     }
 
     pub fn padding_side(self) -> Option<usize> {
-        match self {
-            Self::PAD_TOP => Some(0),
-            Self::PAD_RIGHT => Some(1),
-            Self::PAD_BOTTOM => Some(2),
-            Self::PAD_LEFT => Some(3),
-            _ => None,
-        }
+        self.side(Self::PAD_TOP)
     }
     pub fn admission_gap(self, value: StyleValue, control: bool) -> Option<&'static str> {
-        match (self, value) {
-            (Self::APPEARANCE, StyleValue::Keyword(1)) if control => {
-                Some("layout.native-control-size")
-            }
-            _ => None,
-        }
+        (control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
+            .then_some("layout.native-control-size")
     }
     pub fn custom(token: u16) -> Result<Self, CoreFault> {
         if token >= 0x8000 {
@@ -142,6 +143,7 @@ impl StylePropId {
     /// Properties whose computed length can depend on the box's resolved font.
     pub fn font_relative_length(self) -> bool {
         self.limit().is_some()
+            || self.scroll_spacing()
             || self.padding_side().is_some()
             || self.margin_side().is_some()
             || matches!(
@@ -164,9 +166,20 @@ impl StylePropId {
     }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
+        if let MathPx(id, bits) = v {
+            return matches!(
+                self,
+                Self::WIDTH | Self::HEIGHT | Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT
+            ) && id != 0
+                && f64::from_le_bytes(bits).is_finite();
+        }
+        if let LengthRamp(id) = v {
+            return self.font_relative_length() && named::valid_length(id);
+        }
         if let Em(bits) | Points(bits) = v {
             let n = f32::from_bits(bits);
             let signed = self.margin_side().is_some()
+                || self.scroll_margin()
                 || matches!(
                     self,
                     Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT | Self::LETTER_SPACING
@@ -182,7 +195,8 @@ impl StylePropId {
         }
         if let Inset(inset) = v {
             return inset.edge < 4
-                && (self.padding_side().is_some()
+                && (self.scroll_spacing()
+                    || self.padding_side().is_some()
                     || self.margin_side().is_some()
                     || self.limit().is_some()
                     || matches!(
@@ -226,9 +240,16 @@ impl StylePropId {
             Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
             Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
             Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
+            p if p.scroll_spacing() => {
+                matches!(v, Length(_) | Rem(_) | Auto | Calc(_))
+                    || (!p.scroll_margin() && matches!(v, Percent(_)))
+            }
             Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=6)),
+            Self::SAFE_AREA => matches!(v, Keyword(0..=63)),
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
-            Self::OVERFLOW_WRAP | Self::HYPHENS => matches!(v, Keyword(0..=2)),
+            Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
+                matches!(v, Keyword(0..=2))
+            }
             Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=1)),
             Self::TEXT_TRANSFORM => matches!(v, Keyword(0..=3)),
             Self::ASPECT_RATIO => match v {
@@ -246,10 +267,17 @@ impl StylePropId {
             ),
             Self::LINE_HEIGHT => match v {
                 Length(n) => n >= 0,
-                Factor(bits) => f32::from_bits(bits).is_finite() && f32::from_bits(bits) >= 0.,
-                Auto => true,
+                Factor(bits) | Rem(bits) => {
+                    f32::from_bits(bits).is_finite() && f32::from_bits(bits) >= 0.
+                }
+                Auto | Math(1..) => true,
                 _ => false,
             },
+            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
+                if matches!(v, ControllerMargin(0..)) =>
+            {
+                true
+            }
             Self::TOP
             | Self::RIGHT
             | Self::BOTTOM
@@ -286,6 +314,7 @@ impl StylePropId {
             | Self::PAD_LEFT => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_))
             }
+            Self::FONT_SIZE if matches!(v, Math(1..)) => true,
             Self::BORDER | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Rem(_))
             }
@@ -298,6 +327,7 @@ impl StylePropId {
             }
             p if p.border_style_side().is_some() => matches!(v, Keyword(0..=5)),
             Self::ALIGN_SELF => matches!(v, Keyword(0..=8)),
+            Self::JUSTIFY_ITEMS => matches!(v, Keyword(1..=8)),
             Self::OVERFLOW_X | Self::OVERFLOW_Y => matches!(v, Keyword(0..=4)),
             Self::WRAP => matches!(v, Keyword(0..=2)),
             Self::ALIGN => matches!(v, Align(_)),
@@ -366,6 +396,8 @@ pub struct InsetLength {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleValue {
     Length(i32),
+    /// A grouped list’s first-section or card margin with the column’s unmounted fallback.
+    ControllerMargin(i32),
     Percent(i32),
     Auto,
     Color(u32),
@@ -395,8 +427,12 @@ pub enum StyleValue {
     AutoRatio([u32; 2]),
     /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
     Math(u32),
+    /// A linked size or position calculation with one finite px input (little-endian f64).
+    MathPx(u16, [u8; 8]),
     /// Root-font-relative length (`rem`), stored as `f32` bits.
     Rem(u32),
+    /// Index into the schema's lengths at each body size.
+    LengthRamp(u8),
     /// Packed numeric CSS grid placement `[start, end]`: top 2 bits tag (`0=Auto, 1=Line(i16), 2=Span(u16)`).
     GridPlacement([u32; 2]),
 }
@@ -984,8 +1020,7 @@ pub struct ComputedStyle {
     pub flex_basis: StyleValue,
     written: u64,
     pub(crate) inherits: u16,
-    /// Whether the size starts from a named style, which is read at the session's body:
-    /// the box depends on the body wherever it is mounted.
+    /// Named styles and root-relative lengths read the body even under a fixed font.
     pub(crate) named: bool,
     inset_hidden: bool,
     tokens: Vec<(u16, Option<StyleValue>)>,
@@ -1034,7 +1069,7 @@ impl Default for ComputedStyle {
         }
     }
 }
-pub(crate) const DISPLAY_SCALE_READ: u8 = 1 << 4;
+pub(crate) const DISPLAY_SCALE_READ: u8 = 1 << 6;
 const INSETS_READ: StylePropId = StylePropId(0x7fff);
 const GRID_REM: StylePropId = StylePropId(0x7ffe);
 
@@ -1045,6 +1080,17 @@ impl ComputedStyle {
             _ => 0,
         }
     }
+    /// Padding that uses its own edge's window inset, in layout units.
+    pub fn window_inset_padding(&self) -> [i32; 4] {
+        let Some(StyleValue::Keyword(mask)) = self.extension(INSETS_READ) else {
+            return [0; 4];
+        };
+        core::array::from_fn(|edge| match self.padding[edge] {
+            StyleValue::Length(units) if mask & (1 << (8 + edge)) != 0 => units,
+            _ => 0,
+        })
+    }
+
     pub fn painted_border(&self) -> [f32; 4] {
         core::array::from_fn(|i| {
             if self.border_style[i] >= 2 {
@@ -1150,7 +1196,9 @@ impl ComputedStyle {
             && self.shrink_bits == other.shrink_bits
             && self.grow_bits == other.grow_bits
             && self.flex_basis == other.flex_basis
+            && self.extension(StylePropId::SAFE_AREA) == other.extension(StylePropId::SAFE_AREA)
             && self.grid_columns() == other.grid_columns()
+            && self.justify_items() == other.justify_items()
             && self.grid_column() == other.grid_column()
             && self.grid_row() == other.grid_row()
             && self.grid_rem().to_bits() == other.grid_rem().to_bits()
@@ -1201,34 +1249,6 @@ impl ComputedStyle {
                 (true, Some([f32::from_bits(w), f32::from_bits(h)]))
             }
             _ => (true, None),
-        }
-    }
-
-    pub fn grid_columns(&self) -> Option<u32> {
-        match self.extension(StylePropId::GRID_COLUMNS) {
-            Some(StyleValue::GridColumns(id)) => Some(id),
-            _ => None,
-        }
-    }
-
-    pub fn grid_column(&self) -> Option<[u32; 2]> {
-        match self.extension(StylePropId::GRID_COLUMN) {
-            Some(StyleValue::GridPlacement(pair)) => Some(pair),
-            _ => None,
-        }
-    }
-
-    pub fn grid_row(&self) -> Option<[u32; 2]> {
-        match self.extension(StylePropId::GRID_ROW) {
-            Some(StyleValue::GridPlacement(pair)) => Some(pair),
-            _ => None,
-        }
-    }
-
-    pub fn grid_rem(&self) -> f32 {
-        match self.extension(GRID_REM) {
-            Some(StyleValue::Points(bits)) => f32::from_bits(bits),
-            _ => 16.,
         }
     }
 
@@ -1414,12 +1434,14 @@ impl ComputedStyle {
                 self.text.start.weight = k;
                 self.text.presence |= 8;
             }
+            (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {
                 self.set_extension(p, StyleValue::Factor(bits))?;
             }
             (
                 P::GRID_COLUMNS
+                | P::JUSTIFY_ITEMS
                 | P::GRID_COLUMN
                 | P::GRID_ROW
                 | P::LETTER_SPACING
@@ -1428,7 +1450,9 @@ impl ComputedStyle {
                 | P::TEXT_OVERFLOW
                 | P::TEXT_DECORATION
                 | P::POINTER_EVENTS
+                | P::SCROLLBAR_WIDTH
                 | P::SCROLL_SNAP_TYPE
+                | P::SAFE_AREA
                 | P::SCROLL_SNAP_ALIGN
                 | P::ASPECT_RATIO
                 | P::OVERFLOW_WRAP

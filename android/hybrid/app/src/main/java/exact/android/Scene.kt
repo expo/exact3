@@ -7,6 +7,8 @@ import android.graphics.RenderNode
 import android.text.StaticLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 const val KIND_BOX = 0
@@ -17,6 +19,8 @@ const val KIND_FIELD = 4
 const val KIND_SCROLL = 5
 const val KIND_IMAGE = 6
 const val KIND_VIDEO = 7
+const val KIND_SVG = 8
+const val VECTOR_TAIL_MAGIC = 0x45585643
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -38,6 +42,32 @@ const val FLAG_AX_EXPANDED = 1 shl 23
 const val FLAG_AX_HIDDEN = 1 shl 24
 const val FLAG_COVERED = 1 shl 25
 const val FLAG_DIALOG_ROOT = 1 shl 26
+const val FLAG_AX_LIVE_POLITE = 1 shl 27
+const val FLAG_AX_LIVE_ASSERTIVE = 1 shl 28
+const val FLAG_AX_LIVE_OFF = FLAG_AX_LIVE_POLITE or FLAG_AX_LIVE_ASSERTIVE
+const val FLAG_AX_INVALID = 1 shl 29
+const val FLAG_AX_VALUED = 1 shl 30
+const val FLAG_AX_COLLAPSED = 1 shl 31
+
+// Optional `AXVL` range-value tail magic (`"AXVL"`), range bound, and sheet presentation ordinal.
+const val AX_VALUE_TAIL_MAGIC = 0x4C565841
+const val AX_VALUE_MAX = 1_000_000
+const val PRESENTATION_SHEET = 1
+
+// Flags that affect HWUI canvas drawing so pure ARIA state flips do not dirty RenderNodes (P1).
+private const val VISUAL_FLAGS_MASK = FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT
+
+// Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
+// state-change events when accessibility services are active.
+const val AX_CHANGE_EXPANDED = 1 shl 0
+const val AX_CHANGE_INVALID = 1 shl 1
+const val AX_CHANGE_CHECKED = 1 shl 2
+const val AX_CHANGE_STATE = 1 shl 3
+const val AX_CHANGE_VALUE = 1 shl 4
+
+// Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
+const val OPAQUE_ALPHA_THRESHOLD = 0xF0
+const val OPAQUE_OPACITY_THRESHOLD = 0.99f
 
 // Maximum scene depth supported across Android traversals and ancestor walks,
 // matching the Contract parser's 256-level nesting ceiling.
@@ -51,10 +81,14 @@ const val ROLE_BUTTON = 3
 const val ROLE_TEXTBOX = 4
 const val ROLE_LIST = 5
 const val ROLE_IMAGE = 6
+const val ROLE_ALERT = 7
 const val ROLE_CHECKBOX = 15
 const val ROLE_COMBOBOX = 18
 const val ROLE_LINK = 39
 const val ROLE_LISTBOX = 40
+const val ROLE_LOG = 42
+const val ROLE_MENU = 47
+const val ROLE_MENUITEM = 49
 const val ROLE_MENUITEM_CHECKBOX = 50
 const val ROLE_MENUITEM_RADIO = 51
 const val ROLE_OPTION = 55
@@ -63,6 +97,7 @@ const val ROLE_RADIO = 58
 const val ROLE_SEARCHBOX = 66
 const val ROLE_SLIDER = 70
 const val ROLE_SPINBUTTON = 71
+const val ROLE_STATUS = 72
 const val ROLE_SWITCH = 77
 const val ROLE_TAB = 78
 const val ROLE_TABLIST = 80
@@ -83,21 +118,6 @@ const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
-
-data class SceneEntry(
-    val visit: Long,
-    val nodeId: Int,
-    val outlet: Int,
-    val colX: Float,
-    val colW: Float,
-    val order: Int,
-    val modalGroup: Int,
-    val column: Int,
-    val presentation: Int,
-    val selected: Boolean,
-    val backGuarded: Boolean,
-    val isPlaceholder: Boolean,
-)
 
 class SceneNode(var id: Int) {
     var generation: Int = 0
@@ -125,13 +145,16 @@ class SceneNode(var id: Int) {
     var radiusBL: Float = 0f
 
     var textColor: Int = 0
+    val hasTextColor: Boolean get() = (textFlags and 16) != 0
     var fontSize: Float = 0f
     var fontWeight: Int = 400
     var fontFamily: Int = 0
-    var italic: Boolean = false
+    var textFlags: Int = 0
+    val isPointerNone: Boolean get() = (textFlags and 32) != 0
+    val italic: Boolean get() = (textFlags and 2) != 0
     var lineHeight: Float = 0f
     var textAlign: Int = 0
-    var tabularNums: Boolean = false
+    val tabularNums: Boolean get() = (textFlags and 1) != 0
     var opacity: Float = 1f
     var objectFit: Int = FIT_FILL
 
@@ -146,6 +169,8 @@ class SceneNode(var id: Int) {
     var quietLo: Float = Float.POSITIVE_INFINITY
     var quietHi: Float = Float.NEGATIVE_INFINITY
     var inert: Boolean = false
+    var axValue: Int = 0
+    internal var lastApplyStamp: Int = 0
 
     var children: IntArray = EMPTY_INTS
     var text: String = ""
@@ -156,6 +181,8 @@ class SceneNode(var id: Int) {
     var hasFieldHints: Boolean = false
     var fieldHints: Int = 0
     var placeholderColor: Int = 0
+    internal var mountedAt = 0L
+    internal var motion: CanvasMotion? = null
     var gestureSpec: String = ""
     var gestureStyleMask: Int = 0
     var gestureAuthoredTx: Float = 0f
@@ -208,6 +235,13 @@ class SceneNode(var id: Int) {
     val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
     val isCovered: Boolean get() = (flags and FLAG_COVERED) != 0
     val isDialogRoot: Boolean get() = (flags and FLAG_DIALOG_ROOT) != 0
+    val isAxLiveOff: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_OFF
+    val isAxLivePolite: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_POLITE
+    val isAxLiveAssertive: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_ASSERTIVE
+    val isAxLive: Boolean get() = LiveRegionTracker.liveRegionModeOf(this) != 0
+    val isAxInvalid: Boolean get() = (flags and FLAG_AX_INVALID) != 0
+    val isAxValued: Boolean get() = (flags and FLAG_AX_VALUED) != 0
+    val isAxCollapsed: Boolean get() = (flags and FLAG_AX_COLLAPSED) != 0 && !isAxExpanded
     val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
@@ -220,14 +254,15 @@ class SceneNode(var id: Int) {
         bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
         radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
-        textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; italic = false; lineHeight = 0f
-        textAlign = 0; tabularNums = false; opacity = 1f; objectFit = FIT_FILL
+        textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; lineHeight = 0f
+        textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
         contentWidth = 0f; contentHeight = 0f
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
-        inert = false; children = EMPTY_INTS
+        inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
         hasFieldHints = false; fieldHints = 0; placeholderColor = 0
+        motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
         gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
@@ -242,36 +277,38 @@ class SceneNode(var id: Int) {
     }
 }
 
-class ReorderSlotMeta(
-    val rowNode: Int,
-    val logicalIndex: Int,
-    val key: String,
-)
-
-class ReorderListMeta(
-    val node: Int,
-    val listId: String,
-    val group: String,
-    val totalCount: Int,
-    val slots: ArrayList<ReorderSlotMeta> = ArrayList(16),
-)
-
-class ReorderHandleMeta(
-    val handleNode: Int,
-    val rowNode: Int,
-    val listNode: Int,
-    val disabled: Boolean,
+private class SavedScroll(
+    val gen: Int,
+    val x: Float,
+    val y: Float,
 )
 
 class SceneState {
+    internal val transforms = ExactTransforms()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
     val nodes = HashMap<Int, SceneNode>(512)
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     val editableIds = HashSet<Int>(8)
+    private var _liveRegionIds: HashSet<Int>? = null
+    private var _axTouchedIds: HashSet<Int>? = null
+    private var _axStateChanged: HashMap<Int, Int>? = null
+    /** Node IDs with an active live-region mode (`isAxLive == true`), allocated lazily when accessibility is active (P9). */
+    val liveRegionIds: Set<Int> get() = _liveRegionIds ?: emptySet()
+    /** Node IDs touched in the latest delta; populated only when [trackAccessibilityChanges] is enabled. */
+    val axTouchedIds: Set<Int> get() = _axTouchedIds ?: emptySet()
+    /** Per-node `AX_CHANGE_*` bitmask for incremental state transitions; populated only when accessibility is enabled. */
+    val axStateChanged: Map<Int, Int> get() = _axStateChanged ?: emptyMap()
+    /** Whether structural, visibility, opacity-cover, or live-membership topology changed in the latest delta. */
+    var axTopologyChanged: Boolean = true
+    /** Monotonic counter incremented on every tracked [applyDelta] / [resetOnDecodeFailure] to fence state-change events. */
+    var axDeltaSeq: Long = 0L
+    /** Enabled lazily while Android accessibility services are active so disabled sessions skip delta bookkeeping. */
+    var trackAccessibilityChanges: Boolean = false
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
+    internal val motionIds = HashSet<Int>()
     val gestureNodeIds = HashSet<Int>(8)
     val gestureAncestors = HashSet<Int>(32)
     val reorderLists = ArrayList<ReorderListMeta>(4)
@@ -287,10 +324,17 @@ class SceneState {
     var videoClearHook: ((Boolean) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null
     var dialogClearHook: (() -> Unit)? = null
+    var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
+    var vectorClearHook: (() -> Unit)? = null
+    var vectorRemoveHook: ((Int) -> Unit)? = null
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)
+    private var applyStamp: Int = 0
+    private val utf8Decoder = StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
 
     private fun obtainNode(id: Int): SceneNode {
         val last = nodePool.size - 1
@@ -314,6 +358,10 @@ class SceneState {
         entryByNode.clear()
         dirtyVisual.clear()
         dirtyPos.clear()
+        _axTouchedIds?.clear()
+        _axStateChanged?.clear()
+        axTopologyChanged = true
+        if (trackAccessibilityChanges) axDeltaSeq++
         clearNodes(hardReset = true)
         editableChanged = true
         gesturesChanged = true
@@ -326,8 +374,10 @@ class SceneState {
         nodes.clear()
         imageNodesByUrl.clear()
         editableIds.clear()
+        _liveRegionIds?.clear()
         scrollableIds.clear()
         scrollAncestors.clear()
+        motionIds.clear()
         gestureNodeIds.clear()
         gestureAncestors.clear()
         reorderLists.clear()
@@ -335,6 +385,8 @@ class SceneState {
         tier2.clear()
         videoClearHook?.invoke(hardReset)
         dialogClearHook?.invoke()
+        vectorClearHook?.invoke()
+        transforms.clear()
     }
 
     fun applyDelta(bytes: ByteArray) {
@@ -344,29 +396,63 @@ class SceneState {
         val whole = buf.get().toInt() != 0
 
         val rootCount = buf.int
+        check(rootCount >= 0 && rootCount <= buf.remaining() / 4) {
+            "invalid root count $rootCount (remaining=${buf.remaining()})"
+        }
+        val oldRoots = roots
         roots = IntArray(rootCount) { buf.int }
 
         val removedCount = buf.int
+        check(removedCount >= 0 && removedCount <= buf.remaining() / 4) {
+            "invalid removed count $removedCount (remaining=${buf.remaining()})"
+        }
         val removedIds = IntArray(removedCount) { buf.int }
 
         val renewedCount = buf.int
+        check(renewedCount >= 0 && renewedCount <= buf.remaining() / 4) {
+            "invalid renewed count $renewedCount (remaining=${buf.remaining()})"
+        }
         val renewedIds = IntArray(renewedCount) { buf.int }
 
         editableChanged = whole
         gesturesChanged = whole
         var scrollableTopologyChanged = whole
         var parentsChanged = removedCount != 0
+        val trackAx = trackAccessibilityChanges
+        val touchedIds = if (trackAx) (_axTouchedIds ?: HashSet<Int>(16).also { _axTouchedIds = it }) else null
+        val stateChanged = if (trackAx) (_axStateChanged ?: HashMap<Int, Int>(8).also { _axStateChanged = it }) else null
+        if (trackAx) axDeltaSeq++
+        if (touchedIds != null && touchedIds.isNotEmpty()) touchedIds.clear()
+        if (stateChanged != null && stateChanged.isNotEmpty()) stateChanged.clear()
+        axTopologyChanged = !trackAx || whole || removedCount != 0 || !oldRoots.contentEquals(roots)
 
+        var savedScrolls: HashMap<Int, SavedScroll>? = null
         if (whole) {
+            if (scrollableIds.isNotEmpty()) {
+                val renewedSet = if (renewedIds.isNotEmpty()) renewedIds.toHashSet() else null
+                for (sid in scrollableIds) {
+                    if (renewedSet != null && renewedSet.contains(sid)) continue
+                    val prev = nodes[sid] ?: continue
+                    if (prev.scrollX != 0f || prev.scrollY != 0f) {
+                        val map = savedScrolls ?: HashMap<Int, SavedScroll>(scrollableIds.size).also { savedScrolls = it }
+                        map[sid] = SavedScroll(prev.generation, prev.scrollX, prev.scrollY)
+                    }
+                }
+            }
             clearNodes(hardReset = false)
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
+                vectorRemoveHook?.invoke(id)
+                if (transforms.removeNode(id)) gesturesChanged = true
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
+                if (trackAx) _liveRegionIds?.remove(id)
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
+                if (motionIds.remove(id)) gesturesChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
                 if (old != null) {
+                    if (touchedIds != null && old.parentId != 0) touchedIds.add(old.parentId)
                     if (old.imageUrl.isNotEmpty()) {
                         val set = imageNodesByUrl[old.imageUrl]
                         if (set != null) {
@@ -386,6 +472,9 @@ class SceneState {
             val node = nodes[id]
             if (node != null) {
                 if (node.isScrollable) {
+                    if (trackAx && (node.scrollX != 0f || node.scrollY != 0f)) {
+                        axTopologyChanged = true
+                    }
                     node.scrollX = 0f
                     node.scrollY = 0f
                 }
@@ -395,19 +484,41 @@ class SceneState {
         }
 
         val nodeCount = buf.int
+        check(nodeCount >= 0 && nodeCount <= buf.remaining() / 5) {
+            "invalid node count $nodeCount (remaining=${buf.remaining()})"
+        }
+        var expectedValuedIds: HashSet<Int>? = null
+        var valuedPrev: HashMap<Int, Int>? = null
+        var stamp = 0
+        if (nodeCount > 1) {
+            if (applyStamp == Int.MAX_VALUE) {
+                for (existingNode in nodes.values) existingNode.lastApplyStamp = 0
+                applyStamp = 0
+            }
+            stamp = ++applyStamp
+        }
         for (i in 0 until nodeCount) {
             val id = buf.int
             val mask = buf.get().toInt() and 0xFF
             val existing = nodes[id]
             val isNew = existing == null
+            if (stamp != 0 && existing != null) {
+                check(existing.lastApplyStamp != stamp) { "duplicate node record $id in delta" }
+            }
             check(!isNew || (mask and MASK_GEOM) != 0) {
                 "unknown partial node $id arrived without MASK_GEOM (mask=$mask)"
             }
             val node = existing ?: obtainNode(id).also { nodes[id] = it }
+            if (stamp != 0) node.lastApplyStamp = stamp
 
+            val oldGen = node.generation
+            val oldExposable = if (touchedIds != null && !isNew) CanvasAccessibility.isExposableNode(node) else false
+            val oldExpandedState = if (stateChanged != null && !isNew) CanvasAccessibility.expandedStateOf(node) else 0
             val oldKind = node.kind
+            val oldRole = node.role
             val oldFlags = node.flags
             val oldParent = node.parentId
+            val oldAxValue = node.axValue
             val oldX = node.x
             val oldY = node.y
             val oldW = node.width
@@ -429,10 +540,9 @@ class SceneState {
             val oldFontSize = node.fontSize
             val oldFontWeight = node.fontWeight
             val oldFontFamily = node.fontFamily
-            val oldItalic = node.italic
+            val oldTextFlags = node.textFlags
             val oldLineHeight = node.lineHeight
             val oldTextAlign = node.textAlign
-            val oldTabular = node.tabularNums
             val oldOpacity = node.opacity
             val oldObjectFit = node.objectFit
             val oldClipEnabled = node.clipEnabled
@@ -446,16 +556,67 @@ class SceneState {
             val oldUrl = node.imageUrl
 
             if ((mask and MASK_GEOM) != 0) {
-                node.generation = buf.int
+                val nextGeneration = buf.int
+                if (isNew || node.generation != nextGeneration) node.mountedAt = revision
+                if (node.generation != nextGeneration && id in gestureNodeIds) gesturesChanged = true
+                node.generation = nextGeneration
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
                 node.flags = buf.int
+                check((node.flags and (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) != (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) {
+                    "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node $id"
+                }
                 node.parentId = buf.int
                 node.x = buf.float
                 node.y = buf.float
                 node.width = buf.float
                 node.height = buf.float
                 node.inert = buf.get().toInt() != 0
+                if ((node.flags and FLAG_AX_VALUED) != 0) {
+                    (expectedValuedIds ?: HashSet<Int>(4).also { expectedValuedIds = it }).add(id)
+                    if (trackAx && !isNew && oldGen == node.generation) {
+                        (valuedPrev ?: HashMap<Int, Int>(4).also { valuedPrev = it })[id] = oldAxValue
+                    }
+                } else {
+                    node.axValue = 0
+                }
+                if (trackAx) {
+                    val liveMembershipChanged = if (node.isAxLive) {
+                        (_liveRegionIds ?: HashSet<Int>(4).also { _liveRegionIds = it }).add(id)
+                    } else if (_liveRegionIds?.isNotEmpty() == true) {
+                        _liveRegionIds!!.remove(id)
+                    } else {
+                        false
+                    }
+                    if (liveMembershipChanged) {
+                        axTopologyChanged = true
+                    }
+                }
+                if (stateChanged != null && !isNew && oldGen == node.generation) {
+                    var axBits = 0
+                    if (oldExpandedState != CanvasAccessibility.expandedStateOf(node)) {
+                        axBits = axBits or AX_CHANGE_EXPANDED
+                    }
+                    if (((oldFlags and FLAG_AX_INVALID) != 0) != node.isAxInvalid) {
+                        axBits = axBits or AX_CHANGE_INVALID
+                    }
+                    if (((oldFlags and FLAG_AX_CHECKED) != 0) != node.isAxChecked) {
+                        axBits = axBits or AX_CHANGE_CHECKED
+                    }
+                    if (((oldFlags and FLAG_AX_SELECTED) != 0) != node.isAxSelected ||
+                        ((oldFlags and FLAG_AX_PRESSED) != 0) != node.isAxPressed
+                    ) {
+                        axBits = axBits or AX_CHANGE_STATE
+                    }
+                    val oldValued = (oldFlags and FLAG_AX_VALUED) != 0
+                    if (oldValued != node.isAxValued ||
+                        (!node.isAxValued && oldAxValue != 0) ||
+                        (!(oldValued && node.isAxValued) && (oldRole == ROLE_PROGRESSBAR) != (node.role == ROLE_PROGRESSBAR))
+                    ) {
+                        axBits = axBits or AX_CHANGE_VALUE
+                    }
+                    if (axBits != 0) stateChanged[id] = axBits
+                }
             }
 
             if ((mask and MASK_PAINT) != 0) {
@@ -480,9 +641,7 @@ class SceneState {
                 node.fontWeight = buf.short.toInt() and 0xFFFF
                 node.lineHeight = buf.float
                 node.textAlign = buf.get().toInt() and 0xFF
-                val textFlags = buf.get().toInt() and 0xFF
-                node.tabularNums = (textFlags and 1) != 0
-                node.italic = (textFlags and 2) != 0
+                node.textFlags = buf.get().toInt() and 0xFF
                 node.opacity = buf.float
                 node.objectFit = buf.get().toInt() and 0xFF
                 node.fontFamily = buf.short.toInt() and 0xFFFF
@@ -506,6 +665,9 @@ class SceneState {
             var childrenChanged = isNew
             if ((mask and MASK_CHILDREN) != 0) {
                 val childCount = buf.int
+                check(childCount >= 0 && childCount <= buf.remaining() / 4) {
+                    "invalid child count $childCount for node $id (remaining=${buf.remaining()})"
+                }
                 val newChildren = if (childCount == 0) {
                     SceneNode.EMPTY_INTS
                 } else {
@@ -544,11 +706,53 @@ class SceneState {
             } else if (editableIds.remove(id)) {
                 editableChanged = true
             }
+            if (touchedIds != null) {
+                val opacityChanged = oldOpacity != node.opacity
+                if ((mask and (MASK_GEOM or MASK_CHILDREN or MASK_TEXT_STR or MASK_META_STR or MASK_CLIP or MASK_SCROLL)) != 0 ||
+                    opacityChanged
+                ) {
+                    touchedIds.add(id)
+                }
+                if (!axTopologyChanged && (
+                    isNew ||
+                        oldGen != node.generation ||
+                        oldExposable != CanvasAccessibility.isExposableNode(node) ||
+                        oldParent != node.parentId ||
+                        oldInert != node.inert ||
+                        ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS)) != 0 ||
+                        opacityChanged ||
+                        ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
+                        oldX != node.x ||
+                        oldY != node.y ||
+                        oldW != node.width ||
+                        oldH != node.height ||
+                        oldClipEnabled != node.clipEnabled ||
+                        oldClipX != node.clipX ||
+                        oldClipY != node.clipY ||
+                        oldClipW != node.clipW ||
+                        oldClipH != node.clipH ||
+                        childrenChanged
+                    )
+                ) {
+                    axTopologyChanged = true
+                }
+            }
             if (oldParent != node.parentId) parentsChanged = true
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
+                savedScrolls?.get(id)?.let { saved ->
+                    if (saved.gen == node.generation) {
+                        node.scrollX = saved.x
+                        node.scrollY = saved.y
+                    }
+                }
+                val prevScrollX = node.scrollX
+                val prevScrollY = node.scrollY
                 node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
                 node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
+                if (trackAx && (node.scrollX != prevScrollX || node.scrollY != prevScrollY)) {
+                    axTopologyChanged = true
+                }
             } else if (scrollableIds.remove(id)) {
                 scrollableTopologyChanged = true
             } else if (oldParent != node.parentId && scrollAncestors.contains(id)) {
@@ -556,14 +760,14 @@ class SceneState {
             }
 
             if (isNew ||
+                (INLINE_PARAGRAPHS && childrenChanged && node.kind == KIND_TEXT) ||
                 oldText != node.text ||
                 oldFontSize != node.fontSize ||
                 oldFontWeight != node.fontWeight ||
                 oldFontFamily != node.fontFamily ||
-                oldItalic != node.italic ||
+                oldTextFlags != node.textFlags ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign ||
-                oldTabular != node.tabularNums ||
                 oldTextColor != node.textColor ||
                 oldW != node.width
             ) {
@@ -591,7 +795,7 @@ class SceneState {
 
             val visualChanged = isNew ||
                 oldKind != node.kind ||
-                oldFlags != node.flags ||
+                ((oldFlags xor node.flags) and VISUAL_FLAGS_MASK) != 0 ||
                 oldW != node.width ||
                 oldH != node.height ||
                 oldBg != node.bgColor ||
@@ -611,10 +815,9 @@ class SceneState {
                 oldFontSize != node.fontSize ||
                 oldFontWeight != node.fontWeight ||
                 oldFontFamily != node.fontFamily ||
-                oldItalic != node.italic ||
+                oldTextFlags != node.textFlags ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign ||
-                oldTabular != node.tabularNums ||
                 oldOpacity != node.opacity ||
                 oldObjectFit != node.objectFit ||
                 oldClipEnabled != node.clipEnabled ||
@@ -655,112 +858,132 @@ class SceneState {
             }
         }
 
-        if (buf.remaining() >= 4) {
-            val gestureCount = buf.int
-            for (i in 0 until gestureCount) {
-                val gid = buf.int
-                val spec = readUtf8(buf)
-                val node = nodes[gid] ?: continue
-                val changed = if (spec.isEmpty()) gestureNodeIds.remove(gid) else gestureNodeIds.add(gid)
-                if (changed || node.gestureSpec != spec) {
-                    node.gestureSpec = spec
-                    gesturesChanged = true
-                }
-            }
+        readMotion(buf)
+        if (motionIds.isNotEmpty() && (nodeCount > 0 || removedCount > 0)) gesturesChanged = true
+        check(buf.remaining() >= 4) { "truncated gesture count" }
+        val gestureCount = buf.int
+        check(gestureCount >= 0 && gestureCount <= buf.remaining() / 8) {
+            "invalid gesture count $gestureCount (remaining=${buf.remaining()})"
         }
-        if (buf.remaining() >= 4) {
-            val removedGestureCount = buf.int
-            for (i in 0 until removedGestureCount) {
-                val gid = buf.int
-                nodes[gid]?.gestureSpec = ""
-                if (gestureNodeIds.remove(gid)) gesturesChanged = true
-            }
-        }
-        if (buf.remaining() >= 4) {
-            val styleCount = buf.int
-            for (i in 0 until styleCount) {
-                val gid = buf.int
-                val smask = buf.get().toInt() and 0xFF
-                val tx = buf.float
-                val ty = buf.float
-                val sc = buf.float
-                val rot = buf.float
-                val op = buf.float
-                val h = buf.float
-                val node = nodes[gid]
-                if (node != null) {
-                    node.gestureStyleMask = smask
-                    node.gestureAuthoredTx = tx
-                    node.gestureAuthoredTy = ty
-                    node.gestureAuthoredScale = sc
-                    node.gestureAuthoredRot = rot
-                    node.gestureAuthoredOpacity = op
-                    node.gestureAuthoredHeight = h
-                    gesturesChanged = true
-                }
-            }
-        }
-        if (buf.remaining() >= 4) {
-            val hadReorder = reorderLists.isNotEmpty() || reorderHandles.isNotEmpty()
-            for (h in reorderHandles) {
-                nodes[h.handleNode]?.let {
-                    it.isReorderHandle = false
-                    it.reorderHandleDisabled = false
-                    it.reorderRowNode = 0
-                    it.reorderListNode = 0
-                }
-            }
-            reorderLists.clear()
-            reorderHandles.clear()
-            val reorderCount = buf.int
-            val listsByNode = HashMap<Int, ReorderListMeta>(4)
-            val pendingSlots = ArrayList<Pair<Int, ReorderSlotMeta>>(32)
-            for (i in 0 until reorderCount) {
-                val nodeId = buf.int
-                val role = buf.get().toInt() and 0xFF
-                val flags = buf.get().toInt() and 0xFF
-                val parentList = buf.int
-                val rowNode = buf.int
-                val index = buf.int
-                val idLen = buf.int
-                val text = readUtf8(buf)
-                when (role) {
-                    0 -> {
-                        val rawBytes = text.toByteArray(StandardCharsets.UTF_8)
-                        val split = idLen.coerceIn(0, rawBytes.size)
-                        val lid = String(rawBytes, 0, split, StandardCharsets.UTF_8)
-                        val grp = String(rawBytes, split, rawBytes.size - split, StandardCharsets.UTF_8)
-                        val meta = ReorderListMeta(nodeId, lid, grp, index)
-                        reorderLists.add(meta)
-                        listsByNode[nodeId] = meta
-                    }
-                    1 -> {
-                        pendingSlots.add(parentList to ReorderSlotMeta(rowNode, index, text))
-                    }
-                    2 -> {
-                        val disabled = flags != 0
-                        reorderHandles.add(ReorderHandleMeta(nodeId, rowNode, parentList, disabled))
-                        nodes[nodeId]?.let {
-                            it.isReorderHandle = true
-                            it.reorderHandleDisabled = disabled
-                            it.reorderRowNode = rowNode
-                            it.reorderListNode = parentList
-                        }
-                    }
-                }
-            }
-            for ((parentList, slot) in pendingSlots) {
-                listsByNode[parentList]?.slots?.add(slot)
-            }
-            for (list in reorderLists) {
-                list.slots.sortBy { it.logicalIndex }
-            }
-            if (hadReorder || reorderLists.isNotEmpty() || reorderHandles.isNotEmpty()) {
+        for (i in 0 until gestureCount) {
+            val gid = buf.int
+            val spec = readUtf8(buf)
+            val node = nodes[gid] ?: continue
+            val changed = if (spec.isEmpty()) gestureNodeIds.remove(gid) else gestureNodeIds.add(gid)
+            if (changed || node.gestureSpec != spec) {
+                node.gestureSpec = spec
                 gesturesChanged = true
+            }
+        }
+        check(buf.remaining() >= 4) { "truncated removed gesture count" }
+        val removedGestureCount = buf.int
+        check(removedGestureCount >= 0 && removedGestureCount <= buf.remaining() / 4) {
+            "invalid removed gesture count $removedGestureCount (remaining=${buf.remaining()})"
+        }
+        for (i in 0 until removedGestureCount) {
+            val gid = buf.int
+            nodes[gid]?.gestureSpec = ""
+            if (gestureNodeIds.remove(gid)) gesturesChanged = true
+        }
+        readGestureStyles(buf)
+        check(buf.remaining() >= 4) { "truncated reorder count" }
+        val hadReorder = reorderLists.isNotEmpty() || reorderHandles.isNotEmpty()
+        val prevHandleIds: IntArray? = if (trackAx && !axTopologyChanged && reorderHandles.isNotEmpty()) {
+            IntArray(reorderHandles.size) { reorderHandles[it].handleNode }
+        } else {
+            null
+        }
+        for (h in reorderHandles) {
+            nodes[h.handleNode]?.let {
+                it.isReorderHandle = false
+                it.reorderHandleDisabled = false
+                it.reorderRowNode = 0
+                it.reorderListNode = 0
+            }
+        }
+        reorderLists.clear()
+        reorderHandles.clear()
+        val reorderCount = buf.int
+        check(reorderCount >= 0 && reorderCount <= buf.remaining() / 26) {
+            "invalid reorder count $reorderCount (remaining=${buf.remaining()})"
+        }
+        val listsByNode = HashMap<Int, ReorderListMeta>(4)
+        val pendingSlots = ArrayList<Pair<Int, ReorderSlotMeta>>(32)
+        for (i in 0 until reorderCount) {
+            val nodeId = buf.int
+            val role = buf.get().toInt() and 0xFF
+            val flags = buf.get().toInt() and 0xFF
+            val parentList = buf.int
+            val rowNode = buf.int
+            val index = buf.int
+            val idLen = buf.int
+            when (role) {
+                0 -> {
+                    val rawLen = buf.int
+                    check(rawLen >= 0 && rawLen <= buf.remaining()) {
+                        "invalid reorder UTF-8 length $rawLen (remaining=${buf.remaining()})"
+                    }
+                    check(idLen in 0..rawLen) {
+                        "invalid reorder idLen $idLen for payload length $rawLen"
+                    }
+                    val start = buf.position()
+                    buf.position(start + rawLen)
+                    val arr = buf.array()
+                    val base = buf.arrayOffset() + start
+                    val lid = decodeStrictUtf8(arr, base, idLen)
+                    val grp = decodeStrictUtf8(arr, base + idLen, rawLen - idLen)
+                    val meta = ReorderListMeta(nodeId, lid, grp, index)
+                    reorderLists.add(meta)
+                    listsByNode[nodeId] = meta
+                }
+                1 -> {
+                    val text = readUtf8(buf)
+                    pendingSlots.add(parentList to ReorderSlotMeta(rowNode, index, text))
+                }
+                2 -> {
+                    readUtf8(buf)
+                    val disabled = flags != 0
+                    reorderHandles.add(ReorderHandleMeta(nodeId, rowNode, parentList, disabled))
+                    nodes[nodeId]?.let {
+                        it.isReorderHandle = true
+                        it.reorderHandleDisabled = disabled
+                        it.reorderRowNode = rowNode
+                        it.reorderListNode = parentList
+                    }
+                }
+                else -> throw IllegalStateException("unexpected reorder role $role")
+            }
+        }
+        for ((parentList, slot) in pendingSlots) {
+            listsByNode[parentList]?.slots?.add(slot)
+        }
+        for (list in reorderLists) {
+            list.slots.sortBy { it.logicalIndex }
+        }
+        if (hadReorder || reorderLists.isNotEmpty() || reorderHandles.isNotEmpty()) {
+            gesturesChanged = true
+        }
+        if (trackAx && !axTopologyChanged) {
+            if (prevHandleIds == null) {
+                if (reorderHandles.isNotEmpty()) axTopologyChanged = true
+            } else if (prevHandleIds.size != reorderHandles.size) {
+                axTopologyChanged = true
+            } else {
+                for (i in prevHandleIds.indices) {
+                    if (prevHandleIds[i] != reorderHandles[i].handleNode) {
+                        axTopologyChanged = true
+                        break
+                    }
+                }
             }
         }
         if (gesturesChanged) gesturesVersion++
         if (gesturesChanged || parentsChanged) rebuildGestureAncestors()
+        val oldEntries: ArrayList<SceneEntry>? = if (trackAx && !axTopologyChanged && entries.isNotEmpty()) {
+            ArrayList(entries)
+        } else {
+            null
+        }
         entries.clear()
         entryByNode.clear()
         if (buf.remaining() >= 4) {
@@ -797,6 +1020,8 @@ class SceneState {
                         selected = (flags and 1) != 0,
                         backGuarded = (flags and 2) != 0,
                         isPlaceholder = (flags and 4) != 0,
+                        isBackTop = (flags and 8) != 0,
+                        isBackIncoming = (flags and 16) != 0,
                     )
                     entries.add(entry)
                     if (nodeId != 0) entryByNode[nodeId] = entry
@@ -806,9 +1031,57 @@ class SceneState {
             }
         }
         entriesChanged = true
+        if (trackAx && !axTopologyChanged) {
+            if (oldEntries == null) {
+                if (entries.isNotEmpty()) axTopologyChanged = true
+            } else if (oldEntries != entries) {
+                axTopologyChanged = true
+            }
+        }
+        var decodedValuedCount = 0
+        if (buf.remaining() >= 4) {
+            val pos = buf.position()
+            val magic = buf.int
+            if (magic == AX_VALUE_TAIL_MAGIC) {
+                check(buf.remaining() >= 4) { "truncated AXVL tail count" }
+                val count = buf.int
+                check(count > 0 && count <= buf.remaining() / 8) {
+                    "invalid AXVL count $count (remaining=${buf.remaining()})"
+                }
+                val expected = expectedValuedIds
+                check(expected != null && count == expected.size) {
+                    "AXVL count $count does not match valued nodes ${expected?.size ?: 0}"
+                }
+                val seen = HashSet<Int>(count)
+                for (i in 0 until count) {
+                    val vid = buf.int
+                    val value = buf.int
+                    check(value in 0..AX_VALUE_MAX) { "invalid axValue $value for node $vid" }
+                    check(expected.contains(vid) && seen.add(vid)) {
+                        "unexpected or duplicate AXVL node $vid"
+                    }
+                    val vnode = nodes[vid]
+                    check(vnode != null) { "missing node $vid for AXVL entry" }
+                    vnode.axValue = value
+                    val prevVal = valuedPrev?.get(vid)
+                    if (prevVal != null && prevVal != value && stateChanged != null) {
+                        stateChanged[vid] = (stateChanged[vid] ?: 0) or AX_CHANGE_VALUE
+                    }
+                }
+                decodedValuedCount = count
+            } else {
+                buf.position(pos)
+            }
+        }
+        check(decodedValuedCount == (expectedValuedIds?.size ?: 0)) {
+            "missing AXVL tail for ${expectedValuedIds?.size ?: 0} valued nodes"
+        }
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
+        vectorTailHook?.invoke(buf) { nid -> markEnclosingRowDirty(nid) }
+        if (transforms.applyTail(buf, this)) rebuildGestureAncestors()
         dialogTailHook?.invoke(buf)
+        check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
     }
 
     private fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
@@ -822,6 +1095,11 @@ class SceneState {
     private fun rebuildGestureAncestors() {
         gestureAncestors.clear()
         for (gid in gestureNodeIds) markAncestors(gid)
+        transforms.forEachNodeId { markAncestors(it) }
+        for (id in motionIds) {
+            val m = nodes[id]?.motion ?: continue
+            if (m.hasTransform || m.kind != 0) markAncestors(id)
+        }
         for (list in reorderLists) {
             markAncestors(list.node)
             for (slot in list.slots) markAncestors(slot.rowNode)
@@ -830,27 +1108,86 @@ class SceneState {
     }
 
     /**
-     * Selected-tab root-aware API 33+ Predictive Back predicate (`LLP 1212.003` D3):
-     * enables interception only when the selected tab has depth > 1 real visits or an active
-     * modal, excluding inactive tabs (`!selected`) and `empty=` placeholder sentinels.
+     * Activate accessibility delta bookkeeping lazily when accessibility services turn on (P1/P9),
+     * populating [liveRegionIds] once from the current snapshot.
      */
-    fun predictiveBackEnabled(): Boolean {
-        var selectedReal = 0
-        for (i in 0 until entries.size) {
-            val e = entries[i]
-            if (!e.selected || e.isPlaceholder) continue
-            if (e.modalGroup != 0) return true
-            selectedReal++
-            if (selectedReal > 1) return true
+    fun enableAccessibilityTracking() {
+        if (trackAccessibilityChanges) return
+        trackAccessibilityChanges = true
+        _liveRegionIds?.clear()
+        for (node in nodes.values) {
+            if (node.isAxLive) {
+                (_liveRegionIds ?: HashSet<Int>(4).also { _liveRegionIds = it }).add(node.id)
+            }
+        }
+    }
+
+    /** Disable accessibility delta bookkeeping when accessibility services turn off (P1/P9). */
+    fun disableAccessibilityTracking() {
+        if (!trackAccessibilityChanges) return
+        trackAccessibilityChanges = false
+        _liveRegionIds = null
+        _axTouchedIds = null
+        _axStateChanged = null
+    }
+
+    /**
+     * True when `nodeId` or any logical ancestor up to the scene root carries `aria-hidden="true"`
+     * or `opacity <= 0`, independent of any `renderRootOverride` used for dialog/sheet geometry.
+     */
+    fun isEffectivelyAxHidden(nodeId: Int): Boolean {
+        var cur = nodes[nodeId]
+        var depth = 0
+        val maxSteps = nodes.size
+        while (cur != null) {
+            if (cur.isAxHidden || cur.opacity <= 0f) return true
+            val pid = cur.parentId
+            if (pid == 0) return false
+            if (pid == cur.id || depth >= maxSteps) return true
+            cur = nodes[pid]
+            depth++
         }
         return false
     }
+
+    /** True when any active route entry is a modal or sheet that may escape an inert ancestor. */
+    fun hasActiveModalEntry(): Boolean {
+        for (i in 0 until entries.size) {
+            val e = entries[i]
+            if (e.modalGroup != 0 || e.presentation == PRESENTATION_SHEET) return true
+        }
+        return false
+    }
+
+    /**
+     * Resolve the unique engine-authoritative poppable stack-top visit (`isBackTop`, from
+     * `CoreEngine::back_top_visit`, `P12`), excluding depth-1 roots/rooted modals, inactive tabs,
+     * `empty=` split placeholders, and `FLAG_DIALOG_ROOT` nodes. Returns `-1L` when none exists.
+     */
+    fun backTopVisit(): Long {
+        var top: SceneEntry? = null
+        for (i in 0 until entries.size) {
+            val e = entries[i]
+            if (!e.isBackTop) continue
+            if (top != null) return -1L
+            top = e
+        }
+        val entry = top ?: return -1L
+        if (!entry.selected || entry.isPlaceholder) return -1L
+        if (entry.nodeId != 0 && nodes[entry.nodeId]?.isDialogRoot == true) return -1L
+        return entry.visit
+    }
+
+    /** Engine-authoritative API 33+ Predictive Back registration predicate (`LLP 1212.003` D3). */
+    fun predictiveBackEnabled(): Boolean = backTopVisit() >= 0L
 
     fun markEnclosingRowDirty(startId: Int) {
         var cur = nodes[startId] ?: return
         var steps = 0
         while (steps < MAX_SCENE_DEPTH) {
             cur.renderDirty = true
+            // The paragraph owns the layout even when only one leaf changed.
+            if (INLINE_PARAGRAPHS && cur.kind == KIND_TEXT && cur.children.isNotEmpty()) cur.cachedLayout = null
             val pid = cur.parentId
             if (pid == 0) break
             val parent = nodes[pid] ?: break
@@ -860,20 +1197,109 @@ class SceneState {
         }
     }
 
-    fun descendantText(node: SceneNode, sb: StringBuilder) {
+    /** Native buttons own text and a symbol without separate layout boxes. */
+    class ButtonCaption {
+        val title = StringBuilder()
+        var face: SceneNode? = null
+        var symbol: SceneNode? = null
+        var leading = false
+    }
+
+    fun buttonCaption(node: SceneNode) = ButtonCaption().also {
+        collectText(node, it.title, it)
+    }
+
+    fun descendantText(
+        node: SceneNode,
+        sb: StringBuilder,
+        skipNestedLive: Boolean = false,
+        transformFor: ((Int) -> GestureController.TransformState?)? = null,
+    ) = collectText(node, sb, null, skipNestedLive, transformFor)
+
+    private fun collectText(
+        node: SceneNode, sb: StringBuilder, caption: ButtonCaption?,
+        skipNestedLive: Boolean = false,
+        transformFor: ((Int) -> GestureController.TransformState?)? = null,
+    ) {
         if (node.kind == KIND_FIELD || node.isEditable) return
-        if (node.text.isNotEmpty()) {
-            if (sb.isNotEmpty()) sb.append(' ')
-            sb.append(node.text)
-        }
-        for (cid in node.children) {
-            val child = nodes[cid] ?: continue
-            if (!child.inert) descendantText(child, sb)
+        // Inline runs share the paragraph start so they keep their authored spacing.
+        val stack = ArrayList<Pair<SceneNode, Int>>(16)
+        stack.add(node to sb.length)
+        var remaining = nodes.size.coerceAtLeast(1)
+        while (stack.isNotEmpty() && remaining-- > 0) {
+            val (part, start) = stack.removeAt(stack.lastIndex)
+            if (caption != null && caption.symbol == null && part.kind == KIND_IMAGE &&
+                part.imageUrl.startsWith("exact-vec:")) {
+                caption.symbol = part
+                caption.leading = sb.isEmpty()
+            }
+            val text = if (caption == null) part.text else part.text.trim()
+            val paragraphStart = if (start < 0) sb.length else start
+            if (text.isNotEmpty()) {
+                if (caption != null && caption.face == null) caption.face = part
+                if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
+                sb.append(text)
+            }
+            val children = part.children
+            for (i in children.lastIndex downTo 0) {
+                val child = nodes[children[i]] ?: continue
+                if (child.isCovered || child.isDialogRoot || child.kind == KIND_FIELD || child.isEditable) continue
+                if (caption != null) {
+                    if (child.width != 0f || child.height != 0f || child.opacity <= 0f) continue
+                } else {
+                    if (child.inert || child.isAxHidden) continue
+                    if (skipNestedLive && (child.isAxLive || child.isAxLiveOff)) continue
+                    if (child.opacity * (transformFor?.invoke(child.id)?.opacity ?: 1f) <= 0f) continue
+                }
+                stack.add(child to if (caption == null && part.kind == KIND_TEXT) paragraphStart else -1)
+            }
         }
     }
 
     /** The split column `id`'s entry is drawn in (its offset and width), or null. */
     fun columnOf(id: Int): SceneEntry? = entryByNode[id]?.takeIf { it.colW > 0f && it.modalGroup == 0 }
+
+    /** The visit identifier of the nearest enclosing `SceneEntry` for `nodeId`, or `0L` if unrouted. */
+    fun enclosingEntryVisit(nodeId: Int): Long {
+        var cur = nodeId
+        var depth = 0
+        val maxSteps = nodes.size
+        while (cur != 0) {
+            entryByNode[cur]?.let { return it.visit }
+            val pid = nodes[cur]?.parentId ?: 0
+            if (pid == 0 || pid == cur || depth >= maxSteps) break
+            cur = pid
+            depth++
+        }
+        return 0L
+    }
+
+    fun hasEntryVisit(visit: Long): Boolean {
+        if (visit == 0L) return false
+        for (i in 0 until entries.size) {
+            if (entries[i].visit == visit) return true
+        }
+        return false
+    }
+
+    fun isHiddenByCoverOrInert(nodeId: Int, rootOverride: Int = 0): Boolean {
+        var cur = nodeId
+        var depth = 0
+        val maxSteps = nodes.size
+        while (cur != 0) {
+            val n = nodes[cur] ?: return false
+            // Effective authored inertness (stopping at modal boundaries) is projected onto every
+            // node by Rust (`node.inert`), while `FLAG_COVERED` is set on the covered route root.
+            if (n.isCovered || (depth == 0 && n.inert)) return true
+            if (rootOverride != 0 && cur == rootOverride) break
+            val pid = n.parentId
+            if (pid == 0) return false
+            if (pid == cur || depth >= maxSteps) return true
+            cur = pid
+            depth++
+        }
+        return false
+    }
 
     /**
      * Whether a later opaque sibling of `id` or of one of its ancestors (or an opaque node
@@ -890,6 +1316,8 @@ class SceneState {
         transformFor: (Int) -> GestureController.TransformState? = { null },
         viewHeightDp: Float = 0f,
         rootOverride: Int = 0,
+        // Inert content still paints over a video, but cannot take accessibility focus.
+        forAccessibility: Boolean = false,
     ): Boolean {
         val chain = IntArray(MAX_SCENE_DEPTH)
         var depth = 0
@@ -902,12 +1330,13 @@ class SceneState {
         val matrices = arrayOfNulls<Matrix>(5)
         val parentMatrix = Matrix()
         var parentAlpha = 1f
+        val hasActiveModal = hasActiveModalEntry()
         val topIdx = depth - 1
         if (rootOverride != 0) {
             val rootNode = nodes[rootOverride] ?: return false
             if (chain[topIdx] != rootOverride) return false
             val rootColX = columnOf(rootOverride)?.colX ?: 0f
-            parentMatrix.preTranslate(-rootNode.x - rootColX, -rootNode.y)
+            parentMatrix.preTranslate(-rootNode.x - rootColX - transforms.dx(rootNode), -rootNode.y - transforms.dy(rootNode))
         }
         for (i in topIdx downTo 0) {
             val childId = chain[i]
@@ -932,14 +1361,14 @@ class SceneState {
                 ) {
                     continue
                 }
-                if (subtreeCovers(sib, matrices, parentMatrix, parentAlpha, l, t, r, b, 0, transformFor, viewHeightDp)) return true
+                if (subtreeCovers(sib, matrices, parentMatrix, parentAlpha, l, t, r, b, 0, 0, transformFor, viewHeightDp, hasActiveModal, forAccessibility)) return true
             }
             val cur = nodes[childId] ?: return false
             val gt = transformFor(childId)
-            val curH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else cur.height
+            val curH = gt.heightOr(cur.height)
             parentAlpha *= cur.opacity * (gt?.opacity ?: 1f)
             if (parentAlpha <= 0f) return false
-            parentMatrix.preTranslate(cur.x + (columnOf(childId)?.colX ?: 0f) + (gt?.tx ?: 0f), cur.y + (gt?.ty ?: 0f))
+            parentMatrix.preTranslate(cur.x + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f), cur.y + transforms.dy(cur) + (gt?.ty ?: 0f))
             if (gt != null) {
                 if (gt.rotateDeg != 0f) parentMatrix.preRotate(gt.rotateDeg, cur.width * 0.5f, curH * 0.5f)
                 if (gt.scale != 1f) parentMatrix.preScale(gt.scale, gt.scale, cur.width * 0.5f, curH * 0.5f)
@@ -985,20 +1414,30 @@ class SceneState {
         r: Float,
         b: Float,
         depth: Int,
+        nonInertDepth: Int,
         transformFor: (Int) -> GestureController.TransformState?,
         viewHeightDp: Float,
+        hasActiveModal: Boolean,
+        forAccessibility: Boolean,
     ): Boolean {
         val n = nodes[id] ?: return false
-        val solid = n.bgColor ushr 24 >= 0xF0
-        if (!solid && (n.children.isEmpty() || depth >= matrices.lastIndex)) return false
+        val skipInert = forAccessibility && n.inert
+        if (skipInert && !hasActiveModal) return false
+        val solid = !skipInert && (n.bgColor ushr 24 >= OPAQUE_ALPHA_THRESHOLD)
+        val canDescend = depth < nodes.size && (skipInert || nonInertDepth < matrices.lastIndex)
+        if (!solid && (n.children.isEmpty() || !canDescend)) return false
         val gt = transformFor(id)
         val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
-        val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else n.height
+        val effH = gt.heightOr(n.height)
         if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
         val column = columnOf(id)
-        val nodeMatrix = matrices[depth]?.apply { set(parentMatrix) }
-            ?: Matrix(parentMatrix).also { matrices[depth] = it }
-        nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), n.y + (gt?.ty ?: 0f))
+        val nodeMatrix = if (depth < matrices.size) {
+            matrices[depth]?.apply { set(parentMatrix) }
+                ?: Matrix(parentMatrix).also { matrices[depth] = it }
+        } else {
+            Matrix(parentMatrix)
+        }
+        nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + transforms.dx(n) + (gt?.tx ?: 0f), n.y + transforms.dy(n) + (gt?.ty ?: 0f))
         if (gt != null) {
             if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.width * 0.5f, effH * 0.5f)
             if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, n.width * 0.5f, effH * 0.5f)
@@ -1008,8 +1447,8 @@ class SceneState {
         ) {
             return false
         }
-        if (solid && effAlpha >= 0.99f && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
-        if (depth >= matrices.lastIndex) return false
+        if (solid && effAlpha >= OPAQUE_OPACITY_THRESHOLD && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
+        if (!canDescend) return false
         if (n.isScrollable && !rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 0f)) {
             return false
         }
@@ -1021,18 +1460,31 @@ class SceneState {
         if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
             nodeMatrix.preTranslate(-n.scrollX, -n.scrollY)
         }
+        val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
         for (c in n.children) {
-            if (subtreeCovers(c, matrices, nodeMatrix, effAlpha, l, t, r, b, depth + 1, transformFor, viewHeightDp)) return true
+            if (subtreeCovers(c, matrices, nodeMatrix, effAlpha, l, t, r, b, depth + 1, nextNonInertDepth, transformFor, viewHeightDp, hasActiveModal, forAccessibility)) return true
         }
         return false
     }
 
+    private fun decodeStrictUtf8(bytes: ByteArray, offset: Int, len: Int): String {
+        if (len == 0) return ""
+        utf8Decoder.reset()
+        return try {
+            utf8Decoder.decode(ByteBuffer.wrap(bytes, offset, len)).toString()
+        } catch (e: CharacterCodingException) {
+            throw IllegalStateException("malformed UTF-8 on wire (len=$len)", e)
+        }
+    }
+
     private fun readUtf8(buf: ByteBuffer): String {
         val len = buf.int
-        if (len <= 0) return ""
-        if (len > buf.remaining()) throw java.nio.BufferUnderflowException()
+        check(len >= 0 && len <= buf.remaining()) {
+            "invalid UTF-8 string length $len (remaining=${buf.remaining()})"
+        }
+        if (len == 0) return ""
         val start = buf.position()
         buf.position(start + len)
-        return String(buf.array(), buf.arrayOffset() + start, len, StandardCharsets.UTF_8)
+        return decodeStrictUtf8(buf.array(), buf.arrayOffset() + start, len)
     }
 }

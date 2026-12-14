@@ -190,7 +190,13 @@ impl FilterList {
         self.0
             .iter()
             .map(|f| match f {
-                FilterFn::Url(id) => format!("url(#{id})"),
+                FilterFn::Url(id) => match mode {
+                    ColorText::Css => {
+                        use cssparser::ToCss;
+                        cssparser::Token::UnquotedUrl(format!("#{id}").into()).to_css_string()
+                    }
+                    ColorText::Wire => format!("url(#{id})"),
+                },
                 FilterFn::Blur(v) => format!("blur({}px)", n(*v)),
                 FilterFn::Brightness(v) => format!("brightness({})", n(*v)),
                 FilterFn::Contrast(v) => format!("contrast({})", n(*v)),
@@ -248,4 +254,20 @@ fn split_words(t: &str) -> Vec<&str> {
         out.push(&t[s..]);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_filter_fragment_stays_one_css_url() {
+        let filter = FilterList::grammar("url('#soft shade')").unwrap();
+        let css = filter.css();
+        let mut input = cssparser::ParserInput::new(&css);
+        let mut parser = cssparser::Parser::new(&mut input);
+        assert_eq!(parser.expect_url().unwrap().as_ref(), "#soft shade");
+        assert!(parser.is_exhausted());
+        assert_eq!(filter.wire(), "url(#soft shade)");
+    }
 }

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
-import { interceptPublication, serve } from './support.mjs';
+import { interceptPublication, openRoutedSample, serve } from './support.mjs';
 
 const publication = process.env.EXACT_CALTRAIN_SITE;
 const sample = 'const $clockAt=c.now()-$clockOrigin;';
@@ -72,37 +72,29 @@ for (const mode of ['release', 'development']) {
           for (const seeded of mode === 'release' ? [false, true] : [false]) {
             const page = await browser.newPage();
             try {
-              const errors = [], chunks = [];
-              let replacements = 0;
+              const errors = [];
               page.on('pageerror', error => errors.push(error.message));
-              page.on('request', request => {
-                if (new URL(request.url()).pathname.startsWith('/regions/')) chunks.push(request.url());
-              });
               await page.addInitScript(instrumentClock);
-              if (seeded) {
-                await page.route('**/regions/*.js', async route => {
-                  const response = await route.fetch();
-                  const anchor = '$clockOrigin=r._exactClockOrigin??=c.now();';
-                  const html = await response.text();
-                  const parts = html.split(anchor);
-                  if (parts.length > 2) throw Error('More than one continuation clock origin');
-                  replacements += parts.length - 1;
-                  await route.fulfill({response, body: parts.join('$clockOrigin=r._exactClockOrigin=c.now();')});
-                });
-              }
-              await page.goto(site.url.href);
+              const chunks = await openRoutedSample(page, site.url.href, mode);
               expect(await page.getByTestId('retained').count()).toBe(rows);
               const before = await page.evaluate(() => globalThis.fireTimer(6000));
               expect(await page.getByTestId('elapsed').textContent()).toBe('6000');
+              if (seeded) {
+                // Lose the clock at handoff without changing the content-addressed module.
+                expect(await page.evaluate(() => {
+                  const origin = document.body._exactClockOrigin;
+                  delete document.body._exactClockOrigin;
+                  return origin;
+                })).toBe(0);
+              }
               await page.getByTestId('link').click();
               await page.getByTestId('detail').waitFor();
               expect(await page.getByTestId('elapsed').textContent()).toBe('6000');
               const after = await page.evaluate(() => globalThis.fireTimer(7000));
               expect(await page.getByTestId('elapsed').textContent()).toBe(seeded ? '1000' : '7000');
               expect(before.reads <= 6 && after.reads <= 6).toBe(true);
-              expect(new Set(chunks).size).toBe(mode === 'release' ? 3 : 0);
-              expect(chunks.length).toBeLessThanOrEqual(mode === 'release' ? 4 : 0);
-              expect(replacements).toBe(seeded ? 1 : 0);
+              expect(chunks.length).toBe(new Set(chunks).size);
+              expect(chunks.length).toBe(mode === 'release' ? 3 : 0);
               expect(errors).toEqual([]);
               console.log(JSON.stringify({mode, rows, seeded, before, after, chunks: chunks.length}));
             } finally {
@@ -131,15 +123,12 @@ for (const mode of ['release', 'development']) {
             if (!fake && rows === 64) continue;
             const page = await browser.newPage();
             try {
-              const chunks = [], errors = [];
+              const errors = [];
               page.on('pageerror', error => errors.push(error.message));
-              page.on('request', request => {
-                if (new URL(request.url()).pathname.startsWith('/regions/')) chunks.push(request.url());
-              });
               if (fake) await page.addInitScript(instrumentClock);
               if (probe === 'seed') await interceptPublication(page, site.url.href,
                 'r._exactClockOrigin=globalThis.exactClock?.now()??performance.now();', 'void 0;');
-              await page.goto(site.url.href);
+              const chunks = await openRoutedSample(page, site.url.href, mode);
               expect(await page.getByTestId('retained').count()).toBe(rows);
               await page.getByTestId('count').click();
               expect(await page.getByTestId('count').textContent()).toBe('1');
@@ -156,7 +145,8 @@ for (const mode of ['release', 'development']) {
                 await page.waitForFunction(() => Number(document.querySelector('[data-testid=elapsed]').textContent) > 0);
                 expect(Number(await page.getByTestId('elapsed').textContent())).toBeGreaterThan(2100);
               }
-              expect(new Set(chunks).size).toBe(mode === 'release' ? 3 : 0);
+              expect(chunks.length).toBe(new Set(chunks).size);
+              expect(chunks.length).toBe(mode === 'release' ? 3 : 0);
               expect(errors).toEqual([]);
             } finally {
               await page.context().close();

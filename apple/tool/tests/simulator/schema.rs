@@ -134,6 +134,7 @@ pub fn operations() -> Vec<Operation> {
         stacking: _,
         colours: _,
         clips: _,
+        scroll_extents: _,
         headings: _,
         typography: _,
         colour_roles: _,
@@ -226,6 +227,7 @@ pub fn operations() -> Vec<Operation> {
     rows!(ops, Slop, slops, 1, {top:12.,right:12.,bottom:12.,left:12.}, {});
     rows!(ops, TextColour, colours, 2, {light:0x112233ffu32,dark:0x334455ffu32}, {});
     rows!(ops, ClipRect, clips, 50, {x:5.,y:5.,width:70.,height:30.}, {});
+    rows!(ops, ScrollExtent, scroll_extents, 50, {width:100.,height:140.,keyboard_dismissal:1}, {});
     rows!(ops, PaintOrder, stacking, 1, {rank:1i64,isolated:1,policy:1}, {});
     rows!(ops, Paint, paints, 1, {
         background_light:0x11223344u32,background_dark:0x22334455u32,

@@ -71,10 +71,9 @@ awaited = "Add an inactive route made visible and a comparison of what the activ
 id = "inactive-route-paint-through-android"
 class = "inactive-route-paint-through"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add an inactive route made visible and a comparison of what the active route paints on android."
+unit = "android-inactive-route-paint-through-defect"
+seed = "android-inactive-route-paint-through"
+expect = "inactive route painted through active detail route"
 
 [[defect]]
 id = "spurious-history-entries-web-chrome"
@@ -82,8 +81,7 @@ class = "spurious-history-entries"
 platform = "web-chrome"
 unit = "web-routes-emitted"
 seed = "entry-on-load"
-expect = ""
-awaited = "The declared unit exited 101 (5 passed, 2 failed); the seed check failed at checkpoint 0 requests sent before reaching entry-on-load."
+expect = "one extra history entry on load"
 
 [[defect]]
 id = "spurious-history-entries-web-safari"
@@ -125,10 +123,9 @@ awaited = "Add an extra native history entry caught at the address and position 
 id = "spurious-history-entries-android"
 class = "spurious-history-entries"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add an extra native history entry caught at the address and position it changes on android."
+unit = "android-spurious-history-entries-defect"
+seed = "android-spurious-history-entries"
+expect = "opening / added an extra native history entry"
 
 [[defect]]
 id = "dropped-back-or-dismissal-focus-web-chrome"
@@ -178,10 +175,9 @@ awaited = "Add a seeded focus loss on Back or dismissal caught by the restored e
 id = "dropped-back-or-dismissal-focus-android"
 class = "dropped-back-or-dismissal-focus"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a seeded focus loss on Back or dismissal caught by the restored element check on android."
+unit = "android-dropped-back-or-dismissal-focus-defect"
+seed = "android-dropped-back-or-dismissal-focus"
+expect = "Back dropped focus off field-b onto the root view instead of restoring field-b"
 
 [[defect]]
 id = "pointer-occlusion-bypass-web-chrome"
@@ -231,10 +227,9 @@ awaited = "Add a unit that drives a covered target and refuses an input admitted
 id = "pointer-occlusion-bypass-android"
 class = "pointer-occlusion-bypass"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a unit that drives a covered target and refuses an input admitted through the cover on android."
+unit = "android-pointer-occlusion-defect"
+seed = "android-pointer-occlusion-bypass"
+expect = "pointer hit bypassed opaque cover and activated hidden target"
 
 [[defect]]
 id = "real-ime-composition-web-chrome"
@@ -284,10 +279,9 @@ awaited = "Add a real input-method journey that catches a change to marked text,
 id = "real-ime-composition-android"
 class = "real-ime-composition"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a real input-method journey that catches a change to marked text, commit, or cancellation on android."
+unit = "android-ime-composition-defect"
+seed = "android-ime-composition"
+expect = "marked text overwritten during active IME composition"
 
 [[defect]]
 id = "rtl-and-bidi-composition-web-chrome"
@@ -338,10 +332,9 @@ awaited = "Add a mixed-direction input-method seed with exact text and selection
 id = "rtl-and-bidi-composition-android"
 class = "rtl-and-bidi-composition"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a mixed-direction input-method seed with exact text and selection witnesses on android."
+unit = "android-rtl-bidi-composition-defect"
+seed = "android-rtl-bidi-composition"
+expect = "mixed-direction composition leaked mid-batch commit and clobbered BiDi selection"
 
 [[defect]]
 id = "multi-browser-divergence-web-chrome"
@@ -430,8 +423,7 @@ class = "outside-process-assistive-tree"
 platform = "ios-simulator"
 unit = "apple-tool-accessibility-ignored"
 seed = "omits-released-status"
-expect = ""
-awaited = "The declared unit exited 101 (5 passed, 2 failed): Accessibility.swift failed closure type inference in reused_accessibility_and_nested_inline_modals, and status_announcements_follow_accessibility_exposure exceeded the 90s simctl bootstatus deadline."
+expect = "order refused"
 
 [[defect]]
 id = "outside-process-assistive-tree-iphone"
@@ -446,10 +438,9 @@ awaited = "Add an outside-process assistive-tree check and a seed that changes i
 id = "outside-process-assistive-tree-android"
 class = "outside-process-assistive-tree"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add an outside-process assistive-tree check and a seed that changes its observed result on android."
+unit = "android-assistive-tree-defect"
+seed = "android-outside-process-assistive-tree"
+expect = "covered control remained exposed in outside-process accessibility tree"
 
 [[defect]]
 id = "skipped-android-probes-web-chrome"
@@ -500,10 +491,9 @@ awaited = "Add a probe census that refuses a missing or skipped Android observat
 id = "skipped-android-probes-android"
 class = "skipped-android-probes"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a probe census that refuses a missing or skipped Android observation on android."
+unit = "android-skipped-probes-defect"
+seed = "android-skipped-probe"
+expect = "Android probe skipped while check exited 0"
 
 [[defect]]
 id = "verifier-fail-open-and-dishonest-receipts-web-chrome"
@@ -581,8 +571,7 @@ class = "capability-door-and-transactional-refusal"
 platform = "web-firefox"
 unit = "web-commit-windows-browser"
 seed = "deliver refused input"
-expect = ""
-awaited = "The unit printed the Firefox witness and exited 1 (5,073 passed, 49 failed across release seed anchors, dialog/choice/live-paste, and fetch handoff cases)."
+expect = "edits were delivered after refusal (release)"
 
 [[defect]]
 id = "capability-door-and-transactional-refusal-ios-simulator"
@@ -605,10 +594,9 @@ awaited = "Add a seeded stale capability or partial commit caught on the shippin
 id = "capability-door-and-transactional-refusal-android"
 class = "capability-door-and-transactional-refusal"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a seeded stale capability or partial commit caught on the shipping path on android."
+unit = "android-capability-door-defect"
+seed = "android-stale-completion-and-refused-turn"
+expect = "refused turn left changed state or effects"
 
 [[defect]]
 id = "store-crash-cut-and-flush-durability-web-chrome"
@@ -622,10 +610,9 @@ expect = "reopen lost an acknowledged strict row"
 id = "store-crash-cut-and-flush-durability-web-safari"
 class = "store-crash-cut-and-flush-durability"
 platform = "web-safari"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a seeded durability witness on this platform that catches a lost acknowledged write after reopening on web-safari."
+unit = "store-web-host-browser-safari"
+seed = "offset/safari"
+expect = "reopen lost an acknowledged strict row"
 
 [[defect]]
 id = "store-crash-cut-and-flush-durability-web-firefox"
@@ -668,8 +655,7 @@ class = "web-control-writer-and-publication-parity"
 platform = "web-chrome"
 unit = "web-focus-controls-browser"
 seed = "rewrite moves the caret to the end"
-expect = ""
-awaited = "The unit printed the caret witness and exited 1 (110 passed, 3 failed: base publisher digest comparison and both finite dialog ID cases)."
+expect = "caret (release)"
 
 [[defect]]
 id = "web-control-writer-and-publication-parity-web-safari"
@@ -686,8 +672,7 @@ class = "web-control-writer-and-publication-parity"
 platform = "web-firefox"
 unit = "web-commit-windows-browser"
 seed = "release hold during cached departure"
-expect = ""
-awaited = "The shared web-commit-windows-browser run exited 1 (5,073 passed, 49 failed across release seed anchors, dialog/choice/live-paste, and fetch handoff cases)."
+expect = "Back restored a instead of x (release)"
 
 [[defect]]
 id = "web-control-writer-and-publication-parity-ios-simulator"
@@ -711,10 +696,9 @@ awaited = "Add a seeded control-writer failure with development and release comp
 id = "web-control-writer-and-publication-parity-android"
 class = "web-control-writer-and-publication-parity"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a seeded control-writer failure with development and release comparisons on android."
+unit = "android-control-writer-parity-defect"
+seed = "android-control-writer-parity"
+expect = "release control writer diverged from development at step rewrite: dev=server-v2 release=stale-writer"
 
 [[defect]]
 id = "asymmetric-throttling-and-quiet-scroll-wake-web-chrome"
@@ -722,8 +706,7 @@ class = "asymmetric-throttling-and-quiet-scroll-wake"
 platform = "web-chrome"
 unit = "web-routes-check-browser"
 seed = "seedQuietFrame"
-expect = ""
-awaited = "The unit printed the quiet-frame witness in development and exited 1 (2,171 passed, 26 failed across cold-entry, history commits, covering, and scroll-ownership release cases)."
+expect = "a same-route turn schedules no placement frame (development, 8 rows)"
 
 [[defect]]
 id = "asymmetric-throttling-and-quiet-scroll-wake-web-safari"
@@ -765,7 +748,6 @@ awaited = "Add a seeded wake or throttling defect caught by a settled presentati
 id = "asymmetric-throttling-and-quiet-scroll-wake-android"
 class = "asymmetric-throttling-and-quiet-scroll-wake"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a seeded wake or throttling defect caught by a settled presentation or a counted wake on android."
+unit = "android-quiet-scroll-wake-defect"
+seed = "android-quiet-scroll-wake"
+expect = "quiet scroll woke the engine"

@@ -3,9 +3,9 @@
 # expect: the updater waited for a stuck downloader
 --- a/toolchain/src/fetch.rs
 +++ b/toolchain/src/fetch.rs
-@@ -269,7 +269,7 @@
+@@ -283,7 +283,7 @@
              &url,
-             &object,
+             object,
              limit,
 -            left,
 +            left.max(Duration::from_secs(3600)),

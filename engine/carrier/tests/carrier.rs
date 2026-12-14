@@ -164,7 +164,10 @@ fn a_carrier_that_dies_is_heard_ending_once() {
     ask(&mut carrier, 1, "abort", vec![]);
     assert_eq!(next(&heard), Heard::Ended("its output closed".into()));
     let status = carrier.end();
+    #[cfg(unix)]
     assert!(status.contains("signal"), "{status}");
+    #[cfg(windows)]
+    assert_ne!(status, std::process::ExitStatus::default().to_string());
     assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
 }
 

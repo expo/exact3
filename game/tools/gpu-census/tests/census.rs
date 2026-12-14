@@ -911,6 +911,13 @@ fn the_selections_record_reads_back_every_name() {
     let bytes = corpus::keys::write_selections(&recorded);
     assert_eq!(corpus::keys::read_selections(&bytes).unwrap(), recorded);
     assert!(corpus::keys::read_selections(&bytes[..bytes.len() - 1]).is_err());
+    let mut truncated = corpus::keys::write_selections(&[Some(Selection {
+        name: String::new(),
+        words: Vec::new(),
+    })]);
+    // This word count would wrap its byte length to zero on a 32-bit host.
+    *truncated.last_chunk_mut::<4>().unwrap() = (1_u32 << 30).to_le_bytes();
+    assert!(corpus::keys::read_selections(&truncated).is_err());
 }
 
 /// Two registrations of one game with one selection and different texts are

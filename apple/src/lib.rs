@@ -3,6 +3,8 @@
 #[cfg(all(exact_core_product, exact_apple_canvas))]
 compile_error!("exact_core_product does not admit exact_apple_canvas");
 extern crate alloc;
+#[cfg(feature = "clipboard-writer")]
+extern crate exact_pkg_clipboard;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use alloc::{
@@ -669,6 +671,45 @@ pub unsafe extern "C" fn exact_session_run(raw: *mut c_void) -> bool {
     (*raw.cast::<Session>()).run()
 }
 
+pub type ClipboardEmit = Option<extern "C" fn(*mut c_void, *const u8, usize)>;
+
+/// # Safety
+/// The session is live and exclusive. Text belongs to the call; the receiver
+/// must copy it before returning and must not reenter the session.
+#[cfg(all(feature = "clipboard-writer", not(exact_apple_canvas)))]
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_session_take_clipboard(
+    raw: *mut Session,
+    context: *mut c_void,
+    emit: ClipboardEmit,
+) {
+    if let (Some(loaded), Some(emit)) = (raw.as_mut().and_then(|s| s.engine.as_mut()), emit) {
+        loaded
+            .engine
+            .take_clipboard_writes(|s| emit(context, s.as_ptr(), s.len()));
+    }
+}
+
+/// A synchronous receiver for indices into `exact_plan::HAPTIC_KINDS`.
+pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;
+
+/// # Safety
+/// The session is live and exclusive. The callback may write to its supplied
+/// context and must not reenter the session.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_take_haptics(
+    raw: *mut Session,
+    context: *mut c_void,
+    emit: HapticEmit,
+) {
+    let (Some(session), Some(emit)) = (raw.as_mut(), emit) else {
+        return;
+    };
+    if let Some(loaded) = session.engine.as_mut() {
+        loaded.engine.take_haptics(|kind| emit(context, kind));
+    }
+}
+
 /// # Safety
 /// Session is live and exclusive. Call before the first development drive.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -754,10 +795,14 @@ macro_rules! input_constructors {
 }
 input_constructors!(exact_session_create, false);
 
+#[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+mod mac_markdown;
 #[cfg(exact_native)]
 mod native;
 mod viewport;
-pub use exact_engine_api::ViewportSample;
+pub use exact_engine_api::{
+    ContentOwnerId, LayoutRegions, OwnerSample, ScrollClearance, ScrollTerms, ViewportSample,
+};
 pub use viewport::*;
 
 #[path = "core_product.rs"]
@@ -775,6 +820,46 @@ use canvas as exact_engine_selected;
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+#[cfg(exact_host_appkit)]
+pub use core_product::PAGE_LINKED;
+
+/// # Safety
+/// The caller owns the live AppKit session exclusively for this turn.
+#[cfg(exact_host_appkit)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_text_scale(raw: *mut c_void, scale: f32) -> i32 {
+    let session = &mut *raw.cast::<SessionState<CoreEngine>>();
+    let settle = session.settler();
+    let result = session.engine().and_then(|loaded| {
+        let verdict = loaded.engine.set_text_scale(scale);
+        settle(loaded);
+        match verdict {
+            Verdict::Idle | Verdict::Accepted => Ok(()),
+            v => Err(format!("text scale refused ({v:?})")),
+        }
+    });
+    i32::from(session.record(result))
+}
+
+/// # Safety
+/// The caller owns the live AppKit session exclusively for this turn.
+#[cfg(exact_host_appkit)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_window_page(
+    raw: *mut c_void,
+    focused: bool,
+    kept: bool,
+    restores: u16,
+) -> i32 {
+    let session = &mut *raw.cast::<SessionState<CoreEngine>>();
+    let result = session.engine().and_then(|loaded| {
+        match loaded.engine.set_window_page(focused, kept, restores) {
+            Verdict::Accepted => Ok(()),
+            v => Err(format!("window page refused ({v:?})")),
+        }
+    });
+    i32::from(session.record(result) && session.run())
+}
 #[cfg(not(target_os = "android"))]
 #[doc(hidden)]
 pub use exact_core_engine::RowPairConfig;
@@ -894,10 +979,52 @@ pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
+
+/// Flat C-ABI projection of one `Table::Reorder` row and its mounted row layout (`LLP 1215.004`).
+/// Shared across `exact-apple-session` and `exact-apple-images` (`P11`) so the gesture bridge
+/// never casts an opaque snapshot pointer across crate boundaries.
+#[cfg(any(exact_native, feature = "gestures"))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ExactReorderRow {
+    pub node: u32,
+    pub role: u32,
+    pub parent_list: u32,
+    pub row_node: u32,
+    pub flags: u32,
+    pub index: u32,
+    pub id_len: u32,
+    pub row_y: f32,
+    pub row_height: f32,
+}
+
+/// Callback receiving each `Table::Reorder` row visited from a held snapshot.
+#[cfg(any(exact_native, feature = "gestures"))]
+pub type ExactReorderRowEmit = unsafe extern "C" fn(
+    ctx: *mut c_void,
+    row: *const ExactReorderRow,
+    text: *const u8,
+    text_len: usize,
+);
+
+/// Snapshot visitor callback (`exact_snapshot_visit_reorders` or
+/// `exact_images_snapshot_visit_reorders`) passed into `exact_gesture_reorder_sync_snapshot`.
+#[cfg(any(exact_native, feature = "gestures"))]
+pub type ExactReorderVisit = unsafe extern "C" fn(
+    snapshot_raw: *const c_void,
+    ctx: *mut c_void,
+    emit: Option<ExactReorderRowEmit>,
+);
+
 #[cfg(feature = "gestures")]
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
+#[cfg(all(
+    not(exact_apple_canvas),
+    any(exact_mac_store, all(target_os = "macos", feature = "ibex-carrier"))
+))]
+pub mod mac_calls;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
 

@@ -128,8 +128,8 @@ test('the helper refuses changed output exports, including their kinds', async (
 const u = n => n < 128 ? [n] : [(n & 127) | 128, ...u(n >>> 7)];
 const section = (id, bytes) => [id, ...u(bytes.length), ...bytes];
 const string = s => [...u(s.length), ...Buffer.from(s)];
-const duplicate = forbidden => {
-  const names = ['allowed::body', forbidden, '<exact_game_session::Session>::call_driver'];
+const duplicate = (forbidden, first = 'allowed::body') => {
+  const names = [first, forbidden, '<exact_game_session::Session>::call_driver'];
   return Buffer.from([0, 97, 115, 109, 1, 0, 0, 0,
     ...section(1, [1, 96, 0, 1, 127]), ...section(3, [3, 0, 0, 0]),
     ...section(7, [3, ...['a', 'b', 'driver'].flatMap((n, i) => [...string(n), 0, i])]),
@@ -137,6 +137,18 @@ const duplicate = forbidden => {
     ...section(0, [...string('name'), ...section(1, [3, ...names.flatMap((n, i) => [i, ...string(n)])])]),
   ]);
 };
+
+test('an over-budget ordered map does not hide other function limits', () => {
+  const bytes = duplicate('alloc::collections::btree::map::insert', 'core::fmt::float::format');
+  const game = { name: 'fixture', allowances: { stable: { ordered: 0 } } };
+  assert.throws(() => build.assertCompilerLinks(bytes, { game, kind: 'stable' }), error => {
+    assert.match(error.message, /ordered map function bodies.*shared engine index/);
+    assert.match(error.message, /4 bytes +alloc::collections::btree::map::insert/);
+    assert.match(error.message, /float formatting function bodies/);
+    assert.match(error.message, /4 bytes +core::fmt::float::format/);
+    return true;
+  });
+});
 
 test('compiler link checks refuse forbidden duplicates the optimizer merges', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'game-optimizer-links-')), path = join(dir, 'module.wasm');

@@ -15,6 +15,8 @@ pub enum DeviceEvent {
     /// A pointer button, and whether it went down.
     Button(PointerButton, bool),
     Pointer(At),
+    #[cfg(exact_game_two_contacts)]
+    Contact(exact_game_core::ContactSlot, At),
     /// Host confirmation of capture or its loss.
     PointerLock(bool),
     /// Relative device units since the previous callback, right and down positive.
@@ -52,6 +54,18 @@ pub enum Pad {
     Axis(GamepadAxis, f32),
 }
 
+impl Pad {
+    /// The standard layout numbers axes right, down on both sticks. Bindings
+    /// take up as positive, as they do for the up key of a composite.
+    pub fn standard_axis(axis: GamepadAxis, value: f32) -> Self {
+        let value = match axis {
+            GamepadAxis::LeftY | GamepadAxis::RightY => -value,
+            _ => value,
+        };
+        Self::Axis(axis, value)
+    }
+}
+
 /// A control or connection held in this session. An explicit resume can supply the
 /// binding digest first, followed by controls with each pad joined before its inputs.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,7 +101,10 @@ impl Held {
                 let away = value.is_finite() && *value != 0.0;
                 (Held::PadAxis(index, *axis, *value), away)
             }
-            RawEvent::Pointer(_) | RawEvent::Motion(_) | RawEvent::Wheel(_) => return None,
+            RawEvent::Pointer(_)
+            | RawEvent::Motion(_)
+            | RawEvent::Wheel(_)
+            | RawEvent::WheelTravel(_) => return None,
         })
     }
 

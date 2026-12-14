@@ -1,6 +1,17 @@
 import ObjectiveC
 import UIKit
 
+// The two glass materials occupy slots 21 and 22 of the material table.
+private func isGlassMaterial(_ material: UInt32) -> Bool {
+  material == 21 || material == 22
+}
+
+@MainActor
+func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
+  guard let row: ExactSceneMaterial = host.snapshot?.row(id, .material) else { return false }
+  return isGlassMaterial(row.material)
+}
+
 private final class GlassHostAssocKey {
   static let token = GlassHostAssocKey()
 }
@@ -84,6 +95,7 @@ final class GlassHost {
       return
     }
     guard let row: ExactSceneMaterial = snapshot.row(id, .material) else {
+      clearButtonStyleIfNeeded(id, view: hostView)
       retire(id, restoringTo: hostView, on: session)
       return
     }
@@ -224,8 +236,13 @@ final class GlassHost {
 
   func retire(
     _ id: UInt32, restoringTo parent: UIView? = nil, on session: SessionView? = nil,
-    removingNode: Bool = false
+    removingNode: Bool = false, keepingDisplay: Bool = false
   ) {
+    if keepingDisplay {
+      styledButtons.remove(id)
+      entries.removeValue(forKey: id)
+      return
+    }
     if let parent {
       clearButtonStyleIfNeeded(id, view: parent)
     } else {
@@ -305,9 +322,7 @@ final class GlassHost {
       return
     }
 
-    // Material ordinals match 1 + index in `kernel/tables/schema.json` `materials`:
-    // 21 = "glass", 22 = "glass-clear".
-    if material == 21 || material == 22 {
+    if isGlassMaterial(material) {
       if #available(iOS 26.0, *) {
         let glass = UIGlassEffect(style: material == 22 ? .clear : .regular)
         glass.isInteractive = interactive
@@ -382,13 +397,15 @@ final class GlassHost {
       if !text.isEmpty {
         config.title = text
       }
-      // UIKit may already have resolved titleLabel for a different control state
-      if let node = ids.first(where: { node in
-        if snapshot.font(node) != nil { return true }
-        guard let style: ExactSceneTextStyle = snapshot.row(node, .textstyle) else { return false }
-        return style.weight != 0 || style.slant != 0 || style.numeric != 0
-      }) {
-        let font = session.platformFont(node)
+      #if IMAGES
+        config.image = button.image(for: .normal)
+        config.preferredSymbolConfigurationForImage = button.preferredSymbolConfigurationForImage(
+          in: .normal)
+      #endif
+      // UIKit can replace the title label while updating a configuration.
+      // Resolve an authored title from the same snapshot as its symbol.
+      let title = ids.first { snapshot.node($0)?.kind == SceneKind.text.rawValue }
+      if let font = title.map({ session.platformFont($0) }) ?? button.titleLabel?.font {
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
           incoming in
           var out = incoming
@@ -490,8 +507,9 @@ extension SessionView {
     GlassHost.attached(to: self)?.clipCorners(id, from: layer)
   }
 
-  func retireMaterialView(_ id: UInt32, _ view: UIView) {
-    GlassHost.attached(to: self)?.retire(id, restoringTo: view, on: self, removingNode: true)
+  func retireMaterialView(_ id: UInt32, _ view: UIView, keepingDisplay: Bool = false) {
+    GlassHost.attached(to: self)?.retire(
+      id, restoringTo: view, on: self, removingNode: true, keepingDisplay: keepingDisplay)
   }
 
   func resetRecycledMaterialView(_ id: UInt32, _ view: UIView) {

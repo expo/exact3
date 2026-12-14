@@ -2,12 +2,12 @@
 # expect: SlotId
 --- a/engine/core/src/order_tree.rs
 +++ b/engine/core/src/order_tree.rs
-@@ -462,7 +462,7 @@
-                 .storage
-                 .block(*block)
-                 .entries
--                .get(*at)
-+                .get(at.saturating_add(1))
-                 .map(|e| e.target);
-             *at += 1;
-             match next {
+@@ -595,7 +595,7 @@
+         while self.depth > 0 {
+             let level = self.depth - 1;
+             let block = self.tree.storage.block(self.blocks[level]);
+-            let Some(entry) = block.entries.get(usize::from(self.positions[level])) else {
++            let Some(entry) = block.entries.get(usize::from(self.positions[level]) + 1) else {
+                 self.depth -= 1;
+                 continue;
+             };

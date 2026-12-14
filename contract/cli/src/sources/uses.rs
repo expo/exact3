@@ -48,13 +48,12 @@ impl Loader<'_, '_> {
         unique: &[HashMap<(Kind, String), String>],
         found: &[(Kind, String)],
     ) -> Option<&contract_syntax::ModuleDecl> {
-        let brought = |u: usize, m: &contract_syntax::ModuleDecl| {
-            let to = unique[u].get(&(Kind::Call, m.name.clone()));
-            to.is_some_and(|to| found.iter().any(|(k, f)| *k == Kind::Call && f == to))
-        };
+        let (_, call) = found.iter().find(|(kind, _)| *kind == Kind::Call)?;
         (self.units.iter().enumerate())
             .flat_map(|(u, unit)| unit.file.modules.iter().map(move |m| (u, m)))
-            .find(|&(u, m)| m.data_only && brought(u, m))
+            .find(|&(u, m)| {
+                m.data_only && unique[u].get(&(Kind::Call, m.name.clone())) == Some(call)
+            })
             .map(|(_, m)| m)
     }
 
@@ -666,13 +665,13 @@ impl Loader<'_, '_> {
             return Ok(());
         }
         let targets = self.units[index].targets.clone();
-        for (u, &target) in self.units[index].file.uses.clone().iter().zip(&targets) {
+        let uses = self.units[index].file.uses.clone();
+        for (u, &target) in uses.iter().zip(&targets) {
             if !self.declaration_shapes(index, target, u) {
                 self.scope_of(target, unique, scopes, by_local)?;
             }
         }
         let mut names = unique[index].clone();
-        let uses = self.units[index].file.uses.clone();
         for (u, &target) in uses.iter().zip(&targets) {
             // These imports read direct shape declarations, so reciprocal
             // interface/implementation imports need no recursive scope walk.

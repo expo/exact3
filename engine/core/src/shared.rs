@@ -4,28 +4,34 @@ use crate::{slot::Pages, CoreFault};
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
-struct Entry<T> {
-    count: Cell<usize>,
-    value: Option<T>,
-    next: Option<u32>,
+enum Entry<T> {
+    Free(Option<u32>),
+    Live { count: Cell<usize>, value: T },
 }
 impl<T> Default for Entry<T> {
     fn default() -> Self {
-        Self {
-            count: Cell::new(0),
-            value: None,
-            next: None,
-        }
+        Self::Free(None)
     }
 }
 struct Storage<T> {
     #[cfg(debug_assertions)]
     reclaims: u64,
-    pages: Pages<Entry<T>>,
+    // A small scene holds only a few directory nodes in each pool. A
+    // shared node can hold sixteen links, so its first page dominates.
+    pages: Pages<Entry<T>, 16>,
     next: u32,
     free: Option<u32>,
     /// The entries that hold a value.
     live: u32,
+}
+impl<T> Storage<T> {
+    #[inline(always)]
+    fn held(&self, slot: u32) -> (&Cell<usize>, &T) {
+        let Some(Entry::Live { count, value }) = self.pages.get(slot) else {
+            unreachable!("owned pool entry")
+        };
+        (count, value)
+    }
 }
 /// The bytes of entries an emptied pool keeps for the next turn.
 const RETAINED: usize = 64 * 1024;
@@ -76,20 +82,20 @@ impl<T> Pool<T> {
     }
     pub fn put(&self, value: T) -> Result<Handle<T>, CoreFault> {
         let mut storage = self.0.borrow_mut();
-        let slot = if let Some(slot) = storage.free {
-            storage.free = storage.pages.get(slot).and_then(|row| row.next);
-            slot
-        } else {
-            let slot = storage.next;
+        let slot = storage.free.unwrap_or(storage.next);
+        if storage.free.is_none() {
             storage.pages.ensure(slot)?;
             storage.next += 1;
-            slot
+        }
+        let entry = storage.pages.get_mut(slot).expect("reserved pool entry");
+        let Entry::Free(next) = *entry else {
+            unreachable!("free pool entry")
         };
-        *storage.pages.get_mut(slot).expect("reserved pool entry") = Entry {
+        *entry = Entry::Live {
             count: Cell::new(1),
-            value: Some(value),
-            next: None,
+            value,
         };
+        storage.free = next;
         storage.live += 1;
         Ok(Handle {
             pool: self.clone(),
@@ -107,21 +113,8 @@ impl<T> Handle<T> {
     #[inline(always)]
     fn held<R>(&self, f: impl FnOnce(&Cell<usize>, &T) -> R) -> R {
         let storage = self.pool.0.borrow();
-        let entry = storage.pages.get(self.slot);
-        let (count, value) = entry
-            .and_then(|e| Some((&e.count, e.value.as_ref()?)))
-            .expect("owned pool entry");
+        let (count, value) = storage.held(self.slot);
         f(count, value)
-    }
-    /// The handle's pool, for writing, and its entry.
-    #[inline(always)]
-    fn held_mut<R>(&self, f: impl FnOnce(&mut Storage<T>, u32) -> R) -> R {
-        let mut storage = self.pool.0.borrow_mut();
-        f(&mut storage, self.slot)
-    }
-    #[inline(always)]
-    fn entry(storage: &mut Storage<T>, slot: u32) -> &mut Entry<T> {
-        storage.pages.get_mut(slot).expect("owned pool entry")
     }
     pub fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.held(|_, value| f(value))
@@ -129,10 +122,7 @@ impl<T> Handle<T> {
     /// The value, read where it is for as long as the borrow is held: as under `read`,
     /// its holder only reads or retains from this pool meanwhile.
     pub fn get(&self) -> core::cell::Ref<'_, T> {
-        core::cell::Ref::map(self.pool.0.borrow(), |storage| {
-            let entry = storage.pages.get(self.slot);
-            (entry.and_then(|e| e.value.as_ref())).expect("owned pool entry")
-        })
+        core::cell::Ref::map(self.pool.0.borrow(), |storage| storage.held(self.slot).1)
     }
     pub fn identical(&self, other: &Self) -> bool {
         self.slot == other.slot && Rc::ptr_eq(&self.pool.0, &other.pool.0)
@@ -143,32 +133,46 @@ impl<T> Handle<T> {
     }
     /// Take the value out of the pool if this is its only handle; otherwise drop this handle.
     pub(crate) fn take_sole(self) -> Option<T> {
-        let taken = self.held_mut(|storage, slot| {
-            let next = storage.free;
-            let entry = Self::entry(storage, slot);
-            if entry.count.get() != 1 {
-                return None;
-            }
-            entry.count.set(usize::MAX);
-            let value = entry.value.take();
-            entry.next = next;
-            storage.free = Some(slot);
-            storage.live -= 1;
-            #[cfg(debug_assertions)]
-            {
-                storage.reclaims += 1;
-            }
-            value
-        });
-        taken
+        if self.sole() {
+            return self.release();
+        }
+        None
+    }
+    // A successful take leaves a free entry for the consumed handle's Drop.
+    fn release(&self) -> Option<T> {
+        let mut storage = self.pool.0.borrow_mut();
+        let next = storage.free;
+        let entry = storage.pages.get_mut(self.slot).expect("owned pool entry");
+        let Entry::Live { count, .. } = entry else {
+            return None;
+        };
+        let owners = count.get();
+        if owners == usize::MAX {
+            return None;
+        }
+        if owners != 1 {
+            count.set(owners - 1);
+            return None;
+        }
+        let Entry::Live { value, .. } = core::mem::replace(entry, Entry::Free(next)) else {
+            unreachable!("live pool entry")
+        };
+        storage.free = Some(self.slot);
+        storage.live -= 1;
+        #[cfg(debug_assertions)]
+        {
+            storage.reclaims += 1;
+        }
+        Some(value)
     }
     /// Change the value where it is. Only the holder of its sole handle may: no other
     /// reader then sees the change. `f` neither reads nor releases from this pool.
     pub fn write<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        self.held_mut(|storage, slot| {
-            let value = Self::entry(storage, slot).value.as_mut();
-            f(value.expect("owned pool entry"))
-        })
+        let mut storage = self.pool.0.borrow_mut();
+        let Some(Entry::Live { value, .. }) = storage.pages.get_mut(self.slot) else {
+            unreachable!("owned pool entry")
+        };
+        f(value)
     }
 }
 impl<T> Clone for Handle<T> {
@@ -184,26 +188,44 @@ impl<T> Drop for Handle<T> {
     fn drop(&mut self) {
         // A branch may release children from this same pool, so the value is dropped once
         // the pool is no longer held for writing.
-        let _released = self.held_mut(|storage, slot| {
-            let next = storage.free;
-            let entry = Self::entry(storage, slot);
-            let count = entry.count.get();
-            if count == usize::MAX {
-                return None;
+        drop(self.release());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::slot::SLOT_LIMIT;
+
+    #[test]
+    fn shared_pages_start_small_and_keep_the_full_slot_range() {
+        let pool = Pool::default();
+        let first = pool.put(0u32).unwrap();
+        let mut held = alloc::vec::Vec::new();
+        pool.refuse_page();
+        loop {
+            match pool.put(pool.allocated_slots()) {
+                Err(CoreFault::AllocationRefused) => break,
+                result => held.push(result.unwrap()),
             }
-            entry.count.set(count - 1);
-            if count != 1 {
-                return None;
-            }
-            let value = entry.value.take();
-            entry.next = next;
-            storage.free = Some(slot);
-            storage.live -= 1;
-            #[cfg(debug_assertions)]
-            {
-                storage.reclaims += 1;
-            }
-            value
-        });
+        }
+        let boundary = pool.allocated_slots();
+        assert!(boundary <= 16, "first shared page has {boundary} entries");
+        assert_eq!(first.read(|&v| v), 0);
+        for n in boundary..SLOT_LIMIT {
+            held.push(pool.put(n).unwrap());
+        }
+        assert_eq!(held.len(), (SLOT_LIMIT - 1) as usize);
+        assert_eq!(pool.put(0).err(), Some(CoreFault::AllocationRefused));
+        assert_eq!(first.read(|&v| v), 0);
+        for (n, handle) in (1..SLOT_LIMIT).zip(&held) {
+            assert_eq!(handle.read(|&v| v), n);
+        }
+        assert_eq!(first.clone().take_sole(), None);
+        assert_eq!(first.take_sole(), Some(0));
+        let reused = pool.put(7).unwrap();
+        assert_eq!(reused.slot, 0);
+        assert_eq!(pool.put(8).err(), Some(CoreFault::AllocationRefused));
+        assert_eq!(reused.take_sole(), Some(7));
     }
 }

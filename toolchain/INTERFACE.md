@@ -10,7 +10,7 @@ requested set against its use and core pins before fetching any of it.
 The archive is `<sha256>.tar.gz`; its manifest cannot contain its own hash.
 `app.json` pins the core, whose manifest pins each optional part.
 
-`Target` declares `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`.
+`Target` declares Linux GNU on x86-64 and ARM64, Apple Silicon and Windows x64 MSVC.
 `exact-bootstrap target` prints the compiled-in pack target. The static Linux
 bootstrap uses the GNU core's tag.
 `exact-bootstrap pack [--verify-payload] DIRECTORY COMMIT TARGET ORIGIN COMPONENT PARTS_JSON`

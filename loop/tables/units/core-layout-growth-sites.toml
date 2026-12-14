@@ -1,0 +1,13 @@
+check = "cargo test --release -p exact-core-layout --test growth -- --ignored sites:: --test-threads=1 --nocapture"
+
+requires = ["test \"$(uname -sm)\" = \"Darwin arm64\""]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-core-layout"
+
+paths = ["layout", "text", "engine/core-layout", "engine/core-engine/src/lib.rs", "engine/core-plan/src/state/turns.rs", "engine/core-plan/tests/awaited.tsv", "engine/core/src/journal.rs", "engine/core/src/lib.rs", "engine/core/src/layout_seam", "engine/core/src/layout_seam.rs", "engine/cost/src/counter.rs", "engine/cost/src/resident.rs"]
+
+reason = "Measure the layout runs at the edge of the product envelope, including cancellation and rollback. Read retired instructions in a release build, one case at a time."

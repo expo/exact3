@@ -9,6 +9,6 @@ platform = "linux"
 
 paths = ["toolchain", "cli", "session", "web", "tools/browser", "apps/hello", "Cargo.lock"]
 
-requires = ["test $(uname -sm | tr ' ' '-') = Linux-x86_64", "test -f \"$EXACT_TOOLCHAIN_PACK_ORIGIN/pack.json\"", "command -v strace", "test -x \"$CHROME\""]
+requires = ["test -f \"$EXACT_TOOLCHAIN_PACK_ORIGIN/pack.json\"", "command -v strace", "test -x \"$CHROME\"", "python3 -Bc 'from toolchain.pack import build_targets; build_targets()'"]
 
 reason = "Fifteen cold and warm hostless and browser hello readings deny checkout access, trace descendants and count successful runs. Loopback transfer and conservative 20 Mbps totals are separate. A refused hello never qualifies the bar."

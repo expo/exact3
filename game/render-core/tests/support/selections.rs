@@ -134,6 +134,9 @@ pub fn collect_golden_selections(arm_hex: &str) -> Vec<(String, Selection)> {
     record_case(&mut out, "2d-screen-hud-atlas", false, |r| {
         r.add(Sprites::screen_hud().atlas(Atlas::flat(2, 2, &[[255; 4], [12, 34, 56, 255]])));
     });
+    record_case(&mut out, "scaled-scene", true, |r| {
+        r.add(exact_game_post::ScaledScene::default());
+    });
 
     // 3. exact-game-3d + terrain + foliage + sky + particles-3d + post (Storm-class full stack).
     record_case(&mut out, "3d-env-post-full", true, |r| {

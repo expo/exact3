@@ -38,7 +38,7 @@ pub mod wire;
 pub const MEDIUM: f32 = 16.0;
 
 /// The basis a relative length multiplies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Unit {
     /// The root element's font size.
     Rem,
@@ -61,29 +61,44 @@ pub enum Unit {
     /// calendar's day numbers stop growing at AX1, where seven columns of two
     /// digits still fit). The one unit whose number is no factor ([`Unit::px`]).
     TextStyleAtMost(u8),
+    /// Font sizes may use percentages of the parent. Calculated line heights accept only lengths.
+    FontMath(super::Comparison),
 }
 
 impl Unit {
     /// The pixels one of this unit is, given the root's and the
     /// reference (the parent's or the element's) font size, and the pixels
     /// one device pixel is ([`device_pixel`]), and the viewport environment.
-    pub fn basis(self, root: f32, reference: f32, device: f32, env: &crate::Env) -> f32 {
+    pub fn basis(&self, root: f32, reference: f32, device: f32, env: &crate::Env) -> f32 {
         match self {
             Unit::Rem => root,
             Unit::Viewport(unit) => unit.basis(env) / 100.0,
             Unit::Em => reference,
-            Unit::TextStyle(id) => text_style_size(id, root),
+            Unit::FontMath(expr) => {
+                let mut adjusted;
+                let env = if env.root_font_size == root {
+                    env
+                } else {
+                    adjusted = env.clone();
+                    adjusted.root_font_size = root;
+                    &adjusted
+                };
+                expr.value(env, Some(reference))
+                    .unwrap_or_default()
+                    .max(0.0)
+            }
+            Unit::TextStyle(id) => text_style_size(*id, root),
             Unit::Hairline => device,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
-                .get(usize::from(id))
+                .get(usize::from(*id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
-            Unit::TextStyleAtMost(id) => text_style_size(id, root),
+            Unit::TextStyleAtMost(id) => text_style_size(*id, root),
         }
     }
 
     /// A capped text style as the web writes it: the style's `rem` at CSS's
     /// `medium`, held to the cap by the browser's `min()`.
-    pub fn capped_css(self, n: f32) -> String {
+    pub fn capped_css(&self, n: f32) -> String {
         let rem = self.basis(MEDIUM, MEDIUM, 1.0, &crate::Env::default()) / MEDIUM;
         format!(
             "min({}rem, {}px)",
@@ -94,7 +109,7 @@ impl Unit {
 
     /// The pixels `n` of this unit is: `n` times [`Unit::basis`], or for a
     /// capped text style, the style's size held to `n`.
-    pub fn px(self, n: f32, root: f32, reference: f32, device: f32, env: &crate::Env) -> f32 {
+    pub fn px(&self, n: f32, root: f32, reference: f32, device: f32, env: &crate::Env) -> f32 {
         match self {
             Unit::TextStyleAtMost(_) => self.basis(root, reference, device, env).min(n),
             _ => n * self.basis(root, reference, device, env),
@@ -187,12 +202,12 @@ impl Relative {
         self.0
             .iter()
             .find(|(row, ..)| *row == id)
-            .map(|(_, unit, n)| (*unit, *n))
+            .map(|(_, unit, n)| (unit.clone(), *n))
     }
 
     /// Every relative row, in row order.
     pub fn iter(&self) -> impl Iterator<Item = (StyleId, Unit, f32)> + '_ {
-        self.0.iter().copied()
+        self.0.iter().cloned()
     }
 
     /// Set or remove the row's relative length.
@@ -221,7 +236,7 @@ impl Relative {
         self.0.retain(|(row, ..)| !mask.has(*row));
         for (row, unit, n) in &from.0 {
             if mask.has(*row) {
-                self.put(*row, Some((*unit, *n)));
+                self.put(*row, Some((unit.clone(), *n)));
             }
         }
     }
@@ -232,6 +247,13 @@ impl Relative {
         for (row, unit, n) in &self.0 {
             out.extend_from_slice(&row.bit().to_le_bytes());
             match unit {
+                Unit::FontMath(expr) => {
+                    out.push(7);
+                    let mut writer = crate::wire::codec::Writer::new();
+                    expr.encode(&mut writer);
+                    out.extend_from_slice(writer.as_slice());
+                    continue;
+                }
                 Unit::Rem => out.push(0),
                 Unit::Viewport(unit) => out.extend_from_slice(&[6, *unit as u8]),
                 Unit::Em => out.push(1),
@@ -258,6 +280,8 @@ pub fn admits_relative(id: StyleId) -> bool {
                 | TextIndent
                 | RowGap
                 | ColumnGap
+                | OutlineWidth
+                | OutlineOffset
                 | BorderWidthTop
                 | BorderWidthRight
                 | BorderWidthBottom
@@ -437,7 +461,18 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
             || text_style_at_most(text).is_some()
         {
             let relative = of(id, value)?;
-            return Ok((relative, relative.map(|r| provisional(id, r))));
+            let converted = relative.as_ref().map(|r| provisional(id, r));
+            return Ok((relative, converted));
+        }
+        if matches!(id, StyleId::FontSize | StyleId::LineHeight) {
+            if let Some(expr) = super::calc::font_length(text, id) {
+                if let Some(super::calc::Node::Value(n, super::calc::Unit::Px)) = expr.node() {
+                    return Ok((None, Some(pixels(id, super::calc::narrow(*n).max(0.0)))));
+                }
+                let retained = (Unit::FontMath(expr), 1.0);
+                let converted = provisional(id, &retained);
+                return Ok((Some(retained), Some(converted)));
+            }
         }
     }
     let last = match value {
@@ -451,11 +486,12 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
     match last {
         Some(b'm' | b'M' | b'w' | b'W' | b'n' | b'N') => {
             let relative = of(id, value)?;
-            Ok((relative, relative.map(|r| provisional(id, r))))
+            let converted = relative.as_ref().map(|r| provisional(id, r));
+            Ok((relative, converted))
         }
         Some(b'h' | b'H') => {
             let relative = of(id, value)?;
-            let converted = match relative {
+            let converted = match &relative {
                 Some(r) => Some(provisional(id, r)),
                 None => super::cells::of(id, value)?,
             };
@@ -463,7 +499,7 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
         }
         Some(b'x' | b'X') => {
             let relative = of(id, value)?;
-            let converted = match relative {
+            let converted = match &relative {
                 Some(r) => Some(provisional(id, r)),
                 None => pixels_text(id, value)?,
             };
@@ -477,8 +513,8 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
 /// What the row holds until the kernel resolves it: the length at CSS's
 /// initial font size and an unset viewport, in the form the row's codec reads as pixels.
 #[doc(hidden)]
-pub fn provisional(id: StyleId, (unit, n): (Unit, f32)) -> StyleValue<'static> {
-    pixels(id, unit.px(n, MEDIUM, MEDIUM, 1.0, &crate::Env::default()))
+pub fn provisional(id: StyleId, (unit, n): &(Unit, f32)) -> StyleValue<'static> {
+    pixels(id, unit.px(*n, MEDIUM, MEDIUM, 1.0, &crate::Env::default()))
 }
 
 fn pixels(id: StyleId, px: f32) -> StyleValue<'static> {
@@ -600,7 +636,7 @@ mod tests {
     fn length_dispatch_preserves_conversions_and_refusals_for_every_row() {
         fn prior(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleValueError> {
             let relative = of(id, value)?;
-            let provisional = relative.map(|r| super::provisional(id, r));
+            let provisional = relative.as_ref().map(|r| super::provisional(id, r));
             let pixels = pixels_text(id, value)?;
             let cells = super::super::cells::of(id, value)?;
             let zero = unitless_zero(id, value);
@@ -678,7 +714,14 @@ mod tests {
                 for (left, right) in [("", ""), (" ", " "), ("\t\n", "\u{c}\r ")] {
                     let text = format!("{left}{text}{right}");
                     let value = StyleValue::Text(text.as_str().into());
-                    assert_eq!(prepare(id, &value), prior(id, &value), "{id:?} {text:?}");
+                    if id == StyleId::FontSize && text.trim() == "calc(1px + 2%)" {
+                        let (_, Some(StyleValue::Number(n))) = prepare(id, &value).unwrap() else {
+                            panic!("{text}");
+                        };
+                        assert!((n - 1.32).abs() < 1e-6);
+                    } else {
+                        assert_eq!(prepare(id, &value), prior(id, &value), "{id:?} {text:?}");
+                    }
                 }
             }
         }

@@ -7,7 +7,6 @@ publish = false
 description = "Opt-in Apple account-origin link unit: the account door over the Keychain store, its partition in the app's support directory, its sign-in and HTTP steps carried by the host, and the engine swap at each change of login, linked only by an app whose plan declares an account partition and whose manifest signs in (LLP 1172.026.006 §8, LLP 1172.009 E5, E11, E15)"
 
 [lib]
-crate-type = ["staticlib", "rlib"]
 # The crate has no doc tests; its checks are its unit and integration tests.
 doctest = false
 

@@ -60,8 +60,11 @@ Extend the route `pages=` clause on a single-parameter route (`:param`) to admit
   - Must be a non-empty string with no `/`, `\`, `?`, `#`, `.`, or `..` (matching `EncodeRouteSegment` and `exact_location`; refused with `route-pages-invalid-segment`).
   - Must satisfy any declared typed path parameter constraint on `:param` (`:id: uint`, `:id: int`, `:kind: EnumName`, `:flag: bool`; refused with `route-pages-param-type`).
   - Must not contain duplicates (after canonical URL encoding and NFD case-folding matching `web/src/output.rs::folded`; refused with `route-pages-duplicate`).
-  - Must not collide with any literal route's output file (refused with `route-pages-collision`).
+  - Check declaration order against the evaluated lists so a closed pattern shadows only its listed paths.
+  - Each output path belongs to one route. A collision with a literal route, a literal redirect, or another enumerated page is refused with `route-pages-collision`.
   - Must fit within the build page budget (`MAX_STATIC_PAGES = 4_096` per route, `16_384` total per app; refused with `route-pages-limit`).
+
+Open route patterns in the same app must remain disjoint under their declared parameter types, including when an enumerated route emits zero pages. A conflict identifies the later open route.
 
 ### D2. Zero-break Plan representation, true closed-domain matching, and `--previous` URL continuity (`P9`, `P10`, `P11`, `P15`)
 
@@ -77,7 +80,7 @@ Extend the route `pages=` clause on a single-parameter route (`:param`) to admit
      - **In `exact_route::Table` (`route/src/table.rs`):** when matching a `:param` segment on a route with `allowed_values: Some(allowed)`, match **if and only if** the decoded segment is in `allowed` (matching nothing when `allowed.is_empty()`!). An unenumerated slug simply does not match that route and falls through cleanly to any later matching route or `notfound`!
      - **In `engine/core-route/src/lib.rs`, `runner/src/runner/router.rs`, and `web/src/plan.rs`:** populate `Route.allowed_values = plan.route_static_pages(r)` from the one `exact_plan` helper.
      - **In `web/src/route_codec.rs` (`routeURL` JS matcher):** emit `"pages": [...]` on a route row **only** when `plan.route_static_pages(r)` is `Some(slugs)` (`0 B` when unused, `P9`), and gate the `:param` segment match on `(!r.pages||r.pages.includes(segments[i]))` so unenumerated slugs (including `pages: []`) fall through cleanly to `notfound` identically to `exact_route::Table` and static `404.html`!
-     - **In `web/src/routes.rs::address`:** check closed-domain `route_static_pages` before calling `location_table` so unmatched slugs resolve to the `notfound` canonical spelling rather than matching the open pattern.
+     - The shared location table carries the evaluated segments for each static route. Core startup, URL admission, redirect validation, window identity and the web publisher match those segments in declaration order. An unlisted segment falls through to the next matching route or to `notfound`.
    - Result: **100% `P10` parity** across Web static files (`404.html`), Web client SPA router (`route_codec.rs`), `CoreEngine` (`exact-core-route`), and `Runner`, including `pages=[]`!
 
 3. **Enforced URL continuity on `--previous` recorded builds (`web/src/build_record.rs`, `P10`, `LLP 1172.007` E10):**
@@ -139,7 +142,7 @@ component ArticlePage(slug: string) {
 
 - **Decision:**
   - On any settled **non-live (`!live`) static document** (including literal `render=build` routes and enumerated `render=build pages="@static"` routes), allow `web/src/projection.rs` to parse `markup="markdown"` directly from the settled `node.props.str(PropId::Text)` value produced by `plan.boot(url)` for that concrete URL — passing through the exact same `exact_markdown::pieces` + safe-link sanitizer in `web/src/markup.rs` (0 B JS!).
-  - On **live (`live == true`)** documents, retain strict constant/row-Markdown admission so client re-renders never silently lose Markdown formatting (`P13`).
+  - On **live (`live == true`)** documents, retain strict constant/row-Markdown admission so client re-renders never silently lose Markdown formatting (`P13`). This includes text the publisher can evaluate from fixed root state and its derives. Persisted state and state that can change after boot remain live inputs.
   - Gate `web/src/markup-row.rs::Readers::inspect` so a non-constant `markup="markdown"` site is refused only when a live document actually reaches it (allowing `!live` static pages to project settled Markdown cleanly).
 
 ### D5. Declarative `routes` (`outlet`) zero-JS support and docs

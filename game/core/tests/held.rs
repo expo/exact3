@@ -174,3 +174,42 @@ fn seeded_an_admission_leaving_the_saved_slot_is_refused() {
     });
     assert!(refused.is_err(), "the saved held slot was not consumed");
 }
+
+#[cfg(exact_game_two_contacts)]
+#[test]
+fn two_contacts_keep_their_own_anchors_through_a_save_and_either_release_order() {
+    use ContactSlot::{First, Second};
+    let contact = |at, slot, phase, x| {
+        let mut sample = pointer(at, phase, x);
+        let InputKind::Pointer(pointer) = sample.kind else {
+            unreachable!()
+        };
+        sample.kind = InputKind::Contact(slot, pointer);
+        sample
+    };
+    for (released, held, held_x) in [(First, Second, 90), (Second, First, 10)] {
+        let mut sim = Sim::new::<Trails>((), 3, Identity::default()).unwrap();
+        sim.input(contact(0, First, PointerPhase::Down, 10))
+            .unwrap();
+        sim.input(contact(0, Second, PointerPhase::Down, 90))
+            .unwrap();
+        sim.step(1);
+        let mut restored = Sim::load::<Trails>(&sim.save()).unwrap();
+        let mut checkpoint = sim.checkpoint().open();
+        for run in [&mut sim, &mut restored, &mut checkpoint] {
+            run.input(contact(1, released, PointerPhase::Up, 30))
+                .unwrap();
+            run.input(contact(1, held, PointerPhase::Move, 40)).unwrap();
+            assert_eq!(run.slot_anchor(Player(0), 0, released), None);
+            assert_eq!(run.slot_anchor(Player(0), 0, held), Some([held_x, 0]));
+            run.step(1);
+            assert_eq!(run.slot_anchor(Player(0), 0, held), Some([held_x, 0]));
+            run.input(contact(2, held, PointerPhase::Cancel, 40))
+                .unwrap();
+            run.step(1);
+            assert_eq!(run.slot_anchor(Player(0), 0, held), None);
+        }
+        assert_eq!(restored.hash(), sim.hash());
+        assert_eq!(checkpoint.hash(), sim.hash());
+    }
+}

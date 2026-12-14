@@ -96,3 +96,37 @@ test('excess readonly writes fail the same property law',async()=>{for(const n o
 test('static input readonly is a native property',async()=>{await page('readonly-static-input',async(e,send)=>{expect(await e(`document.querySelector('input').readOnly`)).toBe(true);expect((await ax(send,'input'))[0].states.readonly).toBe(true);if(publicationMode==='release')expect(await e(`document.scripts.length`)).toBe(0)})});
 
 import './native-control-repairs-browser.test.mjs';
+
+test('press feedback is delivered on the primary down before the action', async () => {
+  await page('press-haptic', async (evaluate, send) => {
+    await evaluate(`{
+      window.cues=[];
+      navigator.vibrate=ms=>{cues.push(ms);return true};
+      const button=document.querySelector('[data-testid=choose]');
+      const label=button.appendChild(document.createElement('span'));
+      label.textContent=' here';
+    }`);
+    const {x,y}=await evaluate(`(()=>{const b=document.querySelector('[data-testid=choose] span').getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
+    const mouse=type=>send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
+    const state=()=>evaluate("[cues.slice(),document.querySelector('[data-testid=count]').textContent]");
+    if (publicationMode === 'development') {
+      const values=await evaluate(`(()=>{const host=[...document.querySelectorAll('*')].find(n=>n.sessionHost).sessionHost;return ['choose','quiet'].map(id=>host.style(id,'press_haptic'))})()`);
+      expect(values).toEqual(['selection','none']);
+    }
+    await mouse('mousePressed');
+    expect(await state()).toEqual([[5],'0']);
+    await mouse('mouseReleased');
+    expect(await state()).toEqual([[5],'1']);
+    await evaluate(`{
+      const down=(id,options={})=>document.querySelector('[data-testid='+id+']').dispatchEvent(
+        new PointerEvent('pointerdown',{bubbles:true,isPrimary:true,button:0,...options}));
+      down('choose',{button:2});down('choose',{isPrimary:false});down('off');down('quiet');
+      down('choose');down('again');
+      document.querySelector('[data-testid=again]').inert=true;down('again');
+    }`);
+    expect(await state()).toEqual([[5,12,12],'1']);
+    await evaluate("navigator.vibrate=undefined");
+    await pointer(evaluate,send,'[data-testid=choose]');
+    expect(await state()).toEqual([[5,12,12],'2']);
+  });
+});

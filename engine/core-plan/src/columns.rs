@@ -154,14 +154,26 @@ fn flags(
     flags: u32,
     [focusable, disabled]: [u32; 2],
 ) -> u32 {
-    let [focus, off] = catalog::FLAGS.map(|prop| properties.flag(prop));
+    let Some(set) = properties.carried() else {
+        return flags;
+    };
+    let [focus, off] = catalog::FLAGS.map(|prop| set.get(prop));
+    // A negative tabindex still allows explicit focus. An authored
+    // focusable setting wins over the implication from tabindex.
+    let has_index = || {
+        matches!(
+            set.get(exact_schema::PropId::TabIndex as u16),
+            Some(Value::Int(_))
+        )
+    };
     let flags = match focus {
-        Some(true) => flags | focusable,
-        Some(false) => flags & !focusable,
-        None => flags,
+        Some(Value::Bool(true)) => flags | focusable,
+        Some(Value::Bool(false)) => flags & !focusable,
+        None if has_index() => flags | focusable,
+        _ => flags,
     };
     match off {
-        Some(true) => flags | disabled,
+        Some(Value::Bool(true)) => flags | disabled,
         _ => flags,
     }
 }
@@ -171,7 +183,7 @@ fn state(properties: &exact_core::scene_delta::Properties) -> (u32, u32) {
         return (0, 0);
     };
     let held = |&&(prop, _, word): &&(u16, u32, &str)| match set.get(prop) {
-        Some(Value::Bool(on)) => *on && word.is_empty(),
+        Some(Value::Bool(on)) => (*on && word.is_empty()) || (!*on && word == "false"),
         Some(Value::Str(text)) => !word.is_empty() && *text == word,
         _ => false,
     };
@@ -278,3 +290,7 @@ fn admit_tabbed(p: &Plan, a: &mut Admission) {
     let unwrapped = crate::tabs::unwrapped_panels(p);
     a.count("navigation.tab-panel-role".into(), unwrapped, false);
 }
+
+#[cfg(test)]
+#[path = "columns_tests.rs"]
+mod tests;

@@ -874,7 +874,7 @@ fn check_svg_attrs_with(
         {
             return err(
                 "lower-attr-value",
-                "`clip-path: url(#…)` clips SVG elements; a box takes `path(\"…\")`",
+                "`clip-path: url(#…)` clips SVG elements; use a basic shape or `path()` on a box",
                 a.span,
             );
         }

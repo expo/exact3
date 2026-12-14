@@ -12,6 +12,8 @@ use crate::active::events;
 pub(crate) fn wire_cold_patch(
     dom: String,
     has_head: bool,
+    routed_rows: bool,
+    mount: &str,
     placement: &str,
     remove: &str,
     after_patch: &str,
@@ -78,10 +80,25 @@ pub(crate) fn wire_cold_patch(
     } else {
         String::new()
     };
+    // A retained scroller can have no input handlers. Mount it on adoption or
+    // creation and record its enclosing frame before skipping passive rows.
+    let frame = if mount.is_empty() {
+        ""
+    } else {
+        "&&row.scrollFrame===undefined"
+    };
+    // Cold markup carries the static key. Focus and scroll paths also need
+    // the repetition keys and the frame that owns the visit.
+    let route_keys = if routed_rows {
+        "if(row.key.includes('['))node.dataset.k=row.key;\
+         if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);"
+    } else {
+        ""
+    };
     let loop_head_to = format!(
-        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;if(row.keep){{node._row=row;continue;}}if(row.text===undefined)patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{node=old.get(row.key);fresh=!node;old.delete(row.key);if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;node.dataset.k=row.key;}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
+        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined)patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{node=old.get(row.key);fresh=!node;old.delete(row.key);if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;node.dataset.k=row.key;{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
     );
-    out = events::replace_once(&out, &loop_head_from, &loop_head_to)?;
+    out = events::replace_once(&out, &format!("{loop_head_from}{mount}"), &loop_head_to)?;
 
     // 3. Guard attr/text/children diffing with `if(!coldKids){...}`, replace `Object.entries`
     // with zero-alloc `for..in`, skip `getAttribute` on fresh nodes, and skip `firstChild` /
@@ -222,8 +239,9 @@ mod tests {
             "boolean presence-attribute hook must handle null on fresh and update paths"
         );
         // Seeded refusal: corrupting the patch() anchor causes wire_cold_patch to return Err.
+        let invalid = "function patch(parent,rows){}".to_owned();
         assert!(
-            wire_cold_patch("function patch(parent,rows){}".into(), false, "", "", "").is_err(),
+            wire_cold_patch(invalid, false, false, "", "", "", "").is_err(),
             "wire_cold_patch must fail closed on missing patch() anchor"
         );
     }

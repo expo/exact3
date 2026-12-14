@@ -415,6 +415,21 @@ impl<'a> HoleWalker<'a, '_> {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+            let request = r.pages.as_ref().map(|pages| {
+                let shapes = &self.types.shapes;
+                let page = shapes.resolve(&r.shape).unwrap_or(Ty::Unknown);
+                let cursor = shapes.page_cursor(pages).unwrap_or(Ty::Unknown);
+                let next = scope.page_next(pages, &page, &cursor);
+                let request = scope.page_args(pages, &cursor);
+                self.check_expr(
+                    &pages.next,
+                    &Expected::Ty(Ty::Option(Box::new(cursor))),
+                    &format!("resource {} next", r.name),
+                    &next,
+                    Some(c),
+                );
+                request
+            });
             for (idx, arg) in r.args.iter().enumerate() {
                 let exp = src_params
                     .get(idx)
@@ -422,7 +437,13 @@ impl<'a> HoleWalker<'a, '_> {
                     .cloned()
                     .map(Expected::Ty)
                     .unwrap_or(Expected::Any);
-                self.check_expr(arg, &exp, &format!("resource {}", r.name), scope, Some(c));
+                self.check_expr(
+                    arg,
+                    &exp,
+                    &format!("resource {}", r.name),
+                    request.as_ref().unwrap_or(scope),
+                    Some(c),
+                );
             }
             if let Some(gate) = &r.gate {
                 self.check_expr(
@@ -576,7 +597,7 @@ impl<'a> HoleWalker<'a, '_> {
                         self.check_stmts(&arm.body, &arm_scope, c);
                     }
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             }
         }
     }

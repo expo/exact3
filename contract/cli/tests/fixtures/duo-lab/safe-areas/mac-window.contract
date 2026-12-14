@@ -1,0 +1,37 @@
+use Box, Chain, Rect, Readout, frameOf, rectSaid, cssTop, near, pt from "./facts.contract"
+
+// The `mac-window` screen (LLP 1123 C47, D9, D16), for the Mac: a window's title bar and toolbar, its content layout
+// rectangle and the screen's camera housing. The route clears the title bar and toolbar through its safe area. The
+// `window-content` target is `NSWindow.contentLayoutRect`'s inset from the window's content view, and `screen`
+// is `NSScreen.safeAreaInsets`; the auxiliary areas beside the camera housing are facts, empty on a screen without one.
+// Elsewhere these are unavailable, and each box reads its fallback of 1 point.
+
+shape MacChrome
+  auxiliaryTopLeftArea: option<Rect>
+  auxiliaryTopRightArea: option<Rect>
+shape Windowed
+  available: bool
+  chrome: option<MacChrome>
+
+fn areaSaid(g: Windowed, left: bool): string = match g.chrome { case some(c) => rectSaid(left ? c.auxiliaryTopLeftArea : c.auxiliaryTopRightArea), case none => "unavailable" }
+
+component MacWindowScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-mac-content") as shape Chain
+  resource content = exactGeometry("sa-mac-content") as shape Box
+  resource screen = exactGeometry("sa-mac-screen") as shape Box
+  resource windowed = exactGeometry("sa-mac-content", "window") as shape Windowed
+  view
+    column navigationKey=routeKey navigationScroll="sa-mac-scroll" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-mac-window"
+      header
+        text "Mac Window" role="heading" aria-level=1
+      scroll id="sa-mac-scroll" flex=1 min-height=0 testId="sa-mac-scroll"
+        column padding=16 gap=4
+          text "On the Mac: the window's content layout rectangle and the screen's safe area, read in CSS as each box's height, and the areas beside the camera housing."
+          Readout(label="window-content's top in CSS", value=pt(frameOf(content).height), expected=(chain.available ? pt(cssTop(chain, "window-content")) : "1, unavailable"), ok=(chain.available ? near(frameOf(content).height, cssTop(chain, "window-content")) : near(frameOf(content).height, 1)), testId="sa-mac-content")
+          Readout(label="screen's top in CSS", value=pt(frameOf(screen).height), expected=(chain.available ? pt(cssTop(chain, "screen")) : "1, unavailable"), ok=(chain.available ? near(frameOf(screen).height, cssTop(chain, "screen")) : near(frameOf(screen).height, 1)), testId="sa-mac-screen")
+          Readout(label="The auxiliary areas, left and right", value=`${areaSaid(windowed, true)} · ${areaSaid(windowed, false)}`, expected="", ok=true, testId="sa-mac-areas")
+          row gap=2 align-items="flex-start" aria-hidden=true
+            column id="sa-mac-content" width=4 height="var(--exact-window-content-safe-area-inset-top, 1px)" testId="sa-mac-content"
+            column id="sa-mac-screen" width=4 height="var(--exact-screen-safe-area-inset-top, 1px)" testId="sa-mac-screen"

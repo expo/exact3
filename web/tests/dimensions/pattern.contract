@@ -1,0 +1,26 @@
+component App:
+  state origin = 0
+  state spacing = 18
+  action pan:
+    origin = origin + 3
+  action back:
+    origin = origin - 6
+  action zoom:
+    spacing = spacing + 6
+  view:
+    column testId="holder" background-color="#000000":
+      button press=pan testId="pan":
+        text "Pan"
+      button press=back testId="back":
+        text "Back"
+      button press=zoom testId="zoom":
+        text "Zoom"
+      svg width="100%" height=48 testId="graph":
+        defs:
+          pattern id="dots" x=origin y=origin width=spacing height=spacing patternUnits="userSpaceOnUse":
+            circle cx=3 cy=3 r=2 fill="#ffffff"
+          pattern id="ticks" x=origin width=spacing height=8 patternUnits="userSpaceOnUse":
+            rect width=1 height=8 fill="#ffffff"
+        rect width="100%" height=32 fill="url(#dots)"
+        rect y=32 width="100%" height=8 fill="url(#ticks)"
+        rect y=40 width="100%" height=8 fill="url(#ticks)"

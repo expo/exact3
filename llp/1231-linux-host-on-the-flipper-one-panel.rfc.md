@@ -107,7 +107,7 @@ Each is a limit of this slice, stated so that no reader assumes otherwise.
 - **Text.** One font and one weight, ASCII only. A field's Return is not sent: text typed reaches the page's `input` handler and no `submit`.
 - **Typing.** A keyboard is read as a US keyboard whatever keymap the compositor holds, and there is no input method. A field is typed at its end: the caret does not move, and there is no selection and no clipboard. A `keydown` handler is given the key's name and not the modifiers held.
 - **Streams.** A stream is a call answered when there is more, which the page asks again. The answer can now come later; no app here streams yet.
-- **Input.** No horizontal scrolling. No `tabindex` reaches the host from the engine: a box with `tabindex=0` is no stop, and a button with `tabindex=-1` would be one but for the rule of D4. A key's release reaches no page: the engine has a door for `keydown` and none for `keyup`. A `keydown` handler cannot tell a repeat from a press.
+- **Input.** No horizontal scrolling. Tab and the D-pad skip a negative `tabindex` while allowing explicit focus. A box can opt in with `tabindex=0`. Tab follows page order even for a positive index. A key's release reaches no page: the engine has a door for `keydown` and none for `keyup`. A `keydown` handler cannot tell a repeat from a press.
 - **Pointer and touch.** Only the pointer's first button is read, and nothing is told that the pointer is over it. One finger is followed, and a scroller stops where the finger lifts. A control is hit by its box: a box that takes no input does not shield a control painted under it. Where the compositor lacks `cursor-shape-v1` the pointer keeps the image it came with.
 - **Density.** A display is served at a whole multiple; a fraction is left to the compositor to scale.
 - **Controls the engine does not size.** A checkbox, radio, switch, select or range is refused by the engine's admission in every configuration. A page says the panel's own settings rows with a button and its `keydown` handler, which `session.rs` holds (`a_settings_row_changes_its_value_with_left_and_right`).
@@ -119,3 +119,42 @@ Each is a limit of this slice, stated so that no reader assumes otherwise.
 1. **A metric column for the panel.** The `Neutral` column sizes an unstyled button at 34 pixels, a quarter of the panel. The panel's own rows are 20. *Recommendation:* a column for the panel in the metrics table, before more controls are drawn. *Confidence:* 70.
 2. **The other faces.** The panel's interface sets a row at rest and its titles in two more fonts, one of which is share-alike. *Recommendation:* carry the permissively licensed one beside its notice; leave the share-alike face to an app that accepts its terms. *Confidence:* 60.
 3. **Where the engine's driver lives.** This host and the terminal host each hold the loop that settles a session. *Recommendation:* move it to one crate both link, once a second painted host needs it. *Confidence:* 65.
+
+## 5. Post-beta desktop trial
+
+Can GTK 4 present the session's controls over the same painter while it owns the
+caret, selection and accessibility tree? This experiment in `host/linux/trials/gtk`
+(LLP 1177.010 §3) leaves the beta scope unchanged. The Linux desktop decision
+remains open under LLP 1209.010 D3 and LLP 1185.003 E1.
+
+The worker compiles one Contract file and drives the Linux session. At each leaf
+the painter can hand its face and final rectangle to a toolkit. The worker sends
+the painted ground and the native leaves together and acknowledges that frame
+after the window's frame clock signals `after-paint`. GTK keeps each surviving
+entry by node id. An edit has a serial so that a publication answering an earlier
+edit cannot overwrite later typing. GTK applies a changed value from the app
+without sending it back as a new edit.
+
+On Linux with GTK 4 development libraries, run from the checkout:
+
+```sh
+cargo run --locked -p exact-linux --features gtk4 --example gtk-desktop -- host/linux/trials/gtk/form.contract
+```
+
+With Xvfb, xauth, xdotool, D-Bus, AT-SPI, python3-pyatspi and python3-xlib,
+run this against the built example:
+
+```sh
+xvfb-run -a dbus-run-session -- /usr/bin/python3 host/linux/trials/gtk/desktop_test.py target/debug/examples/gtk-desktop
+```
+
+The test reads the form through AT-SPI, edits and pastes in the field, saves
+by keyboard and pointer, reads the changed ground pixel on the display, checks
+the wider field after resize and closes the window. The panel tests check that
+delegating faces preserves hit targets and leaves no duplicate ink.
+
+Use flat forms with non-overlapping text, single-line fields and buttons sized
+for the native widgets. Layout retains the panel's text measurements. GTK draws
+the leaves in its own theme above the entire CPU surface. This does not qualify
+clipping, stacking, authored typography, scrolling, dialogs, input methods,
+fractional scale, frame cost or packaging. No renderer is selected by this trial.

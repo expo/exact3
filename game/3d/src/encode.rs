@@ -32,13 +32,14 @@ pub(crate) fn check(m: &Material, cutoff: f32) {
         m.base.into_iter().all(unit)
             && unit(m.metallic)
             && unit(m.roughness)
+            && unit(m.clearcoat)
             && unit(cutoff)
             && unit(m.pattern_strength)
             && unit(m.translucency)
             && m.pattern_scale.is_finite()
             && m.pattern_scale > 0.0
             && m.emissive.iter().all(|e| e.is_finite() && *e >= 0.0),
-        "a material's base, metallic, roughness, cut-out, pattern_strength or translucency is \
+        "a material's base, metallic, roughness, clearcoat, cut-out, pattern_strength or translucency is \
          outside 0..=1, pattern_scale is not positive, or its emission is negative or not \
          finite: give each in its range"
     );

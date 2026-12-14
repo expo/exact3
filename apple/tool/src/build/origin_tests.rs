@@ -120,7 +120,7 @@ fn notebook_admits_its_origin_envelope_for_apple_selection() {
         &source,
         origin::Target::Standalone(&app, false),
         compiled,
-        origin::declaration_range,
+        origin::collection_declaration_range,
     )
     .unwrap();
     let decoded = CollectionPlan::decode(&selected.envelope, Admission::Open).unwrap();
@@ -216,7 +216,7 @@ fn an_origin_refusal_keeps_its_sentence_when_the_location_compile_fails() {
         &source,
         origin::Target::Standalone(&app.0, false),
         compiled,
-        |_, _| None,
+        |_| None,
     )
     .unwrap();
     let error = selected.window_refusal(&source);
@@ -424,7 +424,7 @@ fn an_ios_build_refuses_the_reached_package_at_its_manifest_entry() {
     fs::write(pkg_dir.join("exact.json"), declaration).unwrap();
     let link = app.0.join("node_modules").join(name);
     fs::create_dir_all(link.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&pkg_dir, &link).unwrap();
+    crate::tests::link_directory(&pkg_dir, &link).unwrap();
     let source = app.source();
     let plan = contract::compile_path(&source).unwrap();
     let packages: Vec<_> = plan.package_extensions().into_values().collect();

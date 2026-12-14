@@ -1,11 +1,18 @@
 //! The session's turns on its core: its layout turns, the host's publication, and the
 //! core's records of its transactions.
-use super::Session;
+use super::{Demand, Session};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 use exact_core::layout_seam::Constraints;
 use exact_core::{CoreSession, SlotId};
+
+fn refresh_rows(rows: &[usize]) -> super::ActionIntents {
+    super::ActionIntents {
+        demands: rows.iter().map(|&i| (i, Demand::Refresh)).collect(),
+        ..Default::default()
+    }
+}
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Take the layout release queue at shutdown, leaving the session ready to drop.
@@ -27,6 +34,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// locale, or registered fonts changed) so cached text runs re-shape.
     pub fn set_layout_env_revision(&mut self, rev: u64) {
         self.core.set_layout_env_revision(rev);
+    }
+    #[cfg(exact_host_appkit)]
+    pub fn remeasure_text(&mut self) -> Result<(), exact_core::CoreVerdict> {
+        self.core.remeasure_text()
     }
     /// Constrain every root to a new viewport in one layout turn.
     pub fn resize_roots(
@@ -133,12 +144,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        body: exact_core::style_ir::BodyFont,
+        host: exact_core::style_ir::BodyFont,
         points: [f32; 2],
         change: impl FnOnce(&mut exact_core::Turn<'_>) -> Result<(), exact_core::CoreFault>,
     ) -> Result<(), super::ActionError> {
+        let body = self.state.effective(host)?;
         let edit = move |turn: &mut exact_core::Turn<'_>| {
             change(turn)?;
+            turn.set_font_viewport(points)?;
             turn.set_body_font(roots, body)?;
             roots
                 .iter()
@@ -171,7 +184,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.state
                 .as_mut()
                 .and_then(|s| s.data.as_mut())
-                .and_then(|d| d.replace_viewport(points))
+                .and_then(|d| d.viewport_sample_mut())
+                .and_then(|sample| {
+                    let next = exact_core_data::viewport::Sample { points, ..*sample };
+                    sample.resize(next, host.points())
+                })
         } else {
             None
         };
@@ -201,22 +218,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            return result;
+            return self.state.resized(host, result);
         };
         let result = self.settle(
             &Default::default(),
             |_, state| {
-                Ok(super::ActionIntents {
-                    refresh: state
-                        .data
-                        .as_ref()
-                        .expect("viewport source")
-                        .sampled_rows()
-                        .iter()
-                        .copied()
-                        .collect(),
-                    ..Default::default()
-                })
+                let data = state.data.as_ref().expect("viewport source");
+                Ok(refresh_rows(data.sampled_rows()))
             },
             |turn, _| edit(turn),
         );
@@ -225,13 +233,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some((prev, _)) = prev_split_geom {
                 state.split_geometry = Some(prev);
             }
-            state
+            *state
                 .data
                 .as_mut()
-                .expect("viewport source")
-                .replace_viewport(previous);
+                .and_then(|d| d.viewport_sample_mut())
+                .expect("viewport source") = previous;
         }
-        result.map(drop)
+        self.state.resized(host, result.map(drop))
     }
 
     /// Atomically apply a complete viewport, `LayoutEnv`, `exactViewport()` sample, and
@@ -242,14 +250,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        body: exact_core::style_ir::BodyFont,
+        host: exact_core::style_ir::BodyFont,
         viewport_sample: exact_core_data::viewport::Sample,
         env: Option<exact_core::layout_seam::LayoutEnv>,
         split_geom: Option<exact_core_eval::routes::ViewportGeometry>,
     ) -> Result<(), super::ActionError> {
+        let body = self.state.effective(host)?;
         let edit = move |turn: &mut exact_core::Turn<'_>| {
             if let Some(env) = env {
                 turn.set_layout_env(env)?;
+            } else {
+                turn.set_font_viewport(viewport_sample.points)?;
             }
             turn.set_body_font(roots, body)?;
             roots
@@ -269,7 +280,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.state
                 .as_mut()
                 .and_then(|s| s.data.as_mut())
-                .and_then(|d| d.replace_viewport_sample(viewport_sample))
+                .and_then(|d| d.viewport_sample_mut())
+                .and_then(|sample| sample.resize(viewport_sample, host.points()))
         } else {
             None
         };
@@ -299,22 +311,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            return result;
+            return self.state.resized(host, result);
         };
         let result = self.settle(
             &Default::default(),
             |_, state| {
-                Ok(super::ActionIntents {
-                    refresh: state
-                        .data
-                        .as_ref()
-                        .expect("viewport source")
-                        .sampled_rows()
-                        .iter()
-                        .copied()
-                        .collect(),
-                    ..Default::default()
-                })
+                let data = state.data.as_ref().expect("viewport source");
+                Ok(refresh_rows(data.sampled_rows()))
             },
             |turn, _| edit(turn),
         );
@@ -323,13 +326,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some((prev, _)) = prev_split_geom {
                 state.split_geometry = prev;
             }
-            state
+            *state
                 .data
                 .as_mut()
-                .expect("viewport source")
-                .replace_viewport_sample(previous);
+                .and_then(|d| d.viewport_sample_mut())
+                .expect("viewport source") = previous;
         }
-        result.map(drop)
+        self.state.resized(host, result.map(drop))
     }
 
     /// Update the synchronous `exactSurface("terminal")` sample without triggering a layout
@@ -352,17 +355,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let result = self.settle(
             &Default::default(),
             |_, state| {
-                Ok(super::ActionIntents {
-                    refresh: state
-                        .data
-                        .as_ref()
-                        .expect("terminal surface source")
-                        .surface_rows()
-                        .iter()
-                        .copied()
-                        .collect(),
-                    ..Default::default()
-                })
+                let data = state.data.as_ref().expect("terminal surface source");
+                Ok(refresh_rows(data.surface_rows()))
             },
             |_, _| Ok(()),
         );
@@ -388,7 +382,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !DATA {
             return Ok(false);
         }
-        let refresh: alloc::collections::BTreeSet<usize> = self
+        let refresh: alloc::collections::BTreeMap<usize, Demand> = self
             .plan
             .resources
             .iter()
@@ -400,7 +394,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 sources.is_empty() || sources.contains(&name)
             })
-            .map(|(i, _)| i)
+            .map(|(i, _)| (i, Demand::Refresh))
             .collect();
         if refresh.is_empty() {
             return Ok(false);
@@ -409,7 +403,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &Default::default(),
             |_, _| {
                 Ok(super::ActionIntents {
-                    refresh: refresh.clone(),
+                    demands: refresh.clone(),
                     ..Default::default()
                 })
             },
@@ -428,6 +422,55 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             None
         }
+    }
+
+    /// Change only the subscribed page rows. Large surface answers stay in place.
+    pub fn set_window_page(
+        &mut self,
+        page: exact_plan::page::Page,
+    ) -> Result<bool, super::ActionError> {
+        let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
+            return Ok(false);
+        };
+        let current = data
+            .host_facts()
+            .and_then(|f| f.window_page)
+            .unwrap_or_default();
+        if current == page {
+            return Ok(false);
+        }
+        let demands: alloc::collections::BTreeMap<usize, Demand> = data
+            .host_fact_rows()
+            .iter()
+            .filter_map(|&i| {
+                exact_core_data::host_facts::reads_window(
+                    &self.plan,
+                    &self.plan.resources[i],
+                    Some((current, page)),
+                )
+                .then_some((i, Demand::Refresh))
+            })
+            .collect();
+        if demands.is_empty() {
+            return Ok(false);
+        }
+        let previous = data.replace_window_page(Some(page));
+        let result = self.settle(
+            &Default::default(),
+            |_, _| {
+                Ok(super::ActionIntents {
+                    demands,
+                    ..Default::default()
+                })
+            },
+            |_, _| Ok(()),
+        );
+        if result.is_err() {
+            if let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) {
+                data.replace_window_page(previous);
+            }
+        }
+        result.map(|_| true)
     }
 
     /// Transactionally replace host-owned facts (`exactTime`, `exactDelivery`,
@@ -457,17 +500,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let result = self.settle(
             &Default::default(),
             |_, state| {
-                Ok(super::ActionIntents {
-                    refresh: state
-                        .data
-                        .as_ref()
-                        .expect("host facts source")
-                        .host_fact_rows()
-                        .iter()
-                        .copied()
-                        .collect(),
-                    ..Default::default()
-                })
+                let data = state.data.as_ref().expect("host facts source");
+                Ok(refresh_rows(data.host_fact_rows()))
             },
             |_, _| Ok(()),
         );

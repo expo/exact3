@@ -1,0 +1,10 @@
+check = "cargo test --release -p exact-text-coretext --test audit_s0 -- --ignored --nocapture --test-threads=1"
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-text-coretext"
+paths = ["text/coretext", "text/engine", "text/typeset", "layout"]
+
+reason = "Measure shaping time by script, compare glyphs from slices and isolated text, and compare line breaks with TextKit."

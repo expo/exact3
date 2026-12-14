@@ -1,0 +1,13 @@
+type Item = { id: string, title: string }
+
+source inbox() -> Item[100]:
+  url "http://127.0.0.1:8787/items"
+
+component App:
+  resource messages = inbox() as shape Item[100] else empty() keep
+  view:
+    column width="100%" height="100%":
+      list virtualized=true listStyle="none" estimated-item-height=40 width=320 height=200 testId="rows":
+        for item in messages key=item.id:
+          row height=40:
+            text item.title testId=`title-${item.id}`

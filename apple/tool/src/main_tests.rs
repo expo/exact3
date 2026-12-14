@@ -118,3 +118,19 @@ fn app_flag_refuses_missing_duplicate_and_incompatible_combinations() {
             if name == "plant-life" && path == std::path::Path::new("apps/plant-life/app.contract")
     ));
 }
+
+#[cfg(windows)]
+#[test]
+fn native_archive_commands_report_the_required_build_host() {
+    for target in ["host", "device", "simulator"] {
+        let failure = operation(&["prebuild".into(), target.into()]).unwrap_err();
+        assert!(
+            matches!(failure, Failure::Environment(ref message) if message.contains("Mac with Xcode")),
+            "{target}: {failure}"
+        );
+    }
+    assert!(matches!(
+        build::prebuild_resident(),
+        Err(Failure::Environment(_))
+    ));
+}

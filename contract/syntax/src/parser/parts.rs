@@ -1,8 +1,5 @@
-//! A CSS pseudo-element part: `::placeholder` on its own line, then an indented block of the
-//! part's declarations, in a `style` (literal) or under a field (computed, as its own
-//! attributes are). Each declaration is carried as an attribute named for the part and the
-//! property (`::placeholder color`, [`part_attr`]), so a class's and the node's merge as any
-//! row does and the node's own wins. Lowering admits `color` alone.
+//! Part declarations share the attribute merge order of styles and elements.
+//! Lowering validates each part’s properties and owning element.
 
 use super::*;
 
@@ -15,6 +12,16 @@ impl Parser<'_> {
     /// `::name`, through its block, its declarations added to `attrs`;
     /// `literal` in a `style`. `owner` names the style or element.
     pub(super) fn part(&mut self, owner: &str, literal: bool, attrs: &mut Vec<Attr>) -> R<()> {
+        self.part_in_state(owner, literal, attrs, "")
+    }
+
+    pub(super) fn part_in_state(
+        &mut self,
+        owner: &str,
+        literal: bool,
+        attrs: &mut Vec<Attr>,
+        state: &str,
+    ) -> R<()> {
         let pm = self.mark();
         let span = self.next().span; // `::`
         let TokenKind::Ident(name) = self.peek_kind().clone() else {
@@ -31,14 +38,15 @@ impl Parser<'_> {
             end_col: self.next().span.end_col,
             ..span
         };
-        let part = format!("::{name}");
+        let part = format!("{state}::{name}");
         let refusal = match name.as_str() {
-            "placeholder" => None,
+            _ if !state.is_empty() && !(matches!(state, ":hover" | ":active") && name == "slider-thumb") => Some(format!("`{part}` is unsupported. A range thumb accepts :hover::slider-thumb and :active::slider-thumb.")),
+            name if crate::grammar_table::PART_PSEUDOS.contains(&name) => None,
             "before" | "after" => Some(format!(
                 "`{part}` has no generated box in Contract: write what it would show as a child (a `text`, an `image`), which every host lays out, draws and reads aloud"
             )),
             _ => Some(format!(
-                "`{part}` is not a part Contract has; the one it has is `::placeholder` (its `color`), on an `input` or a `textarea`"
+                "`{part}` is unsupported. Use `::selection` for selected text, `::placeholder` on a text field, `::backdrop` on a dialog, `::color-swatch` on a color input, or a slider part on a range input."
             )),
         };
         if let Some(message) = refusal {

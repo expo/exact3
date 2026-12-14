@@ -1,0 +1,46 @@
+use Box, Chain, Readout, frameOf, ownerRaw, insetsSaid, marginsOf, marginsCornersOf, readableOf, readableGuideOf, minimumOf, near, topOf, rightOf, leftOf, pt from "./facts.contract"
+
+// The `margins` screen (LLP 1123 C34, D8, D10): each box's layout margins as a `UIView` has them, which the host reads
+// from UIKit. The route lies under the bands, as a controller's view does, and keeps the controller view's margins by
+// preserving its superview's: its sides lie the controller's minimum in from its safe area (16 points on the iPhone 18
+// Pro; 20 on the open iPhone Duo's leading side and 0 on its trailing side, beside the strip). A plain box at its top
+// pads by its own margins, a plain view's (8 points on the 18 Pro, none on the Duo), which its safe area adds to; a box
+// that preserves its superview's pads by the route's; a column with directional margins of 30 leading and 5 trailing
+// pads its sides by its readable content, its width less those margins, centred, so the smaller side rises to their
+// mean, 17.5. A box at a rounded corner of the display reads a deeper corner variant than its plain margin (Q3).
+
+component MarginsScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-margins-route") as shape Chain
+  resource route = exactGeometry("sa-margins-route") as shape Box
+  resource plain = exactGeometry("sa-margins-plain") as shape Box
+  resource preserving = exactGeometry("sa-margins-preserving") as shape Box
+  resource readable = exactGeometry("sa-margins-readable") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive minimum = minimumOf(route)
+  // A plain view's own margin: what the plain box's top margin holds beyond the band
+  derive plainOwn = topOf(marginsOf(plain)) - topOf(raw)
+  view
+    column navigationKey=routeKey navigationScroll="sa-margins-scroll" id="sa-margins-route" position="absolute" inset=0 display="flex" flex-direction="column" row-gap=12 -exact-safe-area-ignore="container" -exact-preserves-superview-layout-margins="true" testId="screen-sa-margins"
+      header
+        text "Margins" role="heading" aria-level=1
+      // The boxes stand on the route's top, under the band, where their margins add it
+      // exact-accept lower-list-beside-fixed
+      column id="sa-margins-plain" background-color="-exact-secondary-fill" padding-top="var(--exact-layout-margins-inset-top, 16px)" padding-right="var(--exact-layout-margins-inset-right, 16px)" padding-bottom="var(--exact-layout-margins-inset-bottom, 16px)" padding-left="var(--exact-layout-margins-inset-left, 16px)" testId="sa-margins-plain"
+        text "Padded by its margins: its own, and its safe area above"
+      // exact-accept lower-list-beside-fixed
+      column id="sa-margins-preserving" background-color="-exact-secondary-fill" -exact-preserves-superview-layout-margins="true" padding-top="var(--exact-layout-margins-inset-top, 16px)" padding-right="var(--exact-layout-margins-inset-right, 16px)" padding-bottom="var(--exact-layout-margins-inset-bottom, 16px)" padding-left="var(--exact-layout-margins-inset-left, 16px)" testId="sa-margins-preserving"
+        text "Padded by the route's margins, which it preserves"
+      // exact-accept lower-list-beside-fixed
+      column id="sa-margins-readable" -exact-directional-layout-margins="0 30 0 5" padding-left="var(--exact-readable-content-inset-left, 16px)" padding-right="var(--exact-readable-content-inset-right, 16px)" testId="sa-margins-readable"
+        text "A readable column: its width less its own margins, centred"
+      scroll id="sa-margins-scroll" flex=1 min-height=0 overflow-x="hidden" testId="sa-margins-scroll"
+        column padding=16 gap=4
+          Readout(label="UIKit's safe area, and the controller's minimum margins", value=`${insetsSaid(raw)} · ${insetsSaid(minimum)}`, expected="", ok=true, testId="sa-margins-raw")
+          Readout(label="The route's margins", value=insetsSaid(marginsOf(route)), expected=(native ? `sides ${pt(leftOf(raw) + leftOf(minimum))} and ${pt(rightOf(raw) + rightOf(minimum))}: the safe area and the minimum` : "unavailable on the web"), ok=(native ? near(leftOf(marginsOf(route)), leftOf(raw) + leftOf(minimum)) and near(rightOf(marginsOf(route)), rightOf(raw) + rightOf(minimum)) : true), testId="sa-margins-route")
+          Readout(label="The plain box's margins", value=insetsSaid(marginsOf(plain)), expected=(native ? `its own ${pt(plainOwn)} past the safe area on each side: ${pt(leftOf(raw) + plainOwn)} and ${pt(rightOf(raw) + plainOwn)}` : ""), ok=(native ? near(leftOf(marginsOf(plain)), leftOf(raw) + plainOwn) and near(rightOf(marginsOf(plain)), rightOf(raw) + plainOwn) : true), testId="sa-margins-plain")
+          Readout(label="The preserving box's sides", value=`${pt(leftOf(marginsOf(preserving)))} ${pt(rightOf(marginsOf(preserving)))}`, expected=(native ? `the route's, ${pt(max(leftOf(marginsOf(route)), leftOf(raw) + plainOwn))} and ${pt(max(rightOf(marginsOf(route)), rightOf(raw) + plainOwn))}` : ""), ok=(native ? near(leftOf(marginsOf(preserving)), max(leftOf(marginsOf(route)), leftOf(raw) + plainOwn)) and near(rightOf(marginsOf(preserving)), max(rightOf(marginsOf(route)), rightOf(raw) + plainOwn)) : true), testId="sa-margins-preserving")
+          Readout(label="The readable column's readable content and guide", value=`${insetsSaid(readableOf(readable))} · ${insetsSaid(readableGuideOf(readable))}`, expected=(native ? (near(leftOf(raw), 0) and near(rightOf(raw), 0) ? "readable sides 30 and 17.5" : "readable sides past the safe area") : ""), ok=(native ? (near(leftOf(raw), 0) and near(rightOf(raw), 0) ? near(leftOf(readableOf(readable)), 30) and near(rightOf(readableOf(readable)), 17.5) : true) : true), testId="sa-margins-readable")
+          Readout(label="The plain box's corner twin", value=insetsSaid(marginsCornersOf(plain)), expected=(native ? "deeper than its plain margins on its top corners' sides, at the display's rounded corners" : ""), ok=(native ? leftOf(marginsCornersOf(plain)) > leftOf(marginsOf(plain)) + 0.5 or rightOf(marginsCornersOf(plain)) > rightOf(marginsOf(plain)) + 0.5 : true), testId="sa-margins-corners")

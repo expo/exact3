@@ -547,10 +547,7 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(cases).unwrap(),
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .expect("run bun compiled route codec check");
+    let output = crate::tests::bun::run(&script);
     assert!(
         output.status.success(),
         "bun failed: {}{}",
@@ -773,10 +770,7 @@ console.log(JSON.stringify({{
 }}));
 "#
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &guard_script])
-        .output()
-        .expect("run bun guard check");
+    let output = crate::tests::bun::run(&guard_script);
     assert!(
         output.status.success(),
         "bun failed: {}{}",
@@ -855,10 +849,7 @@ console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefor
 }})();
 "#
     );
-    let out2 = std::process::Command::new("bun")
-        .args(["-e", &session_script])
-        .output()
-        .expect("run bun session check");
+    let out2 = crate::tests::bun::run(&session_script);
     assert!(
         out2.status.success(),
         "bun session failed: {}{}",
@@ -929,10 +920,7 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(&cases).unwrap()
     );
-    let out = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .expect("run bun cross-host difftest");
+    let out = crate::tests::bun::run(&script);
     assert!(
         out.status.success(),
         "bun difftest failed: {}{}",
@@ -1051,10 +1039,7 @@ console.log(JSON.stringify({{
 }}));
 }})();"#,
     );
-    let out = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .expect("run bun fallback test");
+    let out = crate::tests::bun::run(&script);
     assert!(
         out.status.success(),
         "bun fallback test failed: {}{}",

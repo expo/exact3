@@ -4,6 +4,26 @@ use super::*;
 use crate::no_std_prelude::*;
 use core::ops::Range;
 
+/// Count complete copies for resolving named placement against a known grid
+/// constraint. Empty auto-fit tracks still have both of their lines.
+pub fn auto_repeat_count(
+    style: &BoxStyle,
+    axis: usize,
+    kind: &QuestionKind,
+    calc: &CalcTable,
+) -> Result<usize, LayoutRefusal> {
+    let repeat = style
+        .grid_container
+        .auto_repeat
+        .get(axis)
+        .and_then(Option::as_ref)
+        .ok_or(LayoutRefusal::UnsupportedSpace)?;
+    let geometry = BoxGeometry::new(style, kind, calc).map_err(LayoutRefusal::InvalidLength)?;
+    let mut plan = RepeatPlan::default();
+    while !plan.step(style, axis, &geometry, calc)? {}
+    Ok(plan.expanded / repeat.tracks.len())
+}
+
 #[derive(Default)]
 pub(crate) struct RepeatPlan {
     index: usize,
@@ -15,13 +35,15 @@ pub(crate) struct RepeatPlan {
 impl RepeatPlan {
     pub fn step(
         &mut self,
-        fixed: &[GridTrackSize],
-        repeat: &GridAutoRepeat,
-        basis: Option<LayoutUnit>,
-        limits: [LayoutUnit; 2],
-        gap: LengthValue,
+        style: &BoxStyle,
+        axis: usize,
+        geometry: &BoxGeometry,
         calc: &CalcTable,
     ) -> Result<bool, LayoutRefusal> {
+        let Some(repeat) = &style.grid_container.auto_repeat[axis] else {
+            return Ok(true);
+        };
+        let fixed = [&style.grid.columns, &style.grid.rows][axis];
         if repeat.at > fixed.len() || repeat.tracks.is_empty() {
             return Err(LayoutRefusal::UnsupportedSpace);
         }
@@ -31,10 +53,10 @@ impl RepeatPlan {
         if repeat.tracks.len() > room {
             return Err(placement::track_limit());
         }
-        let [min, max] = limits;
-        let ceiling = basis.or((max != LayoutUnit::MAX).then_some(max));
+        let [min, max] = geometry.limits[axis];
+        let ceiling = geometry.basis[axis].or((max != LayoutUnit::MAX).then_some(max));
         let limit = ceiling.or((min != LayoutUnit::ZERO).then_some(min));
-        let gap = resolve_length(gap, limit, calc)
+        let gap = resolve_length(style.gap[axis], limit, calc)
             .map_err(LayoutRefusal::InvalidLength)?
             .unwrap_or_default()
             .max(LayoutUnit::ZERO);

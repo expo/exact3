@@ -1232,7 +1232,7 @@ impl CoreLayoutDriver {
         }
     }
 
-    fn add_px(&mut self, value: LengthValue, added: f32) -> LengthValue {
+    pub(super) fn add_px(&mut self, value: LengthValue, added: f32) -> LengthValue {
         if added == 0. {
             return value;
         }

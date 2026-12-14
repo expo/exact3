@@ -59,7 +59,7 @@ fn authored_inert_gate_scene_reads_follow_nodes() {
             assert_eq!(snapshot.tier(node, Host::Uikit), Some(Tier::View));
             assert!(snapshot.counted_inert(node, &work));
         }
-        let [reads, _, _] = work.get();
+        let [_, _, reads] = work.get();
         eprintln!(
             "inert gates: {rows} mounted, depth {depth}, {reads} scene reads in {:?}",
             started.elapsed()

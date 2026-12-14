@@ -31,7 +31,7 @@ impl StyledPlatform for MonoPlatform {
     }
 }
 
-fn open_engine(plan: &Plan, url: &str) -> Result<CoreEngine, String> {
+pub(super) fn open_engine(plan: &Plan, url: &str) -> Result<CoreEngine, String> {
     let mut engine = CoreEngine::new_origin(
         plan.clone(),
         1,
@@ -783,19 +783,11 @@ impl Trace {
 }
 
 fn edit(engine: &mut CoreEngine, node: u32, value: &str) -> Result<(), String> {
-    let verdict = engine.post(Event::Text {
+    let event = Event::Text {
         node,
         text: value.into(),
-    });
-    if verdict == Verdict::Queued {
-        let ran = engine.run();
-        if ran != Verdict::Accepted {
-            return Err(format!("edit failed: {ran:?}"));
-        }
-    } else if verdict != Verdict::Accepted {
-        return Err(format!("edit failed: {verdict:?}"));
-    }
-    Ok(())
+    };
+    deliver(engine, event).map_err(|verdict| format!("edit failed: {verdict:?}"))
 }
 
 fn press(engine: &mut CoreEngine, control: &str) -> Result<(), String> {
@@ -807,16 +799,20 @@ fn press(engine: &mut CoreEngine, control: &str) -> Result<(), String> {
     else {
         return Err(format!("missing {control} control"));
     };
-    let verdict = engine.post(Event::Press { node });
-    if verdict == Verdict::Queued {
-        let ran = engine.run();
-        if ran != Verdict::Accepted {
-            return Err(format!("press {control} failed: {ran:?}"));
-        }
-    } else if verdict != Verdict::Accepted {
-        return Err(format!("press {control} failed: {verdict:?}"));
+    deliver(engine, Event::Press { node })
+        .map_err(|verdict| format!("press {control} failed: {verdict:?}"))
+}
+
+fn deliver(engine: &mut CoreEngine, event: Event) -> Result<(), Verdict> {
+    let verdict = match engine.post(event) {
+        Verdict::Queued => engine.run(),
+        other => other,
+    };
+    if verdict == Verdict::Accepted {
+        Ok(())
+    } else {
+        Err(verdict)
     }
-    Ok(())
 }
 
 pub fn subject(subject: &str) -> (exact_plan::Plan, String) {

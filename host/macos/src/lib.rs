@@ -4,13 +4,19 @@
 //! platform; `swiftc` linking and `.app` assembly require macOS with the Xcode macOS SDK.
 
 pub mod admit;
+#[cfg(test)]
+mod admit_tests;
 pub mod build;
+pub mod calls;
 pub mod links;
 mod links_desktop;
 mod links_optional;
 pub mod package;
 pub mod plist;
+mod reader;
 pub mod select;
+mod workspace;
+pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
 
@@ -26,6 +32,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     height: 640.0,
     min_width: 320.0,
     min_height: 240.0,
+    keep_running: false,
 };
 
 /// Window size and minimum constraints parsed from `app.json` (`host.macos.window`).
@@ -37,6 +44,8 @@ pub struct WindowConfig {
     pub min_width: f64,
     #[serde(rename = "minHeight")]
     pub min_height: f64,
+    #[serde(rename = "keepRunning", default)]
+    pub keep_running: bool,
 }
 
 impl WindowConfig {
@@ -76,11 +85,45 @@ pub struct MacosAppConfig {
     pub minimum_os: String,
     pub start_url: String,
     pub window: WindowConfig,
+    #[serde(default)]
+    pub accessory: bool,
+    #[serde(default)]
+    pub store: bool,
+    /// Allow the engine worker when the release plan supports it.
+    #[serde(default = "default_worker_engine")]
+    pub worker_engine: bool,
+    /// In a mixed app only these calls run in the native store.
+    #[serde(default)]
+    pub store_sources: Vec<String>,
+    #[serde(default)]
+    pub workspace: Option<WorkspaceConfig>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
     pub explicit_otp_autofill: bool,
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
     #[serde(default)]
     pub url_schemes: Vec<String>,
+}
+
+// A client_mode list uses the first recognized preference.
+fn launches_documents(manifest: &serde_json::Value) -> bool {
+    let Some(mode) = manifest.pointer("/launch_handler/client_mode") else {
+        return false;
+    };
+    mode.as_array()
+        .map_or(std::slice::from_ref(mode), Vec::as_slice)
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|s| {
+            matches!(
+                *s,
+                "auto" | "navigate-new" | "navigate-existing" | "focus-existing"
+            )
+        })
+        == Some("navigate-new")
+}
+
+fn default_worker_engine() -> bool {
+    true
 }
 
 impl MacosAppConfig {
@@ -172,6 +215,46 @@ impl MacosAppConfig {
             {
                 config.minimum_os = min_os.to_owned();
             }
+            if let Some(policy) = macos.get("activationPolicy") {
+                config.accessory = match policy.as_str() {
+                    Some("regular") => false,
+                    Some("accessory") => true,
+                    _ => {
+                        return Err(
+                            "host.macos.activationPolicy must be regular or accessory".into()
+                        )
+                    }
+                };
+                if config.accessory && launches_documents(&value) {
+                    return Err(
+                        "manifest-accessory-documents: accessory apps cannot use navigate-new"
+                            .into(),
+                    );
+                }
+            }
+            if let Some(enabled) = macos.get("workerEngine") {
+                config.worker_engine = enabled
+                    .as_bool()
+                    .ok_or("host.macos.workerEngine must be a boolean")?;
+            }
+            if let Some(enabled) = macos.get("store") {
+                config.store = enabled
+                    .as_bool()
+                    .ok_or("host.macos.store must be a boolean")?;
+            }
+            if let Some(names) = macos.get("storeSources") {
+                config.store_sources = serde_json::from_value(names.clone())
+                    .map_err(|e| format!("invalid host.macos.storeSources: {e}"))?;
+                if config.store_sources.is_empty() {
+                    return Err("List the native sources or omit host.macos.storeSources".into());
+                }
+            }
+            if let Some(value) = macos.get("workspace") {
+                config.workspace = Some(
+                    serde_json::from_value(value.clone())
+                        .map_err(|e| format!("invalid host.macos.workspace: {e}"))?,
+                );
+            }
             if let Some(win) = macos.get("window") {
                 let mut w = config.window;
                 if let Some(v) = win.get("width").and_then(|v| v.as_f64()) {
@@ -185,6 +268,11 @@ impl MacosAppConfig {
                 }
                 if let Some(v) = win.get("minHeight").and_then(|v| v.as_f64()) {
                     w.min_height = v;
+                }
+                if let Some(value) = win.get("keepRunning") {
+                    w.keep_running = value
+                        .as_bool()
+                        .ok_or("host.macos.window.keepRunning must be true or false")?;
                 }
                 config.window = w;
             }
@@ -211,6 +299,11 @@ impl MacosAppConfig {
             minimum_os: DEFAULT_MIN_OS.to_owned(),
             start_url: "/".to_owned(),
             window: DEFAULT_WINDOW,
+            accessory: false,
+            store: false,
+            store_sources: Vec::new(),
+            workspace: None,
+            worker_engine: default_worker_engine(),
             explicit_otp_autofill: true,
             url_schemes: Vec::new(),
         }
@@ -244,6 +337,22 @@ impl MacosAppConfig {
                 "invalid CFBundleIdentifier `{}`; use ASCII letters, digits, `.`, `-`, or `_`",
                 self.bundle_id
             ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for name in &self.store_sources {
+            if !self.store
+                || name.is_empty()
+                || name.contains(char::is_whitespace)
+                || !seen.insert(name)
+            {
+                return Err(
+                    "host.macos.storeSources requires store=true and distinct, nonempty names"
+                        .into(),
+                );
+            }
+        }
+        if let Some(workspace) = &self.workspace {
+            workspace.validate()?;
         }
         self.window.validate()
     }

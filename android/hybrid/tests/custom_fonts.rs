@@ -57,6 +57,48 @@ impl AndroidMeasure for RecordingMeasure {
     }
 }
 
+#[test]
+fn changing_only_the_last_run_requires_its_own_measurement() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column width="100%" height="100%":
+      text width=200:
+        text "Order 📚 "
+        strong "today" font-size=16
+      text width=200:
+        text "Order 📚 "
+        strong "today" font-size=36
+"#,
+    )
+    .unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        Viewport {
+            width: 360.0,
+            height: 640.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        RecordingMeasure {
+            calls: calls.clone(),
+        },
+    )
+    .unwrap();
+    session.take_delta().unwrap();
+    let calls = calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(text, ..)| text == "Order 📚 today")
+            .count(),
+        2,
+        "{calls:?}"
+    );
+}
+
 fn compile_with_forma(tag: &str, forma: &str, contract_src: &str) -> exact_plan::Plan {
     let dir = std::env::temp_dir().join(format!("exact-custom-fonts-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

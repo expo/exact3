@@ -24,6 +24,8 @@ pub struct Painted {
     pub grid: Grid,
     /// Interactive nodes and their visible cell boxes in paint order (topmost last).
     pub hits: Vec<(u32, CellRect)>,
+    /// Editable field caret stops in the same frame as the hit boxes.
+    pub fields: Vec<FieldHits>,
     /// Scrollable containers: `(node, visible_rect, content_height_px)`.
     pub scrollers: Vec<(u32, CellRect, f32)>,
     /// Image nodes and their cell rects for kitty/iTerm2 emission.
@@ -123,6 +125,7 @@ pub fn paint(
     let mut out = Painted {
         grid: Grid::new(cols, rows),
         hits: Vec::new(),
+        fields: Vec::new(),
         scrollers: Vec::new(),
         images: Vec::new(),
         layer: None,
@@ -167,6 +170,7 @@ pub fn paint(
             };
             out.grid.dim();
             out.hits.clear();
+            out.fields.clear();
             out.scrollers.clear();
             out.runs.clear();
             out.shown.clear();
@@ -768,6 +772,81 @@ fn paint_markdown_text(
     }
 }
 
+/// The pointer map retains only geometry and grapheme indices, never the field value.
+#[derive(Clone)]
+pub struct FieldHits {
+    pub(crate) node: u32,
+    pub(crate) width: usize,
+    stops: Vec<((i32, i32), usize)>,
+}
+
+impl FieldHits {
+    pub(crate) fn caret_at(&self, row: i32, col: i32) -> usize {
+        let end = self.stops.partition_point(|&(at, _)| at <= (row, col));
+        self.stops[..end].last().map_or(0, |&(_, pos)| pos)
+    }
+}
+
+struct FieldCell<'a> {
+    at: (usize, usize),
+    glyph: &'a str,
+    width: usize,
+}
+
+/// Every grapheme starts at a caret stop. A hard break has its own stop at
+/// line end, while a soft break puts the shared stop on the following row.
+pub(crate) struct FieldLayout<'a>(Vec<FieldCell<'a>>);
+
+impl<'a> FieldLayout<'a> {
+    pub(crate) fn new(value: &'a str, width: usize, multiline: bool, secure: bool) -> Self {
+        let mut cells = Vec::new();
+        let (mut row, mut col) = (0, 0);
+        for g in value.graphemes(true) {
+            let (glyph, w) = if secure {
+                ("•", 1)
+            } else if multiline && matches!(g, "\n" | "\r" | "\r\n") {
+                ("", 0)
+            } else if g.chars().any(char::is_control) {
+                (" ", 1)
+            } else {
+                (g, cluster_cols(g).clamp(1, 2))
+            };
+            if multiline && w > 0 && col > 0 && col + w > width {
+                row += 1;
+                col = 0;
+            }
+            cells.push(FieldCell {
+                at: (row, col),
+                glyph,
+                width: w,
+            });
+            if w == 0 {
+                row += 1;
+                col = 0;
+            } else {
+                col += w;
+            }
+        }
+        cells.push(FieldCell {
+            at: (row, col),
+            glyph: "",
+            width: 0,
+        });
+        Self(cells)
+    }
+
+    pub(crate) fn vertical(&self, pos: usize, up: bool) -> usize {
+        let (row, col) = self.0[pos].at;
+        let last = self.0.last().unwrap().at.0;
+        let target = if up {
+            row.saturating_sub(1)
+        } else {
+            (row + 1).min(last)
+        };
+        self.0.partition_point(|cell| cell.at <= (target, col)) - 1
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_field(
     ctx: &PaintContext<'_>,
@@ -792,14 +871,11 @@ fn paint_field(
         .unwrap_or("");
     let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
     let showing_placeholder = raw_val.is_empty() && !placeholder.is_empty();
-    let display: String = if showing_placeholder {
-        placeholder.to_string()
-    } else if secure {
-        "•".repeat(raw_val.graphemes(true).count())
+    let display = if showing_placeholder {
+        placeholder
     } else {
-        raw_val.to_string()
+        raw_val
     };
-
     let style = Style {
         fg,
         bg,
@@ -807,150 +883,47 @@ fn paint_field(
         ..Style::default()
     };
 
-    let clusters: Vec<&str> = display.graphemes(true).collect();
     let width = rect.w.max(1) as usize;
-    fn field_cell(g: &str) -> (&str, usize) {
-        if g.chars().any(char::is_control) {
-            (" ", 1)
-        } else {
-            (g, cluster_cols(g).clamp(1, 2))
-        }
-    }
-
-    if multiline {
-        struct FieldLine {
-            start: usize,
-            end: usize,
-            hard_break: bool,
-        }
-        let cells: Vec<(&str, usize)> = clusters
-            .iter()
-            .map(|&g| {
-                if g == "\n" || g == "\r" || g == "\r\n" {
-                    (g, 0)
-                } else {
-                    field_cell(g)
-                }
-            })
-            .collect();
-        let mut lines: Vec<FieldLine> = Vec::new();
-        let mut line_start = 0usize;
-        let mut col = 0usize;
-        let mut idx = 0usize;
-        while idx < clusters.len() {
-            let g = clusters[idx];
-            if g == "\n" || g == "\r" || g == "\r\n" {
-                lines.push(FieldLine {
-                    start: line_start,
-                    end: idx,
-                    hard_break: true,
-                });
-                idx += 1;
-                line_start = idx;
-                col = 0;
-                continue;
-            }
-            let w = cells[idx].1;
-            if col > 0 && col + w > width {
-                lines.push(FieldLine {
-                    start: line_start,
-                    end: idx,
-                    hard_break: false,
-                });
-                line_start = idx;
-                col = 0;
-            }
-            col += w;
-            idx += 1;
-        }
-        lines.push(FieldLine {
-            start: line_start,
-            end: clusters.len(),
-            hard_break: false,
-        });
-
-        let caret_cluster = if focused && !showing_placeholder {
-            ctx.caret.min(clusters.len())
-        } else {
-            0
-        };
-        let mut caret_row = 0usize;
-        let mut caret_col_cells = 0usize;
-        if focused && !showing_placeholder {
-            for (r, line) in lines.iter().enumerate() {
-                if caret_cluster < line.end
-                    || (caret_cluster == line.end && (line.hard_break || r + 1 == lines.len()))
-                {
-                    caret_row = r;
-                    caret_col_cells = cells[line.start..caret_cluster]
-                        .iter()
-                        .map(|&(_, w)| w)
-                        .sum();
-                    break;
-                }
-            }
-        }
-
-        let visible_rows = rect.h.max(1) as usize;
-        let scroll_y = if focused && caret_row >= visible_rows {
-            caret_row + 1 - visible_rows
-        } else {
-            0
-        };
-
-        for (vis_r, line) in lines.iter().skip(scroll_y).take(visible_rows).enumerate() {
-            let y = rect.y + vis_r as i32;
-            let mut cx = rect.x;
-            for &(g, w) in &cells[line.start..line.end] {
-                if cx + w as i32 > rect.x + rect.w {
-                    break;
-                }
-                out.grid.put(cx, y, g, w, style, clip);
-                cx += w as i32;
-            }
-        }
-
-        if focused {
-            let cy = rect.y + caret_row.saturating_sub(scroll_y) as i32;
-            let cx =
-                (rect.x + caret_col_cells as i32).clamp(rect.x, (rect.x + rect.w - 1).max(rect.x));
-            if clip.contains(cx, cy) {
-                out.grid.cursor = Some((cx as usize, cy as usize));
-            }
-        }
-        return;
-    }
-
-    let cells: Vec<(&str, usize)> = clusters.iter().map(|&g| field_cell(g)).collect();
-    let caret_cluster = if focused && !showing_placeholder {
-        ctx.caret.min(clusters.len())
+    let FieldLayout(cells) =
+        FieldLayout::new(display, width, multiline, secure && !showing_placeholder);
+    let pos = if focused && !showing_placeholder {
+        ctx.caret.min(cells.len() - 1)
     } else {
         0
     };
-    let mut scroll_x = 0usize;
-    if focused {
-        let mut cells_before: usize = cells[..caret_cluster].iter().map(|&(_, w)| w).sum();
-        while cells_before >= width && scroll_x < caret_cluster {
-            cells_before = cells_before.saturating_sub(cells[scroll_x].1);
-            scroll_x += 1;
-        }
-    }
-
-    let mut cx = rect.x;
-    for &(g, w) in &cells[scroll_x..] {
-        if cx + w as i32 > rect.x + rect.w {
+    let (row, col) = cells[pos].at;
+    let top = (row + 1).saturating_sub(rect.h.max(1) as usize);
+    let first = if multiline {
+        cells.partition_point(|cell| cell.at.0 < top)
+    } else {
+        // Scroll by whole graphemes, keeping one column for the caret.
+        cells.partition_point(|cell| cell.at.1 + width <= col)
+    };
+    let left = cells[first].at.1;
+    let mut hits = FieldHits {
+        node: node_id,
+        width,
+        stops: Vec::new(),
+    };
+    for (index, cell) in cells.iter().enumerate().skip(first) {
+        let x = rect.x + (cell.at.1 - left) as i32;
+        let y = rect.y + (cell.at.0 - top) as i32;
+        if (!multiline && x >= rect.x + rect.w) || y >= clip.y + clip.h {
             break;
         }
-        out.grid.put(cx, rect.y, g, w, style, clip);
-        cx += w as i32;
+        if !showing_placeholder && y >= clip.y && x < clip.x + clip.w {
+            hits.stops.push(((y, x), index));
+        }
+        if cell.width > 0 && x + cell.width as i32 <= rect.x + rect.w {
+            out.grid.put(x, y, cell.glyph, cell.width, style, clip);
+        }
     }
-
+    out.fields.push(hits);
     if focused {
-        let caret_cells: usize = cells[scroll_x..caret_cluster].iter().map(|&(_, w)| w).sum();
-        let caret_col =
-            (rect.x + caret_cells as i32).clamp(rect.x, (rect.x + rect.w - 1).max(rect.x));
-        if clip.contains(caret_col, rect.y) {
-            out.grid.cursor = Some((caret_col as usize, rect.y as usize));
+        let x = rect.x + (col - left).min(width - 1) as i32;
+        let y = rect.y + (row - top) as i32;
+        if clip.contains(x, y) {
+            out.grid.cursor = Some((x as usize, y as usize));
         }
     }
 }
@@ -965,6 +938,7 @@ mod tests {
         let mut out = Painted {
             grid: Grid::new(4, 2),
             hits: Vec::new(),
+            fields: Vec::new(),
             scrollers: Vec::new(),
             images: Vec::new(),
             layer: None,
@@ -1041,6 +1015,7 @@ mod tests {
         let mut normal_out = Painted {
             grid: Grid::new(4, 2),
             hits: Vec::new(),
+            fields: Vec::new(),
             scrollers: Vec::new(),
             images: Vec::new(),
             layer: None,
@@ -1107,6 +1082,7 @@ mod tests {
         let mut pre_out = Painted {
             grid: Grid::new(12, 1),
             hits: Vec::new(),
+            fields: Vec::new(),
             scrollers: Vec::new(),
             images: Vec::new(),
             layer: None,
@@ -1141,6 +1117,7 @@ mod tests {
         let mut field_out = Painted {
             grid: Grid::new(12, 1),
             hits: Vec::new(),
+            fields: Vec::new(),
             scrollers: Vec::new(),
             images: Vec::new(),
             layer: None,

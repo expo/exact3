@@ -52,6 +52,8 @@ struct Table {
     component_extension: bool,
     #[serde(default)]
     component_frames_extension: bool,
+    #[serde(default)]
+    paginated_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -65,6 +67,7 @@ struct Field {
 struct Opcode {
     name: String,
     operands: Vec<String>,
+    format_extension: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -272,33 +275,21 @@ fn validate(schema: &Schema) {
         .iter()
         .position(|t| t.format_extension)
         .unwrap();
-    let comp = schema
-        .tables
-        .iter()
-        .position(|t| t.component_extension)
-        .unwrap();
-    let frames = schema
-        .tables
-        .iter()
-        .position(|t| t.component_frames_extension)
-        .unwrap_or(schema.tables.len());
-    assert_eq!(comp, base_len + 1, "format: one list_maxima extension");
+    assert_eq!(schema.tables[base_len].name, "list_maxima");
     for (i, t) in schema.tables.iter().enumerate() {
         assert_eq!(
             t.format_extension,
             i >= base_len,
             "format: trailing extensions"
         );
+        // Optional tables append in wire order. Their admission groups can interleave.
         assert_eq!(
-            t.component_extension,
-            i >= comp,
-            "format: component extensions"
+            t.component_extension || t.paginated_extension,
+            i > base_len,
+            "list_maxima is the only extension in the base decoder"
         );
-        assert_eq!(
-            t.component_frames_extension,
-            i >= frames,
-            "format: component frames extensions"
-        );
+        assert!(!t.component_extension || !t.paginated_extension);
+        assert!(!t.component_frames_extension || t.component_extension);
         assert!(
             !t.omit_empty_tail || i + 1 == base_len,
             "format: omit_empty_tail"
@@ -335,7 +326,21 @@ fn validate(schema: &Schema) {
         assert_eq!(set.len(), values.len(), "format: enum `{name}` duplicates");
     }
     let mut ops = BTreeSet::new();
+    let mut extensions = false;
     for op in &schema.opcodes {
+        if let Some(table) = &op.format_extension {
+            assert!(
+                schema
+                    .tables
+                    .iter()
+                    .any(|t| t.format_extension && t.name == *table),
+                "format: opcode {} names unknown extension {table}",
+                op.name
+            );
+            extensions = true;
+        } else {
+            assert!(!extensions, "format: extension opcodes must be trailing");
+        }
         assert!(
             ops.insert(&op.name),
             "format: duplicate opcode `{}`",
@@ -452,7 +457,7 @@ fn main() {
         .as_array()
         .expect("format declares tables")
         .iter()
-        .map(|t| format_digest::table_digest(t.clone()))
+        .map(|t| format_digest::table_digest(t, &value["opcodes"]))
         .collect();
 
     let mut w = String::new();
@@ -644,13 +649,29 @@ fn main() {
         "/// The expression VM's opcodes; the wire byte is the index."
     );
     let _ = writeln!(w, "#[repr(u8)]");
-    let _ = writeln!(w, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]");
+    let _ = writeln!(w, "#[derive(Clone, Copy, PartialEq, Eq, Hash)]");
     let _ = writeln!(w, "pub enum Opcode {{");
+    let mut names = String::new();
+    let mut offsets = vec![0];
     for (i, op) in schema.opcodes.iter().enumerate() {
         let _ = writeln!(w, "    /// `{}` {:?}", op.name, op.operands);
         let _ = writeln!(w, "    {} = {i},", op.name);
+        names.push_str(&op.name);
+        offsets.push(names.len());
     }
     let _ = writeln!(w, "}}");
+    // Derived Debug adds a pointer per opcode to the device's constant data.
+    let _ = writeln!(
+        w,
+        r#"impl core::fmt::Debug for Opcode {{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{
+        const NAMES: &str = {names:?};
+        const OFFSETS: &[u16] = &{offsets:?};
+        let i = *self as usize;
+        f.write_str(&NAMES[OFFSETS[i] as usize..OFFSETS[i + 1] as usize])
+    }}
+}}"#
+    );
     let _ = writeln!(w, "/// One operand's layout.");
     let _ = writeln!(w, "#[derive(Debug, Clone, Copy, PartialEq, Eq)]");
     let _ = writeln!(
@@ -674,6 +695,17 @@ fn main() {
     let _ = writeln!(
         w,
         "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
+    );
+    let pages = schema
+        .opcodes
+        .iter()
+        .filter(|op| op.format_extension.as_deref() == Some("resource_pages"))
+        .map(|op| format!("Opcode::{}", op.name))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let _ = writeln!(
+        w,
+        "    fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
     );
     let _ = writeln!(w, "    /// The operand layout.");
     let _ = writeln!(

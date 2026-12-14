@@ -56,14 +56,19 @@ fn focus_wire_refuses_internal_and_tail_padding() {
     }
 }
 
+fn header_fields(table: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+    let records = table["records"].as_array_mut().unwrap();
+    let header = records.iter_mut().find(|r| r["name"] == "Header").unwrap();
+    header["fields"].as_array_mut().unwrap()
+}
+
 #[test]
 fn header_extent_follows_the_last_declared_field() {
     let mut table = generator::read_table("tables/scene.json");
     let header = RECORD_LAYOUTS.iter().find(|layout| layout.name == "Header").unwrap();
     let last = header.fields.last().unwrap();
     assert_eq!(Header::LENT_EXTENT, last.offset + last.width);
-    let fields = table["records"][0]["fields"].as_array_mut().unwrap();
-    fields.push(serde_json::json!(["spare", "u32"]));
+    header_fields(&mut table).push(serde_json::json!(["spare", "u32"]));
     let (kotlin, _) = generator::android_reader_from_source(table, &runtime());
     assert!(kotlin.contains("const val LENT_EXTENT: Int = 52"));
     assert!(kotlin.contains("const val OFFSET_SPARE: Int = 48"));
@@ -77,7 +82,9 @@ fn kotlin_layout_refuses_pointer_width_fields_and_a_fourth_tier() {
     let mut seeds = vec![(fourth, "Android requires exactly Nothing, Layer and View tiers")];
     for ty in ["usize", "*const u8"] {
         let mut pointer = source.clone();
-        pointer["records"][0]["fields"][0][1] = ty.into();
+        let fields = header_fields(&mut pointer);
+        let session = fields.iter_mut().find(|field| field[0] == "session").unwrap();
+        session[1] = ty.into();
         seeds.push((pointer, "Header.session"));
     }
     for (mutant, expected) in seeds {

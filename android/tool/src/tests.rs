@@ -253,12 +253,13 @@ fn android_piece_ceilings_are_independent() {
         // PostInbox close lifecycle fix + regression test grow android/shell (+22, LLP 1239 D3).
         // EXLS v1 gen-launch-exls CLI & hybrid_verify validation grow android/tool (+37, LLP 1240.002 D3).
         // ExactWorldGlyphs P9 DEX isolation check (+7, LLP 1244 D1), chronobounce bundle dispatch (+1),
-        // and bundled .mp4/.m4v verification (+38, LLP 1042) and bundled .ttf/.otf + font-stacks.json verification (+48, LLP 1019) grow android/tool;
+        // bundled .mp4/.m4v verification (+38, LLP 1042), bundled .ttf/.otf + font-stacks.json verification (+48, LLP 1019),
+        // and --expect-dynamic-colours P9 packaged .dynsym/DEX verification (+238, LLP 1095) grow android/tool;
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
-        ("android", 2892, false),
-        ("android/tool", 3574, false),
+        ("android", 2895, false),
+        ("android/tool", 4014, false),
         ("android/hello", 85, true),
-        ("android/shell", 5208, false),
+        ("android/shell", 5308, false),
     ] {
         let row = pieces
             .iter()

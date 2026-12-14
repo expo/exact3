@@ -1,0 +1,58 @@
+use Box, Chain, Readout, frameOf, bottomEdge, keysTopOr, safeOf, keyboardOf, undockedOf, insetsSaid, rectSaid, ownerRaw, near, bottomOf, pt from "./facts.contract"
+
+// The `keyboard` screen (LLP 1123 C25, C28, D7, D14): a docked keyboard over a route whose list fills it, under Duo
+// Lab's `resizes-content`. Focusing the field at the list's end raises the keys; the route's content root then ends
+// at the keys' top, the list is laid out above them and drawn under them, its bottom inset clearing them, and the
+// field stays in view. Each reading of a box at the route's bottom, the docked one and the one that follows an
+// undocked keyboard, is the keys' reach into it; UIKit's default guide, the deeper of the docked reading and the
+// bottom safe area, reads the safe area while the keys are down, as with a hardware keyboard, whose shortcuts bar
+// alone would count. A floating or split keyboard occupies nothing (C27), which only an iPad shows.
+
+component KeyboardScreen
+  props
+    routeKey: string
+  state note = ""
+  action write(value: string)
+    note = value
+  action showKeyboard
+    focus("sa-keyboard-field")
+  resource chain = exactNativeChain("sa-keyboard-probe") as shape Chain
+  resource probe = exactGeometry("sa-keyboard-probe") as shape Box
+  resource root = exactGeometry("sa-keyboard-root") as shape Box
+  resource list = exactGeometry("sa-keyboard-list") as shape Box
+  resource field = exactGeometry("sa-keyboard-field") as shape Box
+  resource foot = exactGeometry("sa-keyboard-foot") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  // The keys' top in the route's space while a docked keyboard occupies it, else the allocation's bottom
+  derive keysTop = keysTopOr(probe, allocation.height)
+  derive up = keysTop < allocation.height
+  derive docked = match probe.keyboard { case some(k) => (match k.docked { case some(d) => d, case none => false }), case none => false }
+  derive contentBottom = bottomEdge(root)
+  derive fieldBottom = bottomEdge(field)
+  // UIKit's default keyboard guide for a box on the allocation's bottom: the deeper of the docked reading and the
+  // bottom safe area
+  derive guide = max(bottomOf(keyboardOf(foot)), bottomOf(safeOf(foot)))
+  view
+    column navigationKey=routeKey navigationScroll="sa-keyboard-list" id="sa-keyboard-root" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-keyboard"
+      header
+        text "Keyboard" role="heading" aria-level=1
+        button press=showKeyboard retainFocus=true testId="sa-keyboard-show"
+          text "Show Keyboard"
+      column id="sa-keyboard-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-keyboard-probe"
+      // On the allocation's bottom edge, under the keys while they show: what a view pinned there reads of them
+      column id="sa-keyboard-foot" position="absolute" left=0 right=0 bottom=0 height=1 -exact-safe-area-ignore="bottom" pointer-events="none" aria-hidden=true testId="sa-keyboard-foot"
+      scroll id="sa-keyboard-list" flex=1 min-height=0 testId="sa-keyboard-list"
+        column padding=16 gap=4
+          text "Show Keyboard focuses the field at the end of the list. The route then ends at the keyboard, and the list scrolls behind it while keeping the field in view."
+          Readout(label="The keyboard: docked, and its top in the route", value=`${docked ? "docked" : "none"}, ${pt(keysTop)}`, expected="", ok=true, testId="sa-keyboard-keys")
+          Readout(label="The content root's bottom", value=pt(contentBottom), expected=(native ? (up ? `${pt(keysTop)}, the keys' top` : `${pt(allocation.height - bottomOf(raw))}, the safe area's bottom`) : "the page's bottom"), ok=(native ? near(contentBottom, up ? keysTop : allocation.height - bottomOf(raw)) : true), testId="sa-keyboard-content")
+          Readout(label="The list's bottom", value=pt(bottomEdge(list)), expected=(native ? "the content root's" : ""), ok=(native ? near(bottomEdge(list), contentBottom) : true), testId="sa-keyboard-list")
+          Readout(label="The field's layout bottom in the list", value=pt(fieldBottom), expected="", ok=true, testId="sa-keyboard-field")
+          Readout(label="Readings at the allocation's bottom: docked, undocked", value=`${insetsSaid(keyboardOf(foot))} · ${insetsSaid(undockedOf(foot))}`, expected=(native ? (up ? `bottom ${pt(allocation.height - keysTop)} in both` : "0 in both") : "unavailable on the web, where WebKit reports no keyboard inset"), ok=(native ? near(bottomOf(keyboardOf(foot)), allocation.height - keysTop) and near(bottomOf(undockedOf(foot)), allocation.height - keysTop) : true), testId="sa-keyboard-readings")
+          Readout(label="UIKit's default guide there", value=pt(guide), expected=(native ? (up ? `${pt(allocation.height - keysTop)}, the keys` : `${pt(bottomOf(raw))}, the safe area's bottom`) : ""), ok=(native ? near(guide, up ? allocation.height - keysTop : bottomOf(raw)) : true), testId="sa-keyboard-guide")
+          Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-keyboard-raw")
+          text "On an iPhone the keyboard is always docked. With the simulator's hardware keyboard only its shortcuts bar would occupy the route; a dismissed keyboard occupies nothing." padding-top=8
+          column height=320 aria-hidden=true
+          input id="sa-keyboard-field" value=note input=write placeholder="Type here" aria-label="Note" testId="sa-keyboard-field"

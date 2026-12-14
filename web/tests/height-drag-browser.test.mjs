@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { traceStart } from './bar-driver.mjs';
 import { firstPaintAfter, firstPresentationAfter, frameCategories, paintCategory, rendererAt, rendererFrames } from './bar-frames.mjs';
-import { webPublisher } from './support/browser.mjs';
+import { fixtureReady, webPublisher } from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const exact = webPublisher(process.env.EXACT_HEIGHT_DRAG_PUBLISHER || undefined);
@@ -25,7 +25,7 @@ function contract({ bounds = false, count = 8, cold = null, scroller = false,
   const sizing = invalidated ? '(shown ? "border-box" : "content-box")' : '"border-box"';
   const paths = routes > 1 ? '  tab other "/other" render=build\n' : '';
   const header = routes ? `routes nav\n  tab start "/" render=build\n${paths}\n` : '';
-  const stop = bound ? 'fn snapStop(projected: number): number = projected < 270 ? 220 : 320\n\n' : '';
+  const stop = bound ? 'fn snapStop(projected: number) -> number = projected < 270 ? 220 : 320\n\n' : '';
   return `${header}${stop}component App
   state sheetPx = ${bound && settled ? 220 : 320}
   state settled = ${settled}
@@ -420,6 +420,149 @@ const seeds = [
     'one target height write and zero turns, bindings or other writes per move'],
 ];
 
+test('published photo handles measure the clip and drive their named ancestor', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-photo-geometry-'));
+  const source = readFileSync(resolve(import.meta.dir, 'fixtures/gestures-extra.contract'), 'utf8');
+  const browser = await cdpBrowser();
+  let out;
+  const server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    return new Response(Bun.file(resolve(out, path === '/' ? 'index.html' : path.slice(1))));
+  }});
+  try {
+    for (const dev of [false,true]) {
+      const name = dev ? 'development' : 'release';
+      await publish(dir, name, source, dev);
+      out = resolve(dir, name, 'out');
+      const page = await browserPage(browser, server.url.href, byId('geometry'));
+      try {
+        await fixtureReady(page, 'initial transform geometry', `${byId('geometry')}.textContent==='200/200/200/200'`);
+        const count = 'document.querySelector("[data-transformdragfor]").textContent';
+        expect(await page.evaluate(count)).toBe('1');
+        expect(await page.evaluate("getComputedStyle(document.querySelector('[data-transformdragfor]')).touchAction")).toBe('none');
+        await page.evaluate("const photo=document.getElementById('photo'), clip=photo.parentElement; photo.style.scale='1.5';photo.style.translate='10px 2px'");
+        await page.evaluate(afterFrame);
+        expect(await page.evaluate(count)).toBe('1');
+        await page.evaluate(`const sheet=document.head.appendChild(document.createElement('style'));
+          const width=value=>{sheet.textContent=':has(> #photo){width:'+value+'px!important}'};width(160.5)`);
+        await fixtureReady(page, 'resized transform geometry', `${byId('geometry')}.textContent==='160.5/200/160.5/200'`);
+        expect(await page.evaluate(count)).toBe('2');
+        await page.evaluate("const handle=photo.querySelector('[data-transformdragfor]');handle.remove();width(140)");
+        await page.evaluate(afterFrame);
+        expect(await page.evaluate(`${byId('geometry')}.textContent`)).toBe('160.5/200/160.5/200');
+        await page.evaluate('photo.append(handle)');
+        await fixtureReady(page, 'remounted transform geometry', `${byId('geometry')}.textContent==='140/200/140/200'`);
+        expect(await page.evaluate(count)).toBe('3');
+        await page.evaluate("sheet.textContent+='#photo{width:230.75px!important;height:135.5px!important}'");
+        await fixtureReady(page, 'clip precedes the larger photo in geometry',
+          `${byId('geometry')}.textContent==='140/200/230.75/135.5'`);
+        expect(await page.evaluate(count)).toBe('4');
+        await page.evaluate("sheet.textContent+=':has(> #photo){box-sizing:content-box;padding-left:9.25px}'");
+        await fixtureReady(page, 'clip padding contributes to the viewport',
+          `${byId('geometry')}.textContent==='149.25/200/230.75/135.5'`);
+      } finally { await page.close(); }
+      await checkPhotoInput(browser,server.url.href);
+    }
+    const start = source.indexOf('      column overflow='), end = source.indexOf('      text size',start);
+    const repeated = source.slice(0,start) + '      for row in [1, 2] key=row:\n' +
+      source.slice(start,end).replace(/^ +/gm, spaces => spaces + '  ') + source.slice(end);
+    await publish(dir, 'rows', repeated.replace('height=320','height=600'), false);
+    out = resolve(dir,'rows','out');
+    const rows = await browserPage(browser,server.url.href,byId('geometry'));
+    try {
+      await fixtureReady(rows, 'both mounted rows receive geometry',
+        `document.querySelector('[data-transformdragfor]')?.textContent==='2'`);
+      expect(await rows.evaluate(`const handles=[...document.querySelectorAll('[data-transformdragfor]')];
+        handles.length===2 && handles.every(h=>h.getAttribute('data-transformdragfor')===h.parentElement.id) &&
+        handles[0].parentElement.id!==handles[1].parentElement.id`)).toBe(true);
+      await rows.evaluate(`const [first,second]=handles.map(h=>h.parentElement), sheet=document.head.appendChild(document.createElement('style'));
+        const width=value=>{sheet.textContent='#'+CSS.escape(second.id)+'{width:'+value+'px!important}'}; width(140.5)`);
+      await fixtureReady(rows, 'resized photo in the second active row',
+        `${byId('geometry')}.textContent==='200/200/140.5/200'`);
+      expect(await rows.evaluate('handles[0].textContent')).toBe('3');
+      const [x,y] = await rows.evaluate('const box=handles[1].getBoundingClientRect(); [box.x+18,box.y+box.height/2]');
+      const mouse = input(rows, false, x, y, 'real');
+      await mouse('down',0,0);
+      await mouse('move',0,16,12);
+      await mouse('move',0,36,60);
+      expect(await rows.evaluate('[first,second].map(n=>parseFloat(getComputedStyle(n).translate))')).toEqual([0,48]);
+      await mouse('up',0,58,60);
+      expect(await rows.evaluate(`${byId('release')}.textContent`)).toBe('1|48|0|1');
+      await rows.evaluate("first.remove(); width(136.25)");
+      await fixtureReady(rows, 'surviving row receives its next geometry',
+        `${byId('geometry')}.textContent==='200/200/136.25/200'`);
+    } finally { await rows.close(); }
+  } finally { await browser.close(); server.stop(true); rmSync(dir,{recursive:true,force:true}); }
+}, 30000);
+
+async function checkPhotoInput(browser,address) {
+  const page = await browserPage(browser,address,byId('release'));
+  try {
+    await fixtureReady(page,'photo handle mounted',`${byId('geometry')}.textContent==='200/200/200/200'`);
+    const pose = () => page.evaluate(`${byId('release')}.textContent.split('|').map(Number)`);
+    const origin = await page.evaluate("let target=document.getElementById('photo'),handle=target.querySelector('[data-transformdragfor]');const r=handle.getBoundingClientRect();[r.x+15,r.y+r.height/2]");
+    await page.evaluate("const calls=[]; const release=handle.$trelease; handle.$trelease=(...values)=>{calls.push(values); release(...values)}");
+    const [x,y] = origin;
+    const mouse = input(page,false,x,y,'real');
+    await mouse('down',0,0);
+    await mouse('move',0,16,12);
+    await mouse('move',0,36,60);
+    // The first movement crosses the recognition threshold and anchors the photo.
+    expect(await page.evaluate('parseFloat(getComputedStyle(target).translate)')).toBe(48);
+    expect(await pose()).toEqual([0,0,0,1]);
+    await mouse('up',0,58,60);
+    expect(await pose()).toEqual([1,48,0,1]);
+    expect(await page.evaluate("calls.length===1 && calls[0].length===6 && calls[0].every(Number.isFinite)")).toBe(true);
+    expect(await page.evaluate("handle.style.translate")).toBe('');
+    expect(await page.evaluate("getComputedStyle(target).rotate")).toBe('none');
+    await page.evaluate("document.head.appendChild(document.createElement('style')).textContent='#photo{width:150px!important}'");
+    await fixtureReady(page, 'a narrower photo is ready for pinch', `${byId('geometry')}.textContent==='200/200/150/200'`);
+    await page.call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+    const touch = (type,points) => page.call('Input.dispatchTouchEvent',{
+      type, touchPoints:points.map(([px,py],i)=>({x:px,y:py,id:i+1})),
+    });
+    await touch('touchStart',[[90,y]]);
+    await touch('touchStart',[[90,y],[140,y]]);
+    for (const spread of [30,36,43,50]) {
+      await touch('touchMove',[[115-spread,y-2],[115+spread,y+2]]);
+    }
+    const ratio = Math.hypot(100,4)/50;
+    await fixtureReady(page,'last pinch sample presented',`Math.abs(Number(getComputedStyle(target).scale)-${ratio})<0.0001`);
+    const pinched = await page.evaluate('Number(getComputedStyle(target).scale)');
+    expect(pinched).toBeCloseTo(ratio,4);
+    expect(await page.evaluate("getComputedStyle(target).rotate")).toBe('none');
+    expect((await pose())[0]).toBe(1);
+    await touch('touchEnd',[]);
+    const settled = await pose();
+    expect(settled[0]).toBe(2);
+    expect(settled[3]).toBeCloseTo(pinched,4);
+    expect(settled[1]).toBeCloseTo(40 + (48-40)*ratio,1);
+    expect(settled[2]).toBeCloseTo((y-100)*(1-ratio),1);
+    const authored = await page.evaluate('[target.style.translate,target.style.scale]');
+    const pos = await page.evaluate('const clip=target.parentElement.getBoundingClientRect();[clip.x+100,clip.y+10]');
+    const finger = input(page,true,...pos,'real');
+    await finger('down',0,0);
+    await finger('move',15,16);
+    await finger('move',45,40);
+    expect(await page.evaluate('target.style.translate')).not.toBe(authored[0]);
+    await finger('cancel',45,60);
+    expect(await pose()).toEqual(settled);
+    expect(await page.evaluate('[target.style.translate,target.style.scale]')).toEqual(authored);
+    for (const owner of ['handle','target','target.parentElement']) {
+      await page.evaluate("target=document.getElementById('photo');handle=target.querySelector('[data-transformdragfor]')");
+      await finger('down',0,0);
+      await finger('move',15,16);
+      await finger('move',45,40);
+      expect(await page.evaluate('target.style.translate'), owner).not.toBe(authored[0]);
+      await page.evaluate(`${owner}.setAttribute('data-k','new-generation')`);
+      await fixtureReady(page,'recycled owner released the photo',`target.style.translate===${JSON.stringify(authored[0])}`);
+      await finger('up',45,60);
+      expect(await pose()).toEqual(settled);
+    }
+    expect(page.errors).toEqual([]);
+  } finally { await page.close(); }
+}
+
 test('published height drags follow trusted pointer samples and release once', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-height-drag-'));
   const products = new Map();
@@ -609,7 +752,7 @@ function transitionSource(declaration, {drag = false, done = false, count = 8, u
   const routing = routed ? 'routes nav\n  tab home "/" render=build\n    detail "/detail" render=build\n  tab other "/other" render=build\n  notfound render=build\n\n' : '';
   const binding = drag ? 'sheetPx' : `(done ? 200 : ${200 + travel})`;
   const destination = routed ? 'stop(height + velocity * 0.15)' : 'stop(0)';
-  const scripts = drag ? `fn stop(projected: number): number = projected < 300 ? 200 : ${routed ? 400 : 200 + travel}\nfn changeStop(projected: number): number = projected < 300 ? ${later ? 240 : 200} : ${200 + travel}\n\n` : '';
+  const scripts = drag ? `fn stop(projected: number) -> number = projected < 300 ? 200 : ${routed ? 400 : 200 + travel}\nfn changeStop(projected: number) -> number = projected < 300 ? ${later ? 240 : 200} : ${200 + travel}\n\n` : '';
   const countRelease = refused ? 'released / (height - height)' : 'released + 1';
   const pane = routed ? '      for t in nav.tabs key=t.name\n        for entry in t.stack key=entry.id\n          column navigationKey=`\${entry.id}`\n            if entry.name == "detail"\n' : '';
   const indent = routed ? '              ' : '      ';
@@ -1173,3 +1316,155 @@ for (const dev of [false, true]) {
     }, 20000);
   }
 }
+
+test('height handles bind to their named ancestor in each mounted row', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-height-rows-'));
+  let browser, server, page, html;
+  const app = `component App
+  state rows = [1, 2]
+  state spring = true
+  state outerPx = 180
+  state innerPx = 100
+  state innerTiming = "opacity 75ms linear"
+  state received = ""
+  action outerRelease(height: number, velocity: number)
+    received = "outer"
+  action innerRelease(height: number, velocity: number)
+    received = "inner"
+  action toggle
+    spring = !spring
+  action remove
+    rows = [2]
+  view
+    column
+      button "Remove" press=remove testId="remove"
+      button "Toggle spring" press=toggle testId="toggle"
+      text received testId="receipt"
+      for item in rows key=item
+        column id="outer" testId="outer" height=outerPx transition=(spring ? "height -exact-spring(180, 20, 1)" : received == "outer" ? "none" : "opacity 120ms ease")
+          column id="inner" testId="inner" height=innerPx box-sizing="border-box" transition=innerTiming
+            column heightDragFor="outer" heightrelease=outerRelease testId="outer-handle" height=35
+            column heightDragFor="inner" heightrelease=innerRelease testId="inner-handle" height=35
+`;
+  try {
+    server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: () => new Response(html, {headers: {'content-type': 'text/html'}})});
+    browser = await cdpBrowser();
+    for (const dev of [false, true]) {
+      html = await publish(dir, dev ? 'dev' : 'release', app, dev);
+      page = await browserPage(browser, server.url.href, `document.querySelectorAll('[data-testid="outer-handle"]').length === 2`);
+      const nodes = id => `Array.from(document.querySelectorAll('[data-testid="${id}"]'))`;
+      const heights = id => page.evaluate(`${nodes(id)}.map(n => n.getBoundingClientRect().height)`);
+      const drag = async (id, index) => {
+        const [x, y] = await page.evaluate(`((b) => [b.x+10,b.y+10])(${nodes(id)}[${index}].getBoundingClientRect())`);
+        const send = input(page, false, x, y);
+        await send('down', 0, 0);
+        await send('move', -8, 20);
+        await send('move', -28, 40);
+        return send;
+      };
+      const outer = await drag('outer-handle', 1);
+      expect(await heights('outer')).toEqual([180, 200]);
+      expect(await heights('inner')).toEqual([100, 100]);
+      await outer('up', -28, 60);
+      expect(await page.evaluate(`${byId('receipt')}.textContent`)).toBe('outer');
+      expect(await page.evaluate(`${nodes('outer')}[1].getAnimations().length`)).toBe(1);
+      const inner = await drag('inner-handle', 1);
+      expect(await page.evaluate(`getComputedStyle(${nodes('inner')}[1]).transitionProperty`)).toBe('opacity, height');
+      expect(await heights('inner')).toEqual([100, 120]);
+      await inner('up', -28, 60);
+      expect(await page.evaluate(`${byId('receipt')}.textContent`)).toBe('inner');
+      expect(await heights('inner')).toEqual([100, 100]);
+      await page.evaluate(`${byId('toggle')}.click()`);
+      const plain = await drag('outer-handle', 0);
+      expect(await page.evaluate(`getComputedStyle(${nodes('outer')}[0]).transitionProperty`)).toBe('opacity, height');
+      await plain('up', -28, 60);
+      expect(await heights('outer')).toEqual([180, 180]);
+      expect(await page.evaluate(`getComputedStyle(${nodes('outer')}[0]).transitionDuration`)).toBe('0s');
+      expect(await page.evaluate(`${nodes('outer')}[0].getAnimations().length`)).toBe(0);
+      const retired = await drag('outer-handle', 0);
+      await page.evaluate(`${byId('remove')}.click()`);
+      await page.evaluate(`${afterFrame}`);
+      await retired('up', -28, 60);
+      expect(await page.evaluate(`${byId('receipt')}.textContent`)).toBe('outer');
+      expect(await heights('inner')).toEqual([100]);
+      const survivor = await drag('inner-handle', 0);
+      expect(await heights('inner')).toEqual([120]);
+      await survivor('up', -28, 60);
+      expect(page.errors).toEqual([]);
+      await page.close();
+      page = undefined;
+    }
+  } finally {
+    await page?.close();
+    await browser?.close();
+    server?.stop();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 30000);
+
+for (const optIn of [false, true]) test(`layout pan sends movement to the touched row, cancellation handler=${optIn}`, async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-layout-pan-'));
+  let browser, server;
+  try {
+    const html = await publish(dir, 'layout-pan', `component App:
+  state x = 0
+  state y = 0
+  state releases = 0
+  state vx = 0
+  state vy = 0
+  state outer = 0
+  action move(dx: number, dy: number):
+    x = x + dx
+    y = y + dy
+  action finish(dx: number, dy: number):
+    releases = releases + 1
+    vx = dx
+    vy = dy
+  action restore:
+    y = 10
+  action parent(dx: number, dy: number):
+    outer = outer + 1
+  view:
+    column pan=parent width=140:
+      column pan=move panrelease=finish ${optIn ? 'pancancel=restore ' : ''}testId="handle" width=80 height=60 touch-action="none":
+        box width=80 height=60
+      text \`\${x}|\${y}|\${releases}|\${vx}|\${vy}|\${outer}\` testId="receipt"
+`, false);
+    server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const asset = resolve(dir, 'layout-pan/out', new URL(request.url).pathname.slice(1) || 'index.html');
+      return new Response(Bun.file(asset));
+    }});
+    browser = await cdpBrowser();
+    const page = await browserPage(browser, server.url.href);
+    const receipt = () => page.evaluate(`${byId('receipt')}.textContent.split('|').map(Number)`);
+    const mouse = input(page, false, 16, 16);
+    await mouse('down', 0, 0);
+    await mouse('move', 12, 10, 7);
+    expect(await receipt()).toEqual([7, 12, 0, 0, 0, 0]);
+    await mouse('move', 22, 20, 16);
+    await mouse('up', 77, 30, 19);
+    const [x,y,releases,vx,vy,outer] = await receipt();
+    expect([x,y,releases,outer]).toEqual([19,77,1,0]);
+    expect(vx).toBeGreaterThan(0);
+    expect(vy).toBeGreaterThan(0);
+    await page.call('Emulation.setTouchEmulationEnabled', {enabled:true});
+    const touch = input(page, true, 16, 16);
+    await touch('down', 0, 0);
+    await touch('move', 32, 16);
+    await touch('move', 44, 28);
+    await fixtureReady(page, 'second touch movement before release',
+      `${byId('receipt')}.textContent.startsWith('19|121|1|')`);
+    await touch('cancel', 0, 40);
+    expect(await receipt()).toEqual(optIn ? [19,10,1,vx,vy,0] : [19,121,2,0,0,0]);
+    await touch('down', 0, 50);
+    await touch('up', 0, 55);
+    expect(await receipt()).toEqual(optIn ? [19,10,1,vx,vy,0] : [19,121,2,0,0,0]);
+    expect(page.errors).toEqual([]);
+    expect(html).not.toContain('/exact-motion.mjs');
+    expect(existsSync(resolve(dir, 'layout-pan/out/motion.wasm'))).toBe(false);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(dir, {recursive:true, force:true});
+  }
+});

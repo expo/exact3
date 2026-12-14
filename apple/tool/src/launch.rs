@@ -158,9 +158,7 @@ fn admit(launches: &[Launch]) -> Result<()> {
 /// A name no other reading has, so that a mark answers the reading that asked for it.
 fn nonce() -> Result<String> {
     let mut bytes = [0; 8];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .map_err(|e| format!("read a nonce: {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| format!("read a nonce: {e}"))?;
     Ok(format!("{:016x}", u64::from_ne_bytes(bytes)))
 }
 
@@ -421,12 +419,20 @@ impl Command {
 }
 
 /// The host's load averages over 1, 5 and 15 minutes.
+#[cfg(unix)]
 fn load() -> Result<[f64; 3]> {
     let mut load = [0.; 3];
     if unsafe { libc::getloadavg(load.as_mut_ptr(), 3) } != 3 {
         return Err("the host reports no load average".into());
     }
     Ok(load)
+}
+
+#[cfg(not(unix))]
+fn load() -> Result<[f64; 3]> {
+    Err(Failure::environment(
+        "measuring iPhone launch times requires a Mac with Xcode",
+    ))
 }
 
 /// A reading's lines, which a person reads.

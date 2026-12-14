@@ -1,0 +1,44 @@
+prepare = """
+bun install --frozen-lockfile &&
+cargo rustc --locked --release --target wasm32-unknown-unknown -p exact-web-motion --lib --crate-type cdylib &&
+CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact &&
+CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --lib --test tx_split_adoption --no-run
+"""
+check = "CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test web/tests/keyframes-browser.test.mjs web/tests/live-replies-browser.test.mjs web/tests/media-native-views-browser.test.mjs web/tests/mounted-taps-browser.test.mjs web/tests/routed-input-mutation-browser.test.mjs web/tests/tx-split-adoption-browser.test.mjs web/tests/viewport-composition-browser.test.mjs web/tests/world-bundle-browser.test.mjs"
+
+builds = "Build the publishers and motion module before the browser fixtures start their timers."
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+daily = true
+platform = "linux"
+
+package = "exact-static-web"
+paths = [
+    "apps/hello/app.json",
+    "cli",
+    "motion",
+    "web/motion",
+    "web/serve",
+    "web/src",
+    "web/tests/fixtures/live-replies",
+    "web/tests/fixtures/mounted-taps.contract",
+    "web/tests/fixtures/viewport",
+    "web/tests/keyframes-browser.test.mjs",
+    "web/tests/live-replies-browser.test.mjs",
+    "web/tests/media-native-views-browser.test.mjs",
+    "web/tests/mounted-taps-browser.test.mjs",
+    "web/tests/routed-input-mutation-browser.test.mjs",
+    "web/tests/routes/captured-input-mutation.contract",
+    "web/tests/support/browser.mjs",
+    "web/tests/tx-split-adoption-browser.test.mjs",
+    "web/tests/tx_split_adoption.rs",
+    "web/tests/viewport-composition-browser.test.mjs",
+    "web/tests/world-bundle-browser.test.mjs",
+    "tools/browser",
+    "package.json",
+    "bun.lock",
+]
+requires = ["command -v bun", "rustup target list --installed | grep -qx wasm32-unknown-unknown"]
+
+reason = "Drive live replies, media, native views, motion, gesture lifetimes, captured input, split storefront adoption, viewport changes and embedded worlds in Chromium."

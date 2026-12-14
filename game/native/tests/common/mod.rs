@@ -44,6 +44,37 @@ pub fn drift_as<G: Game<Args = DriftArgs>>(args: DriftArgs) -> Options<G> {
     }
 }
 
+/// A valid game with a reserved name in a producer, shared by held and inspect.
+pub fn rejected_shader() -> Options<Drift> {
+    use exact_game_render_core::*;
+
+    struct Ripples;
+    impl Producer for Ripples {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            r.name("device lost overlay\r\nrain-ripples");
+            r.displayed_tick();
+            r.shader(
+                "@vertex fn v() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn f() -> @location(0) vec4f {
+    /*水🌊*/ let cast = true;
+    return vec4f(0.0);
+}",
+            );
+            r.pipeline(Pipeline::new(Role::Color, "v", &[]).fragment("f"));
+        }
+        fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+        fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+        fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+    }
+
+    let mut options = drift(DriftArgs::default());
+    options.start = options.start.producers(|renderer| {
+        drift_producers(renderer);
+        renderer.add(Ripples);
+    });
+    options
+}
+
 pub fn lantern() -> Options<exact_game_lantern_field::LanternField> {
     lantern_with(false)
 }

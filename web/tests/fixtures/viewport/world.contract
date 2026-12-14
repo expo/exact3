@@ -1,0 +1,17 @@
+style Card:
+  transition="background-color 110ms linear"
+  when env.reducedMotion:
+    transition="none"
+type Hud = {
+  time: number,
+}
+source label() -> string:
+  url "https://viewport.example/label"
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  resource answer = label() as shape string else empty()
+  view:
+    column style=Card testId="card":
+      canvas surface=world() width=320 height=180
+      text hud.time.toString() testId="hud"
+      text answer testId="reply"

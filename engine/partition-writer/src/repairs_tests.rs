@@ -791,3 +791,115 @@ fn alone_seeded_a_relative_path() {
         Err("the reopened writer read another directory".into())
     );
 }
+
+#[test]
+fn worker_confirms_a_lost_result_before_answering() {
+    fn exercise<B: Backing>(fault: Fault, applied: bool) {
+        let (_root, _path, dir, mut writer, shape) = launched::<B>();
+        let head = opened(&mut writer);
+        let epoch = writer.epoch();
+        let before = dir.counts().strict;
+        dir.arm(fault);
+        let op = add(shape, head, epoch, 1, "a");
+        assert!(writer
+            .post(Posted::Origin(CollectionWork { capability: (), op }))
+            .is_ok());
+        let ServedStep::Answered(Answer::Origin { reply, .. }) = Serve::step(&mut writer) else {
+            panic!("expected a settled edit")
+        };
+        let op = OperationId { epoch, counter: 1 };
+        let expected = if applied {
+            EditReply::Committed {
+                op,
+                head: OriginHead {
+                    seq: 1,
+                    last_op: Some(op),
+                },
+            }
+        } else {
+            EditReply::Refused {
+                op,
+                why: OriginRefusal::Store(StoreWhy::RetryWhenAvailable),
+            }
+        };
+        assert_eq!(
+            reply,
+            CollectionReply::Edited(EditDelivery::Answer(expected))
+        );
+        assert_eq!(dir.counts().strict - before, 1 + usize::from(applied));
+        assert_eq!(writer.epoch(), epoch);
+        assert!(!writer.fenced());
+        let restored = opened(&mut writer);
+        assert_eq!(restored.seq, u64::from(applied));
+        let next = add(shape, restored, epoch, 2, "b");
+        assert!(matches!(
+            run(&mut writer, next),
+            CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { .. }))
+        ));
+    }
+    for (fault, applied) in [(Fault::FailAfterCommit, true), (Fault::LostCommit, false)] {
+        exercise::<Lite>(fault, applied);
+        exercise::<Native>(fault, applied);
+    }
+}
+
+#[test]
+fn worker_never_acknowledges_an_unconfirmed_successor() {
+    fn exercise<B: Backing>(failure: Injected) {
+        let (_root, _path, dir, mut writer, shape) = launched::<B>();
+        let head = opened(&mut writer);
+        let epoch = writer.epoch();
+        let op = add(shape, head, epoch, 1, "a");
+        assert!(writer
+            .post(Posted::Origin(CollectionWork { capability: (), op }))
+            .is_ok());
+        let trace = || dir.meter.lock().unwrap().trace.clone();
+        dir.schedule(&[]);
+        dir.arm(Fault::FailAfterCommit);
+        let ServedStep::Answered(Answer::Origin { reply, .. }) = Serve::step(&mut writer) else {
+            panic!("expected a reply")
+        };
+        let confirm = trace().rfind('c').unwrap();
+        assert!(matches!(
+            reply,
+            CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { .. }))
+        ));
+
+        let restored = opened(&mut writer);
+        let next = add(shape, restored, epoch, 2, "b");
+        assert!(writer
+            .post(Posted::Origin(CollectionWork {
+                capability: (),
+                op: next
+            }))
+            .is_ok());
+        dir.schedule(&[(confirm, failure)]);
+        dir.arm(Fault::FailAfterCommit);
+        let ServedStep::Answered(Answer::Origin { reply, .. }) = Serve::step(&mut writer) else {
+            panic!("expected reconciliation")
+        };
+        let op = OperationId { epoch, counter: 2 };
+        if failure == Injected::Full {
+            assert_eq!(
+                reply,
+                CollectionReply::Edited(EditDelivery::Reconcile { op })
+            );
+            assert!(writer.fenced());
+        } else {
+            let head = OriginHead {
+                seq: 2,
+                last_op: Some(op),
+            };
+            assert_eq!(
+                reply,
+                CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { op, head }))
+            );
+            assert_eq!(trace().matches('c').count(), 3);
+            assert_eq!(opened(&mut writer), head);
+        }
+    }
+    for fault in [Injected::Full, Injected::Written] {
+        exercise::<Lite>(fault);
+        exercise::<Native>(fault);
+    }
+}

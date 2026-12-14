@@ -231,3 +231,58 @@ fn queued_input_rests_while_required_assets_arrive() {
 fn seeded_arriving_input_poll_is_refused() {
     arriving_input(Some(Seed::ArrivingInputPolls));
 }
+
+#[cfg(exact_game_two_contacts)]
+#[test]
+fn ending_one_slot_flushes_its_moves_and_focus_releases_the_other() {
+    use ContactSlot::{First, Second};
+    use PointerPhase::{Cancel, Down, Move, Up};
+    let mut s = session();
+    s.attach(ViewId(0), [100.; 2], 1.).unwrap();
+    s.devices(Bindings::new()).unwrap();
+    let _recording = s.read(|sim| sim.record_inputs()).unwrap();
+    let sample = |slot, phase, x| {
+        let DeviceEvent::Pointer(at) = pointer(0, phase, x) else {
+            unreachable!()
+        };
+        DeviceEvent::Contact(slot, at)
+    };
+    for (slot, phase, x) in [
+        (First, Down, 10.),
+        (Second, Down, 20.),
+        (First, Move, 80.),
+        (Second, Move, 90.),
+        (First, Move, 30.),
+        (Second, Move, 40.),
+        (Second, Up, 40.),
+    ] {
+        s.device(sample(slot, phase, x)).unwrap();
+    }
+    s.device(DeviceEvent::Focus(false)).unwrap();
+    s.advance(1).unwrap();
+    let events: Vec<_> = s
+        .read(|sim| sim.inputs_queued(0).unwrap())
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| {
+            let InputKind::Contact(slot, p) = e.kind else {
+                return None;
+            };
+            Some((slot, p.phase, p.position[0] / 64))
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (First, Down, 10),
+            (Second, Down, 20),
+            (Second, Move, 90),
+            (Second, Move, 40),
+            (Second, Up, 40),
+            (First, Move, 80),
+            (First, Move, 30),
+            (First, Cancel, 30)
+        ]
+    );
+    assert!(s.read(Sim::contact_cancellations).unwrap().is_empty());
+}

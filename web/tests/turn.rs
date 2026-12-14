@@ -88,10 +88,15 @@ fn turn_mechanisms_are_priced() {
         include_str!("../src/number-retain.js"),
     ]
     .concat();
+    let scopes = concat!(
+        include_str!("../src/binding-scopes.js"),
+        include_str!("../src/scope-retire.js")
+    )
+    .replace("/*scope.entry.retired*/", "");
     for (name, helper) in [
         ("turn_derives", include_str!("../src/derive.js")),
         ("turn_bindings", include_str!("../src/bindings.js")),
-        ("turn_scopes", include_str!("../src/binding-scopes.js")),
+        ("turn_scopes", scopes.as_str()),
         ("turn_members", include_str!("../src/binding-members.js")),
         ("turn_equality", include_str!("../src/cache-equal.js")),
         ("turn_numbers", numbers.as_str()),

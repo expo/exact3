@@ -29,6 +29,7 @@ pub struct HybridGestureSession {
     runtime: GestureRuntime,
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
+    height_handles: std::collections::BTreeSet<u64>,
 }
 
 impl HybridGestureSession {
@@ -45,6 +46,7 @@ impl HybridGestureSession {
             runtime,
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
+            height_handles: Default::default(),
         }
     }
 
@@ -86,6 +88,91 @@ impl HybridGestureSession {
                     .and_then(|p| self.runtime.primary_gesture_id(*p).map(|g| g.0))
             })
             .unwrap_or(0)
+    }
+
+    /// A named sheet reports its measured height. Only the action chooses the stop.
+    pub fn register_height_handle(&mut self, node: u64) -> u32 {
+        use exact_motion::gesture::{GestureProgram, ReleaseRule, ScrollPolicy, TransferBounds};
+        let GestureProgram::Single(mut p) =
+            GestureProgram::height_drag(node, 0.0, f32::MAX.into(), Vec::new())
+        else {
+            return 0;
+        };
+        p.release = ReleaseRule::ReturnToRest;
+        p.bounds = TransferBounds::Clamp {
+            min: 0.0,
+            max: f32::MAX.into(),
+        };
+        p.scroll = ScrollPolicy::BlockScroll;
+        self.seed_node(node);
+        let gesture = self
+            .runtime
+            .register(GestureProgram::Single(p))
+            .ok()
+            .and_then(|id| self.runtime.primary_gesture_id(id))
+            .map_or(0, |id| id.0);
+        if gesture != 0 {
+            self.height_handles.insert(node);
+        }
+        gesture
+    }
+
+    /// An ordinary scale occupies a motion slot without a gesture registration.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_scale(
+        &mut self,
+        node: u64,
+        scale: f64,
+        curve: i32,
+        duration: f64,
+        delay: f64,
+        stiffness: f64,
+        damping: f64,
+        mass: f64,
+        now: f64,
+    ) -> bool {
+        use exact_motion::{Easing, SpringConfig};
+        let timing = match curve {
+            -1 | 0 => TimingFunction::Easing(Easing::Linear),
+            1 => TimingFunction::Easing(Easing::Ease),
+            2 => TimingFunction::Easing(Easing::EaseIn),
+            3 => TimingFunction::Easing(Easing::EaseOut),
+            4 => TimingFunction::Easing(Easing::EaseInOut),
+            5 => TimingFunction::Spring(SpringConfig {
+                stiffness,
+                damping,
+                mass,
+            }),
+            _ => return false,
+        };
+        let transition = Transition {
+            property: TransitionProperty::Property(Property::Scale),
+            duration: if curve == 5 || curve < 0 {
+                0.0
+            } else {
+                duration
+            },
+            delay: if curve < 0 { 0.0 } else { delay },
+            timing,
+        };
+        let ok = self.engine.advance(now.max(self.engine.now())).is_ok()
+            && self
+                .engine
+                .set_transitions(node, Transitions(vec![transition]))
+                .is_ok()
+            && self
+                .engine
+                .observe(Change {
+                    node,
+                    property: Property::Scale,
+                    value: Value::new(scale, 0.0),
+                    velocity: None,
+                })
+                .is_ok();
+        if ok {
+            let _ = self.engine.frame();
+        }
+        ok
     }
 
     /// Queries the scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
@@ -174,6 +261,10 @@ impl HybridGestureSession {
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
         let evs = self.runtime.detach_node(node, &mut self.engine);
+        self.height_handles.remove(&node);
+        self.engine.remove(node);
+        self.pending_commits.retain(|commit| commit.node != node);
+        self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
     }
 
@@ -453,7 +544,27 @@ impl HybridGestureSession {
                     };
                 }
                 GestureProgramEvent::Haptic(cue) => self.pending_haptics.push(cue),
-                GestureProgramEvent::Commit(commit) => self.pending_commits.push(commit),
+                GestureProgramEvent::Commit(commit) => {
+                    // The owner settles even a no-op. Do not spring toward the old
+                    // height between lifting the finger and receiving its decision.
+                    if let exact_motion::gesture::GestureCommitKind::HeightRelease {
+                        height, ..
+                    } = commit.kind
+                    {
+                        if self.height_handles.contains(&commit.node) {
+                            // A returning spring still owns its slot. Readopt
+                            // only height, keeping other properties and timing.
+                            self.engine.remove_property(commit.node, Property::Height);
+                            let _ = self.engine.observe(Change {
+                                node: commit.node,
+                                property: Property::Height,
+                                value: Value::new(height, 0.0),
+                                velocity: None,
+                            });
+                        }
+                    }
+                    self.pending_commits.push(commit);
+                }
                 GestureProgramEvent::Present { .. } => {}
             }
         }
@@ -611,6 +722,9 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
             list_node,
             list_id,
             group,
+            document_x: vp_x,
+            top_clip: 0.,
+            first_y: 0.,
             viewport_origin: [vp_x, vp_y],
             viewport_size: [vp_w, vp_h],
             scroll_y,
@@ -641,6 +755,59 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_height_uses_the_last_position_and_returns_on_no_write() {
+        let mut s = HybridGestureSession::new(8.0);
+        assert_ne!(s.register_height_handle(9), 0);
+        assert!(s.observe_style(9, 4, 140., 0., 0.));
+        for (time, phase, y) in [(0., 0, 0.), (0.1, 1, -12.), (0.2, 1, -38.), (0.3, 2, -70.)] {
+            s.step_pointer(1, phase, 0., y, time, 100., 100., &[9]);
+        }
+        let commits = s.take_commits();
+        assert_eq!(commits.len(), 1);
+        let c = &commits[0];
+        assert_eq!((c.node, c.wire_id()), (9, 12));
+        assert!(
+            c.format_payload()
+                .split(',')
+                .next()
+                .unwrap()
+                .parse::<f32>()
+                .unwrap()
+                > 180.
+        );
+        let released = s.sample_transform(9, 0.3).0[5];
+        assert!(released > 180.);
+        assert_eq!(s.sample_transform(9, 0.6).0[5], released);
+        assert!(s.observe_style(9, 4, 140., 0., 0.6));
+        assert_eq!(s.sample_transform(9, 8.).0[5], 140.);
+        for (time, phase, y) in [(9., 0, 0.), (9.1, 1, 12.), (9.2, 1, 38.), (9.3, 3, 40.)] {
+            s.step_pointer(1, phase, 0., y, time, 100., 100., &[9]);
+        }
+        assert!(s.take_commits().is_empty());
+        assert_eq!(s.sample_transform(9, 16.).0[5], 140.);
+    }
+
+    #[test]
+    fn ordinary_scale_interrupts_without_a_recognizer() {
+        let mut s = HybridGestureSession::new(8.0);
+        let set = |s: &mut HybridGestureSession, value, curve, now| {
+            assert!(s.set_scale(4, value, curve, 0.15, 0., 0., 0., 0., now))
+        };
+        set(&mut s, 1., 1, 0.);
+        set(&mut s, 1.25, 1, 0.01);
+        let (mid, active) = s.sample_transform(4, 0.08);
+        assert!(active && mid[2] > 1. && mid[2] < 1.25);
+        set(&mut s, 1., 1, 0.08);
+        assert!((s.sample_transform(4, 0.08).0[2] - mid[2]).abs() < 1e-5);
+        let (end, active) = s.sample_transform(4, 1.);
+        assert!(!active && end[2] == 1.);
+        set(&mut s, 1.25, -1, 1.);
+        assert_eq!(s.sample_transform(4, 1.).0[2], 1.25);
+        s.detach_node(4);
+        assert_eq!(s.sample_transform(4, 1.).0[2], 1.);
+    }
 
     #[test]
     fn hybrid_gesture_session_drives_swipe_transform_and_handoff_sheet() {
@@ -790,7 +957,7 @@ component App
             let g = item.node.generation;
             for &cid in &item.children {
                 stack.push(cid);
-                if let Some((_, txt)) = session.snapshot().row::<crate::Text>(cid) {
+                if let Some((_, txt)) = session.snapshot().row::<exact_scene::Text>(cid) {
                     if txt.starts_with("Swipes:") {
                         swipe_node = Some((id, g));
                     } else if txt.starts_with("Detent:") {

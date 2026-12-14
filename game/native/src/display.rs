@@ -3,7 +3,7 @@ pub use crate::screens::{DefaultScreen, DefaultSurface, Presented};
 #[cfg(feature = "wgpu")]
 use crate::world::VIEW;
 use crate::world::{Display, Note, Shown};
-use crate::Seed;
+use crate::{Seed, Session};
 #[cfg(feature = "wgpu")]
 use exact_gpu_device::Size;
 use exact_gpu_device::{Command, Device, Frame, PresentTarget, ReplyBody, SubmissionId};
@@ -97,6 +97,10 @@ impl<S> Drop for Handed<S> {
 /// A device as a display drives it: this machine's GPU, or a check's double.
 pub trait Screen: Device {
     type Surface: Send + 'static;
+    /// Screens that compile WGSL can consult the session on a shader error.
+    fn submit_for(&mut self, id: SubmissionId, frame: &Frame, _session: Option<&Session>) {
+        self.submit(id, frame);
+    }
     /// The window's last present: the submission that made it, and what became of it.
     fn presented(&self) -> Option<(SubmissionId, Presented)>;
     /// Waits for the window's next texture and holds it for the next present;
@@ -201,6 +205,9 @@ impl Executor for Wgpu {
 #[cfg(feature = "wgpu")]
 impl Screen for WgpuDevice {
     type Surface = WindowSurface;
+    fn submit_for(&mut self, id: SubmissionId, frame: &Frame, session: Option<&Session>) {
+        self.submit_with_shader_origin(id, frame, &|source| session?.shader_origin(source));
+    }
     fn presented(&self) -> Option<(SubmissionId, Presented)> {
         self.window_presented(SURFACE)
     }
@@ -412,7 +419,16 @@ impl<D: Screen> Display for Gpu<D> {
     /// Submits a frame and waits for its own replies: its commit, its pixels when
     /// `read`, and what its present became. A window's frame read and shown is
     /// refused unless the window's texture holds the same picture.
-    fn show(&mut self, mut frame: Frame, read: bool) -> Result<Shown, String> {
+    fn show(&mut self, frame: Frame, read: bool) -> Result<Shown, String> {
+        self.show_for(frame, read, None)
+    }
+
+    fn show_for(
+        &mut self,
+        mut frame: Frame,
+        read: bool,
+        session: Option<&Session>,
+    ) -> Result<Shown, String> {
         if self.lost.0 {
             return self.recover();
         }
@@ -434,7 +450,7 @@ impl<D: Screen> Display for Gpu<D> {
         }
         self.submission += 1;
         let id = SubmissionId(self.submission);
-        self.device.submit(id, &frame);
+        self.device.submit_for(id, &frame, session);
         // The target's pixels, and the window's texture in its format.
         let (reads, mut got, mut committed) = (texture.is_some(), [None, None], false);
         let shown = |d: &D| d.presented() == Some((id, Presented::Shown));
@@ -451,7 +467,11 @@ impl<D: Screen> Display for Gpu<D> {
                     ReplyBody::Readback {
                         id, bytes, format, ..
                     } => got[usize::from(id == 2)] = Some((bytes, format)),
-                    ReplyBody::Refused(r) if r.reason.contains("device lost") => {
+                    // A compiler message or a producer's name can itself say "device lost".
+                    ReplyBody::Refused(r)
+                        if r.reason.contains("device lost")
+                            && !r.reason.starts_with("wgpu validation: WGSL ") =>
+                    {
                         return self.recover()
                     }
                     ReplyBody::Refused(r) => {

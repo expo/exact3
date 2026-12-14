@@ -31,7 +31,7 @@ pub(crate) use refused::Refused;
 use crate::cx::CompileCx;
 use crate::resolve::{resolve_reading_in, Origin, Unreadable};
 use crate::CompileError;
-use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope};
+use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
 use load::digest;
 use std::{
@@ -51,6 +51,7 @@ thread_local! {
 
 #[derive(Clone)]
 pub(crate) struct Sources {
+    pub(crate) allow_event_streams: bool,
     paths: Vec<PathBuf>,
     /// Where each source came from, by source id (LLP 1091 D10).
     pub(crate) origins: Vec<Origin>,
@@ -178,6 +179,32 @@ impl Sources {
         }
         error
     }
+}
+
+/// Check authored component or declaration files without lowering a plan.
+pub(crate) fn check_source_types(
+    file: &File,
+    strings: Option<Arc<contract_types::strings::Strings>>,
+) -> Result<
+    (contract_types::Types, Option<contract_syntax::Expanded>),
+    Vec<contract_types::TypeError>,
+> {
+    if file.components.is_empty() {
+        let shapes = contract_types::check_declarations(file, strings).map_err(|e| vec![e])?;
+        if !shapes.refused.is_empty() {
+            return Err(shapes.refused);
+        }
+        return Ok((
+            contract_types::Types {
+                shapes,
+                components: Vec::new(),
+            },
+            None,
+        ));
+    }
+    contract_types::check_all(file, false, contract_lower::tags::style, strings)
+        .map(|checked| (checked.types, Some(checked.expanded)))
+        .map_err(|errors| errors.into_iter().take(crate::MAX_DIAGNOSTICS).collect())
 }
 
 pub(crate) fn load(
@@ -694,6 +721,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             app_root,
             root_given: path.to_path_buf(),
             sources: Sources {
+                allow_event_streams: false,
                 paths: vec![first],
                 origins: vec![Origin::App],
                 digests: vec![digest(src)],
@@ -939,8 +967,9 @@ impl Loader<'_, '_> {
                 self.sources.packages.push(package);
             }
         }
-        if let Some(to) = self.sources.paths.iter().position(|p| *p == resolved.key) {
-            if self.active.contains(&resolved.key) && self.declaration_shapes(index, to, u) {
+        if self.active.contains(&resolved.key) {
+            let to = self.sources.paths.iter().position(|p| *p == resolved.key);
+            if let Some(to) = to.filter(|&to| self.declaration_shapes(index, to, u)) {
                 self.units[index].targets.push(to);
                 return Ok(());
             }
@@ -1270,7 +1299,8 @@ impl Loader<'_, '_> {
                             // An intrinsic's spelling: a `fn` of it is never
                             // what a call of the name reads, so one imported
                             // under another name must not take it back.
-                            && (matches!(name, "action" | "pending" | "failed" | "failure" | "current")
+                            && (name == "action"
+                                || STATUS_CALLS.contains(&name)
                                 // A shape spelled `path`: its constructor is
                                 // the router's `path()` under any alias.
                                 || (name == "path"

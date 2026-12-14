@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {countDoors} from './route-loading/literal-browser.mjs';
 import {documentFor} from './routes-publication.mjs';
 
 const root = process.argv[2];
@@ -26,14 +27,18 @@ async function check(browser, shape, count, development, seed = false) {
   const page = await browser.newPage();
   page.setDefaultTimeout(4000);
   try {
-    await page.goto(server.url.href);
-    const started = performance.now();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(countDoors);
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => self.doors > 0);
+    const started = performance.now();
     await page.evaluate(() => {
       self.commits = [];
-      navigation.addEventListener('currententrychange', () => {
-        if (commits.at(-1) !== location.pathname) commits.push(location.pathname);
+      navigation.addEventListener('currententrychange', event => {
+        if (event.navigationType) {
+          commits.push([event.navigationType, location.pathname, event.from.key === navigation.currentEntry.key]);
+        }
       });
     });
     async function follow(link) {
@@ -70,11 +75,19 @@ async function check(browser, shape, count, development, seed = false) {
     assert.deepEqual(errors, []);
     assert.equal(await page.getByTestId('count').textContent(), shape === 'destination' ? '1' : '0');
     if (regions) {
-      let commits = await page.evaluate(() => commits);
-      if (commits[0] === '/') commits = commits.slice(1);
-      assert.deepEqual(commits, shape === 'destination' ? ['/other', '/later'] : ['/later']);
+      const destinations = shape === 'destination' ? ['/other', '/later'] : ['/later'];
+      const history = await page.evaluate(() => ({
+        commits,
+        paths: navigation.entries().map(entry => new URL(entry.url).pathname),
+      }));
+      // The handler replaces the provisional URL on the same entry (LLP 1172.007).
+      assert.deepEqual(history.commits, destinations.flatMap(path => [
+        ['push', '/items/one', false], ['replace', path, true],
+      ]));
+      assert.deepEqual(history.paths, ['/', ...destinations]);
       const {templates, continuation} = regions;
       const required = [continuation, templates.home, templates.item, templates.later];
+      if (regions.entries['index.html'].press) required.push(regions.press);
       if (shape==='destination') required.push(templates.other);
       assert.deepEqual(transfers.toSorted(), required.toSorted(), 'one demand per missing template');
       console.info('TEMPLATE_HANDLER_WORK', JSON.stringify({shape, routes:count, requests:transfers.length, ms:performance.now()-started}));

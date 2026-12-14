@@ -7,8 +7,8 @@ pub struct ImageSize {
     pub revision: u64,
     pub node: Node,
     pub generation: u32,
-    /// The resolved source shown when this decode was requested. Empty, with zero dimensions,
-    /// when the source was cleared: the image's natural size is removed.
+    /// The resolved source shown when measurement was requested. Zero dimensions remove the
+    /// intrinsic size for a cleared source or an unavailable named native button symbol.
     pub source: String,
     pub width: f32,
     pub height: f32,

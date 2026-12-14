@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {documentFor} from '../routes-publication.mjs';
+import {countDoors} from '../route-loading/literal-browser.mjs';
+import {attachProbe, probeAnchors, reloadClamp, serve} from './history-server.mjs';
 import awaited from './history-commits-awaited.json';
 import {awaitedPopTests} from './awaited-pop.mjs';
 import {requestLifecycleTests} from './request-lifecycle.mjs';
 import {privacyHistoryPage, visitPrivacyTests} from './visit-privacy.mjs';
-import {coldEntryTests, seedContinuation} from './cold-entry.mjs';
+import {coldEntryTests} from './cold-entry.mjs';
 import {assertStackPublication, countResetRows, mountedCases, mountedFallback, mountedFinding, mountedVisit, recoveryNames, retainedScrollAndFocus, scrollRecovery} from './scroll-recovery.mjs';
 const deadline = 120_000;
-const outside = '<!doctype html><title>Outside</title><p>Outside</p>';
 const frame = page => page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 const click = (page, id) => page.evaluate(`void matrix.node(${JSON.stringify(id)}).click()`);
 const read = page => page.evaluate('matrix.read()');
@@ -54,7 +54,7 @@ function initialize({strip, noApi, seed, countWindow, countRetry, mode}, countRe
       const state = api.currentEntry.getState();
       for (let n = entries().length; n < size; n++) {
         history.pushState(null, '', location.href);
-        api.updateCurrentEntry({state});
+        if (state !== undefined) api.updateCurrentEntry({state});
       }
       return entries().length;
     },
@@ -77,14 +77,19 @@ function initialize({strip, noApi, seed, countWindow, countRetry, mode}, countRe
         url: location.pathname, view: this.text(view),
       };
     },
-    holdBack(phase = 'handler') {
+    // Only the outside listener can delay a commit. Product options still pass through the probe below.
+    intercept,
+    holdBack(phase) {
+      this.holdNavigation('traverse', phase);
+    },
+    holdNavigation(type, phase = 'precommitHandler') {
       let release;
       const open = new Promise((resolve, reject) => {
-        release = failure => failure ? reject(new Error(failure)) : resolve();
+        release = failure => failure ? reject(typeof failure === 'string' ? new Error(failure) : failure) : resolve();
       });
       this.held = null;
       api.addEventListener('navigate', event => {
-        if (event.navigationType !== 'traverse') return;
+        if (event.navigationType !== type) return;
         this.held = {started: false, release, signal: event.signal, target: event.destination.key};
         intercept.call(event, {[phase]: () => {
           this.held.started = true;
@@ -1120,75 +1125,6 @@ const specs = [
 const compatible = new Set(['toolbar-back-twice', 'back-and-input', 'retained-back-write',
   'older-entry-newer-visit', 'listener-rejections', 'authored-back-receipt', 'asynchronous-refusal', 'supersession']);
 
-function attachProbe(source, anchor, code, before = false, name = 'browser probe') {
-  const parts = source.split(anchor);
-  if (parts.length !== 2) {
-    throw Error(`${name} needs exactly one anchor ${JSON.stringify(anchor)}, found ${parts.length - 1}`);
-  }
-  return parts.join(before ? code + anchor : anchor + code);
-}
-const evictionAnchor = 'regionViews=new Map(),regionLoads=new Map();';
-const retirementAnchor = 'if(!pending)routePop(target);';
-const retirementWorkAnchor = 'function routeRetire(value){';
-const scalarLookupAnchor = "const state=e.index<at&&e.url?.split('#',1)[0]===url&&e.getState();";
-const arrivalFocusAnchor = 'const node=routeVisible(heading)?heading:pane;';
-
-function reloadClamp(html,css) {
-  const parts = html.split('</head>');
-  assert.equal(parts.length,2,'late reload needs exactly one head boundary');
-  return parts.join(`<style id="late-reload-content">${css}</style></head>`);
-}
-
-function serve(site, regions, seed, fixture, continuation) {
-  const table = JSON.parse(readFileSync(join(site,'routes.json'), 'utf8'));
-  const pending = [];
-  const state = {
-    hold:false, requests:[], rowData:0, destination:regions?.templates.other,
-    release() {
-      this.hold = false;
-      for (const request of pending.splice(0)) request();
-    },
-  };
-  const server = Bun.serve({hostname:'127.0.0.1',port:0, async fetch(request) {
-    const {pathname, search} = new URL(request.url);
-    if (pathname === '/__outside') return new Response(outside, {headers:{'content-type':'text/html'}});
-    if (pathname === '/__visit-argument' && search === '' && request.method === 'POST') {
-      const {id} = await request.json();
-      return Response.json({label:id});
-    }
-    const asset = pathname.startsWith('/regions/') || pathname === '/__hold' || pathname === '/__private-row-data';
-    let response;
-    if (asset) {
-      if (state.hold) {
-        state.requests.push(pathname);
-        await new Promise(resolve=>pending.push(resolve));
-      }
-      if (pathname === '/__hold') return new Response('ready');
-      if (pathname === '/__private-row-data') {state.rowData++;return Response.json({id:'RowKeyProbe-N7q4'});}
-      let source = pathname === continuation?.path ? continuation.source : readFileSync(join(site,pathname),'utf8');
-      if (pathname === regions?.continuation) source = attachProbe(source, evictionAnchor,
-        "matrix.evictRegion=name=>{regionLoads.delete(name);return regionViews.delete(name);};");
-      response = new Response(source,{headers:{'content-type':'text/javascript'}});
-    } else {
-      const row = documentFor(table,pathname+search);
-      let html = readFileSync(join(state.site ?? site,row.document), 'utf8');
-      if (state.clamp) html = reloadClamp(html,state.clamp);
-      if (seed === 'eager-retirement' && fixture === undefined) html = attachProbe(html, retirementAnchor, 'if(target)routeRetire(nav);', true);
-      if (seed === 'retirement-overwork' && fixture === undefined) html = attachProbe(html, retirementWorkAnchor,
-        'if(confirmed&&confirmed!==value)for(const [,stack] of value.tabs)for(const visit of stack)$work.retirementVisits++;');
-      if (seed === 'forward-read') html = attachProbe(html, scalarLookupAnchor, 'if(e.index>at)e.getState();', true);
-      if (seed === 'pop-rescan') html = attachProbe(html, scalarLookupAnchor, 'navigation.entries();');
-      if (seed === 'scroll-on-focus') html = attachProbe(html, arrivalFocusAnchor,
-        'if(node)node.focus=()=>HTMLElement.prototype.focus.call(node);');
-      if (typeof state.seed === 'function') html = state.seed(html);
-      else if (state.seed !== false && typeof seed === 'function') html = seed(html, pathname);
-      response = new Response(html, {status:row.status??200,headers:{'content-type':'text/html'}});
-    }
-    return response;
-  }});
-  return {state, origin:server.url.origin, stop(){state.release();server.stop(true);}};
-}
-
 async function windowTrial(tab, {delay, seed = false}) {
   const html = `<!doctype html><title>Window restoration trial</title><main></main><script>
     const main=document.querySelector('main');
@@ -1263,15 +1199,16 @@ export function historyCommitTests({test, tab, afterAll}) {
       const config = {...options,...overrides,mode};
       const site = join(config.root ?? root,mode,config.fixture??'ready');
       assert.ok(existsSync(join(site,'index.html')), `missing ${mode} publication for ${name}`);
-      const regions = config.evict ? JSON.parse(readFileSync(join(site,'matrix-regions.json'),'utf8')) : undefined;
-      const continuation = config.continuationSeed && seedContinuation(site,config.continuationSeed,attachProbe);
-      const server = serve(site,regions,config.seed,config.fixture,continuation);
+      const server = serve(site, config);
       const init = config.init ? `(${config.init})();` : '';
-      const source = `${init}(${initialize})(${JSON.stringify(config)},${countResetRows})`;
+      const source = `${init}(${initialize})(${JSON.stringify(config)},${countResetRows});(${countDoors})();`;
       const page = config.engine ? await privacyHistoryPage(config.engine,source) : await tab({cache:config.cache,viewport:true});
       try {
         if (!config.engine) await page.call('Page.addScriptToEvaluateOnNewDocument',{source});
         await page.navigate(server.origin+(config.path??'/'));
+        if (server.state.press && !config.noApi) {
+          assert.ok(await wait(page, 'self.doors > 0'), 'the press module installs its navigation listener');
+        }
         await frame(page);
         return await check(page,server.origin,server.state);
       } finally {
@@ -1486,7 +1423,7 @@ export function historyCommitTests({test, tab, afterAll}) {
     assert.throws(()=>assertOutcome(key, Error('behavioural failure'), 'behavioural failure'), /behavioural assertion/);
   });
   test('history commits browser probes refuse missing and duplicate anchors',() => {
-    for (const anchor of [evictionAnchor, retirementAnchor, retirementWorkAnchor, scalarLookupAnchor, arrivalFocusAnchor]) {
+    for (const anchor of probeAnchors) {
       assert.equal(attachProbe(anchor,anchor,'seed'),anchor+'seed');
       for (const source of ['',anchor.repeat(2)]) {
         assert.throws(()=>attachProbe(source,anchor,'seed',false,'history seed'),

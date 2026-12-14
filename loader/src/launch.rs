@@ -195,26 +195,35 @@ fn top(plan: &Plan, url: &str) -> Option<(Option<Entry>, Vec<String>, Option<usi
     if plan.router.is_none() {
         return (url == "/").then(|| (None, Vec::new(), None));
     }
-    let declared: Vec<_> = (plan.routes.iter())
+    let table = Table {
+        routes: plan
+            .routes
+            .iter()
+            .map(|r| Route {
+                name: plan.str(r.name).into(),
+                pattern: plan.str(r.pattern).into(),
+                parent: r.parent.map(|p| p.0 as usize),
+                tab: r.tab,
+                notfound: r.notfound,
+                allowed_values: plan.route_static_pages(r),
+            })
+            .collect(),
+    };
+    let declared: Vec<_> = table
+        .routes
+        .iter()
         .map(|r| exact_location::Declared {
-            name: plan.str(r.name),
-            pattern: plan.str(r.pattern),
-            parent: r.parent.map(|p| p.0 as usize),
+            name: &r.name,
+            pattern: &r.pattern,
+            parent: r.parent,
             tab: r.tab,
             notfound: r.notfound,
+            pages: r
+                .allowed_values
+                .clone()
+                .map(exact_location::StaticPages::new),
         })
         .collect();
-    let routes = declared.iter().zip(&plan.routes).map(|(d, r)| Route {
-        name: d.name.into(),
-        pattern: d.pattern.into(),
-        parent: d.parent,
-        tab: r.tab,
-        notfound: d.notfound,
-        allowed_values: plan.route_static_pages(r),
-    });
-    let table = Table {
-        routes: routes.collect(),
-    };
     let names = table.param_names();
     let queries: Vec<_> = plan.query_params.iter().map(|q| plan.str(q.name)).collect();
     let location = exact_location::canonical(&declared, &names, &queries, Some(url)).ok()?;

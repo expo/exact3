@@ -22,16 +22,10 @@ const PAGES: [&str; 6] = [
 
 /// Pages this host cannot draw as exact2 drew them, and what it lacks. A listed page
 /// must differ; one that matches while listed fails until its entry is removed.
-const AWAITED: [(&str, &str); 2] = [
-    (
-        "hidden",
-        "`overflow=\"hidden\"` on a box that does not scroll publishes no clip",
-    ),
-    (
-        "dashed",
-        "a dashed border is drawn solid: the host does not break a side into dashes",
-    ),
-];
+const AWAITED: [(&str, &str); 1] = [(
+    "dashed",
+    "a dashed border is drawn solid: the host does not break a side into dashes",
+)];
 
 /// A colour that fills this many pixels of exact2's image is flat; a blend along an
 /// edge repeats far less.
@@ -133,6 +127,7 @@ fn seeded_a_page_drawn_differently_is_refused() {
         ("overlap", "#2f6f9fb3", "#2f6f9fff"),
         ("overlap", "margin-left=24", "margin-left=25"),
         ("clip", "scroll width=40", "box width=40"),
+        ("hidden", r#"overflow="hidden""#, r#"overflow="visible""#),
         ("round-clip", "border-radius=16", "border-radius=0"),
     ];
     for (page, written, seeded) in seeds {

@@ -9,9 +9,7 @@ final class MacCustomFontRegistry {
   static let sharedReadOnly = MacCustomFontRegistry()
 
   struct FaceSpec {
-    let source: String
-    let familyName: String
-    let postScriptName: String?
+    let postScriptName: String
     let weight: Int
     let weightMax: Int
     let italic: Bool
@@ -39,32 +37,19 @@ final class MacCustomFontRegistry {
           for item in list {
             guard let src = item["source"] as? String else { continue }
             let url = resDir.appendingPathComponent(src)
-            var registeredFamily = fam
-            var registeredPS: String?
-            if FileManager.default.fileExists(atPath: url.path) {
-              CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-              if let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL)
-                as? [CTFontDescriptor],
-                let first = descs.first
-              {
-                if let name = CTFontDescriptorCopyAttribute(first, kCTFontFamilyNameAttribute)
-                  as? String
-                {
-                  registeredFamily = name
-                }
-                if let ps = CTFontDescriptorCopyAttribute(first, kCTFontNameAttribute) as? String,
-                  !ps.isEmpty
-                {
-                  registeredPS = ps
-                }
-              }
-            }
+            guard
+              let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL)
+                as? [CTFontDescriptor], let descriptor = descriptors.first,
+              let postScriptName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute)
+                as? String, !postScriptName.isEmpty
+            else { continue }
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             let w = (item["weight"] as? NSNumber)?.intValue ?? 400
             let wMax = (item["weightMax"] as? NSNumber)?.intValue ?? w
             let italic = (item["italic"] as? NSNumber)?.boolValue ?? false
             specs.append(
               FaceSpec(
-                source: src, familyName: registeredFamily, postScriptName: registeredPS,
+                postScriptName: postScriptName,
                 weight: w, weightMax: wMax, italic: italic)
             )
           }
@@ -74,22 +59,6 @@ final class MacCustomFontRegistry {
     }
     self.stacks = parsedStacks
     self.facesByFamily = parsedFaces
-  }
-
-  private func applyTraits(_ font: NSFont, size: CGFloat, weight: UInt32, slant: UInt32) -> NSFont {
-    let wantWeight = weight == 0 ? 400 : Int(weight)
-    var traits: NSFontDescriptor.SymbolicTraits = font.fontDescriptor.symbolicTraits
-    if wantWeight >= 600 { traits.insert(.bold) }
-    if slant != 0 { traits.insert(.italic) }
-    if traits != font.fontDescriptor.symbolicTraits {
-      let desc = font.fontDescriptor.withSymbolicTraits(traits)
-      if let updated = NSFont(descriptor: desc, size: size),
-        updated.familyName == font.familyName
-      {
-        return updated
-      }
-    }
-    return font
   }
 
   private func faceScore(_ face: FaceSpec, wantWeight: Int, wantItalic: Bool) -> Int {
@@ -105,59 +74,96 @@ final class MacCustomFontRegistry {
     return slantPenalty + dist
   }
 
+  private func installed(
+    _ name: String, size: CGFloat, weight: UInt32, slant: UInt32
+  ) -> CTFont? {
+    let stops: [CGFloat] = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
+    let p = min(8, max(0, CGFloat(weight == 0 ? 400 : weight) / 100 - 1))
+    let lo = Int(p)
+    let trait = stops[lo] + (stops[min(8, lo + 1)] - stops[lo]) * (p - CGFloat(lo))
+    var traits: [CFString: Any] = [kCTFontWeightTrait: trait]
+    if slant != 0 { traits[kCTFontSymbolicTrait] = CTFontSymbolicTraits.traitItalic.rawValue }
+    let desc = CTFontDescriptorCreateWithAttributes(
+      [kCTFontFamilyNameAttribute: name, kCTFontTraitsAttribute: traits] as CFDictionary)
+    let font = CTFontCreateWithFontDescriptor(desc, size, nil)
+    // CoreText returns a substitute even when the requested family is missing.
+    if (CTFontCopyFamilyName(font) as String).caseInsensitiveCompare(name) == .orderedSame {
+      return font
+    }
+    let direct = CTFontCreateWithName(name as CFString, size, nil)
+    guard (CTFontCopyPostScriptName(direct) as String).caseInsensitiveCompare(name) == .orderedSame
+    else { return nil }
+    var add: CTFontSymbolicTraits = []
+    if weight >= 600 { add.insert(.traitBold) }
+    if slant != 0 { add.insert(.traitItalic) }
+    return add.isEmpty
+      ? direct : CTFontCreateCopyWithSymbolicTraits(direct, size, nil, add, add) ?? direct
+  }
+
   func resolve(
-    familyIndex: UInt32, size: CGFloat, weight: UInt32, slant: UInt32
-  ) -> NSFont? {
+    _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32,
+    system: (UInt32) -> CTFont
+  ) -> CTFont? {
     guard let members = stacks[familyIndex] else { return nil }
     let wantWeight = weight == 0 ? 400 : Int(weight)
-    let wantItalic = slant != 0
-    for member in members {
-      if let specs = facesByFamily[member] {
-        let best = specs.min { a, b in
-          faceScore(a, wantWeight: wantWeight, wantItalic: wantItalic)
-            < faceScore(b, wantWeight: wantWeight, wantItalic: wantItalic)
-        }
-        if let best {
-          if let ps = best.postScriptName, let faceFont = NSFont(name: ps, size: size) {
-            return applyTraits(faceFont, size: size, weight: weight, slant: slant)
-          }
-          var traitsDict: [NSFontDescriptor.TraitKey: Any] = [
-            .weight: macTextWeight(UInt32(max(100, wantWeight)))
-          ]
-          if wantItalic {
-            traitsDict[.symbolic] = NSFontDescriptor.SymbolicTraits.italic.rawValue
-          }
-          let desc = NSFontDescriptor(fontAttributes: [
-            .family: best.familyName,
-            .traits: traitsDict,
-          ])
-          if let font = NSFont(descriptor: desc, size: size)
-            ?? NSFont(name: best.familyName, size: size)
-          {
-            return applyTraits(font, size: size, weight: weight, slant: slant)
-          }
-        }
-      } else {
-        var traitsDict: [NSFontDescriptor.TraitKey: Any] = [
-          .weight: macTextWeight(UInt32(max(100, wantWeight)))
-        ]
-        if wantItalic {
-          traitsDict[.symbolic] = NSFontDescriptor.SymbolicTraits.italic.rawValue
-        }
-        let desc = NSFontDescriptor(fontAttributes: [
-          .family: member,
-          .traits: traitsDict,
-        ])
-        if let matched = NSFont(descriptor: desc, size: size),
-          matched.familyName?.caseInsensitiveCompare(member) == .orderedSame
-        {
-          return matched
-        }
-        if let direct = NSFont(name: member, size: size) {
-          return applyTraits(direct, size: size, weight: weight, slant: slant)
-        }
+    let fonts = members.compactMap { member -> CTFont? in
+      switch member.lowercased() {
+      case "system-ui", "-apple-system", "ui-sans-serif", "sans-serif": return system(0)
+      case "ui-serif", "serif": return system(4)
+      case "ui-monospace", "monospace": return system(6)
+      case "ui-rounded": return system(7)
+      default: break
       }
+      if let face = facesByFamily[member]?.min(by: {
+        faceScore($0, wantWeight: wantWeight, wantItalic: slant != 0)
+          < faceScore($1, wantWeight: wantWeight, wantItalic: slant != 0)
+      }) {
+        return CTFontCreateWithName(face.postScriptName as CFString, size, nil)
+      }
+      return installed(member, size: size, weight: weight, slant: slant)
     }
-    return nil
+    guard let first = fonts.first else { return nil }
+    guard fonts.count > 1 else { return first }
+    let cascade = fonts.dropFirst().map { CTFontCopyFontDescriptor($0) }
+    let desc = CTFontDescriptorCreateWithAttributes(
+      [kCTFontCascadeListAttribute: cascade] as CFDictionary)
+    return CTFontCreateCopyWithAttributes(first, size, nil, desc)
   }
+}
+
+// Direct measurements have no view. Only the window caches resolved AppKit fonts.
+private final class MacPresentedFonts {
+  struct Key: Hashable {
+    let family: UInt32
+    let size: CGFloat
+    let weight, slant, numeric: UInt32
+  }
+
+  var faces: [Key: NSFont] = [:]
+}
+
+func resolveMacCustomFont(
+  _ host: SessionView?, _ family: UInt32, _ size: CGFloat, _ weight: UInt32,
+  _ slant: UInt32, _ numeric: UInt32
+) -> NSFont? {
+  guard family >= 8 else { return nil }
+  let key = MacPresentedFonts.Key(
+    family: family, size: size, weight: weight, slant: slant, numeric: numeric)
+  let cache = host.map { view -> MacPresentedFonts in
+    if let existing = view.fontRegistryStorage as? MacPresentedFonts { return existing }
+    let created = MacPresentedFonts()
+    view.fontRegistryStorage = created
+    return created
+  }
+  if let hit = cache?.faces[key] { return hit }
+  let face = MacCustomFontRegistry.sharedReadOnly.resolve(family, size, weight, slant) { id in
+    resolveMacFont(size: size, weight: weight, slant: slant, numeric: 0, family: id)
+  }
+  guard let face else { return nil }
+  let font = macNumericFont(face, numeric)
+  if let cache {
+    if cache.faces.count >= 64 { cache.faces.removeAll(keepingCapacity: true) }
+    cache.faces[key] = font
+  }
+  return font
 }

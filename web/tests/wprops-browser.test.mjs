@@ -65,6 +65,19 @@ test('nested rows keep token-safe keys and refuse decoded-id mutation',async()=>
   }
 },120000);
 
+test('a live symbol changes its SVG paths on the same row', async () => {
+  await send('Page.navigate', {url: `http://127.0.0.1:${server.port}/live-symbol`});
+  await fixtureReady({evaluate}, 'live symbol', `!!document.querySelector('[data-testid="symbol-1"] path')`);
+  const reading = await evaluate(`(() => {
+    const icon = () => document.querySelector('[data-testid="symbol-1"]');
+    const before = icon();
+    const paths = before.innerHTML;
+    document.querySelector('[data-testid="change-symbol"]').click();
+    return [icon() === before, icon().localName, icon().querySelectorAll('path').length > 0, icon().innerHTML !== paths];
+  })()`);
+  expect(reading).toEqual([true, 'svg', true, true]);
+});
+
 test('only named portable glyphs ship and their tinted paths match literal SVG',async()=>{
   for(const path of ['/symbol','/live-symbol']){
     await send('Page.navigate',{url:`http://127.0.0.1:${server.port}${path}`});

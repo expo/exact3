@@ -395,6 +395,21 @@ impl Snapshot {
         Some((x, y, n.width, n.height))
     }
 
+    /// The measured first text baseline from the top of the text box, in points.
+    pub fn text_baseline(&self, node: u32) -> Option<f32> {
+        #[cfg(exact_typography)]
+        {
+            self.row::<Text>(node)?;
+            let baseline = self.row::<TextStyle>(node)?.0.baseline;
+            (baseline > 0.).then_some(baseline)
+        }
+        #[cfg(not(exact_typography))]
+        {
+            let _ = node;
+            None
+        }
+    }
+
     /// The intersected scroll clips of ancestors, in window space at offset zero.
     /// A node clips descendants, never its own paint or a sibling's.
     pub fn scroll_clip(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
@@ -597,16 +612,37 @@ impl Snapshot {
 
 #[cfg(exact_scene_admission)]
 impl Snapshot {
-    /// The deepest active title, with later document order winning a tie.
-    pub fn document_title(&self, order: &[u32]) -> Option<&str> {
+    fn title_depth(&self, node: u32) -> Option<usize> {
+        if self.authored_inert(node) {
+            return None;
+        }
+        let mut depth = 0;
+        let mut id = node;
+        loop {
+            if self.covered.contains(&id) {
+                return None;
+            }
+            let parent = self.parent(id);
+            // A bar replaces the header's views, leaving its metadata on the route.
+            #[cfg(exact_native)]
+            if self.has_covered() && self.row::<Covered>(id).is_some_and(|(r, _)| r.whole != 0) {
+                let (chrome, _) = self.row::<Chrome>(parent?)?;
+                if chrome.header != id || chrome.bar != exact_schema::bars::Bar::Header as u32 {
+                    return None;
+                }
+            }
+            let Some(next) = parent else { return Some(depth) };
+            id = next;
+            depth += 1;
+        }
+    }
+
+    /// The deepest active title, with later structural document order winning a tie.
+    pub fn document_title<'a>(&self, order: impl FnOnce() -> &'a [u32]) -> Option<&str> {
         let mut deepest = 0;
         let mut winners = Ids::new();
         for (row, _) in self.sides.titles.values() {
-            if self.inert(row.node) {
-                continue;
-            }
-            let depth =
-                core::iter::successors(self.parent(row.node), |&id| self.parent(id)).count();
+            let Some(depth) = self.title_depth(row.node) else { continue };
             if depth > deepest {
                 deepest = depth;
                 winners.clear();
@@ -618,7 +654,7 @@ impl Snapshot {
         let id = match winners.len() {
             0 => return None,
             1 => *winners.first()?,
-            _ => *order.iter().rev().find(|id| winners.contains(id))?,
+            _ => *order().iter().rev().find(|id| winners.contains(id))?,
         };
         self.row::<DocumentTitle>(id).map(|(_, title)| title.as_str())
     }
@@ -639,6 +675,47 @@ impl Snapshot {
 #[cfg(all(test, exact_native))]
 mod authored_inert_tests {
     use super::*;
+
+    #[cfg(exact_scene_admission)]
+    #[test]
+    fn a_projected_header_keeps_its_title_only_on_an_active_route() {
+        let mut scene = Snapshot::default();
+        scene.roots.push(1);
+        for (id, children) in
+            [(1, vec![2, 3]), (2, vec![]), (3, vec![4, 5]), (4, vec![]), (5, vec![])]
+        {
+            let node = Node { node: id, ..Node::default() };
+            scene.put_item(Item { node, children });
+        }
+        scene.parents.extend([(2, 1), (3, 1), (4, 3), (5, 3)]);
+        for (id, title) in [(2, "Fallback"), (4, "Earlier"), (5, "Document")] {
+            scene.sides.titles.insert(id.into(), (DocumentTitle::new(id), title.into()));
+        }
+        let unique = || panic!("only a tie should need document order");
+        scene.sides.covered.insert(3, (Covered::new(3, 1), String::new()));
+        assert_eq!(scene.document_title(unique), Some("Fallback"));
+        use exact_schema::bars::Bar;
+        for bar in [Bar::Back, Bar::Hidden, Bar::Header] {
+            scene
+                .sides
+                .chrome
+                .insert(1, (Chrome::new(1, bar as u32, 0, 0, 0, 3, 0, 0, 0), String::new()));
+            if bar != Bar::Header {
+                assert_eq!(scene.document_title(unique), Some("Fallback"));
+            }
+        }
+        assert!(scene.inert(5));
+        assert_eq!(scene.reading_order(), [1, 2]);
+        assert_eq!(scene.document_title(|| &[1, 2, 3, 4, 5]), Some("Document"));
+        scene.sides.titles.remove(&4);
+        assert_eq!(scene.document_title(unique), Some("Document"));
+        scene.covered.insert(1);
+        assert_eq!(scene.document_title(unique), None);
+        scene.covered.clear();
+        let node = Node { node: 3, flags: flag::AUTHOREDINERT, ..Node::default() };
+        scene.put_item(Item { node, children: vec![4, 5] });
+        assert_eq!(scene.document_title(unique), Some("Fallback"));
+    }
 
     #[test]
     fn removing_unrelated_inert_keeps_covered_header_out_of_both_preorders() {

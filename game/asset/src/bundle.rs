@@ -7,6 +7,7 @@
 //! shelving.
 
 use crate::model_picture::Encoding;
+use crate::record::{u32_at, u64_at};
 use crate::{Catalogue, Kind, Refused};
 use exact_game_core::data::Hasher;
 use exact_gpu_device::{Capabilities, Capability};
@@ -50,25 +51,8 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
-fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, Refused> {
-    let end = at.checked_add(4).ok_or(Refused::Short)?;
-    let slice = bytes.get(*at..end).ok_or(Refused::Short)?;
-    *at = end;
-    Ok(u32::from_le_bytes(slice.try_into().unwrap()))
-}
-
-fn read_u64(bytes: &[u8], at: &mut usize) -> Result<u64, Refused> {
-    let end = at.checked_add(8).ok_or(Refused::Short)?;
-    let slice = bytes.get(*at..end).ok_or(Refused::Short)?;
-    *at = end;
-    Ok(u64::from_le_bytes(slice.try_into().unwrap()))
-}
-
-fn read_slice<'a>(bytes: &'a [u8], at: &mut usize, len: usize) -> Result<&'a [u8], Refused> {
-    let end = at.checked_add(len).ok_or(Refused::Short)?;
-    let slice = bytes.get(*at..end).ok_or(Refused::Short)?;
-    *at = end;
-    Ok(slice)
+fn take<'a>(bytes: &mut &'a [u8], len: usize) -> Result<&'a [u8], Refused> {
+    bytes.split_off(..len).ok_or(Refused::Short)
 }
 
 impl AssetBundle {
@@ -133,29 +117,25 @@ impl AssetBundle {
 
     /// Decodes an `EXASBND1` byte slice and verifies every catalogue, record digest,
     /// and catalogue-to-record completeness invariant.
-    pub fn decode(bytes: &[u8]) -> Result<Self, Refused> {
-        let mut at = 0;
-        let magic = read_slice(bytes, &mut at, 8)?;
+    pub fn decode(mut bytes: &[u8]) -> Result<Self, Refused> {
+        let magic = take(&mut bytes, 8)?;
         if magic != ASSET_BUNDLE_MAGIC {
             return Err(Refused::Magic);
         }
-        let count = *bytes.get(at).ok_or(Refused::Short)? as usize;
-        at += 1;
+        let count = usize::from(take(&mut bytes, 1)?[0]);
         if count == 0 {
             return Err(Refused::Empty);
         }
         let mut families = Vec::with_capacity(count);
         let mut seen_encodings = 0u8;
         for _ in 0..count {
-            let enc_byte = *bytes.get(at).ok_or(Refused::Short)?;
-            at += 1;
-            let encoding = Encoding::from_byte(enc_byte).ok_or(Refused::Field)?;
+            let encoding = Encoding::from_byte(take(&mut bytes, 1)?[0]).ok_or(Refused::Field)?;
             if seen_encodings & encoding.bit() != 0 {
                 return Err(Refused::Order);
             }
             seen_encodings |= encoding.bit();
-            let cat_len = read_u32(bytes, &mut at)? as usize;
-            let cat_bytes = read_slice(bytes, &mut at, cat_len)?;
+            let cat_len = u32_at(take(&mut bytes, 4)?, 0) as usize;
+            let cat_bytes = take(&mut bytes, cat_len)?;
             let cat = Catalogue::read(cat_bytes)?;
             for i in 0..cat.len() {
                 let entry = cat.entry(i).ok_or(Refused::Short)?;
@@ -168,26 +148,26 @@ impl AssetBundle {
                 catalogue: cat_bytes.to_vec(),
             });
         }
-        let rec_count = read_u32(bytes, &mut at)? as usize;
-        if rec_count > (bytes.len() - at) / 12 {
+        let rec_count = u32_at(take(&mut bytes, 4)?, 0) as usize;
+        if rec_count > bytes.len() / 12 {
             return Err(Refused::Short);
         }
         let mut records = Vec::with_capacity(rec_count);
         let mut prev_digest: Option<u64> = None;
         for _ in 0..rec_count {
-            let digest = read_u64(bytes, &mut at)?;
+            let digest = u64_at(take(&mut bytes, 8)?, 0);
             if prev_digest.is_some_and(|p| p >= digest) {
                 return Err(Refused::Order);
             }
             prev_digest = Some(digest);
-            let rlen = read_u32(bytes, &mut at)? as usize;
-            let rec = read_slice(bytes, &mut at, rlen)?;
+            let rlen = u32_at(take(&mut bytes, 4)?, 0) as usize;
+            let rec = take(&mut bytes, rlen)?;
             if hash_bytes(rec) != digest {
                 return Err(Refused::Digest);
             }
             records.push((digest, rec.to_vec()));
         }
-        if at != bytes.len() {
+        if !bytes.is_empty() {
             return Err(Refused::Length);
         }
         for fam in &families {

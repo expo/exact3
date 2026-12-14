@@ -737,6 +737,47 @@ impl IbexEngine {
         self.finalize_fault(fault)
     }
 
+    /// Verify that `module` evaluates cleanly and exposes every required callable export name.
+    pub fn verify_callable_exports(
+        &mut self,
+        module: &CompiledModule,
+        names: &[String],
+    ) -> Result<(), RuntimeFault> {
+        self.ensure_ready(module)?;
+        let host_state = Rc::new(RefCell::new(CallHostState::new(self.crypto.clone())));
+        let (exports_initial, used_template) = self.prepare_turn_vm(module, host_state)?;
+        let result = {
+            let vm = self.pooled_vm.as_mut().unwrap();
+            let r_exp = vm.push_root(exports_initial);
+            let mut check = Ok(());
+            for name in names {
+                let atom = vm.roots.atoms.intern(name);
+                let exports_live = vm.root_at(r_exp);
+                match get_prop_result(vm, exports_live, atom, None) {
+                    Ok(callee) if is_callable(vm, callee) => {}
+                    Ok(_) => {
+                        check = Err(Ok(RuntimeFault::UnknownExport { name: name.clone() }));
+                        break;
+                    }
+                    Err(exc) => {
+                        check = Err(Err(exc_facts(vm, exc)));
+                        break;
+                    }
+                }
+            }
+            vm.pop_roots(r_exp);
+            check
+        };
+        if !used_template {
+            self.pooled_vm = None;
+        }
+        match result {
+            Ok(()) => Ok(()),
+            Err(Ok(fault)) => Err(self.finalize_fault(fault)),
+            Err(Err((msg, timed, oom))) => Err(self.classify_exc(msg, timed, oom)),
+        }
+    }
+
     /// Execute one stateless call with separate handling of declared shape refusals.
     pub fn call_with_shape_refusal(
         &mut self,

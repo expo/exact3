@@ -24,6 +24,7 @@ export function publishWeb(appDir, outDir) {
 }
 
 export function corpusRecords(appDir) {
+  if (process.env.EXACT_VECTOR_SITES) return vectorSites(readFileSync(process.env.EXACT_VECTOR_SITES, 'utf8'), appDir);
   const run = spawnSync(
     'cargo',
     ['test', '-q', '-p', 'exact-vector', '--test', 'lowering', 'dump_app_vector_sites', '--', '--ignored', '--nocapture'],
@@ -35,7 +36,11 @@ export function corpusRecords(appDir) {
     },
   );
   if (run.status) throw Error(`dump_app_vector_sites ${appDir}: ${run.stdout}${run.stderr}`);
-  const line = run.stdout.split('\n').find((l) => l.startsWith('VECTOR_SITES_JSON:'));
+  return vectorSites(run.stdout, appDir);
+}
+
+function vectorSites(output, appDir) {
+  const line = output.split('\n').find((l) => l.startsWith('VECTOR_SITES_JSON:'));
   if (!line) throw Error(`missing VECTOR_SITES_JSON output for ${appDir}`);
   return JSON.parse(line.slice('VECTOR_SITES_JSON:'.length));
 }

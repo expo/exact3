@@ -1,25 +1,26 @@
-//! The admission table's rows with no unit, `content-visibility` and
-//! `contain-intrinsic-height`: a product holds a row only where its plan declares it, the
-//! dynamic loader holds every one, and nothing reads the literal of either.
+//! Each product selects only the rows declared by its plan. The dynamic loader
+//! admits all rows and no paint parser reads their values.
 use exact_core_plan::{Declaration, Links, StyleColumn, StyleUnit};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsRow, Plan, Value};
 use std::cell::RefCell;
 
 /// Each row as an author writes it, with a value, and its ordinal in the kernel schema.
-const ROWS: [(&str, &str, StyleId); 2] = [
+const ROWS: [(&str, &str, StyleId); 4] = [
     ("content-visibility", "auto", StyleId::ContentVisibility),
     (
         "contain-intrinsic-height",
         "auto 36px",
         StyleId::ContainIntrinsicHeight,
     ),
+    ("user-select", "none", StyleId::UserSelect),
+    ("outline-style", "none", StyleId::OutlineStyle),
 ];
 
 /// A painted box that carries `declaration`.
 fn page(declaration: &str) -> Plan {
     let source = format!(
-        "component App\n  view\n    view height=24 background-color=\"Canvas\"{declaration}\n      text \"a\"\n"
+        "component App\n  view\n    text \"a\" height=24 background-color=\"Canvas\"{declaration}\n"
     );
     let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{declaration}: {e:?}"));
     Plan::decode(&plan.encode()).unwrap()
@@ -76,7 +77,7 @@ fn no_parser_is_asked_about_a_row_with_no_unit() {
 }
 
 /// The dynamic loader's links with no row with no unit selected: what a product whose
-/// plan declares neither is given.
+/// plan declares none is given.
 const WITHOUT: Links = Links {
     property_mask: exact_core_plan::PROPERTY_WORDS | exact_core_plan::LISTS,
     ..exact_core_link::DYNAMIC
@@ -150,7 +151,7 @@ fn a_product_admits_the_row_it_selected_and_refuses_the_other() {
         std::fs::write(std::path::Path::new(&dir).join("unread.expr"), &emitted).unwrap();
     }
     assert_eq!(emitted, include_str!("fixtures/products/unread.expr"));
-    let [(_, _, declared), (other, value, undeclared)] = ROWS;
+    let [(_, _, declared), (other, value, undeclared), ..] = ROWS;
     let bit = exact_core_plan::unread_rows(&plan);
     assert_eq!(LINKS.property_mask & exact_core_plan::UNREAD_ROWS, bit);
     assert_eq!(SELECT & exact_core_plan::UNREAD_ROWS, bit);

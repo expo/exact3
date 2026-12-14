@@ -7,3 +7,6 @@ license.workspace = true
 [dependencies]
 exact-game-host = { path = "../host" }
 exact-gpu-device.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)'] }

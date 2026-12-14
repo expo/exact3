@@ -1,6 +1,19 @@
 //! Engine products link only what their plan selects.
 use super::*;
 
+#[test]
+#[ignore = "links release engine products"]
+fn a_bound_scroll_view_without_lists_omits_cell_padding() {
+    let scroll = product_in("exact-core-products", "adapter_bound_scroll", &[]);
+    let list = product_in("exact-core-products", "adapter_list", &[]);
+    let ports = &["exact_core_plan", "sites", "horizontal_ports"];
+    let padding = &["exact_core_plan", "lists", "cells", "pads_rows"];
+    assert_ne!(scroll.family(ports), 0);
+    assert_ne!(list.family(padding), 0);
+    assert_eq!(list.family(ports), 0);
+    assert_eq!(scroll.family(padding), 0);
+}
+
 /// Count both projections through the engine entry. Adding the style links to Hello
 /// must make the very same checks refuse every added family. The named text styles are
 /// held by the product whose plan names one and by Hello with their link added, and by
@@ -13,21 +26,43 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         &["exact_core", "layout_seam", "read_border"],
         &["exact_core_plan", "computed", "control_ancestors"],
         &["exact_core_plan", "baked", "mount_operands"],
+        &["exact_core_plan", "code", "domain"],
     ];
     let words = &["exact_core_plan", "translate", "first_word"][..];
-    let mismatches = |map: &Map, styled: bool| {
-        style_fields
-            .iter()
-            .map(|&path| (path, styled))
-            .chain([(words, false)])
-            .filter_map(|(path, needed)| {
-                let bytes = map.family(path);
-                ((bytes != 0) != needed).then_some((path, bytes))
-            })
-            .collect::<Vec<_>>()
-    };
+    let grid_guard = &["exact_core_plan", "style_selection", "grid_guard_in_scope"][..];
+    let choice = &["exact_core_plan", "code", "string_choice"][..];
+    let block = &["exact_core_plan", "style_selection", "unsupported_blocks"][..];
+    let option = &["exact_core_plan", "code", "domain", "optional_display"][..];
+    let token = &["exact_core_plan", "theme", "any_token"][..];
+    let seed = product_in("exact-core-products", "seed_adapter_hello_styles", &[]);
+    assert_ne!(offset_bytes(&seed), 0, "missing seeded offset proof");
+    for item in ["covers", "record"] {
+        assert!(
+            seed.sections
+                .iter()
+                .any(|s| s.names_item("OffsetBases") && s.names_item(item)),
+            "missing seeded OffsetBases::{item}"
+        );
+    }
+    // A boolean block panel shares the string choice with grid templates.
+    for path in style_fields
+        .iter()
+        .copied()
+        .chain([words, choice, block, token])
+    {
+        assert_ne!(seed.family(path), 0, "seed lacks {path:?}");
+    }
+    for path in [grid_guard, option] {
+        assert_eq!(seed.family(path), 0, "seed retains {path:?}");
+    }
+    assert_ne!(named_styles(&seed), 0, "Hello: the named text styles");
+    let matched = product_in("exact-core-products", "adapter_block_option", &[]);
+    for path in [block, option] {
+        assert_ne!(matched.family(path), 0, "option panel lacks {path:?}");
+    }
     // The product that names a text style has scalar styles: it is held to the named
     // family, and not to the fields a styled product selects.
+    let mut named_counts = Vec::new();
     for (name, styled, routed, named) in [
         ("adapter_hello", Some(false), false, false),
         ("adapter_colour", Some(true), false, false),
@@ -35,26 +70,80 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         ("adapter_named", None, false, true),
     ] {
         let map = product_in("exact-core-products", name, &[]);
-        let failed = styled.map_or(vec![], |styled| mismatches(&map, styled));
-        assert!(failed.is_empty(), "{name}: {failed:?}");
+        assert_eq!(map.family(&["exact_core_plan", "visibility"]), 0, "{name}");
+        assert_eq!(
+            offset_bytes(&map),
+            0,
+            "{name} holds the relative offset proof"
+        );
+        for path in [block, option, grid_guard, choice, words] {
+            assert_eq!(map.family(path), 0, "{name} retains {path:?}");
+        }
+        if name == "adapter_colour" {
+            assert_eq!(map.family(token), 0, "{name} has no themed display");
+        }
+        if let Some(styled) = styled {
+            for path in style_fields {
+                assert_eq!(map.family(path) != 0, styled, "{name}: {path:?}");
+            }
+        }
+        for item in [
+            "bound_overflows",
+            "horizontal_ports",
+            "horizontal_port",
+            "scrolls_right",
+            "frame_height",
+        ] {
+            assert_eq!(
+                map.family(&["exact_core_plan", "sites", item]),
+                0,
+                "{name} links {item}"
+            );
+        }
         assert_eq!(
             map.family(&["exact_location", "declared"]) != 0,
             routed,
             "{name}"
         );
         assert_eq!(column_types(&map), 0, "{name}");
+        assert_eq!(
+            map.family(&["exact_core_plan", "lists", "fallback_eager"]),
+            0,
+            "{name} has no virtual list"
+        );
+        assert_eq!(
+            map.family(&["exact_core_plan", "state", "root_font"]),
+            0,
+            "{name}"
+        );
         let bytes = named_styles(&map);
         println!("{name}: {bytes} bytes of the named text styles");
-        assert_eq!(bytes != 0, named, "{name}: {bytes}");
+        named_counts.push((name, bytes, named));
         if named {
             let lacks = lacking(&map);
             assert!(lacks.is_empty(), "{name} lacks {lacks:?}");
         }
     }
-    let seed = product_in("exact-core-products", "seed_adapter_hello_styles", &[]);
-    let failed = mismatches(&seed, false);
-    assert_eq!(failed.len(), style_fields.len() + 1, "Hello: {failed:?}");
-    assert_ne!(named_styles(&seed), 0, "Hello: the named text styles");
+    for (name, bytes, named) in named_counts {
+        assert_eq!(bytes != 0, named, "{name}: {bytes}");
+    }
+    // The seeded product selects property words but has no regional descriptions.
+    for item in ["conditional_scope", "mount"] {
+        assert_eq!(seed.family(&["exact_core_plan", "tags", item]), 0, "{item}");
+    }
+}
+
+fn offset_bytes(map: &Map) -> u64 {
+    map.sections
+        .iter()
+        .filter(|s| {
+            s.names_item("OffsetBases")
+                || s.names_item("offset_input")
+                || s.names_item("offset_values")
+                || s.names_item("definite_root_height")
+        })
+        .map(|s| s.size)
+        .sum()
 }
 
 /// The work of a named text style, by an item each part is known by: the name lookup,

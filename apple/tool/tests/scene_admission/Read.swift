@@ -98,6 +98,20 @@ final class SceneAdmissionObserver {
         return true
       }
     #endif
+    #if NAVIGATION
+      if CommandLine.arguments.contains("--header-head"), headOrder.count < 2,
+        let session = controller.sessions.first
+      {
+        let projected = session.navigation.values.map(\.isNavigationBarHidden) == [false]
+        headOrder.append(projected ? (window.windowScene?.title ?? "") : "bar missing")
+        if let button = control("Change inertness", in: session) {
+          button.sendActions(for: .touchUpInside)
+          observer.ticks = 0
+          return true
+        }
+        headOrder.append("missing inert control")
+      }
+    #endif
     if CommandLine.arguments.contains("--change-admission"),
       let session = controller.sessions.first
     {
@@ -119,6 +133,10 @@ final class SceneAdmissionObserver {
       if !changing {
         presentation = controller.presentedViewController
         observer.write(name, controller)
+        if CommandLine.arguments.contains("--header-head") {
+          // Both bar modes have the same winner. Make a skipped refresh observable.
+          window.windowScene?.title = "Stale title"
+        }
         changing = true
         changeStart = CACurrentMediaTime()
         #if DEVELOPMENT

@@ -1,5 +1,6 @@
 import {test} from 'bun:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -8,27 +9,27 @@ import {documentFor} from './routes-publication.mjs';
 import {seed} from './sources-seeds.mjs';
 
 const root = resolve(import.meta.dir, '../..');
-const guard = "if(!r.isConnected)return 'OwnerGone';";
+const complete = 'const complete=deliver;';
 const declaration = 'function deliver(capability,reply){';
-const probe = `
+const probe = (shared) => `
 const trace=window.replyTrace, connected=Object.getOwnPropertyDescriptor(Node.prototype,'isConnected').get;
 let reads=0;
 Object.defineProperty(r,'isConnected',{get(){reads++;return connected.call(r);}});
 Object.assign(trace,{
   mount:r, reads:()=>reads, connected:()=>connected.call(r),
   state:()=>({
-    tickets:book instanceof WeakMap ? capabilities.map(c=>book.get(c).status) : [...book.values()].map(e=>e.status),
+    tickets:Object.fromEntries((book instanceof WeakMap ? capabilities : [...book.keys()]).map(c=>[c.ticket,book.get(c).status])),
     resources:resources.map(row=>[row.value,row.pending,row.failed,row.failure,row.active?.capability?.ticket]),
     mutations:typeof mutations==='undefined'?[]:mutations.map(row=>[row.value,row.pending,row.failed,row.failure,row.active.map(e=>e.capability?.ticket),row.waiting.length]),
     dom:r.innerHTML,
   })
 });
-${declaration}
+${shared ? 'const deliverReply=deliver;function complete(capability,reply){' : declaration}
   const forced=!!book.get(capability)?.forced, before=reads, result=deliverReply(capability,reply);
   trace.answers.push({ticket:capability.ticket,kind:reply.kind||'Response',status:reply.status??null,forced,result,reads:reads-before});
   return result;
 }
-function deliverReply(capability,reply){`;
+${shared ? '' : 'function deliverReply(capability,reply){'}`;
 
 const note = {id: 'a', title: 'Arrived'};
 const get = (path, body) => ({method: 'GET', path, body});
@@ -59,10 +60,26 @@ async function within(read, message) {
   throw Error(message);
 }
 
-function instrumentation(text, mistake) {
-  if (!text.includes(declaration)) return text;
-  if (mistake !== undefined) text = seed(text, guard, mistake);
-  return seed(text, declaration, probe);
+function instrumentation(text, active) {
+  // The shared library owns the guard. Its caller owns the mount and ticket book.
+  if (!text.includes(declaration)) {
+    if (text.includes(complete)) return seed(text, complete, probe(true));
+    // Check the published digest before pinning the browser to the instrumented bytes.
+    return text.replace(/"\/regions\/([\w-]{43})\.js":"sha256-\1"/g, (pin, digest) => {
+      const module = readFileSync(join(active.site, 'regions', digest + '.js'), 'utf8');
+      const hash = data => createHash('sha256').update(data).digest('base64url');
+      assert.equal(hash(module), digest);
+      return pin.replace('sha256-' + digest, 'sha256-' + hash(instrumentation(module, active)));
+    });
+  }
+  const shared = text.includes('function regionLibrary($c){');
+  const read = shared ? '$c.r.isConnected' : 'r.isConnected';
+  const guard = `if(!${read})return 'OwnerGone';`;
+  active.printer = text.includes('function decodeReply(') ? 'transactional' : 'compact';
+  active.guard = guard;
+  const check = active.mistake === 'twice' ? `void ${read};${guard}` : active.mistake ?? guard;
+  text = seed(text, guard, check);
+  return shared ? text : seed(text, declaration, probe(false));
 }
 
 test('every reply printer refuses a detached mount in release and development', async () => {
@@ -85,11 +102,7 @@ test('every reply printer refuses a detached mount in release and development', 
       const file = join(active.site, path);
       if (!existsSync(file)) return new Response(null, {status: 404});
       const text = readFileSync(file, 'utf8');
-      if (text.includes(declaration)) {
-        active.printer = text.includes('function decodeReply(') ? 'transactional' : 'compact';
-        active.guard = text.includes(guard) ? guard : '';
-      }
-      return new Response(instrumentation(text, active.mistake), {
+      return new Response(instrumentation(text, active), {
         headers: {'Content-Type': file.endsWith('.js') ? 'text/javascript' : 'text/html'},
       });
     },
@@ -148,6 +161,10 @@ test('every reply printer refuses a detached mount in release and development', 
       const resultAt = index => within(() => page.evaluate(i => replyTrace.answers[i], index), 'missing reply');
       try {
         await page.goto(new URL(row.address ?? '/', server.url).href);
+        await within(async () => {
+          assert.deepEqual(errors, [], name);
+          return page.evaluate(() => !!replyTrace.mount);
+        }, 'missing mount');
         for (const step of setup) {
           if (step === 'query') await page.getByTestId('query').fill('needle');
           else if (step === 'save') await page.getByTestId('save').click();
@@ -190,7 +207,7 @@ test('every reply printer refuses a detached mount in release and development', 
         }));
         const {printer, guard: inserted} = active;
         const reading = {mode, name, lifetime, printer, inserted, ...delivery,
-          before: before.tickets[delivery.ticket - 1], after: after.tickets[delivery.ticket - 1],
+          before: before.tickets[delivery.ticket], after: after.tickets[delivery.ticket] ?? 'Removed',
           changed: after.writes > 0, retained, ms: +(performance.now() - start).toFixed(2)};
         observations.push(reading);
         assert.deepEqual(errors, [], name);
@@ -209,7 +226,7 @@ test('every reply printer refuses a detached mount in release and development', 
           assert.deepEqual(after, {...before, connected: false, writes: 0}, 'detached records');
         } else {
           assert.equal(delivery.result, 'Accepted', 'connected verdict');
-          assert.equal(reading.after, 'Consumed', 'connected ticket');
+          assert.equal(reading.after, mode === 'release' && printer === 'transactional' ? 'Removed' : 'Consumed', 'connected ticket');
           if (fixture === 'late') {
             assert.equal(await page.getByTestId('answer').textContent(), 'Arrived');
             assert.equal(await page.getByTestId('pending').textContent(), 'false');
@@ -251,8 +268,8 @@ test('every reply printer refuses a detached mount in release and development', 
       }
       for (const lifetime of ['moved', 'persisted', 'reattached']) await check(mode, rows[0], lifetime);
       await check(mode, rows[7], 'connected');
-      for (const row of [rows[0], rows[2]]) {
-        await check(mode, row, 'detached', 32, 'void r.isConnected;' + guard, /mount connectivity reads per reply/);
+      for (const row of [rows[0], rows[2], rows[8]]) {
+        await check(mode, row, 'detached', 32, 'twice', /mount connectivity reads per reply/);
       }
     }
     for (const row of observations) console.info('REPLY_MOUNT=' + JSON.stringify(row));

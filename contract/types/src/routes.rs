@@ -75,18 +75,11 @@ fn escape_spelling(pattern: &str) -> Option<String> {
     said.map(|said| format!("{said}; the router matches a path only as written, while a host serves both spellings alike: write `{spelled}`"))
 }
 
-pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
-    let Some(routes) = &file.routes else {
-        return Ok(());
-    };
-    if file.components.is_empty() {
-        return err(
-            "analyze-routes-not-root",
-            "`routes` belongs to the app's root file",
-            routes.span,
-        );
-    }
-    let mut table = table(routes);
+/// Check route order and shape against the supplied domains and locate the failing declaration.
+pub fn check_table(
+    routes: &contract_syntax::RoutesDecl,
+    table: &exact_route::Table,
+) -> Result<(), TypeError> {
     if let Err(e) = table.check() {
         let id = match e.code.as_str() {
             "route-duplicate" => "route-duplicate",
@@ -100,6 +93,36 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             e.message,
             routes.rows.get(e.route).map_or(routes.span, |r| r.span),
         );
+    }
+    Ok(())
+}
+
+pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
+    let Some(routes) = &file.routes else {
+        return Ok(());
+    };
+    if file.components.is_empty() {
+        return err(
+            "analyze-routes-not-root",
+            "`routes` belongs to the app's root file",
+            routes.span,
+        );
+    }
+    let mut table = table(routes);
+    // A pure page list becomes known after its expression has been checked and evaluated.
+    // An empty provisional domain can never shadow a later route.
+    for (route, row) in table.routes.iter_mut().zip(&routes.rows) {
+        if row
+            .fields
+            .iter()
+            .any(|f| f.name == "pages" && !is_external_pages_call(&f.value, shapes))
+        {
+            route.allowed_values = Some(Vec::new());
+        }
+    }
+    check_table(routes, &table)?;
+    for route in &mut table.routes {
+        route.allowed_values = None;
     }
     let check_pure_component = |attr_name: &str,
                                 err_id: &'static str,
@@ -1043,14 +1066,23 @@ fn path_call(
     Some(format!("path({}){query}", args.join(", ")))
 }
 
-/// Expand the compiler's `path()` call to the ordinary template/roster AST.
-/// Numbers use `toString` before the shared segment validator/encoder.
-pub fn expand_path(
-    args: &[Expr],
+/// Keep the encoder separate from authored calls, which can resolve to app functions.
+pub enum PathPart<'a> {
+    /// Literal path or query punctuation and names.
+    Text(String),
+    /// A value subject to route segment validation and encoding.
+    Segment(&'a Expr),
+    /// A value encoded as a URI component.
+    Query(&'a Expr),
+}
+
+/// Check the declared parameters and return the parts in URL order.
+pub fn expand_path<'a>(
+    args: &'a [Expr],
     span: Span,
     scope: &Scope,
     shapes: &Shapes,
-) -> Result<Expr, TypeError> {
+) -> Result<Vec<PathPart<'a>>, TypeError> {
     let unknown = || TypeError {
         id: "route-unknown",
         message: "`path()` needs a known route name and its exact parameter count".into(),
@@ -1110,6 +1142,10 @@ pub fn expand_path(
         .iter()
         .find(|r| &r.name == name)
         .ok_or_else(unknown)?;
+    // Keep a static path as one literal so the runner never joins its segments.
+    if args.len() == 1 {
+        return Ok(vec![PathPart::Text(route.pattern.clone())]);
+    }
     let check_route_kind =
         |declared_kind: &contract_syntax::RouteParamKindAst, arg_ty: &Ty| -> bool {
             use contract_syntax::RouteParamKindAst;
@@ -1125,28 +1161,19 @@ pub fn expand_path(
                 RouteParamKindAst::Enum(_) => arg_ty.is_string() || matches!(arg_ty, Ty::Enum(_)),
             }
         };
-    let stringify_arg = |arg: &Expr, arg_ty: Ty| -> Result<Expr, TypeError> {
-        match arg_ty {
-            ty if ty.is_string() => Ok(arg.clone()),
-            Ty::Id(_, contract_syntax::IdCarrier::String) => Ok(arg.clone()),
-            Ty::Id(_, contract_syntax::IdCarrier::Number) => {
-                Ok(Expr::Call("formatId".into(), vec![arg.clone()], arg.span()))
-            }
-            Ty::Number | Ty::Bool | Ty::Enum(_) => {
-                Ok(Expr::Call("toString".into(), vec![arg.clone()], arg.span()))
-            }
-            ty => err(
-                "type-argument",
-                format!("`path()` expects a string, number, bool, enum, or `Id<T>`, given `{ty}`"),
-                arg.span(),
-            ),
-        }
+    let check_arg = |arg: &Expr, ty: Ty| match ty {
+        Ty::String | Ty::Id(..) | Ty::Number | Ty::Bool | Ty::Enum(_) => Ok(()),
+        _ => err(
+            "type-argument",
+            format!("`path()` expects a string, number, bool, enum, or `Id<T>`, given `{ty}`"),
+            arg.span(),
+        ),
     };
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
     for (i, segment) in route.pattern.split('/').enumerate() {
         if i > 0 {
-            parts.push(TemplatePart::Text("/".into()));
+            parts.push(PathPart::Text("/".into()));
         }
         if let Some(param_name) = segment.strip_prefix(':') {
             let arg = values.next().expect("arity checked");
@@ -1166,14 +1193,10 @@ pub fn expand_path(
                     );
                 }
             }
-            let value = stringify_arg(arg, arg_ty)?;
-            parts.push(TemplatePart::Expr(Expr::Call(
-                "encodeRouteSegment".into(),
-                vec![value],
-                arg.span(),
-            )));
+            check_arg(arg, arg_ty)?;
+            parts.push(PathPart::Segment(arg));
         } else if !segment.is_empty() {
-            parts.push(TemplatePart::Text(segment.into()));
+            parts.push(PathPart::Text(segment.into()));
         }
     }
     if !named.is_empty() {
@@ -1226,17 +1249,13 @@ pub fn expand_path(
                     );
                 }
             }
-            let value = stringify_arg(qval, arg_ty)?;
+            check_arg(qval, arg_ty)?;
             let sep = if idx == 0 { "?" } else { "&" };
-            parts.push(TemplatePart::Text(format!("{sep}{qname}=")));
-            parts.push(TemplatePart::Expr(Expr::Call(
-                "encodeURIComponent".into(),
-                vec![value],
-                qval.span(),
-            )));
+            parts.push(PathPart::Text(format!("{sep}{qname}=")));
+            parts.push(PathPart::Query(qval));
         }
     }
-    Ok(Expr::Template(parts, span))
+    Ok(parts)
 }
 
 /// Every query read in the app's executable expressions, before route selection.
@@ -1287,7 +1306,7 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
                     roots.extend(args);
                     statements(body, roots);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             }
         }
     }
@@ -1307,6 +1326,7 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
         for r in &c.resources {
             roots.extend(&r.args);
             roots.extend(r.gate.iter());
+            roots.extend(r.pages.iter().map(|p| &p.next));
             if let Some(p) = &r.placeholder {
                 roots.extend(&p.args);
             }

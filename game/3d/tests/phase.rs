@@ -104,7 +104,7 @@ impl Game for Panes {
 struct Moves(u8);
 
 /// The producer, shared with the test so it can read what it keeps.
-struct Shared(Rc<RefCell<Solids>>);
+struct Shared(Rc<RefCell<Solids>>, bool);
 
 impl Producer for Shared {
     fn register(&mut self, r: &mut Registrar<'_>) {
@@ -120,7 +120,11 @@ impl Producer for Shared {
         self.0.borrow_mut().forget_view(view)
     }
     fn draw(&self, role: Role, pass: &mut Pass<'_>) {
-        self.0.borrow().draw(role, pass)
+        let Self(solids, duplicate) = self;
+        solids.borrow().draw(role, pass);
+        if *duplicate {
+            solids.borrow().draw(role, pass);
+        }
     }
     fn report(&self, view: &ViewMath, out: &mut Reported<'_>) {
         self.0.borrow().report(view, out)
@@ -143,8 +147,12 @@ fn solids(faults: &[SolidsFault]) -> Rc<RefCell<Solids>> {
 }
 
 fn renderer(solids: &Rc<RefCell<Solids>>, render: &[RenderFault]) -> Renderer {
+    setup(Shared(solids.clone(), false), render)
+}
+
+fn setup(producer: Shared, render: &[RenderFault]) -> Renderer {
     let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
-    renderer.add(Shared(solids.clone()));
+    renderer.add(producer);
     renderer.add(Post::builtins().lit());
     for fault in render {
         renderer.inject(*fault);
@@ -173,11 +181,19 @@ fn draw(sim: &Sim, view: &View, renderer: &mut Renderer, phase: f32) {
 /// order is made: records visited to order them, sorts, and the batches
 /// compared, spans visited and allocations made to find whether an order holds.
 fn work(count: u32, moves: u8, render: &[RenderFault]) -> [u64; 5] {
+    measure(count, moves, render, false)
+}
+
+fn measure(count: u32, moves: u8, render: &[RenderFault], duplicate: bool) -> [u64; 5] {
     let args = Args { count, moves };
     let mut sim = Sim::new::<Panes>(args, 1, Identity::default()).unwrap();
     let mut view = view(0);
     let solids = solids(&[]);
-    let mut renderer = renderer(&solids, render);
+    // Spare shapes have neither winding in the draw order.
+    for _ in 0..8 {
+        solids.borrow_mut().shape(Shape::plane(1., 1.));
+    }
+    let mut renderer = setup(Shared(solids, duplicate), render);
     renderer.advance(&mut sim, &mut [&mut view], 2, &Settings::default());
     draw(&sim, &view, &mut renderer, 1.0);
     let before = renderer.blended_work();
@@ -190,21 +206,18 @@ fn work(count: u32, moves: u8, render: &[RenderFault]) -> [u64; 5] {
     [0, 1, 3, 4, 5].map(|n| after[n] - before[n])
 }
 
-/// The most batches the two frames may compare: the panes are one batch of
-/// the scene pass, and a pass has at most two deferred batches.
-const COMPARED: u64 = 4;
+fn still([ordered, sorts, compared, spans, allocations]: [u64; 5]) -> bool {
+    // One occupied pane shape and winding in each of the two scene passes.
+    [ordered, sorts, spans, allocations] == [0; 4] && compared == 2
+}
 
 /// Only an opaque cube moves: the frames are drawn and the panes' order is
 /// kept, at both sizes. Finding that it holds visits no record and no span,
-/// sorts nothing and allocates nothing, and compares the same few batches at
-/// both sizes.
+/// sorts nothing, allocates nothing and compares one batch per frame.
 fn kept(render: &[RenderFault]) -> Result<(), String> {
     let reads = [1_000, 8_000].map(|count| work(count, CUBE_MOVES, render));
     eprintln!("ordered, sorts, compared, spans, allocations at 1,000 and 8,000: {reads:?}");
-    let still = |[ordered, sorts, compared, spans, allocations]: [u64; 5]| {
-        [ordered, sorts, spans, allocations] == [0; 4] && compared <= COMPARED
-    };
-    match reads.iter().all(|read| still(*read)) && reads[0][2] == reads[1][2] {
+    match reads.into_iter().all(still) {
         true => Ok(()),
         false => Err(format!("{reads:?}")),
     }
@@ -213,6 +226,60 @@ fn kept(render: &[RenderFault]) -> Result<(), String> {
 #[test]
 fn the_panes_order_is_kept_while_something_else_moves() {
     kept(&[]).unwrap();
+}
+
+#[test]
+fn seeded_duplicate_batches_are_refused() {
+    let read = measure(1_000, CUBE_MOVES, &[], true);
+    assert_eq!(read, [0, 0, 4, 0, 0]);
+    assert!(!still(read));
+}
+
+/// Both views saw the pane. Only the first draws while the pane is opaque.
+fn pane_orders(skip_empty_frame: bool) -> [u64; 3] {
+    let args = Args {
+        count: 1,
+        moves: CUBE_MOVES,
+    };
+    let mut sim = Sim::new::<Panes>(args, 1, Identity::default()).unwrap();
+    let (mut first, mut second) = (view(0), view(1));
+    let mut renderer = renderer(&solids(&[]), &[]);
+    let pane = Entity {
+        index: 1,
+        generation: 0,
+    };
+    [0, 1, 2].map(|step| {
+        if step == 1 {
+            sim.edit(|w| {
+                w.remove::<Pane>(pane);
+            });
+        } else if step == 2 {
+            sim.edit(|w| w.insert(pane, Pane));
+        }
+        renderer.advance(
+            &mut sim,
+            &mut [&mut first, &mut second],
+            1,
+            &Settings::default(),
+        );
+        if step == 0 {
+            draw(&sim, &second, &mut renderer, 1.0);
+        }
+        if step != 1 || !skip_empty_frame {
+            draw(&sim, &first, &mut renderer, 1.0);
+        }
+        renderer.blended_work()[2]
+    })
+}
+
+#[test]
+fn an_empty_pass_releases_only_its_own_pane_order() {
+    assert_eq!(pane_orders(false), [2, 1, 2]);
+}
+
+#[test]
+fn seeded_skipped_frame_keeps_the_stale_order() {
+    assert_eq!(pane_orders(true), [2, 2, 2]);
 }
 
 #[test]

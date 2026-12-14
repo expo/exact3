@@ -2,6 +2,9 @@ routes nav:
   home "/"
 component App:
   state bar = "auto"
+  state blocked = false
+  action changeInert:
+    blocked = !blocked
   action toggle:
     bar = "none"
   view:
@@ -10,8 +13,12 @@ component App:
       main navigationBack="back":
         for entry in stack(nav) key=entry.id:
           column navigationKey=`${entry.id}` navigationBar=bar:
-            header:
+            head title="History"
+            header inert=blocked:
               h1 "Bar heading"
+              head title="Earlier"
               head title="Document title"
+            button press=changeInert:
+              text "Change inertness"
             button press=toggle:
               text "Default control"

@@ -41,7 +41,7 @@ pub fn web_entry_url(plan: &Plan, raw: &str) -> Result<String, exact_location::R
 /// Canonicalize a route URL against the plan's declared router table.
 /// `None` validates the plan's table at construction; `Some` opens a URL.
 pub fn canonical_url(plan: &Plan, raw: Option<&str>) -> Result<String, exact_location::Refusal> {
-    use exact_location::{canonical_resolved, undeclared, Declared, DeclaredParam, Kind, Redirect};
+    use exact_location::{canonical_resolved, undeclared, Declared, Redirect};
     let mut ty = plan.slot(plan.router.ok_or_else(undeclared)?).ty;
     for name in ["tabs", "stack", "params"] {
         let fields = plan.type_(ty).fields;
@@ -69,43 +69,13 @@ pub fn canonical_url(plan: &Plan, raw: Option<&str>) -> Result<String, exact_loc
             parent: r.parent.map(|p| p.0 as usize),
             tab: r.tab,
             notfound: r.notfound,
+            pages: plan
+                .route_static_pages(r)
+                .map(exact_location::StaticPages::new),
         })
         .collect();
-    let enum_lists: Vec<Vec<&str>> = plan
-        .route_params
-        .iter()
-        .map(|p| {
-            let raw = plan.str(p.enum_values);
-            if raw.is_empty() {
-                Vec::new()
-            } else {
-                raw.split(',').collect()
-            }
-        })
-        .collect();
-    let typed_params: Vec<DeclaredParam<'_>> = plan
-        .route_params
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let kind = match p.kind {
-                exact_plan::RouteParamKind::Text => Kind::Text,
-                exact_plan::RouteParamKind::SafeUint => Kind::SafeUint,
-                exact_plan::RouteParamKind::SafeInt => Kind::SafeInt,
-                exact_plan::RouteParamKind::Bool => Kind::Bool,
-                exact_plan::RouteParamKind::Enum => Kind::Enum(enum_lists[i].as_slice()),
-            };
-            let raw_default = plan.str(p.default_value);
-            DeclaredParam {
-                route_index: p.route.0 as usize,
-                name: plan.str(p.name),
-                kind,
-                required: p.required,
-                identity: p.identity,
-                default_value: (!raw_default.is_empty()).then_some(raw_default),
-            }
-        })
-        .collect();
+    let enums = enum_lists(plan);
+    let typed_params: Vec<_> = typed_params(plan, &enums).collect();
     let redirect_maps: Vec<Vec<(&str, &str)>> = plan
         .redirects
         .iter()
@@ -140,6 +110,77 @@ pub fn canonical_url(plan: &Plan, raw: Option<&str>) -> Result<String, exact_loc
         true,
         raw,
     )
+}
+
+fn enum_lists(plan: &Plan) -> Vec<Vec<&str>> {
+    plan.route_params
+        .iter()
+        .map(|p| {
+            let raw = plan.str(p.enum_values);
+            if raw.is_empty() {
+                Vec::new()
+            } else {
+                raw.split(',').collect()
+            }
+        })
+        .collect()
+}
+
+fn typed_params<'a>(
+    plan: &'a Plan,
+    enums: &'a [Vec<&'a str>],
+) -> impl Iterator<Item = exact_location::DeclaredParam<'a>> + 'a {
+    use exact_location::{DeclaredParam, Kind};
+    plan.route_params
+        .iter()
+        .zip(enums)
+        .map(move |(p, variants)| {
+            let kind = match p.kind {
+                exact_plan::RouteParamKind::Text => Kind::Text,
+                exact_plan::RouteParamKind::SafeUint => Kind::SafeUint,
+                exact_plan::RouteParamKind::SafeInt => Kind::SafeInt,
+                exact_plan::RouteParamKind::Bool => Kind::Bool,
+                exact_plan::RouteParamKind::Enum => Kind::Enum(variants),
+            };
+            let raw_default = plan.str(p.default_value);
+            DeclaredParam {
+                route_index: p.route.0 as usize,
+                name: plan.str(p.name),
+                kind,
+                required: p.required,
+                identity: p.identity,
+                default_value: (!raw_default.is_empty()).then_some(raw_default),
+            }
+        })
+}
+
+/// Validate the open route patterns in a plan whose enumerated pages have already
+/// been checked against their concrete output paths (LLP 1235 D1).
+pub fn check_open_patterns(plan: &Plan) -> Result<(), exact_location::Refusal> {
+    let enums = enum_lists(plan);
+    let mut params = vec![Vec::new(); plan.routes.len()];
+    for p in typed_params(plan, &enums) {
+        let route = params
+            .get_mut(p.route_index)
+            .ok_or_else(exact_location::undeclared)?;
+        route.push(exact_location::Param {
+            name: p.name,
+            kind: p.kind,
+            required: p.required,
+        });
+    }
+    let patterns: Vec<_> = plan
+        .routes
+        .iter()
+        .zip(&params)
+        .filter(|(r, _)| !r.notfound && plan.str(r.pages) != exact_plan::STATIC_PAGES)
+        .map(|(r, params)| exact_location::PathPattern {
+            name: plan.str(r.name),
+            pattern: plan.str(r.pattern),
+            params,
+        })
+        .collect();
+    exact_location::check_path_patterns(&patterns)
 }
 
 #[derive(Clone, Debug)]
@@ -367,6 +408,10 @@ impl Routes {
                 parent: r.parent,
                 tab: r.tab,
                 notfound: r.notfound,
+                pages: r
+                    .allowed_values
+                    .clone()
+                    .map(exact_location::StaticPages::new),
             })
             .collect();
         let param_refs: Vec<&str> = self.names.iter().map(String::as_str).collect();
@@ -492,104 +537,7 @@ impl Routes {
         if self.redirects.is_empty() {
             return raw.to_owned();
         }
-        // Check literal redirects reclaiming a retired slug from a closed-domain
-        // `pages="@static"` route first (`LLP 1235` D2), since `exact_location::RedirectTable`
-        // treats parameterized patterns as open.
-        let canon = exact_route::canonical(raw);
-        let (path, query) = canon
-            .split_once('?')
-            .map_or((canon.as_str(), ""), |(p, q)| (p, q));
-        for rd in &self.redirects {
-            if !rd.from_pattern.contains(':') && exact_route::canonical(&rd.from_pattern) == path {
-                if let Some(target) = self
-                    .table
-                    .routes
-                    .iter()
-                    .find(|r| !r.notfound && r.name == rd.to_route)
-                {
-                    let mut dest = exact_route::canonical(&target.pattern);
-                    if !query.is_empty() {
-                        dest.push('?');
-                        dest.push_str(query);
-                    }
-                    return dest;
-                }
-            }
-        }
-        let rows: Vec<exact_route::loc::Declared<'_>> = self
-            .table
-            .routes
-            .iter()
-            .map(|r| exact_route::loc::Declared {
-                name: &r.name,
-                pattern: &r.pattern,
-                parent: r.parent,
-                tab: r.tab,
-                notfound: r.notfound,
-            })
-            .collect();
-        let param_refs: Vec<&str> = self.names.iter().map(String::as_str).collect();
-        let query_refs: Vec<&str> = self.queries.iter().map(String::as_str).collect();
-        let enum_slices: Vec<Vec<&str>> = self
-            .typed_params
-            .iter()
-            .map(|tp| tp.enum_values.iter().map(String::as_str).collect())
-            .collect();
-        let typed_params: Vec<exact_route::loc::DeclaredParam<'_>> = self
-            .typed_params
-            .iter()
-            .enumerate()
-            .map(|(i, tp)| {
-                let kind = match tp.kind {
-                    exact_plan::RouteParamKind::Text => exact_route::loc::Kind::Text,
-                    exact_plan::RouteParamKind::SafeUint => exact_route::loc::Kind::SafeUint,
-                    exact_plan::RouteParamKind::SafeInt => exact_route::loc::Kind::SafeInt,
-                    exact_plan::RouteParamKind::Bool => exact_route::loc::Kind::Bool,
-                    exact_plan::RouteParamKind::Enum => {
-                        exact_route::loc::Kind::Enum(enum_slices[i].as_slice())
-                    }
-                };
-                exact_route::loc::DeclaredParam {
-                    route_index: tp.route_index,
-                    name: &tp.name,
-                    kind,
-                    required: tp.required,
-                    identity: tp.identity,
-                    default_value: tp.default_value.as_deref(),
-                }
-            })
-            .collect();
-        let param_maps: Vec<Vec<(&str, &str)>> = self
-            .redirects
-            .iter()
-            .map(|rd| {
-                rd.param_map
-                    .iter()
-                    .map(|(d, s)| (d.as_str(), s.as_str()))
-                    .collect()
-            })
-            .collect();
-        let redirects: Vec<exact_route::loc::Redirect<'_>> = self
-            .redirects
-            .iter()
-            .enumerate()
-            .map(|(i, rd)| exact_route::loc::Redirect {
-                from_pattern: &rd.from_pattern,
-                to_route: &rd.to_route,
-                param_map: &param_maps[i],
-                status: rd.status,
-            })
-            .collect();
-        exact_route::loc::canonical_resolved(
-            &rows,
-            &param_refs,
-            &query_refs,
-            &typed_params,
-            &redirects,
-            true,
-            Some(raw),
-        )
-        .unwrap_or_else(|_| raw.to_owned())
+        self.canonical_url(raw).unwrap_or_else(|_| raw.to_owned())
     }
     fn check_shape(&self, p: &Plan) -> Result<(), String> {
         use exact_plan::{TypeKind, TypesId};
@@ -772,6 +720,61 @@ impl Routes {
             before += stack.len();
         }
         None
+    }
+    /// Only a retained secondary root can return to the first tab without a pop.
+    pub fn tab_return<'a>(&'a self, value: &Value) -> Option<(u64, &'a str)> {
+        if self.rooted {
+            return None;
+        }
+        let first = self.table.routes.iter().find(|r| r.tab)?.name.as_str();
+        let selected = self.selected(value, || {})?;
+        let [only] = selected.stack else { return None };
+        let [id, name, _, tab, ..] = fields(only)? else {
+            return None;
+        };
+        (name.as_str()? == tab.as_str()? && tab.as_str()? != first).then_some((integer(id)?, first))
+    }
+
+    fn current_stack(value: &Value) -> Option<&[Value]> {
+        let [tab, Value::List(tabs), _] = fields(value)? else {
+            return None;
+        };
+        let tab = tab.as_str()?;
+        tabs.iter().find_map(|held| {
+            let [name, Value::List(stack)] = fields(held)? else {
+                return None;
+            };
+            (name.as_str()? == tab).then_some(stack.as_slice())
+        })
+    }
+    /// Borrowed visit id at the top of the selected stack when its depth exceeds 1,
+    /// matching `exact_route::back()` without cloning the router value.
+    pub fn back_top_visit(&self, value: &Value) -> Option<u64> {
+        let stack = Self::current_stack(value)?;
+        (stack.len() > 1).then(|| fields(stack.last()?)?.first().and_then(integer))?
+    }
+    /// Borrowed visit ids removed by `CoreEngine::back` on the selected stack, matching
+    /// `exact_route::back` (top entry when depth > 1) or `exact_route::dismiss_group`
+    /// when `dismiss_root` names a live inspector's detail root above the tab root.
+    pub fn back_popped_visits(&self, value: &Value, dismiss_root: Option<u64>) -> Vec<u64> {
+        let Some(stack) = Self::current_stack(value) else {
+            return Vec::new();
+        };
+        let visit_of = |e: &Value| fields(e)?.first().and_then(integer);
+        let start = if let Some(root) = dismiss_root {
+            let Some(pos) = stack.iter().rposition(|e| visit_of(e) == Some(root)) else {
+                return Vec::new();
+            };
+            if pos == 0 {
+                return Vec::new();
+            }
+            pos
+        } else if stack.len() > 1 {
+            stack.len() - 1
+        } else {
+            return Vec::new();
+        };
+        stack[start..].iter().filter_map(visit_of).collect()
     }
     /// The spelling `spell` gives a router value's reading, `None` for a value that reads
     /// as no router. `spell` is a function of the router alone, so the value last read

@@ -309,9 +309,17 @@ fn seeded_record_slot_is_carried_whole() {
     refuses("record", &form(true), &["next"], "Credential");
 }
 
-/// Each failure of an ordinary case: a finding, a document whose admission verdict is not
-/// `class`, and an admitted document that does not record early input in the page (`r._log=[]`)
-/// and deliver it at activation (`function drain(`), or one outside admission that does.
+const RECORDER: &str = "r._log=[]";
+const DRAIN: &str = "function drain(";
+
+fn continuation(built: &exact_op::Envelope) -> Option<&str> {
+    built.result["regions"]["continuation"]
+        .as_str()
+        .map(|path| path.strip_prefix('/').unwrap())
+}
+
+/// An admitted page records edits inline and delivers them on activation.
+/// The drain can live in the continuation imported by that page.
 fn verdict_failures(
     name: &str,
     class: &str,
@@ -325,6 +333,10 @@ fn verdict_failures(
             built.exit_code, built.findings
         ));
     }
+    let replay = continuation(built).map(|path| {
+        let module = fs::read_to_string(out.join(path)).unwrap();
+        (format!(r#"import("{path}")"#), module.contains(DRAIN))
+    });
     let documents = built.result["control_needs"].as_object();
     for (file, needs) in documents.into_iter().flatten() {
         let verdict = &needs["early_input"];
@@ -333,11 +345,15 @@ fn verdict_failures(
         }
         let admitted = verdict.get("awaited").is_none();
         let html = fs::read_to_string(out.join(file)).unwrap();
-        for part in ["r._log=[]", "function drain("] {
-            if html.contains(part) != admitted {
+        let script = super::recorded::inline_scripts(&html);
+        let drains = script.contains(DRAIN)
+            || replay
+                .as_ref()
+                .is_some_and(|(load, drains)| *drains && script.contains(load.as_str()));
+        for (part, present) in [(RECORDER, script.contains(RECORDER)), (DRAIN, drains)] {
+            if present != admitted {
                 failures.push(format!(
-                    "{name}/{file}: admitted {admitted}, carries `{part}` {}",
-                    !admitted
+                    "{name}/{file}: admitted {admitted}, carries `{part}` {present}"
                 ));
             }
         }
@@ -448,13 +464,36 @@ fn seeded_ordinary_publication_checks() {
             );
             let page = out.join("index.html");
             let html = fs::read_to_string(&page).unwrap();
-            assert_eq!(html.matches("r._log=[]").count(), 1);
-            fs::write(&page, html.replace("r._log=[]", "r._log=null")).unwrap();
-            let unrecorded = verdict_failures("unrecorded", "editors", built, out);
-            assert_eq!(
-                unrecorded,
-                ["unrecorded/index.html: admitted true, carries `r._log=[]` false"]
-            );
+            let (activate, skip) = match continuation(built) {
+                Some(path) => (format!(r#"import("{path}")"#), "Promise.resolve({})"),
+                None => (DRAIN.to_owned(), "function skipped("),
+            };
+            for (anchor, replace, missing) in [
+                (RECORDER, "r._log=null", RECORDER),
+                (activate.as_str(), skip, DRAIN),
+            ] {
+                assert_eq!(html.matches(anchor).count(), 1);
+                fs::write(&page, html.replace(anchor, replace)).unwrap();
+                let failures = verdict_failures("missing", "editors", built, out);
+                assert_eq!(
+                    failures,
+                    [format!(
+                        "missing/index.html: admitted true, carries `{missing}` false"
+                    )]
+                );
+            }
+            if let Some(path) = continuation(built) {
+                fs::write(&page, html).unwrap();
+                let file = out.join(path);
+                let module = fs::read_to_string(&file).unwrap();
+                assert_eq!(module.matches(DRAIN).count(), 1);
+                fs::write(file, module.replace(DRAIN, "function skipped(")).unwrap();
+                let failures = verdict_failures("missing", "editors", built, out);
+                assert_eq!(failures.len(), 3, "{failures:?}");
+                assert!(failures
+                    .iter()
+                    .all(|f| f.ends_with("carries `function drain(` false")));
+            }
         },
     );
 }

@@ -1004,3 +1004,58 @@ fn guards_and_expectations_judge_enum_literals_as_written() {
         assert!(error.message.contains(r#"did you mean "move"?"#), "{error}");
     }
 }
+
+#[test]
+fn numeric_prop_templates_use_runtime_spelling_and_keep_live_inputs() {
+    let plan = contract::compile(
+        r#"
+component App
+  state live = 0
+  action increment
+    live = live + 1
+  view
+    column
+      Label(n=0.0000001, live=live)
+      button "Increment" testId="increment" press=increment
+
+component Label
+  props
+    n: number
+    live: number
+  view
+    column
+      text `fixed-${n}`
+      text `mixed-${n}-${live}` testId="mixed"
+"#,
+    )
+    .unwrap();
+    assert!(plan.strings.iter().any(|s| s == "fixed-1e-7"));
+    let mut runner = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let mixed = |runner: &Runner<NoData>| {
+        let k = runner.kernel();
+        let key = k.find_by_test_id("mixed")[0];
+        k.node_by_key(key)
+            .unwrap()
+            .props
+            .iter()
+            .find_map(|(p, v)| match v {
+                PropValue::Str(s) if p.name() == "text" => Some(s.to_string()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(mixed(&runner), "mixed-1e-7-0");
+    let key = runner.kernel().find_by_test_id("increment")[0];
+    let button = runner.kernel().node_by_key(key).unwrap().id;
+    runner
+        .dispatch(button, crate::exact_runner::Event::Press)
+        .unwrap();
+    assert_eq!(mixed(&runner), "mixed-1e-7-1");
+}

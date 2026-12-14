@@ -17,22 +17,42 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     private var identifierActions: [UInt32: UIAlertAction] = [:]
     func setTestIdentifier(_ node: UInt32, _ identifier: String?) {
       identifierActions[node]?.accessibilityIdentifier = identifier
+      guard identifierActions[node] != nil,
+        let part: ExactSceneDialogPart = host?.snapshot?.row(node, .dialogpart),
+        let alert = controllers[part.owner] as? UIAlertController
+      else { return }
+      DialogHost.scheduleAlertActionDeduplication(alert)
+    }
+    private func identifierAction(_ id: UInt32, _ action: UIAlertAction?) {
+      identifierActions[id] = action
+      if action != nil { setTestIdentifier(id, host?.testIdentifier(id)) }
     }
     private func clearIdentifierActions() { identifierActions.removeAll() }
   #else
+    @inline(__always) private func identifierAction(_: UInt32, _: UIAlertAction?) {}
     @inline(__always) private func clearIdentifierActions() {}
   #endif
   var actionShapes: [UInt32: [String]] = [:]
-  var pending: (UInt64, UInt32)?
-  private var pendingCascaded: UInt64?
-  var request: UInt64 = 0
-  private var deferredRetirements: [NativeTarget] = []
-  private var presented: [UInt32: NativeTarget] = [:]
-  private var presentedSeq: [UInt32: UInt64] = [:]
-  private var nextSeq: UInt64 = 0
+  var pending: (UInt64, UInt32)?, request: UInt64 = 0
+  private var pendingCascaded: UInt64?, deferredRetirements: [(UInt64, NativeTarget)] = []
+  private var presented: [UInt32: NativeTarget] = [:], presentedSeq: [UInt32: UInt64] = [:]
+  private var nextSeq: UInt64 = 0, nextDismissEpoch: UInt64 = 0
+  private typealias PendingShow = (
+    invoker: UInt32?, invokerGen: UInt32?, generation: UInt32, animated: Bool?, seq: UInt64
+  )
+  private typealias DismissEntry = (
+    epoch: UInt64, controller: () -> UIViewController?, ownsCloseTargets: Bool, maxSeq: UInt64
+  )
   private var controllerIDs: [ObjectIdentifier: UInt32] = [:]
-  private var pendingShows: [UInt32: (invoker: UInt32?, invokerGen: UInt32?, generation: UInt32)] =
-    [:]
+  private var dismissEpochs: [ObjectIdentifier: DismissEntry] = [:]
+  private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: NativeTarget)] = [:]
+  private var pendingPostedCloses: [UInt64] = []
+  private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
+  private var drainingPendingShows = false
+  @discardableResult private func removePendingShow(_ id: UInt32) -> PendingShow? {
+    pendingShowOrder.removeAll { $0 == id }
+    return pendingShows.removeValue(forKey: id)
+  }
   private func actionInertDisabled(_ node: UInt32, in s: Snapshot, host: SessionView) -> Bool {
     #if AUTHORED_INERT
       #if RESIDENT && !CANVAS
@@ -53,9 +73,28 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     controllers[id] = vc
     if let vc { controllerIDs[ObjectIdentifier(vc)] = id }
   }
+  private func clearDismissEpoch(for key: ObjectIdentifier) {
+    guard let old = dismissEpochs.removeValue(forKey: key) else { return }
+    if old.ownsCloseTargets {
+      deferredCloseTargets = deferredCloseTargets.filter { $0.value.epoch != old.epoch }
+      flushRetirements()
+    }
+  }
+  private func dismissBarrierSeq() -> UInt64 {
+    dismissEpochs.values.reduce(0) { best, entry in
+      entry.ownsCloseTargets && entry.controller() != nil ? max(best, entry.maxSeq) : best
+    }
+  }
+  private func closeBarrierSeq() -> UInt64 {
+    max(dismissBarrierSeq(), pendingPostedCloses.max() ?? 0)
+  }
   @discardableResult private func removeController(_ id: UInt32) -> UIViewController? {
     guard let old = controllers.removeValue(forKey: id) else { return nil }
-    controllerIDs.removeValue(forKey: ObjectIdentifier(old))
+    let key = ObjectIdentifier(old)
+    controllerIDs.removeValue(forKey: key)
+    if !(old.isBeingDismissed && dismissEpochs[key]?.controller() === old) {
+      clearDismissEpoch(for: key)
+    }
     return old
   }
   @discardableResult private func takePresented(_ id: UInt32) -> NativeTarget? {
@@ -79,12 +118,13 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         !live.contains($0) && pending?.1 != $0 && controllers[$0]?.isBeingPresented != true
       }
       .sorted { (presentedSeq[$0] ?? 0) > (presentedSeq[$1] ?? 0) }
-      .compactMap { id -> NativeTarget? in
+      .compactMap { id -> (UInt64, NativeTarget)? in
+        let seq = presentedSeq[id] ?? 0
         sheetInvokers[id] = nil
-        return takePresented(id)
+        return takePresented(id).map { (seq, $0) }
       }
     guard !detached.isEmpty else { return }
-    for target in detached { retire(target) }
+    for (seq, target) in detached { retire(target, seq: seq) }
     if report { reportStack() } else { noteRetiredPresentation() }
   }
   #if DIALOG_COMMANDS
@@ -171,10 +211,15 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
           continue
         }
         if opens {
-          guard presented[node] == nil else { continue }
+          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {
+            continue
+          }
           show(node)
-        } else if presented[node] != nil {
-          close(node, timing: .afterPostedTurn)
+        } else {
+          removePendingShow(node)
+          if presented[node] != nil, controllers[node].map(isRetiring) != true {
+            close(node, timing: .afterPostedTurn)
+          }
         }
       }
       return true
@@ -258,9 +303,24 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     return presented is UIAlertController
       || presented.viewIfLoaded?.accessibilityViewIsModal == true
   }
+  private func hasActiveDismiss(_ controller: UIViewController) -> Bool {
+    sequence(first: controller, next: \.presentingViewController).contains {
+      dismissEpochs[ObjectIdentifier($0)]?.controller() === $0
+    }
+  }
+  func isRetiring(_ controller: UIViewController) -> Bool {
+    sequence(first: controller, next: \.presentingViewController).contains {
+      $0.isBeingDismissed || dismissEpochs[ObjectIdentifier($0)]?.controller() === $0
+    }
+  }
   func owner() -> UIViewController? {
     var owner = hostController()
-    while let next = owner?.presentedViewController, !next.isBeingDismissed { owner = next }
+    while let next = owner?.presentedViewController, !isRetiring(next) {
+      #if NAVIGATION
+        if host?.modals.isRetiring(next) == true { break }
+      #endif
+      owner = next
+    }
     return owner
   }
   func make(_ id: UInt32) -> UIViewController? {
@@ -312,10 +372,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
           handler { target, close in self?.deliverAlert(target, then: close) == true }
         }
         action.isEnabled = actionEnabled(part.node, in: s, host: host)
-        #if TEST_IDENTIFIERS
-          identifierActions[part.node] = action
-          setTestIdentifier(part.node, host.testIdentifier(part.node))
-        #endif
+        identifierAction(part.node, action)
         alert.addAction(action)
       }
       #if FIELD
@@ -417,19 +474,32 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     close(.afterPostedTurn)
     return queued
   }
-  func refresh(replaced: Set<UInt32>) {
-    guard let host = host, let s = host.snapshot else { return }
+  private func activeDialogIDs(in s: Snapshot, host: SessionView) -> [UInt32] {
     #if NAVIGATION
       let ids = s.all.filter { row($0) != nil && !s.inert($0) }
     #else
       let ids = s.all.filter { row($0) != nil }
     #endif
+    return ids
+  }
+  func retainDepartingLayers(replaced: [UInt32], animated: Bool) {
+    guard let host = host, let s = host.snapshot, !controllers.isEmpty else { return }
+    let active = Set(activeDialogIDs(in: s, host: host)).subtracting(replaced)
+    for (id, controller) in controllers where !active.contains(id) {
+      guard let view = controller.viewIfLoaded, view is SceneContent,
+        controller.presentingViewController != nil, view.window != nil,
+        controller.isBeingDismissed || shouldAnimateTransition(animated, in: view)
+      else { continue }
+      host.departingLayers.insert(view.layer)
+    }
+  }
+  func refresh(replaced: Set<UInt32>, animated: Bool? = nil) {
+    guard let host = host, let s = host.snapshot else { return }
+    let ids = activeDialogIDs(in: s, host: host)
     handlers = handlers.filter { key, _ in
       let part: ExactSceneDialogPart? = s.row(key, .dialogpart)
       let live = part?.part == 4
-      #if TEST_IDENTIFIERS
-        if !live { identifierActions.removeValue(forKey: key) }
-      #endif
+      if !live { identifierAction(key, nil) }
       return live
     }
     reconcilePresented()
@@ -448,56 +518,110 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         return (id, target)
       })
     let cascadeSet = Set(cascade)
-    let lowestDismissed = cascade.reversed().first { retired.contains($0) && closing[$0] != nil }
-    let dropPresented: (UInt32) -> Void = { id in
-      if self.takePresented(id) != nil { self.noteRetiredPresentation() }
+    let lowestDismissed = cascade.reversed().first { id in
+      retired.contains(id) && controllers[id]?.presentingViewController != nil
+        && controllers[id]?.isBeingDismissed == false
     }
+    let dropPresented: (UInt32) -> (seq: UInt64, target: NativeTarget)? = { id in
+      let seq = self.presentedSeq[id] ?? 0
+      guard let target = self.takePresented(id) else { return nil }
+      self.noteRetiredPresentation()
+      return (seq, target)
+    }
+    let clearPending: (UInt32) -> Void = { id in
+      guard self.pending?.1 == id else { return }
+      let seq = self.presentedSeq[id] ?? 0
+      (self.pending, self.pendingCascaded) = (nil, nil)
+      if seq > 0 { self.flushRetirements(above: seq) }
+    }
+    let clearRetiredContent: ([UIViewController]) -> Void = { list in
+      for vc in list where vc.presentingViewController == nil {
+        for subview in vc.viewIfLoaded?.subviews ?? [] { subview.removeFromSuperview() }
+        for sublayer in vc.viewIfLoaded?.layer.sublayers ?? [] { sublayer.removeFromSuperlayer() }
+      }
+    }
+    let inFlightDismissEpoch: (UIViewController) -> UInt64? = { vc in
+      for ancestor in sequence(first: vc, next: \.presentingViewController)
+      where ancestor.isBeingDismissed {
+        if let entry = self.dismissEpochs[ObjectIdentifier(ancestor)],
+          entry.ownsCloseTargets, entry.controller() === ancestor
+        {
+          return entry.epoch
+        }
+      }
+      return nil
+    }
+    var retiredContent: [UIViewController] = []
+    var skippedDismissingChild = false
     for id in cascade {
       if !retired.contains(id) {
+        if controllers[id].flatMap(inFlightDismissEpoch) != nil {
+          skippedDismissingChild = true
+          continue
+        }
         if let pending, pending.1 == id {
           pendingCascaded = pending.0
           continue
         }
-        dropPresented(id)
+        let dropped = dropPresented(id)
         sheetInvokers[id] = nil
-        if let target = closing[id] { retire(target) }
+        if let dropped { retire(dropped.target, seq: dropped.seq) }
         continue
       }
-      if pending?.1 == id {
-        pending = nil
-        pendingCascaded = nil
-        flushRetirements()
-      }
+      clearPending(id)
+      let retiringDismissEpoch = controllers[id].flatMap(inFlightDismissEpoch)
       let controller = removeController(id)!
-      pendingShows.removeValue(forKey: id)
-      dropPresented(id)
+      removePendingShow(id)
+      let retiredTarget = dropPresented(id)
       host.worked("dialog-retirement", id)
       if closing[id] != nil { auditDialogDetached(host) }
+      if controller.viewIfLoaded is SceneContent { retiredContent.append(controller) }
       if id == lowestDismissed {
-        dismiss(id, controller, throughPresenter: true)
+        let toClear = retiredContent
+        retiredContent.removeAll()
+        if let retiredTarget { retire(retiredTarget.target, seq: retiredTarget.seq) }
+        dismiss(id, controller, throughPresenter: true, animated: animated) { _ in
+          clearRetiredContent(toClear)
+        }
       } else {
         sheetInvokers[id] = nil
+        if let retiredTarget {
+          if let retiringDismissEpoch, skippedDismissingChild || id == cascade.first {
+            deferredCloseTargets[ObjectIdentifier(controller)] = (
+              epoch: retiringDismissEpoch, target: retiredTarget.target
+            )
+          } else {
+            retire(retiredTarget.target, seq: retiredTarget.seq)
+          }
+        }
       }
-      if let target = closing[id] { retire(target) }
       actionShapes[id] = nil
+    }
+    for vc in retiredContent {
+      if vc.presentingViewController == nil {
+        clearRetiredContent([vc])
+      } else {
+        vc.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
+          DispatchQueue.main.async { clearRetiredContent([vc]) }
+        }
+      }
     }
     for id in retired.filter({ !cascadeSet.contains($0) }).sorted(by: {
       (presentedSeq[$0] ?? 0) > (presentedSeq[$1] ?? 0)
     }) {
-      if pending?.1 == id {
-        pending = nil
-        pendingCascaded = nil
-        flushRetirements()
-      }
+      clearPending(id)
       let controller = removeController(id)!
-      pendingShows.removeValue(forKey: id)
-      let target = takePresented(id)
-      if target != nil { noteRetiredPresentation() }
+      removePendingShow(id)
+      let dropped = dropPresented(id)
       host.worked("dialog-retirement", id)
-      dismiss(id, controller, throughPresenter: true)
-      if let target { retire(target) }
+      let toClear = controller.viewIfLoaded is SceneContent ? [controller] : []
+      dismiss(id, controller, throughPresenter: true, animated: animated) { _ in
+        clearRetiredContent(toClear)
+      }
+      if let dropped { retire(dropped.target, seq: dropped.seq) }
       actionShapes[id] = nil
     }
+    flushRetirements()
     for id in ids {
       let actionParts = (row(id)?.kind == 0 || row(id)?.kind == 2 ? parts(id) : []).filter {
         $0.part == 4
@@ -548,61 +672,103 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
             if action.isEnabled != enabled { action.isEnabled = enabled }
           }
         }
+        DialogHost.scheduleAlertActionDeduplication(alert)
       } else if row(id)?.kind == 1 {
         controllers[id]?.viewIfLoaded?.accessibilityLabel = s.name(id)
       }
-      if fresh && row(id)?.commanded == 0 { show(id) }
+      if fresh && row(id)?.commanded == 0 { show(id, animated: animated) }
     }
   }
   private func scheduleShowRetry(
     _ id: UInt32, invoker: UInt32?, invokerGen: UInt32?, generation: UInt32,
-    owner: UIViewController, controller: UIViewController
+    animated: Bool? = nil, owner: UIViewController, controller: UIViewController,
+    forceRearm: Bool = false
   ) {
-    let alreadyQueued = pendingShows[id]?.generation == generation
-    pendingShows[id] = (invoker: invoker, invokerGen: invokerGen, generation: generation)
+    let alreadyQueued = !forceRearm && pendingShows[id]?.generation == generation
+    let seq: UInt64
+    if let existing = pendingShows[id], alreadyQueued {
+      seq = existing.seq
+    } else {
+      nextSeq += 1
+      seq = nextSeq
+      if pendingShows[id] == nil { pendingShowOrder.append(id) }
+    }
+    pendingShows[id] = (invoker, invokerGen, generation, animated, seq)
     guard !alreadyQueued else { return }
     let retry: () -> Void = { [weak self] in
-      guard let self, let queued = self.pendingShows.removeValue(forKey: id),
-        self.host?.snapshot?.node(id)?.generation == queued.generation
-      else { return }
-      self.show(id, invoker: queued.invoker, invokerGen: queued.invokerGen)
+      guard let self, self.pendingShows[id]?.seq == seq else { return }
+      self.retryPendingShows()
     }
-    let presented = owner.presentedViewController
+    let chain = Array(sequence(first: owner, next: \.presentedViewController))
     let coordinator =
-      owner.transitionCoordinator ?? presented?.transitionCoordinator
-      ?? controller.transitionCoordinator
+      chain.compactMap(\.transitionCoordinator).first ?? controller.transitionCoordinator
     if let coordinator,
       coordinator.animate(
         alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { retry() } })
     {
       return
     }
-    let moving = [owner, presented, controller].contains {
-      $0?.isBeingPresented == true || $0?.isBeingDismissed == true
-    }
-    if coordinator != nil || moving {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { retry() }
+    if coordinator != nil || controller.isBeingPresented || controller.isBeingDismissed
+      || chain.contains(where: { $0.isBeingPresented || $0.isBeingDismissed })
+    {
+      DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { retry() }
     }
   }
-  func show(_ id: UInt32, invoker: UInt32? = nil, invokerGen: UInt32? = nil) {
+  func retryPendingShows() {
+    guard !drainingPendingShows else { return }
+    drainingPendingShows = true
+    defer { drainingPendingShows = false }
+    while let id = pendingShowOrder.first {
+      guard let queued = pendingShows[id],
+        host?.snapshot?.node(id)?.generation == queued.generation
+      else {
+        removePendingShow(id)
+        continue
+      }
+      show(
+        id, invoker: queued.invoker, invokerGen: queued.invokerGen, animated: queued.animated,
+        fromQueue: true)
+      if pendingShowOrder.first == id { break }
+    }
+  }
+  func show(
+    _ id: UInt32, invoker: UInt32? = nil, invokerGen: UInt32? = nil, animated: Bool? = nil
+  ) {
+    show(id, invoker: invoker, invokerGen: invokerGen, animated: animated, fromQueue: false)
+  }
+  private func show(
+    _ id: UInt32, invoker: UInt32?, invokerGen: UInt32?, animated: Bool?, fromQueue: Bool
+  ) {
     reconcilePresented()
+    let requestedAnimated = animated ?? UIView.areAnimationsEnabled
     let capturedInvokerGen = invokerGen ?? invoker.flatMap { host?.snapshot?.node($0)?.generation }
-    guard var controller = controllers[id], controller.presentingViewController == nil,
-      let owner = owner(), let presentedTarget = host?.snapshot?.nativeTarget(id)
+    guard var controller = controllers[id],
+      controller.presentingViewController == nil || isRetiring(controller)
+        || presented[id] == nil,
+      let presentedTarget = host?.snapshot?.nativeTarget(id)
     else {
+      removePendingShow(id)
+      publishRetiredStack()
+      return
+    }
+    guard let owner = owner() else {
       publishRetiredStack()
       return
     }
     let ownerReady =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
       && owner.presentedViewController == nil
-    guard ownerReady else {
+    let blockedByQueue = !fromQueue && !pendingShowOrder.isEmpty && pendingShowOrder.first != id
+    guard !blockedByQueue, ownerReady, controller.presentingViewController == nil else {
       scheduleShowRetry(
         id, invoker: invoker, invokerGen: capturedInvokerGen,
-        generation: presentedTarget.target.generation, owner: owner, controller: controller)
+        generation: presentedTarget.target.generation, animated: requestedAnimated, owner: owner,
+        controller: controller, forceRearm: fromQueue)
+      if blockedByQueue && ownerReady && controller.presentingViewController == nil {
+        retryPendingShows()
+      }
       return
     }
-    pendingShows.removeValue(forKey: id)
     if controller is UIAlertController, let replacement = make(id) {
       setController(id, replacement)
       controller = replacement
@@ -614,35 +780,100 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         container: owner.viewIfLoaded ?? host)
     }
     controller.view.tag = Int(id)
+    clearDismissEpoch(for: ObjectIdentifier(controller))
+    let animate = shouldAnimateTransition(requestedAnimated, in: owner.viewIfLoaded)
     if dialogKind == 1 {
       let target = invoker.flatMap { node in
         host?.snapshot?.node(node).map { (node, $0.generation) }
       }
-      owner.present(controller, animated: true) { [weak self, weak controller, weak owner] in
-        guard let self, let controller, self.controllers[id] === controller,
-          controller.presentingViewController != nil, !controller.isBeingDismissed
-        else { return }
-        self.sheetInvokers[id] = target
-        self.focusSheet("show", controller.view)
-        if let content = owner?.viewIfLoaded as? SceneContent {
-          self.auditDialogInnerCover(content)
+      withAnimationsEnabled(animate) {
+        owner.present(controller, animated: animate) { [weak self, weak controller, weak owner] in
+          guard let self, let controller, self.controllers[id] === controller,
+            controller.presentingViewController != nil, !controller.isBeingDismissed
+          else { return }
+          self.sheetInvokers[id] = target
+          self.focusSheet("show", controller.view)
+          if let content = owner?.viewIfLoaded as? SceneContent {
+            self.auditDialogInnerCover(content)
+          }
         }
       }
+    } else if let alert = controller as? UIAlertController {
+      owner.present(alert, animated: false) { [weak alert] in
+        if let alert { DialogHost.scheduleAlertActionDeduplication(alert) }
+      }
+      DialogHost.scheduleAlertActionDeduplication(alert)
     } else {
-      owner.present(controller, animated: true)
+      withAnimationsEnabled(animate) {
+        owner.present(controller, animated: animate)
+      }
     }
     if controller.presentingViewController != nil {
+      removePendingShow(id)
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = presentedTarget
       presentedSeq[id] = nextSeq
       reportStack()
+      if !(controller is UIAlertController) { controller.presentationController?.delegate = self }
+      if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
       scheduleShowRetry(
         id, invoker: invoker, invokerGen: capturedInvokerGen,
-        generation: presentedTarget.target.generation, owner: owner, controller: controller)
+        generation: presentedTarget.target.generation, animated: requestedAnimated, owner: owner,
+        controller: controller, forceRearm: fromQueue)
+      if !(controller is UIAlertController) { controller.presentationController?.delegate = self }
     }
-    if !(controller is UIAlertController) { controller.presentationController?.delegate = self }
+  }
+  private static func scheduleAlertActionDeduplication(_ alert: UIAlertController) {
+    guard #available(iOS 17.0, *), alert.presentingViewController != nil, !alert.isBeingDismissed
+    else { return }
+    deduplicateAlertActionViews(alert)
+    DispatchQueue.main.async { [weak alert] in
+      if let alert, alert.presentingViewController != nil, !alert.isBeingDismissed {
+        deduplicateAlertActionViews(alert)
+      }
+    }
+  }
+  /// On iOS 27 an alert action can have two nested buttons in the automation tree.
+  /// Keep the accessible outer button and leave VoiceOver's hierarchy intact.
+  @available(iOS 17.0, *)
+  static func deduplicateAlertActionViews(_ alert: UIAlertController) {
+    guard let root = alert.viewIfLoaded else { return }
+    var pending = root.subviews
+    while let sub = pending.popLast() {
+      if sub is UITextInput { continue }
+      if sub.isAccessibilityElement, sub.accessibilityTraits.contains(.button) {
+        let id = sub.accessibilityIdentifier.flatMap { $0.isEmpty ? nil : $0 }
+        let label = sub.accessibilityLabel.flatMap { $0.isEmpty ? nil : $0 }
+        if id != nil || label != nil {
+          var hasDuplicate = false
+          var hasOtherControl = false
+          var stack = sub.subviews
+          while let child = stack.popLast() {
+            if child is UITextInput {
+              hasOtherControl = true
+              break
+            }
+            if child.accessibilityTraits.contains(.button) {
+              if let id, let childId = child.accessibilityIdentifier, !childId.isEmpty {
+                hasOtherControl = id != childId
+              } else {
+                hasOtherControl = label == nil || child.accessibilityLabel != label
+              }
+              if hasOtherControl { break }
+              hasDuplicate = true
+            }
+            stack.append(contentsOf: child.subviews)
+          }
+          if hasDuplicate && !hasOtherControl {
+            sub.automationElements = []
+            continue
+          }
+        }
+      }
+      pending.append(contentsOf: sub.subviews)
+    }
   }
   private func focusSheet(_ phase: String, _ target: UIView?) {
     UIAccessibility.post(notification: .screenChanged, argument: target)
@@ -650,76 +881,199 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
   }
   private func dismiss(
     _ id: UInt32, _ controller: UIViewController, throughPresenter: Bool = false,
-    completed: (() -> Void)? = nil
+    animated: Bool? = nil, ownsCloseTargets: Bool = false, closeMaxSeq: UInt64 = 0,
+    attemptsLeft: Int = modalRetryLimit, epoch: UInt64? = nil,
+    completed: ((UInt64) -> Void)? = nil
   ) {
-    let invoker = sheetInvokers.removeValue(forKey: id)
-    guard !controller.isBeingDismissed,
-      let dismisser = throughPresenter ? controller.presentingViewController : controller
-    else {
-      if let coordinator = controller.transitionCoordinator {
-        coordinator.animate(alongsideTransition: nil) { _ in completed?() }
-      } else {
-        completed?()
+    let controllerId = ObjectIdentifier(controller)
+    let activeEpoch: UInt64
+    if let epoch {
+      guard dismissEpochs[controllerId]?.epoch == epoch else { return }
+      activeEpoch = epoch
+    } else {
+      clearDismissEpoch(for: controllerId)
+      nextDismissEpoch &+= 1
+      activeEpoch = nextDismissEpoch
+      dismissEpochs[controllerId] = (
+        epoch: activeEpoch, controller: { [weak controller] in controller },
+        ownsCloseTargets: ownsCloseTargets, maxSeq: closeMaxSeq
+      )
+    }
+    var finished = false
+    let finishOnce: @MainActor () -> Void = { [weak self] in
+      guard !finished else { return }
+      finished = true
+      if self?.dismissEpochs[controllerId]?.epoch == activeEpoch {
+        self?.dismissEpochs.removeValue(forKey: controllerId)
+      }
+      completed?(activeEpoch)
+      if ownsCloseTargets, let self {
+        self.deferredCloseTargets = self.deferredCloseTargets.filter {
+          $0.value.epoch != activeEpoch
+        }
+        self.flushRetirements()
+      }
+      self?.retryPendingShows()
+      #if NAVIGATION
+        self?.host?.presentWaitingModals()
+      #endif
+    }
+    let requestedAnimated = animated ?? UIView.areAnimationsEnabled
+    let dismisser = throughPresenter ? controller.presentingViewController : controller
+    if controller.isBeingDismissed {
+      let coordinator = controller.transitionCoordinator ?? dismisser?.transitionCoordinator
+      if coordinator?.animate(
+        alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { finishOnce() } })
+        != true
+      {
+        finishOnce()
       }
       return
     }
-    if controller.viewIfLoaded is SceneContent,
-      controller.viewIfLoaded?.accessibilityViewIsModal == true,
+    let isPresented: () -> Bool = {
       controller.presentingViewController != nil
+        || (!throughPresenter && controller.presentedViewController != nil)
+    }
+    guard let dismisser, isPresented() else {
+      sheetInvokers.removeValue(forKey: id)
+      finishOnce()
+      return
+    }
+    let chain = Array(sequence(first: controller, next: \.presentedViewController))
+    let childDismissing =
+      throughPresenter ? chain.dropFirst().first(where: \.isBeingDismissed) : nil
+    func waitAndRetry(_ coordinator: UIViewControllerTransitionCoordinator?) {
+      waitForTransitionRetry(
+        coordinator: coordinator,
+        attemptsLeft: attemptsLeft,
+        exhaustedMessage:
+          "dialog dismissal transition did not settle after \(modalRetryLimit) retries; inspect stuck presentation",
+        onExhausted: { [weak self, weak controller] in
+          guard let self, let controller, self.dismissEpochs[controllerId]?.epoch == activeEpoch
+          else { return }
+          self.sheetInvokers.removeValue(forKey: id)
+          let activeDismisser = throughPresenter ? controller.presentingViewController : controller
+          if let activeDismisser, isPresented() {
+            activeDismisser.dismiss(animated: false) { finishOnce() }
+            if isPresented() { finishOnce() }
+          } else {
+            finishOnce()
+          }
+        },
+        retry: { [weak self, weak controller] _ in
+          guard let self, self.dismissEpochs[controllerId]?.epoch == activeEpoch else { return }
+          guard let controller else { return finishOnce() }
+          self.dismiss(
+            id, controller, throughPresenter: throughPresenter, animated: requestedAnimated,
+            ownsCloseTargets: ownsCloseTargets, closeMaxSeq: closeMaxSeq,
+            attemptsLeft: attemptsLeft - 1, epoch: activeEpoch, completed: completed)
+        })
+    }
+    if dismisser.isBeingPresented || chain.contains(where: \.isBeingPresented)
+      || childDismissing != nil
     {
-      dismisser.dismiss(animated: true) { [weak self] in
-        let target = invoker.flatMap { (node, generation) -> UIView? in
-          guard let host = self?.host, host.snapshot?.node(node)?.generation == generation,
-            let view = host.views[node], view.window != nil
-          else { return nil }
-          return view
+      let coordinator =
+        childDismissing?.transitionCoordinator ?? chain.compactMap(\.transitionCoordinator).first
+        ?? dismisser.transitionCoordinator
+      waitAndRetry(coordinator)
+      return
+    }
+    let invoker = sheetInvokers.removeValue(forKey: id)
+    let visibleView =
+      chain.last(where: { $0.viewIfLoaded?.window != nil })?.viewIfLoaded ?? controller.viewIfLoaded
+    let animate = shouldAnimateTransition(requestedAnimated, in: visibleView)
+    let restoreFocus =
+      controller.viewIfLoaded is SceneContent
+      && controller.viewIfLoaded?.accessibilityViewIsModal == true
+      && controller.presentingViewController != nil
+    withAnimationsEnabled(animate) {
+      dismisser.dismiss(animated: animate) { [weak self] in
+        if restoreFocus {
+          let target = invoker.flatMap { (node, generation) -> UIView? in
+            guard let host = self?.host, host.snapshot?.node(node)?.generation == generation,
+              let view = host.views[node], view.window != nil
+            else { return nil }
+            return view
+          }
+          self?.focusSheet("close", target)
         }
-        self?.focusSheet("close", target)
-        completed?()
+        finishOnce()
       }
-    } else {
-      dismisser.dismiss(animated: true, completion: completed)
+    }
+    let stillPresented = isPresented()
+    if stillPresented && !controller.isBeingDismissed {
+      waitAndRetry(controller.transitionCoordinator ?? dismisser.transitionCoordinator)
     }
   }
   func close(_ id: UInt32, timing: AlertClose = .immediate) {
-    guard let controller = controllers[id] else { return }
+    removePendingShow(id)
+    guard let controller = controllers[id], !hasActiveDismiss(controller) else { return }
     let raw = rawChain()
     let start = raw.last?.0 == id ? raw.count - 1 : raw.firstIndex { $0.0 == id }
     if let start, raw.count > 1 || controller.presentedViewController != nil,
       controller.presentingViewController != nil, !controller.isBeingDismissed
     {
-      let closing = Array(raw[start...].reversed())
-      dismiss(id, controller, throughPresenter: true) { [weak self] in
+      let closing = raw[start...].reversed().map { ($0.0, $0.1, presentedSeq[$0.0] ?? 0) }
+      let closeMaxSeq = closing.map(\.2).max() ?? 0
+      dismiss(
+        id, controller, throughPresenter: true, ownsCloseTargets: true, closeMaxSeq: closeMaxSeq
+      ) { [weak self] activeEpoch in
         guard let self else { return }
-        let closed = closing.compactMap { node, controller -> NativeTarget? in
-          guard self.controllers[node] === controller,
-            controller.presentingViewController == nil
-          else { return nil }
+        // UIKit can retain a child's presenter after detaching both controllers.
+        // Only the live presentation chain can still own that child's Close.
+        let live = self.rawChain()
+        let closed = closing.compactMap { node, controller, seq -> (UInt64, NativeTarget)? in
+          guard !live.contains(where: { $0.1 === controller }) else { return nil }
+          let key = ObjectIdentifier(controller)
+          if let deferred = self.deferredCloseTargets[key], deferred.epoch == activeEpoch {
+            self.deferredCloseTargets.removeValue(forKey: key)
+            return (seq, deferred.target)
+          }
+          guard self.controllers[node] === controller else { return nil }
           self.sheetInvokers[node] = nil
-          return self.takePresented(node)
+          return self.takePresented(node).map { (seq, $0) }
         }
         if !closed.isEmpty {
           self.reportStack()
-          for target in closed { self.postClose(target, timing: timing) }
+          self.postClosedTargets(closed, timing: timing, barrierSeq: closeMaxSeq)
         }
       }
       return
     }
+    let seq = presentedSeq[id] ?? 0
     let target = takePresented(id)
     dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)
     if let target {
       reportStack()
-      postClose(target, timing: timing)
+      postClosedTargets([(seq, target)], timing: timing, barrierSeq: seq)
     }
   }
 
-  private func postClose(_ target: NativeTarget, timing: AlertClose) {
+  private func postClosedTargets(
+    _ targets: [(UInt64, NativeTarget)], timing: AlertClose, barrierSeq: UInt64 = 0
+  ) {
     guard let host else { return }
     if timing == .afterPostedTurn {
+      if barrierSeq > 0 { pendingPostedCloses.append(barrierSeq) }
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
-      DispatchQueue.main.async { [weak host] in host?.nativeInput(target, .close) }
+      DispatchQueue.main.async { [weak self, weak host] in
+        for (_, target) in targets { host?.nativeInput(target, .close) }
+        if let self, barrierSeq > 0 {
+          if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {
+            self.pendingPostedCloses.remove(at: index)
+          }
+          self.flushRetirements()
+        }
+      }
     } else {
-      host.nativeInput(target, .close)
+      let barrier = closeBarrierSeq()
+      for (seq, target) in targets {
+        if barrier > seq {
+          deferredRetirements.append((seq, target))
+        } else {
+          host.nativeInput(target, .close)
+        }
+      }
     }
   }
   @discardableResult func activate(_ id: UInt32) -> Bool {
@@ -737,10 +1091,17 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     if let i = invocation {
       switch i.command {
       case 1, 4: show(i.target, invoker: id)
-      case 2, 5: close(i.target)
+      case 2, 5:
+        removePendingShow(i.target)
+        if controllers[i.target].map(isRetiring) != true { close(i.target) }
       case 3: requestClose(i.target)
       case 6:
-        if controllers[i.target]?.presentingViewController == nil {
+        if pendingShows[i.target] != nil {
+          removePendingShow(i.target)
+        } else if controllers[i.target]?.presentingViewController == nil
+          || controllers[i.target].map(isRetiring) == true
+          || presented[i.target] == nil
+        {
           show(i.target, invoker: id)
         } else {
           close(i.target)
@@ -752,12 +1113,14 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
   }
   func requestClose(_ id: UInt32) {
     reconcilePresented(report: true)
-    guard let target = presented[id] else { return }
+    guard let target = presented[id], controllers[id].map(isRetiring) != true else { return }
     requestClose(target)
   }
   func requestClose(_ target: NativeTarget) {
     let id = target.target.node
-    guard pending == nil, row(id)?.closedby != 0 else { return }
+    guard pending == nil, row(id)?.closedby != 0, controllers[id].map(isRetiring) != true else {
+      return
+    }
     let next = request + 1
     if host?.nativeInput(target, .requestclose, request: next) == true {
       request = next
@@ -766,10 +1129,11 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       DispatchQueue.main.async { [weak self] in self?.completeRequest(next) }
     }
   }
-  private func retire(_ target: NativeTarget) {
-    if pending != nil {
+  private func retire(_ target: NativeTarget, seq: UInt64 = 0) {
+    let barrier = closeBarrierSeq()
+    if pending != nil || (barrier > 0 && seq <= barrier) {
       host?.worked("dialog-retirement-deferred", target.target.node)
-      deferredRetirements.append(target)
+      deferredRetirements.append((seq, target))
     } else {
       postRetirement(target)
     }
@@ -786,43 +1150,70 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     #endif
     host.nativeInput(captured, .close, reportError: false)
   }
-  private func flushRetirements() {
-    guard pending == nil, !deferredRetirements.isEmpty else { return }
-    for target in deferredRetirements
+  private func postRetiredTargets(_ targets: [NativeTarget]) {
+    for target in targets
     where presented[target.target.node]?.target.generation != target.target.generation {
       postRetirement(target)
     }
-    deferredRetirements.removeAll()
+  }
+  private func flushRetirements(above minSeq: UInt64 = 0) {
+    guard pending == nil, !deferredRetirements.isEmpty else { return }
+    let floor = max(minSeq, closeBarrierSeq())
+    let ready: [(UInt64, NativeTarget)]
+    if floor > 0 {
+      ready = deferredRetirements.filter { $0.0 > floor }
+      deferredRetirements.removeAll { $0.0 > floor }
+    } else {
+      ready = deferredRetirements
+      deferredRetirements.removeAll()
+    }
+    postRetiredTargets(ready.sorted { $0.0 > $1.0 }.map(\.1))
   }
   func resetRequests() {
-    pending = nil
-    pendingCascaded = nil
-    pendingShows.removeAll()
-    deferredRetirements.removeAll()
+    (pending, pendingCascaded) = (nil, nil)
+    (pendingShows, pendingShowOrder, deferredRetirements) = ([:], [], [])
+    deferredCloseTargets.removeAll()
+    pendingPostedCloses.removeAll()
     #if DIALOG_COMMANDS
       retiredPresentation = false
     #endif
   }
+  private static func dismissDetached(_ vc: UIViewController, attemptsLeft: Int = modalRetryLimit) {
+    guard let presenter = vc.presentingViewController, !vc.isBeingDismissed else { return }
+    let chain = Array(sequence(first: vc, next: \.presentedViewController))
+    if !presenter.isBeingPresented, !chain.contains(where: \.isBeingPresented),
+      !chain.dropFirst().contains(where: \.isBeingDismissed)
+    {
+      presenter.dismiss(animated: false)
+      if vc.presentingViewController == nil || vc.isBeingDismissed { return }
+    }
+    waitForTransitionRetry(
+      coordinator: chain.compactMap(\.transitionCoordinator).first
+        ?? presenter.transitionCoordinator,
+      attemptsLeft: attemptsLeft,
+      exhaustedMessage:
+        "disposed dialog dismissal did not settle after \(modalRetryLimit) retries; inspect stuck presentation",
+      onExhausted: { vc.presentingViewController?.dismiss(animated: false) },
+      retry: { [weak vc] _ in
+        if let vc { Self.dismissDetached(vc, attemptsLeft: attemptsLeft - 1) }
+      })
+  }
   func dispose() {
     resetRequests()
-    handlers.removeAll()
-    actionShapes.removeAll()
-    presented.removeAll()
-    presentedSeq.removeAll()
-    sheetInvokers.removeAll()
+    (handlers, actionShapes, presented, presentedSeq, sheetInvokers) = ([:], [:], [:], [:], [:])
     clearIdentifierActions()
-    let active = Array(controllers.values)
-    controllers.removeAll()
-    controllerIDs.removeAll()
-    for controller in active
-    where controller.presentingViewController != nil && !controller.isBeingDismissed {
-      controller.presentingViewController?.dismiss(animated: false)
+    let active = Array(controllers.values) + dismissEpochs.values.compactMap { $0.controller() }
+    (controllers, controllerIDs, dismissEpochs) = ([:], [:], [:])
+    var seen = Set<ObjectIdentifier>()
+    for controller in active where seen.insert(ObjectIdentifier(controller)).inserted {
+      Self.dismissDetached(controller)
     }
   }
   private func completeRequest(_ completed: UInt64) {
     guard let pending, pending.0 == completed else { return }
     let answer = decision(pending.0, pending.1)
     let cascaded = pendingCascaded == completed
+    let pendingSeq = presentedSeq[pending.1] ?? 0
     self.pending = nil
     pendingCascaded = nil
     defer { flushRetirements() }
@@ -831,13 +1222,21 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       || controllers[pending.1].map({ $0.presentingViewController == nil && !$0.isBeingDismissed })
         == true
     {
+      if pendingSeq > 0 { flushRetirements(above: pendingSeq) }
       if let target = takePresented(pending.1) {
         sheetInvokers[pending.1] = nil
-        reportStack()
-        postClose(target, timing: .immediate)
+        let barrier = closeBarrierSeq()
+        if barrier > 0 && pendingSeq <= barrier {
+          if dismissBarrierSeq() >= pendingSeq { noteRetiredPresentation() } else { reportStack() }
+          retire(target, seq: pendingSeq)
+        } else {
+          reportStack()
+          postClosedTargets([(pendingSeq, target)], timing: .immediate, barrierSeq: pendingSeq)
+        }
       }
       return
     }
+    if pendingSeq > 0 { flushRetirements(above: pendingSeq) }
     guard let answer, answer.generation == presented[pending.1]?.target.generation else { return }
     if answer.allowed != 0 { close(pending.1) }
   }
@@ -904,4 +1303,8 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       return true
     }
   #endif
+}
+@MainActor @inline(__always)
+func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animated: Bool) {
+  view.dialogues.retainDepartingLayers(replaced: replaced, animated: animated)
 }

@@ -60,7 +60,7 @@ async function toolbarDuringBacks(page, wait) {
     });
     navigation.traverseTo=function(key){return native.call(this,key,{info});};
     navigation.addEventListener('navigate',event=>{
-      if(event.info===info)event.intercept({precommitHandler(){
+      if(event.info===info)matrix.intercept.call(event,{precommitHandler(){
         matrix.authored.push(event.signal);
         return hold.promise;
       }});
@@ -128,8 +128,8 @@ async function compatibleRoute(page, wait, missing) {
 export function requestLifecycleTests(test, run, mode, {wait}, deadline) {
   stampTests(test,run,mode,wait,deadline);
   for (const [missing,fixture,anchor,replacement,assertion] of [
-    ['entry ID','scalar-pop',"const state=e.index<at&&e.url?.split('#',1)[0]===url&&e.getState();",
-      "const state=e.id!==historyEntry().id&&e.index<at&&e.url?.split('#',1)[0]===url&&e.getState();",
+    ['entry ID','scalar-pop',"const state=e.index<at&&e.url?.split('#',1)[0]===url&&(e.getState());",
+      "const state=e.id!==historyEntry().id&&e.index<at&&e.url?.split('#',1)[0]===url&&(e.getState());",
       'Back preserves Forward without an entry ID'],
     ['Array.with','ready','out.stack=stack.slice();out.stack[last]=','out.stack=stack.with(-1,stack.at(-1));out.stack[last]=',
       'route commits without Array.with'],

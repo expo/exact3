@@ -1,7 +1,7 @@
 //! Scope and diagnostic helpers shared by the source loader.
 
 use crate::CompileError;
-use contract_syntax::scope::{Kind, Scope};
+use contract_syntax::scope::{Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, Span, UseDecl, UseName};
 use std::collections::HashSet;
 
@@ -13,14 +13,11 @@ pub(super) fn builtin_types() -> HashSet<String> {
         .unwrap_or_default()
 }
 
-/// A call the compiler answers itself: the roster, and the intrinsics the
-/// type checker reads before any `fn` (`pending`, `failed`, `path`, `t`).
+/// Calls the compiler can answer without a declaration in the calling file.
 pub(super) fn compiler_call(name: &str) -> bool {
     exact_plan::Stdlib::from_name(name).is_some()
-        || matches!(
-            name,
-            "pending" | "failed" | "failure" | "current" | "path" | "t" | "formatId"
-        )
+        || STATUS_CALLS.contains(&name)
+        || matches!(name, "path" | "t" | "formatId")
 }
 
 /// A file's own top-level names, by namespace, in source order.

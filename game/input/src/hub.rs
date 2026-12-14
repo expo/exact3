@@ -329,12 +329,31 @@ impl Hub {
         };
         self.last_tick = Some(at);
         let (kind, player) = (self.conns[idx].1.kind, self.conns[idx].2);
-        if let (K::Pointer, R::Pointer(_) | R::Motion(_) | R::Wheel(_)) = (kind, &event) {
+        if let (K::Pointer, R::Pointer(_) | R::Motion(_) | R::Wheel(_) | R::WheelTravel(_)) =
+            (kind, &event)
+        {
             let Some(player) = player else { return };
             self.state_mut(player).2 = Some(kind);
             match event {
                 R::Pointer(ptr) => return self.contact(id, player, ptr, at, out),
-                R::Motion(delta) => return self.motion(player, delta, at, out),
+                R::Motion(delta) => {
+                    return self.relative(
+                        player,
+                        crate::control::RelativeAxis::Motion,
+                        delta.map(|v| v as f32 / 64.),
+                        at,
+                        out,
+                    )
+                }
+                R::WheelTravel(delta) => {
+                    return self.relative(
+                        player,
+                        crate::control::RelativeAxis::Wheel,
+                        delta,
+                        at,
+                        out,
+                    )
+                }
                 R::Wheel(delta) => return self.wheel(player, delta, at, out),
                 _ => unreachable!(),
             }
@@ -614,21 +633,30 @@ impl Hub {
         self.visit_binding();
         Some((&self.bindings.entries[i], self.index.bound_target(i)))
     }
-    fn motion(&self, player: Player, delta: [i32; 2], at: Tick, out: &mut Vec<InputEvent>) {
-        let Some((entry, target)) = self.pulse_binding(player, crate::control::MOTION) else {
+    fn relative(
+        &self,
+        player: Player,
+        source: crate::control::RelativeAxis,
+        [x, down]: [f32; 2],
+        at: Tick,
+        out: &mut Vec<InputEvent>,
+    ) {
+        let Some((entry, target)) =
+            self.pulse_binding(player, crate::control::MOTION + source as u16)
+        else {
             return;
         };
-        let EntryKind::Motion(cfg) = entry.2 else {
+        let EntryKind::Relative(_, cfg) = entry.2 else {
             unreachable!()
         };
-        let [x, y] = [delta[0] as f32, -(delta[1] as f32)].map(|v| v * (1.0 / 64.0));
+        let y = -down;
         if x * x + y * y <= cfg.dead_zone * cfg.dead_zone {
             return;
         }
         let scaled = [x * cfg.scale, y * cfg.scale];
         let base = target.value;
         let value = [base[0] + scaled[0], base[1] + scaled[1]];
-        if value != base {
+        if value != base && value.iter().all(|v| v.is_finite()) {
             for (at, v) in [(at, value), (Tick(at.0 + 1), base)] {
                 out.push(InputEvent {
                     at,
@@ -720,7 +748,7 @@ impl Hub {
             }
         };
         match kind {
-            EntryKind::Motion(_) => return [0.0; 2],
+            EntryKind::Relative(..) => return [0.0; 2],
             EntryKind::Axis(src, cfg) => {
                 for c in &self.conns {
                     if c.2 == p && c.1.kind == DeviceKind::Gamepad {

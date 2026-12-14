@@ -46,3 +46,41 @@ fn paused_messages_wait_until_a_tick_consumes_them() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn a_tick_emits_edits_in_the_order_the_inputs_arrived() {
+    use exact_game_bridge::Delta;
+    use exact_game_core::{Delivery, Identity, Outbound, Policy, Sim};
+    let args = Args {
+        names: 1,
+        every: 1,
+        ..Args::default()
+    };
+    let mut sim = Sim::new::<CounterGame>(args, 0, Identity::default()).unwrap();
+    let mut reader = Delivery::new(sim.lifetime());
+    for (topic, payload) in [
+        ("commands", data::encode(&"add 7".to_owned())),
+        ("add", data::encode(&Delta { amount: 5 })),
+    ] {
+        sim.input(InputEvent {
+            at: sim.tick(),
+            player: Player(0),
+            kind: InputKind::Message(Inbound {
+                topic: topic.into(),
+                payload,
+            }),
+        })
+        .unwrap();
+    }
+    sim.step(1);
+    let edits: Vec<_> = sim
+        .deliver(&mut reader, Policy::Live)
+        .unwrap()
+        .iter()
+        .filter_map(|out| match out {
+            Outbound::Message(m) if m.topic == "added" => Some(m.value::<Delta>().unwrap().amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(edits, [7, 5]);
+}

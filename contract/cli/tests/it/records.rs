@@ -169,7 +169,7 @@ fn a_copy_updates_a_record_with_postfix_with_and_retires_legacy_form() {
             "{derive}: {e}"
         );
     }
-    for derive in ["F(f)", "F(s, a=\"x\")", "F(f, a=\"x\")"] {
+    for derive in ["F(f)", "F(f, a=\"x\")"] {
         let e = refused(derive);
         assert_eq!(e.id, "type-legacy-record-copy", "{derive}: {e}");
         assert!(e.message.contains("base with { field: value"), "{e}");

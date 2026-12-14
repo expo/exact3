@@ -118,11 +118,27 @@ fn authored_aria_roles_and_states_project_over_hybrid_wire_and_refuse_seed() {
     let disclosure = mirror.by_test_id("btn-disclosure").expect("disclosure");
     let slider = mirror.by_test_id("vol-slider").expect("slider node");
 
-    assert_eq!(mirror.nodes[&hdr].role, exact_scene::Role::Heading as u8);
-    assert_eq!(mirror.nodes[&tab_home].role, exact_scene::Role::Tab as u8);
-    assert_eq!(mirror.nodes[&chk].role, exact_scene::Role::Checkbox as u8);
-    assert_eq!(mirror.nodes[&sw].role, exact_scene::Role::Switch as u8);
-    assert_eq!(mirror.nodes[&slider].role, exact_scene::Role::Slider as u8);
+    assert_eq!(mirror.nodes[&hdr].role, 2);
+    assert_eq!(mirror.nodes[&tab_home].role, 78);
+    assert_eq!(mirror.nodes[&chk].role, 15);
+    assert_eq!(mirror.nodes[&sw].role, 77);
+    assert_eq!(mirror.nodes[&slider].role, 70);
+    assert_eq!(
+        mirror.nodes[&chk].role,
+        exact_android::wire_role(exact_scene::Role::Checkbox)
+    );
+    assert_eq!(
+        mirror.nodes[&sw].role,
+        exact_android::wire_role(exact_scene::Role::Switch)
+    );
+    assert_eq!(
+        mirror.nodes[&tab_home].role,
+        exact_android::wire_role(exact_scene::Role::Tab)
+    );
+    assert_eq!(
+        mirror.nodes[&slider].role,
+        exact_android::wire_role(exact_scene::Role::Slider)
+    );
     assert_eq!(mirror.nodes[&chk].flags & WIRE_AX_CHECKED, 0);
     assert_ne!(mirror.nodes[&sw].flags & WIRE_AX_CHECKED, 0);
 
@@ -536,4 +552,636 @@ component App
             "ExactFieldHost.kt missing multiline contract `{needle}`"
         );
     }
+}
+
+fn patch_wire_node_geom(
+    delta: &[u8],
+    target_id: u32,
+    patch: impl FnOnce(&mut u32, &mut u8),
+) -> Vec<u8> {
+    let mut out = delta.to_vec();
+    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let mut at = 8 + 4 + 1; // rev, gen, whole
+    let roots = u32_at(&out, at) as usize;
+    at += 4 + roots * 4;
+    let removed = u32_at(&out, at) as usize;
+    at += 4 + removed * 4;
+    let renewed = u32_at(&out, at) as usize;
+    at += 4 + renewed * 4;
+    let count = u32_at(&out, at) as usize;
+    at += 4;
+    let mut found = false;
+    for _ in 0..count {
+        let id = u32_at(&out, at);
+        at += 4;
+        let mask = out[at];
+        at += 1;
+        if mask & (1 << 0) != 0 {
+            let flags_off = at + 6;
+            let inert_off = at + 30;
+            let mut flags = u32_at(&out, flags_off);
+            let mut inert = out[inert_off];
+            if id == target_id {
+                patch(&mut flags, &mut inert);
+                out[flags_off..flags_off + 4].copy_from_slice(&flags.to_le_bytes());
+                out[inert_off] = inert;
+                found = true;
+                break;
+            }
+            at += 31;
+        }
+        if mask & (1 << 1) != 0 {
+            at += 52;
+        }
+        if mask & (1 << 2) != 0 {
+            at += 23;
+        }
+        if mask & (1 << 3) != 0 {
+            at += 17;
+        }
+        if mask & (1 << 4) != 0 {
+            at += 16;
+        }
+        if mask & (1 << 5) != 0 {
+            let c = u32_at(&out, at) as usize;
+            at += 4 + c * 4;
+        }
+        if mask & (1 << 6) != 0 {
+            let len = u32_at(&out, at) as usize;
+            at += 4 + len;
+        }
+        if mask & (1 << 7) != 0 {
+            for _ in 0..4 {
+                let len = u32_at(&out, at) as usize;
+                at += 4 + len;
+            }
+            let hints = out[at];
+            at += 1 + if hints == 1 { 8 } else { 0 };
+        }
+    }
+    assert!(
+        found,
+        "wire delta did not carry MASK_GEOM for node {target_id}"
+    );
+    out
+}
+
+fn patch_wire_axvl_value(delta: &[u8], target_id: u32, next_value: u32) -> Vec<u8> {
+    let mut out = delta.to_vec();
+    let magic = exact_android::AX_VALUE_TAIL_MAGIC.to_le_bytes();
+    let pos = out
+        .windows(4)
+        .rposition(|w| w == magic)
+        .expect("delta carries AXVL tail");
+    let count = u32::from_le_bytes(out[pos + 4..pos + 8].try_into().unwrap()) as usize;
+    let mut at = pos + 8;
+    let mut found = false;
+    for _ in 0..count {
+        let id = u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
+        if id == target_id {
+            out[at + 4..at + 8].copy_from_slice(&next_value.to_le_bytes());
+            found = true;
+            break;
+        }
+        at += 8;
+    }
+    assert!(found, "AXVL tail missing node {target_id}");
+    out
+}
+
+#[test]
+fn wave3_accessibility_states_value_and_flag_isolation_project_over_android_wire() {
+    let src = r##"
+component App:
+  state statusMsg = "Idle"
+  state alertMsg = ""
+  state liveCopy = "Ready"
+  state urgentCopy = ""
+  state mutedStatus = "Quiet"
+  state logMsg = "Booted"
+  state name = "User"
+  state nameInvalid = false
+  state pct = 42
+  state open = false
+  state sectionInert = true
+  action onName(v: string):
+    name = v
+    nameInvalid = v == ""
+  action triggerUpdate:
+    statusMsg = "Saved"
+    alertMsg = "Disk full"
+    liveCopy = "Synced."
+    urgentCopy = "Action required"
+    nameInvalid = true
+    pct = 75
+    open = true
+    sectionInert = false
+  action clearInvalid:
+    nameInvalid = false
+    open = false
+    sectionInert = true
+  view:
+    column width="100%" height="100%":
+      text statusMsg role="status" testId="status-msg"
+      text alertMsg role="alert" testId="alert-msg"
+      text mutedStatus role="status" aria-live="off" testId="muted-status"
+      text logMsg role="log" testId="log-msg"
+      column aria-live="polite" testId="live-box":
+        text liveCopy
+      column aria-live="assertive" testId="live-urgent":
+        text urgentCopy
+      column inert=sectionInert testId="inert-wrap":
+        text "Inner banner" role="status" testId="inert-child"
+      input value=name input=onName aria-invalid=nameInvalid autofocus=true aria-label="Name" testId="name-field"
+      input value=name input=onName aria-hidden=true testId="hidden-field"
+      progress value=pct max=100 testId="prog-det"
+      progress testId="prog-indet"
+      button aria-expanded=open press=triggerUpdate testId="disc-btn":
+        text "Details"
+      button press=clearInvalid testId="clear-btn":
+        text "Clear"
+"##;
+    let plan = contract::compile(src)
+        .expect("compile wave3 ax app")
+        .encode();
+    let viewport = Viewport {
+        width: 393.0,
+        height: 851.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    let initial = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
+    mirror.apply(&initial);
+
+    let status_id = mirror.by_test_id("status-msg").expect("status node");
+    let alert_id = mirror.by_test_id("alert-msg").expect("alert node");
+    let muted_id = mirror.by_test_id("muted-status").expect("muted status");
+    let log_id = mirror.by_test_id("log-msg").expect("log node");
+    let live_box_id = mirror.by_test_id("live-box").expect("polite live box");
+    let live_urgent_id = mirror
+        .by_test_id("live-urgent")
+        .expect("assertive live box");
+    let inert_wrap_id = mirror
+        .any_by_test_id("inert-wrap")
+        .into_iter()
+        .next()
+        .expect("inert wrap");
+    let inert_child_id = mirror
+        .any_by_test_id("inert-child")
+        .into_iter()
+        .next()
+        .expect("inert child");
+    let name_id = mirror.by_test_id("name-field").expect("name input");
+    let hidden_field_id = mirror.by_test_id("hidden-field").expect("hidden input");
+    assert_ne!(
+        mirror.nodes[&hidden_field_id].flags & exact_android::FLAG_AX_HIDDEN,
+        0,
+        "aria-hidden input must set FLAG_AX_HIDDEN on the Android wire"
+    );
+    let prog_det_id = mirror.by_test_id("prog-det").expect("determinate progress");
+    let prog_indet_id = mirror
+        .by_test_id("prog-indet")
+        .expect("indeterminate progress");
+    let disc_id = mirror.by_test_id("disc-btn").expect("disclosure button");
+    let clear_id = mirror.by_test_id("clear-btn").expect("clear button");
+
+    assert_eq!(
+        mirror.nodes[&status_id].role,
+        exact_android::wire_role(exact_scene::Role::Status)
+    );
+    assert_eq!(mirror.nodes[&status_id].role, 72);
+    assert_eq!(
+        mirror.nodes[&alert_id].role,
+        exact_android::wire_role(exact_scene::Role::Alert)
+    );
+    assert_eq!(mirror.nodes[&alert_id].role, 7);
+    assert_eq!(
+        mirror.nodes[&log_id].role,
+        exact_android::wire_role(exact_scene::Role::Log)
+    );
+    assert_eq!(mirror.nodes[&log_id].role, 42);
+    let check_initial_live_modes = |m: &Mirror| -> Result<(), String> {
+        if m.nodes[&muted_id].flags & exact_android::FLAG_AX_LIVE_OFF
+            != exact_android::FLAG_AX_LIVE_OFF
+        {
+            return Err("FLAG_AX_LIVE_OFF missing on aria-live=\"off\" node".into());
+        }
+        if m.nodes[&live_box_id].flags & exact_android::FLAG_AX_LIVE_OFF
+            != exact_android::FLAG_AX_LIVE_POLITE
+        {
+            return Err("FLAG_AX_LIVE_POLITE missing on polite live box".into());
+        }
+        if m.nodes[&live_urgent_id].flags & exact_android::FLAG_AX_LIVE_OFF
+            != exact_android::FLAG_AX_LIVE_ASSERTIVE
+        {
+            return Err("FLAG_AX_LIVE_ASSERTIVE missing on assertive live box".into());
+        }
+        Ok(())
+    };
+    check_initial_live_modes(&mirror).unwrap();
+
+    // Explicit aria-expanded=false sets FLAG_AX_COLLAPSED; plain button sets neither bit.
+    assert_eq!(
+        mirror.nodes[&disc_id].flags
+            & (exact_android::FLAG_AX_EXPANDED | exact_android::FLAG_AX_COLLAPSED),
+        exact_android::FLAG_AX_COLLAPSED,
+        "closed disclosure sets FLAG_AX_COLLAPSED"
+    );
+    assert_eq!(
+        mirror.nodes[&clear_id].flags
+            & (exact_android::FLAG_AX_EXPANDED | exact_android::FLAG_AX_COLLAPSED),
+        0,
+        "plain button omits both expanded and collapsed bits"
+    );
+
+    // Initially inert ancestor marks both ancestor and descendant inert on wire.
+    assert!(mirror.nodes[&inert_wrap_id].inert);
+    assert!(mirror.nodes[&inert_child_id].inert);
+
+    // Regression guard: `autofocus=true` (Node.flags bit 21) must NEVER collide with
+    // `FLAG_AX_CHECKED` (Android wire bit 21) or `FLAG_AX_SELECTED` (bit 20).
+    let name_flags0 = mirror.nodes[&name_id].flags;
+    assert_eq!(
+        name_flags0 & (exact_android::FLAG_AX_SELECTED | exact_android::FLAG_AX_CHECKED),
+        0,
+        "autofocus node leaked bit 20/21 into Android ARIA flags: {name_flags0:#x}"
+    );
+    assert_eq!(
+        name_flags0 & exact_android::FLAG_AX_INVALID,
+        0,
+        "initial valid input must not set FLAG_AX_INVALID"
+    );
+
+    // Determinate progress sends FLAG_AX_VALUED + millionths; indeterminate sends neither.
+    let det0 = &mirror.nodes[&prog_det_id];
+    assert_eq!(det0.role, 57, "Role::Progressbar canonical ordinal");
+    assert_ne!(det0.flags & exact_android::FLAG_AX_VALUED, 0);
+    assert_eq!(det0.ax_value, 420_000);
+    let indet0 = &mirror.nodes[&prog_indet_id];
+    assert_eq!(indet0.role, 57);
+    assert_eq!(indet0.flags & exact_android::FLAG_AX_VALUED, 0);
+    assert_eq!(indet0.ax_value, 0);
+
+    // Press disclosure button to flip invalid, expanded, progress, inert subtree, and live regions.
+    let before_update = mirror.clone();
+    let disc_gen = mirror.nodes[&disc_id].generation;
+    assert!(session.press(mirror.revision, disc_id, disc_gen, 10));
+    let delta1 = session
+        .take_and_acknowledge_delta()
+        .expect("update delta")
+        .to_vec();
+    let applied1 = mirror.apply(&delta1);
+    assert!(!applied1.whole, "state update must encode incrementally");
+
+    let check_updated = |m: &Mirror| -> Result<(), String> {
+        if m.nodes[&name_id].flags & exact_android::FLAG_AX_INVALID == 0 {
+            return Err("invalid input missing FLAG_AX_INVALID".into());
+        }
+        if m.nodes[&name_id].flags & exact_android::FLAG_AX_CHECKED != 0 {
+            return Err("autofocus leaked into FLAG_AX_CHECKED".into());
+        }
+        if m.nodes[&disc_id].flags & exact_android::FLAG_AX_EXPANDED == 0 {
+            return Err("expanded disclosure missing FLAG_AX_EXPANDED".into());
+        }
+        if m.nodes[&disc_id].flags & exact_android::FLAG_AX_COLLAPSED != 0 {
+            return Err("expanded disclosure kept stale FLAG_AX_COLLAPSED".into());
+        }
+        if m.nodes[&prog_det_id].flags & exact_android::FLAG_AX_VALUED == 0 {
+            return Err("determinate progress missing FLAG_AX_VALUED".into());
+        }
+        if m.nodes[&prog_det_id].ax_value != 750_000 {
+            return Err(format!(
+                "determinate progress ax_value mismatch: {}",
+                m.nodes[&prog_det_id].ax_value
+            ));
+        }
+        if m.nodes[&inert_wrap_id].inert || m.nodes[&inert_child_id].inert {
+            return Err("clearing ancestor inert left descendant inert".into());
+        }
+        if m.by_test_id("inert-child") != Some(inert_child_id) {
+            return Err("revealed inert-child is not reachable".into());
+        }
+        Ok(())
+    };
+    check_updated(&mirror).unwrap();
+
+    // W1 seeds: corrupt the ACTUAL encoded wire bytes of `delta1` and `initial` and re-decode,
+    // verifying Wave 3 wire flags, live modes, AXVL range payload, and descendant inert propagation.
+    for (label, target, patch) in [
+        (
+            "FLAG_AX_INVALID",
+            name_id,
+            Box::new(|f: &mut u32, _: &mut u8| {
+                *f &= !exact_android::FLAG_AX_INVALID;
+            }) as Box<dyn FnOnce(&mut u32, &mut u8)>,
+        ),
+        (
+            "FLAG_AX_CHECKED",
+            name_id,
+            Box::new(|f: &mut u32, _: &mut u8| {
+                *f |= exact_android::FLAG_AX_CHECKED;
+            }),
+        ),
+        (
+            "FLAG_AX_EXPANDED",
+            disc_id,
+            Box::new(|f: &mut u32, _: &mut u8| {
+                *f &= !exact_android::FLAG_AX_EXPANDED;
+            }),
+        ),
+        (
+            "inert",
+            inert_child_id,
+            Box::new(|_: &mut u32, inert: &mut u8| *inert = 1),
+        ),
+    ] {
+        let seeded_wire = patch_wire_node_geom(&delta1, target, patch);
+        let mut seeded = before_update.clone();
+        seeded.apply(&seeded_wire);
+        let err = check_updated(&seeded).unwrap_err();
+        assert!(err.contains(label), "wire seed {label} produced: {err}");
+    }
+
+    // Setting both FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED on the same node must fail closed (P13).
+    let contradictory_expand_wire = patch_wire_node_geom(&delta1, disc_id, |f, _| {
+        *f |= exact_android::FLAG_AX_COLLAPSED;
+    });
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut seeded = before_update.clone();
+            seeded.apply(&contradictory_expand_wire);
+        }))
+        .is_err(),
+        "contradictory FLAG_AX_EXPANDED | FLAG_AX_COLLAPSED wire delta must fail closed"
+    );
+
+    // Corrupting the AXVL value changes the decoded progress value and fails check_updated.
+    let zeroed_val_wire = patch_wire_axvl_value(&delta1, prog_det_id, 0);
+    let mut seeded = before_update.clone();
+    seeded.apply(&zeroed_val_wire);
+    let err = check_updated(&seeded).unwrap_err();
+    assert!(err.contains("ax_value"), "AXVL value seed produced: {err}");
+
+    // Out-of-range AXVL value or missing AXVL tail must fail closed on decode (P13).
+    let bad_val_wire = patch_wire_axvl_value(&delta1, prog_det_id, exact_android::AX_VALUE_MAX + 1);
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut seeded = before_update.clone();
+            seeded.apply(&bad_val_wire);
+        }))
+        .is_err(),
+        "out-of-range AXVL value must fail closed in Mirror::apply"
+    );
+    let magic = exact_android::AX_VALUE_TAIL_MAGIC.to_le_bytes();
+    let axvl_pos = delta1.windows(4).rposition(|w| w == magic).unwrap();
+    let stripped_axvl = delta1[..axvl_pos].to_vec();
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut seeded = before_update.clone();
+            seeded.apply(&stripped_axvl);
+        }))
+        .is_err(),
+        "missing AXVL tail for valued node must fail closed in Mirror::apply"
+    );
+
+    // Seed initial live-mode wire flags (off / polite / assertive) through the same verifier.
+    for (label, target, clear_mask) in [
+        (
+            "FLAG_AX_LIVE_OFF",
+            muted_id,
+            exact_android::FLAG_AX_LIVE_ASSERTIVE,
+        ),
+        (
+            "FLAG_AX_LIVE_POLITE",
+            live_box_id,
+            exact_android::FLAG_AX_LIVE_POLITE,
+        ),
+        (
+            "FLAG_AX_LIVE_ASSERTIVE",
+            live_urgent_id,
+            exact_android::FLAG_AX_LIVE_ASSERTIVE,
+        ),
+    ] {
+        let seeded_wire = patch_wire_node_geom(&initial, target, |f, _| *f &= !clear_mask);
+        let mut seeded = Mirror::default();
+        seeded.apply(&seeded_wire);
+        let err = check_initial_live_modes(&seeded).unwrap_err();
+        assert!(
+            err.contains(label),
+            "live-mode seed {label} produced: {err}"
+        );
+    }
+
+    // Clearing invalid, expanded, and restoring inert updates incrementally.
+    let clear_gen = mirror.nodes[&clear_id].generation;
+    assert!(session.press(mirror.revision, clear_id, clear_gen, 20));
+    let delta2 = session
+        .take_and_acknowledge_delta()
+        .expect("clear delta")
+        .to_vec();
+    let applied2 = mirror.apply(&delta2);
+    assert!(!applied2.whole, "clear update must encode incrementally");
+    assert_eq!(
+        mirror.nodes[&name_id].flags & exact_android::FLAG_AX_INVALID,
+        0
+    );
+    assert_eq!(
+        mirror.nodes[&disc_id].flags
+            & (exact_android::FLAG_AX_EXPANDED | exact_android::FLAG_AX_COLLAPSED),
+        exact_android::FLAG_AX_COLLAPSED
+    );
+    assert!(mirror.nodes[&inert_wrap_id].inert);
+    assert!(mirror.nodes[&inert_child_id].inert);
+
+    // P9 check: apps/hello emits zero Wave 3 accessibility bits (0 extra wire bytes).
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hello_plan = contract::compile_path(&root.join("apps/hello/app.contract"))
+        .expect("compile hello")
+        .encode();
+    let mut hello = Session::boot(
+        &hello_plan,
+        1,
+        viewport,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut hello_mirror = Mirror::default();
+    hello_mirror.apply(&hello.take_and_acknowledge_delta().unwrap());
+    assert!(hello_mirror.nodes.values().all(|n| {
+        n.flags
+            & (exact_android::FLAG_AX_LIVE_POLITE
+                | exact_android::FLAG_AX_LIVE_ASSERTIVE
+                | exact_android::FLAG_AX_INVALID
+                | exact_android::FLAG_AX_VALUED
+                | exact_android::FLAG_AX_COLLAPSED)
+            == 0
+    }));
+
+    // Verify exact complete declaration lines for canonical roles and Wave 3 flags in Scene.kt (P11).
+    let scene_kt = std::fs::read_to_string(
+        root.join("android/hybrid/app/src/main/java/exact/android/Scene.kt"),
+    )
+    .unwrap();
+    for expected in [
+        format!(
+            "const val ROLE_ALERT = {}",
+            exact_android::wire_role(exact_scene::Role::Alert)
+        ),
+        format!(
+            "const val ROLE_LOG = {}",
+            exact_android::wire_role(exact_scene::Role::Log)
+        ),
+        format!(
+            "const val ROLE_MENU = {}",
+            exact_android::wire_role(exact_scene::Role::Menu)
+        ),
+        format!(
+            "const val ROLE_MENUITEM = {}",
+            exact_android::wire_role(exact_scene::Role::Menuitem)
+        ),
+        format!(
+            "const val ROLE_STATUS = {}",
+            exact_android::wire_role(exact_scene::Role::Status)
+        ),
+        format!(
+            "const val FLAG_AX_LIVE_POLITE = 1 shl {}",
+            exact_android::FLAG_AX_LIVE_POLITE.trailing_zeros()
+        ),
+        format!(
+            "const val FLAG_AX_LIVE_ASSERTIVE = 1 shl {}",
+            exact_android::FLAG_AX_LIVE_ASSERTIVE.trailing_zeros()
+        ),
+        "const val FLAG_AX_LIVE_OFF = FLAG_AX_LIVE_POLITE or FLAG_AX_LIVE_ASSERTIVE".to_owned(),
+        format!(
+            "const val FLAG_AX_INVALID = 1 shl {}",
+            exact_android::FLAG_AX_INVALID.trailing_zeros()
+        ),
+        format!(
+            "const val FLAG_AX_VALUED = 1 shl {}",
+            exact_android::FLAG_AX_VALUED.trailing_zeros()
+        ),
+        format!(
+            "const val FLAG_AX_COLLAPSED = 1 shl {}",
+            exact_android::FLAG_AX_COLLAPSED.trailing_zeros()
+        ),
+        format!(
+            "const val AX_VALUE_TAIL_MAGIC = 0x{:08X}",
+            exact_android::AX_VALUE_TAIL_MAGIC
+        ),
+        format!("const val AX_VALUE_MAX = {}", exact_android::AX_VALUE_MAX)
+            .replace("1000000", "1_000_000"),
+        format!(
+            "const val PRESENTATION_SHEET = {}",
+            exact_scene::Presentation::Sheet as u32
+        ),
+    ] {
+        assert!(
+            scene_kt.lines().any(|line| line.trim() == expected),
+            "Scene.kt missing exact Wave 3 accessibility declaration `{expected}`"
+        );
+    }
+}
+
+#[cfg(exact_canvas_images)]
+#[test]
+fn lazy_image_flag_bit20_does_not_leak_into_selected_aria_flag() {
+    let src = r##"
+component App:
+  view:
+    column width="100%" height="100%":
+      image "https://example.invalid/a.png" loading="lazy" width=64 height=64 testId="lazy-img"
+"##;
+    let plan = contract::compile(src).expect("compile lazy image").encode();
+    let viewport = Viewport {
+        width: 393.0,
+        height: 851.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let img_id = mirror.by_test_id("lazy-img").expect("lazy image node");
+    assert_eq!(
+        mirror.nodes[&img_id].flags & exact_android::FLAG_AX_SELECTED,
+        0,
+        "flag::IMAGELAZY (bit 20) must not collide with FLAG_AX_SELECTED"
+    );
+}
+
+#[cfg(all(exact_native, exact_dialogs, exact_canvas_images))]
+#[test]
+fn navigation_forms_projects_status_live_region_and_invalid_fields_over_android_wire() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let plan = contract::compile_path(&root.join("apps/navigation-forms/app.contract"))
+        .expect("compile apps/navigation-forms")
+        .encode();
+    let viewport = Viewport {
+        width: 393.0,
+        height: 851.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+
+    // Reply with initial item list, then open item 1 -> `loading-item` mounts with ROLE_STATUS.
+    let reqs = session.take_http_requests();
+    assert_eq!(reqs.len(), 1);
+    let json_hdr = vec![("content-type".into(), "application/json".into())];
+    assert!(session.complete_http(
+        reqs[0].id,
+        200,
+        json_hdr.clone(),
+        br#"[{"id":1,"title":"Sprocket","quantity":3}]"#.to_vec(),
+        10,
+    ));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+
+    let item1 = mirror.by_test_id("item-1").expect("item-1 button");
+    let item1_gen = mirror.nodes[&item1].generation;
+    assert!(session.press(mirror.revision, item1, item1_gen, 20));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+
+    let loading = mirror
+        .by_test_id("loading-item")
+        .expect("loading-item status");
+    assert_eq!(
+        mirror.nodes[&loading].role, 72,
+        "loading-item has ROLE_STATUS"
+    );
+    assert_eq!(mirror.nodes[&loading].text, "Loading item…");
+
+    // Complete item fetch, then clear Title -> `title` EditText sets FLAG_AX_INVALID.
+    let detail_reqs = session.take_http_requests();
+    assert_eq!(detail_reqs.len(), 1);
+    assert!(session.complete_http(
+        detail_reqs[0].id,
+        200,
+        json_hdr,
+        br#"{"id":1,"title":"Sprocket","quantity":3}"#.to_vec(),
+        30,
+    ));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+
+    let title_id = mirror.by_test_id("title").expect("title input");
+    assert_eq!(
+        mirror.nodes[&title_id].flags & exact_android::FLAG_AX_INVALID,
+        0
+    );
+    let title_gen = mirror.nodes[&title_id].generation;
+    assert!(session.text(mirror.revision, title_id, title_gen, String::new(), 40));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_ne!(
+        mirror.nodes[&title_id].flags & exact_android::FLAG_AX_INVALID,
+        0,
+        "cleared Title input in navigation-forms must carry FLAG_AX_INVALID"
+    );
 }

@@ -25,6 +25,8 @@ const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
+const HYBRID_VECTORS: &str = "assets/vectors.bin";
+const HYBRID_IBC: &str = "assets/app.ibc";
 const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const HYBRID_FONT_STACKS: &str = "assets/font-stacks.json";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
@@ -48,6 +50,14 @@ const BUNDLED_FONT_MAX_TOTAL_BYTES: u64 = 24 * 1024 * 1024;
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
 const WORLD_GLYPHS_CLASS: &str = "dev.exact.shell.ExactWorldGlyphs";
+const IBEX_NATIVE_CLASS: &str = "exact.android.IbexNative";
+const IBEX_NATIVE_EXPORT_PREFIX: &str = "Java_exact_android_IbexNative_";
+const IBEX_NATIVE_STANDALONE_EXPORT: &str = "Java_exact_android_IbexNative_createWithKeptAndIbc";
+const IBEX_NATIVE_IN_APP_EXPORT: &str = "Java_exact_android_IbexNative_createInAppWithIbc";
+const NATIVE_IN_APP_EXPORT: &str = "Java_exact_android_Native_createInApp";
+const DYNAMIC_PALETTE_NATIVE_CLASS: &str = "exact.android.DynamicPaletteNative";
+const DYNAMIC_PALETTE_HELPER_CLASS: &str = "exact.android.ExactDynamicPalette";
+const DYNAMIC_PALETTE_SYMBOL: &str = "Java_exact_android_DynamicPaletteNative_setDynamicPalette";
 const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
 const HYBRID_MIN_SDK: u32 = 29;
 const WORLD_MIN_SDK: u32 = 33;
@@ -104,6 +114,7 @@ pub struct HybridVerifyOptions {
     pub unstripped_android: Option<PathBuf>,
     pub unstripped_surface: Option<PathBuf>,
     pub allow_cleartext: bool,
+    pub expect_dynamic_colours: bool,
 }
 
 /// Verified byte breakdown of a signed hybrid or embedded-world APK.
@@ -133,6 +144,8 @@ pub(crate) struct HybridExpectation {
 pub(crate) trait HybridTools {
     fn inspect(&self) -> Result<(String, String)>;
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String>;
+    fn exported(&self, entry_name: &str, library: &[u8]) -> Result<String>;
+    fn dynamic_symbols(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn unstripped_symbols(&self, label: &str, path: &Path) -> Result<String>;
     fn verify_shader_bundle(&self, world: &str, entry_name: &str, bytes: &[u8]) -> Result<()>;
     fn verify_shader_bundle_with_assets(
@@ -175,6 +188,28 @@ impl HybridTools for LiveTools<'_> {
                 .arg("--dynamic")
                 .arg(&path),
             &format!("read {entry_name} dynamic section"),
+        )
+    }
+
+    fn exported(&self, entry_name: &str, library: &[u8]) -> Result<String> {
+        let path = self.extract(entry_name, library)?;
+        run(
+            self.sdk
+                .command(&self.sdk.nm)
+                .args(["--dynamic", "--defined-only", "--format=posix"])
+                .arg(&path),
+            &format!("read {entry_name} dynamic exports"),
+        )
+    }
+
+    fn dynamic_symbols(&self, entry_name: &str, library: &[u8]) -> Result<String> {
+        let path = self.extract(entry_name, library)?;
+        run(
+            self.sdk
+                .command(&self.sdk.nm)
+                .args(["--dynamic", "--defined-only"])
+                .arg(&path),
+            &format!("read {entry_name} dynamic symbols"),
         )
     }
 
@@ -265,8 +300,21 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
     let mut app_pkg: Option<String> = None;
     let mut app_world: Option<String> = None;
     if let Some(app_dir) = &options.app_dir {
+        if !app_dir.is_dir() {
+            return Err(format!(
+                "--app-dir {} does not exist or is not a directory",
+                app_dir.display()
+            ));
+        }
         let app_json = app_dir.join("app.json");
-        if app_json.is_file() {
+        if !matches!(app_json.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            if !app_json.is_file() {
+                return Err(format!(
+                    "read {}: expected a regular file",
+                    app_json.display()
+                ));
+            }
             let text = fs::read_to_string(&app_json)
                 .map_err(|e| format!("read {}: {e}", app_json.display()))?;
             let value: serde_json::Value = serde_json::from_str(&text)
@@ -331,6 +379,54 @@ pub(crate) fn check_surface_world_isolation(expected_world: &str, symbols: &str)
                 spec.symbol_prefix
             ));
         }
+    }
+    Ok(())
+}
+
+fn parse_nm_symbol_line(line: &str) -> Option<(char, &str)> {
+    let mut parts = line.split_whitespace();
+    let (addr, ty, name, extra) = (parts.next()?, parts.next()?, parts.next()?, parts.next());
+    if extra.is_some() || !addr.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [ch] = ty.as_bytes() else {
+        return None;
+    };
+    (ch.is_ascii_alphabetic() && !matches!(ch, b'U' | b'u')).then_some((*ch as char, name))
+}
+
+fn check_dynamic_colour_symbols(expect_dynamic_colours: bool, symbols: &str) -> Result<()> {
+    let mut parsed_count = 0usize;
+    let mut exported = false;
+    let mut any_palette = false;
+    for line in symbols.lines() {
+        let Some((ty, name)) = parse_nm_symbol_line(line) else {
+            continue;
+        };
+        parsed_count += 1;
+        if name == DYNAMIC_PALETTE_SYMBOL
+            || name.starts_with("Java_exact_android_DynamicPaletteNative_")
+        {
+            any_palette = true;
+            if name == DYNAMIC_PALETTE_SYMBOL && matches!(ty, 'T' | 'W') {
+                exported = true;
+            }
+        }
+    }
+    if parsed_count == 0 {
+        return Err(format!(
+            "{HYBRID_LIB} dynamic symbol table contains zero parseable symbols; verify packaged JNI exports"
+        ));
+    }
+    if expect_dynamic_colours && !exported {
+        return Err(format!(
+            "{HYBRID_LIB} is missing exported {DYNAMIC_PALETTE_SYMBOL}; build with --cfg exact_dynamic_colours and JNI version script"
+        ));
+    }
+    if !expect_dynamic_colours && any_palette {
+        return Err(format!(
+            "{HYBRID_LIB} leaked {DYNAMIC_PALETTE_SYMBOL} into a non-dynamic-colour build (violates P9)"
+        ));
     }
     Ok(())
 }
@@ -520,6 +616,7 @@ pub(crate) fn verify_hybrid_with(
     if let Some(unstripped_android) = &options.unstripped_android {
         let symbols = tools.unstripped_symbols(HYBRID_LIB, unstripped_android)?;
         verify::no_driver(&symbols)?;
+        check_dynamic_colour_symbols(options.expect_dynamic_colours, &symbols)?;
     }
     if let Some(world) = expected.world.as_deref() {
         if let Some(unstripped_surface) = &options.unstripped_surface {
@@ -555,6 +652,8 @@ pub(crate) fn verify_hybrid_with(
     let mut surface_lib: Option<&[u8]> = None;
     let mut dex_entries: Vec<&[u8]> = Vec::new();
     let mut plan_bytes: Option<&[u8]> = None;
+    let mut vectors_bytes: Option<&[u8]> = None;
+    let mut ibc_bytes: Option<&[u8]> = None;
     let mut launch_exls_bytes: Option<&[u8]> = None;
     let mut world_name_bytes: Option<&[u8]> = None;
     let mut shader_entry: Option<(&str, &[u8])> = None;
@@ -606,6 +705,32 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            HYBRID_VECTORS => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{HYBRID_VECTORS} must be stored uncompressed (aapt2 -0 .bin)"
+                    ));
+                }
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("{HYBRID_VECTORS} is empty"));
+                }
+                vectors_bytes = Some(item.data);
+                sizes.resources += len;
+            }
+            HYBRID_IBC => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{HYBRID_IBC} must be stored uncompressed (aapt2 -0 .ibc)"
+                    ));
+                }
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("{HYBRID_IBC} is empty"));
+                }
+                exact_js_ibex::verify_ibc_bytes(item.data)
+                    .map_err(|e| format!("{HYBRID_IBC} verification failed: {e}"))?;
+                ibc_bytes = Some(item.data);
+                sizes.plan += len;
+            }
             HYBRID_LAUNCH_EXLS => {
                 if item.method != 0 {
                     return Err(format!(
@@ -793,6 +918,88 @@ pub(crate) fn verify_hybrid_with(
         return Err("required hybrid APK entries are missing".into());
     }
 
+    // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
+    let android_exports_raw = tools.exported(HYBRID_LIB, android_lib.unwrap())?;
+    let android_exports: HashSet<&str> = android_exports_raw
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    if let Some(vb) = vectors_bytes {
+        validate_vectors_bin(vb)?;
+    }
+    if let Some(pb) = plan_bytes {
+        let plan = exact_plan::Plan::decode(pb)
+            .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
+        let needs_vectors = exact_core_link::plan_uses_vectors(&plan);
+        if needs_vectors {
+            let Some(vb) = vectors_bytes else {
+                return Err(format!(
+                    "plan declares inline <svg> but {HYBRID_VECTORS} is missing"
+                ));
+            };
+            let baked =
+                exact_vector::bake(&plan).map_err(|e| format!("bake vectors check failed: {e}"))?;
+            if vb != baked.as_slice() {
+                return Err(format!(
+                    "{HYBRID_VECTORS} does not match canonical bake of {HYBRID_PLAN}"
+                ));
+            }
+        } else if vectors_bytes.is_some() {
+            return Err(format!(
+                "{HYBRID_VECTORS} present on non-vector plan (violates P9)"
+            ));
+        }
+        let needs_ibc = exact_core_plan::has_app_sources(&plan);
+        let has_ibex_native_class = dex_entries
+            .iter()
+            .any(|dex| game::defines(dex, IBEX_NATIVE_CLASS).is_ok());
+        if needs_ibc {
+            let Some(ibc) = ibc_bytes else {
+                return Err(format!(
+                    "plan declares app sources but {HYBRID_IBC} is missing"
+                ));
+            };
+            exact_js_ibex::IbexAppCarrier::verify_plan_exports(&plan, ibc)
+                .map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
+            if !has_ibex_native_class {
+                return Err(format!(
+                    "{HYBRID_IBC} is present but DEX is missing {IBEX_NATIVE_CLASS}"
+                ));
+            }
+            if !android_exports.contains(IBEX_NATIVE_STANDALONE_EXPORT) {
+                return Err(format!(
+                    "{HYBRID_IBC} is present but {HYBRID_LIB} is missing JNI export {IBEX_NATIVE_STANDALONE_EXPORT}"
+                ));
+            }
+            if android_exports.contains(NATIVE_IN_APP_EXPORT)
+                && !android_exports.contains(IBEX_NATIVE_IN_APP_EXPORT)
+            {
+                return Err(format!(
+                    "{HYBRID_IBC} is present in a multi-window build but {HYBRID_LIB} is missing JNI export {IBEX_NATIVE_IN_APP_EXPORT}"
+                ));
+            }
+        } else {
+            if ibc_bytes.is_some() {
+                return Err(format!(
+                    "{HYBRID_IBC} present on plan with no app sources (violates P9)"
+                ));
+            }
+            if has_ibex_native_class {
+                return Err(format!(
+                    "non-ibc APK DEX leaked {IBEX_NATIVE_CLASS} (violates P9)"
+                ));
+            }
+            if let Some(leaked) = android_exports
+                .iter()
+                .find(|sym| sym.starts_with(IBEX_NATIVE_EXPORT_PREFIX))
+            {
+                return Err(format!(
+                    "non-ibc APK {HYBRID_LIB} leaked JNI export {leaked} (violates P9)"
+                ));
+            }
+        }
+    }
+
     // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
     if let Some(exls) = launch_exls_bytes {
         let manifest = exact_loader::exls::decode(exls, plan_bytes, expected.allow_cleartext)
@@ -804,17 +1011,38 @@ pub(crate) fn verify_hybrid_with(
         }
     }
 
-    // Dynamic NEEDED checks on stored ELF libraries.
+    // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib.unwrap())?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
+    let android_dynsym = tools.dynamic_symbols(HYBRID_LIB, android_lib.unwrap())?;
+    check_dynamic_colour_symbols(options.expect_dynamic_colours, &android_dynsym)?;
 
-    // DEX class-definition P9 isolation / presence check.
-    let has_world_surface_class = dex_entries
-        .iter()
-        .any(|dex| game::defines(dex, WORLD_SURFACE_CLASS).is_ok());
-    let has_world_glyphs_class = dex_entries
-        .iter()
-        .any(|dex| game::defines(dex, WORLD_GLYPHS_CLASS).is_ok());
+    // Strict fail-closed DEX table & class-definition P9 isolation / presence checks.
+    let mut has_world_surface_class = false;
+    let mut has_world_glyphs_class = false;
+    let mut has_dynamic_palette_class = false;
+    let mut has_dynamic_helper_class = false;
+    for dex in &dex_entries {
+        has_world_surface_class |= game::defines_checked(dex, WORLD_SURFACE_CLASS)?;
+        has_world_glyphs_class |= game::defines_checked(dex, WORLD_GLYPHS_CLASS)?;
+        has_dynamic_palette_class |= game::defines_checked(dex, DYNAMIC_PALETTE_NATIVE_CLASS)?;
+        has_dynamic_helper_class |= game::defines_checked(dex, DYNAMIC_PALETTE_HELPER_CLASS)?;
+    }
+    if options.expect_dynamic_colours && !has_dynamic_palette_class {
+        return Err(format!(
+            "dynamic-colour APK DEX is missing {DYNAMIC_PALETTE_NATIVE_CLASS}"
+        ));
+    }
+    if !options.expect_dynamic_colours && (has_dynamic_palette_class || has_dynamic_helper_class) {
+        let leaked = if has_dynamic_palette_class {
+            DYNAMIC_PALETTE_NATIVE_CLASS
+        } else {
+            DYNAMIC_PALETTE_HELPER_CLASS
+        };
+        return Err(format!(
+            "non-dynamic-colour APK DEX leaked {leaked} (violates P9 zero-cost isolation)"
+        ));
+    }
 
     if let Some(world) = &expected.world {
         let surf =
@@ -874,4 +1102,49 @@ pub(crate) fn verify_hybrid_with(
         + sizes.signature;
     sizes.zip_overhead = sizes.apk.checked_sub(accounted).ok_or(invalid)?;
     Ok(sizes)
+}
+
+fn validate_vectors_bin(bytes: &[u8]) -> Result<()> {
+    if bytes.len() < 4 {
+        return Err(format!("{HYBRID_VECTORS} is truncated"));
+    }
+    let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+    if count == 0 {
+        return Err(format!("{HYBRID_VECTORS} has zero records (violates P9)"));
+    }
+    let mut at = 4usize;
+    let mut sites = HashSet::new();
+    for _ in 0..count {
+        let Some(hdr) = bytes.get(at..at + 8) else {
+            return Err(format!("{HYBRID_VECTORS} is truncated"));
+        };
+        let site = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+        let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+        at += 8;
+        if len == 0 {
+            let Some(alias_b) = bytes.get(at..at + 4) else {
+                return Err(format!("{HYBRID_VECTORS} alias is truncated"));
+            };
+            let alias = u32::from_le_bytes(alias_b.try_into().unwrap());
+            if !sites.contains(&alias) {
+                return Err(format!(
+                    "{HYBRID_VECTORS} has unresolved alias {site} -> {alias}"
+                ));
+            }
+            at += 4;
+        } else {
+            let end = at
+                .checked_add(len)
+                .filter(|&e| e <= bytes.len())
+                .ok_or_else(|| format!("{HYBRID_VECTORS} record is truncated"))?;
+            at = end;
+        }
+        if !sites.insert(site) {
+            return Err(format!("duplicate site {site} in {HYBRID_VECTORS}"));
+        }
+    }
+    if at != bytes.len() {
+        return Err(format!("{HYBRID_VECTORS} has trailing bytes"));
+    }
+    Ok(())
 }

@@ -3,26 +3,62 @@
 use crate::preflight::{segment, Issues};
 use serde_json::{Number, Value};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, OnceLock};
 
-fn app_schema() -> &'static Value {
-    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    SCHEMA.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../tools/browser/app.schema.json"))
-            .expect("the app manifest schema is JSON")
-    })
+const SOURCE: &str = include_str!("../../../../tools/browser/app.schema.json");
+static SCHEMA: LazyLock<Schema<'static>> =
+    LazyLock::new(|| serde_json::from_str(SOURCE).expect("app schema"));
+
+/// Keep every name for spelling suggestions, but parse each rule only on first use.
+#[derive(serde::Deserialize)]
+struct Schema<'a> {
+    #[serde(borrow)]
+    properties: BTreeMap<String, Rule<'a>>,
+    #[serde(borrow, rename = "$defs")]
+    definitions: BTreeMap<String, Rule<'a>>,
+    #[serde(flatten)]
+    root: Value,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+struct Rule<'a> {
+    #[serde(borrow)]
+    raw: &'a serde_json::value::RawValue,
+    #[serde(skip)]
+    parsed: OnceLock<Value>,
+}
+
+impl Rule<'_> {
+    fn get(&self) -> &Value {
+        self.parsed
+            .get_or_init(|| serde_json::from_str(self.raw.get()).expect("app schema rule"))
+    }
+}
+
+fn resolve(pointer: &str) -> Option<&'static Value> {
+    let (rules, path) = if let Some(path) = pointer.strip_prefix("/properties/") {
+        (&SCHEMA.properties, path)
+    } else if let Some(path) = pointer.strip_prefix("/$defs/") {
+        (&SCHEMA.definitions, path)
+    } else {
+        return SCHEMA.root.pointer(pointer);
+    };
+    let key = path.split('/').next()?;
+    let name = key.replace("~1", "/").replace("~0", "~");
+    rules.get(&name)?.get().pointer(&path[key.len()..])
 }
 
 pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
-    let schema = app_schema();
-    validate(value, schema, schema, "", issues);
+    validate(value, &SCHEMA.root, "", issues);
 }
 
-fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Issues<'_>) {
+fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
     if let Some(reference) = node["$ref"].as_str() {
-        let target = root
-            .pointer(reference.strip_prefix('#').expect("local schema reference"))
+        let target = resolve(reference.strip_prefix('#').expect("local schema reference"))
             .expect("schema reference resolves");
-        return validate(value, target, root, at, issues);
+        return validate(value, target, at, issues);
     }
     for (keyword, exactly_one) in [("oneOf", true), ("anyOf", false)] {
         if let Some(forms) = node[keyword].as_array() {
@@ -53,7 +89,6 @@ fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Is
                     validate(
                         value,
                         form,
-                        root,
                         at,
                         &mut Issues::new(issues.path, &mut diagnostics),
                     );
@@ -118,7 +153,6 @@ fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Is
         validate(
             value,
             banned,
-            root,
             at,
             &mut Issues::new(issues.path, &mut diagnostics),
         );
@@ -180,6 +214,16 @@ fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Is
         {
             issues.add("manifest-value", at, "Add the required array entries.");
         }
+        if let Some(max) = node["maxItems"]
+            .as_u64()
+            .filter(|&max| items.len() as u64 > max)
+        {
+            issues.add(
+                "manifest-value",
+                at,
+                format!("Use at most {max} array entries."),
+            );
+        }
         for (index, item) in items.iter().enumerate() {
             let at = format!("{at}/{index}");
             if node["uniqueItems"] == true && items[..index].contains(item) {
@@ -190,12 +234,13 @@ fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Is
                 );
             }
             if let Some(schema) = node.get("items") {
-                validate(item, schema, root, &at, issues);
+                validate(item, schema, &at, issues);
             }
         }
     }
     if let Some(object) = value.as_object() {
         let known = node["properties"].as_object();
+        let top = at.is_empty().then(|| &SCHEMA.properties);
         if node["maxProperties"]
             .as_u64()
             .is_some_and(|max| object.len() as u64 > max)
@@ -220,24 +265,26 @@ fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Is
         for (key, member) in object {
             let pointer = format!("{at}/{}", segment(key));
             if let Some(names) = node.get("propertyNames") {
-                validate(&Value::String(key.clone()), names, root, &pointer, issues);
+                validate(&Value::String(key.clone()), names, &pointer, issues);
             }
-            if let Some(property) = known.and_then(|known| known.get(key)) {
-                validate(member, property, root, &pointer, issues);
+            if let Some(property) = top
+                .and_then(|rules| rules.get(key))
+                .map(Rule::get)
+                .or_else(|| known?.get(key))
+            {
+                validate(member, property, &pointer, issues);
             } else if node["additionalProperties"] == false {
                 issues.unknown(
                     key,
-                    known.into_iter().flat_map(|m| m.keys()).map(String::as_str),
+                    known
+                        .into_iter()
+                        .flat_map(|m| m.keys())
+                        .chain(top.into_iter().flat_map(|m| m.keys()))
+                        .map(String::as_str),
                     at,
                 );
             } else if node["additionalProperties"].is_object() {
-                validate(
-                    member,
-                    &node["additionalProperties"],
-                    root,
-                    &pointer,
-                    issues,
-                );
+                validate(member, &node["additionalProperties"], &pointer, issues);
             }
         }
     }
@@ -361,12 +408,29 @@ fn pattern_regex(pattern: &str) -> Result<Pattern, regex::Error> {
 
 #[cfg(test)]
 #[test]
+fn lazy_rules_restore_the_complete_shared_schema() {
+    let mut full = SCHEMA.root.clone();
+    for (section, rules) in [
+        ("properties", &SCHEMA.properties),
+        ("$defs", &SCHEMA.definitions),
+    ] {
+        for key in rules.keys() {
+            let path = format!("/{section}/{}", segment(key));
+            full[section][key] = resolve(&path).unwrap().clone();
+        }
+    }
+    assert_eq!(full, serde_json::from_str::<Value>(SOURCE).unwrap());
+    let nested = "/properties/app/properties/id";
+    assert_eq!(resolve(nested).unwrap(), full.pointer(nested).unwrap());
+}
+
+#[cfg(test)]
+#[test]
 fn an_invalid_negated_pattern_refuses_without_panicking() {
     let schema = serde_json::json!({"not":{"pattern":"["}});
     let mut errors = Vec::new();
     validate(
         &Value::String("value".into()),
-        &schema,
         &schema,
         "/label",
         &mut Issues::new(std::path::Path::new("app.json"), &mut errors),
@@ -395,9 +459,7 @@ fn every_app_schema_pattern_compiles_including_auth_secret_lookaheads() {
             }
         }
     }
-    let schema: Value =
-        serde_json::from_str(include_str!("../../../../tools/browser/app.schema.json")).unwrap();
-    visit(&schema);
+    visit(&serde_json::from_str(SOURCE).unwrap());
     let secret =
         pattern_regex(r"^(?!exact\.presence\.)(?!\.+(?![\s\S]))[a-z0-9._-]{1,64}(?![\s\S])")
             .unwrap();

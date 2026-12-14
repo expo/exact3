@@ -1,4 +1,4 @@
-//! @ref LLP 1038 D2/D3 — the table and launch slot; paths use ordinary templates.
+//! @ref LLP 1038 D2/D3 — the table and launch slot; generated paths use the standard URL encoders.
 
 use super::*;
 
@@ -208,6 +208,10 @@ impl Lowerer<'_> {
             );
             route_ids.push((row.name.clone(), id));
             let presentation = match row.presentation.as_deref() {
+                Some("inspector") => {
+                    self.b.route_inspector(id);
+                    exact_plan::RoutePresentation::Sheet
+                }
                 Some("modal") => exact_plan::RoutePresentation::Sheet,
                 Some("fullscreen") => exact_plan::RoutePresentation::FullScreen,
                 Some("modal-on-compact") => exact_plan::RoutePresentation::ModalOnCompact,
@@ -489,19 +493,45 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    pub(crate) fn path_expr(
-        &self,
+    pub(crate) fn compile_path(
+        &mut self,
+        asm: &mut exact_plan::asm::Asm,
         args: &[Expr],
         span: Span,
         scope: &Scope,
-    ) -> Result<Expr, LowerError> {
-        contract_types::routes::expand_path(args, span, scope, &self.types.shapes).map_err(|e| {
-            LowerError {
+        locals: &mut u16,
+    ) -> Result<Ty, LowerError> {
+        use contract_types::routes::PathPart;
+        use exact_plan::{Opcode, Stdlib};
+        let parts = contract_types::routes::expand_path(args, span, scope, &self.types.shapes)
+            .map_err(|e| LowerError {
                 id: e.id,
                 message: e.message,
                 span: e.span,
+            })?;
+        for (i, part) in parts.iter().enumerate() {
+            match part {
+                PathPart::Text(s) => {
+                    asm.str(self.b.str(s));
+                }
+                PathPart::Segment(arg) | PathPart::Query(arg) => {
+                    let ty = crate::expr::compile(self, asm, arg, scope, locals)?;
+                    if !ty.is_string()
+                        && !matches!(ty, Ty::Id(_, contract_syntax::IdCarrier::String))
+                    {
+                        asm.call(Stdlib::ToString);
+                    }
+                    asm.call(match part {
+                        PathPart::Segment(_) => Stdlib::EncodeRouteSegment,
+                        _ => Stdlib::EncodeURIComponent,
+                    });
+                }
             }
-        })
+            if i != 0 {
+                asm.simple(Opcode::Concat);
+            }
+        }
+        Ok(Ty::String)
     }
 }
 
@@ -647,8 +677,8 @@ pub(crate) enum NavPlace {
     PanelChild(Vec<String>, Vec<Expr>),
     /// Deeper inside a root, behind a wrapper, outside any route.
     InRoot(Vec<String>, Vec<Expr>),
-    /// Inside a route.
-    InRoute,
+    /// Inside a route, with its literal primary scroller when known.
+    InRoute(Option<std::rc::Rc<str>>),
 }
 
 /// @ref LLP 1116.006 D2 — the attribute marking a box as the split's own placeholder, written as
@@ -761,6 +791,16 @@ impl NavPlace {
             written: crate::IMPLIED,
         };
         Some([&[role][..], attrs].concat())
+    }
+
+    pub(crate) fn primary_scroll(&self, attrs: &[Attr]) -> bool {
+        let Self::InRoute(Some(name)) = self else {
+            return false;
+        };
+        attrs
+            .iter()
+            .rfind(|a| a.name == "id")
+            .is_some_and(|a| matches!(&a.value, Expr::Str(id, _) if id == name.as_ref()))
     }
 
     /// Whether an element here with `attrs` is a route: a child of the
@@ -911,7 +951,7 @@ impl NavPlace {
                         modal.map_or(span, |a| a.span),
                     );
                 }
-                NavPlace::InRoute => {
+                NavPlace::InRoute(_) => {
                     return err(
                         "lower-route-place",
                         format!("this `{tag}` has a `navigationKey` inside another route; a route is a child of the navigation root or of a linked `role=\"tabpanel\"` in it, never of a route, so no host would show it"),
@@ -920,8 +960,7 @@ impl NavPlace {
                 }
                 NavPlace::Outside => return Ok(NavPlace::Outside),
                 _ => {
-                    check_scroll(tag, attrs, children)?;
-                    return Ok(NavPlace::InRoute);
+                    return check_scroll(tag, attrs, children).map(NavPlace::InRoute);
                 }
             };
             return err(
@@ -1095,69 +1134,65 @@ fn may_name(control: &Expr, panel: &Expr) -> bool {
 /// id (LLP 1075.003 §3.5), resolved inside the route as `navigationBack` is.
 /// Refused only where that provably fails: no element of the route can carry
 /// the id, or every one that does is a plain box that never scrolls on y.
-/// Anything the compiler cannot see through — a computed id or overflow, a
+/// Anything the compiler cannot see through — an open id or overflow, a
 /// class, an unexpanded use — is given the benefit.
-fn check_scroll(tag: &str, attrs: &[Attr], children: &[Node]) -> Result<(), LowerError> {
+fn check_scroll<'a>(
+    tag: &'a str,
+    attrs: &[Attr],
+    children: &'a [Node],
+) -> Result<Option<std::rc::Rc<str>>, LowerError> {
     let Some(named) = attrs.iter().rev().find(|a| a.name == "navigationScroll") else {
-        return Ok(());
+        return Ok(None);
     };
     let Expr::Str(name, _) = &named.value else {
-        return Ok(());
+        return Ok(None);
     };
     if name.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let mut carriers: Vec<(&str, &[Attr])> = Vec::new();
-    let mut doubt = false;
-    // The route itself is inside the route, as the hosts resolve it.
-    let mut elements = vec![(tag, attrs)];
-    let mut stack: Vec<&Node> = children.iter().collect();
-    while let Some(node) = stack.pop() {
-        match node {
-            Node::Element {
-                tag,
-                attrs,
-                children,
-                ..
-            } => {
-                elements.push((tag, attrs));
-                stack.extend(children);
-            }
-            Node::Use { .. } | Node::Children { .. } => doubt = true,
-            other => {
-                for list in other.child_lists() {
-                    stack.extend(list);
-                }
-            }
+    // A choice is closed only when both branches have known ids.
+    fn matches_id(value: &Expr, name: &str) -> Option<bool> {
+        match value {
+            Expr::Str(id, _) => Some(id == name),
+            Expr::Ternary(_, a, b, _) => Some(matches_id(a, name)? | matches_id(b, name)?),
+            _ => None,
         }
     }
-    for (tag, attrs) in elements {
-        match attrs
-            .iter()
-            .rev()
-            .find(|a| a.name == "id")
-            .map(|a| &a.value)
-        {
-            Some(Expr::Str(id, _)) if id == name => carriers.push((tag, attrs)),
-            Some(Expr::Str(..)) | None => {}
-            Some(_) => doubt = true,
+
+    let mut still = None;
+    let mut could_scroll = |tag: &'a str, attrs: &[Attr]| {
+        let Some(id) = attrs.iter().rfind(|a| a.name == "id") else {
+            return false;
+        };
+        match matches_id(&id.value, name) {
+            Some(false) => false,
+            Some(true) if still_on_y(tag, attrs) => {
+                still.get_or_insert((tag, id.span));
+                false
+            }
+            _ => true,
         }
+    };
+    if could_scroll(tag, attrs)
+        || Node::walk(children).any(|node| match node {
+            Node::Element { tag, attrs, .. } => could_scroll(tag, attrs),
+            Node::Use { .. } | Node::Children { .. } => true,
+            _ => false,
+        })
+    {
+        return Ok(Some(std::rc::Rc::from(name.as_str())));
     }
-    if carriers.is_empty() && !doubt {
-        return err(
+    match still {
+        None => err(
             "lower-route-scroll",
             format!("this route's `navigationScroll=\"{name}\"` names no element: nothing in the route has `id=\"{name}\"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id=\"{name}\"`, or remove `navigationScroll` (docs/contract-for-agents.md, \"Routes and web documents\")"),
             named.span,
-        );
-    }
-    match carriers.as_slice() {
-        // A computed id elsewhere may name a scroller in another branch.
-        [(tag, attrs), ..] if !doubt && carriers.iter().all(|(t, a)| still_on_y(t, a)) => err(
+        ),
+        Some((tag, span)) => err(
             "lower-route-scroll",
             format!("this route's `navigationScroll=\"{name}\"` names a `{tag}` that never scrolls on y: its overflow-y is visible or hidden, so it grows with or clips its content and the host has no scroller to follow (on iOS the large title stays still). Make `id=\"{name}\"` a `scroll` or `list` with `flex=1 min-height=0`, or give it `overflow-y=\"auto\"` and a bounded height (docs/contract-for-agents.md, \"Routes and web documents\")"),
-            attrs.iter().find(|a| a.name == "id").map_or(named.span, |a| a.span),
+            span,
         ),
-        _ => Ok(()),
     }
 }
 

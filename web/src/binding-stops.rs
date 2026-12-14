@@ -92,11 +92,20 @@ impl Stops {
         ))
     }
 
-    pub(super) fn for_binding(&self, plan: &Plan, code: Code) -> Result<Option<Rc<[f64]>>, String> {
+    pub(super) fn for_binding(
+        &self,
+        plan: &Plan,
+        code: Code,
+        continuous: bool,
+    ) -> Result<Option<Rc<[f64]>>, String> {
         match direct_read(plan, code) {
             Some((Opcode::LoadSlot, id)) => self
                 .0
                 .get(&SlotsId(id))
+                .filter(|proof| {
+                    !continuous
+                        || !matches!(proof, Err(Refusal::Writer | Refusal::Arms | Refusal::Limit))
+                })
                 .cloned()
                 .transpose()
                 .map_err(Refusal::message),

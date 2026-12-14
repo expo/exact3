@@ -1,0 +1,82 @@
+routes nav:
+  home "/"
+  detail "/detail"
+  map "/map"
+component App:
+  state taps = ""
+  action tap(name: string):
+    taps = taps + name
+  state draft = ""
+  action compose(value: string):
+    draft = value
+    editing = value == "海"
+  state paused = false
+  action pause:
+    paused = !paused
+  state editing = false
+  action edit:
+    editing = !editing
+  action previous:
+    nav = back(nav)
+  state covered = false
+  state fixed = false
+  state minimum = false
+  action hold:
+    minimum = true
+  action toggle:
+    fixed = !fixed
+  state rows = range(80)
+  action follow(url: string):
+    nav = push(nav, url)
+  action cover:
+    covered = !covered
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}` navigate=follow viewport-fit=(covered ? "cover" : "auto") width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto" navigationScroll="messages" testId="inbox":
+            header:
+              h1 "Inbox"
+            button press=cover testId="cover":
+              text (covered ? "Inset" : "Cover")
+            list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40 testId="rows":
+              for i in rows key=`r${i}`:
+                row height=40:
+                  link href="/detail" testId=`open-${i}`:
+                    text `Message ${i}`
+            link href="/map" testId="open-map":
+              text "Map"
+        if e.name == "map":
+          column navigationKey=`${e.id}` position="absolute" inset=0 -exact-safe-area-ignore="container":
+            button aria-label="Map" appearance="none" press=tap("M") testId="map" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard"
+            column position="absolute" inset=0 pointer-events="none"
+              padding-top="var(--exact-safe-area-inset-top, 0px)"
+              padding-right="var(--exact-safe-area-inset-right, 0px)"
+              padding-bottom="max(var(--exact-safe-area-inset-bottom, 0px), var(--exact-keyboard-inset-bottom, 0px))"
+              padding-left="var(--exact-safe-area-inset-left, 0px)"
+              column flex=1 position="relative" pointer-events="none" testId="safe":
+                column position="absolute" right=16 bottom=16 width=74 align-items="center" pointer-events="auto":
+                  button aria-label="Badges" press=tap("B") width=48 height=46 testId="badge"
+            column position="absolute" width="100%" height="calc(50cqh - env(safe-area-inset-top) / 2)" pointer-events="none" testId="hero"
+            text taps testId="taps" pointer-events="none" position="absolute" left=8 top=80
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto" navigationScroll="conversation" testId="detail":
+            header inert=paused testId="detail-header":
+              button id="back" press=previous disabled=editing testId="previous":
+                text "Inbox"
+              h1 "Conversation"
+              if editing:
+                button press=edit testId="done":
+                  text "Done"
+            scroll id="conversation" testId="contents" width=320 height=200 padding-top=(fixed ? "32px" : minimum ? "max(140px, env(safe-area-inset-top))" : "env(safe-area-inset-top)"):
+              column height=600:
+                text "Message body" testId="body"
+                textarea(value=draft, input=compose, aria-label="Draft", testId="draft", width=220, height=50)
+                button press=pause testId="pause":
+                  text "Pause"
+                button press=edit testId="edit":
+                  text (editing ? "Done" : "Edit")
+                button press=toggle testId="toggle":
+                  text "Change padding"
+                button press=hold testId="hold":
+                  text "Use minimum padding"

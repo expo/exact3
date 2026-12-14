@@ -1,18 +1,8 @@
 import assert from 'node:assert/strict';
-import {existsSync, readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {readFileSync} from 'node:fs';
 
 const text = (page, id) => page.evaluate(`matrix.text(${JSON.stringify(id)})`);
 const click = (page, id) => page.evaluate(`void matrix.node(${JSON.stringify(id)}).click()`);
-
-export function seedContinuation(site, {name, anchor, code, before}, attachProbe) {
-  const manifest = join(site, 'matrix-regions.json');
-  const path = existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).continuation;
-  if (!path || !existsSync(join(site, path))) {
-    throw Error(`${name} needs a published continuation for anchor ${JSON.stringify(anchor)}`);
-  }
-  return {path, source:attachProbe(readFileSync(join(site, path), 'utf8'), anchor, code, before, name)};
-}
 
 async function computedRoute({page, wait}) {
   assert.equal(await text(page, 'computed'), 'detail', 'the computed route is visible before navigation');
@@ -42,20 +32,24 @@ async function routerValidation({page}) {
   assert.deepEqual(page.errors(), []);
 }
 
-async function homeCounter({page, wait}, kind, cold) {
-  const requests = () => page.evaluate("performance.getEntriesByType('resource').filter(entry=>new URL(entry.name).pathname.startsWith('/regions/')).length");
+async function homeCounter({page, wait, server}, kind, cold) {
+  const requests = () => page.evaluate("performance.getEntriesByType('resource').map(entry=>new URL(entry.name).pathname).filter(path=>path.startsWith('/regions/')).sort()");
   assert.equal(await text(page, 'count'), '1', 'Home paints the counter at its declaration');
   await click(page, 'increment');
   assert.equal(await text(page, 'count'), '2', 'Home updates its own counter');
   if (cold) {
     assert.equal(await page.evaluate('navigation.currentEntry.getState()?.router ?? null'), null,
       'Home leaves the router deferred while it only serves the counter');
-    assert.equal(await requests(), 0, 'the counter requests no continuation');
+    assert.deepEqual(await requests(), [server.press], 'the counter requests only its press module');
   }
   await click(page, 'detail');
   const detail = kind === 'router' ? "matrix.text('depth')==='2'" : "Boolean(matrix.node('return'))";
   assert.equal(await wait(page, detail), true, 'the link reaches a routed Detail');
-  if (cold) assert.equal(await requests(), 3, 'the first link requests the continuation and its two views');
+  if (cold) {
+    const {continuation, templates} = server.regions;
+    assert.deepEqual(await requests(), [server.press, continuation, templates.home, templates.detail].sort(),
+      'the first link requests the continuation and its two views');
+  }
   if (kind === 'back') {
     await detailBack({page, wait});
     assert.equal(await text(page, 'count'), '2', 'Back retains the accepted Home counter');
@@ -297,11 +291,11 @@ export function coldEntryTests(test, run, deadline) {
       error.message.split('\n', 1)[0] === 'Home leaves the router deferred while it only serves the counter');
   }, deadline);
   test('cold entry detects a missing unrequested view seed', async () => {
-    const continuationSeed = {
+    const chunkSeed = {
       name: 'cold entry unrequested view seed', anchor: 'return local?local():(',
       code: "if(!local)throw Error('Region not loaded');", before: true,
     };
-    await assert.rejects(() => run(detailPush, 'release', {fixture:'entry-detail-push', continuationSeed}),
+    await assert.rejects(() => run(detailPush, 'release', {fixture:'entry-detail-push', chunkSeed}),
       error => error.code === 'ERR_ASSERTION' &&
       error.message.split('\n', 1)[0] === 'a routed press opens a view the cold link did not fetch');
   }, deadline);
@@ -399,16 +393,18 @@ export function coldEntryTests(test, run, deadline) {
     error => error.code === 'ERR_ASSERTION' && error.message.startsWith('handoff visits each'));
   }, deadline);
   test('cold entry keeps its timer after an aborted first navigation', () =>
-    run(async ({page, server, wait}) => {
+    run(async ({page, wait}) => {
       await page.evaluate("navigation.navigate('/#armed').finished");
       await click(page, 'arm');
       await page.evaluate('advanceClock(20)');
       const before = await page.evaluate('matrix.records()');
-      server.hold = true;
+      await page.evaluate("matrix.holdNavigation('push')");
       await click(page, 'detail');
-      assert.equal(await wait(page, "matrix.options.length>0 && location.hash==='#armed'"), true);
+      assert.ok(await wait(page, "matrix.held?.started && matrix.options.length>0 && location.hash==='#armed'"),
+        'the outside listener holds the first link before commit');
       await page.evaluate('navigation.back().finished');
-      server.release();
+      assert.ok(await page.evaluate('matrix.held.signal.aborted'), 'Back cancels the held navigation');
+      await page.evaluate('matrix.held.release()');
       assert.deepEqual(await page.evaluate('matrix.records()'), before, 'the abort preserves the entries');
       await page.evaluate('advanceClock(40)');
       assert.equal(await text(page, 'answer'), '1', 'the cold timer still owns its original deadline');

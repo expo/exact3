@@ -6,7 +6,7 @@ use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTempla
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
     derive_plan_grants, options_from_manifest, render_entitlements_plist, render_privacy_manifest,
-    EntitlementsOptions,
+    BundleOverrides, PlistOptions,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -69,7 +69,7 @@ pub struct PlanClassification {
     pub stampable: bool,
     pub build_mode: Option<HostBuildMode>,
     pub plan_digest: String,
-    pub host: ClassifiedHost,
+    pub host: Option<ClassifiedHost>,
     pub native_reasons: Vec<NativeReason>,
     pub grants: Vec<String>,
     pub entitlements: String,
@@ -77,14 +77,20 @@ pub struct PlanClassification {
     pub symbol_archive: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+pub struct DevelopmentHost<'a> {
+    pub manifest: &'a HostPackManifest,
+    pub part_pin: Option<&'a HostPartPin>,
+}
+
 pub struct ClassifyRequest<'a> {
     pub app_dir: &'a Path,
-    pub flavor: Flavor,
+    pub overrides: BundleOverrides<'a>,
     pub sdk: SdkTarget,
     pub host_target: Target,
     pub host_env: HostEnvironment,
-    pub host_manifest: &'a HostPackManifest,
-    pub part_pin: Option<&'a HostPartPin>,
+    /// A release links its own host and has no development template.
+    pub development_host: Option<DevelopmentHost<'a>>,
 }
 
 pub(crate) struct ClassifiedCompiled {
@@ -92,6 +98,7 @@ pub(crate) struct ClassifiedCompiled {
     pub manifest: contract::Manifest,
     pub plan: Plan,
     pub plan_bytes: Vec<u8>,
+    pub plist: PlistOptions,
     pub map: contract::SourceMap,
 }
 
@@ -111,29 +118,7 @@ pub(crate) fn classify_and_compile(
     }
     let manifest = contract::Manifest::read(req.app_dir)
         .map_err(|e| StampError::new("stamp.manifest-invalid", format!("invalid app.json: {e}")))?;
-    let template = req.host_manifest.select_template(req.sdk)?;
     let mut reasons = Vec::new();
-    if req.flavor == Flavor::Release {
-        push(
-            &mut reasons,
-            "release_requires_catalogue_link",
-            "release builds always use per-app dead-stripped catalogue linking (LLP 1242 §1)",
-            None,
-            None,
-        );
-    }
-    classify_manifest(&manifest, template, &mut reasons);
-    if req.app_dir.join("delivery.json").is_file() {
-        push(
-            &mut reasons,
-            "ota_store_requires_native_binary",
-            "delivery.json selects the signed update runtime, which needs a per-app iOS link",
-            Some("delivery.json"),
-            None,
-        );
-    }
-    scan_dir(req.app_dir, req.app_dir, template, &mut reasons)?;
-
     let compiled =
         contract::compile_path_ported_for_target(&contract_path, "ios").map_err(|errors| {
             let messages = errors
@@ -149,16 +134,18 @@ pub(crate) fn classify_and_compile(
     let (plan, map, is_collection) = match compiled {
         PortCompiled::Ordinary(p, m) => (p, m, false),
         PortCompiled::Collection(c) => {
-            push(
-                &mut reasons,
-                "origin_collection_unsupported",
-                format!(
-                    "prebuilt hosts do not yet carry origin collection `{}`",
-                    c.plan.declaration().name
-                ),
-                Some("app.contract"),
-                None,
-            );
+            if req.development_host.is_some() {
+                push(
+                    &mut reasons,
+                    "origin_collection_unsupported",
+                    format!(
+                        "prebuilt hosts do not yet carry origin collection `{}`",
+                        c.plan.declaration().name
+                    ),
+                    Some("app.contract"),
+                    None,
+                );
+            }
             (c.plan.plan().clone(), c.map, true)
         }
     };
@@ -173,65 +160,94 @@ pub(crate) fn classify_and_compile(
             );
         }
     }
+    match crate::clipboard_writer(&plan, &manifest.json) {
+        Ok(true) if req.development_host.is_some() => push(
+            &mut reasons,
+            "clipboard_writer_unlinked",
+            "copyText requires a per-app link with the clipboard writer",
+            Some("app.contract"),
+            None,
+        ),
+        Err(message) => push(
+            &mut reasons,
+            "clipboard_writer_invalid",
+            message,
+            Some("app.contract"),
+            None,
+        ),
+        Ok(_) => {}
+    }
     let plan_bytes = plan.encode();
     let plan_digest = sha256_hex(&plan_bytes);
-    if !is_collection {
-        classify_plan(&plan, req.app_dir, template, &mut reasons)?;
-    }
+    let (host, template) = if let Some(dev) = req.development_host {
+        let template = dev.manifest.select_template(req.sdk)?;
+        classify_manifest(&manifest, template, &mut reasons);
+        if req.app_dir.join("delivery.json").is_file() {
+            push(
+                &mut reasons,
+                "ota_store_requires_native_binary",
+                "delivery.json selects the signed update runtime, which needs a per-app iOS link",
+                Some("delivery.json"),
+                None,
+            );
+        }
+        scan_dir(req.app_dir, req.app_dir, template, &mut reasons)?;
+        if !is_collection {
+            classify_plan(&plan, req.app_dir, template, &mut reasons)?;
+        }
+        let host = ClassifiedHost {
+            part: req.sdk.part_name().into(),
+            part_sha256: dev.part_pin.map(|p| p.sha256.clone()),
+            part_bytes: dev.part_pin.map(|p| p.archive_bytes),
+            host_id: template.id.clone(),
+            engine: template.engine.clone(),
+            style_column: template.style_column.clone(),
+            host_digest: template.executable_sha256.clone(),
+            core_admission_digest: template.core_admission_digest.clone(),
+            commit: dev.manifest.commit.clone(),
+            target: dev.manifest.target.clone(),
+        };
+        (Some(host), Some(template))
+    } else {
+        push(
+            &mut reasons,
+            "release_requires_catalogue_link",
+            "release builds use per-app dead-stripped catalogue linking (LLP 1242 §1)",
+            None,
+            None,
+        );
+        (None, None)
+    };
 
     let grants: Vec<String> = derive_plan_grants(&plan).into_iter().collect();
     let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
-    let privacy_manifest = render_privacy_manifest(&grant_refs, &template.required_privacy_apis);
-    let entitlements = match options_from_manifest(
-        &manifest,
-        None,
-        None,
-        None,
-        &template.executable_name,
-        None,
-        Vec::new(),
-    ) {
-        Ok((_, ent)) => render_entitlements_plist(&ent),
-        Err(e) => {
-            push(
-                &mut reasons,
-                "invalid_ios_manifest_value",
-                e.message,
-                Some("app.json"),
-                None,
-            );
-            render_entitlements_plist(&EntitlementsOptions::default())
-        }
+    let privacy_manifest = render_privacy_manifest(
+        &grant_refs,
+        template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
+    );
+    let flavor = if host.is_some() {
+        Flavor::Development
+    } else {
+        Flavor::Release
     };
-
-    let stampable = req.flavor == Flavor::Development && reasons.is_empty();
+    let (plist, entitlements) = options_from_manifest(
+        &manifest,
+        flavor,
+        req.overrides,
+        template.map_or(&manifest.name, |t| &t.executable_name),
+        req.development_host.map(|dev| dev.manifest.sdk.clone()),
+    )?;
+    let stampable = flavor == Flavor::Development && reasons.is_empty();
     let build_mode = plan_ios_build_mode(
         req.host_target,
-        req.flavor == Flavor::Release,
+        flavor == Flavor::Release,
         stampable,
         req.host_env,
     )
     .ok();
-    let symbol_archive = template
-        .symbols_id
-        .clone()
-        .or_else(|| (req.flavor == Flavor::Release).then(|| "exact-symbols-ios.tar.zst".into()));
-
-    let host = ClassifiedHost {
-        part: req.sdk.part_name().into(),
-        part_sha256: req.part_pin.map(|p| p.sha256.clone()),
-        part_bytes: req.part_pin.map(|p| p.archive_bytes),
-        host_id: template.id.clone(),
-        engine: template.engine.clone(),
-        style_column: template.style_column.clone(),
-        host_digest: template.executable_sha256.clone(),
-        core_admission_digest: template.core_admission_digest.clone(),
-        commit: req.host_manifest.commit.clone(),
-        target: req.host_manifest.target.clone(),
-    };
     Ok(ClassifiedCompiled {
         classification: PlanClassification {
-            flavor: req.flavor,
+            flavor,
             sdk: req.sdk,
             stampable,
             build_mode,
@@ -239,11 +255,12 @@ pub(crate) fn classify_and_compile(
             host,
             native_reasons: reasons,
             grants,
-            entitlements,
+            entitlements: render_entitlements_plist(&entitlements),
             privacy_manifest,
-            symbol_archive,
+            symbol_archive: template.and_then(|t| t.symbols_id.clone()),
         },
         manifest,
+        plist,
         plan,
         plan_bytes,
         map,
@@ -496,6 +513,18 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if crate::gesture::needs_gesture_bridge(plan) {
+        push(
+            reasons,
+            "gesture_bridge_unsupported",
+            format!(
+                "host `{}` lacks the native gesture bridge for gesture programs, drag handles and reorder lists",
+                template.id
+            ),
+            Some("app.contract"),
+            None,
+        );
+    }
     let app_sources: Vec<&str> = plan
         .sources
         .iter()
@@ -532,11 +561,7 @@ fn classify_plan(
             None,
         );
     }
-    if plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == exact_schema::NodeType::Svg as u8)
-    {
+    if crate::vectors::needed(plan) {
         if template.engine == "core" && !template.supports_surface("exact/vectors", "svg") {
             push(
                 reasons,
@@ -545,7 +570,7 @@ fn classify_plan(
                 Some("app.contract"),
                 None,
             );
-        } else if let Err(err) = exact_vector::bake(plan) {
+        } else if let Err(err) = crate::vectors::bake(plan) {
             push(
                 reasons,
                 "svg_bake_refused",
@@ -555,12 +580,13 @@ fn classify_plan(
             );
         }
     }
-    if plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == exact_schema::NodeType::Image as u8)
-        && template.engine == "core"
-        && !template.supports_surface("exact/images", "image")
+    let core = template.engine == "core";
+    let images = !core || template.supports_surface("exact/images", "image");
+    if !images
+        && plan
+            .nodes
+            .iter()
+            .any(|n| n.node_type == exact_schema::NodeType::Image as u8)
     {
         push(
             reasons,
@@ -665,22 +691,33 @@ fn classify_plan(
             None,
         );
     }
-    if template.engine == "core" {
-        let column = template.parse_style_column()?;
-        let core_res = exact_core_link::dynamic(column).admit(plan).and_then(|a| {
+    let column = template.parse_style_column()?;
+    let links = if images {
+        exact_core_link::dynamic_images(column)
+    } else {
+        exact_core_link::dynamic(column)
+    };
+    let admission = links
+        .admit_on(exact_core_plan::AdmissionHost::UIKit, plan, |_, _| {})
+        .and_then(|mut report| {
+            // The resident simulator has its own engine surface but projects the
+            // same UIKit style values as the device host.
+            if !core {
+                report
+                    .missing
+                    .retain(|key, _| key.starts_with("value.style."));
+            }
             exact_core_plan::require_supported::<
                 { exact_core_link::dynamic(exact_core_plan::StyleColumn::Web).selection() },
-            >(&a)
+            >(&report)
         });
-        if let Err(err) = core_res {
-            push(
-                reasons,
-                "core_engine_unsupported",
-                err,
-                Some("app.contract"),
-                None,
-            );
-        }
+    if let Err(err) = admission {
+        let kind = if core {
+            "core_engine_unsupported"
+        } else {
+            "uikit_style_unsupported"
+        };
+        push(reasons, kind, err, Some("app.contract"), None);
     }
     Ok(())
 }
@@ -742,63 +779,7 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
     }
 }
 
-/// Walk every ancestor `NodesId` reachable from `(start, start_arm)`, traversing regions,
-/// compiled-once `component_defs`/`component_uses`, and `component_slots` call-site boundaries
-/// (`LLP 1243.002` D1/D4).
-pub fn ancestor_nodes(
-    plan: &Plan,
-    start: Option<NodesId>,
-    start_arm: Option<exact_plan::ArmsId>,
-) -> Vec<NodesId> {
-    let mut visited_nodes = BTreeSet::new();
-    let mut visited_arms = BTreeSet::new();
-    let mut out = Vec::new();
-    let mut stack = vec![(start, start_arm)];
-    while let Some((node, arm)) = stack.pop() {
-        if let Some(id) = node {
-            if visited_nodes.insert(id.0) {
-                out.push(id);
-                let row = plan.node(id);
-                stack.push((row.parent, row.arm));
-            }
-            continue;
-        }
-        let Some(arm_id) = arm else { continue };
-        if !visited_arms.insert(arm_id.0) {
-            continue;
-        }
-        let region_id = plan.arm(arm_id).region;
-        let region = plan.region(region_id);
-        if region.parent.is_some() || region.arm.is_some() {
-            stack.push((region.parent, region.arm));
-            continue;
-        }
-        for (def_idx, def) in plan.component_defs.iter().enumerate() {
-            if plan.arm(def.arm).region == region_id {
-                for u in &plan.component_uses {
-                    if u.def.0 == def_idx as u32 {
-                        stack.push((u.parent, u.arm));
-                    }
-                }
-            }
-        }
-        for uf in &plan.component_use_frames {
-            if uf
-                .slot_arm
-                .is_some_and(|slot_arm| plan.arm(slot_arm).region == region_id)
-            {
-                let u = plan.component_use(uf.use_id);
-                for sl in &plan.component_slots {
-                    if sl.def == u.def {
-                        stack.push((sl.parent, sl.arm));
-                    }
-                }
-                stack.push((u.parent, u.arm));
-            }
-        }
-    }
-    out
-}
+pub use exact_core_plan::ancestor_nodes;
 
 /// All plan node indices that are SVG roots lowered by `exact_vector` or descendants of one,
 /// crossing conditional arms, `component_uses`, and `component_slots`.
@@ -840,10 +821,36 @@ pub fn vector_sites(plan: &Plan) -> BTreeSet<u32> {
         .collect()
 }
 
-fn has_heading(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+pub fn has_heading(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
         b.kind == BindingKind::Prop && u32::from(b.id) == exact_scene::UIKIT_HEADING_PROPERTY
     })
+}
+
+/// UIKit styles carried by both per-app and stampable presenters.
+pub fn uikit_node_style(
+    plan: &Plan,
+    site: NodesId,
+    binding: &exact_plan::BindingsRow,
+    gesture: bool,
+    glyph_conflict: bool,
+) -> (&'static str, bool) {
+    let node = plan.node(site);
+    let id = binding.id.into();
+    let (name, carried, heading_only, _) =
+        exact_scene_images::uikit_style(id).expect("plan style row");
+    let carried = carried
+        || crate::gesture::presentation_style(plan, binding, gesture)
+        || exact_core_plan::presentation::scale_origin(plan, &node, binding)
+        || exact_scene::uikit_style(id).is_some_and(|r| r.1)
+        || native_row_default(plan, &node, binding, glyph_conflict)
+        || exact_core_plan::plain_text_style(plan, &node, binding) == Some(true)
+        || exact_core_plan::selectable_group(plan, site, binding)
+        || (exact_core_plan::selection_binding(plan, binding)
+            && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
+        || exact_core_plan::visibility::carried(plan, &node, binding)
+        || (heading_only && has_heading(plan, &node));
+    (name, carried)
 }
 
 pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
@@ -853,18 +860,52 @@ pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
         .enumerate()
         .filter(|(i, _)| !vectors.contains(&(*i as u32)))
         .flat_map(|(i, n)| {
+            let gesture = crate::gesture::has_gesture(plan, &n);
             n.bindings
                 .iter()
                 .map(|id| plan.binding(id))
                 .filter(|b| b.kind == BindingKind::Style)
                 .filter_map(move |b| {
-                    let (name, carried, heading_only, _) =
-                        exact_scene_images::uikit_style(b.id.into()).expect("plan style row");
-                    let carried =
-                        carried || exact_scene::uikit_style(b.id.into()).is_some_and(|r| r.1);
-                    (!carried && !(heading_only && has_heading(plan, &n)))
-                        .then_some((i as u32, name))
+                    let (name, carried) =
+                        uikit_node_style(plan, NodesId(i as u32), &b, gesture, false);
+                    (!carried).then_some((i as u32, name))
                 })
         })
+        .chain(exact_core_plan::presentation::invalid_handles(plan))
         .collect()
+}
+
+/// UILabel wraps whole words and breaks an overlong token, including when an
+/// author requests break-word explicitly. Standard rows also supply a cleared
+/// card shape and automatic hyphenation.
+pub fn native_row_default(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+    glyph_conflict: bool,
+) -> bool {
+    use exact_schema::{metrics, MetricValue, NodeType, StyleId};
+    if b.kind != BindingKind::Style {
+        return false;
+    }
+    let Some(id) = exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str) else {
+        return false;
+    };
+    let value = plan.str(exact_plan::StrId(id));
+    let label = || {
+        node.node_type == NodeType::Text as u8
+            && exact_core_plan::theme_fixed_literal(plan, value).is_none()
+    };
+    match (StyleId::from_bit(u32::from(b.id)), b.written) {
+        (Some(StyleId::OverflowWrap), written) => value == "break-word" && (!written || label()),
+        (Some(StyleId::Hyphens), true) => !glyph_conflict && value == "none" && label(),
+        (Some(StyleId::Hyphens), false) => !glyph_conflict && value == "auto",
+        (Some(StyleId::CornerShape), false) => metrics::named(value).is_some_and(|metric| {
+            matches!(
+                metrics::value(metric, metrics::Column::Web),
+                MetricValue::Text("unset")
+            )
+        }),
+        _ => false,
+    }
 }

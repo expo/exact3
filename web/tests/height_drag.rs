@@ -24,28 +24,17 @@ const HANDLE: &str = r#"        column heightDragFor="sheet" heightrelease=snap"
 
 #[test]
 fn height_drag_admission_names_the_refused_node() {
+    let invalid_arm = r#"transition=(sheetPx > 300 ? "height 120ms ease" : "all 120ms ease")"#;
     let cases = [
         (
-            APP.to_string() + &format!("{SHEET}\n{HANDLE}\n").replace("\"sheet\"", "\"other\""),
-            SHEET.replace("\"sheet\"", "\"other\""),
-            "Height drag needs one target per document. Keep a single sheet with a heightDragFor handle.",
-        ),
-        (
-            APP.replace(SHEET, &format!("      for item in [1,2] key=item\n  {SHEET}"))
-                .replace(HANDLE, &format!("  {HANDLE}")),
-            format!("  {SHEET}"),
-            "Height drag needs one target per document. Keep a single sheet with a heightDragFor handle.",
-        ),
-        (
-            APP.replace("    timing = \"height 500ms ease\"", "    sheetPx = 240")
-                .replace(r#"transition="height 120ms ease""#, "transition=timing"),
-            SHEET.replace(r#"transition="height 120ms ease""#, "transition=timing"),
-            "Height drag target transition must be constant. Write the transition as a quoted literal on the target.",
+            APP.replace(r#"transition="height 120ms ease""#, invalid_arm),
+            SHEET.replace(r#"transition="height 120ms ease""#, invalid_arm),
+            "Height drag transition property \"all\" needs a single projected animatable CSS property. Use a property the web publisher prints, such as height.",
         ),
         (
             APP.replace(r#"transition="height 120ms ease""#, "transition=timing"),
             SHEET.replace(r#"transition="height 120ms ease""#, "transition=timing"),
-            "Height drag target transition must be constant. Write the transition as a quoted literal on the target.",
+            "Height drag target transition needs a finite choice of CSS transitions. Write a literal or select between authored transitions.",
         ),
         (
             APP.replace("height=sheetPx", "height=320"),

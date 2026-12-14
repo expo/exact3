@@ -5,7 +5,7 @@ use super::*;
 use crate::vocab::no_std_prelude::*;
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
+pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     plan: &crate::PlanRef,
     links: crate::Links,
     used: &crate::Counts,
@@ -17,6 +17,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
     split_geom: exact_core_eval::routes::ViewportGeometry,
     host_facts: Option<exact_core_data::host_facts::HostFacts>,
     kept_seed: Option<&exact_core_data::kept::KeptImage>,
+    carry: Option<&mut terminal_reload::CarrySeed<'_>>,
 ) -> Result<Session<DATA, SELECT>, String> {
     let p = &**plan;
     launchable(now_ms, links)?;
@@ -30,7 +31,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
         .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
     let insets = inputs.insets;
     let initial_env = inputs.layout_env;
-    let viewport_sample = initial_env.as_ref().map_or_else(
+    let mut viewport_sample = initial_env.as_ref().map_or_else(
         || exact_core_data::viewport::Sample {
             points,
             safe_area: [
@@ -43,6 +44,11 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
         },
         exact_core_data::viewport::Sample::from_env,
     );
+    viewport_sample.preferences = inputs.viewport_preferences;
+    let viewport_sample = viewport_sample.with_host_body(
+        crate::AdmissionHost::CURRENT.uikit_viewport(links.style_column),
+        inputs.body.points(),
+    );
     let mut session = Session {
         plan: plan.clone(),
         now_ms,
@@ -53,7 +59,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
             } else {
                 None
             },
-            links.styles.and_then(|s| s.named),
+            root_font::readers::<SELECT>(links, used),
         ),
         styles: None,
         state: MountedState::default(),
@@ -66,6 +72,9 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
         } else {
             enable(core, insets);
         }
+    }
+    if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
+        core.link_font_calculations(resolve, viewport_sample.points);
     }
     let driver = selection::build_layout_driver(
         p,
@@ -100,7 +109,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
             .map_err(crate::boot_refused)?;
         return Ok(session);
     }
-    stateful(
+    stateful::<DATA, SELECT, CARRY>(
         session,
         used,
         &order,
@@ -112,76 +121,14 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
         launch_rooted,
         split_geom,
         host_facts,
+        carry,
         kept_seed,
     )
 }
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
-    session: Session<DATA, SELECT>,
-    used: &crate::Counts,
-    order: &[exact_plan::NodesId],
-    marker: Option<(exact_plan::NodesId, usize)>,
-    layout: &[u8],
-    location: &str,
-    viewport_sample: exact_core_data::viewport::Sample,
-    links: crate::Links,
-    launch_rooted: Option<crate::LaunchRoute>,
-    split_geom: exact_core_eval::routes::ViewportGeometry,
-    host_facts: Option<exact_core_data::host_facts::HostFacts>,
-    kept_seed: Option<&exact_core_data::kept::KeptImage>,
-) -> Result<Session<DATA, SELECT>, String> {
-    stateful_inner::<DATA, SELECT, false>(
-        session,
-        used,
-        order,
-        marker,
-        layout,
-        location,
-        viewport_sample,
-        links,
-        launch_rooted,
-        split_geom,
-        host_facts,
-        None,
-        kept_seed,
-    )
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn stateful_with_carry<const DATA: bool, const SELECT: u32>(
-    session: Session<DATA, SELECT>,
-    used: &crate::Counts,
-    order: &[exact_plan::NodesId],
-    marker: Option<(exact_plan::NodesId, usize)>,
-    layout: &[u8],
-    location: &str,
-    viewport_sample: exact_core_data::viewport::Sample,
-    links: crate::Links,
-    carry: &mut terminal_reload::CarrySeed<'_>,
-) -> Result<Session<DATA, SELECT>, String> {
-    stateful_inner::<DATA, SELECT, true>(
-        session,
-        used,
-        order,
-        marker,
-        layout,
-        location,
-        viewport_sample,
-        links,
-        None,
-        exact_core_eval::routes::ViewportGeometry::default(),
-        None,
-        Some(carry),
-        None,
-    )
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
+fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     mut session: Session<DATA, SELECT>,
     used: &crate::Counts,
     order: &[exact_plan::NodesId],
@@ -224,13 +171,18 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     } else {
         Vec::new()
     };
+    let pages = if DATA && SELECT & crate::PAGINATED != 0 {
+        p.resource_pages.len()
+    } else {
+        0
+    };
     let resource_slots = if DATA {
-        p.resources.len() * 4 + failure_readers.len()
+        p.resources.len() * 4 + pages * exact_core_data::PAGE_CELLS + failure_readers.len()
     } else {
         0
     };
     let mutations = delivered::mutations::<DATA, SELECT>(p);
-    let (root_order, dependent_joins) = crate::code::derive_order::<DATA>(
+    let (root_order, dependent_joins) = crate::code::derive_order::<DATA, SELECT>(
         p,
         DATA && links.data.is_some_and(|d| d.members)
             && used.get("resources.each").is_some_and(|&n| n > 1),
@@ -286,7 +238,8 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         data.replace_host_facts(facts);
     }
     if CARRY {
-        if let Some(seed) = carry.as_deref() {
+        if let Some(seed) = carry.as_deref_mut() {
+            seed.boot_inits.reserve(p.slots.len());
             state.open_modals = terminal_reload::filter_open_modals(p, &seed.carry.open_modals);
             if DATA {
                 if let Some(book) = state.data.as_deref_mut() {
@@ -408,7 +361,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .map_err(|e| format!("{e:?}"))?;
     }
     if DATA {
-        data::sources(&mut state, core, mutations)?;
+        data::sources::<SELECT>(&mut state, core, pages, mutations)?;
     }
     let mut questions = BTreeMap::new();
     let eval_root_derive = |index: usize,
@@ -423,7 +376,15 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if row.unsettled {
             return Ok(());
         }
-        let derived = if let Some(slot) = direct(p.code(row.body), Opcode::LoadSlot).map(SlotsId) {
+        let derived = if let Some(slot) = direct(p.code(row.body), Opcode::LoadSlot)
+            .map(SlotsId)
+            .or_else(|| {
+                if SELECT & crate::PAGINATED != 0 {
+                    append::alias(p, index)
+                } else {
+                    None
+                }
+            }) {
             lower(p.code(row.body))?;
             let cell = core
                 .derive(Expr::Read(
@@ -434,15 +395,24 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 .map_err(|e| format!("{e:?}"))?;
             Derived {
                 slot,
-                alias: Some(cell),
+                alias: Some(
+                    if SELECT & crate::PAGINATED != 0 && slot.0 as usize >= p.slots.len() {
+                        Alias::Projection(cell)
+                    } else {
+                        Alias::Slot(cell)
+                    },
+                ),
             }
         } else {
             let name = p.str(row.name);
-            let body = lower(p.code(row.body))?;
+            let mut body = lower(p.code(row.body))?;
             let mut image = Image::<DATA>::new(state, changes);
             image.questions = Some(questions);
             if state.order_members {
                 image.deriving = index as u32;
+            }
+            if const { DATA && SELECT & crate::PAGINATED != 0 } {
+                append::lengths(p, p.code(row.body), &mut body, image.deriving);
             }
             let value =
                 evaluator(&body, p, &mut image).map_err(|e| format!("derive {name}: {e:?}"))?;
@@ -474,7 +444,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         for index in root_order {
             if DATA && index >= p.derives.len() {
                 let res_idx = index - p.derives.len();
-                data::boot_question(p, &mut state, &changes, &mut questions, res_idx)?;
+                data::boot_question::<SELECT>(p, &mut state, &changes, &mut questions, res_idx)?;
                 if let Some(kept) = kept_seed {
                     if let Some(exact_core_data::Question::Ask { args, .. }) =
                         questions.get(&res_idx)
@@ -532,7 +502,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             if DATA && index >= p.derives.len() {
                 let res = index - p.derives.len();
                 if guard_res.contains(&res) {
-                    data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                    data::boot_question::<SELECT>(p, &mut state, &changes, &mut questions, res)?;
                     if let Some(kept) = kept_seed {
                         if let Some(exact_core_data::Question::Ask { args, .. }) =
                             questions.get(&res)
@@ -568,7 +538,12 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     Opcode::LoadResource
                     | Opcode::PendingResource
                     | Opcode::FailedResource
-                    | Opcode::CurrentResource => !guard_res.contains(&(operand as usize)),
+                    | Opcode::CurrentResource
+                    | Opcode::HasMoreResource
+                    | Opcode::CappedResource
+                    | Opcode::PendingMoreResource
+                    | Opcode::FailedMoreResource
+                    | Opcode::FailureMoreResource => !guard_res.contains(&(operand as usize)),
                     _ => false,
                 };
                 if hits {
@@ -597,7 +572,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         for index in deferred_order {
             if DATA && index >= p.derives.len() {
                 let res = index - p.derives.len();
-                data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                data::boot_question::<SELECT>(p, &mut state, &changes, &mut questions, res)?;
                 if let Some(kept) = kept_seed {
                     if let Some(exact_core_data::Question::Ask { args, .. }) = questions.get(&res) {
                         if let Some(val) = kept.match_resource(p, res, args) {
@@ -645,6 +620,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         p,
         links.selected_columns::<SELECT>(),
         session.styles.as_ref().and_then(|s| s.paint()),
+        links.regions.and_then(|r| r.descriptions),
     );
     let mut region = if let Some((parent, cut)) = marker {
         let link = links
@@ -685,13 +661,12 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .kept
             .and_then(|k| Some((k, (k.rows)(program.as_ref())?)))
             .filter(|_| !windowed || direct);
-        let any_window = p.nodes.iter().enumerate().any(|(i, _)| {
-            let id = exact_plan::NodesId(i as u32);
-            crate::lists::enabled(p, id) && !(contextual && crate::lists::fallback_eager(p, id))
-        });
-        let windows = if const { SELECT & crate::WINDOWS != 0 } {
-            (any_window && !direct)
-                .then(|| Windows::new(p, state.graph.clock_source() + 1, window_link))
+        let windows = if const { SELECT & crate::WINDOWS != 0 } && !direct {
+            let regions: BTreeSet<_> = crate::lists::window_regions(p, contextual)
+                .map(|(i, _)| i)
+                .collect();
+            (!regions.is_empty())
+                .then(|| Windows::new(regions, state.graph.clock_source() + 1, window_link))
         } else {
             None
         };
@@ -703,6 +678,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             theme: state.theme,
             positions,
             member_questions: None,
+            page_append: None,
             publish: &publish_row,
             hook: None,
             enclosing: &[],
@@ -807,8 +783,11 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             if paint && crate::literal_value(p, &b).is_some() {
                 continue;
             }
-            let body = lower(p.code(b.expr))?;
+            let mut body = lower(p.code(b.expr))?;
             let mut image = Image::<DATA>::new(&state, &changes);
+            if const { DATA && SELECT & crate::PAGINATED != 0 } {
+                append::lengths(p, p.code(b.expr), &mut body, image.deriving);
+            }
             image.questions = Some(&questions);
             let value = match evaluator(&body, p, &mut image) {
                 Err(e) if e.refused() && field.unsets_on_refusal() => None,
@@ -826,7 +805,12 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         .styles
                         .ok_or("link the computed style")?
                         .prepare(p, &b, paint)
-                        .ok_or("unrepresented style alternative")?,
+                        .ok_or_else(|| {
+                            format!(
+                                "unrepresented style alternative for {}",
+                                crate::binding_name(&b)
+                            )
+                        })?,
                 )
             } else {
                 None
@@ -837,7 +821,12 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     }
     let mut boot_trap = None;
     let publish = |turn: &mut Turn<'_>| {
-        for cell in state.derives.iter().flatten().filter_map(|d| d.alias) {
+        for cell in state
+            .derives
+            .iter()
+            .flatten()
+            .filter_map(Derived::alias_cell)
+        {
             turn.retain(cell, RootKind::Settlement)?;
         }
         turn.execute_mounted(&layout, &table, VmBudget::default(), |turn, index, site| {
@@ -897,7 +886,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     owner = Some(site);
                 }
                 if index + 1 == *cut {
-                    (links.regions.ok_or(CoreFault::InvalidPlan)?.attach)(
+                    (links.regions.ok_or(CoreFault::InvalidPlan)?.tree.attach)(
                         turn,
                         owner.ok_or(CoreFault::InvalidPlan)?,
                     )?;
@@ -921,6 +910,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         theme: links.theme,
                         positions,
                         member_questions: None,
+                        page_append: None,
                         publish: &publish_row,
                         hook: None,
                         enclosing: &[],
@@ -947,7 +937,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     Box::new(list::forest::Payload { program, windows })
                 }
                 _ => {
-                    (region_links.reconcile)(
+                    (region_links.tree.reconcile)(
                         turn,
                         parent,
                         rows,
@@ -1018,7 +1008,14 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     if DATA && SELECT & delivered::DELIVERED != 0 {
         delivered::named(&mut state, p, links.property_mask);
     }
-    session.state = MountedState(Some(Box::new(state)));
+    session.state = if const { SELECT & crate::ROOT_FONT != 0 } {
+        let forward = links.property_mask & crate::CONTROLS != 0;
+        let font = crate::sets_root_font(used)
+            .then(|| root_font::RootFont::new(p, order, core.body_font(), forward));
+        MountedState(Some(Box::new((state, font))))
+    } else {
+        MountedState(Some(Box::new(state)))
+    };
     session.mounted = mounted;
     session.journal = once(journal);
     Ok(session)

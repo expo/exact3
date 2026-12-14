@@ -44,7 +44,7 @@ export function buildRequest(rest) {
   if (op === 'export-capsule' || op === 'export_capsule') return { op: 'export_capsule' };
   if (op === 'replay-capsule' || op === 'replay_capsule') {
     if (!a) throw new Error('replay-capsule requires base64 capsule bytes');
-    return { op: 'replay_capsule', capsule_b64: a };
+    return { op: 'replay_capsule', capsule_b64: a, ...(b !== undefined ? { baseline_capsule_b64: b } : {}) };
   }
   if (op === 'verify-held-save' || op === 'verify_held_save') {
     if (!a) throw new Error('verify-held-save requires base64 save bytes');

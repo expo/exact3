@@ -2,11 +2,10 @@
 //! own, and its end heard once.
 use crate::{Answered, Asked, MARK};
 use std::io::{BufRead, BufReader, Write};
-use std::net::Shutdown;
-use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc};
+
+mod input;
 
 /// What the session hears from a carrier.
 #[derive(Debug, PartialEq)]
@@ -22,8 +21,8 @@ pub enum Heard {
 /// A running carrier. Dropping it ends the process.
 pub struct Carrier {
     child: Child,
-    input: UnixStream,
-    ask: mpsc::Sender<Asked>,
+    input: Arc<input::Input>,
+    ask: Option<mpsc::Sender<Asked>>,
 }
 
 impl Carrier {
@@ -32,9 +31,8 @@ impl Carrier {
         mut command: Command,
         heard: impl Fn(Heard) + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        let (input, stdin) = UnixStream::pair().map_err(|e| e.to_string())?;
-        let mut writer = input.try_clone().map_err(|e| e.to_string())?;
-        command.stdin(OwnedFd::from(stdin)).stdout(Stdio::piped());
+        let (input, stdin) = input::pair().map_err(|e| e.to_string())?;
+        command.stdin(stdin).stdout(Stdio::piped());
         let mut child = command
             .spawn()
             .map_err(|e| format!("the carrier did not start: {e}"))?;
@@ -42,10 +40,13 @@ impl Carrier {
         let (ask, requests) = mpsc::channel::<Asked>();
         let heard = Arc::new(heard);
         let writing = heard.clone();
+        let input = Arc::new(input);
+        let writer = input.clone();
         std::thread::spawn(move || {
             for request in requests {
-                let line = serde_json::to_string(&request).expect("a call encodes");
-                if let Err(error) = writeln!(writer, "{line}").and_then(|()| writer.flush()) {
+                let mut line = serde_json::to_vec(&request).expect("a call encodes");
+                line.push(b'\n');
+                if let Err(error) = (&*writer).write_all(&line) {
                     writing(Heard::WriteFailed(format!(
                         "the carrier does not read: {error}"
                     )));
@@ -70,19 +71,27 @@ impl Carrier {
             }
             heard(Heard::Ended("its output closed".into()));
         });
-        Ok(Self { child, input, ask })
+        Ok(Self {
+            child,
+            input,
+            ask: Some(ask),
+        })
     }
 
     /// Queue a call on this carrier's writer without waiting for standard input.
     pub fn ask(&mut self, asked: &Asked) -> Result<(), String> {
         self.ask
+            .as_ref()
+            .ok_or("the carrier's writer has stopped")?
             .send(asked.clone())
             .map_err(|_| "the carrier's writer has stopped".into())
     }
 
     /// Stop the process while leaving the reader to report answers already written.
     pub fn interrupt(&mut self) {
-        let _ = self.input.shutdown(Shutdown::Write);
+        if self.ask.take().is_some() {
+            input::stop(&self.input);
+        }
         let _ = self.child.kill();
     }
 

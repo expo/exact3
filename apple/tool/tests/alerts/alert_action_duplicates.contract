@@ -1,0 +1,14 @@
+component App:
+  state choice = "none"
+  action pickCancel:
+    choice = "cancel"
+  action pickConfirm:
+    choice = "confirm"
+  view:
+    column width="100%" height="100%":
+      button "Open alert" commandfor="confirm-alert" command="show-modal" testId="open-alert" width=220 height=44
+      text `choice:${choice}` testId="alert-choice"
+      dialog id="confirm-alert" role="alertdialog" aria-label="Confirm action?":
+        text "This action cannot be undone."
+        button "Cancel" press=pickCancel commandfor="confirm-alert" command="close" testId="alert-cancel"
+        button "Confirm" press=pickConfirm commandfor="confirm-alert" command="close" destructive=true testId="alert-confirm"

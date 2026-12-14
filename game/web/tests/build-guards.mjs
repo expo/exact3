@@ -83,7 +83,12 @@ async function buildCase({ fault, removedGuard, record, allowance } = {}) {
     const module = join(dir, 'build.mjs');
     await writeFile(module, importsAt(source, resolve('game/web/build.mjs')));
     const args = [process.execPath, module, '--game', fault === 'history' ? 'plant-life' : dir, ...(fault === 'history' ? ['--development'] : record ? ['--record', '--toolchain', 'stable'] : ['--check']), ...(allowance ? ['--record-allowance', String(allowance.bytes), allowance.for] : [])];
-    const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GAME_WEB_DIST: join(dir, 'dist'), CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' } });
+    const env = { ...process.env, GAME_WEB_DIST: join(dir, 'dist'), CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' };
+    if (fault === 'webgpu') {
+      args.push('--webgpu', 'software');
+      env.CHROME = join(dir, 'missing-chromium');
+    }
+    const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', env });
     const watchdog = setTimeout(() => child.kill('SIGKILL'), 60000);
     const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     clearTimeout(watchdog);
@@ -138,9 +143,16 @@ export async function recordGuard() {
   };
   await accept();
   const allowance = { bytes: 98 * 1024, for: 'a seeded stable baseline over its tier' };
+  const blocked = await buildCase({ record: true, allowance, fault: 'webgpu' });
+  assert.notEqual(blocked.status, 0, 'a requested browser check must run');
+  assert.match(blocked.err, /CHROME names no browser/);
+  assert(!Object.hasOwn(blocked.records, blocked.key), 'a failed browser check must leave the byte records alone');
+  assert(blocked.afterLedger === blocked.beforeLedger, 'a failed browser check must leave the ledger alone');
   const allowed = await buildCase({ record: true, allowance });
   assert.equal(allowed.status, 0, allowed.err);
   assert.deepEqual(allowed.records[allowed.key].tierAllowance, allowance);
+  const reference = JSON.parse(allowed.afterLedger)[allowed.key];
+  assert(reference.total > 0 && !Object.hasOwn(reference, 'functions'), 'a successful recording keeps a compact ledger row');
   await assert.rejects(accept('ceiling'), /expected the first over-ceiling record to be refused/);
   console.log(JSON.stringify({ guard: 'initial record ceiling', removed: 'REFUSED', tierAllowance: 'retained in row' }));
 }

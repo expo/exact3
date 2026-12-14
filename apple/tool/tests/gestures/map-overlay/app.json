@@ -1,0 +1,5 @@
+{
+  "name": "MapOverlay",
+  "app": { "id": "dev.exact.mapoverlay", "name": "MapOverlay" },
+  "modules": ["landmark-map"]
+}

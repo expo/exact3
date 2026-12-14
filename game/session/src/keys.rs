@@ -5,6 +5,11 @@ use crate::Session;
 use exact_game_render_core::{PreparedKeys, ShaderKeys};
 
 impl<V: crate::ViewStorage> Session<V> {
+    /// The producer and generated line count of a refused WGSL module.
+    pub fn shader_origin(&self, source: &str) -> Option<(&'static str, usize)> {
+        self.renderer.as_ref()?.shader_origin(source)
+    }
+
     /// Has the renderer `make` gives the world record what selects each shader's
     /// text, for a host that will install the game's shader keys: one given the
     /// game's bundle. Refused once the world is made.

@@ -141,6 +141,7 @@ fn fragment_sources(
             | O::LoadItem
             | O::LoadBound
             | O::FailureResource
+            | O::FailureMoreResource
             | O::FailureMutation => (0, Some(FragmentSources::raw(true))),
             O::Number
             | O::Bool
@@ -150,6 +151,10 @@ fn fragment_sources(
             | O::PendingResource
             | O::FailedResource
             | O::CurrentResource
+            | O::HasMoreResource
+            | O::CappedResource
+            | O::FailedMoreResource
+            | O::PendingMoreResource
             | O::PendingMutation
             | O::FailedMutation => (0, Some(FragmentSources::default())),
             O::BindLocal => {
@@ -218,7 +223,7 @@ fn fragment_sources(
                 values.truncate(values.len().checked_sub(arity as usize)?);
                 (0, None)
             }
-            O::Jump | O::JumpIfNone | O::Refresh => (0, None),
+            O::Jump | O::JumpIfNone | O::Refresh | O::MoreResource | O::RetryResource => (0, None),
         };
         let first = values.len().checked_sub(arity)?;
         if let Some(result) = result {

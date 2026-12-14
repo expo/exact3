@@ -22,6 +22,7 @@ pub(crate) struct CompileCx<'a> {
     pub(crate) cache: Option<&'a mut SessionCache>,
     pub(crate) retention: Option<RetentionState>,
     pub(crate) verification_entry: Option<PathBuf>,
+    pub(crate) diagnostic_sources: Option<BTreeMap<PathBuf, Arc<str>>>,
 }
 
 impl<'a> CompileCx<'a> {

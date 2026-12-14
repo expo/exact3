@@ -57,6 +57,32 @@ fn refuse_unlinked_dialogs(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Fail closed (`P13`) when a non-product build lacks the dynamic-colour or colour-scope
+/// feature flags required by `plan`.
+#[cfg(not(exact_core_product))]
+pub fn check_colour_boot_admission(
+    plan: &exact_plan::Plan,
+    has_dynamic_colours: bool,
+    has_colour_scopes: bool,
+) -> Result<(), String> {
+    if !has_dynamic_colours && exact_core_link::plan_uses_colour_roles(plan) {
+        return Err(
+            "plan uses semantic colour roles or accent-color, which requires --cfg exact_dynamic_colours on android/hybrid"
+                .into(),
+        );
+    }
+    if !has_colour_scopes
+        && (exact_core_link::plan_uses_accent_color(plan)
+            || exact_core_link::plan_uses_color_scheme(plan))
+    {
+        return Err(
+            "plan uses accent-color or color-scheme scopes, which requires --cfg exact_native --cfg exact_scene_admission on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
@@ -68,29 +94,63 @@ pub(crate) fn boot_with_plan(
         .map_err(|e| e.to_string())?;
     #[cfg(not(exact_core_product))]
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    let engine = from_plan(&plan, session_id, platform, viewport)?;
+    Ok((engine, plan))
+}
+
+fn from_plan(
+    plan: &exact_plan::Plan,
+    session_id: u64,
+    platform: Box<dyn StyledPlatform>,
+    viewport: Viewport,
+) -> Result<CoreEngine, String> {
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
-    refuse_unlinked_images(&plan)?;
+    refuse_unlinked_images(plan)?;
     #[cfg(all(not(exact_core_product), not(exact_video)))]
-    refuse_unlinked_video(&plan)?;
+    refuse_unlinked_video(plan)?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
-    refuse_unlinked_dialogs(&plan)?;
-    let retained_plan = plan.clone();
+    refuse_unlinked_dialogs(plan)?;
+    #[cfg(all(not(exact_core_product), not(exact_vectors)))]
+    if exact_core_link::plan_uses_vectors(plan) {
+        return Err("inline SVG requires --cfg exact_vectors on Android".into());
+    }
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_transforms))))]
+    if exact_core_link::plan_uses_standalone_translate(plan) {
+        return Err(
+            "Android translations require --cfg exact_native --cfg exact_transforms".into(),
+        );
+    }
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_hrefs))))]
+    if exact_core_link::plan_uses_hrefs(plan) {
+        return Err("Android external links require --cfg exact_native --cfg exact_hrefs".into());
+    }
+    #[cfg(not(exact_core_product))]
+    check_colour_boot_admission(
+        plan,
+        cfg!(exact_dynamic_colours),
+        cfg!(all(exact_native, exact_scene_admission)),
+    )?;
     let host = HostInputs {
         viewport,
         platform,
         column: StyleColumn::Web,
     };
     #[cfg(exact_core_product)]
-    let mut engine = CoreEngine::product(plan, session_id, host, LINKS)?;
+    let mut engine = CoreEngine::product(plan.clone(), session_id, host, LINKS)?;
     #[cfg(not(exact_core_product))]
-    let mut engine = CoreEngine::new(plan, session_id, host)?;
+    let mut engine = CoreEngine::new(plan.clone(), session_id, host)?;
+    engine.set_native_button_sizing(true);
     engine.set_portable_symbols(true);
+    engine.set_back_to_first_tab(cfg!(feature = "back-to-first-tab"));
+    if exact_core_plan::back_guards_required(plan) {
+        engine.select_back_guards()?;
+    }
     #[cfg(exact_native)]
     {
         engine.install_field_policy();
         engine.install_field_submit();
     }
-    Ok((engine, retained_plan))
+    Ok(engine)
 }
 
 pub(crate) fn boot(
@@ -112,28 +172,69 @@ pub(crate) fn boot_in_app(
     viewport: Viewport,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<CoreEngine, String> {
-    #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
-    refuse_unlinked_images(app.plan())?;
-    #[cfg(all(not(exact_core_product), not(exact_video)))]
-    refuse_unlinked_video(app.plan())?;
-    #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
-    refuse_unlinked_dialogs(app.plan())?;
-    let host = HostInputs {
-        viewport,
-        platform,
-        column: StyleColumn::Web,
-    };
-    #[cfg(exact_core_product)]
-    let mut engine = CoreEngine::product(app.plan().clone(), session_id, host, LINKS)?;
-    #[cfg(not(exact_core_product))]
-    let mut engine = CoreEngine::new(app.plan().clone(), session_id, host)?;
-    engine.set_portable_symbols(true);
-    #[cfg(exact_native)]
-    {
-        engine.install_field_policy();
-        engine.install_field_submit();
-    }
+    let mut engine = from_plan(app.plan(), session_id, platform, viewport)?;
     engine.set_rooted(rooted);
     engine.attach_app(app, is_primary, wake);
     Ok(engine)
+}
+
+#[cfg(feature = "ibex-carrier")]
+pub(crate) fn open_ibc_carrier(
+    engine: &CoreEngine,
+    ibc: Option<Vec<u8>>,
+) -> Result<Option<exact_core_engine::ibex_carrier::IbexAppCarrier>, String> {
+    let needs_ibc = exact_core_plan::has_app_sources(engine.plan());
+    match ibc {
+        Some(bytes) if bytes.is_empty() => Err("empty app.ibc bytecode is not allowed".into()),
+        Some(bytes) => Ok(Some(
+            engine
+                .open_ibex_carrier(bytes, exact_js_api::EngineConfig::default())
+                .map_err(|e| format!("open_ibex_carrier: {e}"))?,
+        )),
+        None if needs_ibc => {
+            Err("plan declares app sources but app.ibc bytecode was not provided".into())
+        }
+        None => Ok(None),
+    }
+}
+
+#[cfg(not(feature = "ibex-carrier"))]
+pub(crate) fn refuse_unlinked_ibc(engine: &CoreEngine, ibc: Option<Vec<u8>>) -> Result<(), String> {
+    if ibc.is_some() {
+        return Err("app.ibc requires exact-android built with --features ibex-carrier".into());
+    }
+    if exact_core_plan::has_app_sources(engine.plan()) {
+        return Err(
+            "plan declares app sources and requires exact-android built with --features ibex-carrier"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ibex-carrier")]
+pub(crate) fn pump_loader_with_ibex<T: exact_loader::Transport>(
+    engine: &mut CoreEngine,
+    loader: &mut exact_loader::Loader<<CoreEngine as exact_engine_api::Engine>::Capability>,
+    transport: &mut T,
+    ibex: &mut Option<exact_core_engine::ibex_carrier::IbexAppCarrier>,
+    now_ms: u64,
+) {
+    const MAX_PUMP_ROUNDS: usize = 16;
+    for round in 0..MAX_PUMP_ROUNDS {
+        let _ = engine.sync_auth_fence();
+        let _ = loader.pump(engine, transport, now_ms);
+        let progressed = ibex.as_mut().is_some_and(|carrier| {
+            let (verdicts, fenced) =
+                exact_core_engine::ibex_carrier::drive_ibex_calls_with_fence(engine, carrier);
+            !verdicts.is_empty() || fenced
+        });
+        if !progressed {
+            break;
+        }
+        if round + 1 == MAX_PUMP_ROUNDS {
+            let _ = engine.sync_auth_fence();
+            let _ = loader.pump(engine, transport, now_ms);
+        }
+    }
 }

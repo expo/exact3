@@ -26,6 +26,8 @@ pub enum Notification {
 /// One atomic mailbox drain. A revision remains in flight until explicitly settled.
 pub struct Published<C> {
     pub revision: Result<Option<Revision>, String>,
+    /// Last input included in the take that produced this revision.
+    pub revision_through: Sequence,
     pub work: Vec<Work<C>>,
     pub cancelled: Vec<Ticket>,
     pub notifications: Vec<Notification>,
@@ -34,34 +36,104 @@ impl<C> Default for Published<C> {
     fn default() -> Self {
         Self {
             revision: Ok(None),
+            revision_through: 0,
             work: vec![],
             cancelled: vec![],
             notifications: vec![],
         }
     }
 }
+/// Window changes share the input queue so later events see the reported state.
+pub enum WindowEvent {
+    Page {
+        focused: bool,
+        kept: bool,
+        restores: u16,
+    },
+    ResizeWithInsets(Viewport, SafeAreaInsets),
+    #[cfg(exact_host_appkit)]
+    TextScale(f32),
+    PresentedDialogs(Vec<Node>),
+}
 enum Call<C> {
     Post(Event, Option<Arrival>),
+    ReservedScrollEnd(Event, Option<Arrival>),
     Deliver(C, Reply),
     Resize(Viewport),
+    Window(WindowEvent),
     Acknowledge(Acknowledgement),
     Refuse(Acknowledgement),
     Open(String),
     Sync(Question, mpsc::Sender<Result<Answered, Verdict>>),
     Turns(u64, mpsc::Sender<Vec<Turn>>),
 }
+#[derive(PartialEq)]
+enum Admission {
+    Synchronous,
+    Ordinary,
+    ReserveSettlement,
+    CoalesceScroll,
+    ScrollOrWake,
+}
+
+impl<C> Call<C> {
+    fn replaces_scroll(&self, tail: &Self) -> bool {
+        let (
+            Self::Post(Event::Observed { record: next, .. }, _),
+            Self::Post(Event::Observed { record: held, .. }, _),
+        ) = (self, tail)
+        else {
+            return false;
+        };
+        next.kind == Observed::Scroll as u32
+            && next.phase == Phase::Changed as u32
+            && held.kind == next.kind
+            && held.phase == next.phase
+            && held.session == next.session
+            && held.generation == next.generation
+            && held.node == next.node
+            && held.node_generation == next.node_generation
+            && held.revision <= next.revision
+    }
+}
+
 struct State<C> {
     queue: VecDeque<(Sequence, Call<C>)>,
     capacity: usize,
+    reserved_ends: usize,
     next: Sequence,
     active: Option<Sequence>,
+    in_turn: bool,
     stopping: bool,
     notified: bool,
     pending_revision: bool,
+    waiting_to_deliver: bool,
     url: Option<String>,
     published: Published<C>,
     #[cfg(test)]
     seed: tests::Seed,
+}
+impl<C> State<C> {
+    fn full(&self, reserve: bool) -> bool {
+        let reserved = usize::from(reserve) + usize::from(reserve && self.active.is_some());
+        let full = self.queue.len() - self.reserved_ends + reserved >= self.capacity;
+        #[cfg(test)]
+        let full = full && self.seed != tests::Seed::Unbounded;
+        full
+    }
+
+    fn push(&mut self, call: Call<C>, synchronous: bool) -> Sequence {
+        let sequence = if synchronous {
+            0
+        } else {
+            self.next += 1;
+            self.next
+        };
+        self.queue.push_back((sequence, call));
+        #[cfg(test)]
+        tests::after_enqueue(self);
+        sequence
+    }
 }
 struct Shared<C> {
     state: Mutex<State<C>>,
@@ -80,6 +152,30 @@ impl<C> Clone for Mailbox<C> {
     }
 }
 impl<C> Mailbox<C> {
+    /// A sibling window changed shared app state. Schedule a take on the owner
+    /// even when there are no input slots left. An unread frame keeps its turn.
+    pub fn request_revision(&self) {
+        let mut state = self.shared.state.lock().unwrap();
+        if !state.stopping {
+            state.pending_revision = true;
+            self.shared.ready.notify_one();
+        }
+    }
+
+    /// Check without waiting for execution. A take can still be publishing
+    /// after the last input left the queue, even for a sibling refresh.
+    pub fn is_settled(&self) -> bool {
+        let s = self.shared.state.lock().unwrap();
+        !s.stopping
+            && !s.in_turn
+            && s.queue.is_empty()
+            && !s.pending_revision
+            && !s.waiting_to_deliver
+            && matches!(s.published.revision, Ok(None))
+            && s.published.work.is_empty()
+            && s.published.cancelled.is_empty()
+    }
+
     /// Drain all availability and rearm the coalesced wake atomically.
     pub fn drain(&self) -> Published<C> {
         let mut s = self.shared.state.lock().unwrap();
@@ -105,6 +201,14 @@ impl<C> Mailbox<C> {
             self.shared.ready.notify_one();
         }
         revision
+    }
+    /// Poll both lists at the same instant so a cancellation cannot overtake its request.
+    pub fn take_requests(&self) -> (Vec<Work<C>>, Vec<Ticket>) {
+        let mut state = self.shared.state.lock().unwrap();
+        (
+            std::mem::take(&mut state.published.work),
+            std::mem::take(&mut state.published.cancelled),
+        )
     }
     pub fn take_work(&self) -> Vec<Work<C>> {
         std::mem::take(&mut self.shared.state.lock().unwrap().published.work)
@@ -139,7 +243,29 @@ where
         construct: impl FnOnce() -> E + Send + 'static,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
-        Self::start_worker(capacity, construct, wake, None, None)
+        Self::start_with_window_events(capacity, construct, wake, None)
+    }
+
+    /// Deliver window changes on the owning thread in the same FIFO as typing and opens.
+    pub fn start_with_window_events(
+        capacity: usize,
+        construct: impl FnOnce() -> E + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+        window: Option<fn(&mut E, WindowEvent) -> Verdict>,
+    ) -> std::io::Result<Self> {
+        Self::start_with_host(capacity, move |_| construct(), wake, window, |_| false)
+    }
+
+    /// Publish additional host output on the engine thread before each mailbox handover.
+    /// Return true when the output needs a host turn. It shares the mailbox's coalesced wake.
+    pub fn start_with_host(
+        capacity: usize,
+        construct: impl FnOnce(Mailbox<E::Capability>) -> E + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+        window: Option<fn(&mut E, WindowEvent) -> Verdict>,
+        output: impl Fn(&mut E) -> bool + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_worker(capacity, construct, wake, None, None, window, output)
     }
 
     /// Start a worker whose posts carry the host's clock reading at admission.
@@ -154,19 +280,23 @@ where
     ) -> std::io::Result<Self> {
         Self::start_worker(
             capacity,
-            construct,
+            move |_| construct(),
             wake,
             Some(Box::new(sample)),
             Some(post_at),
+            None,
+            |_| false,
         )
     }
 
     fn start_worker(
         capacity: usize,
-        construct: impl FnOnce() -> E + Send + 'static,
+        construct: impl FnOnce(Mailbox<E::Capability>) -> E + Send + 'static,
         wake: impl Fn() + Send + Sync + 'static,
         sample: Option<Box<dyn Fn() -> f64 + Send + Sync>>,
         post_at: Option<PostAt<E>>,
+        window: Option<fn(&mut E, WindowEvent) -> Verdict>,
+        output: impl Fn(&mut E) -> bool + Send + 'static,
     ) -> std::io::Result<Self> {
         if capacity == 0 {
             return Err(std::io::Error::new(
@@ -178,11 +308,14 @@ where
             state: Mutex::new(State {
                 queue: VecDeque::new(),
                 capacity,
+                reserved_ends: 0,
                 next: 0,
                 active: None,
+                in_turn: true,
                 stopping: false,
                 notified: false,
                 pending_revision: false,
+                waiting_to_deliver: false,
                 url: None,
                 published: Published::default(),
                 #[cfg(test)]
@@ -195,8 +328,12 @@ where
             .name("exact.engine".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut e = construct();
-                    publish(&thread, &mut e, None, &wake);
+                    let mut e = construct(Mailbox {
+                        shared: thread.clone(),
+                    });
+                    let publish =
+                        |e: &mut E, notification| publish(&thread, e, notification, &wake, &output);
+                    publish(&mut e, None);
                     loop {
                         let next = {
                             let mut s = thread.state.lock().unwrap();
@@ -209,7 +346,11 @@ where
                             if s.stopping {
                                 break;
                             }
+                            s.in_turn = true;
                             if let Some(item) = s.queue.pop_front() {
+                                if matches!(item.1, Call::ReservedScrollEnd(..)) {
+                                    s.reserved_ends -= 1;
+                                }
                                 s.active = (item.0 != 0).then_some(item.0);
                                 thread.ready.notify_all();
                                 Some(item)
@@ -219,11 +360,12 @@ where
                             }
                         };
                         let Some((sequence, call)) = next else {
-                            publish(&thread, &mut e, None, &wake);
+                            publish(&mut e, None);
                             continue;
                         };
                         let verdict = match call {
-                            Call::Post(event, arrival) => {
+                            Call::Post(event, arrival)
+                            | Call::ReservedScrollEnd(event, arrival) => {
                                 let v =
                                     e.post_worker(event, arrival).unwrap_or_else(|event| {
                                         match (arrival, post_at) {
@@ -242,33 +384,31 @@ where
                             }
                             Call::Deliver(c, r) => e.deliver(&c, r),
                             Call::Resize(v) => e.resize(v),
+                            Call::Window(event) => {
+                                window.map_or(Verdict::AppRefused, |apply| apply(&mut e, event))
+                            }
                             Call::Acknowledge(a) => e.acknowledge(a),
                             Call::Refuse(a) => e.refuse(a),
                             Call::Open(url) => {
                                 let result = e.open(&url);
                                 let opened = Notification::Opened { sequence, result };
-                                publish(&thread, &mut e, Some(opened), &wake);
+                                publish(&mut e, Some(opened));
                                 continue;
                             }
                             Call::Sync(q, answer) => {
                                 let result = e.sync(q);
-                                publish(&thread, &mut e, None, &wake);
+                                publish(&mut e, None);
                                 let _ = answer.send(result);
                                 continue;
                             }
                             Call::Turns(from, answer) => {
                                 let result = e.turns(from);
-                                publish(&thread, &mut e, None, &wake);
+                                publish(&mut e, None);
                                 let _ = answer.send(result);
                                 continue;
                             }
                         };
-                        publish(
-                            &thread,
-                            &mut e,
-                            Some(Notification::Verdict { sequence, verdict }),
-                            &wake,
-                        );
+                        publish(&mut e, Some(Notification::Verdict { sequence, verdict }));
                     }
                     while !e.retire_step() {
                         std::thread::yield_now();
@@ -306,9 +446,14 @@ where
     fn enqueue(
         &self,
         mut call: Call<E::Capability>,
-        synchronous: bool,
-        reserve: bool,
+        admission: Admission,
     ) -> Result<Sequence, Verdict> {
+        let synchronous = admission == Admission::Synchronous;
+        let scroll = matches!(
+            admission,
+            Admission::CoalesceScroll | Admission::ScrollOrWake
+        );
+        let reserve = scroll || admission == Admission::ReserveSettlement;
         let mut s = self.mailbox.shared.state.lock().unwrap();
         while synchronous && s.queue.len() >= s.capacity && !s.stopping {
             s = self.mailbox.shared.ready.wait(s).unwrap();
@@ -316,29 +461,48 @@ where
         if s.stopping {
             return Err(Verdict::Ended);
         }
-        let reserved = usize::from(reserve) + usize::from(reserve && s.active.is_some());
-        let full = s.queue.len() + reserved >= s.capacity;
-        #[cfg(test)]
-        let full = full && s.seed != tests::Seed::Unbounded;
-        if !synchronous && full {
-            return Err(Verdict::QueueFull);
+        let replace = scroll
+            && s.queue
+                .back()
+                .is_some_and(|(_, tail)| call.replaces_scroll(tail));
+        if !synchronous && !replace && s.full(reserve) {
+            // A resting offset cannot be superseded. Keep its sequence here so
+            // later presses and acknowledgements cannot pass it during a drain.
+            // The reserve is bounded to one queue's worth of completions.
+            call = match call {
+                Call::Post(event @ Event::Observed { record, .. }, arrival)
+                    if reserve
+                        && s.reserved_ends < s.capacity
+                        && record.kind == Observed::Scroll as u32
+                        && record.phase == Phase::Completed as u32 =>
+                {
+                    Call::ReservedScrollEnd(event, arrival)
+                }
+                _ => {
+                    if admission == Admission::ScrollOrWake && s.capacity > 1 {
+                        s.waiting_to_deliver = true;
+                    }
+                    return Err(Verdict::QueueFull);
+                }
+            };
         }
-        if let Call::Post(_, arrival) = &mut call {
+        if let Call::Post(_, arrival) | Call::ReservedScrollEnd(_, arrival) = &mut call {
             if let Some(sample) = &self.sample {
                 *arrival = Some(Arrival::try_from(sample()).map_err(|_| Verdict::AppRefused)?);
             }
         }
-        let sequence = if synchronous {
-            0
-        } else {
-            s.next += 1;
-            s.next
-        };
+        if replace {
+            // Only replace after validating the clock. The queued call already has a wake.
+            let (seq, tail) = s.queue.back_mut().unwrap();
+            *tail = call;
+            return Ok(*seq);
+        }
         #[cfg(test)]
         let seed = s.seed;
-        s.queue.push_back((sequence, call));
-        #[cfg(test)]
-        tests::after_enqueue(&mut s);
+        if matches!(call, Call::ReservedScrollEnd(..)) {
+            s.reserved_ends += 1;
+        }
+        let sequence = s.push(call, synchronous);
         self.mailbox.shared.ready.notify_one();
         drop(s);
         #[cfg(test)]
@@ -350,88 +514,110 @@ where
     /// Nonblocking admission. `QueueFull` enqueues nothing; retry after a host drain.
     /// The notification carries the eventual turn verdict, rather than `Queued`.
     pub fn post(&self, event: Event) -> Result<Sequence, Verdict> {
-        self.enqueue(Call::Post(event, None), false, false)
+        self.enqueue(Call::Post(event, None), Admission::Ordinary)
     }
     /// Admit input while reserving one queue slot for settlement, counting active work too.
     pub fn post_reserving_slot(&self, event: Event) -> Result<Sequence, Verdict> {
-        self.enqueue(Call::Post(event, None), false, true)
+        self.enqueue(Call::Post(event, None), Admission::ReserveSettlement)
     }
-    /// Admit a scroll observation while reserving queue capacity for settlement and coalescing
-    /// ONLY against a contiguous tail scroll observation for the same `(session, node, node_generation)`
-    /// (`LLP 1250.001` D2). Never reorders across an intervening non-scroll call.
+    /// Only the contiguous tail for the same scroll target may be replaced.
+    /// A completion keeps its own sequence even under pressure (LLP 1250.001 D2).
     pub fn post_scroll_coalesced(&self, event: Event) -> Result<Sequence, Verdict> {
-        if let Event::Observed { record, .. } = &event {
-            if record.kind == Observed::Scroll as u32 && record.phase == Phase::Changed as u32 {
-                let mut s = self.mailbox.shared.state.lock().unwrap();
-                if s.stopping {
-                    return Err(Verdict::Ended);
-                }
-                if let Some((
-                    seq,
-                    Call::Post(
-                        Event::Observed {
-                            record: tail,
-                            value: tail_val,
-                        },
-                        arrival,
-                    ),
-                )) = s.queue.back_mut()
-                {
-                    if tail.session == record.session
-                        && tail.node == record.node
-                        && tail.node_generation == record.node_generation
-                        && tail.kind == record.kind
-                        && tail.phase == record.phase
-                    {
-                        if let Event::Observed {
-                            record: new_rec,
-                            value: new_val,
-                        } = event
-                        {
-                            *tail = new_rec;
-                            *tail_val = new_val;
-                            if let Some(sample) = &self.sample {
-                                *arrival = Some(
-                                    Arrival::try_from(sample()).map_err(|_| Verdict::AppRefused)?,
-                                );
-                            }
-                            let seq = *seq;
-                            self.mailbox.shared.ready.notify_one();
-                            return Ok(seq);
-                        }
-                    }
-                }
-                drop(s);
-                return self.enqueue(Call::Post(event, None), false, true);
-            }
-        }
-        self.enqueue(Call::Post(event, None), false, true)
+        self.enqueue(Call::Post(event, None), Admission::CoalesceScroll)
+    }
+    /// Like post_scroll_coalesced, but on QueueFull wake the host to sample
+    /// the live view again when another input fits, even after a quiet turn.
+    pub fn post_scroll_or_wake(&self, event: Event) -> Result<Sequence, Verdict> {
+        self.enqueue(Call::Post(event, None), Admission::ScrollOrWake)
     }
     pub fn deliver(&self, capability: E::Capability, reply: Reply) -> Result<Sequence, Verdict> {
-        self.enqueue(Call::Deliver(capability, reply), false, false)
+        self.enqueue(Call::Deliver(capability, reply), Admission::Ordinary)
+    }
+    /// Move as many completed replies as fit without taking the settlement
+    /// slot. Drain the next wake and retry any remaining replies in order.
+    pub fn deliver_pending(
+        &self,
+        pending: &mut VecDeque<(E::Capability, Reply)>,
+    ) -> Result<(), Verdict> {
+        let mut s = self.mailbox.shared.state.lock().unwrap();
+        if s.stopping {
+            return Err(Verdict::Ended);
+        }
+        if s.capacity < 2 {
+            return Err(Verdict::QueueFull);
+        }
+        let before = pending.len();
+        while !pending.is_empty() && !s.full(true) {
+            let (capability, reply) = pending.pop_front().unwrap();
+            s.push(Call::Deliver(capability, reply), false);
+        }
+        s.waiting_to_deliver |= !pending.is_empty();
+        if pending.len() < before {
+            self.mailbox.shared.ready.notify_one();
+        }
+        Ok(())
+    }
+    pub fn set_window_page(
+        &self,
+        focused: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Result<Sequence, Verdict> {
+        self.enqueue(
+            Call::Window(WindowEvent::Page {
+                focused,
+                kept,
+                restores,
+            }),
+            Admission::Ordinary,
+        )
+    }
+    pub fn set_presented_dialogs(&self, open: Vec<Node>) -> Result<Sequence, Verdict> {
+        self.enqueue(
+            Call::Window(WindowEvent::PresentedDialogs(open)),
+            Admission::ReserveSettlement,
+        )
+    }
+    #[cfg(exact_host_appkit)]
+    pub fn set_text_scale(&self, scale: f32) -> Result<Sequence, Verdict> {
+        self.enqueue(
+            Call::Window(WindowEvent::TextScale(scale)),
+            Admission::ReserveSettlement,
+        )
+    }
+
+    pub fn resize_with_insets(
+        &self,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+    ) -> Result<Sequence, Verdict> {
+        self.enqueue(
+            Call::Window(WindowEvent::ResizeWithInsets(viewport, insets)),
+            Admission::ReserveSettlement,
+        )
     }
     pub fn resize(&self, viewport: Viewport) -> Result<Sequence, Verdict> {
-        self.enqueue(Call::Resize(viewport), false, false)
+        self.enqueue(Call::Resize(viewport), Admission::Ordinary)
     }
     pub fn acknowledge(&self, a: Acknowledgement) -> Result<Sequence, Verdict> {
-        self.enqueue(Call::Acknowledge(a), false, false)
+        self.enqueue(Call::Acknowledge(a), Admission::Ordinary)
     }
     pub fn refuse(&self, a: Acknowledgement) -> Result<Sequence, Verdict> {
-        self.enqueue(Call::Refuse(a), false, false)
+        self.enqueue(Call::Refuse(a), Admission::Ordinary)
     }
     pub fn open(&self, url: impl Into<String>) -> Result<Sequence, Verdict> {
-        self.enqueue(Call::Open(url.into()), false, false)
+        self.enqueue(Call::Open(url.into()), Admission::Ordinary)
     }
     /// Waits behind all earlier calls. Presenters must not call this on a thread that must stay live.
     pub fn sync(&self, question: Question) -> Result<Answered, Verdict> {
         let (tx, rx) = mpsc::channel();
-        self.enqueue(Call::Sync(question, tx), true, false)?;
+        self.enqueue(Call::Sync(question, tx), Admission::Synchronous)?;
         rx.recv().unwrap_or(Err(Verdict::Ended))
     }
     /// Waits behind all earlier calls. Presenters must not call this on a thread that must stay live.
     pub fn turns(&self, from: u64) -> Result<Vec<Turn>, Verdict> {
         let (tx, rx) = mpsc::channel();
-        self.enqueue(Call::Turns(from, tx), true, false)?;
+        self.enqueue(Call::Turns(from, tx), Admission::Synchronous)?;
         rx.recv().map_err(|_| Verdict::Ended)
     }
     /// Signal the worker thread to stop and wait until it has exited.
@@ -458,6 +644,7 @@ fn publish<E: Engine>(
     e: &mut E,
     notification: Option<Notification>,
     wake: &impl Fn(),
+    output: &impl Fn(&mut E) -> bool,
 ) {
     // Queued calls coalesce before a take; an unread handover keeps its slot and
     // marks pending_revision so draining the occupied slot wakes a deferred take.
@@ -466,18 +653,23 @@ fn publish<E: Engine>(
         if s.queue.is_empty() {
             if matches!(s.published.revision, Ok(None)) {
                 s.pending_revision = false;
-                true
+                Some(s.next)
             } else {
                 s.pending_revision = true;
-                false
+                None
             }
         } else {
-            false
+            None
         }
     };
-    let revision = if take { e.take_revision() } else { Ok(None) };
+    let revision = if take.is_some() {
+        e.take_revision()
+    } else {
+        Ok(None)
+    };
     let work = e.take_work();
     let cancelled = e.take_cancelled();
+    let host_output = output(e);
     let url = e.url();
     let actionable = match notification.as_ref() {
         Some(Notification::Verdict { verdict, .. }) => !matches!(
@@ -490,14 +682,24 @@ fn publish<E: Engine>(
     let mut s = shared.state.lock().unwrap();
     #[cfg(test)]
     let actionable = actionable && !tests::quiet_delay(s.seed, notification.as_ref());
-    let available =
-        !matches!(revision, Ok(None)) || !work.is_empty() || !cancelled.is_empty() || actionable;
+    s.active = None;
+    s.in_turn = false;
+    let retry = s.waiting_to_deliver && !s.full(true);
+    if retry {
+        s.waiting_to_deliver = false;
+    }
+    let available = retry
+        || !matches!(revision, Ok(None))
+        || !work.is_empty()
+        || !cancelled.is_empty()
+        || actionable
+        || host_output;
     #[cfg(test)]
     let available = available || tests::wake_on_acceptance(s.seed, notification.as_ref());
-    s.active = None;
     s.url = Some(url);
     if !matches!(revision, Ok(None)) {
         s.published.revision = revision;
+        s.published.revision_through = take.expect("only a take publishes a revision");
     }
     s.published.work.extend(work);
     s.published.cancelled.extend(cancelled);

@@ -22,25 +22,52 @@ class Node {
 
 let {html,steps,mutation,ids,replyBody} = JSON.parse(await Bun.stdin.text());
 if(typeof mutation==='number')html=seed(html,...seeds[mutation].slice(1));
-const root=new Node('body'),requests=[],pending=[];
+const root=new Node('body'), requests=[], pending=new Map(), releases=[], aborts=[];
+const indexed=steps.some(step=>step.deliver!==undefined);
+let turn=0;
 root.isConnected=true;
-const document={currentScript:null,createElement:tag=>new Node(tag),head:{insertAdjacentHTML(){}},addEventListener(){}};
+const document={body:root,currentScript:null,createElement:tag=>new Node(tag),head:{insertAdjacentHTML(){}},addEventListener(){}};
 const navigation={currentEntry:{key:'0',index:0,getState(){return this.state}},entries(){return[this.currentEntry]},updateCurrentEntry({state}){this.currentEntry.state=state},addEventListener(){}};
 const context=vm.createContext({structuredClone,navigation,URL,URLSearchParams,document,console,crypto,AbortController,Promise,queueMicrotask,setTimeout,clearTimeout,
-  location:{pathname:'/',search:'',hash:'',origin:'https://requests.example'},history:{state:null,replaceState(){},pushState(){}},addEventListener(){},performance,
-  fetch:(url,options)=>{requests.push({method:options.method,url,path:new URL(url).pathname,
-    headers:Object.fromEntries(options.headers.map(([n,v])=>[n.toLowerCase(),v])),body:options.body||''});
-    return new Promise(resolve=>pending.push(resolve));}});
+  location:{pathname:'/',search:'',hash:'',origin:'https://requests.example'},history:{state:null,replaceState(){},pushState(){}},addEventListener(){},removeEventListener(){},performance,
+  fetch:(url,options)=>{
+    const id=requests.length;
+    requests.push({method:options.method,url,path:new URL(url).pathname,
+      headers:Object.fromEntries(options.headers.map(([n,v])=>[n.toLowerCase(),v])),body:options.body||''});
+    releases.push(turn);
+    // Retain aborted requests to exercise a carrier that delivers late.
+    options.signal?.addEventListener('abort',()=>aborts.push([turn,id]),{once:true});
+    return new Promise((resolve,reject)=>pending.set(id,{resolve,reject}));
+  }});
 const find=id=>{let found;const walk=n=>{if(n.attrs['data-testid']===id)found=n;n.children.forEach(walk)};walk(root);return found;};
 const capture=()=>Object.fromEntries((ids??['draft','answer','reading','busy','broken','failure','saved']).map(id=>[id,find(id)?.textContent??'missing']));
-const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setTimeout(r,0));};
-for(const [,script]of html.matchAll(/<script>([\s\S]*?)<\/script>/g)){
+const settle=async()=>{
+  // Explicit deliveries finish in promise jobs before the next event loop turn.
+  if(indexed)return new Promise(setImmediate);
+  for(let i=0;i<4;i++)await new Promise(r=>setTimeout(r,0));
+};
+for(const [,script]of html.matchAll(/<script(?: data-exact-route-requests)?>([\s\S]*?)<\/script>/g)){
   document.currentScript={parentNode:root,parentElement:root,replaceWith(){this.parentElement=null;},remove(){this.parentElement=null;}};
   vm.runInContext(script,context);
 }
 document.currentScript=null;
 await settle();const frames=[capture()];
-for(const step of steps){if(step.press){const node=find(step.press);if(!node?.onclick)throw Error('missing handler '+step.press);node.onclick({stopPropagation(){},target:node});}
-else{if(pending.length!==1)throw Error('expected one pending request, got '+pending.length);pending.shift()({status:step.status??200,text:async()=>replyBody??JSON.stringify({data:{answer:{title:step.reply}}})});}
-await settle();frames.push(capture());}
-console.log(JSON.stringify({requests,frames,scans:context.scans,numberWrites:context.numberWrites}));
+for(const step of steps){
+  turn++;
+  if(step.press){
+    const node=find(step.press);
+    if(!node?.onclick)throw Error('missing handler '+step.press);
+    node.onclick({stopPropagation(){},target:node});
+  }else{
+    if(step.deliver===undefined&&pending.size!==1)throw Error('expected one pending request, got '+pending.size);
+    const id=step.deliver??pending.keys().next().value;
+    const entry=pending.get(id);
+    if(!entry)throw Error('missing request '+id+' at step '+turn);
+    pending.delete(id);
+    if(step.error)entry.reject(new Error(step.error));
+    else entry.resolve({status:step.status??200,text:async()=>replyBody??JSON.stringify(step.body??{data:{answer:{title:step.reply}}})});
+  }
+  await settle();
+  frames.push(capture());
+}
+console.log(JSON.stringify({requests,frames,releases,aborts,scans:context.scans,numberWrites:context.numberWrites}));

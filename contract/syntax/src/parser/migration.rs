@@ -3,6 +3,21 @@
 use super::*;
 use crate::migrate::Edit;
 
+/// Only type positions admit `option<T>`. In an expression, `option` can name a variable.
+pub(crate) fn shorten_optional_types(src: String) -> String {
+    if !src.contains("option") {
+        return src;
+    }
+    let (tokens, _) = Lexer::tokenize_recovering(&src, Span::point(1, 1));
+    let mut parser = Parser::for_file(tokens, &src);
+    parser.canonical_option_edits = Some(Vec::new());
+    let _ = parser.file_all_raw();
+    match parser.canonical_option_edits {
+        Some(edits) if !edits.is_empty() => crate::migrate::apply_edits(&src, edits),
+        _ => src,
+    }
+}
+
 impl<'src> Parser<'src> {
     pub(super) fn new(tokens: Vec<Token>) -> Self {
         Self {
@@ -27,6 +42,7 @@ impl<'src> Parser<'src> {
             in_block: false,
             retired: Vec::new(),
             edits: Vec::new(),
+            canonical_option_edits: None,
             recover: false,
             recovered: Vec::new(),
             hidden: Vec::new(),

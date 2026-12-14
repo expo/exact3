@@ -48,6 +48,8 @@ struct Devices {
     scroll: Option<Box<WheelTravel>>,
     focused: bool,
     wants_pointer: bool,
+    wants_wheel: bool,
+    wants_wheel_travel: bool,
 
     world: Lifetime,
     /// Where a contact the hub no longer holds is cancelled: the pointer last read
@@ -60,6 +62,13 @@ struct Devices {
 }
 
 impl Devices {
+    fn refresh_pointer_bindings(&mut self) {
+        let bindings = self.hub.bindings();
+        self.wants_pointer = bindings.wants_pointer(Player(0));
+        self.wants_wheel = self.wheel && bindings.wants_wheel(Player(0));
+        self.wants_wheel_travel = self.wheel && bindings.wants_wheel_travel(Player(0));
+    }
+
     fn seeded(&self, seed: Seed) -> bool {
         cfg!(debug_assertions) && self.seed == Some(seed)
     }
@@ -82,8 +91,12 @@ impl Devices {
             }
         }
     }
-    fn resume_controls(&mut self, at: Tick, held: Vec<Held>, admit: bool) {
+    fn resume_controls(&mut self, at: Tick, mut held: Vec<Held>) {
+        if self.seeded(Seed::ResumeKeepsActions) {
+            held.extend(self.held.iter().filter(|h| h.action().is_some()).cloned());
+        }
         self.reset_hub(at);
+        let from = self.out.len();
         let as_read = self.seeded(Seed::ContactResumedAsRead);
         let one = self.seeded(Seed::PadsResumedOnePlayer);
         for held in held {
@@ -99,22 +112,39 @@ impl Devices {
             }
             self.held.push(held);
             if let Some((id, raw)) = told {
-                let made = self.hub.raw(id, raw, at);
-                self.out.extend(made.into_iter().filter(|_| admit));
+                self.hub.raw_into(id, raw, at, &mut self.out);
+                // Only reconciliation may turn the restored levels into edges.
+                if !self.seeded(Seed::ResumeAdmits) {
+                    self.out.truncate(from);
+                }
             }
         }
     }
 
+    fn let_go(&mut self, player: Player, name: &str) {
+        self.hub.let_go(player, name);
+        self.held
+            .retain(|held| player != Player(0) || held.action().map(String::as_str) != Some(name));
+    }
+
     /// Admits at `at`, once, what takes the world (`Sim::holding`) to what the hub
     /// and the host's controls hold: a release, an axis's value, a contact's cancel
-    /// where the pointer was last read in its view. Nothing is pressed: what only
-    /// they hold, they let go of.
-    fn reconcile(&mut self, world: Vec<InputEvent>, at: Tick) {
-        let world = world.into_iter().filter(|e| e.at <= at);
-        let mut all: Vec<_> = world.map(|e| (false, e)).collect();
-        all.extend(self.hub.holding(at).into_iter().map(|e| (true, e)));
-        let actions = self.held.iter().filter_map(Held::action);
-        all.extend(actions.map(|n| (true, pressed(at, n))));
+    /// where the pointer was last read in its view. Only a current physical
+    /// sample can press an action missing from the save.
+    fn reconcile(&mut self, world: Vec<InputEvent>, at: Tick, physical: bool) {
+        let hub = self.hub.holding(at);
+        let mut all = Vec::with_capacity(world.len() + hub.len());
+        for event in world {
+            if event.at <= at {
+                all.push((false, event));
+            }
+        }
+        for event in hub {
+            all.push((true, event));
+        }
+        for name in self.held.iter().filter_map(Held::action) {
+            all.push((true, pressed(at, name)));
+        }
         exact_game_core::data::shared_sort_by(&mut all, |a, b| stream(&a.1).0.cmp(&stream(&b.1).0));
         use Seed::{ReconcilePresses as Presses, ReconcileSkipsAxes as Axes};
         let [presses, axes] = [Presses, Axes].map(|seed| self.seeded(seed));
@@ -126,11 +156,9 @@ impl Devices {
             let kind = match &events[0].1.kind {
                 _ if to.map(f32::to_bits) == value(false).map(f32::to_bits) => continue,
                 K::Pressed(n) | K::Released(n) if to[0] == 0.0 => K::Released(n.clone()),
-                K::Pressed(n) | K::Released(n) if presses => K::Pressed(n.clone()),
+                K::Pressed(n) | K::Released(n) if physical || presses => K::Pressed(n.clone()),
                 K::Pressed(n) | K::Released(n) => {
-                    self.hub.let_go(player, n);
-                    let ours = |held: &Held| player == Player(0) && held.action() == Some(n);
-                    self.held.retain(|held| !ours(held));
+                    self.let_go(player, n);
                     continue;
                 }
                 K::Axis(n, _) if !axes => K::Axis(n.clone(), to),
@@ -155,7 +183,7 @@ impl Devices {
 
     fn connect(&mut self, id: ConnectionId, device: Device, player: Player, at: Tick) {
         let joined = self.hub.join(id, device, Some(player), at);
-        joined.expect("each connection is joined once, in tick order");
+        joined.unwrap_or_else(|error| panic!("join each connection once in tick order: {error}"));
     }
 
     /// Keeps what a raw event of connection `id` leaves held, and gives the hub it.
@@ -238,7 +266,9 @@ impl Devices {
             };
             if !unheld {
                 self.held.retain(|h| !h.same(&held));
-                self.held.extend(down.then_some(held));
+                if down {
+                    self.held.push(held);
+                }
             }
             return;
         };
@@ -282,10 +312,7 @@ impl Devices {
                 let kept = self.seeded(Seed::LeftPadHeld);
                 self.held.retain(|h| kept || h.pad() != Some(index));
                 let released = self.hub.leave(pad(index), at).map_err(hub_refused)?;
-                let forgets = self.seeded(Seed::LeaveForgets);
-                let from = self.out.len();
-                self.out.extend(released.into_iter().filter(|_| !forgets));
-                self.arbitrate(from);
+                self.release(released, Seed::LeaveForgets);
                 return Ok(());
             }
             Pad::Button(button, down) => RawEvent::GamepadButton { button, down },
@@ -295,6 +322,14 @@ impl Devices {
         Ok(())
     }
 
+    fn release(&mut self, released: Vec<InputEvent>, skip: Seed) {
+        if !self.seeded(skip) {
+            let from = self.out.len();
+            self.out.extend(released);
+            self.arbitrate(from);
+        }
+    }
+
     /// A loss of focus releases everything held, the host's controls' actions
     /// among it, each once; the pads stay joined.
     fn focus(&mut self, focused: bool, at: Tick) {
@@ -302,7 +337,6 @@ impl Devices {
             return;
         }
         let from = self.out.len();
-        let pressed: Vec<_> = self.held.iter().filter_map(Held::action).cloned().collect();
         let ids = self.held.iter().filter_map(|h| match h {
             Held::Pad(i, _) => Some(pad(*i)),
             _ => None,
@@ -310,7 +344,7 @@ impl Devices {
         for id in [KEYS, MOUSE].into_iter().chain(ids) {
             self.out.extend(self.hub.lost(id, at));
         }
-        for name in pressed {
+        for name in self.held.iter().filter_map(Held::action) {
             let released = K::Released(name.clone());
             if !self.out[from..]
                 .iter()
@@ -345,12 +379,14 @@ pub(crate) fn installed<const WHEEL: bool>(bindings: Bindings, sim: &Sim) -> Box
         scroll: None,
         focused: true,
         wants_pointer: false,
+        wants_wheel: false,
+        wants_wheel_travel: false,
 
         pointers: vec![],
         due: true,
         seed: None,
     };
-    rules.wants_pointer = rules.hub.bindings().wants_pointer(Player(0));
+    rules.refresh_pointer_bindings();
     rules.reset_hub(sim.tick());
     Box::new(rules)
 }
@@ -485,23 +521,45 @@ impl<V: crate::ViewStorage> Session<V> {
     /// then, if the world is due, what reconciling it with the hub makes. While a tape
     /// supplies the world's inputs it admits nothing, and the world stays due.
     fn admit(&mut self) -> Result<(), Refusal> {
+        self.admit_controls(false)
+    }
+
+    fn admit_controls(&mut self, physical: bool) -> Result<(), Refusal> {
         if self.supplied && !self.seeded(Seed::SupplyReconciles) {
             self.rules()?.out.clear();
             return Ok(());
         }
+        let mut refused = None;
         loop {
             let mut out = std::mem::take(&mut self.rules()?.out);
             for event in out.drain(..) {
-                self.queue(event)?;
+                // A refused press must not claim the action in the hub or
+                // discard subsequent releases, including during a restore.
+                if let K::Pressed(name) = &event.kind {
+                    if let Err(error) = self.queue(event.clone()) {
+                        let rules = self.rules()?;
+                        rules.let_go(event.player, name);
+                        rules.held.retain(|h| h.kept(&rules.hub));
+                        refused.get_or_insert(error);
+                        continue;
+                    }
+                } else {
+                    self.queue(event)?;
+                }
                 self.nudged = true;
             }
             let (at, rules) = (self.stamp(), self.rules()?);
             rules.out = out;
             if !std::mem::take(&mut rules.due) {
-                return Ok(());
+                return refused.map_or(Ok(()), Err);
+            }
+            #[cfg(exact_game_two_contacts)]
+            {
+                let cancels = self.sim_mut().contact_cancellations();
+                self.rules()?.out.extend(cancels);
             }
             let world = self.sim.as_ref().expect("checked ready").holding();
-            self.rules()?.reconcile(world, at);
+            self.rules()?.reconcile(world, at, physical);
         }
     }
 
@@ -539,29 +597,63 @@ impl<V: crate::ViewStorage> Session<V> {
     #[inline(always)]
     pub fn device(&mut self, event: DeviceEvent) -> Result<(), Refusal> {
         match event {
-            DeviceEvent::Motion(v) => self.travel::<false>(v, 1.0),
-            DeviceEvent::Wheel(v) => self.travel::<true>(v, 1.0),
+            DeviceEvent::Motion(v) => self.travel::<false, false>(v, 1.0),
+            DeviceEvent::Wheel(v) => self.travel::<true, false>(v, 1.0),
             event => self.control(event),
         }
+    }
+
+    /// Hosts may first see a pad through a sample. A replacement can discard a
+    /// queued connection change, so use the session's current connections when
+    /// delivering the sample. Explicit device scripts still use strict `device`.
+    pub fn host_pad(&mut self, index: u32, event: Pad) -> Result<(), Refusal> {
+        self.healthy()?;
+        let joined = self.held().iter().any(|h| h.pad() == Some(index));
+        match event {
+            Pad::Joined(_) if joined => return Ok(()),
+            Pad::Left if !joined => return Ok(()),
+            Pad::Button(..) | Pad::Axis(..) if !joined => {
+                self.device(DeviceEvent::Pad(index, Pad::Joined(Player(0))))?;
+            }
+            _ => {}
+        }
+        self.device(DeviceEvent::Pad(index, event))
     }
 
     /// Admits physical wheel displacement against one line's distance. Refuses
     /// nonfinite travel and a nonpositive or nonfinite distance while captured.
     pub fn wheel_pixels(&mut self, delta: [f64; 2], distance: f64) -> Result<(), Refusal> {
-        self.travel::<true>(delta, distance)
+        self.travel::<true, false>(delta, distance)
     }
 
-    fn travel<const WHEEL: bool>(&mut self, delta: [f64; 2], distance: f64) -> Result<(), Refusal> {
+    /// Adds a host control's rightward and downward displacement to the
+    /// PointerMotion binding for this tick. It grants no mouse capture.
+    pub fn virtual_motion(&mut self, delta: [f64; 2]) -> Result<(), Refusal> {
+        self.travel::<false, true>(delta, 1.0)
+    }
+
+    fn travel<const WHEEL: bool, const VIRTUAL: bool>(
+        &mut self,
+        delta: [f64; 2],
+        distance: f64,
+    ) -> Result<(), Refusal> {
         call!(self, |s| {
             s.ready()?;
             s.run_resume_before_input()?;
-            if !s.supplied && !s.sim_mut().is_paused() && s.rules()?.locked {
+            if !s.supplied && !s.sim_mut().is_paused() {
                 let rules = s.rules()?;
+                if !(rules.locked || VIRTUAL && rules.focused && rules.wants_pointer) {
+                    return Ok(());
+                }
                 if WHEEL {
                     if !rules.wheel {
                         return Err(wheel_unavailable());
                     }
-                    rules.scroll.get_or_insert_default().add(delta, distance)?;
+                    rules.scroll.get_or_insert_default().add(
+                        delta,
+                        distance,
+                        rules.wants_wheel_travel,
+                    )?;
                 } else {
                     travel::checked(delta)?;
                     for (sum, value) in rules.motion.iter_mut().zip(delta) {
@@ -588,6 +680,19 @@ impl<V: crate::ViewStorage> Session<V> {
                 DeviceEvent::Button(button, down) => {
                     (MOUSE, RawEvent::PointerButton { button, down })
                 }
+                #[cfg(exact_game_two_contacts)]
+                DeviceEvent::Contact(slot, sample) => {
+                    if s.rules()?.focused && !s.supplied {
+                        let p = s.pointer(sample)?;
+                        s.queue(InputEvent {
+                            at,
+                            player: Player(0),
+                            kind: K::Contact(slot, p),
+                        })?;
+                        s.nudged = true;
+                    }
+                    return Ok(());
+                }
                 DeviceEvent::Pointer(pointer) => (MOUSE, RawEvent::Pointer(s.pointer(pointer)?)),
                 DeviceEvent::PointerLock(on) => {
                     let playing = !s.sim_mut().is_paused() && !s.supplied;
@@ -607,6 +712,11 @@ impl<V: crate::ViewStorage> Session<V> {
                         s.rules()?.locked = false;
                     }
                     s.rules()?.focus(focused, at);
+                    #[cfg(exact_game_two_contacts)]
+                    if !focused && !s.supplied {
+                        let cancels = s.sim_mut().contact_cancellations();
+                        s.rules()?.out.extend(cancels);
+                    }
                     return s.admit();
                 }
                 DeviceEvent::Pad(index, event) => {
@@ -701,15 +811,13 @@ impl<V: crate::ViewStorage> Session<V> {
                 }
                 hub_refused(error)
             })?;
-            rules.wants_pointer = rules.hub.bindings().wants_pointer(Player(0));
+            rules.refresh_pointer_bindings();
             if !rules.wants_pointer {
                 rules.withdraw();
             }
             rules.digest = data::digest(rules.hub.bindings());
             rules.held[0] = Held::Bindings(rules.digest);
-            let (dropped, from) = (rules.seeded(Seed::RebindDropsReleases), rules.out.len());
-            rules.out.extend(released.into_iter().filter(|_| !dropped));
-            rules.arbitrate(from);
+            rules.release(released, Seed::RebindDropsReleases);
             let (hub, axes) = (&rules.hub, rules.seeded(Seed::RebindKeepsAxes));
             let axis = |held: &Held| axes && matches!(held, Held::PadAxis(..));
             rules.held.retain(|held| held.kept(hub) || axis(held));
@@ -743,6 +851,16 @@ impl<V: crate::ViewStorage> Session<V> {
     /// the world holds is released, its contact cancelled where the data has it
     /// and its axes zeroed. Refuses contradictory data before changing anything.
     pub fn resume(&mut self, held: Vec<Held>) -> Result<(), Refusal> {
+        self.resume_controls(held, false)
+    }
+
+    /// Apply a fresh host sample across world replacement. Press only actions
+    /// absent from the saved world, even if several controls hold one action.
+    pub fn resume_physical(&mut self, held: Vec<Held>) -> Result<(), Refusal> {
+        self.resume_controls(held, true)
+    }
+
+    fn resume_controls(&mut self, held: Vec<Held>, physical: bool) -> Result<(), Refusal> {
         call!(self, |s| {
             s.ready()?;
             if !s.seeded(Seed::ResumeDataUnchecked) {
@@ -759,15 +877,11 @@ impl<V: crate::ViewStorage> Session<V> {
                 }
                 rules.restart(at);
             } else {
-                let admits = rules.seeded(Seed::ResumeAdmits);
-                let kept = rules.seeded(Seed::ResumeKeepsActions);
-                let stale = rules.held.iter().filter(|h| kept && h.action().is_some());
-                let held = held.into_iter().chain(stale.cloned().collect::<Vec<_>>());
-                rules.resume_controls(at, held.collect(), admits);
+                rules.resume_controls(at, held);
             }
             rules.due = true;
             s.withdraw_if_paused()?;
-            s.admit()
+            s.admit_controls(physical)
         })
     }
 }

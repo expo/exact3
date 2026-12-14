@@ -29,7 +29,7 @@ extension SessionView {
     case .ended, .cancelled:
       if heldKeys[key.keyCode] == id { heldKeys[key.keyCode] = nil }
     case .began, .changed:
-      guard views[id] === field, field.textInputIsEnabled, let snapshot, !snapshot.inert(id),
+      guard views[id] === field, field.textInputIsEnabled, let snapshot, !snapshot.fieldInert(id),
         let node = snapshot.node(id),
         node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
         let target = snapshot.nativeTarget(id)

@@ -303,7 +303,7 @@ test('covered request direct entries agree with live navigation', async () => {
     browser = await suiteBrowser(engine);
     const failures = [];
     for (const mode of ['release', 'dev']) {
-      const site = join(root, 'member-request-' + mode);
+      const site = join(root, 'member-request-direct-' + mode);
       const routes = await Bun.file(join(site, 'routes.json')).json();
       let seededAway;
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {

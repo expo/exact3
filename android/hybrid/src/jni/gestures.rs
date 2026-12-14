@@ -38,11 +38,15 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureRegisterDsl(
     handle: JLong,
     node_id: JLong,
     dsl: JString,
+    height_handle: JBoolean,
 ) -> JInt {
     if handle == 0 {
         return 0;
     }
     let session = &mut *(handle as *mut HybridGestureSession);
+    if height_handle != 0 {
+        return session.register_height_handle(node_id as u64) as JInt;
+    }
     let spec = read_jstring(env, dsl);
     session.register_dsl(node_id as u64, &spec) as JInt
 }
@@ -463,4 +467,36 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderStepAction(
         target_list_node as u64,
         now_s,
     ))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureSetScale(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node: JLong,
+    scale: JDouble,
+    curve: JInt,
+    duration: JDouble,
+    delay: JDouble,
+    stiffness: JDouble,
+    damping: JDouble,
+    mass: JDouble,
+    now: JDouble,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    session.set_scale(
+        node as u64,
+        scale,
+        curve,
+        duration,
+        delay,
+        stiffness,
+        damping,
+        mass,
+        now,
+    ) as JBoolean
 }

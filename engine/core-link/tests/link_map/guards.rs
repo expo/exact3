@@ -16,6 +16,27 @@ fn the_guards_block_is_held_only_where_it_is_selected() {
         0,
         "engine hello holds the guards block"
     );
+    let scope = &["exact_core_plan", "display_scope", "display_in_scope"];
+    let colour = product_in("exact-core-products", "adapter_colour", &[]);
+    let panel = PRODUCTS.iter().find(|p| p.name == "panel").unwrap();
+    let guarded = product("product_panel", &plan(panel.contract).encode());
+    assert_ne!(
+        guarded.family(scope),
+        0,
+        "panel lacks the display scope check"
+    );
+    assert_eq!(colour.family(scope), 0, "colour has no bound display");
+    // The route panel and virtualized list have keyed regions without component calls.
+    let list = product_in("exact-core-products", "adapter_list", &[]);
+    for (product, map) in [("panel", &guarded), ("list", &list)] {
+        for name in ["use_frames", "component_scopes", "reachable_outlets"] {
+            assert_eq!(
+                map.family(&["exact_core_regions", "template", "components", name]),
+                0,
+                "{product} holds the component frame lookup {name}"
+            );
+        }
+    }
     let style = PRODUCTS.iter().find(|p| p.name == "style").unwrap();
     let seeded = product("seed_style_guards", &plan(style.contract).encode());
     println!(

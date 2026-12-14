@@ -1,0 +1,114 @@
+// Shared geometry and chain readouts for Duo Lab's standalone fixtures (LLP 1123 §"Duo Lab"), which compile from
+// `apps/duo-lab/fixtures/` without importing outside their directory.
+
+shape SafeInsets
+  top: number
+  right: number
+  bottom: number
+  left: number
+shape SafeRect
+  x: number
+  y: number
+  width: number
+  height: number
+shape SafeObservations
+  safeArea: option<SafeInsets>
+shape BoxGeometry
+  available: bool
+  generation: number
+  frame: option<SafeRect>
+  observations: option<SafeObservations>
+shape ChainEntry
+  number: option<number>
+  relation: option<string>
+  kinds: string[]
+  frame: option<SafeRect>
+  insets: option<SafeInsets>
+shape OwnerChain
+  available: bool
+  generation: number
+  entries: option<ChainEntry[]>
+
+style Readout
+  font-variant-numeric="tabular-nums"
+  font-family="monospace"
+  font-size=13
+
+fn said(v: option<number>): string = match v { case some(n) => `${round(n * 10) / 10}`, case none => "unavailable" }
+fn agree(got: option<number>, want: option<number>): string = match got { case some(g) => match want { case some(w) => (max(g - w, w - g) <= 0.5 ? "holds" : "differs"), case none => "unavailable" }, case none => "unavailable" }
+fn atLeast(got: option<number>, want: option<number>): string = match got { case some(g) => match want { case some(w) => (g + 0.5 >= w ? "holds" : "differs"), case none => "unavailable" }, case none => "unavailable" }
+
+fn frameTop(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.y), case none => none }
+fn frameLeft(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.x), case none => none }
+fn frameRight(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.x + f.width), case none => none }
+fn frameBottom(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.y + f.height), case none => none }
+fn frameWidth(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.width), case none => none }
+fn frameHeight(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.height), case none => none }
+fn safe(g: BoxGeometry, edge: string): option<number> = match g.observations { case some(o) => match o.safeArea { case some(i) => some(edge == "top" ? i.top : edge == "right" ? i.right : edge == "bottom" ? i.bottom : i.left), case none => none }, case none => none }
+
+fn edgeOf(i: SafeInsets, edge: string): number = edge == "top" ? i.top : edge == "right" ? i.right : edge == "bottom" ? i.bottom : i.left
+fn entryInset(c: OwnerChain, number: number, edge: string): option<number> = match c.entries { case some(es) => match es.filter(e => match e.number { case some(n) => n == number, case none => false }).at(0) { case some(e) => match e.insets { case some(i) => some(edgeOf(i, edge)), case none => none }, case none => none }, case none => none }
+fn relationInset(c: OwnerChain, relation: string, edge: string): option<number> = match c.entries { case some(es) => match es.filter(e => match e.relation { case some(r) => r == relation, case none => false }).at(0) { case some(e) => match e.insets { case some(i) => some(edgeOf(i, edge)), case none => none }, case none => none }, case none => none }
+fn kindInset(c: OwnerChain, kind: string, edge: string): option<number> = match c.entries { case some(es) => match es.filter(e => e.kinds.includes(kind)).at(0) { case some(e) => match e.insets { case some(i) => some(edgeOf(i, edge)), case none => none }, case none => none }, case none => none }
+fn kindNumber(c: OwnerChain, kind: string): string = match c.entries { case some(es) => match es.filter(e => e.kinds.includes(kind)).at(0) { case some(e) => said(e.number), case none => "none" }, case none => "unavailable" }
+fn band(c: OwnerChain, edge: string): option<number> = entryInset(c, 1, edge)
+fn minus(a: option<number>, b: option<number>): option<number> = match a { case some(x) => match b { case some(y) => some(x - y), case none => none }, case none => none }
+
+fn insetsSaid(c: OwnerChain, number: number): string = `top ${said(entryInset(c, number, "top"))}, right ${said(entryInset(c, number, "right"))}, bottom ${said(entryInset(c, number, "bottom"))}, left ${said(entryInset(c, number, "left"))}`
+fn relationSaid(c: OwnerChain, relation: string): string = `top ${said(relationInset(c, relation, "top"))}, right ${said(relationInset(c, relation, "right"))}, bottom ${said(relationInset(c, relation, "bottom"))}, left ${said(relationInset(c, relation, "left"))}`
+fn kindSaid(c: OwnerChain, kind: string): string = `top ${said(kindInset(c, kind, "top"))}, right ${said(kindInset(c, kind, "right"))}, bottom ${said(kindInset(c, kind, "bottom"))}, left ${said(kindInset(c, kind, "left"))}`
+fn frameSaid(g: BoxGeometry): string = match g.frame { case some(f) => `x ${said(some(f.x))}, y ${said(some(f.y))}, ${said(some(f.width))} × ${said(some(f.height))}`, case none => "unavailable" }
+fn allocationWidth(c: OwnerChain): option<number> = match c.entries { case some(es) => match es.filter(e => match e.number { case some(n) => n == 1, case none => false }).at(0) { case some(e) => match e.frame { case some(f) => some(f.width), case none => none }, case none => none }, case none => none }
+fn allocationHeight(c: OwnerChain): option<number> = match c.entries { case some(es) => match es.filter(e => match e.number { case some(n) => n == 1, case none => false }).at(0) { case some(e) => match e.frame { case some(f) => some(f.height), case none => none }, case none => none }, case none => none }
+
+component Expect
+  props
+    id: string
+    says: string
+    got: option<number>
+    want: option<number>
+  view
+    column gap=2 padding-top=6 padding-bottom=6 testId=id
+      text says
+      row gap=8 align-items="baseline"
+        text agree(got, want) font-weight=600 testId=`${id}-verdict`
+        text `read ${said(got)}, expected ${said(want)}` class=Readout testId=`${id}-read`
+
+component ExpectAtLeast
+  props
+    id: string
+    says: string
+    got: option<number>
+    want: option<number>
+  view
+    column gap=2 padding-top=6 padding-bottom=6 testId=id
+      text says
+      row gap=8 align-items="baseline"
+        text atLeast(got, want) font-weight=600 testId=`${id}-verdict`
+        text `read ${said(got)}, expected at least ${said(want)}` class=Readout testId=`${id}-read`
+
+component Reading
+  props
+    id: string
+    label: string
+    value: string
+  view
+    row gap=8 align-items="baseline" padding-top=2 padding-bottom=2
+      text label
+      text value class=Readout testId=id
+
+component ContentRoot
+  props
+    id: string
+    name: string
+  resource root = exactGeometry(id) as shape BoxGeometry
+  resource chain = exactNativeChain(id) as shape OwnerChain
+  view
+    column testId=`${name}-content-root`
+      Reading(id=`${name}-band`, label="Band", value=insetsSaid(chain, 1))
+      Reading(id=`${name}-allocation`, label="Allocation", value=`${said(allocationWidth(chain))} × ${said(allocationHeight(chain))}`)
+      Reading(id=`${name}-root-frame`, label="Root box", value=frameSaid(root))
+      Expect(id=`${name}-root-top`, says="The root box starts at the band's top edge", got=frameTop(root), want=band(chain, "top"))
+      Expect(id=`${name}-root-left`, says="and at its left edge", got=frameLeft(root), want=band(chain, "left"))
+      Expect(id=`${name}-root-right`, says="It ends at the band's right edge", got=frameRight(root), want=minus(allocationWidth(chain), band(chain, "right")))
+      Expect(id=`${name}-root-bottom`, says="and at its bottom edge", got=frameBottom(root), want=minus(allocationHeight(chain), band(chain, "bottom")))

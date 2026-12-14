@@ -1,10 +1,11 @@
 //! A keyed region that is the root's only content, rendered and kept one occurrence at a
 //! time (LLP 1190 C9.2). Each occurrence keeps the item it rendered, the cells it read,
 //! the bytes it charged and its rows' slots. A turn renders the occurrences whose reads,
-//! item or local state changed and places only their rows; an unchanged occurrence keeps
-//! its rows, bindings and receipt, and is not visited. A keyed region that is a node's
-//! only content inside an occurrence is kept the same way, with the frames that enclose
-//! it, so that a change it alone reads renders only its own changed occurrences.
+//! item or local state changed and places only their rows. Other occurrences keep their
+//! rows, bindings and receipts. A nested keyed region that is a node's only content can
+//! replay its enclosing items independently, including in a caller's slot fill. Ordinary
+//! rows that need a panel gate or a component call render with their parent. List
+//! windows render separately.
 use super::*;
 pub(in crate::state) mod readers;
 #[cfg(exact_core_no_std)]
@@ -121,6 +122,7 @@ pub(crate) struct Program<'a> {
         &'a dyn exact_core_data::Book,
         &'a BTreeMap<usize, exact_core_data::Question>,
     )>,
+    pub page_append: Option<append::Link>,
     pub theme: Option<crate::ThemeLink>,
     /// Some body of the plan reads an occurrence's index.
     pub positions: bool,
@@ -261,8 +263,8 @@ struct Nest<'a> {
     nest: bool,
 }
 impl Sole for Nest<'_> {
-    fn keeps(&self, _: &Plan, region: u32, inside_gate: bool) -> bool {
-        self.nest && !inside_gate || self.keeps_window(region)
+    fn keeps(&self, _: &Plan, region: u32, needs_parent: bool) -> bool {
+        self.nest && !needs_parent || self.keeps_window(region)
     }
 
     fn keeps_window(&self, region: u32) -> bool {
@@ -274,6 +276,7 @@ impl Sole for Nest<'_> {
     fn tracks_owned(&self) -> bool {
         false
     }
+    fn entered_fill(&self) {}
     fn panel_facts(&mut self, _: Box<dyn Any>) {}
     fn collects_panel_facts(&self) -> bool {
         false
@@ -493,9 +496,7 @@ impl Program<'_> {
         positions: bool,
     ) -> Result<(Vec<Node<Value>>, Rows), Trap> {
         let (region, path, context) = at;
-        let (items, subject) = reading(scope, |scope| {
-            (self.links.occurrences)(self.program, p, region, scope, &Fresh)
-        })?;
+        let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &Fresh))?;
         let mut rows = Rows {
             region,
             path: path.into(),
@@ -560,29 +561,6 @@ impl Recurring<'_> {
     fn visit(&self) {
         #[cfg(debug_assertions)]
         self.1.set(self.1.get() + 1);
-    }
-}
-impl exact_core_regions::template::Kept for Recurring<'_> {
-    /// Reads the occurrence `stands` read at the same index, so it counts no visit.
-    fn identity(&self, index: usize, key: &Value) -> Option<String> {
-        let k = self.0.kept.get(index)?;
-        equivalent(&k.key, key).then(|| k.identity.clone())
-    }
-    fn stands(&self, index: usize, item: &Value) -> Option<usize> {
-        let k = self.0.kept.get(index)?;
-        self.visit();
-        (k.own && identical(&k.item, item)).then_some(k.key_bytes)
-    }
-    fn at(&self, index: usize) -> &str {
-        self.visit();
-        &self.0.kept[index].identity
-    }
-    fn unique_len(&self) -> Option<usize> {
-        (!self.0.duplicates && self.0.width == Some(1) && !self.0.positions)
-            .then_some(self.0.kept.len())
-    }
-    fn identity_index(&self, id: &str) -> Option<usize> {
-        self.0.at.get(id).copied()
     }
 }
 
@@ -925,7 +903,7 @@ impl Rows {
             }
             let kept = Recurring(self, Default::default());
             let (items, subject) = reading(scope, |scope| {
-                (program.links.occurrences)(program.program, p, self.region, scope, &kept)
+                program.occurrences(p, self.region, scope, &kept)
             })?;
             patch.subject = Some(subject);
             turn.table_work().count(|c| {

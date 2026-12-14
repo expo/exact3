@@ -34,6 +34,8 @@ pub enum AttrTarget {
     /// `metadata=MediaMetadata(…)` on `audio` or `video`: four string props,
     /// one a field (LLP 1098 D1).
     MediaMetadata,
+    /// A draggable link's public and local representations (LLP 1263.003 D1).
+    DataTransfer,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -436,6 +438,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         return Some(target);
     }
     Some(match name {
+        "-exact-lift-shape" => AttrTarget::Prop(PropId::LiftInset),
+        "-exact-lift-background" => AttrTarget::Prop(PropId::LiftBackground),
+        "-exact-safe-area-extend" => AttrTarget::Prop(PropId::SafeAreaExtend),
         "datetime" => AttrTarget::Prop(PropId::Datetime),
         "format" => AttrTarget::Prop(PropId::TimeFormat),
         "start" => AttrTarget::Prop(PropId::Start),
@@ -468,6 +473,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // the six actions by `setActionHandler`'s names, and the seconds a
         // seek moves when the platform gives none.
         "metadata" => AttrTarget::MediaMetadata,
+        "dataTransfer" => AttrTarget::DataTransfer,
         "decorations" => AttrTarget::Prop(PropId::Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
         // lowerer's `bind_atoms` and `bind_atom_faces` read them first).
@@ -524,19 +530,18 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "pointerdown" => AttrTarget::Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => AttrTarget::Handler("pointerup"),
         "pointermove" => AttrTarget::Handler("pointermove"), // LLP 1056 §3 stage 3
-        // DOM's `beforeunload`: the window is closing or the app quitting; an action that
-        // calls `preventDefault()` keeps it.
         "beforeunload" => AttrTarget::Handler("beforeunload"),
-        // @ref LLP 1125 D8 — `MIDIInput`'s event: every mounted element that
-        // declares it hears each message from an input its `midiinputs` lists.
+        // @ref LLP 1125 D8 — Each mounted listener receives messages from its listed inputs.
         "midimessage" => AttrTarget::Handler("midimessage"),
         "midiinputs" => AttrTarget::Prop(p("midiInputs")),
-        // DOM's `wheel`, `drop` of files, and the `dragenter` and `dragleave` of a file
-        // drag over the node.
+        "dropAccept" | "dropReject" => AttrTarget::Prop(p(name)),
         "wheel" => AttrTarget::Handler("wheel"),
         "drop" => AttrTarget::Handler("drop"),
         "dragenter" => AttrTarget::Handler("dragenter"),
+        "dragover" => AttrTarget::Handler("dragover"),
         "dragleave" => AttrTarget::Handler("dragleave"),
+        "dragstart" => AttrTarget::Handler("dragstart"),
+        "dragend" => AttrTarget::Handler("dragend"),
         // A press on an inline atom (LLP 1045.000 D7).
         "atompress" => AttrTarget::Handler("atompress"),
         "copy" => AttrTarget::Handler("copy"),
@@ -556,6 +561,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "scrolldragstart" => AttrTarget::Handler("scrolldragstart"),
         "scrolldragend" => AttrTarget::Handler("scrolldragend"),
         "pan" => AttrTarget::Handler("pan"),
+        "pancancel" => AttrTarget::Handler("pancancel"),
         "panrelease" => AttrTarget::Handler("panrelease"),
         "navigate" => AttrTarget::Handler("navigate"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
@@ -574,6 +580,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "userpromptopened" => AttrTarget::Handler("userpromptopened"),
         "detentrelease" => AttrTarget::Handler("detentrelease"),
         "longpress" => AttrTarget::Handler("longpress"),
+        "keyboardgeometrychange" => AttrTarget::Handler("keyboardgeometrychange"),
         "heightrelease" => AttrTarget::Handler("heightrelease"),
         "transformgeometry" => AttrTarget::Handler("transformgeometry"),
         "transformrelease" => AttrTarget::Handler("transformrelease"),
@@ -645,6 +652,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationSource" | "sharedElement" => AttrTarget::Prop(p(name)),
         // @ref LLP 1075.003 §3.5 — the route's content scroll view, by HTML id.
         "navigationScroll" => AttrTarget::Prop(p("navigationScroll")),
+        "searchResultsPlacement" => AttrTarget::Prop(p("searchResultsPlacement")),
         // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
         "navigationSplit" => AttrTarget::Prop(p("navigationSplit")),
         // @ref LLP 1075.003.000 — the node the app's native code receives.
@@ -698,6 +706,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocapitalize" => AttrTarget::Prop(p("autocapitalize")),
         "autocorrect" => AttrTarget::Prop(p("autocorrect")),
         "spellcheck" => AttrTarget::Prop(p("spellcheck")),
+        "-exact-smart-quotes" => AttrTarget::Prop(PropId::SmartQuotes),
+        "-exact-smart-dashes" => AttrTarget::Prop(PropId::SmartDashes),
+        "-exact-text-replacement" => AttrTarget::Prop(PropId::TextReplacement),
         // The viewport meta's `viewport-fit=cover`, read from the first root
         // (LLP 1008 §9): the layout viewport becomes the whole screen and
         // `env(safe-area-inset-*)` lengths carry the insets.
@@ -748,7 +759,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "keyboardDismissMode" => AttrTarget::Prop(p("keyboardDismissMode")),
         // @ref LLP 1077 D12 — what a discrete symbol effect plays on.
         "symbolEffectValue" => AttrTarget::Prop(p("symbolEffectValue")),
-        "href" | "target" => AttrTarget::Prop(p(name)),
+        "href" | "target" | "springload" | "draggable" => AttrTarget::Prop(p(name)),
         "disabled" => AttrTarget::Prop(p("disabled")),
         "inert" => AttrTarget::Prop(p("inert")),
         "readonly" => AttrTarget::InvertedBoolProp(p("editable")),

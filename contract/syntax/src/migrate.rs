@@ -22,48 +22,57 @@ impl Edit {
 }
 
 /// Rewrite retired spellings, including Contract Slate v1 declarations/operators and
-/// press paints moved into an active part. Other syntax errors refuse the migration
+/// literal list projections and press paints moved into an active part. Other syntax errors refuse the migration
 /// without changing the source.
 pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
-    let (parsed, edits) = crate::parser::parsed_with_edits(src, 0);
-    let mut after = if let Err(partial) = parsed {
-        let has_slate_legacy = partial.errors.iter().any(|e| is_slate_legacy(e.id));
-        if has_slate_legacy {
-            let slate = crate::fmt_slate::migrate_to_slate(src)?;
-            let (parsed2, edits2) = crate::parser::parsed_with_edits(&slate, 0);
-            if let Err(partial2) = parsed2 {
-                let errors: Vec<_> = partial2
-                    .errors
-                    .into_iter()
-                    .filter(|e| !is_retired(e.id))
-                    .collect();
-                if !errors.is_empty() {
-                    return Err(errors);
-                }
-            }
-            apply_edits(&slate, edits2)
-        } else {
-            let errors: Vec<_> = partial
-                .errors
-                .into_iter()
-                .filter(|e| !is_retired(e.id))
-                .collect();
-            if !errors.is_empty() {
-                return Err(errors);
-            }
-            apply_edits(src, edits)
-        }
+    let (mut parsed, mut edits) = crate::parser::parsed_with_edits(src, 0);
+    let needs_slate = parsed
+        .as_ref()
+        .is_err_and(|p| p.errors.iter().any(|e| is_slate_legacy(e.id)));
+    let slate;
+    let source = if needs_slate {
+        slate = crate::fmt_slate::rewrite_legacy(src);
+        (parsed, edits) = crate::parser::parsed_with_edits(&slate, 0);
+        slate.as_str()
     } else {
-        apply_edits(src, edits)
+        src
     };
-    // Finish expression repairs before moving their source into state parts.
-    let file = crate::parse(&after).map_err(|e| vec![e])?;
-    after = press::rewrite(&after, &file)?;
+    if let Err(mut partial) = parsed {
+        partial.errors.retain(|e| !is_retired(e.id));
+        if !partial.errors.is_empty() {
+            if needs_slate {
+                crate::fmt_slate::authored_errors(src, &mut partial.errors);
+            }
+            return Err(partial.errors);
+        }
+    }
+    let mut repairs = crate::fmt_slate::Boundaries::default();
+    let corrected = apply_edits_with(source, edits, |out, input| repairs.mark(out, input));
+    let authored = |mut errors: Vec<SyntaxError>| {
+        if corrected != source {
+            repairs.restore_errors(source, &corrected, &mut errors);
+        }
+        if needs_slate {
+            crate::fmt_slate::authored_errors(src, &mut errors);
+        }
+        errors
+    };
+    // A press conflict names its declaration before canonical formatting moves it.
+    let file = crate::parse(&corrected).map_err(|e| authored(vec![e]))?;
+    let after = press::rewrite(&corrected, &file).map_err(authored)?;
+    if needs_slate {
+        return crate::fmt::format(&crate::parser::shorten_optional_types(after))
+            .map_err(|e| vec![e]);
+    }
     crate::parse(&after).map_err(|e| vec![e])?;
     Ok(after)
 }
 
-fn apply_edits(src: &str, edits: Vec<Edit>) -> String {
+pub(crate) fn apply_edits(src: &str, edits: Vec<Edit>) -> String {
+    apply_edits_with(src, edits, |_, _| {})
+}
+
+fn apply_edits_with(src: &str, edits: Vec<Edit>, mut boundary: impl FnMut(usize, usize)) -> String {
     if edits.is_empty() {
         return src.to_string();
     }
@@ -77,14 +86,22 @@ fn apply_edits(src: &str, edits: Vec<Edit>) -> String {
         .map(|e| (offset(e.start, false), offset(e.end, true), e.text))
         .collect();
     edits.sort_by_key(|(start, end, _)| (*start, *end));
-    let mut after = src.to_string();
-    for (start, end, text) in edits.into_iter().rev() {
-        after.replace_range(start..end, &text);
+    let mut after = String::with_capacity(src.len());
+    let mut copied = 0;
+    boundary(0, 0);
+    for (start, end, text) in edits {
+        after.push_str(&src[copied..start]);
+        boundary(after.len(), start);
+        after.push_str(&text);
+        boundary(after.len(), end);
+        copied = end;
     }
+    after.push_str(&src[copied..]);
+    boundary(after.len(), src.len());
     after
 }
 
-/// Whether a diagnostic names a pre-Slate spelling repaired by `migrate_to_slate`.
+/// Whether a diagnostic requires a Slate declaration or token rewrite.
 pub fn is_slate_legacy(id: &str) -> bool {
     matches!(
         id,
@@ -126,6 +143,10 @@ pub fn retired_edits(src: &str) -> Vec<(usize, usize, String)> {
 pub fn is_retired(id: &str) -> bool {
     matches!(
         id,
-        "syntax-list-type" | "syntax-method-form" | "syntax-view-keyword" | "syntax-else-keyword"
+        "syntax-list-type"
+            | "syntax-method-form"
+            | "syntax-view-keyword"
+            | "syntax-else-keyword"
+            | "syntax-match-default"
     )
 }

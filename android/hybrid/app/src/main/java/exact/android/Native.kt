@@ -79,8 +79,8 @@ object Native {
     @JvmStatic external fun nativeEvent(handle: Long, revision: Long, node: Int, generation: Int, wireKind: Int, value: String, nowMs: Long): Boolean
     @JvmStatic external fun scroll(handle: Long, node: Int, offsetY: Float, nowMs: Long): Boolean
     @JvmStatic external fun quietInterval(handle: Long, node: Int, out: FloatArray): Boolean
-    @JvmStatic external fun back(handle: Long, nowMs: Long): Boolean
-    @JvmStatic external fun resize(
+    @JvmStatic external fun back(handle: Long, nowMs: Long, expectedVisit: Long): Boolean
+    @JvmStatic external fun resizeWindow(
         handle: Long,
         width: Float,
         height: Float,
@@ -89,8 +89,9 @@ object Native {
         insetRight: Float,
         insetBottom: Float,
         insetLeft: Float,
+        keyboard: Float,
         nowMs: Long,
-    ): Boolean
+    ): Float
     @JvmStatic external fun setDark(handle: Long, dark: Boolean): Boolean
     @JvmStatic external fun invalidateTier2Env(handle: Long): Long
     @JvmStatic external fun setSurfaceRecord(handle: Long, name: String, json: String): Boolean
@@ -103,7 +104,11 @@ object Native {
 
     @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
     @JvmStatic external fun gestureDestroy(handle: Long)
-    @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String): Int
+    @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String, heightHandle: Boolean): Int
+    @JvmStatic external fun gestureSetScale(
+        handle: Long, nodeId: Long, scale: Double, curve: Int, duration: Double,
+        delay: Double, stiffness: Double, damping: Double, mass: Double, nowS: Double,
+    ): Boolean
     @JvmStatic external fun gestureScrollArbitration(handle: Long, gestureId: Int, scrollerAxes: Int): Int
     @JvmStatic external fun gestureStepPointer(
         handle: Long,
@@ -194,8 +199,8 @@ interface AuthFenceWaker {
  * Synchronous Android text measurer called from the owner thread during layout.
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
  */
-class TextMeasurer(
-    private val density: Float,
+open class TextMeasurer(
+    protected val density: Float,
     private val fonts: ExactFontRegistry? = null,
     @JvmField val tier2Shaper: Any? = null,
 ) {
@@ -211,22 +216,21 @@ class TextMeasurer(
             (if (italic) 1L else 0L)
     }
 
-    private fun typefaceFor(fontFamily: Int, weight: Int, italic: Boolean): Typeface {
+    private fun typefaceFor(cache: HashMap<Long, Typeface>, fontFamily: Int, weight: Int, italic: Boolean): Typeface {
         val clamped = weight.coerceIn(100, 900)
         val key = typefaceKey(fontFamily, clamped, italic)
-        return typefaces.getOrPut(key) {
+        return cache.getOrPut(key) {
             fonts?.resolveTypeface(fontFamily, clamped, italic)
                 ?: Typeface.create(Typeface.SANS_SERIF, clamped, italic)
         }
     }
 
-    private fun drawTypefaceFor(fontFamily: Int, weight: Int, italic: Boolean): Typeface {
-        val clamped = weight.coerceIn(100, 900)
-        val key = typefaceKey(fontFamily, clamped, italic)
-        return drawTypefaces.getOrPut(key) {
-            fonts?.resolveTypeface(fontFamily, clamped, italic)
-                ?: Typeface.create(Typeface.SANS_SERIF, clamped, italic)
-        }
+    private fun paintKey(size: Float, weight: Int, fontFamily: Int, italic: Boolean, tabularNums: Boolean): Long {
+        return (size.toRawBits().toLong() shl 32) xor
+            ((fontFamily.toLong() and 0xFFFFL) shl 16) xor
+            ((weight and 0x3FFF).toLong() shl 2) xor
+            (if (italic) 2L else 0L) xor
+            (if (tabularNums) 1L else 0L)
     }
 
     fun paintFor(
@@ -239,15 +243,11 @@ class TextMeasurer(
         val size = if (fontSizeDp > 0f) fontSizeDp else 14f
         val weight = if (fontWeight > 0) fontWeight else 400
         val scale = this.density
-        val key = (size.toRawBits().toLong() shl 32) xor
-            ((fontFamily.toLong() and 0xFFFFL) shl 16) xor
-            ((weight and 0x3FFF).toLong() shl 2) xor
-            (if (italic) 2L else 0L) xor
-            (if (tabularNums) 1L else 0L)
+        val key = paintKey(size, weight, fontFamily, italic, tabularNums)
         return paints.getOrPut(key) {
             TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
                 textSize = size * scale
-                typeface = typefaceFor(fontFamily, weight, italic)
+                typeface = typefaceFor(typefaces, fontFamily, weight, italic)
                 if (tabularNums) fontFeatureSettings = "tnum"
             }
         }
@@ -264,17 +264,13 @@ class TextMeasurer(
         val size = if (fontSizeDp > 0f) fontSizeDp else 14f
         val weight = if (fontWeight > 0) fontWeight else 400
         val scale = this.density
-        val baseKey = (size.toRawBits().toLong() shl 32) xor
-            ((fontFamily.toLong() and 0xFFFFL) shl 16) xor
-            ((weight and 0x3FFF).toLong() shl 2) xor
-            (if (italic) 2L else 0L) xor
-            (if (tabularNums) 1L else 0L)
+        val baseKey = paintKey(size, weight, fontFamily, italic, tabularNums)
         val fullKey = baseKey xor (argb.toLong() * 0x9E3779B97F4A7C15UL.toLong())
         // The fields of `baseKey` do not overlap, so the same colour under the same key is the same style.
         drawPaints[fullKey]?.let { if (it.color == argb) return it }
         val created = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             textSize = size * scale
-            typeface = drawTypefaceFor(fontFamily, weight, italic)
+            typeface = typefaceFor(drawTypefaces, fontFamily, weight, italic)
             if (tabularNums) fontFeatureSettings = "tnum"
             color = argb
         }
@@ -294,34 +290,33 @@ class TextMeasurer(
         maxWidth: Float,
         out: FloatArray,
     ) {
-        val size = if (fontSize > 0f) fontSize else 14f
-        val paint = paintFor(size, fontWeight, fontFamily, italic, tabularNums)
+        val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums)
+        val width = if (maxWidth.isFinite() && maxWidth <= 1e6f) ceil(maxWidth.coerceAtLeast(0f) * density).toInt() else Int.MAX_VALUE
+        if (text.indexOf('\n') < 0) {
+            val natural = paint.measureText(text)
+            if (natural <= width) {
+                val fm = paint.fontMetrics
+                out[0] = ceil(natural / density)
+                val height = if (lineHeight > 0f) lineHeight * density else fm.descent - fm.ascent
+                out[1] = ceil(height / density)
+                out[2] = -fm.ascent / density
+                return
+            }
+        }
+        measureLines(text, paint, width, lineHeight, out)
+    }
+
+    protected fun measureLines(
+        content: CharSequence,
+        paint: TextPaint,
+        widthPx: Int,
+        lineHeight: Float,
+        out: FloatArray,
+    ) {
         val fm = paint.fontMetrics
         val naturalLinePx = fm.descent - fm.ascent
         val targetLinePx = if (lineHeight > 0f) lineHeight * density else naturalLinePx
-        val baselineDp = (-fm.ascent) / density
-
-        if (text.isEmpty()) {
-            out[0] = 0f
-            out[1] = ceil(targetLinePx / density)
-            out[2] = baselineDp
-            return
-        }
-
-        val hasNewline = text.indexOf('\n') >= 0
-        val naturalWidthPx = if (!hasNewline) paint.measureText(text) else Float.POSITIVE_INFINITY
-        val infinite = !maxWidth.isFinite() || maxWidth > 1e6f
-        val maxWidthPx = if (infinite) Int.MAX_VALUE else ceil(maxWidth.coerceAtLeast(0f) * density).toInt()
-
-        if (!hasNewline && (infinite || naturalWidthPx <= maxWidthPx)) {
-            out[0] = ceil(naturalWidthPx / density)
-            out[1] = ceil(targetLinePx / density)
-            out[2] = baselineDp
-            return
-        }
-
-        val availPx = maxWidthPx.coerceAtLeast(1)
-        val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, availPx)
+        val builder = StaticLayout.Builder.obtain(content, 0, content.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setIncludePad(false)
         if (lineHeight > 0f && naturalLinePx > 0f) {
@@ -333,13 +328,20 @@ class TextMeasurer(
             val lw = layout.getLineWidth(i)
             if (lw > widest) widest = lw
         }
-        val heightPx = if (lineHeight > 0f) {
-            layout.lineCount * targetLinePx
-        } else {
-            layout.height.toFloat()
-        }
+        val heightPx = paragraphHeight(
+            layout.height, layout.lineCount, targetLinePx, lineHeight > 0f, content is android.text.Spanned,
+        )
         out[0] = ceil(widest / density)
         out[1] = ceil(heightPx / density)
         out[2] = layout.getLineBaseline(0) / density
     }
+}
+
+internal fun paragraphHeight(
+    layoutPx: Int, lines: Int, targetPx: Float, explicit: Boolean, styled: Boolean,
+): Float {
+    if (!explicit) return layoutPx.toFloat()
+    val requested = lines * targetPx
+    // StaticLayout includes the ascent and descent of every span, including later runs.
+    return if (styled) maxOf(requested, layoutPx.toFloat()) else requested
 }

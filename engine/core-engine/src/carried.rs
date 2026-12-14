@@ -70,6 +70,21 @@ pub(super) fn button_policy(properties: &exact_core::scene_delta::Properties) ->
     style.with_str(|word| exact_schema::paint_order::button_policy(word, disabled))
 }
 
+/// An HTML rule is a native separator in an AppKit menu (LLP 1253.001 D1).
+#[cfg(exact_native)]
+pub(super) fn separator_role(
+    kind: exact_scene::Kind,
+    properties: &exact_core::scene_delta::Properties,
+) -> Option<u32> {
+    use exact_core::scene_delta::StringProperty;
+    (cfg!(exact_host_appkit)
+        && kind == exact_scene::Kind::Box
+        && properties
+            .string(StringProperty::SemanticTag)
+            .is_some_and(|tag| tag == "hr"))
+    .then_some(exact_scene::Role::Separator as u32)
+}
+
 /// Carried video media state for `<video>` nodes (`LLP 1042`).
 #[cfg(exact_native)]
 pub(super) struct VideoRow {
@@ -524,17 +539,89 @@ pub(super) fn shortcut_prop(properties: &exact_core::scene_delta::Properties) ->
     }
 }
 
+#[cfg(exact_native)]
+pub(super) fn uses_reorder(uses: &exact_core_plan::Counts) -> bool {
+    uses.contains_key("handlers.event.reorderdrop")
+        || uses.contains_key("prop.reorderFor")
+        || uses.contains_key("prop.reorderGroup")
+}
+
+#[cfg(exact_native)]
+impl<const SELECT: u32> crate::publication::Sites<SELECT> {
+    /// Refresh rows exist only for scrollers with an authored pull handler or spinner state.
+    pub(super) fn publish_refresh(
+        &self,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        kind: exact_scene::Kind,
+        declaration: u32,
+        properties: &exact_core::scene_delta::Properties,
+    ) {
+        if !self.refresh || kind != exact_scene::Kind::Scroll {
+            return;
+        }
+        let has_handler = declaration != exact_core_plan::lists::VIEW
+            && self
+                .plan
+                .node(exact_plan::NodesId(declaration))
+                .handlers
+                .iter()
+                .any(|id| self.plan.handler(id).event == exact_plan::EventKind::Refresh);
+        let carried = properties.carried();
+        let refreshing_prop = carried
+            .as_ref()
+            .and_then(|set| set.get(exact_core_plan::vocab::PropId::Refreshing as u16));
+        if !has_handler && refreshing_prop.is_none() {
+            return;
+        }
+        let refreshing = matches!(
+            refreshing_prop,
+            Some(exact_core::scene_delta::columns::Value::Bool(true))
+        );
+        let flags = u32::from(refreshing) | (u32::from(has_handler) << 1);
+        crate::publication::side(sides, exact_scene::Refresh::new(node, flags));
+    }
+}
+
 /// Compositor `translate` (`tx`, `ty`, `tx_pct`, `ty_pct`, `tz`) projected onto `Table::Transform`.
 /// Returns `None` when all components are zero or absent.
 #[cfg(exact_native)]
 pub(super) fn transform_row(
     node: u32,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    policy: exact_core_plan::presentation::Presentation,
 ) -> Option<exact_scene::Transform> {
-    let paint = paint?;
-    let [tx, ty] = paint.translate.unwrap_or([0.0, 0.0]);
-    let [tx_pct, ty_pct] = paint.translate_percent.unwrap_or([0.0, 0.0]);
-    let tz = paint.translate_z.unwrap_or(0.0);
+    let scale = paint
+        .and_then(|p| p.scale)
+        .filter(|n| n.is_finite())
+        .unwrap_or(1.0);
+    let [mut tx, mut ty] = paint.and_then(|p| p.translate).unwrap_or_default();
+    let mut policy = policy;
+    if let Some(paint) = paint {
+        // Keep the same policy and keys. The next change starts at the model
+        // value reached during direct manipulation, including a reversal.
+        if paint.skip_transition[0] {
+            policy.timing = Default::default();
+            policy.background = Default::default();
+        }
+        if paint.skip_transition[1] {
+            policy.layout = Default::default();
+        }
+    }
+    if let Some([x, y]) = paint.and_then(|p| p.scale_origin) {
+        // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
+        tx += x * (1. - scale);
+        ty += y * (1. - scale);
+        // Recomputing the pivot on resize is not a translate transition.
+        policy.transitions &= !4;
+        if policy.transitions & 1 != 0 {
+            policy.transitions |= 32;
+        }
+    }
+    let [tx_pct, ty_pct] = paint
+        .and_then(|p| p.translate_percent)
+        .unwrap_or([0.0, 0.0]);
+    let tz = paint.and_then(|p| p.translate_z).unwrap_or(0.0);
     let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
     let (tx, ty, tx_pct, ty_pct, tz) = (
         clean(tx),
@@ -543,12 +630,180 @@ pub(super) fn transform_row(
         clean(ty_pct),
         clean(tz),
     );
-    if tx == 0.0 && ty == 0.0 && tx_pct == 0.0 && ty_pct == 0.0 && tz == 0.0 {
+    if tx == 0.0
+        && ty == 0.0
+        && tx_pct == 0.0
+        && ty_pct == 0.0
+        && tz == 0.0
+        && scale == 1.0
+        && !policy.styled()
+    {
         return None;
     }
+    let ([axis_x, axis_y, axis_z], angle) = policy.rotation.unwrap_or(([0., 0., 1.], 0.));
     Some(exact_scene::Transform::new(
-        node, tx, ty, tx_pct, ty_pct, tz,
+        node,
+        tx,
+        ty,
+        tx_pct,
+        ty_pct,
+        tz,
+        scale,
+        angle,
+        axis_x,
+        axis_y,
+        axis_z,
+        policy.continuous.into(),
+        policy.touch,
+        policy.transitions,
+        policy.timing[0],
+        policy.timing[1],
+        policy.timing[2],
+        policy.timing[3],
+        policy.layout,
+        policy.background,
     ))
+}
+
+/// Only non-default styles or hidden edges need a presenter (LLP 1172.002 E7).
+#[cfg(exact_native)]
+pub(super) fn scroll_edge_row(
+    node: u32,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+) -> Option<exact_scene::ScrollEdge> {
+    let paint = paint?;
+    let (effect, soft, hard) =
+        exact_schema::ScrollEdgeEffect::unpack_style(paint.scroll_edge_effect);
+    let hidden = u32::from(paint.scroll_edge_hidden);
+    (effect | soft | hard | hidden != 0)
+        .then(|| exact_scene::ScrollEdge::new(node, effect, soft, hard, hidden))
+}
+
+/// Tactile press feedback (`press_opacity`, `press_opacity_to`, `press_scale`,
+/// `press_background_color`) projected onto `Table::PressFeedback`. Returns `None` when
+/// every press property is absent or at its resting default.
+#[cfg(exact_native)]
+pub(super) fn press_feedback_row(
+    node: u32,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+) -> Option<exact_scene::PressFeedback> {
+    use exact_scene::motion::press_flag;
+    let paint = paint?;
+    let mut flags = 0u32;
+    let opacity = if let Some(abs) = paint.press_opacity_to.filter(|v| v.is_finite()) {
+        flags |= press_flag::HAS_OPACITY | press_flag::OPACITY_ABSOLUTE;
+        abs.clamp(0.0, 1.0)
+    } else if let Some(mul) = paint
+        .press_opacity
+        .filter(|v| exact_core_plan::paint::press_opacity_active(*v))
+    {
+        flags |= press_flag::HAS_OPACITY;
+        mul.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let scale = if let Some(s) = paint
+        .press_scale
+        .filter(|v| exact_core_plan::paint::press_scale_active(*v))
+    {
+        flags |= press_flag::HAS_SCALE;
+        s
+    } else {
+        1.0
+    };
+    let (bg_light, bg_dark) = if let Some([l, d]) = paint.press_background_color {
+        flags |= press_flag::HAS_BG;
+        (l, d)
+    } else {
+        (0, 0)
+    };
+    if flags == 0 {
+        return None;
+    }
+    Some(exact_scene::PressFeedback::new(
+        node, opacity, scale, bg_light, bg_dark, flags,
+    ))
+}
+
+/// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
+/// `Table::KeyframeAnim` via compact `EXKA` v1 base64 wire.
+#[cfg(exact_native)]
+pub(super) fn keyframe_anim_row(
+    node: u32,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+) -> Result<Option<(exact_scene::KeyframeAnim, String)>, String> {
+    use exact_core_plan::paint::{AnimEasing, AnimEntry};
+    use exact_scene::motion::{anim_flag, encode_base64_wire, WireAnim, WireEasing, WireStop};
+    let Some(paint) = paint else {
+        return Ok(None);
+    };
+    let enter = paint
+        .owned_enter_anims
+        .as_ref()
+        .map_or(paint.enter_anims, |l| l.entries());
+    let exit = paint
+        .owned_exit_anims
+        .as_ref()
+        .map_or(paint.exit_anims, |l| l.entries());
+    if enter.is_empty() && exit.is_empty() {
+        return Ok(None);
+    }
+    let map_easing = |e: AnimEasing| match e {
+        AnimEasing::Linear => WireEasing::Linear,
+        AnimEasing::Ease => WireEasing::Ease,
+        AnimEasing::EaseIn => WireEasing::EaseIn,
+        AnimEasing::EaseOut => WireEasing::EaseOut,
+        AnimEasing::EaseInOut => WireEasing::EaseInOut,
+        AnimEasing::CubicBezier(pts) => WireEasing::CubicBezier {
+            x1: f32::from_bits(pts[0]),
+            y1: f32::from_bits(pts[1]),
+            x2: f32::from_bits(pts[2]),
+            y2: f32::from_bits(pts[3]),
+        },
+    };
+    let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
+        slice
+            .iter()
+            .map(|e| WireAnim {
+                name: e.name.as_ref().into(),
+                duration_ms: f32::from_bits(e.duration_ms),
+                delay_ms: f32::from_bits(e.delay_ms),
+                iterations: f32::from_bits(e.iterations),
+                infinite: e.infinite,
+                paused: e.paused,
+                direction: e.direction,
+                fill_mode: e.fill_mode,
+                easing: map_easing(e.easing),
+                stops: e
+                    .stops
+                    .iter()
+                    .map(|s| WireStop {
+                        offset: f32::from_bits(s.offset),
+                        easing: s.easing.map(map_easing),
+                        opacity: s.opacity.map(f32::from_bits),
+                        translate: s.translate.map(|t| t.map(f32::from_bits)),
+                        scale: s.scale.map(f32::from_bits),
+                        rotate: s.rotate.map(f32::from_bits),
+                        background: s.background,
+                    })
+                    .collect(),
+            })
+            .collect()
+    };
+    let enter_wire = map_entries(enter);
+    let exit_wire = map_entries(exit);
+    let flags = (if !enter_wire.is_empty() {
+        anim_flag::HAS_ENTER
+    } else {
+        0
+    }) | (if !exit_wire.is_empty() {
+        anim_flag::HAS_EXIT
+    } else {
+        0
+    });
+    let wire = encode_base64_wire(&enter_wire, &exit_wire)
+        .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
+    Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
 }
 
 /// Remove a single `(table, key)` entry from a `Sides` container.
@@ -564,39 +819,21 @@ pub(super) fn remove_table_key(sides: &mut exact_scene::Sides, table: u32, key: 
     exact_scene::each_side(&mut RemoveKey(sides, table, key));
 }
 
-/// Merge changed side rows into both the retained projection and the producer's tables in place.
-#[cfg(exact_native)]
-pub(super) fn merge_sides_both(
-    dst_a: &mut exact_scene::Sides,
-    dst_b: &mut exact_scene::Sides,
-    src: &exact_scene::Sides,
-) {
-    struct MergeBoth<'a>(
-        &'a mut exact_scene::Sides,
-        &'a mut exact_scene::Sides,
-        &'a exact_scene::Sides,
-    );
-    impl exact_scene::Visit for MergeBoth<'_> {
-        fn side<R: exact_scene::Side>(&mut self) {
-            let rows = R::of(self.2);
-            if !rows.is_empty() {
-                for (k, v) in rows {
-                    R::of_mut(self.1).insert(*k, v.clone());
-                    R::of_mut(self.0).insert(*k, v.clone());
-                }
-            }
-        }
-    }
-    exact_scene::each_side(&mut MergeBoth(dst_a, dst_b, src));
-}
-
 /// Merge every row of `src` into `dst`.
 pub(super) fn merge_sides(dst: &mut exact_scene::Sides, src: exact_scene::Sides) {
     struct Merge<'a>(&'a mut exact_scene::Sides, exact_scene::Sides);
     impl exact_scene::Visit for Merge<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
-            let rows = core::mem::take(R::of_mut(&mut self.1));
-            R::of_mut(self.0).extend(rows);
+            let rows = R::of_mut(&mut self.1);
+            if rows.is_empty() {
+                return;
+            }
+            let held = R::of_mut(self.0);
+            if held.is_empty() {
+                *held = core::mem::take(rows);
+            } else {
+                held.extend(core::mem::take(rows));
+            }
         }
     }
     exact_scene::each_side(&mut Merge(dst, src));
@@ -651,6 +888,78 @@ pub(super) fn diff_node_sides(
     };
     exact_scene::each_side(&mut diff);
     diff.compared
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
+    [
+        "style.cursor",
+        "handlers.event.pointerdown",
+        "handlers.event.pointermove",
+        "handlers.event.pointerup",
+    ]
+    .iter()
+    .any(|key| uses.contains_key(*key))
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+pub(super) fn pointer_target(
+    plan: &exact_plan::Plan,
+    site: exact_core_plan::Site,
+    node: u32,
+    sides: &mut exact_scene::Sides,
+) {
+    use exact_plan::{BindingKind, EventKind, NodesId, Opcode, StrId};
+    if site.declaration == exact_core_plan::lists::VIEW {
+        return;
+    }
+    let item = plan.node(NodesId(site.declaration));
+    let (mut down, mut motion, mut up) = (0, 0, 0);
+    for id in item.handlers.iter() {
+        match plan.handler(id).event {
+            EventKind::Pointerdown => down = 1,
+            EventKind::Pointermove => motion = 1,
+            EventKind::Pointerup => up = 1,
+            _ => {}
+        }
+    }
+    let cursor = item
+        .bindings
+        .iter()
+        .find_map(|id| {
+            let b = plan.binding(id);
+            if b.kind != BindingKind::Style || b.id != exact_schema::StyleId::Cursor as u16 {
+                return None;
+            }
+            exact_core_plan::direct(plan.code(b.expr), Opcode::Str).map(|i| plan.str(StrId(i)))
+        })
+        .unwrap_or("");
+    if down | motion | up != 0 || !cursor.is_empty() {
+        crate::publication::insert(
+            sides,
+            exact_scene::PointerTarget::new(node, down, motion, up),
+            cursor.into(),
+        );
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) fn markdown_text(text: &str) -> String {
+    exact_markdown::pieces(text)
+        .into_iter()
+        .map(|p| p.text)
+        .collect()
+}
+
+pub(super) fn markdown(properties: &exact_core::scene_delta::Properties) -> bool {
+    use exact_core::scene_delta::columns::Value;
+    properties
+        .carried()
+        .and_then(|set| match set.get(exact_schema::PropId::Markup as u16)? {
+            Value::Str(s) => s.try_string().ok(),
+            _ => None,
+        })
+        .is_some_and(|m| m.eq_ignore_ascii_case("markdown"))
 }
 
 /// Carried `PropId::Target` string on a link node (`LLP 1212.002` D3).
@@ -797,6 +1106,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             })
             .collect()
     }
+}
+
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+pub(crate) fn image_edges(
+    row: &exact_core::scene_delta::TextNode,
+) -> Result<u32, exact_core::CoreFault> {
+    use exact_core::scene_delta::columns::Value;
+    let Some(set) = row.properties.carried() else {
+        return Ok(0);
+    };
+    let Some(Value::Str(text)) = set.get(exact_core_plan::vocab::PropId::SafeAreaExtend as u16)
+    else {
+        return Ok(0);
+    };
+    let direction = if row
+        .layout
+        .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl)
+    {
+        exact_schema::Direction::Rtl
+    } else {
+        exact_schema::Direction::Ltr
+    };
+    Ok(direction
+        .image_edges(&text.try_string()?)
+        .unwrap_or_default())
 }
 
 /// Returns `true` when carried `PropId::Loading` is `"lazy"` (case-insensitive).

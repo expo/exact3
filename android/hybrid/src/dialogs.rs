@@ -15,7 +15,9 @@
 //!   `ExactFieldHost` for custom `<dialog>` sheets).
 
 use exact_engine_api::{DialogAction, DialogCommand};
-use exact_scene::{Dialog, DialogPart, Invocation, Kind, Revision, Snapshot, Table, Text};
+use exact_scene::{
+    Dialog, DialogPart, Invocation, Kind, NativeEvent, Revision, Snapshot, Table, Text,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 4-byte magic (`"EXDG"`, little-endian) identifying the trailing dialog table in a delta frame.
@@ -95,8 +97,40 @@ impl DialogHostState {
         self.open.iter().any(|&(id, _)| id == node)
     }
 
+    /// True when any deferred declarative invoker is queued to open a dialog (`show-modal`,
+    /// `show-popover`, or `toggle-popover` on a currently closed target).
+    pub(crate) fn has_pending_open(&self) -> bool {
+        self.deferred_invokers.iter().any(|item| {
+            matches!(item.command, 1 | 4) || (item.command == 6 && !self.is_open(item.target))
+        })
+    }
+
     pub fn open_ids(&self) -> Vec<u32> {
         self.open.iter().map(|&(id, _)| id).collect()
+    }
+
+    /// True when `node` is inside a closed/non-top commanded `<dialog>`, or outside the topmost
+    /// open modal `<dialog>` while any modal dialog is open.
+    #[cfg(exact_hrefs)]
+    pub(crate) fn blocks_background_node(&self, snapshot: &Snapshot, node: u32) -> bool {
+        let top_open = self.open.last().map(|&(top, _)| top);
+        let mut cur = node;
+        for _ in 0..crate::MAX_SCENE_DEPTH {
+            if self.hidden_roots.contains(&cur) {
+                return top_open != Some(cur);
+            }
+            if top_open == Some(cur) {
+                return false;
+            }
+            let Some(parent) = snapshot.parent(cur) else {
+                break;
+            };
+            if parent == 0 {
+                break;
+            }
+            cur = parent;
+        }
+        top_open.is_some()
     }
 
     pub fn clear_cache(&mut self) {
@@ -617,7 +651,7 @@ impl crate::Session {
                     }
                 }
                 3 => {
-                    if self.request_close_dialog(item.target, None, now_ms) {
+                    if self.request_close_dialog(item.target, None, false, now_ms) {
                         any_changed = true;
                     }
                 }
@@ -655,11 +689,10 @@ impl crate::Session {
             && !self.snapshot.inert(id)
         {
             let _ = self.post_native_dialog_event(
-                revision,
-                id,
-                gen,
-                exact_scene::NativeEvent::Close,
+                exact_scene::Target::new(revision, id, gen),
+                NativeEvent::Close,
                 0,
+                false,
                 now_ms,
             );
         }
@@ -667,14 +700,12 @@ impl crate::Session {
 
     pub(crate) fn post_native_dialog_event(
         &mut self,
-        revision: u64,
-        node: u32,
-        generation: u32,
+        target: exact_scene::Target,
         kind: exact_scene::NativeEvent,
         request: u64,
+        fence_pending_dialog: bool,
         now_ms: u64,
     ) -> bool {
-        let target = exact_scene::Target::new(revision, node, generation);
         let ev = exact_engine_api::Event::Native {
             target,
             kind,
@@ -685,16 +716,20 @@ impl crate::Session {
         if exact_engine_api::ShownInputs::post_shown(
             &mut self.engine,
             identity,
-            revision,
-            generation,
+            target.revision,
+            target.generation,
             exact_engine_api::ShownInput::from(ev),
         ) != exact_engine_api::Verdict::Queued
         {
             return false;
         }
-        let v = self.drain_engine();
+        if fence_pending_dialog {
+            self.engine.fence_last_queued_for_dialog();
+        }
+        let _ = self.drain_engine();
+        let accepted = self.engine.last_dispatch_verdict() == exact_engine_api::Verdict::Accepted;
         self.pump_loader(now_ms);
-        v == exact_engine_api::Verdict::Accepted
+        accepted
     }
 
     pub(crate) fn try_press_dialog(
@@ -708,11 +743,10 @@ impl crate::Session {
             DialogPressAction::Ordinary => None,
             DialogPressAction::AlertAction { owner } => {
                 let ok = self.post_native_dialog_event(
-                    revision,
-                    node,
-                    generation,
-                    exact_scene::NativeEvent::Activate,
+                    exact_scene::Target::new(revision, node, generation),
+                    NativeEvent::Activate,
                     0,
+                    false,
                     now_ms,
                 );
                 if ok {
@@ -724,11 +758,10 @@ impl crate::Session {
             }
             DialogPressAction::Invoker { target, command } => {
                 let ok = self.post_native_dialog_event(
-                    revision,
-                    node,
-                    generation,
-                    exact_scene::NativeEvent::Activate,
+                    exact_scene::Target::new(revision, node, generation),
+                    NativeEvent::Activate,
                     0,
+                    false,
                     now_ms,
                 );
                 if !ok {
@@ -766,6 +799,7 @@ impl crate::Session {
         &mut self,
         dialog_node: u32,
         expected_gen: Option<u32>,
+        fence_pending_dialog: bool,
         now_ms: u64,
     ) -> bool {
         let Some(&(id, gen)) = self.dialogs.open.iter().find(|&&(id, _)| id == dialog_node) else {
@@ -786,17 +820,13 @@ impl crate::Session {
         self.dialogs.next_request += 1;
         let req_id = self.dialogs.next_request;
         let rev = self.snapshot.header.revision;
-        if !self.post_native_dialog_event(
-            rev,
-            id,
-            gen,
-            exact_scene::NativeEvent::RequestClose,
+        let _ = self.post_native_dialog_event(
+            exact_scene::Target::new(rev, id, gen),
+            NativeEvent::RequestClose,
             req_id,
+            fence_pending_dialog,
             now_ms,
-        ) {
-            self.dialogs.pending_tail_sync = true;
-            return false;
-        }
+        );
         let decision = self.engine.native_decision();
         if decision.request == req_id
             && decision.node == id
@@ -840,11 +870,10 @@ impl crate::Session {
             return false;
         }
         let ok = self.post_native_dialog_event(
-            revision,
-            action_node,
-            generation,
+            exact_scene::Target::new(revision, action_node, generation),
             exact_scene::NativeEvent::Activate,
             0,
+            false,
             now_ms,
         );
         if ok {
@@ -866,7 +895,18 @@ impl crate::Session {
     ) -> bool {
         self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
         if light_dismiss {
-            self.request_close_dialog(dialog_node, Some(generation), now_ms)
+            // Light-dismiss (system Back / backdrop tap) only targets the topmost open dialog when
+            // no newer dialog is pending presentation, so a stale gesture on a lower sheet never
+            // cascades underneath a newer or pending stacked dialog.
+            let not_top = self
+                .dialogs
+                .open
+                .last()
+                .is_none_or(|&(id, _)| id != dialog_node);
+            if not_top || self.dialogs.has_pending_open() || self.engine.has_pending_dialog_show() {
+                return false;
+            }
+            self.request_close_dialog(dialog_node, Some(generation), true, now_ms)
         } else {
             let matches = self
                 .dialogs

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { brotliCompressSync, constants } from 'node:zlib';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
-import { interceptPublication, leaves, serve } from './support.mjs';
+import { interceptPublication, leaves, openRoutedSample, serve } from './support.mjs';
 
 const publication = process.env.EXACT_CALTRAIN_SITE;
 const oracle = publication && await Bun.file(join(publication, 'runner.json')).json();
@@ -89,13 +89,10 @@ for (const mode of ['release', 'development']) {
         const site = serve(join(publication, `hover-route-${mode}-${rows}`));
         const page = await browser.newPage();
         try {
-          const errors = [], chunks = [];
+          const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-          page.on('request', request => {
-            if (new URL(request.url()).pathname.startsWith('/regions/')) chunks.push(request.url());
-          });
-          await page.goto(site.url.href);
+          const chunks = await openRoutedSample(page, site.url.href, mode);
           expect(await page.getByTestId('retained').count()).toBe(rows);
           await page.getByTestId('first').evaluate(node => { self.oldHoverTarget = node; });
           await page.getByTestId('link').evaluate(node => node.click());
@@ -105,7 +102,8 @@ for (const mode of ['release', 'development']) {
           await page.getByTestId('second').evaluate(node => node.click());
           expect(await page.getByTestId('pressed').textContent()).toBe('true');
           expect(await page.getByTestId('first').evaluate(node => node === self.oldHoverTarget)).toBe(true);
-          expect(new Set(chunks).size).toBe(mode === 'release' ? 3 : 0);
+          expect(chunks.length).toBe(new Set(chunks).size);
+          expect(chunks.length).toBe(mode === 'release' ? 3 : 0);
 
           const result = await page.evaluate(async () => {
             const element = id => document.querySelector(`[data-testid="${id}"]`);

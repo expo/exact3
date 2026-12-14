@@ -29,41 +29,27 @@ impl CapturedInputs {
     ) -> Option<Self> {
         use exact_plan::EventKind;
         let shown = dialogs
+            || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
             || crate::selection::native(plan, "Field")
             || exact_core_link::plan_uses_native_views(plan)
+            || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| {
-                matches!(
-                    h.event,
-                    EventKind::Press
-                        | EventKind::Input
-                        | EventKind::Change
-                        | EventKind::Key
-                        | EventKind::Hover
-                        | EventKind::Load
-                        | EventKind::Message
-                        | EventKind::Submit
-                        | EventKind::Swiperight
-                        | EventKind::Swipeleft
-                        | EventKind::Detentrelease
-                        | EventKind::Heightrelease
-                        | EventKind::Transformrelease
-                        | EventKind::Longpress
-                        | EventKind::Dblclick
-                        | EventKind::Panrelease
-                        | EventKind::Reorderdrop
-                )
+                super::swift_hooks::is_gesture_commit(h.event)
+                    || matches!(
+                        h.event,
+                        EventKind::Press
+                            | EventKind::Input
+                            | EventKind::Change
+                            | EventKind::Key
+                            | EventKind::Hover
+                            | EventKind::Load
+                            | EventKind::Message
+                            | EventKind::Submit
+                    )
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
-    }
-
-    pub fn prefix(self) -> &'static str {
-        "exact_clock_shown_"
-    }
-
-    pub fn image_prefix(self) -> &'static str {
-        "exact_images_clock_shown_"
     }
 
     pub fn emit_worlds(self, header: &mut String, swift: &mut String) {
@@ -165,6 +151,36 @@ impl CapturedInputs {
         );
         emit(
             navigation,
+            "attach_inspector",
+            "int32_t",
+            "void *, uint64_t, ExactContentOwnerId, bool",
+        );
+        emit(
+            navigation,
+            "update_owner",
+            "int32_t",
+            "void *, ExactContentOwnerId, const ExactOwnerSample *",
+        );
+        emit(
+            navigation,
+            "update_owner_with_keyboard",
+            "int32_t",
+            "void *, ExactContentOwnerId, const ExactOwnerSample *, float",
+        );
+        emit(
+            navigation,
+            "update_controller",
+            "int32_t",
+            "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *",
+        );
+        emit(
+            navigation && native,
+            "update_controller_regions",
+            "int32_t",
+            "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *, const ExactLayoutRegions *",
+        );
+        emit(
+            navigation,
             "set_modal_bounds",
             "int32_t",
             "void *, uint32_t, float, float",
@@ -241,7 +257,7 @@ impl CapturedInputs {
             reports,
             "scrolled",
             "bool",
-            "void *, uint64_t, uint32_t, const ExactSceneTarget *, double",
+            "void *, uint64_t, uint32_t, const ExactSceneTarget *, double, double, bool",
         );
         emit(
             reports,
@@ -262,6 +278,9 @@ impl CapturedInputs {
             "bool",
             "void *, const ExactSceneTarget *, const ExactShownIdentity *, uint32_t, uint64_t, const uint8_t *, size_t, bool *",
         );
+        // Worker sessions only accept posted input. Direct viewport and
+        // decision queries require a synchronous session.
+        let native = native && !worker;
         emit(
             native,
             "native_decision",
@@ -280,11 +299,36 @@ impl CapturedInputs {
             "int32_t",
             "void *, const ExactViewportSample *",
         );
+        emit(native, "keyboard_settled", "int32_t", "void *, float");
+        emit(
+            native,
+            "resize_placed",
+            "int32_t",
+            "void *, const ExactViewportSample *, float",
+        );
         emit(
             native,
             "column_rects",
             "size_t",
             "void *, ExactColumnRect *, size_t",
+        );
+        emit(
+            native,
+            "scroll_terms",
+            "bool",
+            "void *, uint64_t, uint32_t, ExactScrollTerms *",
+        );
+        emit(
+            native,
+            "scroll_padding",
+            "bool",
+            "void *, uint64_t, uint32_t, ExactSafeAreaInsets *",
+        );
+        emit(
+            native,
+            "scroll_clearance",
+            "bool",
+            "void *, uint64_t, uint32_t, ExactScrollClearance *",
         );
         emit(native, "viewport_cover", "bool", "void *");
         emit(native, "viewport_layout_pass", "uint64_t", "void *");
@@ -329,7 +373,7 @@ impl CapturedInputs {
             let prefix = self.image_prefix();
             if reports {
                 *header += &format!(
-                    "bool {prefix}scrolled(void *, uint64_t, const ExactSceneTarget *, double);\n"
+                    "bool {prefix}scrolled(void *, uint64_t, const ExactSceneTarget *, double, double, bool);\n"
                 );
                 *swift += &format!("let exact_images_scrolled = {prefix}scrolled\n");
             }
@@ -499,6 +543,59 @@ fn back_guard_products_use_the_ordinary_acknowledgement() {
 }
 
 #[test]
+fn uikit_focus_commands_bind_only_the_core_turn_and_revision_drains() {
+    for (action, attribute) in [
+        ("focus(\"search\")", ""),
+        ("blur()", ""),
+        ("setScheme(\"dark\")", ""),
+        ("saved = \"done\"", ""),
+        ("saved = \"done\"", "autofocus=true"),
+        ("blur()", "autofocus=true"),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  state saved = \"\"\n  action edit\n    {action}\n  view\n    column\n      input id=\"search\" value=saved aria-label=\"Editor\" {attribute}\n      button press=edit\n        text \"Go\"\n"
+        )).unwrap();
+        let (mut header, mut swift, mut sources) = (String::new(), String::new(), Vec::new());
+        emit_field_entries(
+            &mut sources,
+            &mut header,
+            &mut swift,
+            FieldEntries {
+                origin: None,
+                canvas: false,
+                selected: CapturedInputs::for_plan(&plan, false, false, false, false),
+                companion: true,
+                submit: false,
+                completion: false,
+                commands: exact_core_link::plan_uses_field_commands(&plan),
+                autofocus: crate::selection::autofocus(&plan),
+                image_queue_probe: false,
+                secure: false,
+                shown: true,
+            },
+        );
+        let expected = action.starts_with("focus") || action == "blur()";
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldAutofocus.swift")),
+            !attribute.is_empty()
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldFocus.swift")),
+            expected || !attribute.is_empty()
+        );
+        for entry in ["take_host_commands", "acknowledge_host_commands"] {
+            let symbol = format!("exact_clock_shown_{entry}");
+            assert_eq!(header.contains(&symbol), expected, "{action}: {header}");
+            assert_eq!(swift.contains(&symbol), expected, "{action}: {swift}");
+        }
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldCommands.swift")),
+            expected
+        );
+    }
+}
+
+#[test]
 fn secure_field_text_links_follow_the_compiled_type() {
     for (kind, secure) in [
         ("\"text\"", false),
@@ -528,6 +625,8 @@ fn secure_field_text_links_follow_the_compiled_type() {
                     companion: crate::selection::native(&plan, "Image"),
                     submit: false,
                     completion: false,
+                    commands: false,
+                    autofocus: false,
                     image_queue_probe: false,
                     secure: crate::selection::secure_field_text(&plan),
                     shown: true,
@@ -559,6 +658,8 @@ fn canvas_capture_requires_the_secure_field_and_shown_text() {
                 companion: false,
                 submit: false,
                 completion: false,
+                commands: false,
+                autofocus: false,
                 image_queue_probe: false,
                 secure,
                 shown,
@@ -584,9 +685,75 @@ pub(super) struct FieldEntries {
     pub companion: bool,
     pub submit: bool,
     pub completion: bool,
+    pub commands: bool,
+    pub autofocus: bool,
     pub image_queue_probe: bool,
     pub secure: bool,
     pub shown: bool,
+}
+
+pub(super) fn add_event_sources(
+    sources: &mut Vec<PathBuf>,
+    plan: &exact_plan::Plan,
+    fields: bool,
+    all_events: bool,
+    other_native: bool,
+) {
+    use exact_plan::EventKind::{Blur, Focus};
+    let observe = fields
+        && (all_events
+            || crate::selection::field_handles(plan, Focus)
+            || crate::selection::field_handles(plan, Blur));
+    if observe {
+        sources.push(crate::root().join("apple/swift/FieldEvents.swift"));
+    }
+    if observe || other_native {
+        sources.push(crate::root().join("apple/swift/NativeInput.swift"));
+    }
+}
+
+impl super::swift_hooks::SwiftHooks {
+    pub(crate) fn select_header_search(&mut self, search: bool, sources: &mut Vec<PathBuf>) {
+        if self.owner.inspector && self.window_host {
+            sources.push(crate::root().join("apple/swift/Inspector.swift"));
+        }
+        self.header_search =
+            search && self.field && self.window_host && !self.worker_engine && !self.canvas;
+        if self.header_search {
+            sources.push(crate::root().join("apple/swift/HeaderSearch.swift"));
+            sources.push(crate::root().join("apple/swift/SearchFont.swift"));
+            if self.owner.search_detail {
+                sources.push(crate::root().join("apple/swift/SearchResults.swift"));
+            }
+        }
+    }
+}
+
+pub(super) fn no_header_search(swift: &mut String) {
+    swift.push_str(
+            "@MainActor @inline(__always) func prepareHeaderSearch(_ host: SessionView, _ scene: Snapshot, _ revision: Revision, _ changed: Bool, _ touched: inout Set<UInt32>, _ gates: inout Set<UInt32>, _ geometry: inout [UInt32]) {}\n\
+             @MainActor @inline(__always) func applySearchGate(_ view: UIView, _ scene: Snapshot, _ node: ExactSceneNode) {}\n\
+             @MainActor @inline(__always) func nativeSearchField(_ view: UIView?) -> Bool { false }\n\
+             @MainActor @inline(__always) func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\
+             @MainActor @inline(__always) func searchFieldOwner(_ field: UITextField) -> SessionView? { nil }\n"
+        );
+}
+
+pub(super) fn add_editor_sources(
+    sources: &mut Vec<PathBuf>,
+    keyboard: bool,
+    insets: bool,
+    textarea: bool,
+) {
+    for (selected, name) in [
+        (keyboard, "KeyboardHost"),
+        (insets, "InsetTextField"),
+        (textarea, "TextArea"),
+    ] {
+        if selected {
+            sources.push(crate::root().join(format!("apple/swift/{name}.swift")));
+        }
+    }
 }
 
 pub(super) fn emit_field_entries(
@@ -600,6 +767,8 @@ pub(super) fn emit_field_entries(
         companion,
         submit,
         completion,
+        commands,
+        autofocus,
         image_queue_probe,
         secure,
         shown,
@@ -616,6 +785,15 @@ pub(super) fn emit_field_entries(
         "exact_canvas_"
     } else {
         let inputs = selected.expect("a UIKit field selects the shown-input session");
+        if commands || autofocus {
+            sources.push(root.join("apple/swift/FieldFocus.swift"));
+        }
+        if autofocus {
+            sources.push(root.join("apple/swift/FieldAutofocus.swift"));
+        }
+        if commands {
+            super::sharing::emit_drain(Some(inputs), sources, header, swift);
+        }
         if companion {
             inputs.image_prefix()
         } else {
@@ -955,7 +1133,7 @@ mod field_observation_selection {
     }
 
     #[test]
-    fn ordinary_uikit_fields_do_not_select_composition_or_focus_entries() {
+    fn uikit_field_listeners_use_the_shared_native_input_entry() {
         use exact_plan::EventKind::{Blur, Focus};
         let canvas_call = NATIVE_SWIFT
             .lines()
@@ -965,8 +1143,8 @@ mod field_observation_selection {
             "bool {NATIVE}(void *, const ExactSceneTarget *, const ExactShownIdentity *"
         )));
         assert!(canvas_call.contains(&format!("{NATIVE}(")));
-        assert!(FIELD_SWIFT.contains("fieldFocus(field, .focus)"));
-        assert!(FIELD_SWIFT.contains("fieldFocus(field, .blur)"));
+        assert!(FIELD_SWIFT.contains("textInputFocus(field, SceneNativeEvent.focus)"));
+        assert!(FIELD_SWIFT.contains("textInputFocus(field, SceneNativeEvent.blur)"));
         let plan_source = r#"component App
   state text = ""
   action edit(value: string)
@@ -1004,6 +1182,15 @@ mod field_observation_selection {
                 assert_eq!(companion, image);
                 assert_eq!(crate::selection::field_handles(&plan, Focus), focus);
                 assert_eq!(crate::selection::field_handles(&plan, Blur), focus);
+                let mut sources = Vec::new();
+                add_event_sources(&mut sources, &plan, field, false, false);
+                for name in ["FieldEvents.swift", "NativeInput.swift"] {
+                    assert_eq!(
+                        sources.iter().any(|path| path.ends_with(name)),
+                        focus,
+                        "{handlers}"
+                    );
+                }
                 assert!(crate::selection::kind_refusals(&plan, false).is_empty());
                 assert!(crate::selection::style_refusals(&plan).is_empty());
                 crate::recorded_canvas::check_plan(&plan).unwrap();
@@ -1050,6 +1237,8 @@ mod field_observation_selection {
                             companion,
                             submit: false,
                             completion: crate::selection::field_completion(&plan),
+                            commands: false,
+                            autofocus: false,
                             image_queue_probe: false,
                             secure: crate::selection::secure_field_text(&plan),
                             shown: selected.shown,
@@ -1060,6 +1249,11 @@ mod field_observation_selection {
                     } else {
                         selected.prefix()
                     };
+                    if focus {
+                        assert!(
+                            swift.contains(&format!("let exact_session_native = {prefix}native"))
+                        );
+                    }
                     assert!(header.contains(&format!("{prefix}text(")));
                     assert!(swift.contains(&format!("let exact_session_text = {prefix}text")));
                     assert!(swift.contains("func postFieldText"));
@@ -1085,6 +1279,25 @@ mod field_observation_selection {
             }
         }
         assert_eq!(count, 48);
+        for field in ["input", "textarea"] {
+            for handler in ["focus=focused", "blur=blurred"] {
+                let plan = contract::compile(&format!(
+                    "{plan_source}      {field} {handler} aria-label=\"Field\"\n"
+                ))
+                .unwrap();
+                let mut sources = Vec::new();
+                add_event_sources(&mut sources, &plan, true, false, true);
+                assert!(crate::selection::field_policy(&plan));
+                assert_eq!(
+                    sources
+                        .iter()
+                        .filter(|s| s.ends_with("NativeInput.swift"))
+                        .count(),
+                    1
+                );
+                assert!(sources.iter().any(|s| s.ends_with("FieldEvents.swift")));
+            }
+        }
         let refused = Err("an ordinary field selects the Canvas focus entry");
         assert_eq!(check_ordinary(CANVAS_HEADER, ""), refused);
         assert_eq!(check_ordinary("", canvas_call), refused);
@@ -1208,6 +1421,7 @@ mod turn_record_selection {
             },
         );
         assert!(!plain_h.contains("take_window_intent"));
+        assert!(!plain_h.contains("update_owner"));
         assert!(!plain_s.contains("exact_session_create_in_app"));
 
         let (mut nav_h, mut nav_s) = (String::new(), String::new());
@@ -1230,6 +1444,13 @@ mod turn_record_selection {
         for sym in [
             "exact_session_target_id",
             "exact_session_set_modal_bounds",
+            "exact_session_update_owner",
+            "exact_session_update_owner_with_keyboard",
+            "exact_session_update_controller",
+            "exact_session_update_controller_regions",
+            "exact_session_scroll_terms",
+            "exact_session_scroll_padding",
+            "exact_session_scroll_clearance",
             "exact_session_take_window_intent",
             "exact_session_sync_auth_fence",
             "exact_session_export_nav",

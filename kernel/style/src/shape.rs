@@ -126,9 +126,15 @@ pub enum BasicShape {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ShapeOutside(BasicShape);
 
-impl ShapeOutside {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct CssShape {
+    pub(crate) geometry: BasicShape,
+    position_written: bool,
+}
+
+impl CssShape {
     /// Parse the supported CSS subset; unsupported syntax and nonfinite numbers fail.
-    pub fn parse(input: &str) -> Option<Self> {
+    pub(crate) fn parse(input: &str) -> Option<Self> {
         let input = input.trim().to_ascii_lowercase();
         if input == "none" {
             return Some(Self::default());
@@ -225,25 +231,37 @@ impl ShapeOutside {
             }
             _ => return None,
         };
-        Some(Self(shape))
+        Some(Self {
+            geometry: shape,
+            position_written: tokens.contains(&"at"),
+        })
     }
 
+    pub(crate) fn css(&self) -> String {
+        self.geometry.css(self.position_written)
+    }
+}
+
+impl BasicShape {
     /// Serialize a canonical value that parses back to this exact value.
-    pub fn css(&self) -> String {
-        match &self.0 {
+    fn css(&self, write_position: bool) -> String {
+        let position_css = |[x, y]: &[ShapeLength; 2]| {
+            if write_position {
+                format!(" at {} {}", x.css(), y.css())
+            } else {
+                String::new()
+            }
+        };
+        match self {
             BasicShape::None => "none".into(),
-            BasicShape::Circle { radius, position } => format!(
-                "circle({} at {} {})",
-                radius.css(),
-                position[0].css(),
-                position[1].css()
-            ),
+            BasicShape::Circle { radius, position } => {
+                format!("circle({}{})", radius.css(), position_css(position))
+            }
             BasicShape::Ellipse { radii, position } => format!(
-                "ellipse({} {} at {} {})",
+                "ellipse({} {}{})",
                 radii[0].css(),
                 radii[1].css(),
-                position[0].css(),
-                position[1].css()
+                position_css(position)
             ),
             BasicShape::Inset { edges, radius } => format!(
                 "inset({} {} {} {} round {})",
@@ -271,6 +289,18 @@ impl ShapeOutside {
                 text
             }
         }
+    }
+}
+
+impl ShapeOutside {
+    /// Parse the supported CSS basic shape.
+    pub fn parse(input: &str) -> Option<Self> {
+        CssShape::parse(input).map(|parsed| Self(parsed.geometry))
+    }
+
+    /// Serialize the shape in CSS pixels and percentages.
+    pub fn css(&self) -> String {
+        self.0.css(true)
     }
 
     /// Whether this value uses the entire reference box.

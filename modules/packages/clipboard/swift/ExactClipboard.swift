@@ -113,7 +113,13 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
   /// The named pasteboard the session reads and writes instead of the general one, if any.
   private let pasteboardName: String?
 
-  public init(sessionId: UInt64? = nil, pasteboardName: String? = nil) {
+  private let canWriteText: @MainActor @Sendable () -> Bool
+
+  public init(
+    sessionId: UInt64? = nil, pasteboardName: String? = nil,
+    canWriteText: @escaping @MainActor @Sendable () -> Bool = { true }
+  ) {
+    self.canWriteText = canWriteText
     self.lock = OSAllocatedUnfairLock(initialState: State())
     self.sessionId = sessionId
     self.pasteboardName = pasteboardName
@@ -164,7 +170,13 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
       throw Self.noPasteboard
     #elseif canImport(UIKit)
       let name = pasteboardName
-      try await MainActor.run { try Self.board(name).string = text }
+      try await MainActor.run {
+        guard !Task.isCancelled, canWriteText() else {
+          throw ModuleCallError.custom(
+            code: "FOREGROUND_REQUIRED", message: "writeText requires a mounted foreground session")
+        }
+        try Self.board(name).string = text
+      }
     #elseif canImport(AppKit)
       let name = pasteboardName
       await MainActor.run {
@@ -182,12 +194,12 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     -> String
   {
     try admit("writeHtml", context, needsActivation: false)
-    let raw = Array(args.html.utf8)
+    let raw = args.html.utf8
     if raw.count > Self.maxClipboardBytes {
       throw Self.tooLarge("clipboard HTML")
     }
     let clean: String
-    switch exactClipboardSanitize(raw, with: exact_clipboard_sanitize_html) {
+    switch exactClipboardSanitize(Array(raw), with: exact_clipboard_sanitize_html) {
     case .success(let bytes):
       clean = String(decoding: bytes, as: UTF8.self)
     case .failure(let refusal) where refusal.code == "PAYLOAD_TOO_LARGE":

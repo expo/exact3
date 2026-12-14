@@ -10,7 +10,13 @@
 # Guarded delivery preserves the first refusal through failure settlement.
 # A record reply is refused unless it is an object holding every declared field
 # (the `record` decoder): +235 raw / +61 Brotli document, +235 / +58 script.
-raw = 19677
-brotli = 4320
-script = 19340
-script_brotli = 4211
+# Remeasured before the transfer case, the 612 answers occupy 19055 / 4501
+# document bytes and 18718 / 4396 script bytes. The previous compressed
+# ceilings were short by 181 and 185 bytes on that unchanged page.
+# LLP 1263.003 D1 adds six answers, the selected escape helper and its UTF-8
+# bound. The document grows 485 raw and 214 compressed bytes, the script
+# 485 and 210. Pages without the call omit the helper.
+raw = 19540
+brotli = 4715
+script = 19203
+script_brotli = 4606

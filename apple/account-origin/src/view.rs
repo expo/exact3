@@ -10,7 +10,7 @@ use crate::host::AccountOrigin;
 use exact_apple_session::identifiers::{self, Cursor, Receive};
 use exact_auth_door::AccountEngine;
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
-use exact_scene::{Acknowledgement, Observation, Observed, Phase, Target};
+use exact_scene::{Acknowledgement, Target};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::{ffi::c_void, ptr::NonNull, slice};
@@ -225,6 +225,13 @@ entry!(exact_account_view_take(v) -> *mut c_void {
         .map_or(std::ptr::null_mut(), |revision| Box::into_raw(Box::new(revision)).cast())
 });
 
+entry!(exact_account_view_take_haptics(v, context: *mut c_void, emit: exact_apple_session::HapticEmit) -> () {
+    let mount = v.mount;
+    if let (Some(emit), Ok(engine)) = (emit, v.origin().engine_for(mount)) {
+        engine.take_haptics(|kind| emit(context, kind));
+    }
+});
+
 entry!(exact_account_view_identifiers(v, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
     let mount = v.mount;
     match v.origin().engine_for(mount).ok().filter(|engine| engine.is_open()) {
@@ -254,21 +261,9 @@ entry!(exact_account_view_refuse(v, ack: *const Acknowledgement) -> bool {
     v.verdict("refuse the revision in flight", |e| e.refuse(ack), &[Verdict::Accepted])
 });
 
-entry!(exact_account_view_scrolled(v, session: u64, generation: u32, target: *const Target, offset: f64) -> bool {
-    let target = *target;
-    let value = offset.to_string().into_bytes();
-    let record = Observation {
-        session,
-        revision: target.revision,
-        generation,
-        node: target.node,
-        node_generation: target.generation,
-        interaction: 0,
-        kind: Observed::Scroll as u32,
-        phase: Phase::Changed as u32,
-        value_offset: 0,
-        value_count: value.len() as u32,
-    };
+entry!(exact_account_view_scrolled(v, session: u64, generation: u32, target: *const Target, offset: f64, maximum: f64, completed: bool) -> bool {
+    let (record, value) =
+        exact_engine_api::scroll_observation(session, generation, *target, offset, maximum, completed);
     let remedy = "check the displayed scroll target";
     let posted = v.verdict(remedy, |e| e.post(Event::Observed { record, value }), &[Verdict::Queued]);
     posted && v.run()

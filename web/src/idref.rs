@@ -38,9 +38,8 @@ pub(crate) fn site_scope(
     parent: Option<exact_plan::NodesId>,
     arm: Option<exact_plan::ArmsId>,
 ) -> Scope {
-    parent_arms(plan, parent, arm)
-        .last()
-        .map(|a| Scope::at_arm(plan, *a))
+    arm.or_else(|| parent.and_then(|node| crate::projection::enclosing_arm(plan, node)))
+        .map(|a| Scope::at_arm(plan, a))
         .unwrap_or_default()
 }
 pub(crate) fn repeated_site(plan: &crate::plan::Plan, site: usize) -> bool {
@@ -409,8 +408,9 @@ pub(crate) fn command_target(
     source: Option<usize>,
     name: &str,
     tag: &str,
+    command: &str,
 ) -> Result<DialogTarget, String> {
-    let subject = format!("browser Command showModal target {name:?}");
+    let subject = format!("browser Command {command} target {name:?}");
     let matches_tag = |site| {
         let node = plan.node(NodesId(site as u32));
         crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(element, _)| element == tag)

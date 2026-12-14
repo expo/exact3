@@ -86,7 +86,11 @@ In a monospace terminal grid, bold, italic, underline, strikethrough, and color 
 
 ### D5. Keyboard, focus, commands, and synchronous surface samples
 
-- **Slice 1+2 (immediate boot of `apps/notes`):** `host/terminal` owns the active focus responder and sequential `Tab`/`Shift-Tab` traversal over the acknowledged `Snapshot` + active ordered modal scope (matching `LLP 1172.023.000` §4–5 and `LLP 1177.024`), mapping Enter/Space → `Event::Press`, typing → `Event::Text`, Esc → `Event::Back`, arrows/PgUp/PgDn → `Event::Scroll`. Zero new `Event` variants are needed to prove the first full-screen vertical slice!
+An editable field paints and moves by grapheme cluster. In a textarea, unhandled Up and Down stay in the field and move one displayed row at the same cell column, including across soft wraps. Both cells of a wide glyph target its leading edge. A click uses the field positions in the last flushed frame, including scrolling and password masking. After typing or pasting, the caret follows the resulting cluster even when the edit joins adjacent text. A pasted CRLF counts as one line break in a textarea and one space in a single-line field. Check with `cargo test -p exact-terminal --test regressions`.
+
+The terminal dispatches key presses and repeats. Kitty keyboard flag replies and key releases leave focus unchanged (`kitty_replies_and_releases_do_not_move_focus`).
+
+- **Slice 1+2 (immediate boot of `apps/notes`):** `host/terminal` owns the active focus responder and sequential `Tab`/`Shift-Tab` traversal over the acknowledged `Snapshot` + active ordered modal scope (matching `LLP 1172.023.000` §4–5 and `LLP 1177.024`), mapping Enter/Space → `Event::Press`, typing → `Event::Text`, Esc → `Event::Back`, arrows/PgUp/PgDn → `Event::Scroll`. Traversal skips a negative `tabindex`. Explicit focus and shortcuts can still reach that control. An index change that adds or removes a stop reaches the host even if all scene rows look the same.
 - **Slice 3+ (`apps/llp`, `apps/vim`, `apps/harness`):**
   - Add key dispatch (`handlers.event.key`, `handlers.event.cancel`) and `aria-keyshortcuts` matching through `CoreEngine` behind `#[cfg(exact_terminal)]` (or zero-cost `Links` hooks), resolving targets against the acknowledged revision with ancestor bubbling and modal scoping, verified hostlessly.
   - Admit `command.close`, `command.openURL`, `command.scrollIntoView`, `command.scrollBy`, and `command.focus` and drain them on the host after each turn.

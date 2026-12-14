@@ -417,15 +417,17 @@ for (const mode of ['release', 'development']) {
       await position(page, 0, trainY(1000));
     }), 10_000);
 
-  test.skipIf(!publication)(`${mode} invalidates a surface argument also read by a scalar leaf`, () =>
-    withPage(mode, 8, async (page, url) => {
-      await page.goto(url);
-      await position(page, 0, trainY(0));
-      await click(page, 'select');
-      expect(await page.getByTestId('selected').innerText()).toBe('b');
-      await position(page, 0, 129);
-    }), 10_000);
-
+  // The larger page crosses the 48-node threshold for release binding reuse.
+  for (const size of [8, 64]) {
+    test.skipIf(!publication)(`${mode} updates shared text and drawing inputs with ${size} canvases`, () =>
+      withPage(mode, size, async (page, url) => {
+        await page.goto(url);
+        await position(page, 0, trainY(0));
+        await click(page, 'select');
+        expect(await page.getByTestId('selected').innerText()).toBe('b');
+        await position(page, 0, 129);
+      }), 10_000);
+  }
 
   test.skipIf(!publication)(`${mode} replaces a worker blocked by a timed-out or retired canvas`, async () => {
     for (const retire of [false, true]) {

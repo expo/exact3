@@ -494,7 +494,7 @@ impl<'a> Facts<'a> {
                 }
                 Stmt::Call { action, args, .. } => self.call(action, args, &env, params),
                 Stmt::Command { name, args, .. } => self.call(name, args, &env, params),
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             }
         }
     }

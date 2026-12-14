@@ -2,6 +2,32 @@ use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
 
+impl LayoutSeam {
+    /// Only a completed peer with the same cascade inputs can supply a result.
+    /// Both rows are live in this session and use its current fonts and environment.
+    fn matching_style(&self, id: SlotId, peer: SlotId) -> Option<Shared> {
+        if id == peer {
+            return None;
+        }
+        let (row, other) = (self.rows.get(id)?, self.rows.get(peer)?);
+        if row.kind != other.kind
+            || row.site.ptr_key() != other.site.ptr_key()
+            || row.state != other.state
+            || row.inline != other.inline
+        {
+            return None;
+        }
+        if row.parent != other.parent {
+            let parent = self.rows.get(row.parent?)?;
+            let previous = self.rows.get(other.parent?)?;
+            if !parent.style.0.identical(&previous.style.0) {
+                return None;
+            }
+        }
+        Some(other.style.clone())
+    }
+}
+
 impl CoreSession {
     /// Apply a viewport to every root in one layout turn.
     pub fn resize_roots(
@@ -20,6 +46,7 @@ impl CoreSession {
         body: BodyFont,
     ) -> Result<(), crate::CoreVerdict> {
         self.turn(|turn| {
+            turn.set_font_viewport([space.width as f32 / 64., space.height as f32 / 64.])?;
             turn.set_body_font(roots, body)?;
             roots
                 .iter()
@@ -108,6 +135,8 @@ pub struct SessionInputs {
     pub insets: [i32; 4],
     /// Optional full document layout environment for boot (`LLP 1245.000` S1).
     pub layout_env: Option<LayoutEnv>,
+    /// Preferences for the first exactViewport record, independent of geometry.
+    pub viewport_preferences: u32,
     pub id: u64,
     pub measure: Option<MeasurePoints>,
     pub column: named::FontColumn,
@@ -127,6 +156,7 @@ impl From<u64> for SessionInputs {
             viewport_points: None,
             insets: [0; 4],
             layout_env: None,
+            viewport_preferences: 0,
             measure: None,
             column: Default::default(),
             body: Default::default(),
@@ -146,6 +176,7 @@ impl SessionInputs {
             viewport_points: None,
             insets: [0; 4],
             layout_env: None,
+            viewport_preferences: 0,
             measure: None,
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),
@@ -208,6 +239,9 @@ impl CoreSession {
         if let Some(driver) = &mut driver {
             driver.set_text_source(&self.layout_links.text);
             driver.set_native_button_sizing(self.layout.native_button_sizing);
+            driver
+                .set_root_font(self.layout.body)
+                .expect("an empty layout driver accepts the session root font");
             if let Some(insets) = self.layout.insets.as_deref() {
                 let _ = driver.set_env(&insets.env);
             }
@@ -298,6 +332,19 @@ impl CoreSession {
             });
         }
     }
+    /// A backing scale change can alter intrinsic widths at a fixed viewport.
+    #[cfg(exact_host_appkit)]
+    pub fn remeasure_text(&mut self) -> Result<(), crate::CoreVerdict> {
+        self.turn(|turn| {
+            let session = &mut *turn.session;
+            if let Some(driver) = session.layout_links.driver.as_deref_mut() {
+                driver.remeasure_text();
+                session.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+
     /// Exact shrink-wrap width (in 1/64 px) for a Tier-2 text slot (`LLP 1186.004` D4).
     pub fn tight_text_width(&mut self, id: SlotId, max_width: i32, precision: i32) -> Option<i32> {
         self.layout_links
@@ -444,6 +491,20 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    pub fn set_owner(
+        &mut self,
+        id: SlotId,
+        owner: Option<super::OwnerBlock>,
+        container: Option<(i32, Option<i32>)>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_owner(id, owner, container);
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout.
     pub fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
         self.stage(|s| {
@@ -547,18 +608,55 @@ impl Turn<'_> {
         property: StylePropId,
         value: Option<StyleOperand>,
     ) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            if s.layout
+        let changed = self.stage(|s| {
+            s.layout
                 .edit(id, &mut s.scratch.journal)?
                 .inline
-                .set(property, value)?
-            {
-                s.layout
-                    .restyle(id, &mut s.scratch.journal, &mut s.layout_links.driver)?;
+                .set(property, value)
+        })?;
+        if !changed {
+            return Ok(());
+        }
+        if let Some((target, dirty)) = &mut self.style_run {
+            if *target == id {
+                *dirty = true;
+                return Ok(());
             }
-            Ok(())
+        }
+        self.restyle_box(id, None)
+    }
+
+    fn restyle_box(&mut self, id: SlotId, peer: Option<SlotId>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let ready = peer.and_then(|other| s.layout.matching_style(id, other));
+            s.layout.restyle_from(
+                id,
+                ready,
+                &mut s.scratch.journal,
+                &mut s.layout_links.driver,
+            )
         })
     }
+
+    /// Bound declarations are validated and journaled in order. Only the
+    /// resulting cascade can be observed by the following field or child.
+    pub(crate) fn with_style_run(
+        &mut self,
+        id: SlotId,
+        peer: Option<SlotId>,
+        publish: impl FnOnce(&mut Self) -> Result<(), CoreFault>,
+    ) -> Result<(), CoreFault> {
+        let previous = self.style_run.replace((id, false));
+        let result = publish(self);
+        let dirty = self.style_run.is_some_and(|(_, changed)| changed);
+        self.style_run = previous;
+        self.guarded(|_| result)?;
+        if dirty {
+            self.restyle_box(id, peer.filter(|_| previous.is_none()))?;
+        }
+        Ok(())
+    }
+
     pub fn set_layout_style(&mut self, id: SlotId, site: StyleSite) -> Result<(), CoreFault> {
         self.stage(|s| {
             let r = s.layout.edit(id, &mut s.scratch.journal)?;

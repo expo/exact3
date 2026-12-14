@@ -33,12 +33,16 @@ const KINDS: &[(&str, [u64; 5])] = &[
 ];
 
 fn source() -> Result<PathBuf> {
+    paint_source(FIXTURE)
+}
+
+fn paint_source(fixture: &str) -> Result<PathBuf> {
     let source = root().join(format!("target/painted-boxes-{}", std::process::id()));
     fs::create_dir_all(&source).map_err(|error| error.to_string())?;
     fs::copy(root().join("apps/hello/app.json"), source.join("app.json"))
         .map_err(|error| error.to_string())?;
     let path = source.join("app.contract");
-    fs::write(&path, FIXTURE).map_err(|error| error.to_string())?;
+    fs::write(&path, fixture).map_err(|error| error.to_string())?;
     Ok(path)
 }
 
@@ -166,9 +170,47 @@ fn painted_boxes_pay_for_their_geometry() -> Result<()> {
 #[test]
 #[ignore = "restyles the same mounted border and separator under a scoped scheme"]
 fn scoped_scheme_repaints_the_native_border_and_separator() -> Result<()> {
+    check_paint_colours(FIXTURE, "--paint-dark", |row| {
+        for kind in ["Uniform border", "Separator"] {
+            assert_eq!(row["light"][kind], serde_json::json!([176, 71, 40, 255]));
+            assert_eq!(row["dark"][kind], serde_json::json!([238, 184, 89, 255]));
+        }
+    })
+}
+
+#[test]
+#[ignore = "changes the native window appearance with a nested light scope"]
+fn window_appearance_repaints_inherited_layers_and_respects_a_pinned_scope() -> Result<()> {
+    check_paint_colours(include_str!("window.contract"), "--paint-window", |row| {
+        let light = serde_json::json!([255, 255, 255, 255]);
+        let dark = serde_json::json!([28, 28, 30, 255]);
+        for (stage, expected) in [&light, &dark, &light].into_iter().enumerate() {
+            let fills = &row["fills"][stage];
+            assert_eq!(&fills["Inherited"], expected, "{row}");
+            assert_eq!(fills["Pinned"], light, "{row}");
+        }
+    })
+}
+
+#[test]
+#[ignore = "reads one mounted UIKit paragraph across style-only and text changes"]
+fn inline_runs_keep_spacing_weight_and_ink_on_the_owning_label() -> Result<()> {
+    fn check(row: &Value) {
+        assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+        assert_eq!(row["comparisons"], 75, "{row}");
+    }
+    let source = include_str!("inline.contract");
+    check_paint_colours(source, "--paint-runs", check)?;
+    // Without the hidden run the product uses the flat accessibility traversal.
+    let flat = source.replace("        text \"decoration\" aria-hidden=true\n", "");
+    assert_ne!(flat, source);
+    check_paint_colours(&flat, "--paint-runs", check)
+}
+
+fn check_paint_colours(fixture: &str, mode: &str, check: impl Fn(&Value)) -> Result<()> {
     let _lease = super::appearance_lease()?;
     super::hourly::catalogue(true)?;
-    let source = source()?;
+    let source = paint_source(fixture)?;
     let mut device =
         Simulator::named_for_automation(&format!("paint-colours-{}", std::process::id()))?;
     for development in [false, true] {
@@ -182,13 +224,10 @@ fn scoped_scheme_repaints_the_native_border_and_separator() -> Result<()> {
             &source,
         )?;
         device.install(&product)?;
-        let row = census(&mut device, &product, &["--paint-dark"])?;
-        eprintln!("scoped paint (development={development}): {row}");
-        assert_eq!(row["refusal"], "");
-        for kind in ["Uniform border", "Separator"] {
-            assert_eq!(row["light"][kind], serde_json::json!([176, 71, 40, 255]));
-            assert_eq!(row["dark"][kind], serde_json::json!([238, 184, 89, 255]));
-        }
+        let row = census(&mut device, &product, &[mode])?;
+        eprintln!("{mode} (development={development}): {row}");
+        assert_eq!(row["refusal"], "", "{row}");
+        check(&row);
     }
     device.delete()
 }

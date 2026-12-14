@@ -55,6 +55,8 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
             companion: false,
             submit: selected.field_submit,
             completion: true,
+            commands: true,
+            autofocus: true,
             image_queue_probe: false,
             secure: selected.secure_field,
             shown: selected.field_events,
@@ -180,6 +182,7 @@ fn canvas_resident_defines_follow_plan_status_and_inert() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn canvas_archives_use_the_snapshot_with_a_workspace_wrapper_configured() {
     use std::{env, process::Command};

@@ -50,7 +50,7 @@ async function open(c,site){
   const move=url=>{location.href=new URL(url,location).href;};
   const history={get state(){return entries[at]?.state},replaceState(state,_,url){move(url);entries[at<0?at=0:at]={state};},pushState(state,_,url){move(url);entries.length=++at;entries.push({state});},go(){}};
   let state;const navigation={currentEntry:{index:0,key:'0',getState:()=>state},entries:()=>[],updateCurrentEntry:s=>state=s.state,addEventListener(){}};
-  const context=vm.createContext({document,location,history,navigation,scrollTo(){},console,crypto,URL,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,Response,
+  const context=vm.createContext({document,location,history,navigation,scrollTo(){},console,crypto,URL,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,Response,TextDecoder,
     exactClockNow:()=>0,addEventListener(){},removeEventListener(){},
     fetch(url){const body=c.replies[url];return body===undefined?new Promise(()=>{}):Promise.resolve(new Response(JSON.stringify(body),{status:200}));},
   });

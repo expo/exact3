@@ -309,6 +309,10 @@ fn roster(packages: &Value) -> BTreeMap<&str, PackageEntry<'_>> {
         .collect()
 }
 
+pub(crate) fn lists_package(manifest: &Manifest, name: &str) -> bool {
+    roster(&manifest.json["packages"]).contains_key(name)
+}
+
 /// The targets whose requirements apply: the selected one, else the declared
 /// hosts. None means every platform that carries one.
 pub(crate) fn selected_targets<'a>(manifest: &Value, target: Option<&'a str>) -> Vec<&'a str> {

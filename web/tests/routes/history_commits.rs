@@ -18,10 +18,10 @@ fn publish_history_commit_matrix() {
     let window = ready.replace(scroller, "column width=320 height=150");
     let window_many = window.replace(small, "range(192)");
     let retained =
-        "      for i in range(24) key=i\n        text `${i}:${count}` testId=\"retained\"\n";
+        "      for i in range(24) key=i:\n        text `${i}:${count}` testId=\"retained\"\n";
     assert_eq!(ready.matches(retained).count(), 1, "one retained row loop");
     let visit_heading =
-        "\n            else\n              text e.name role=\"heading\" testId=\"heading\"\n";
+        "\n            else:\n              text e.name role=\"heading\" testId=\"heading\"\n";
     assert_eq!(
         ready.matches(visit_heading).count(),
         1,
@@ -29,20 +29,20 @@ fn publish_history_commit_matrix() {
     );
     let mounted = ready.replace(retained, "").replace(
         visit_heading,
-        &format!("{visit_heading}            if e.name == \"list\"\n              for i in range(24) key=i\n                text `${{i}}:${{count}}` testId=\"retained\"\n"),
+        &format!("{visit_heading}            if e.name == \"list\":\n              for i in range(24) key=i:\n                text `${{i}}:${{count}}` testId=\"retained\"\n"),
     );
     let mounted_many = mounted.replace(small, "range(192)");
     let (shell, _) = ready
-        .split_once("      for t in nav.tabs key=t.name\n")
+        .split_once("      for t in nav.tabs key=t.name:\n")
         .unwrap();
     let pane = format!(
-        "        {scroller} testId=\"scroll\"\n          text \"Pane\" height=2000 width=1200 min-height=2000\n"
+        "        {scroller} testId=\"scroll\":\n          text \"Pane\" height=2000 width=1200 min-height=2000\n"
     );
     let recreated = format!(
-        "{shell}      if top(nav).name == \"list\"\n{pane}      else\n{pane}      text \"Document\" width=1800 height=2200 min-height=2200 flex-shrink=0\n"
+        "{shell}      if top(nav).name == \"list\":\n{pane}      else:\n{pane}      text \"Document\" width=1800 height=2200 min-height=2200 flex-shrink=0\n"
     );
     let linked = format!(
-        "{ready}      link href=\"/\" testId=\"home-link\"\n        text \"Home link\"\n      text \"for(const node of routeScrollers()){{\" testId=\"scroll-hook-marker\"\n"
+        "{ready}      link href=\"/\" testId=\"home-link\":\n        text \"Home link\"\n      text \"for(const node of routeScrollers()){{\" testId=\"scroll-hook-marker\"\n"
     );
     let shared = ready
         .replace("testId=\"scroll\"", "testId=\"scroll-owned\"")
@@ -51,7 +51,7 @@ fn publish_history_commit_matrix() {
             &format!("    {scroller} testId=\"scroll\" navigationKey="),
         );
     let fragment = format!(
-        "{}      link href=\"/other#other-details\" testId=\"cross-fragment\"\n        text \"Details\"\n",
+        "{}      link href=\"/other#other-details\" testId=\"cross-fragment\":\n        text \"Details\"\n",
         window.replace(
             "min-height=2200 flex-shrink=0\n",
             "min-height=2200 flex-shrink=0\n            text \"Details\" id=`${e.name}-details` height=100\n"
@@ -67,15 +67,15 @@ fn publish_history_commit_matrix() {
         .replace("  state count = 0", "  state count = 0\n  state panes = true")
         .replace(
             "  action edit",
-            "  action toggle\n    panes = !panes\n  action popCovered\n    nav = back(select(nav, \"list\"))\n  action replaceCovered\n    nav = replace(select(nav, \"list\"), \"/detail/b\")\n  action edit",
+            "  action toggle:\n    panes = !panes\n  action popCovered:\n    nav = back(select(nav, \"list\"))\n  action replaceCovered:\n    nav = replace(select(nav, \"list\"), \"/detail/b\")\n  action edit",
         )
         .replace(
             "      button press=pick(\"list\")",
-            "      button press=toggle testId=\"toggle-pane\"\n        text \"Toggle pane\"\n      button press=popCovered testId=\"pop-covered\"\n        text \"Pop covered\"\n      button press=replaceCovered testId=\"replace-covered\"\n        text \"Replace covered\"\n      button press=pick(\"list\")",
+            "      button press=toggle testId=\"toggle-pane\":\n        text \"Toggle pane\"\n      button press=popCovered testId=\"pop-covered\":\n        text \"Pop covered\"\n      button press=replaceCovered testId=\"replace-covered\":\n        text \"Replace covered\"\n      button press=pick(\"list\")",
         )
         .replace(
-            &format!("            {scroller} testId=\"scroll\"\n              text \"Element content\" height=2000 width=1200 min-height=2000"),
-            &format!("            if panes || e.name == \"other\"\n              {scroller} testId=\"scroll\"\n                text \"Element content\" height=2000 width=1200 min-height=2000"),
+            &format!("            {scroller} testId=\"scroll\":\n              text \"Element content\" height=2000 width=1200 min-height=2000"),
+            &format!("            if panes || e.name == \"other\":\n              {scroller} testId=\"scroll\":\n                text \"Element content\" height=2000 width=1200 min-height=2000"),
         );
     let split = include_str!("history-commits-split.contract");
     let split_sensitive = split.replace("input input=edit", "input type=\"password\" input=edit");
@@ -84,7 +84,7 @@ fn publish_history_commit_matrix() {
     assert_eq!(split.matches(extent).count(), 1, "one cold extent");
     let cold = split.replace(extent, "text \"Other content\" width=1800 height=");
     let cold = format!(
-        "{cold}        scroll width=320 height=100 overflow=\"auto\"\n          text \"Element content\" height=200\n"
+        "{cold}        scroll width=320 height=100 overflow=\"auto\":\n          text \"Element content\" height=200\n"
     );
     let scalar = include_str!("history-commits-scalar.contract");
     let password = include_str!("history-commits-scalar-password.contract");
@@ -120,8 +120,8 @@ fn publish_history_commit_matrix() {
         1,
     );
     let keyed = include_str!("history-commits-expanded-password.contract").replace(
-        "      scroll width=320 height=150 overflow=\"auto\" testId=\"scroll\"\n        text \"Element content\" height=2000 width=1200",
-        "      for key in [draft] key=key\n        scroll width=320 height=150 overflow=\"auto\" testId=\"scroll\"\n          button press=next testId=\"row-open\"\n            text \"Open\"\n          text \"Element content\" height=2000 width=1200",
+        "      scroll width=320 height=150 overflow=\"auto\" testId=\"scroll\":\n        text \"Element content\" height=2000 width=1200",
+        "      for key in [draft] key=key:\n        scroll width=320 height=150 overflow=\"auto\" testId=\"scroll\":\n          button press=next testId=\"row-open\":\n            text \"Open\"\n          text \"Element content\" height=2000 width=1200",
     );
     let paths = include_str!("private-paths.contract");
     let paths_focus = paths
@@ -150,22 +150,22 @@ fn publish_history_commit_matrix() {
         "  tab other \"/other\"\n  notfound render=build",
         1,
     );
-    let stack_loop = "        for visit in stack(nav) key=visit.id";
+    let stack_loop = "        for visit in stack(nav) key=visit.id:";
     let paths_standalone_tabs = tabs.replace(
         stack_loop,
         concat!(
-            "        for tab in nav.tabs key=tab.name\n",
-            "          if tab.name == \"home\"\n",
-            "            scroll height=68 width=150 overflow-y=\"auto\" testId=\"tab-scroll\"\n",
+            "        for tab in nav.tabs key=tab.name:\n",
+            "          if tab.name == \"home\":\n",
+            "            scroll height=68 width=150 overflow-y=\"auto\" testId=\"tab-scroll\":\n",
             "              view height=600 min-height=600\n",
-            "            button press=depart testId=\"tab-opener\"\n",
+            "            button press=depart testId=\"tab-opener\":\n",
             "              text tab.name\n",
-            "        for visit in stack(nav) key=visit.id",
+            "        for visit in stack(nav) key=visit.id:",
         ),
     );
     let (before_stack, stack_body) = tabs.split_once(stack_loop).unwrap();
     let paths_tabbed = format!(
-        "{before_stack}        for tab in nav.tabs key=tab.name\n          for visit in tab.stack key=visit.id\n{}",
+        "{before_stack}        for tab in nav.tabs key=tab.name:\n          for visit in tab.stack key=visit.id:\n{}",
         stack_body
             .lines()
             .skip(1)
@@ -173,24 +173,24 @@ fn publish_history_commit_matrix() {
             .collect::<String>(),
     );
     let paths_replacement = paths.replace(
-        "  action previous",
-        "  derive query = searchParam(top(nav), \"q\")\n  action replaceHome\n    nav = replace(nav, \"/?q=next\")\n  action previous",
+        "  action previous:",
+        "  derive query = searchParam(top(nav), \"q\")\n  action replaceHome:\n    nav = replace(nav, \"/?q=next\")\n  action previous:",
     ).replace(
-        "              button press=depart testId=\"public\"",
-        "              button press=replaceHome testId=\"replace\"\n                text query\n              button press=depart testId=\"public\"",
+        "              button press=depart testId=\"public\":",
+        "              button press=replaceHome testId=\"replace\":\n                text query\n              button press=depart testId=\"public\":",
     );
     let paths_changed_visit = paths_replacement
         .replace("  state draft", "  state saved = nav\n  state draft")
         .replace(
-            "  action replaceHome",
-            "  action remember\n    saved = nav\n  action replaceSaved\n    nav = replace(saved, \"/?q=next\")\n  action replaceHome",
+            "  action replaceHome:",
+            "  action remember:\n    saved = nav\n  action replaceSaved:\n    nav = replace(saved, \"/?q=next\")\n  action replaceHome:",
         )
         .replace(
             "              button press=replaceHome",
             concat!(
-                "              button press=remember testId=\"remember\"\n",
+                "              button press=remember testId=\"remember\":\n",
                 "                text \"Remember visit\"\n",
-                "              button press=replaceSaved testId=\"replace-saved\"\n",
+                "              button press=replaceSaved testId=\"replace-saved\":\n",
                 "                text \"Replace visit\"\n",
                 "              button press=replaceHome",
             ),
@@ -228,27 +228,27 @@ fn publish_history_commit_matrix() {
     let readers = padding
         .map(|i| format!("      text `${{extra{i}}}`\n"))
         .collect::<String>();
-    let password_many = format!("{declarations}{slots}  view\n{view}{readers}");
-    let stack = r#"routes nav
-  home "/"
+    let password_many = format!("{declarations}{slots}  view:\n{view}{readers}");
+    let stack = r#"routes nav:
+  home "/":
     item "/items/:id"
-component Stack
+component Stack:
   state count = 0
-  action next
+  action next:
     count = count + 1
     nav = push(nav, "/items/b")
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="route"
-      button press=next testId="next"
+      button press=next testId="next":
         text "Next"
-      scroll width=320 height=150 overflow="auto" testId="scroll"
+      scroll width=320 height=150 overflow="auto" testId="scroll":
         text `${count}` height=1600 min-height=1600
 "#;
     let double = ready
-        .replace("  action previousEffect", "  action twice\n    nav = back(back(nav))\n  action previousEffect")
+        .replace("  action previousEffect:", "  action twice:\n    nav = back(back(nav))\n  action previousEffect:")
         .replace("      button press=previousEffect",
-            "      button press=twice testId=\"back-twice\"\n        text \"Back twice\"\n      button press=previousEffect");
+            "      button press=twice testId=\"back-twice\":\n        text \"Back twice\"\n      button press=previousEffect");
     let marker = scalar.replace("plain string", "routeCommit();");
     let object = scalar
         .replace("state count = 0", "state count = [0]")
@@ -272,11 +272,11 @@ component Stack
     let cold_visit_graph = cold_visit
         .replace(
             "  action edit",
-            "  state copied = \"declared copy\"\n  derive model = draft\n  action copy\n    copied = model\n  action edit",
+            "  state copied = \"declared copy\"\n  derive model = draft\n  action copy:\n    copied = model\n  action edit",
         )
         .replace(
             "        link href=",
-            "        button press=copy testId=\"copy\"\n          text \"Copy\"\n        link href=",
+            "        button press=copy testId=\"copy\":\n          text \"Copy\"\n        link href=",
         )
         .replace(
             "        text draft testId=\"live\"",
@@ -292,9 +292,9 @@ component Stack
     let unsplit_detail_router = detail_router.replace("render=request", "render=build");
     let detail_back = include_str!("cold-detail-back.contract");
     let detail_push = detail_back
-        .replace("component ColdDetailBack", "    other \"/other\" render=request\ncomponent ColdDetailBack")
-        .replace("  view\n", "  action visitOther\n    nav = push(nav, \"/other\")\n  view\n")
-        .replace("      else\n", "      else if top(nav).name == \"other\"\n        text \"Other\" testId=\"other\"\n      else\n        button press=visitOther testId=\"visit-other\"\n          text \"Visit other\"\n");
+        .replace("component ColdDetailBack:", "    other \"/other\" render=request\ncomponent ColdDetailBack:")
+        .replace("  view:\n", "  action visitOther:\n    nav = push(nav, \"/other\")\n  view:\n")
+        .replace("      else:\n", "      elif top(nav).name == \"other\":\n        text \"Other\" testId=\"other\"\n      else:\n        button press=visitOther testId=\"visit-other\":\n          text \"Visit other\"\n");
     let refusing_router_validation =
         router_validation.replace("divisor / stack(nav).length", "1 / (2 - divisor)");
     let mut format_cases = Vec::new();
@@ -392,7 +392,7 @@ component Stack
     let timer_gates = include_str!("cold-timer-gates.contract");
     let timer_cycle = include_str!("cold-timer-cycle.contract");
     let mut extra_timers = (1..8)
-        .map(|i| format!("  task pending{i} when armed\n    after(40, tick)\n"))
+        .map(|i| format!("  task pending{i} when armed:\n    after(40, tick)\n"))
         .collect::<String>();
     extra_timers.push_str("  action follow");
     let many_timer_gates = timer_gates.replace("  action follow", &extra_timers);
@@ -405,6 +405,42 @@ component Stack
         r#"when searchParam(top(nav), "run") == "yes""#,
     );
     let query_timer_seed = query_timer.replace(r#"== "yes""#, r#"== "no""#);
+    let publish = |name: &str, development: bool, expected: Option<bool>| {
+        let mode = if development { "dev" } else { "release" };
+        let publication = out.join(mode).join(name);
+        let built = exact_static_web::build_with_cold_entries(
+            &exact_static_web::Build {
+                app: app.clone(),
+                out: publication.clone(),
+                development,
+                fragment: None,
+            },
+            exact_static_web::ColdEntries::CompareDeferred,
+        );
+        assert_eq!(built.exit_code, 0, "{publication:?}: {:?}", built.findings);
+        assert!(publication.join("index.html").is_file(), "{publication:?}");
+        let regions = &built.result["regions"];
+        let split = regions["continuation"].is_string();
+        if let Some(expected) = expected {
+            assert_eq!(
+                split, expected,
+                "{publication:?}: unexpected region selection"
+            );
+        }
+        if split {
+            fs::write(
+                publication.join("matrix-regions.json"),
+                serde_json::to_vec(regions).unwrap(),
+            )
+            .unwrap();
+            if name.starts_with("split") && !development {
+                for path in [&regions["continuation"], &regions["templates"]["other"]] {
+                    let path = path.as_str().unwrap().strip_prefix('/').unwrap();
+                    assert!(publication.join(path).is_file(), "missing region {path}");
+                }
+            }
+        }
+    };
     for (name, source) in [
         ("ready", ready),
         ("ready-sensitive", &sensitive_ready),
@@ -455,7 +491,7 @@ component Stack
         ("short-document", &shorten),
         ("covered-changes", &coverage),
         ("stack-pane", stack),
-        ("plain", "component Plain\n  view\n    text \"Hello\"\n"),
+        ("plain", "component Plain:\n  view:\n    text \"Hello\"\n"),
         (
             "scalar",
             include_str!("../../../apps/web-fixture/routes/gates/app.contract"),
@@ -521,146 +557,71 @@ component Stack
             .map(|(name, source)| (name.as_str(), source.as_str())),
     ) {
         fs::write(app.join("app.contract"), source).unwrap();
-        for (mode, development) in [("dev", true), ("release", false)] {
-            let publication = out.join(mode).join(name);
-            let built = exact_static_web::build_with_cold_entries(
-                &exact_static_web::Build {
-                    app: app.clone(),
-                    out: publication.clone(),
-                    development,
-                    fragment: None,
-                },
-                exact_static_web::ColdEntries::CompareDeferred,
-            );
-            assert_eq!(built.exit_code, 0, "{name}/{mode}: {:?}", built.findings);
-            assert!(
-                publication.join("index.html").is_file(),
-                "{name}/{mode}: missing entry"
-            );
-            if !name.starts_with("entry-") {
-                assert_eq!(
-                    publication.join("regions").is_dir(),
-                    name.starts_with("split") && !development,
-                    "{name}/{mode}: unexpected region selection"
-                );
-            }
-            if name.starts_with("split") && !development {
-                let regions = &built.result["regions"];
-                for path in [&regions["continuation"], &regions["templates"]["other"]] {
-                    let path = path.as_str().unwrap().strip_prefix('/').unwrap();
-                    assert!(publication.join(path).is_file(), "missing region {path}");
-                }
-            }
-            if built.result["regions"]["continuation"].is_string() {
-                fs::write(
-                    publication.join("matrix-regions.json"),
-                    serde_json::to_vec(&built.result["regions"]).unwrap(),
-                )
-                .unwrap();
-            }
+        for development in [true, false] {
+            let expected =
+                (!name.starts_with("entry-")).then_some(name.starts_with("split") && !development);
+            publish(name, development, expected);
         }
     }
     let restore = include_str!("history-restore.contract");
+    let start = "        if panes:\n";
+    let end = "        if rows:\n          for";
+    let (head, rest) = restore.split_once(start).unwrap();
+    let (pane, tail) = rest.split_once(end).unwrap();
+    let second = pane.replace("testId=\"scroll\"", "testId=\"scroll-2\"");
     let mut accepted = 0;
-    for (mode, development) in [("dev", true), ("release", false)] {
-        for split in [false, true] {
-            if split && development {
-                continue;
-            }
-            for size in [24, 192] {
-                for panes in [0, 1, 2] {
-                    let source = restore.replace("range(24)", &format!("range({size})"));
-                    let start = "        if panes\n";
-                    let end = "        if rows\n          for";
-                    let (head, rest) = source.split_once(start).unwrap();
-                    let (pane, tail) = rest.split_once(end).unwrap();
-                    let mut source = head.to_owned();
-                    if panes > 0 {
-                        source.push_str(start);
-                        source.push_str(pane);
-                        if panes == 2 {
-                            source.push_str(
-                                &pane.replace("testId=\"scroll\"", "testId=\"scroll-2\""),
-                            );
-                        }
-                    }
-                    source.push_str(end);
-                    source.push_str(tail);
-                    if !split {
-                        source = source.replace(" render=request", " render=build");
-                    }
-                    fs::write(app.join("app.contract"), source).unwrap();
-                    let publication = out
-                        .join(mode)
-                        .join(format!("restore-{}-{panes}-{size}", u8::from(split)));
-                    let built = exact_static_web::build_with_cold_entries(
-                        &exact_static_web::Build {
-                            app: app.clone(),
-                            out: publication.clone(),
-                            development,
-                            fragment: None,
-                        },
-                        exact_static_web::ColdEntries::CompareDeferred,
-                    );
-                    assert_eq!(built.exit_code, 0, "{publication:?}: {:?}", built.findings);
-                    assert_eq!(
-                        publication.join("regions").is_dir(),
-                        split,
-                        "{publication:?}"
-                    );
-                    if split {
-                        fs::write(
-                            publication.join("matrix-regions.json"),
-                            serde_json::to_vec(&built.result["regions"]).unwrap(),
-                        )
-                        .unwrap();
-                    }
-                    accepted += 1;
-                }
+    for (panes, body) in [
+        String::new(),
+        format!("{start}{pane}"),
+        format!("{start}{pane}{second}"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        for size in [24, 192] {
+            let source =
+                format!("{head}{body}{end}{tail}").replace(small, &format!("range({size})"));
+            let whole = source.replace(" render=request", " render=build");
+            for (development, split) in [(true, false), (false, false), (false, true)] {
+                fs::write(
+                    app.join("app.contract"),
+                    if split { &source } else { &whole },
+                )
+                .unwrap();
+                let name = format!("restore-{}-{panes}-{size}", u8::from(split));
+                publish(&name, development, Some(split));
+                accepted += 1;
             }
         }
     }
     assert_eq!(accepted, 18);
     let restore = restore.replace(" render=request", " render=build");
-    let pane = restore
-        .split_once("        if panes\n")
-        .unwrap()
-        .1
-        .split_once("        if rows\n          for")
-        .unwrap()
-        .0
-        .replace(
-            "height=2400 min-height=2400",
-            "height=2400 min-height=2400 width=1200",
-        );
+    let pane = second.replace(
+        "height=2400 min-height=2400",
+        "height=2400 min-height=2400 width=1200",
+    );
     let recovery = restore
         .replace("  state panes = true", "  state panes = true\n  state first = true")
         .replace(
             "  action follow",
-            "  action toggleFirst\n    first = !first\n  action follow",
+            "  action toggleFirst:\n    first = !first\n  action follow",
         )
         .replace(
-            "      if top(nav).name == \"home\"",
-            "      button press=toggleFirst testId=\"first\"\n        text \"First pane\"\n      link href=\"#anchor\" testId=\"fragment\"\n        text \"Fragment\"\n      text \"Anchor\" id=\"anchor\"\n      text \"if(!published||traversing||publishing)return;const focus= /*restore-scroll*/\" testId=\"scroll-marker\"\n      if top(nav).name == \"home\"",
+            "      if top(nav).name == \"home\":",
+            "      button press=toggleFirst testId=\"first\":\n        text \"First pane\"\n      link href=\"#anchor\" testId=\"fragment\":\n        text \"Fragment\"\n      text \"Anchor\" id=\"anchor\"\n      text \"if(!published||traversing||publishing)return;const focus= /*restore-scroll*/\" testId=\"scroll-marker\"\n      if top(nav).name == \"home\":",
         )
         .replace(
-            "        if panes\n",
+            "        if panes:\n",
             &format!(
-                "        if panes\n{}        if first\n",
-                pane.replace("testId=\"scroll\"", "testId=\"scroll-2\"")
+                "        if panes:\n{}        if first:\n",
+                pane
             ),
         )
         .replace("height=2400 min-height=2400 testId=", "height=2400 min-height=2400 width=1200 testId=");
     fs::write(app.join("app.contract"), recovery).unwrap();
     for (mode, development) in [("dev", true), ("release", false)] {
         let publication = out.join(mode).join("scroll-recovery");
-        let built = exact_static_web::build(&exact_static_web::Build {
-            app: app.clone(),
-            out: publication.clone(),
-            development,
-            fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{publication:?}: {:?}", built.findings);
+        super::publish(&app, &publication, development);
         assert!(publication.join("index.html").is_file());
     }
 }

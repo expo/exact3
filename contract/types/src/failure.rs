@@ -58,6 +58,9 @@ pub(super) fn check(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Option<Result<Ty, TypeError>> {
+    if let Some(op) = crate::page_status(name) {
+        return Some(crate::pages::check_status(op, name, args, span, scope));
+    }
     let (id, answer) = match name {
         "pending" => ("type-pending-argument", Ty::Bool),
         "current" => ("type-current-argument", Ty::Bool),

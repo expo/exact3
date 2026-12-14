@@ -74,3 +74,65 @@ fn seeded_empty_bound_is_refused() {
     .unwrap()
     .contains("k of them"));
 }
+
+/// Both cells holding the box are in the first ring outside the home cell.
+/// A distant point makes that ring cost more keys than the grid holds, so
+/// the fallback encounters the box in both cells. The left point has the
+/// lower index of two tied points but the search starts on the right.
+fn replacements(sparse: bool, seeds: &[Seed]) -> Check {
+    let mut sim = bare::<One>(seeds);
+    sim.edit(|w| {
+        for x in [-0.5, 0.875, 0.75, 0.5, 0.25] {
+            put(w, Vec3::new(x, 0.75, 0.5), Vec3::ZERO);
+        }
+        let point = Vec3::new(0.0, 0.75, 0.5);
+        put(w, Vec3::new(0.0, 1.125, 0.5), Vec3::splat(0.125));
+        if sparse {
+            put(w, Vec3::splat(4.0), Vec3::ZERO);
+        }
+        let all = boxes(w);
+        let queries = [1, 3, 4, 8].map(|k| Nearest {
+            point,
+            k,
+            max: None,
+            filter: Filter::ALL,
+        });
+        let mut out = queries.map(|_| Vec::new());
+        spatial::of(w).nearest_each(&queries, &mut out);
+        #[cfg(debug_assertions)]
+        assert_eq!(meter::work(w).fallback_cells > 0, sparse);
+        for (q, found) in queries.iter().zip(out) {
+            let expected = brute_nearest(&all, point, None, q.k, &Made::ALL);
+            ensure!(
+                same_near(&found, &expected),
+                "nearest replacement differs at k={}",
+                q.k
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn nearest_replacements_preserve_ties_and_unique_boxes() {
+    replacements(false, &[]).unwrap();
+    replacements(true, &[]).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_nearest_replacement_by_arrival_is_refused() {
+    refused(
+        replacements(false, &[Seed::TiesByArrival]),
+        "nearest replacement",
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_duplicate_in_the_fallback_is_refused() {
+    refused(
+        replacements(true, &[Seed::SpreadCleared]),
+        "nearest replacement",
+    );
+}

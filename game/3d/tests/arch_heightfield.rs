@@ -186,13 +186,15 @@ fn seeded_try_heightfield_bounds_refuses_overflow_cap_and_bad_inputs() {
 }
 
 #[test]
-#[should_panic(expected = "bevel")]
+#[should_panic(
+    expected = "bevel 0.5 must be smaller than every half extent Vec3 { x: 1.0, y: 0.5, z: 1.0 }"
+)]
 fn seeded_oversized_bevel_is_refused() {
     Shape::beveled_cuboid(Vec3::new(1.0, 0.5, 1.0), 0.5);
 }
 
 #[test]
-#[should_panic(expected = "half its span")]
+#[should_panic(expected = "an arch's height (0.5) must be at least half its span (1)")]
 fn seeded_arch_shorter_than_radius_is_refused() {
     Shape::arch(2.0, 0.5, 0.3, 0.4, 12);
 }

@@ -42,9 +42,8 @@ export function owner(name, start, {epoch = 1n, options, grace = 30000, closing 
     for (const resolve of [...pending.values()]) resolve({unknown: true});
     wake();
   }
-  // The one end of a request, an open or a grant, from any state: the request is given up,
-  // the worker ended, every wait woken and the lock released. The page is told last, once,
-  // with `unflushed` where a relaxed commit it posted is behind no strict commit that took.
+  // Notify the page after releasing the lock. A relaxed commit without a later
+  // acknowledged strict commit is still unflushed.
   function lose(refusal) {
     const word = (refusal || state === 'owned' || state === 'yielding' || state === 'destroying') && {owned: false, ...(refusal && {refusal}), ...(loose && {unflushed: true})};
     clearTimeout(hidden);
@@ -99,7 +98,6 @@ export function owner(name, start, {epoch = 1n, options, grace = 30000, closing 
   // and to `seen` only when hidden, and posts `owned` without the focus, which a page that waits answers.
   const say = () => state === 'asking' ? visible() && channel.postMessage(focused() ? 'ask' : 'seen') : state === 'owned' && !memory && !focused() && channel.postMessage('owned');
   channel.onmessage = ({data}) => data === 'owned' ? state === 'asking' && say() : (data === 'ask' ? focused() : visible()) || yields();
-  // A page that can be seen and has no store asks: one request for the lock.
   function ask() {
     if (!visible() || over) return;
     clearTimeout(hidden);
@@ -143,10 +141,8 @@ export function owner(name, start, {epoch = 1n, options, grace = 30000, closing 
     over = true;
     lose();
   }
-  // Close, then destroy by name, with the lock held throughout: no open falls between. A
-  // close that is refused, or has no reply within `closing`, ends the worker, and the
-  // destroy is a new worker's, and one that does not start is the host's failure. A memory store
-  // ends with its worker: nothing is posted. The owner is ended, and the page told, before the reply.
+  // Keep the lock through destroy so no open can intervene. A failed close needs
+  // a fresh worker for destroy. Ending the worker alone destroys a memory store.
   async function destroys() {
     if (memory) return finish(), {ok: true, value: null};
     state = 'destroying';

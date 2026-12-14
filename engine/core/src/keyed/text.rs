@@ -30,14 +30,21 @@ const ROW: RowSchema = RowSchema {
     key_field: 0,
 };
 impl<V> Row<V> {
-    pub(super) fn fields(self, text: fn(&V) -> &str) -> Vec<Scalar> {
-        vec![
+    pub(super) fn fields<const N: usize>(
+        self,
+        text: fn(&V) -> &str,
+        extra: [Scalar; N],
+    ) -> Vec<Scalar> {
+        let mut fields = Vec::with_capacity(ROW.desc.fields.len() + N);
+        fields.extend([
             Scalar::Utf8(self.key),
             Scalar::Utf8(self.text.as_ref().map_or("", text).into()),
             Scalar::Bool(self.test_id.is_some()),
             Scalar::Utf8(self.test_id.as_ref().map_or("", text).into()),
             Scalar::Bool(self.text.is_some()),
-        ]
+        ]);
+        fields.extend(extra);
+        fields
     }
 }
 pub fn mount<V>(
@@ -69,7 +76,10 @@ pub fn reconcile<V>(
     rows: Vec<Row<V>>,
     text: fn(&V) -> &str,
 ) -> Result<(), CoreFault> {
-    turn.replace_keyed(parent, rows.into_iter().map(|r| r.fields(text)).collect())
+    turn.replace_keyed(
+        parent,
+        rows.into_iter().map(|r| r.fields(text, [])).collect(),
+    )
 }
 pub fn role(core: &CoreSession, parent: SlotId, id: SlotId) -> Option<(bool, Option<&str>)> {
     core.collection(parent)?.row(id)?.text_role()

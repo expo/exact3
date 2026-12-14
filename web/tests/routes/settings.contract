@@ -1,0 +1,153 @@
+// LLP 1264.000 D2. The service scopes operation numbers to this session.
+routes nav:
+  home "/" Home:
+    settings "/settings/:id: uint" Settings
+
+type Detail = { id: number, revision: number, summary: string }
+type Receipt = { id: number, operation: number, decision: string, revision: number }
+
+source readSettings(id: number) -> Detail:
+  url "https://settings.example/read/{id}"
+
+source appendEdit(id: number, operation: number, base: number, field: string, value: string) -> Receipt:
+  url "https://settings.example/append"
+  method "POST"
+  body json
+
+source settle(id: number, operation: number) -> Receipt:
+  url "https://settings.example/settle"
+  method "POST"
+  body json
+
+component App:
+  state operation = 0
+  state target = 0
+  state base = 0
+  state fieldName = ""
+  state locked = false
+  state revisionA = 0
+  state revisionB = 0
+  state result = "Ready"
+  mutation receipt as shape Receipt then answered
+  derive status = locked ? (pending(receipt) ? `Sending ${target} ${fieldName}` : `Unknown ${target} ${fieldName}`) : result
+  provide:
+    status = status
+    locked = locked
+    canResolve = locked && !pending(receipt)
+    revisionA = revisionA
+    revisionB = revisionB
+    submitEdit = submitEdit
+    resolveEdit = resolveEdit
+  action submitEdit(id: number, loaded: number, field: string, value: string):
+    if !locked && (id == 1 || id == 2) && loaded > 0 && loaded >= (id == 1 ? revisionA : revisionB):
+      locked = true
+      let nextOperation = operation + 1
+      operation = nextOperation
+      target = id
+      base = loaded
+      fieldName = field
+      send receipt = appendEdit(id, nextOperation, loaded, field, value)
+  action resolveEdit:
+    if locked && !pending(receipt):
+      send receipt = settle(target, operation)
+  action answered:
+    match receipt:
+      some(r):
+        if locked && r.id == target && r.operation == operation && r.revision >= base && r.revision == floor(r.revision):
+          let saved = r.decision == "committed" && r.revision == base + 1
+          if saved || r.decision == "rejected":
+            locked = false
+            result = saved ? `Saved ${target} ${fieldName}` : `Rejected ${target} ${fieldName}`
+            if target == 1 && r.revision > revisionA:
+              revisionA = r.revision
+            if target == 2 && r.revision > revisionB:
+              revisionB = r.revision
+      none:
+        locked = true
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      outlet
+
+component SaveStatus:
+  inject:
+    status: string
+    canResolve: bool
+    resolveEdit: action
+  view:
+    column:
+      text status testId="status"
+      if canResolve:
+        button "Resolve" press=resolveEdit
+
+component Home:
+  props:
+    visitId: string
+  action openEditor(id: number):
+    nav = push(nav, path("settings", id))
+  view:
+    column navigationKey=visitId position="absolute" inset=0:
+      SaveStatus()
+      button "Edit A" press=openEditor(1)
+      button "Edit B" press=openEditor(2)
+
+component Settings:
+  props:
+    visitId: string
+    id: number
+  action goBack:
+    nav = back(nav)
+  view:
+    column navigationKey=visitId position="absolute" inset=0:
+      SaveStatus()
+      Editor(item=id)
+      button "Back" press=goBack
+
+component Editor:
+  props:
+    item: number
+  inject:
+    locked: bool
+    revisionA: number
+    revisionB: number
+    submitEdit: action
+  resource detail = readSettings(item) as shape Detail else empty()
+  state nameDraft = ""
+  state cityDraft = ""
+  state unitDraft = ""
+  state goalDraft = ""
+  state hints = false
+  state preview = false
+  derive ready = !locked && !pending(detail) && !failed(detail) && detail.id == item && detail.revision > 0 && detail.revision >= (item == 1 ? revisionA : revisionB)
+  action editName(v: string):
+    nameDraft = v
+  action editCity(v: string):
+    cityDraft = v
+  action editUnit(v: string):
+    unitDraft = v
+  action editGoal(v: string):
+    goalDraft = v
+  action toggleHints:
+    hints = !hints
+  action togglePreview:
+    preview = !preview
+  action reload:
+    refresh detail
+  view:
+    column:
+      text `Loaded ${detail.revision} ${detail.summary}`
+      button "Reload" press=reload
+      input aria-label="Name" value=nameDraft input=editName
+      input aria-label="City" value=cityDraft input=editCity
+      input aria-label="Unit" value=unitDraft input=editUnit
+      input aria-label="Goal" value=goalDraft input=editGoal
+      button "Hints" press=toggleHints
+      if hints:
+        text "Reload after saving to see the latest revision."
+      button "Preview" press=togglePreview
+      if preview:
+        text `${nameDraft} · ${cityDraft} · ${unitDraft} · ${goalDraft}`
+      if ready:
+        button "Save name" press=submitEdit(item, detail.revision, "name", nameDraft)
+        button "Save city" press=submitEdit(item, detail.revision, "city", cityDraft)
+        button "Save unit" press=submitEdit(item, detail.revision, "unit", unitDraft)
+        button "Save goal" press=submitEdit(item, detail.revision, "goal", goalDraft)

@@ -23,7 +23,7 @@ mod report;
 mod seed;
 pub use seed::Seed;
 
-pub use arrive::{Arrive, Arrives, BOUND};
+pub use arrive::{supported_encodings, Arrive, Arrives, BOUND};
 pub use clock::Clock;
 pub use deliver::KEPT;
 

@@ -85,7 +85,7 @@ impl LayoutJob {
             }
             // A newly mounted child has no accepted question to revalidate.
             // Its dirty parent will ask for the first answer in source order.
-            if node.index as usize >= self.state.txn.initial_slots
+            if self.state.txn.inserted(node)
                 && self.tree.epoch(node) == self.tree.turn()
                 && self.state.caches.observation(&node).is_none()
                 && self.tree.parent(node).is_some_and(|p| {
@@ -186,7 +186,10 @@ impl LayoutJob {
                         || obs.questions.is_empty()
                         || !self.tree.contains(parent)
                         || self.tree.style(node).display == Display::None
-                        || marks.queued.contains(&parent);
+                        || marks.queued.contains(&parent)
+                        // A flex parent may consume sizing keywords that are
+                        // invalid when this child is asked as a root.
+                        || self.tree.has_unread_keywords(node);
                     (!refused).then_some(parent)
                 });
                 let parent_and_questions = match isolated {

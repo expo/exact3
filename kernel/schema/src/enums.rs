@@ -58,6 +58,30 @@ impl Overflow {
     }
 }
 
+impl Direction {
+    /// LLP 1263.001 D2. Resolve the image's logical edges in its own direction.
+    pub fn image_edges(self, value: &str) -> Option<u32> {
+        if value.trim() == "none" {
+            return Some(0);
+        }
+        let mut edges = 0;
+        for word in value.split_ascii_whitespace() {
+            let bit = match (word, self) {
+                ("top", _) => 1,
+                ("end", Self::Ltr) | ("start", Self::Rtl) => 2,
+                ("bottom", _) => 4,
+                ("start", Self::Ltr) | ("end", Self::Rtl) => 8,
+                _ => return None,
+            };
+            if edges & bit != 0 {
+                return None;
+            }
+            edges |= bit;
+        }
+        (edges != 0).then_some(edges)
+    }
+}
+
 impl TextAlign {
     /// CSS's `start` and `end` as `left` or `right` for a paragraph whose
     /// base direction is `direction`; every other value is already physical.

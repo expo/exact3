@@ -33,9 +33,52 @@ impl CoreLayoutDriver {
                 fraction: 0.,
                 percent: AuthoredPercentage::from_basis_points(c.basis_points),
             })),
-            StyleValue::Math(id) => self.resolve_math(id, signed, initial)?,
+            StyleValue::Math(id) => self.resolve_math(id, signed, initial, None)?.0,
+            StyleValue::MathPx(id, bits) => {
+                self.resolve_before_extension(
+                    (u32::from(id), f64::from_le_bytes(bits)),
+                    signed,
+                    initial,
+                    None,
+                    [0; 4],
+                )?
+                .0
+            }
             _ => return Err(CoreFault::MalformedStyle),
         })
+    }
+
+    fn grouped_margin(
+        &mut self,
+        value: StyleValue,
+        mounted: impl FnOnce([i32; 2]) -> i32,
+    ) -> Result<LengthValue, CoreFault> {
+        if let StyleValue::ControllerMargin(fallback) = value {
+            let slot = self.math_slot.ok_or(CoreFault::MalformedStyle)?;
+            self.observe_query(slot);
+            let minimum = self.observations.as_ref().unwrap().queries[&slot].minimum_margins;
+            let units = minimum.map_or(fallback, mounted);
+            return Ok(LengthValue::Px(units as f32 / 64.));
+        }
+        self.box_length(value, true, LengthValue::Px(0.))
+    }
+
+    fn padding_lengths(
+        &mut self,
+        values: [StyleValue; 4],
+        limits: &mut [i32; 4],
+    ) -> Result<[LengthValue; 4], CoreFault> {
+        let initial = LengthValue::Px(0.);
+        let mut padding = [initial; 4];
+        for (edge, value) in values.into_iter().enumerate() {
+            if let StyleValue::Math(id) = value {
+                (padding[edge], limits[edge]) =
+                    self.resolve_math(id, false, initial, Some(edge))?;
+            } else {
+                padding[edge] = self.box_length(value, false, initial)?;
+            }
+        }
+        Ok(padding)
     }
 
     pub(crate) fn box_style(
@@ -46,15 +89,8 @@ impl CoreLayoutDriver {
         let uniform_border = style.border.length(0)?.unwrap_or(0).max(0);
         let painted = style.painted_border();
         let border_side = |i: usize| -> Result<LayoutUnit, CoreFault> {
-            if !painted[i].is_finite() || painted[i] < 0. {
-                return Err(CoreFault::OutOfBounds);
-            }
-            let scaled = f64::from(painted[i]) * 64. + 0.5;
-            if scaled >= f64::from(i32::MAX) + 1. {
-                return Err(CoreFault::OutOfBounds);
-            }
             let sum = uniform_border
-                .checked_add(scaled as i32)
+                .checked_add(exact_core::layout_seam::point_units(painted[i])?)
                 .ok_or(CoreFault::IntegerOverflow)?;
             Ok(LayoutUnit::from_raw(sum))
         };
@@ -102,6 +138,7 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
+            LayoutKind::NativeView if position == Position::Absolute => LeafSizing::Intrinsic,
             LayoutKind::Image
             | LayoutKind::Svg
             | LayoutKind::WebView
@@ -151,6 +188,7 @@ impl CoreLayoutDriver {
                 aspect_ratio = Some(AspectRatio::new(2.0, 1.0));
             }
         }
+        let mut limits = [0; 4];
         let mut out = BoxStyle {
             display,
             position,
@@ -174,17 +212,13 @@ impl CoreLayoutDriver {
             } else {
                 BoxSizing::ContentBox
             },
-            padding: [
-                self.box_length(style.padding[0], false, LengthValue::Px(0.))?,
-                self.box_length(style.padding[1], false, LengthValue::Px(0.))?,
-                self.box_length(style.padding[2], false, LengthValue::Px(0.))?,
-                self.box_length(style.padding[3], false, LengthValue::Px(0.))?,
-            ],
+            padding: self.padding_lengths(style.padding, &mut limits)?,
             margin: [
-                self.box_length(style.margin[0], true, LengthValue::Px(0.))?,
-                self.box_length(style.margin[1], true, LengthValue::Px(0.))?,
+                // A headerless first section starts at the controller’s list origin.
+                self.grouped_margin(style.margin[0], |_| 0)?,
+                self.grouped_margin(style.margin[1], |m| m[1])?,
                 self.box_length(style.margin[2], true, LengthValue::Px(0.))?,
-                self.box_length(style.margin[3], true, LengthValue::Px(0.))?,
+                self.grouped_margin(style.margin[3], |m| m[0])?,
             ],
             border: LayoutSides {
                 top: border_side(0)?,
@@ -224,20 +258,7 @@ impl CoreLayoutDriver {
                 Align::FlexEnd => AlignItems::FlexEnd,
                 Align::Baseline => AlignItems::Baseline,
             },
-            align_self: pick(
-                &[
-                    AlignSelf::Auto,
-                    AlignSelf::Normal,
-                    AlignSelf::Start,
-                    AlignSelf::End,
-                    AlignSelf::Center,
-                    AlignSelf::FlexStart,
-                    AlignSelf::FlexEnd,
-                    AlignSelf::Stretch,
-                    AlignSelf::Baseline,
-                ],
-                style.align_self,
-            )?,
+            align_self: pick(&SELF_ALIGNMENT, style.align_self)?,
             justify_content: pick(&CONTENT, style.justify)?.0,
             align_content: pick(&CONTENT, style.align_content)?.1,
             writing,
@@ -247,6 +268,10 @@ impl CoreLayoutDriver {
             ..Default::default()
         };
         // A declared template with no linked resolver is refused, never laid out as none.
+        if let Some(code) = style.justify_items() {
+            out.grid_container.justify_items =
+                GridAlignment::Standard(pick(&SELF_ALIGNMENT, code)?);
+        }
         if let Some(id) = style.grid_columns() {
             let columns = self.columns.as_ref().ok_or(CoreFault::MalformedStyle)?;
             let (fixed, auto_repeat) =
@@ -317,6 +342,11 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::TableCell {
             crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);
         }
+        if out.is_scroll_container() && self.math.is_some() {
+            if let Some(slot) = self.math_slot {
+                self.record_padding(slot, limits);
+            }
+        }
         Ok(out)
     }
 }
@@ -327,6 +357,18 @@ fn pick<T: Copy>(table: &[T], index: u16) -> Result<T, CoreFault> {
         .copied()
         .ok_or(CoreFault::MalformedStyle)
 }
+
+const SELF_ALIGNMENT: [AlignSelf; 9] = [
+    AlignSelf::Auto,
+    AlignSelf::Normal,
+    AlignSelf::Start,
+    AlignSelf::End,
+    AlignSelf::Center,
+    AlignSelf::FlexStart,
+    AlignSelf::FlexEnd,
+    AlignSelf::Stretch,
+    AlignSelf::Baseline,
+];
 
 const CONTENT: [(JustifyContent, AlignContent); 10] = {
     use AlignContent as A;

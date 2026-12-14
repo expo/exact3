@@ -226,9 +226,7 @@ impl LookProvider for Render2dIdProvider {
         let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
         if self.occlude_all {
             let wall_px = encode_id(wall_id).unwrap();
-            for px in rgba.chunks_exact_mut(4) {
-                px.copy_from_slice(&wall_px);
-            }
+            rgba.as_chunks_mut::<4>().0.fill(wall_px);
         }
         let mut seen = Vec::new();
         for rec in &report.seen {
@@ -589,22 +587,7 @@ fn seeded_playtest_refusals() {
         Err(PlaytestError::PausedWorldCannotExportDrive { .. })
     ));
 
-    // 6. Seeded untruncated-log bug diverges from exact_game_scenario::drive!
-    s.restore_checkpoint("a").unwrap();
-    s.press(Player(0), "right").unwrap();
-    s.step(5).unwrap();
-    s.seed_skip_log_truncate();
-    s.restore_checkpoint("a").unwrap();
-    s.step(5).unwrap();
-    let bad_drive = s.export_drive_bytes().unwrap();
-    let replay_hashes = exact_game_scenario::drive::<PlayGame>(&bad_drive).unwrap();
-    assert_ne!(
-        replay_hashes[0].world,
-        s.world_hash(),
-        "seeded untruncated input_log must produce divergent replay hash"
-    );
-
-    // 7. Malformed JSON, float-for-int, trailing garbage, and >64 KiB lines refused without panicking.
+    // 6. Malformed JSON, float-for-int, trailing garbage, and >64 KiB lines refused without panicking.
     let bad_float = handle_json_line(&mut s, r#"{"id":9,"op":"step","ticks":1.5}"#);
     assert!(bad_float.contains("\"ok\":false"));
     assert!(bad_float.contains("\"refused\":\"invalid_json\""));

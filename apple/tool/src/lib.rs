@@ -83,11 +83,16 @@ pub fn run(program: &str, args: &[String]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
 }
 
+/// The row owns the compiler cache across build products. Local builds keep it with the work.
+pub fn swift_module_cache(out: &Path) -> PathBuf {
+    std::env::var_os("EXACT_HOURLY_SWIFT_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| out.join("swift-cache"))
+}
+
 /// Pass one module cache to every Swift compiler invocation in this build row.
 pub fn run_swift(args: &[String], out: &Path) -> Result<String> {
-    let cache = std::env::var_os("EXACT_HOURLY_SWIFT_CACHE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| out.join("swift-cache"));
+    let cache = swift_module_cache(out);
     let mut args = args.to_vec();
     args.extend(["-module-cache-path".into(), cache.display().to_string()]);
     run("xcrun", &args)

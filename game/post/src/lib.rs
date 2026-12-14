@@ -24,6 +24,7 @@ mod bloom;
 mod builtins;
 mod contact_shadows;
 mod presets;
+mod scale;
 mod schedule;
 mod steps;
 pub use aerial::{aerial_list, AerialPerspective};
@@ -35,6 +36,7 @@ pub use builtins::{
 };
 pub use contact_shadows::{contact_shadows_list, ContactShadows};
 pub use presets::LookPreset;
+pub use scale::{list as scene_scale_list, scene_scale, ScaledScene};
 use schedule::{post_schedule, LitHooks, RegisteredPost, TimeHooks, LIT, TIME};
 pub use steps::{EffectStep, EffectSteps};
 
@@ -118,6 +120,10 @@ pub trait Effect: Look + Data {
     const NAME: &'static str;
     /// Whether this effect reads scene depth.
     const DEPTH: bool = false;
+    /// Clear a lit scene to transparent black. With opaque solids and no sky
+    /// draw, resolved alpha is their sample coverage. Effects up to the one
+    /// that fills the background must preserve this premultiplied colour.
+    const SCENE_COVERAGE: bool = false;
     /// Whether this effect reads `exact_globals` or `post_depth` directly (validated with the full post module).
     const GLOBALS: bool = false;
     /// Whether this effect reads `exact_globals.time` and requests per-frame animation ticks when active.
@@ -145,6 +151,7 @@ impl ViewPost for ViewTick<'_> {
 struct Entry {
     steps: Option<Box<steps::RegisteredSteps>>,
     depth: bool,
+    coverage: bool,
     time: bool,
     id: u64,
     name: &'static str,
@@ -175,6 +182,7 @@ impl Entry {
         Self {
             steps,
             depth: E::DEPTH,
+            coverage: E::SCENE_COVERAGE,
             time: E::TIME,
             id: E::ID,
             name: E::NAME,
@@ -290,20 +298,18 @@ impl Entry {
 fn effect_pipelines(r: &mut Registrar<'_>, number: usize, depth: bool) -> [PipelineId; 6] {
     // Each source has an encoded target followed by a linear target.
     std::array::from_fn(|n| {
-        let pipeline = Pipeline::new(Role::Color, "post_vertex", &[VertexFormat::Float32])
+        let mut pipeline = Pipeline::new(Role::Color, "post_vertex", &[VertexFormat::Float32])
             .fragment(numbered("post_fragment_", number, ""))
             .depth_write(false)
-            .samples(0, SOURCES[n / 2], Sampled::Color);
-        let pipeline = if depth {
-            pipeline.samples(1, "post.depth", Sampled::Depth)
-        } else {
-            pipeline
-        };
-        r.pipeline(if n % 2 == 1 {
-            pipeline.linear()
-        } else {
-            pipeline
-        })
+            .samples(0, SOURCES[n / 2], Sampled::Color)
+            .lazy();
+        if depth {
+            pipeline = pipeline.samples(1, "post.depth", Sampled::Depth);
+        }
+        if n % 2 == 1 {
+            pipeline = pipeline.linear();
+        }
+        r.pipeline(pipeline)
     })
 }
 
@@ -718,14 +724,18 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
             );
         }
         if LIT {
-            (self.lit.unwrap().register)(
-                &mut self.entries,
-                r,
-                #[cfg(not(exact_baked_shaders))]
-                &mut source,
-                #[cfg(not(exact_baked_shaders))]
-                copied,
-            );
+            let count = self.entries.len();
+            for (number, entry) in self.entries.iter_mut().enumerate() {
+                if entry.has_colour_only_entry() {
+                    let variant = count + number;
+                    #[cfg(not(exact_baked_shaders))]
+                    {
+                        let function = numbered("post_", number, "_effect");
+                        source.push_str(&shader_stage::<false>(variant, &function, copied));
+                    }
+                    entry.scene_pipelines = Some(effect_pipelines(r, variant, false));
+                }
+            }
         }
         if MULTI {
             let drop_single_depth = self.seeded_with(PostSeed::SingleFallbackDropsDepth);
@@ -782,6 +792,7 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
                 false,
                 true,
                 has_hud,
+                false,
             )
         };
         if MULTI {

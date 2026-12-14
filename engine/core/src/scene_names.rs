@@ -1,6 +1,6 @@
 //! Lookup by the committed test identifier, with duplicate names in mount order.
 use crate::{directory::Directory, SlotId};
-use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, rc::Rc, string::String, sync::Arc, vec::Vec};
 
 /// A turn can prepare a rename by retaining the two roots and replacing just
 /// the paths to the old name, new name and site.
@@ -135,27 +135,144 @@ impl Names {
             .or(static_id)
     }
 }
+
+// Split by entry count so that long gaps between live host numbers cost
+// no space. Cloning the directory shares each sorted run until it changes.
+const NUMBER_PAGE: usize = 256;
+type NumberPage<T> = Arc<Vec<(u32, T)>>;
+
+#[derive(Clone, Debug)]
+struct NumberIndex<T>(Vec<NumberPage<T>>);
+
+impl<T> Default for NumberIndex<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: PartialEq> PartialEq for NumberIndex<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0
+            .iter()
+            .flat_map(|p| p.iter())
+            .eq(other.0.iter().flat_map(|p| p.iter()))
+    }
+}
+
+impl<T: Copy> NumberIndex<T> {
+    fn page(&self, key: u32) -> usize {
+        self.0.partition_point(|p| p.last().unwrap().0 < key)
+    }
+
+    // Consecutive numbers need no search. Verify the candidate because
+    // earlier retirements can leave gaps anywhere in the page.
+    fn position(entries: &[(u32, T)], key: u32) -> Result<usize, usize> {
+        let Some(offset) = key.checked_sub(entries[0].0) else {
+            return Err(0);
+        };
+        let i = offset as usize;
+        if entries.get(i).is_some_and(|e| e.0 == key) {
+            return Ok(i);
+        }
+        entries.binary_search_by_key(&key, |e| e.0)
+    }
+
+    fn get(&self, key: u32) -> Option<T> {
+        let entries = self.0.get(self.page(key))?;
+        let i = Self::position(entries, key).ok()?;
+        Some(entries[i].1)
+    }
+
+    fn insert(&mut self, key: u32, value: T) -> Option<T> {
+        let page = self.page(key);
+        if page == self.0.len() {
+            if self.0.last().is_none_or(|p| p.len() == NUMBER_PAGE) {
+                self.0.push(Arc::default());
+            }
+            Arc::make_mut(self.0.last_mut().unwrap()).push((key, value));
+            return None;
+        }
+        let entries = Arc::make_mut(&mut self.0[page]);
+        let i = match Self::position(entries, key) {
+            Ok(i) => return Some(core::mem::replace(&mut entries[i].1, value)),
+            Err(i) => i,
+        };
+        if entries.len() < NUMBER_PAGE {
+            entries.insert(i, (key, value));
+        } else {
+            let middle = NUMBER_PAGE / 2;
+            let mut right = entries.split_off(middle);
+            if i < middle {
+                entries.insert(i, (key, value));
+            } else {
+                right.insert(i - middle, (key, value));
+            }
+            self.0.insert(page + 1, Arc::new(right));
+        }
+        None
+    }
+
+    fn remove(&mut self, key: u32) {
+        let page = self.page(key);
+        let Some(entries) = self.0.get_mut(page) else {
+            return;
+        };
+        let Ok(i) = Self::position(entries, key) else {
+            return;
+        };
+        if entries.len() == 1 {
+            self.0.remove(page);
+        } else {
+            let entries = Arc::make_mut(entries);
+            entries.remove(i);
+            if entries.len() < entries.capacity() / 4 {
+                entries.shrink_to(entries.len() * 2);
+            }
+        }
+    }
+}
+
+#[derive(Default, Clone, Debug, PartialEq)]
+struct ReusedNumbers {
+    rebound: NumberIndex<(SlotId, u32)>,
+    by_number: NumberIndex<SlotId>,
+}
+
 /// Host numbers outlive an individual callback. Each mount takes its number from the slot
 /// allocator at mount time so lookups and publication order never alter replay identity. A
 /// publication records numbers on a staged copy and installs them only once the host
 /// revision is made.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct NodeNumbers {
-    rebound: BTreeMap<u32, (SlotId, u32)>,
-    by_number: BTreeMap<u32, SlotId>,
-    scroll_offsets: BTreeMap<SlotId, f64>,
+    reused: Option<Arc<ReusedNumbers>>,
+    scroll_offsets: Option<Arc<BTreeMap<SlotId, f64>>>,
 }
 impl NodeNumbers {
+    fn rebound(&self, slot: u32) -> Option<(SlotId, u32)> {
+        self.reused.as_ref()?.rebound.get(slot)
+    }
     /// The last offset accepted through the host input boundary.
     pub fn scroll_offset(&self, id: SlotId) -> f64 {
-        self.scroll_offsets.get(&id).copied().unwrap_or(0.)
+        self.scroll_offsets
+            .as_ref()
+            .and_then(|m| m.get(&id))
+            .copied()
+            .unwrap_or(0.)
     }
     /// Geometry commits before an edge action and survives its refusal.
     pub fn remember_offset(&mut self, id: SlotId, offset: f64) {
-        if offset == 0. {
-            self.scroll_offsets.remove(&id);
-        } else {
-            self.scroll_offsets.insert(id, offset);
+        if offset != 0. {
+            Arc::make_mut(self.scroll_offsets.get_or_insert_default()).insert(id, offset);
+            return;
+        }
+        let Some(offsets) = &mut self.scroll_offsets else {
+            return;
+        };
+        if offsets.contains_key(&id) {
+            Arc::make_mut(offsets).remove(&id);
+            if offsets.is_empty() {
+                self.scroll_offsets = None;
+            }
         }
     }
     /// Commit an offset only after motion resolves to a finite position.
@@ -178,19 +295,23 @@ impl NodeNumbers {
         if id.generation == 0 {
             return Ok(id.slot + 1);
         }
-        if let Some((held, existing)) = self.rebound.get(&id.slot) {
-            if *held == id {
-                return Ok(*existing);
+        if let Some((held, existing)) = self.rebound(id.slot) {
+            if held == id {
+                return Ok(existing);
             }
             if held.generation > id.generation {
                 return Err(crate::CoreFault::StaleSlot);
             }
         }
-        if let Some((previous, old)) = self.rebound.insert(id.slot, (id, number)) {
-            self.by_number.remove(&old);
-            self.scroll_offsets.remove(&previous);
+        let reused = Arc::make_mut(self.reused.get_or_insert_default());
+        let replaced = reused.rebound.insert(id.slot, (id, number));
+        if let Some((_, old)) = replaced {
+            reused.by_number.remove(old);
         }
-        self.by_number.insert(number, id);
+        reused.by_number.insert(number, id);
+        if let Some((previous, _)) = replaced {
+            self.remember_offset(previous, 0.);
+        }
         Ok(number)
     }
     pub fn number(
@@ -206,8 +327,8 @@ impl NodeNumbers {
         if id.generation == 0 {
             return Some(id.slot + 1);
         }
-        let (held, number) = self.rebound.get(&id.slot)?;
-        (*held == id).then_some(*number)
+        let (held, number) = self.rebound(id.slot)?;
+        (held == id).then_some(number)
     }
     /// The identity a host number was issued to, mounted or not.
     pub fn id(&self, number: u32) -> Option<SlotId> {
@@ -217,7 +338,7 @@ impl NodeNumbers {
                 generation: 0,
             });
         }
-        self.by_number.get(&number).copied()
+        self.reused.as_ref()?.by_number.get(number)
     }
     /// The number [`Self::number`] records for `id` after the numbers already `staged`,
     /// without mutating `self`: [`Self::install`] records the staged numbers once their
@@ -234,9 +355,9 @@ impl NodeNumbers {
         if let Some(&number) = staged.by_id.get(&id) {
             return Ok(number);
         }
-        if let Some((held, number)) = self.rebound.get(&id.slot) {
-            if *held == id {
-                return Ok(*number);
+        if let Some((held, number)) = self.rebound(id.slot) {
+            if held == id {
+                return Ok(number);
             }
             if held.generation > id.generation {
                 return Err(crate::CoreFault::StaleSlot);

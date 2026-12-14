@@ -72,12 +72,90 @@ fn run(cmd: &mut Command) -> Result<Vec<u8>, Refusal> {
     Ok(output.stdout)
 }
 
-fn metadata(manifest: &Path) -> Result<Metadata, Refusal> {
-    let bytes = run(Command::new("cargo")
-        .args(["metadata", "--no-deps", "--format-version=1"])
-        .arg("--manifest-path")
-        .arg(manifest))?;
-    serde_json::from_slice(&bytes).map_err(build_error)
+enum Compiler {
+    Checkout,
+    Packed { bin: PathBuf, libs: PathBuf },
+}
+
+impl Compiler {
+    fn locate() -> Result<Self, Refusal> {
+        let Some(bin) = std::env::var_os("EXACT_WEB_BAKE_RUST_BIN") else {
+            return Ok(Self::Checkout);
+        };
+        let helper = std::env::current_exe().map_err(build_error)?;
+        let root = helper
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| build_error("the evaluator is missing its toolchain directory"))?;
+        Ok(Self::Packed {
+            bin: bin.into(),
+            libs: root.join("lib/wasm32-unknown-unknown"),
+        })
+    }
+
+    fn cargo(&self) -> Command {
+        match self {
+            Self::Checkout => Command::new("cargo"),
+            Self::Packed { bin, .. } => {
+                let mut cmd =
+                    Command::new(bin.join(format!("cargo{}", std::env::consts::EXE_SUFFIX)));
+                cmd.env(
+                    "RUSTC",
+                    bin.join(format!("rustc{}", std::env::consts::EXE_SUFFIX)),
+                );
+                cmd.env("CARGO_NET_OFFLINE", "true")
+                    .env_remove("RUSTC_WRAPPER")
+                    .env_remove("RUSTC_WORKSPACE_WRAPPER");
+                cmd
+            }
+        }
+    }
+
+    fn wasm_command(&self, root: &Path, directory: &Path, target: &Path) -> Command {
+        // Absolute Windows verbatim paths make Cargo include the app location in crate metadata.
+        let manifest = directory
+            .strip_prefix(root)
+            .unwrap_or(directory)
+            .join("Cargo.toml");
+        let mut cargo = self.cargo();
+        let verb = match self {
+            Compiler::Packed { .. } => "rustc",
+            Compiler::Checkout => "build",
+        };
+        cargo
+            .current_dir(root)
+            .args([
+                verb,
+                "--release",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--manifest-path",
+            ])
+            .arg(manifest)
+            .env("CARGO_TARGET_DIR", target)
+            .env("CARGO_INCREMENTAL", "0")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env("RUSTFLAGS", "-C link-arg=--max-memory=67108864");
+        if let Compiler::Packed { libs, .. } = self {
+            let mut plan = std::ffi::OsString::from("exact_plan=");
+            plan.push(libs.join("libexact_plan.rlib"));
+            cargo.args(["--", "--extern"]).arg(plan).arg("-L").arg(libs);
+        }
+        cargo
+    }
+
+    fn metadata(&self, manifest: &Path) -> Result<Metadata, Refusal> {
+        let bytes = run(self
+            .cargo()
+            .args([
+                "metadata",
+                "--no-deps",
+                "--format-version=1",
+                "--manifest-path",
+            ])
+            .arg(manifest))?;
+        serde_json::from_slice(&bytes).map_err(build_error)
+    }
 }
 
 fn local_entry(path: &Path, app: &Path) -> Result<syn::File, Refusal> {
@@ -119,6 +197,7 @@ fn exact_export(item: &Item, name: &str) -> bool {
 }
 
 fn package_selection(
+    compiler: &Compiler,
     app: &Path,
     package: &str,
     names: &BTreeSet<String>,
@@ -127,7 +206,7 @@ fn package_selection(
         .chain(app.ancestors().map(|dir| dir.join("Cargo.toml")))
         .find(|path| path.is_file())
         .ok_or_else(|| Refusal::new(DISPATCH, "No Cargo manifest declares the Rust module"))?;
-    let tree = metadata(&manifest)?;
+    let tree = compiler.metadata(&manifest)?;
     let logic = tree
         .packages
         .iter()
@@ -178,7 +257,7 @@ fn package_selection(
                 .ok_or_else(|| {
                     Refusal::new(DISPATCH, "The data dependency must be inside the app")
                 })?;
-            let dependency_tree = metadata(&path.join("Cargo.toml"))?;
+            let dependency_tree = compiler.metadata(&path.join("Cargo.toml"))?;
             let data = dependency_tree
                 .packages
                 .iter()
@@ -378,6 +457,33 @@ fn project(
     .to_string())
 }
 
+#[test]
+fn generated_manifest_argument_survives_app_relocation() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let compiler = Compiler::Packed {
+        bin: base.join("bin"),
+        libs: base.join("libs"),
+    };
+    let relative = Path::new(".exact/web-bake/exact-web-bake/crate/key");
+    let shared = base.join("shared target");
+    for root in [base.join("app"), base.join("moved app")] {
+        for (directory, expected) in [
+            (root.join(relative), relative),
+            (shared.clone(), shared.as_path()),
+        ] {
+            let cargo = compiler.wasm_command(&root, &directory, &base);
+            assert_eq!(cargo.get_current_dir(), Some(root.as_path()));
+            let manifest = cargo
+                .get_args()
+                .skip_while(|arg| *arg != "--manifest-path")
+                .nth(1)
+                .unwrap();
+            assert_eq!(Path::new(manifest), expected.join("Cargo.toml"));
+        }
+    }
+}
+
 fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     match fs::read(path) {
         Ok(current) if current == bytes => return Ok(()),
@@ -388,6 +494,17 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::write(path, bytes)
 }
 
+// Cargo publishes the same artifact name for every manifest using this crate name.
+fn lock_artifact(cache: &Path) -> std::io::Result<fs::File> {
+    let lock = fs::File::options()
+        .write(true)
+        .truncate(false)
+        .create(true)
+        .open(cache.join(".lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 pub fn build(
     app: &Path,
     package: &str,
@@ -395,26 +512,36 @@ pub fn build(
     work: &Work,
 ) -> Result<Vec<u8>, Refusal> {
     use sha2::{Digest, Sha256};
-    let (source, edition) = package_selection(app, package, names)?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let (plan, workspace) = if let Some(path) = std::env::var_os("EXACT_WEB_BAKE_PLAN") {
-        let plan = PathBuf::from(path).canonicalize().map_err(build_error)?;
-        let workspace = metadata(&plan.join("Cargo.toml"))?.workspace_root;
-        (plan, workspace)
-    } else {
-        (
-            root.join("plan").canonicalize().map_err(build_error)?,
-            root.clone(),
-        )
+    let compiler = Compiler::locate()?;
+    let (source, edition) = package_selection(&compiler, app, package, names)?;
+    let (root, dependency, resolution, default_target) = match &compiler {
+        Compiler::Checkout => {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let (plan, workspace) = if let Some(path) = std::env::var_os("EXACT_WEB_BAKE_PLAN") {
+                let plan = PathBuf::from(path).canonicalize().map_err(build_error)?;
+                let workspace = compiler.metadata(&plan.join("Cargo.toml"))?.workspace_root;
+                (plan, workspace)
+            } else {
+                (
+                    root.join("plan").canonicalize().map_err(build_error)?,
+                    root.clone(),
+                )
+            };
+            let resolution = fs::read(workspace.join("Cargo.lock")).map_err(|error| build_error(format!(
+                "Cannot read the plan workspace's Cargo.lock: {error}. Generate that workspace's lockfile and try again"
+            )))?;
+            let dependency = format!("exact-plan = {{ path = {plan:?} }}");
+            let target = root.join("target/web-bake");
+            (root, dependency, Some(resolution), target)
+        }
+        Compiler::Packed { .. } => (
+            app.to_owned(),
+            String::new(),
+            None,
+            app.join(".exact/web-bake"),
+        ),
     };
-    let resolution = fs::read(workspace.join("Cargo.lock")).map_err(|error| {
-        build_error(format!(
-            "Cannot read the plan workspace's Cargo.lock: {error}. Generate that workspace's lockfile and try again"
-        ))
-    })?;
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/web-bake"));
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or(default_target, PathBuf::from);
     let target = std::path::absolute(target).map_err(build_error)?;
     let mut build_key = Sha256::new();
     build_key.update(edition.as_bytes());
@@ -434,7 +561,7 @@ path = "module.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-exact-plan = {{ path = {plan:?} }}
+{dependency}
 
 [profile.release]
 opt-level = "z"
@@ -446,13 +573,7 @@ strip = true
     );
     let cache = target.join("exact-web-bake").join(&crate_name);
     fs::create_dir_all(&cache).map_err(build_error)?;
-    // Cargo publishes the same artifact name for every manifest using this crate name.
-    let lock = fs::File::options()
-        .append(true)
-        .create(true)
-        .open(cache.join(".lock"))
-        .map_err(build_error)?;
-    lock.lock().map_err(build_error)?;
+    let _lock = lock_artifact(&cache).map_err(build_error)?;
     let directory = cache.join(format!("{:x}", Sha256::digest(manifest.as_bytes())));
     fs::create_dir_all(&directory).map_err(build_error)?;
     write_if_changed(&directory.join("Cargo.toml"), manifest.as_bytes()).map_err(build_error)?;
@@ -468,25 +589,29 @@ strip = true
     .map_err(build_error)?;
     // Cargo prunes the workspace resolution to this crate's dependency closure.
     // Start from the same pins on every build while holding the artifact lock.
-    write_if_changed(&directory.join("Cargo.lock"), &resolution).map_err(build_error)?;
-    // Launch from the workspace so the build keeps the hourly runner's assigned target.
-    run(Command::new("cargo")
-        .current_dir(&root)
-        .args([
-            "build",
-            "--release",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--manifest-path",
-        ])
-        .arg(directory.join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", &target)
-        .env("CARGO_INCREMENTAL", "0")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env("RUSTFLAGS", "-C link-arg=--max-memory=67108864"))?;
+    if let Some(resolution) = resolution {
+        write_if_changed(&directory.join("Cargo.lock"), &resolution).map_err(build_error)?;
+    }
+    run(&mut compiler.wasm_command(&root, &directory, &target))?;
     let path = target
         .join("wasm32-unknown-unknown/release")
         .join(format!("{crate_name}.wasm"));
     work.built();
     fs::read(path).map_err(build_error)
+}
+
+#[test]
+fn seeded_artifact_lock_excludes_a_second_build_until_release() {
+    let cache = tempfile::tempdir().unwrap();
+    let guard = lock_artifact(cache.path()).unwrap();
+    let contender = fs::File::options()
+        .write(true)
+        .open(cache.path().join(".lock"))
+        .unwrap();
+    assert!(matches!(
+        contender.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(guard);
+    contender.try_lock().unwrap();
 }

@@ -84,49 +84,76 @@ final class MapInstance: ExactNativeInstance {
 #[test]
 fn native_view_host_and_app_swift_module_typecheck_for_ios_simulator() {
     let temp = tempfile::tempdir().unwrap();
+    let scene_h = temp.path().join("Scene.h");
+    let bridge_h = temp.path().join("Bridge.h");
+    let scene_swift = temp.path().join("Scene.swift");
     let stub = temp.path().join("Stubs.swift");
+    let links = temp.path().join("Links.swift");
+    let callers = temp.path().join("Callers.swift");
     let app_mod = temp.path().join("AppModule.swift");
 
-    // Minimal host surface mirroring generated Scene.swift + SessionView hooks.
+    // Real generated scene C header and Swift enums/readers (`exact_scene`).
+    fs::write(&scene_h, exact_scene::NATIVE_C_HEADER).unwrap();
+    fs::write(
+        &bridge_h,
+        "#pragma once\n#define NATIVE_HINTS 1\n#include \"Session.h\"\n",
+    )
+    .unwrap();
+    fs::write(&scene_swift, exact_scene::NATIVE_SWIFT).unwrap();
+
+    // Minimal `SessionView` host shell paired with real `Snapshot.swift` and `NativeInput.swift`.
     fs::write(
         &stub,
         r#"import UIKit
 
-enum SceneTable: UInt32 { case cliprect = 1, nativeviewdata = 2 }
-enum SceneNativeEvent: UInt32 {
-  case activate = 0, focus = 4, blur = 5, key = 6, hoverenter = 7, hoverleave = 8,
-       controlchange = 20, load = 21, message = 22, submit = 23
-}
-struct ExactSceneClipRect { var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0 }
-struct ExactSceneTarget { var revision: UInt64; var node: UInt32; var generation: UInt32 }
-struct NativeTarget { var target: ExactSceneTarget }
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
-  var count = 0
-  return String(decoding: UnsafeBufferPointer(start: read(&count), count: count), as: UTF8.self)
-}
-func exact_snapshot_side_text(
-  _ raw: UnsafeRawPointer?, _ table: UInt32, _ id: UInt64, _ count: UnsafeMutablePointer<Int>?
-) -> UnsafePointer<UInt8>? {
-  count?.pointee = 0
-  return nil
-}
-final class Snapshot {
-  let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
-  deinit { raw.deallocate() }
-  func name(_ id: UInt32) -> String { "" }
-  func nativeTarget(_ id: UInt32) -> NativeTarget? {
-    NativeTarget(target: ExactSceneTarget(revision: 1, node: id, generation: 1))
-  }
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { nil }
-}
 final class SessionView: UIView {
-  var snapshot: Snapshot? = Snapshot()
+  var session: UnsafeMutableRawPointer?
+  var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
-  @discardableResult func nativeInput(
-    _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0,
-    value: String = "", reportError: Bool = true
-  ) -> Bool { true }
+  func sessionError() -> String { "" }
+  func refuse(_ message: String) {}
+  func runPosted() {}
 }
+"#,
+    )
+    .unwrap();
+
+    // Real generated Links.swift hooks for `native_views == true`.
+    fs::write(
+        &links,
+        format!(
+            "import UIKit\n{}",
+            exact_apple_tool::build::native_views::NATIVE_VIEW_HOOKS
+        ),
+    )
+    .unwrap();
+
+    // Unqualified `extension SessionView` call sites matching Applier.swift, ApplierApply.swift,
+    // RowRecycle.swift, and Style.swift alongside their private generic fallbacks.
+    fs::write(
+        &callers,
+        r#"import UIKit
+
+extension SessionView {
+  func verifyNativeViewHooks(_ id: UInt32, _ view: UIView, _ layer: CALayer?) -> Bool {
+    _ = nativeViewType(self)
+    nativeViewFace(self, id)
+    clipNativeViewCornersHook(self, id, layer)
+    let isNative = isNativeViewHook(self, view)
+    retireNativeView(self, view)
+    resetRecycledNativeView(self, view)
+    disposeNativeViews(self)
+    return isNative
+  }
+}
+
+@inline(__always) private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always) private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
+@inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always) private func retireNativeView<T: UIView>(_: T, _: UIView) {}
+@inline(__always) private func resetRecycledNativeView<T: UIView>(_: T, _: UIView) {}
+@inline(__always) private func disposeNativeViews<T: UIView>(_: T) {}
 "#,
     )
     .unwrap();
@@ -163,7 +190,6 @@ final class DemoMapInstance: ExactNativeInstance {
     ticket = owner.context.frames { _ in }
   }
   override var view: ExactNativeView { surface }
-  override var containerAutoresizingMask: UIView.AutoresizingMask { .flexibleHeight }
   override func setProps(_ props: [String: String]) throws {
     surface.accessibilityValue = props["city"]
   }
@@ -183,6 +209,9 @@ final class DemoMapInstance: ExactNativeInstance {
     assert!(sdk.status.success(), "missing iphonesimulator SDK");
     let sdk_path = String::from_utf8_lossy(&sdk.stdout).trim().to_owned();
 
+    let include_dir = repo_root().join("apple/include");
+    let snapshot_swift = repo_root().join("apple/swift/Snapshot.swift");
+    let native_input_swift = repo_root().join("apple/swift/NativeInput.swift");
     let host_swift = repo_root().join("apple/native-views/NativeViewHost.swift");
     let out = Command::new("xcrun")
         .args([
@@ -197,15 +226,329 @@ final class DemoMapInstance: ExactNativeInstance {
             &sdk_path,
             "-target",
             "arm64-apple-ios16.0-simulator",
+            "-I",
         ])
+        .arg(&include_dir)
+        .arg("-I")
+        .arg(temp.path())
+        .arg("-import-objc-header")
+        .arg(&bridge_h)
+        .arg(&scene_swift)
+        .arg(&snapshot_swift)
+        .arg(&native_input_swift)
         .arg(&stub)
+        .arg(&links)
+        .arg(&callers)
         .arg(&host_swift)
         .arg(&app_mod)
         .output()
         .expect("run swiftc typecheck");
     assert!(
         out.status.success(),
-        "NativeViewHost.swift + app module failed to typecheck:\n{}",
+        "NativeViewHost.swift + Links.swift + app module failed to typecheck:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a Core app and opens it on an owned iOS simulator"]
+fn standalone_native_view_reaches_contract_and_preserves_its_accessibility_subtree(
+) -> exact_apple_tool::Result<()> {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::create_dir_all(app.join("modules/apple")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Panel","app":{"id":"dev.exact.panel","name":"Panel"},"modules":["city-panel"]}"#,
+    ).unwrap();
+    // No links, fields, test identifiers or accessibility roles to select extra input paths.
+    let source = app.join("app.contract");
+    fs::write(
+        &source,
+        r#"component App:
+  state city = "sf"
+  action receive(value: string):
+    city = value
+  view:
+    main:
+      city-panel city=city message=receive width=200 height=120
+"#,
+    )
+    .unwrap();
+    fs::write(app.join("modules/apple/Panel.swift"), r#"import UIKit
+let exactModule: ExactModule.Type = PanelModule.self
+final class PanelModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    ["city-panel": ExactNativeFactory(for: PanelModule.self) { _, _, events in Panel(events: events) }]
+  }
+}
+final class Panel: ExactNativeInstance {
+  let control = UIButton()
+  override var view: UIView { control }
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    DispatchQueue.main.async { [weak self] in self?.events.message("tokyo") }
+  }
+  override func setProps(_ props: [String: String]) throws {
+    guard props["city"] == "tokyo" else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let box = self?.control.superview else { return }
+      var ancestor = box.superview
+      while let parent = ancestor {
+        if let session = parent as? SessionView {
+          let visible = session.accessibleContent(nil).contains { ($0 as? UIView) === box }
+          let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+          let result = visible ? "visible" : "missing"
+          try? result.write(to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
+          return
+        }
+        ancestor = parent.superview
+      }
+    }
+  }
+}
+"#).unwrap();
+    run_native_panel(&source, "panel")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "drives a native surface and a glass button on an owned iOS simulator"]
+fn a_labeled_surface_keeps_its_controls_and_the_overlay_keeps_its_symbol(
+) -> exact_apple_tool::Result<()> {
+    map_overlay(
+        "map",
+        r#"routes nav:
+  map "/"
+"#,
+        r#"main viewport-fit="cover" interactive-widget="resizes-visual" navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 -exact-safe-area-ignore="container":"#,
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "drives a map with only a button-owned conditional on an owned iOS simulator"]
+fn a_map_without_navigation_keeps_its_conditional_button_caption() -> exact_apple_tool::Result<()> {
+    map_overlay(
+        "plain-map",
+        "",
+        r#"main viewport-fit="cover" interactive-widget="resizes-visual" width="100%" height="100%":
+      column width="100%" height="100%":
+        column position="absolute" inset=0 -exact-safe-area-ignore="container":"#,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn map_overlay(fixture: &str, routes: &str, root: &str) -> exact_apple_tool::Result<()> {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::create_dir_all(app.join("modules/apple")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Map","app":{"id":"dev.exact.map","name":"Map"},"modules":["map-surface"]}"#,
+    )
+    .unwrap();
+    let source = app.join("app.contract");
+    fs::write(&source, format!(r#"{routes}component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    {root}
+          map-surface aria-label=(open ? "Selected landmarks" : "Every landmark") flex=1 width="100%" -exact-safe-area-ignore="container keyboard"
+          column position="absolute" left=32 top=110 gap=12:
+            button press=toggle width=62 height=46 aria-label="Plain glyph":
+              image (open ? "symbol:close" : "symbol:sf/star.fill") -exact-tint-color="light-dark(#ff0055, #00ff55)"
+            button press=toggle buttonStyle="filled" width=152 height=46:
+              if !open:
+                image "symbol:sf/map.fill" font-size=24 font-weight=700 -exact-tint-color="light-dark(#ff0055, #00ff55)"
+              text "Trail" font-size=14 font-weight=400
+            button press=toggle width=152 height=46:
+              image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=24 font-weight=700
+              text "Park" font-size=14 font-weight=400
+          column position="absolute" inset=0 pointer-events="none" padding-bottom="var(--exact-safe-area-inset-bottom, 0px)":
+            column flex=1 position="relative" pointer-events="none":
+              column position="absolute" right=16 bottom=16 width=74 align-items="center" glassGroup=16 pointer-events="auto":
+                button press=toggle buttonStyle="glass" width=48 height=46 aria-label=(open ? "Hide badges" : "Show badges"):
+                  image (open ? "symbol:close" : "symbol:sf/hexagon.fill") font-size=17 font-weight=500
+"#)).unwrap();
+    fs::write(app.join("modules/apple/Map.swift"), r#"import UIKit
+let exactModule: ExactModule.Type = MapModule.self
+final class MapModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    ["map-surface": ExactNativeFactory(for: MapModule.self) { _, _, events in MapSurface(events: events) }]
+  }
+}
+final class MapSurface: ExactNativeInstance {
+  private let surface = UIButton()
+  private weak var original: UIButton?
+  private weak var originalTrail: UIButton?
+  private var failures: [String] = []
+  override var view: UIView { surface }
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    surface.isAccessibilityElement = true
+    surface.accessibilityLabel = "Map controls"
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.check(0) }
+  }
+
+  private func check(_ step: Int) {
+    guard let window = surface.window, let box = surface.superview else { return }
+    window.layoutIfNeeded()
+    let open = step == 2
+    let dark = window.traitCollection.userInterfaceStyle == .dark
+    if step > 0 && window.traitCollection.userInterfaceStyle != window.overrideUserInterfaceStyle {
+      failures.append("appearance did not switch")
+    }
+    let tint = UIColor(red: dark ? 0 : 1, green: dark ? 1 : 0, blue: 1/3, alpha: 1)
+    let label = open ? "Selected landmarks" : "Every landmark"
+    if box.isAccessibilityElement || box.accessibilityLabel != label
+        || !surface.isAccessibilityElement || surface.accessibilityLabel != "Map controls" {
+      failures.append("map control hidden or mislabeled")
+    }
+    if step == 0 {
+      if surface.convert(surface.bounds, to: window) != window.bounds
+          || surface.safeAreaInsets != window.safeAreaInsets {
+        failures.append("native safe area")
+      }
+      let mid = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+      if window.hitTest(mid, with: nil) !== surface { failures.append("overlay blocked the map") }
+    }
+    guard let plain = window.hitTest(CGPoint(x: 63, y: 133), with: nil) as? UIButton,
+          let trail = window.hitTest(CGPoint(x: 108, y: 191), with: nil) as? UIButton else {
+      finish("plain or mixed button hit")
+      return
+    }
+    if !shows(open ? "xmark" : "star.fill", on: plain, tint: tint) { failures.append("plain symbol at step \(step)") }
+    if step == 0 { originalTrail = trail }
+    if originalTrail !== trail { failures.append("conditional button remounted") }
+    if trail.configuration?.title != "Trail"
+        || (open ? trail.currentImage != nil : !shows("map.fill", on: trail, tint: tint)) {
+      failures.append("title and conditional symbol")
+    }
+    let glyph = UIImage.SymbolConfiguration(font: .systemFont(ofSize: 24, weight: .bold))
+    if !open && trail.configuration?.preferredSymbolConfigurationForImage != glyph {
+      failures.append("symbol size or weight")
+    }
+    if trail.titleLabel?.font != UIFont.systemFont(ofSize: 14, weight: .regular) {
+      failures.append("title size or weight")
+    }
+    guard let park = window.hitTest(CGPoint(x: 108, y: 249), with: nil) as? UIButton else {
+      finish("plain caption hit")
+      return
+    }
+    if park.currentTitle != "Park" || park.titleLabel?.font != UIFont.systemFont(ofSize: 14, weight: .regular)
+        || (open ? park.currentImage != nil : !shows("map.fill", on: park)) {
+      failures.append("unavailable symbol changed the title at step \(step)")
+    }
+    let safe = window.safeAreaLayoutGuide.layoutFrame
+    let point = CGPoint(x: safe.maxX - 53, y: safe.maxY - 39)
+    guard let button = window.hitTest(point, with: nil) as? UIButton, button !== surface else {
+      finish("badge hit")
+      return
+    }
+    if step == 0 { original = button }
+    if original !== button { failures.append("button remounted") }
+    if button.accessibilityLabel != (open ? "Hide badges" : "Show badges")
+        || abs(button.convert(button.bounds, to: window).maxY - (safe.maxY - 16)) > 0.5 {
+      failures.append("badge placement or state at step \(step)")
+    }
+    let symbol = open ? "xmark" : "hexagon.fill"
+    if !shows(symbol, on: button) {
+      failures.append("missing badge symbol at step \(step)")
+    }
+    if step == 3 { finish(nil); return }
+    if step == 0 {
+      window.overrideUserInterfaceStyle = dark ? .light : .dark
+    } else {
+      button.sendActions(for: .touchUpInside)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.check(step + 1) }
+  }
+
+  private func shows(_ name: String, on button: UIButton, tint: UIColor? = nil) -> Bool {
+    guard let icon = button.configuration?.image ?? button.currentImage, let symbol = UIImage(systemName: name, compatibleWith: button.traitCollection)
+    else { return false }
+    let expected = tint.map { symbol.withTintColor($0, renderingMode: .alwaysOriginal) } ?? symbol
+    guard icon.isEqual(expected),
+          let face = button.imageView, face.image != nil,
+          !face.isHidden, !face.bounds.isEmpty else { return false }
+    return button.bounds.contains(face.convert(face.bounds, to: button))
+  }
+
+  private func finish(_ error: String?) {
+    if let error { failures.append(error) }
+    let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("result")
+    let result = failures.isEmpty ? "visible" : failures.joined(separator: ", ")
+    try? result.write(to: url, atomically: true, encoding: .utf8)
+  }
+}
+"#).unwrap();
+    run_native_panel(&source, fixture)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "drives native view clipping on an owned iOS simulator"]
+fn native_view_clips_follow_the_scene_and_clear_on_reuse() -> exact_apple_tool::Result<()> {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::create_dir_all(app.join("modules/apple")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Clip","app":{"id":"dev.exact.clip","name":"Clip"},"modules":["clip-panel"]}"#,
+    )
+    .unwrap();
+    let source = app.join("app.contract");
+    fs::write(
+        &source,
+        r#"component App:
+  view:
+    main:
+      column:
+        clip-panel width=200 height=56
+        clip-panel width=200 height=56 border-radius=12
+        clip-panel width=200 height=56 overflow="hidden"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("modules/apple/Clip.swift"),
+        include_str!("appearance/NativeViewClip.swift"),
+    )
+    .unwrap();
+    run_native_panel(&source, "clip")
+}
+
+#[cfg(target_os = "macos")]
+fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build, simulator::Simulator};
+    use std::time::{Duration, Instant};
+    let name = format!("native-{fixture}-{}", std::process::id());
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        &name,
+        source,
+    )?;
+    let mut device = Simulator::named(&name)?;
+    let result = (|| -> exact_apple_tool::Result<_> {
+        device.install(&product)?;
+        let report = device.documents(&product)?.join("result");
+        device.start(&product, &[])?;
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !report.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(fs::read_to_string(report).ok())
+    })();
+    device.delete()?;
+    assert_eq!(result?.as_deref(), Some("visible"));
+    Ok(())
 }

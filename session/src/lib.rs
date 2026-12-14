@@ -1154,7 +1154,9 @@ fn ask<E: Carries + Resolved + Provenance>(
                 }
                 if faults
                     .lock()
-                    .deliver(&work.url, false, |reply| state.test_delivery(ticket, reply))
+                    .deliver(&work.url, Some(&work.method), |reply| {
+                        state.test_delivery(ticket, reply)
+                    })
                 {
                     fetched = true;
                 } else {
@@ -1178,7 +1180,7 @@ fn ask<E: Carries + Resolved + Provenance>(
                         return vec![];
                     }
                     let mut table = faults.lock();
-                    if table.deliver(&asked.source, true, |reply| {
+                    if table.deliver(&asked.source, None, |reply| {
                         state.test_delivery(asked.ticket, reply)
                     }) {
                         return vec![];

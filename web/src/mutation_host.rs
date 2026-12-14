@@ -2,6 +2,33 @@
 //! and the omitted-style and member-target hooks it places in that template.
 use super::*;
 const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
+pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
+    use exact_plan::{bytecode::instructions, StrId};
+
+    let module = &plan.facts.app_module;
+    let mut any_send = false;
+    let mut app_send = false;
+    for action in &plan.actions {
+        let ops = instructions(plan.code(action.body))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("{error:?}"))?;
+        let mut sends = ops.iter().filter(|op| op.op == Opcode::Send).peekable();
+        if sends.peek().is_none() {
+            continue;
+        }
+        any_send = true;
+        app_send |= module.enabled()
+            && sends.any(|op| module.has_source(plan.str(StrId(op.args[1] as u32))));
+        if ops.iter().any(|op| {
+            op.op == Opcode::StoreSlot
+                && plan.mutations.iter().any(|m| m.slot.0 == op.args[0] as u32)
+        }) {
+            return Err("mutation actions cannot mix sends and mutation assignments; put the assignment in a separate action".into());
+        }
+    }
+    Ok((any_send, app_send))
+}
+
 pub(super) fn host_runtime(
     plan: &Plan,
     visit: bool,
@@ -43,13 +70,25 @@ pub(super) fn host_runtime(
     runtime.push_str(include_str!("host-edit.js"));
     runtime.push_str(include_str!("host-dev.js"));
     runtime.push_str(selection);
-    runtime.push_str(include_str!("host-dev-style.js"));
+    let components = !plan.component_uses.is_empty();
+    let callers = |template| {
+        crate::routes::select_template(
+            template,
+            "mounted-caller",
+            components && census.session_selection,
+        )
+    };
+    runtime.push_str(&callers(include_str!("host-dev-style.js")));
     runtime.push_str(if census.session_selection {
         "  mounted:(sites,elements=[...r.querySelectorAll('[data-site]')])=>elements."
     } else {
         "  mounted:sites=>[...r.querySelectorAll('[data-site]')]."
     });
-    runtime.push_str(include_str!("host-dev-mount.js"));
+    runtime.push_str(&crate::routes::select_template(
+        include_str!("host-dev-mount.js"),
+        "component-frames",
+        components,
+    ));
     runtime.push_str(&host_reply(include_str!("host-dev-end.js"), reply_cause)?);
     if census.session_selection {
         runtime.push_str(include_str!("host-dev-selection.js"));
@@ -97,7 +136,7 @@ pub(super) fn host_runtime(
         .as_ref()
         .is_some_and(|paint| paint.install_ranges)
     {
-        runtime.push_str(include_str!("host-edit-ranges.js"));
+        runtime.push_str(&callers(include_str!("host-edit-ranges.js")));
         if census.editable_button_layout {
             runtime.push_str(include_str!("host-edit-layout.js"));
         }
@@ -195,31 +234,103 @@ pub(super) fn reply_recovery(
     )
 }
 
+pub(super) fn checkpoint(
+    template: &str,
+    late: bool,
+    instances: Option<&crate::routes::InstanceSlots<'_>>,
+) -> Checked<String> {
+    let (save, restore) = if late {
+        ("initialized,", "initialized=saved.initialized;")
+    } else {
+        ("", "")
+    };
+    let (locals, rollback) = match instances {
+        Some(slots) if slots.keeps() => (
+            ",kept:keptBegin(),instances:structuredClone(routeLocals)",
+            "routeLocals=saved.instances;keptFinish(saved.kept,true);",
+        ),
+        Some(_) => (
+            ",instances:structuredClone(routeLocals)",
+            "routeLocals=saved.instances;",
+        ),
+        None => ("", ""),
+    };
+    crate::control_emission::parts(
+        template,
+        &[
+            ("late-save", save),
+            ("late-restore", restore),
+            ("instance-save", locals),
+            ("instance-restore", rollback),
+        ],
+    )
+}
+
+pub(super) fn request_template(source: &str, writes: bool, scheduled: bool) -> String {
+    let source = crate::routes::select_template(source, "scheduled", writes && scheduled);
+    crate::routes::select_template(&source, "writes", writes)
+}
+
+pub(super) fn local_request_rows(plan: &Plan) -> Checked<()> {
+    let source = plan
+        .fetches
+        .first()
+        .map(|row| plan.sources[row.source.0 as usize].name)
+        .or_else(|| plan.resources.first().map(|row| row.name))
+        .or_else(|| {
+            plan.mutations
+                .first()
+                .map(|row| plan.slots[row.slot.0 as usize].name)
+        });
+    if let Some(name) = source {
+        return Err(format!(
+            "Local continuation omits request delivery for {}; select the request delivery template",
+            plan.str(name)
+        ));
+    }
+    Ok(())
+}
+
 // Local turns omit delivery and scheduling from the same turn template.
 pub(super) const DELIVERY_MARKERS: [&str; 3] = ["/*delivery{*/", "/*}else{*/", "/*}delivery*/"];
 
 #[cfg(test)]
 pub(crate) fn transaction_template(source: &str, local: bool) -> Checked<String> {
+    test_transaction(source, local, true)
+}
+
+#[cfg(test)]
+pub(crate) fn plan_transaction(plan: &Plan) -> String {
+    test_transaction(
+        include_str!("mutation.js"),
+        false,
+        !crate::resource::sources::read_only(plan),
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
+fn test_transaction(source: &str, local: bool, writes: bool) -> Checked<String> {
     transaction_with_requests(
-        &reply_recovery(source, true, false)?,
+        &reply_recovery(&request_template(source, writes, true), true, false)?,
         local,
         false,
-        None,
-        false,
+        crate::routes::requests::Transport {
+            mutations: true,
+            ..Default::default()
+        },
         false,
         false,
         None,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn transaction_with_requests(
     source: &str,
     local: bool,
     launch: bool,
-    startup: Option<crate::routes::requests::Startup>,
+    transport: crate::routes::requests::Transport,
     normalized: bool,
-    keyed: bool,
     keep_headers: bool,
     drawing_runtime: Option<(&str, bool)>,
 ) -> Checked<String> {
@@ -233,9 +344,8 @@ pub(super) fn transaction_with_requests(
     let source = crate::routes::requests::wire_transport(
         &source,
         launch,
-        startup,
+        transport,
         normalized,
-        keyed,
         keep_headers,
     )?;
     let source = if local {

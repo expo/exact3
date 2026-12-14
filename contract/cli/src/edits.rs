@@ -6,6 +6,7 @@
 //! applicability) consumable directly by both `contract check --fix` and `exact fix`.
 
 mod slate_legacy;
+pub(crate) use slate_legacy::record_copy_replacement;
 
 use crate::CompileError;
 use contract_syntax::Span;
@@ -413,6 +414,25 @@ fn fixes_for_error_with_hole(
                 ));
                 return fixes;
             }
+        }
+    }
+
+    if error.id == "lower-level-without-heading" {
+        if let Some((at, _)) = range.filter(|&(start, end)| &text[start..end] == "aria-level") {
+            let role = if needs_argument_comma(&text[..at]) {
+                "role=\"heading\", "
+            } else {
+                "role=\"heading\" "
+            };
+            return vec![single_edit_fix(
+                "Mark this element as a heading",
+                FixApplicability::PossiblyWrong,
+                file_display,
+                text,
+                at,
+                at,
+                role,
+            )];
         }
     }
 
@@ -869,40 +889,45 @@ pub fn apply_machine_fixes(report: &CheckReport) -> Result<usize, String> {
         }
     }
     let mut applied = 0usize;
-    for (file, (rev, mut reps)) in by_file {
+    for (file, (rev, reps)) in by_file {
         let current =
             std::fs::read_to_string(&file).map_err(|e| format!("cannot read `{file}`: {e}"))?;
         if sha256_revision(&current) != rev {
             return Err(format!("`{file}` changed since diagnostics were produced"));
         }
-        reps.sort_by_key(|r| (r.start, r.end));
-        reps.dedup();
-        // Skip overlapping replacements conservatively.
-        let mut clean: Vec<TextReplacement> = Vec::new();
-        for r in reps {
-            if let Some(prev) = clean.last() {
-                if r.start < prev.end {
-                    continue;
-                }
-            }
-            if r.end <= current.len()
-                && current.is_char_boundary(r.start)
-                && current.is_char_boundary(r.end)
-            {
-                clean.push(r);
-            }
+        let mut next = current;
+        let count = apply_replacements(&mut next, reps);
+        if count > 0 {
+            std::fs::write(&file, next).map_err(|e| format!("cannot write `{file}`: {e}"))?;
+            applied += count;
         }
-        if clean.is_empty() {
-            continue;
-        }
-        let mut next = current.clone();
-        for r in clean.iter().rev() {
-            next.replace_range(r.start..r.end, &r.text);
-        }
-        std::fs::write(&file, next).map_err(|e| format!("cannot write `{file}`: {e}"))?;
-        applied += clean.len();
     }
     Ok(applied)
+}
+
+/// Apply disjoint UTF-8 edits against the same source snapshot.
+pub(crate) fn apply_replacements(current: &mut String, mut edits: Vec<TextReplacement>) -> usize {
+    edits.sort_by_key(|r| (r.start, r.end));
+    edits.dedup();
+    let mut next = String::new();
+    let mut cursor = 0;
+    let mut count = 0;
+    for r in edits {
+        if r.start > r.end || !current.is_char_boundary(r.end) {
+            continue;
+        }
+        if let Some(prefix) = current.get(cursor..r.start) {
+            next.push_str(prefix);
+            next.push_str(&r.text);
+            cursor = r.end;
+            count += 1;
+        }
+    }
+    if count > 0 {
+        next.push_str(&current[cursor..]);
+        *current = next;
+    }
+    count
 }
 
 /// Run `check_path`, apply `MachineApplicable` fixes, and recheck in at most 2 bounded passes.
@@ -1231,6 +1256,20 @@ fn rewrite_exact_idiom(
         }
     }
     None
+}
+
+fn needs_argument_comma(prefix: &str) -> bool {
+    use contract_syntax::lex_raw::scan_raw;
+
+    // A line comment can hide the delimiter only across a line break.
+    let prev = prefix.trim_end_matches([' ', '\t']);
+    if !prev.ends_with(['\n', '\r']) {
+        return prev.ends_with([',', '(']);
+    }
+    scan_raw(prefix)
+        .into_iter()
+        .rfind(|t| !t.is_trivia())
+        .is_some_and(|t| matches!(t.text(prefix), "," | "("))
 }
 
 fn insert_virtualized_attr(text: &str, start: usize, end: usize) -> Option<(usize, String)> {

@@ -1,5 +1,6 @@
 //! Vector data is baked before linking; only a reached SVG selects either archive.
 use super::*;
+#[cfg(any(unix, test))]
 pub(super) fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
     let target = catalogue::target(simulator);
     let mut recipes = Vec::new();

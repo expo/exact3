@@ -24,25 +24,18 @@ impl PublicationReader {
         each: &mut dyn FnMut(&PublicationChange),
     ) {
         self.work.accept();
-        let at = self.names.get(change.name());
         if let Some(value) = change.value() {
-            if !reset
-                && at.is_some_and(|at| {
-                    self.values[at].born() == value.born()
-                        && self.values[at].bytes() == value.bytes()
-                })
-            {
-                return;
-            }
-            match at {
-                Some(at) => self.values[at] = value.clone(),
-                None => {
-                    self.names.insert(value.name(), self.values.len());
-                    self.values.push(value.clone());
+            if let Some(at) = self.names.get(value.name()) {
+                let held = &mut self.values[at];
+                if !reset && held.born() == value.born() && held.bytes() == value.bytes() {
+                    return;
                 }
+                *held = value.clone();
+            } else {
+                self.names.insert(value.name(), self.values.len());
+                self.values.push(value.clone());
             }
-        } else if let Some(at) = at {
-            self.names.remove(change.name());
+        } else if let Some(at) = self.names.remove(change.name()) {
             self.values.swap_remove(at);
             if let Some(moved) = self.values.get(at) {
                 self.names.insert(moved.name(), at);
@@ -243,9 +236,9 @@ mod tests {
             "visits and lookups follow changed publications"
         );
         let (core_lookups, reader_lookups, shifts) = match operation {
-            Operation::Update => (3 * n, n, 0),
-            Operation::Insert => (4, 2, n),
-            Operation::Withdraw => (3, 3, n),
+            Operation::Update => (2 * n, n, 0),
+            Operation::Insert => (3, 2, n),
+            Operation::Withdraw => (3, 2, n),
         };
         let logarithmic = depth(names);
         println!("publications={names} operation={operation:?} work={work:?}");

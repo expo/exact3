@@ -146,6 +146,8 @@ fn every_kind() -> Vec<InputEvent> {
         InputKind::Released("ring".into()),
         InputKind::Axis("move".into(), [0.5, 0.0]),
         InputKind::Pointer(pointer),
+        #[cfg(exact_game_two_contacts)]
+        InputKind::Contact(exact_game_core::ContactSlot::Second, pointer),
         InputKind::Arguments(vec![1, 0, 0, 0]),
         InputKind::Message(message),
         InputKind::Content {

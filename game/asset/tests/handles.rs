@@ -2,7 +2,7 @@
 //! eight bytes, rolled as its path; a sound's is the audio crate's id of the same
 //! text; each declaration reaches the description with its file and line.
 
-use exact_game_asset::{assets, Asset, Kind, Picture, Sound};
+use exact_game_asset::{assets, Asset, Kind, Model, Picture, Sound};
 use exact_game_audio::SoundId;
 use exact_game_core::data::{encode, fnv1a};
 use exact_game_core::RollKey;
@@ -21,7 +21,13 @@ fn a_handle_is_its_paths_hash_in_eight_bytes() {
     assert_eq!(BEEP.0, SoundId::named("beep").0);
     assert_eq!(KEEPER.words(), "art/keeper.png".words());
     assert_eq!(THUD.words(), "sfx/thud.wav".words());
-    assert_eq!((Picture::KIND, Sound::KIND), (Kind::Picture, Kind::Sound));
+    const TREE: Model = Model::named("tree.glb");
+    assert_eq!(TREE.words(), "tree.glb".words());
+    assert_eq!(encode(&TREE), fnv1a(b"tree.glb").to_le_bytes());
+    assert_eq!(
+        (Picture::KIND, Sound::KIND, Model::KIND),
+        (Kind::Picture, Kind::Sound, Kind::Model)
+    );
 }
 
 #[test]

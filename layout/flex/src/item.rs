@@ -58,6 +58,34 @@ pub(crate) struct Item {
 }
 
 impl Item {
+    // Horizontal line baselines progress downwards, even when the
+    // container's inline direction runs from bottom to top.
+    pub fn baseline_at_end(&self, c: &Container) -> bool {
+        let reversed = c.main == 1 && vertical(c.writing) && c.writing.direction == Direction::Rtl;
+        (self.align == AlignItems::LastBaseline) ^ reversed
+    }
+
+    pub fn cross_baseline(&self, c: &Container, writing: Writing, lines: Baselines) -> U {
+        let b = 1 - c.main;
+        let last = self.align == AlignItems::LastBaseline;
+        let (offset, reversed) = if physical(b, c.writing) == 1 {
+            (
+                lines.horizontal(c.writing.mode, writing.mode, self.natural, last),
+                c.reverse[b],
+            )
+        } else if c.main == 0 {
+            let line = lines.for_alignment(last);
+            (line.unwrap_or(self.natural), c.flex_reverse[b])
+        } else {
+            (ZERO, c.reverse[b])
+        };
+        if reversed {
+            self.natural - offset
+        } else {
+            offset
+        }
+    }
+
     #[inline(never)]
     pub fn new(
         node: NodeKey,
@@ -72,15 +100,41 @@ impl Item {
         let other = 1 - axis;
         let basis = c.item_basis();
         // The gutter consumes part of the item after its CSS size is assigned.
-        let metrics = BoxMetrics::new(s, [basis[swap], basis[1 ^ swap]], basis[0], calc, false)?;
-        let margin = resolve_signed_edges(&s.margin, basis[0], calc)?;
+        let mut metrics =
+            BoxMetrics::new(s, [basis[swap], basis[1 ^ swap]], basis[0], calc, false)?;
+        let basis_length = if s.flex_basis == LengthValue::Auto {
+            None
+        } else {
+            resolve_length(s.flex_basis, basis[c.main], calc)?
+        };
+        let mut margin = resolve_signed_edges(&s.margin, basis[0], calc)?;
+        if let Some(outset) = &s.flex_outset {
+            // Keep automatic margins automatic. Their share of free space
+            // can move the item away from an edge on a later resize.
+            for (amount, by) in margin.iter_mut().zip(outset.by) {
+                *amount = *amount - by;
+            }
+            // Exclude the extension from the shrink weight, without making
+            // it a second physical minimum when padding fills the band.
+            let physical = metrics.edges[axis];
+            let mut edge = physical + outset.fixed;
+            if s.box_sizing == BoxSizing::BorderBox {
+                edge = edge
+                    .min(basis_length.or(metrics.size[axis]).unwrap_or(U::MAX))
+                    .min(metrics.max[axis].unwrap_or(U::MAX))
+                    .max(physical);
+            }
+            metrics.edges[axis] = edge;
+            metrics.min[axis] = metrics.min[axis].max(edge);
+            metrics.size[axis] = metrics.size[axis].map(|n| n.max(edge));
+        }
         let auto = [
             s.margin[0] == LengthValue::Auto,
             s.margin[1] == LengthValue::Auto,
             s.margin[2] == LengthValue::Auto,
             s.margin[3] == LengthValue::Auto,
         ];
-        let align = align(parent, s);
+        let (align, stretch) = cross_alignment(parent, s, other);
         let cross_sides = c.sides(1 - c.main);
         let mut keywords = s.flex_item_keywords;
         for a in 0..2 {
@@ -96,20 +150,12 @@ impl Item {
                 }
             }
         }
-        let stretch = matches!(align, AlignItems::Stretch | AlignItems::Normal)
-            && keywords.preferred(other).is_none()
-            && s.size[other] == LengthValue::Auto
-            && cross_sides.iter().all(|&i| !auto[i]);
         let inner_base = |v: U| match s.box_sizing {
             BoxSizing::ContentBox => v.max(ZERO),
             // CSS Box Sizing 3 §3.1: the content box is floored at zero.
             BoxSizing::BorderBox => (v.max(ZERO) - metrics.edges[axis]).max(ZERO),
         };
-        let explicit = if s.flex_basis == LengthValue::Auto {
-            None
-        } else {
-            resolve_length(s.flex_basis, basis[c.main], calc)?.map(inner_base)
-        };
+        let explicit = basis_length.map(inner_base);
         // `metrics.size[axis]` already resolved `s.size[axis]` against `basis[c.main]`.
         let specified = if s.leaf_sizing.is_replaced()
             && (s.min_size[axis].is_intrinsic_keyword() || s.max_size[axis].is_intrinsic_keyword())
@@ -386,7 +432,22 @@ impl Item {
             space.ignore_own_bounds[0] = space.ignore_own_bounds[0]
                 || s.min_size[0].is_intrinsic_keyword()
                 || s.max_size[0].is_intrinsic_keyword();
-            QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
+            // A ratio-only replaced item needs the available main size to
+            // resolve its content basis (CSS Flexbox 1 §9.2, step 3E).
+            if let Some(width) = c.inner[0].filter(|_| {
+                c.main == 0
+                    && c.definite[0]
+                    && self.base.is_none()
+                    && s.leaf_sizing.is_replaced()
+                    && !s.min_size[0].is_intrinsic_keyword()
+                    && !s.max_size[0].is_intrinsic_keyword()
+            }) {
+                let offer = unit(i64::from(width.raw()) - self.margin_sum(c, 0));
+                space.available[0] = Available::Definite(offer.max(ZERO));
+                QuestionKind::Measure(space)
+            } else {
+                QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
+            }
         } else {
             space.ignore_own_size[1] = true;
             QuestionKind::Measure(space)

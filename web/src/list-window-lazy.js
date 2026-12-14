@@ -1,6 +1,6 @@
 const windowKeyCache=new WeakMap();
 function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly){
-  const parentKey=site[0]||'';
+  /*control.page-window*/const parentKey=site[0]||'';
   let entry=itemOnly&&windowKeyCache.get(src);
   let raw,full;
   if(entry&&entry.parentKey===parentKey&&entry.keyFn===keyFn&&entry.regionId===regionId&&entry.nodeKey===nodeKey){

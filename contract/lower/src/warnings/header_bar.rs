@@ -34,6 +34,9 @@ enum Part {
 }
 
 fn part(node: &Node) -> Part {
+    if super::metadata(node) {
+        return Part::Hidden;
+    }
     let Node::Element { tag, attrs, .. } = node else {
         return Part::Doubt;
     };
@@ -227,6 +230,7 @@ pub(super) fn route_header<'a>(
     after: &[&'a Node],
     out: &mut Vec<LowerError>,
 ) {
+    let children = super::after_metadata(children);
     if let Some(choice @ (Node::When { .. } | Node::Match { .. })) = children.first() {
         let rest: Vec<&Node> = children[1..].iter().chain(after.iter().copied()).collect();
         for branch in choice.child_lists() {

@@ -1,0 +1,15 @@
+type Display = {
+  devicePixelRatio: number,
+  width: number,
+}
+type NativeDisplay = {
+  devicePixelRatio: number?,
+}
+component App:
+  resource nativeScreen = exactViewport() as shape NativeDisplay
+  resource screen = exactViewport() as shape Display
+  view:
+    column:
+      text screen.devicePixelRatio.toString() testId="ratio"
+      text (match nativeScreen.devicePixelRatio { case some(ratio) => ratio, case none => 0 }).toString() testId="optional"
+      text screen.width.toString() testId="width"

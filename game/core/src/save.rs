@@ -395,7 +395,7 @@ impl Sim {
         if capsule && pending.development_pending() {
             return Err(LoadError::Content(crate::development::recording()));
         }
-        pending.validate(crate::Tick(p.tick), &moves, &anchors)?;
+        pending.validate(crate::Tick(p.tick), &moves, &anchors.primary)?;
         Ok(SaveHeader {
             identity: p.identity,
             content: p
@@ -833,7 +833,7 @@ impl Sim {
             };
         let (mut pending, moves, anchors) = Pending::read(p.input, p.version)?;
         pending.delivery_checked()?;
-        pending.validate(crate::Tick(p.tick), &moves, &anchors)?;
+        pending.validate(crate::Tick(p.tick), &moves, &anchors.primary)?;
         let resources = match schema.registration.content_ops {
             Some(ops) => Some(
                 (ops.load)(&schema, &*content_args, source, &p.resources, &pending)

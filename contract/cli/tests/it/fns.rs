@@ -186,3 +186,71 @@ fn fn_dag_expansion_is_bounded_and_refused_promptly() {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
+
+#[test]
+fn app_functions_shadow_authored_calls_only() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  item "/item/:id/:n" ?q: string
+
+fn encodeURIComponent(s: string) -> string = "wrong"
+fn encodeRouteSegment(s: string) -> string = "[" + s + "]"
+fn toString(n: number) -> string = "N"
+
+component App:
+  state id = "a b"
+  state v = 3
+  state m = 10
+  view:
+    column:
+      text path("item", id, v) testId="path"
+      text path("item", id, v, q=id) testId="query"
+      text encodeRouteSegment(id) testId="own"
+      text toString(v) testId="number"
+      progress aria-label="Progress" value=v max=m testId="progress"
+      text "Level" aria-label="Level" role="slider" aria-valuenow=v testId="slider"
+"#,
+    )
+    .unwrap();
+    let r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for (id, name, expected) in [
+        ("path", "text", "/item/a%20b/3"),
+        ("query", "text", "/item/a%20b/3?q=a%20b"),
+        ("own", "text", "[a b]"),
+        ("number", "text", "N"),
+        ("progress", "value", "3"),
+        ("progress", "max", "10"),
+        ("slider", "accessibilityValueNow", "3"),
+    ] {
+        let key = r.kernel().find_by_test_id(id)[0];
+        let node = r.kernel().node_by_key(key).unwrap();
+        let actual = node.props.iter().find_map(|(p, v)| match v {
+            PropValue::Str(s) if p.name() == name => Some(s.as_str()),
+            _ => None,
+        });
+        assert_eq!(actual, Some(expected), "{id} {name}");
+    }
+}
+
+#[test]
+fn a_static_path_compiles_to_the_same_code_as_its_literal() {
+    let source = r#"routes nav:
+  home "/"
+  about "/about/company"
+component App:
+  view:
+    text path("about")
+"#;
+    let literal = source.replace(r#"path("about")"#, r#"("/about/company")"#);
+    let path = contract::compile(source).unwrap();
+    let direct = contract::compile(&literal).unwrap();
+    assert_eq!(path.code, direct.code);
+}

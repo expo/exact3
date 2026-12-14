@@ -206,24 +206,35 @@ fn feed_product_generates_valid_plans_for_every_fixture_choice() {
 }
 
 #[test]
-fn feed_refuses_a_live_style_without_constant_typed_conversion() {
+fn feed_admits_live_width_and_refuses_an_unbounded_margin() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
     std::fs::copy(feed::app().join("app.json"), app.join("app.json")).unwrap();
-    let source = std::fs::read_to_string(feed::app().join("app.contract"))
-        .unwrap()
-        .replace("  state enabled", "  state size = 100\n  state enabled")
-        .replace(
-            "    enabled = not enabled",
-            "    enabled = not enabled\n    size = size + 1",
-        )
-        .replace(
-            "text `${feed.length}` testId=\"count\"",
-            "text `${feed.length}` testId=\"count\" width=size",
-        );
+    let mut source = std::fs::read_to_string(feed::app().join("app.contract")).unwrap();
+    feed::replace_once(
+        &mut source,
+        "  state enabled",
+        "  state size = 100\n  state enabled",
+    );
+    feed::replace_once(
+        &mut source,
+        "enabled = !enabled",
+        "enabled = !enabled\n    size = size + 1",
+    );
+    feed::replace_once(
+        &mut source,
+        "testId=\"count\"",
+        "testId=\"count\" width=size",
+    );
+    std::fs::write(app.join("app.contract"), &source).unwrap();
+    let width = support::options(&app, &temp.path().join("width"));
+    let accepted = exact_static_web::build(&width);
+    assert_eq!(accepted.exit_code, 0, "{:?}", accepted.findings);
+
+    feed::replace_once(&mut source, "width=size", "margin-left=size");
     std::fs::write(app.join("app.contract"), source).unwrap();
-    let options = support::options(&app, &temp.path().join("site"));
+    let options = support::options(&app, &temp.path().join("margin"));
     let result = exact_static_web::build(&options);
     assert_eq!(result.exit_code, 1, "{:?}", result.findings);
     assert_eq!(result.findings[0].id, "web.static-required");

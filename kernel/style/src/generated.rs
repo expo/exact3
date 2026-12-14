@@ -15,6 +15,16 @@ mod storage {
     mod exact_textflow {
         pub(super) use crate::shape::ShapeOutside;
     }
+    // The safe-area row carries region and alignment bits as well as edges.
+    // Decode its plan spelling here to keep the wire schema and its digest stable.
+    struct SafeArea;
+
+    impl SafeArea {
+        fn bits(text: &str) -> Option<u8> {
+            Some(safe_area::Ignore::from_plan(text.trim_ascii())?.bits() as u8)
+        }
+    }
+
     include!(concat!(env!("OUT_DIR"), "/schema.rs"));
 }
 

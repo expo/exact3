@@ -89,7 +89,7 @@ impl Checks {
                     "HTTP {kind:?} for ticket {ticket} after {}",
                     facts::joined(&seen.path)
                 );
-                let mut run = || -> Result<(bool, u64), String> {
+                let mut run = || -> Result<Option<(Target, u64)>, String> {
                     let mut fork = make()?;
                     #[cfg(test)]
                     {
@@ -102,6 +102,7 @@ impl Checks {
                     if !same_work(request, &work) {
                         return Err("the replay released a different request".into());
                     }
+                    let target = target.at_release(&fork, &work.target);
                     let before = fork.turns(0).len() as u64;
                     let verdict =
                         fork.deliver(&work.capability, Failure::Fetch(kind).reply(&work.url));
@@ -118,10 +119,10 @@ impl Checks {
                     if seed == Some(Seed::RequestSkipsPresentation)
                         || fork.failure_read(target, ctx.schema)?
                     {
-                        return Ok((true, 0));
+                        return Ok(None);
                     }
                     let key = walk::observe(&mut fork, replayed.key(), ctx)?.key;
-                    Ok((false, key))
+                    Ok(Some((target, key)))
                 };
                 let settled = if let Some(why) = ctx.journal.panicked(&name) {
                     Err(format!("the engine panicked ({why})"))
@@ -132,7 +133,7 @@ impl Checks {
                     result.unwrap_or_else(|_| Err("the engine panicked".into()))
                 };
                 match settled {
-                    Ok((false, key)) => {
+                    Ok(Some((failed, key))) => {
                         let Work {
                             capability,
                             target,
@@ -154,6 +155,7 @@ impl Checks {
                             cacheable,
                         };
                         self.candidates.push(Candidate {
+                            target: failed,
                             path: seen.path.clone(),
                             base: seen.observed.key,
                             key,

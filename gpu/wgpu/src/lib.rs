@@ -39,6 +39,8 @@ impl ReplySender {
 }
 
 type ErrorFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
+#[cfg(not(target_arch = "wasm32"))]
+type ShaderOrigin<'a> = dyn Fn(&str) -> Option<(&'static str, usize)> + 'a;
 #[derive(Default)]
 struct Resources {
     buffers: BTreeMap<u32, wgpu::Buffer>,
@@ -131,14 +133,12 @@ pub struct WgpuDevice {
 impl WgpuDevice {
     /// Requests one headless adapter and exactly the requested capabilities; absence is an error.
     pub async fn new(requested: Capabilities) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        Self::on(instance, None, requested, false).await
+        Self::on(wgpu::Instance::default(), None, requested, false).await
     }
     /// Opens the offscreen comparison executor with the experimental wire choices enabled.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn new_native_comparison(requested: Capabilities) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        Self::on(instance, None, requested, true).await
+        Self::on(wgpu::Instance::default(), None, requested, true).await
     }
     /// A device on `instance`, whose adapter can present to `compatible` when given.
     async fn on(
@@ -558,11 +558,12 @@ impl Device for WgpuDevice {
             }));
             return;
         }
-        if self.staged.is_some() {
-            self.waiting.push_back((submission, frame.clone()));
-        } else {
-            self.start(submission, frame);
-        }
+        self.start(
+            submission,
+            frame,
+            #[cfg(not(target_arch = "wasm32"))]
+            &|_| None,
+        );
     }
     fn poll(&mut self) -> Vec<Reply> {
         if let Err(e) = self.raw.poll(wgpu::PollType::Poll) {

@@ -16,14 +16,34 @@ fn seeded_mount_admission_requires_one_template_point() {
 }
 
 #[test]
-fn seeded_late_checkpoint_requires_both_template_points_once() {
-    let template = include_str!("mutation.js");
-    for anchor in ["/*control.late-save*/", "/*control.late-restore*/"] {
-        for replacement in [String::new(), anchor.repeat(2)] {
-            let seed = template.replacen(anchor, &replacement, 1);
-            assert!(super::late_checkpoint(&seed, true)
-                .unwrap_err()
-                .contains(anchor));
+fn seeded_checkpoint_requires_each_save_and_restore_once() {
+    let source = include_str!("../tests/fixtures/covered-owned-version.contract");
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let kept = crate::routes::InstanceSlots::select(&plan, true, true).unwrap();
+    let slots = crate::routes::InstanceSlots::default();
+    for writes in [false, true] {
+        let template = super::host::request_template(include_str!("mutation.js"), writes, true);
+        let wire = |source: &str| super::checkpoint(source, true, Some(&slots));
+        let installed = wire(&template).unwrap();
+        assert!(installed.contains(",instances:structuredClone(routeLocals)};"));
+        assert!(installed.contains("routeLocals=saved.instances;}"));
+        let retained = super::checkpoint(&template, false, Some(&kept)).unwrap();
+        assert!(retained.contains("kept:keptBegin(),instances:structuredClone(routeLocals)};"));
+        assert!(retained.contains("routeLocals=saved.instances;keptFinish(saved.kept,true);}"));
+        let plain = super::checkpoint(&template, false, None).unwrap();
+        assert!(!plain.contains("routeLocals"));
+        for name in [
+            "late-save",
+            "late-restore",
+            "instance-save",
+            "instance-restore",
+        ] {
+            let anchor = format!("/*control.{name}*/");
+            for replacement in [String::new(), anchor.repeat(2)] {
+                let seed = template.replacen(&anchor, &replacement, 1);
+                assert!(wire(&seed).unwrap_err().contains(&anchor));
+            }
         }
     }
 }
@@ -82,6 +102,40 @@ fn a_deferred_publication_with_a_fetch_row_keeps_delivery_helpers() {
             script.contains(&format!("function {helper}(")),
             "continuation omits {helper}"
         );
+    }
+}
+
+#[test]
+fn seeded_resource_delivery_keeps_replies_without_a_mutation_queue() {
+    let emit = |writes| super::host::request_template(include_str!("mutation.js"), writes, true);
+    let resources = emit(false);
+    let mutations = emit(true);
+    let direct = super::host::request_template(include_str!("mutation.js"), true, false);
+    assert!(direct.contains("function send("));
+    assert!(direct.contains("function land(){return verdict='Accepted';}"));
+    assert!(!direct.contains("turn(m.then)"));
+    for runtime in [&resources, &mutations, &direct] {
+        for shared in [
+            "function release(",
+            "function deliver(",
+            "row.value=answer.value",
+        ] {
+            assert!(runtime.contains(shared), "{shared}");
+        }
+    }
+    for queued in [
+        "function send(",
+        "function basis(",
+        "function scan(",
+        "sequence=saved.sequence",
+        "mutations:mutations.map",
+        "function conclude(",
+        "mutation.waiting",
+        "mutation.due=sample()",
+        "turn(m.then)",
+    ] {
+        assert!(!resources.contains(queued), "{queued}");
+        assert!(mutations.contains(queued), "{queued}");
     }
 }
 

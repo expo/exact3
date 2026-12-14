@@ -244,13 +244,7 @@ pub fn run(words: Vec<Vec<Value>>, workers: usize) -> Run {
 pub fn run_at(words: Vec<Vec<Value>>, workers: usize, subject: &str, entry: &str) -> Run {
     let dir = tempfile::tempdir().unwrap();
     let site = dir.path().join("site");
-    let built = exact_static_web::build(&exact_static_web::Build {
-        app: generate::root().join(subject),
-        out: site.clone(),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    super::publish(subject, &site, true);
     let (plan, title) = routes::subject(subject);
     let chunks: Vec<Vec<Vec<Value>>> = (0..workers)
         .map(|k| words.iter().skip(k).step_by(workers).cloned().collect())

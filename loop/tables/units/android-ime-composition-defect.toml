@@ -1,0 +1,17 @@
+check = "cargo test -p exact-android --test defect_ime_composition -- --ignored --nocapture"
+hourly_seconds = 90.0
+
+unavailable_exit = 77
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+platform = "macos"
+
+package = "exact-android"
+
+paths = ["android/hybrid", "android/tool"]
+
+requires = ["command -v adb"]
+
+reason = "Build and install an Android hybrid APK on an attached Android emulator, bind the platform IME to ExactEditText, drive live typing/backspace/submit/reset, and refuse seeded IME composition regressions."

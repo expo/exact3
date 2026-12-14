@@ -1934,6 +1934,7 @@ Failing input:
     view:
       button("Go", onClick=tap)
   $ exact check app.contract
+exact build ios --release --plan
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
@@ -1954,6 +1955,7 @@ Repaired, by its machine-applicable fix:
     view:
       button("Go", press=tap)
   $ exact check app.contract
+exact build ios --release --plan
 ```
 
 <a id="check.warning"></a>
@@ -1976,9 +1978,11 @@ Failing input:
 Its record:
   warning[check.warning] finding: Contract compiler check reported a warning
     [lower-level-without-heading] `aria-level` on a `text` with no `role="heading"` does not make a heading: a screen reader is not told it is one on any platform, it gets no heading style, and the iOS navigation bar does not take it for the screen's title. Write the role beside it: `text "Results" role="heading" aria-level=2`
-    at        app.contract:3:5 (bytes 27..31)
+    at        app.contract:3:19 (bytes 41..51)
     actual    [lower-level-without-heading]
-    fix       Explain `check.warning`: exact explain check.warning [a step to complete]
+    fix       Mark this element as a heading [possibly wrong: read it first]
+                edit app.contract at sha256:d6bcf1df962b37bdea2f060a2837dc943077b1f6a7dcc512d71c29ae3eff318b
+                  41..41 -> "role=\"heading\", "
     doc       diag/REFERENCE.md#check.warning
 
 It has no machine-applicable fix: its fixes are steps to complete.
@@ -2040,7 +2044,7 @@ Failing input:
 
 Its record:
   error[build.release-requires-catalogue-link] finding: Release iOS builds require per-app catalogue linking
-    release iOS builds cannot stamp prebuilt development hosts; use per-app catalogue linking on macOS with Xcode or configure EXACT_REMOTE_IOS_HOST
+    release iOS builds require a per-app catalogue link. This command currently assembles development bundles.
     lost      No release iOS bundle was built.
     fix       Inspect release build requirements with --plan: exact build ios --release --plan --json [a step to complete]
     doc       diag/REFERENCE.md#build.release-requires-catalogue-link

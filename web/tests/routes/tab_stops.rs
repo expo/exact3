@@ -30,6 +30,7 @@ fn tab_stop_publications() {
         ("local-authored", authored(false)),
         ("local-mixed-keys", authored(true)),
         ("local-fragment", standalone(8)),
+        ("local-fragment-live", LIVE.into()),
         ("local-fragment-second", standalone(8)),
     ] {
         std::fs::write(app.join("app.contract"), source).unwrap();
@@ -45,7 +46,7 @@ fn tab_stop_publications() {
                     out: Path::new(&output).join(kind).join(mode),
                     development,
                     fragment: match kind {
-                        "local-fragment" => Some("mount".into()),
+                        "local-fragment" | "local-fragment-live" => Some("mount".into()),
                         "local-fragment-second" => Some("second".into()),
                         _ => None,
                     },

@@ -58,18 +58,18 @@ try {
   assert.deepEqual(save(), pending);
   console.log('wasm delivery: live and pending messages return E0760, retain state and never panic');
 } finally { e.session_free(session); }
-const file = 'game/web/build.mjs', original = await readFile(file, 'utf8');
+const file = 'game/dev/content.mjs', original = await readFile(file, 'utf8');
 try {
   const broken = original.replaceAll("['cargo', 'run', ...(development ? [] : ['--release']),", "['cargo', 'run',");
   assert.notEqual(broken, original);
   await writeFile(file, broken);
-  const child = Bun.spawn([process.execPath, file, '--game', 'plant-life', ...process.argv.slice(2)], { stdout: 'ignore', stderr: 'inherit' });
+  const child = Bun.spawn([process.execPath, 'game/web/build.mjs', '--game', 'plant-life', ...process.argv.slice(2)], { stdout: 'ignore', stderr: 'inherit' });
   assert.equal(await child.exited, 0);
   await assert.rejects(descriptionHasNoCommands(), /a delivery bake declares no commands/);
   console.log('delivery bake: no commands; development description seed: refused');
 } finally { await writeFile(file, original); }
 try {
-  const shared = original.replace("${game.wasm}${development ? '.development' : ''}.look-description", '${game.wasm}.look-description');
+  const shared = original.replace("stem + '.look-description'", "resolve(place.scratch, game.wasm + '.look-description')");
   assert.notEqual(shared, original);
   await writeFile(file, shared);
   const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], { env: { ...process.env, GAME_COMMAND_DESCRIPTION_SEED: '1' }, stdout: 'ignore', stderr: 'pipe' });

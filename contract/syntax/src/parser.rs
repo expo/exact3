@@ -20,10 +20,11 @@ mod enums;
 mod expr;
 mod json;
 mod keyframes;
+mod layout_step;
 mod media_session;
 mod midi;
 mod migration;
-pub(crate) use migration::{attribute_value_end, parsed_with_edits};
+pub(crate) use migration::{attribute_value_end, parsed_with_edits, shorten_optional_types};
 mod names;
 pub use names::is_reserved;
 use names::unique_attrs;
@@ -174,6 +175,7 @@ struct Parser<'src> {
     free: Vec<(String, SyntaxError, Vec<crate::migrate::Edit>, bool)>,
     retired: Vec<SyntaxError>,
     edits: Vec<crate::migrate::Edit>,
+    canonical_option_edits: Option<Vec<crate::migrate::Edit>>,
     /// Method calls (`s.trim()`, `xs.length`): refused at the end of the file
     /// when it declares a `fn`, shape or action of that name, which the
     /// rewritten call would reach where TypeScript's method never would
@@ -1035,13 +1037,22 @@ impl Parser<'_> {
                 span,
             });
         }
-        // `refresh` starts a statement only before a name, as `send` and
-        // `let` do (LLP 1088 D5): `refresh = x` assigns a state so named.
-        if self.at_ident("refresh") && matches!(self.peek2(), TokenKind::Ident(_)) {
-            let span = self.expect_word("refresh")?;
-            let target = self.named_ident(span)?;
-            self.item_end()?;
-            return Ok(Stmt::Refresh { target, span });
+        // Resource verbs remain ordinary names in assignments and calls.
+        if matches!(self.peek2(), TokenKind::Ident(_)) {
+            let more = self.at_ident("more");
+            let retry = self.at_ident("retry");
+            if more || retry || self.at_ident("refresh") {
+                let span = self.next().span;
+                let target = self.named_ident(span)?;
+                self.item_end()?;
+                return Ok(if more {
+                    Stmt::More { target, span }
+                } else if retry {
+                    Stmt::Retry { target, span }
+                } else {
+                    Stmt::Refresh { target, span }
+                });
+            }
         }
         // @ref LLP 1035.005.000 D2 — `let` starts a statement only before a
         // name, as `send` does; `let = x` assigns a state named `let`.
@@ -1085,7 +1096,7 @@ impl Parser<'_> {
         }
         self.err(
             "syntax-expected-statement",
-            "expected `slot = expr`, `let name = expr`, a call of an action or command `name(args)`, `send mutation = source(args)`, `refresh resource`, `if cond`, or `match option`",
+            "expected `slot = expr`, `let name = expr`, a call of an action or command `name(args)`, `send mutation = source(args)`, `refresh resource`, `more resource`, `retry resource`, `if cond`, or `match option`",
         )
     }
 

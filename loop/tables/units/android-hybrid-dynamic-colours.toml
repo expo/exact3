@@ -1,0 +1,21 @@
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images --cfg exact_dynamic_colours' cargo test -p exact-android --lib --test dynamic_colours --test material"
+builds = "Compiles exact-android in the shipping dynamic-colour configuration without exact_scene_admission (as used by Shop, Plant Life, and Duo Lab)."
+exclusive = ["build-directory"]
+gate = false
+package = "exact-android"
+paths = [
+    "android/hybrid/Cargo.toml",
+    "android/hybrid/src/core_engine.rs",
+    "android/hybrid/src/delta.rs",
+    "android/hybrid/src/dynamic_colours.rs",
+    "android/hybrid/src/dynamic_colours_tests.rs",
+    "android/hybrid/src/flight.rs",
+    "android/hybrid/src/lib.rs",
+    "android/hybrid/src/material.rs",
+    "android/hybrid/src/tests.rs",
+    "android/hybrid/tests/dynamic_colours.rs",
+    "android/hybrid/tests/material.rs",
+    "engine/core-link/src/predicates.rs",
+    "engine/core-plan/src/code.rs",
+]
+reason = "Exercises the shipping Android hybrid configuration with --cfg exact_dynamic_colours and without --cfg exact_scene_admission, including fail-closed colour-scope refusal (P13, W1)."

@@ -650,7 +650,7 @@ impl<'a> Checker<'a, '_> {
                         join_envs_into(env, &refs);
                     }
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             }
         }
     }

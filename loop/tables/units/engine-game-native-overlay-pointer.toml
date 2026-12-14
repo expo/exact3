@@ -1,0 +1,14 @@
+check = """
+set -e
+src=game/native/tests/overlay
+out=game/target/debug/examples
+cargo build -j 4 --manifest-path game/Cargo.toml -p exact-game-native --no-default-features --example appkit_overlay_tracking --target-dir game/target
+swiftc -swift-version 6 -parse-as-library -import-objc-header "$src/Tracking.h" "$src/Check.swift" "$out/libappkit_overlay_tracking.a" -framework MetalPerformanceShaders -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreVideo -framework IOKit -framework Carbon -framework AppKit -o "$out/check-overlay"
+"$out/check-overlay" --seconds 10
+"""
+builds = "Cargo builds the stock Metal host and Swift links a control and its AppKit routing check."
+exclusive = ["build-directory"]
+gate = false
+platform = "macos"
+paths = ["game/native", "game/session", "game/input"]
+reason = "AppKit routes a drag across a running Metal game and a native control, cancels the owner on focus loss and removes it on close."

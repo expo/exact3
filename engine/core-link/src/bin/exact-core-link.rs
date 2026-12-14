@@ -2,49 +2,55 @@ use std::{env, fs, process};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() == 3
-        && matches!(
-            args[1].as_str(),
-            "--has-images"
-                | "--has-tier2"
-                | "--has-clock"
-                | "--has-video"
-                | "--has-fonts"
-                | "--has-font-typography"
-                | "--has-color-scheme"
-                | "--has-dialogs"
-        )
-    {
-        let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
-            eprintln!("read {}: {e}", args[2]);
-            process::exit(1);
-        });
-        let plan = exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
-            eprintln!("decode {}: {e}", args[2]);
-            process::exit(1);
-        });
-        let flag = match args[1].as_str() {
-            "--has-images" => exact_core_link::plan_uses_images(&plan),
-            "--has-clock" => !exact_core_plan::never_wakes(&plan),
-            "--has-video" => exact_core_link::plan_uses_video(&plan),
-            "--has-fonts" => exact_core_link::plan_uses_custom_fonts(&plan),
-            "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
-            "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
-            "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
-            _ => exact_core_link::plan_needs_tier2_text(&plan),
-        };
-        println!("{}", u8::from(flag));
+    if args.len() < 3 {
+        eprintln!(
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-tier2 --has-clock --has-app-sources --has-video --has-transforms --has-hrefs --has-vectors --has-fonts --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs"
+        );
+        process::exit(2);
+    }
+    if args[1].starts_with("--has-") || args[1] == "--tier2-text" {
+        let plan = read_plan(args.last().unwrap());
+        let mut answers = Vec::new();
+        for query in &args[1..args.len() - 1] {
+            let flag = match query.as_str() {
+                "--has-images" => exact_core_link::plan_uses_images(&plan),
+                "--has-clock" => !exact_core_plan::never_wakes(&plan),
+                "--has-video" => exact_core_link::plan_uses_video(&plan),
+                "--has-transforms" => exact_core_link::plan_uses_standalone_translate(&plan),
+                "--has-hrefs" => exact_core_link::plan_uses_hrefs(&plan),
+                "--has-app-sources" => exact_core_plan::has_app_sources(&plan),
+                "--has-vectors" => exact_core_link::plan_uses_vectors(&plan),
+                "--has-fonts" => exact_core_link::plan_uses_custom_fonts(&plan),
+                "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
+                "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
+                "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
+                "--has-colour-roles" => exact_core_link::plan_uses_colour_roles(&plan),
+                "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
+                "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
+                "--has-routes" => plan.router.is_some(),
+                "--has-tier2" => exact_core_link::plan_needs_tier2_text(&plan),
+                "--tier2-text" => {
+                    let promotions = exact_core_link::plan_tier2_text_promotions(&plan);
+                    if !promotions.is_empty() {
+                        eprintln!(
+                            "exact-core-link: {}",
+                            exact_core_link::format_tier2_promotion_diagnostic(&promotions)
+                        );
+                    }
+                    !promotions.is_empty()
+                }
+                _ => {
+                    eprintln!("unknown plan query: {query}");
+                    process::exit(2);
+                }
+            };
+            answers.push(if flag { "1" } else { "0" });
+        }
+        println!("{}", answers.join(" "));
         return;
     }
     if args.len() == 4 && args[1] == "--font-stacks" {
-        let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
-            eprintln!("read {}: {e}", args[2]);
-            process::exit(1);
-        });
-        let plan = exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
-            eprintln!("decode {}: {e}", args[2]);
-            process::exit(1);
-        });
+        let plan = read_plan(&args[2]);
         if let Some(json) = exact_core_link::serialize_custom_font_stacks(&plan) {
             fs::write(&args[3], json).unwrap_or_else(|e| {
                 eprintln!("write {}: {e}", args[3]);
@@ -56,41 +62,7 @@ fn main() {
         }
         return;
     }
-    if args.len() == 3 && args[1] == "--tier2-text" {
-        let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
-            eprintln!("read {}: {e}", args[2]);
-            process::exit(1);
-        });
-        let plan = exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
-            eprintln!("decode {}: {e}", args[2]);
-            process::exit(1);
-        });
-        let promotions = exact_core_link::plan_tier2_text_promotions(&plan);
-        if !promotions.is_empty() {
-            eprintln!(
-                "exact-core-link: {}",
-                exact_core_link::format_tier2_promotion_diagnostic(&promotions)
-            );
-            println!("1");
-        } else {
-            println!("0");
-        }
-        return;
-    }
-    if args.len() < 3 {
-        eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --has-clock <app.plan> | --has-video <app.plan> | --has-fonts <app.plan> | --has-font-typography <app.plan> | --has-color-scheme <app.plan> | --has-dialogs <app.plan> | --tier2-text <app.plan>"
-        );
-        process::exit(2);
-    }
-    let bytes = fs::read(&args[1]).unwrap_or_else(|e| {
-        eprintln!("read {}: {e}", args[1]);
-        process::exit(1);
-    });
-    let plan = exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
-        eprintln!("decode {}: {e}", args[1]);
-        process::exit(1);
-    });
+    let plan = read_plan(&args[1]);
     let images = args.iter().skip(3).any(|a| a == "--images");
     let tier2 = args.iter().skip(3).any(|a| a == "--tier2");
     let emitted = match (images, tier2) {
@@ -111,4 +83,15 @@ fn main() {
             process::exit(1);
         }
     }
+}
+
+fn read_plan(input: &str) -> exact_plan::Plan {
+    let bytes = fs::read(input).unwrap_or_else(|e| {
+        eprintln!("read {}: {e}", input);
+        process::exit(1);
+    });
+    exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
+        eprintln!("decode {}: {e}", input);
+        process::exit(1);
+    })
 }

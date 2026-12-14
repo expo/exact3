@@ -167,6 +167,12 @@ const checks = {
     }
     const html = await gesture(() => host.writeHtml({ html: '<b onclick="steal()">hi</b><script>steal()</script>' }));
     check("clipboard", "written HTML loses its script and handlers", typeof html === "string" && !/script|onclick/i.test(html) && html.includes("hi"), JSON.stringify(html));
+    if (engine === "chromium") {
+      const pasted = await gesture(() => host.readText());
+      check("clipboard", "HTML pastes as plain text", pasted?.text === "hi", JSON.stringify(pasted));
+    } else {
+      skip("clipboard", "HTML pastes as plain text", "the engine asks the user before a read");
+    }
     host.destroy();
     bare.destroy();
     check("clipboard", "a destroyed session refuses", (await host.writeText({ text: "x" }))?.error === "SESSION_DESTROYED");

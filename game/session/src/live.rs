@@ -55,15 +55,14 @@ impl<V: ViewStorage> Session<V> {
         }
         let at = self.sim.as_ref().expect("checked ready").tick();
         for event in held {
-            use exact_game_core::{InputKind as K, PointerPhase};
+            use exact_game_core::InputKind as K;
             let kind = match event.kind {
                 K::Pressed(name) | K::Released(name) => K::Released(name),
                 K::Axis(name, _) => K::Axis(name, [0.0; 2]),
-                K::Pointer(mut pointer) => {
-                    pointer.phase = PointerPhase::Cancel;
-                    K::Pointer(pointer)
-                }
-                _ => continue,
+                other => match other.cancelled_pointer() {
+                    Some(cancel) => cancel,
+                    None => continue,
+                },
             };
             self.queue(InputEvent {
                 at,
@@ -185,11 +184,20 @@ impl<V: ViewStorage> Session<V> {
         self.nudged = true;
     }
 
-    /// Stops the live clock: suspension, or a change of clock. The time until the
-    /// next reading is not played.
+    /// Suspends wall-time sampling. The next reading resumes at the same tick and
+    /// phase, regardless of how much time elapsed between readings.
     #[inline]
     pub fn stop(&mut self) {
-        self.clock.stop();
+        self.clock.suspend();
+    }
+
+    /// Predictions for the current device generation. No frame is consumed.
+    pub fn pipeline_hints(&mut self, producer: &str, first: &str) -> Result<Frame, Refusal> {
+        call!(self, |s| {
+            s.ready()?;
+            let renderer = s.renderer.as_ref().expect("checked ready");
+            Ok(renderer.pipeline_hints(producer, first))
+        })
     }
 
     /// The frame that draws view `id` at `phase` between the last two ticks, after

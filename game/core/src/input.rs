@@ -4,13 +4,17 @@
 //! Devices, bindings and gestures are a host's. A world sees actions and axes by
 //! name, and pointers in a view's own integer units. Each player/view has one
 //! logical pointer at a time; the hub suppresses competing contacts until they end.
-//! Simultaneous contacts require future logical slots.
+//! An opted-in game can also read the two logical contacts of one view.
 
 use crate::data::{DecodeError, Reader, Writer};
 use crate::sim::QueuedArgs;
 use crate::{Data, Player, Tick};
 use exact_game_data::OrderedMap;
 use std::cell::RefCell;
+
+mod contacts;
+pub(crate) use contacts::Anchors;
+pub use contacts::ContactSlot;
 
 /// Where a pointer contact is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Data)]
@@ -108,6 +112,37 @@ pub enum InputKind {
         #[data(tag = 1)]
         digest: u64,
     },
+    /// One logical contact of an opted-in view, recorded independently of device identity.
+    #[cfg(exact_game_two_contacts)]
+    #[data(tag = 7)]
+    Contact(#[data(tag = 0)] ContactSlot, #[data(tag = 1)] Pointer),
+}
+
+impl InputKind {
+    /// A cancellation keeps the pointer's logical identity and last reported coordinates.
+    pub fn cancelled_pointer(&self) -> Option<Self> {
+        match *self {
+            Self::Pointer(mut p) => {
+                p.phase = PointerPhase::Cancel;
+                Some(Self::Pointer(p))
+            }
+            #[cfg(exact_game_two_contacts)]
+            Self::Contact(slot, mut p) => {
+                p.phase = PointerPhase::Cancel;
+                Some(Self::Contact(slot, p))
+            }
+            _ => None,
+        }
+    }
+    /// The sample and its logical slot. A primary-pointer event has no slot.
+    pub fn pointer_sample(&self) -> Option<(Option<ContactSlot>, &Pointer)> {
+        match self {
+            Self::Pointer(sample) => Some((None, sample)),
+            #[cfg(exact_game_two_contacts)]
+            Self::Contact(slot, sample) => Some((Some(*slot), sample)),
+            _ => None,
+        }
+    }
 }
 
 /// One input, admitted at the start of the tick it names.
@@ -181,7 +216,7 @@ impl Pending {
     pub(crate) fn read(
         bytes: &[u8],
         version: u32,
-    ) -> Result<(Self, Vec<InputEvent>, Vec<ContactAnchor>), DecodeError> {
+    ) -> Result<(Self, Vec<InputEvent>, Anchors), DecodeError> {
         let r = &mut Reader::new(bytes);
         let pending = if version == 3 {
             Self {
@@ -196,26 +231,16 @@ impl Pending {
             true => vec![],
             false => Vec::decode(r)?,
         };
-        let anchors = match r.is_empty() {
-            true => vec![],
-            false => Vec::decode(r)?,
-        };
+        let anchors = Anchors::read(r)?;
         r.finish()?;
         Ok((pending, moves, anchors))
     }
 
-    pub(crate) fn write(
-        &self,
-        moves: &Vec<InputEvent>,
-        anchors: &Vec<ContactAnchor>,
-        w: &mut Writer,
-    ) {
+    pub(crate) fn write(&self, moves: &Vec<InputEvent>, anchors: &Anchors, w: &mut Writer) {
         self.encode(w);
         if !moves.is_empty() || !anchors.is_empty() {
             moves.encode(w);
-            if !anchors.is_empty() {
-                anchors.encode(w);
-            }
+            anchors.write(w);
         }
     }
     /// Checks the live door's temporal, press and anchor limits before installing saved input.
@@ -256,8 +281,10 @@ impl Pending {
         }
         if moves.iter().any(|e| {
             e.at < now
-                || !matches!(&e.kind,
-            InputKind::Pointer(p) if p.phase == PointerPhase::Move)
+                || !e
+                    .kind
+                    .pointer_sample()
+                    .is_some_and(|(_, p)| p.phase == PointerPhase::Move)
         }) {
             return Err(invalid(
                 "held pointer moves for an unrun tick; queue other input through Sim::input",
@@ -354,19 +381,37 @@ impl crate::Sim {
     /// contacts already admitted on earlier ticks and applies any `Down`, `Up` or
     /// `Cancel` queued for `self.tick()`, ignoring events queued for later ticks.
     pub fn contact_anchor(&self, player: Player, view: u32) -> Option<[i32; 2]> {
-        let mut anchor = self
-            .input
-            .anchors
-            .iter()
-            .find(|a| a.0 == player && a.1 == view)
-            .map(|a| a.2);
+        self.pointer_anchor(player, view, None)
+    }
+
+    /// The press position of this logical contact after input queued for the next tick.
+    pub fn slot_anchor(&self, player: Player, view: u32, slot: ContactSlot) -> Option<[i32; 2]> {
+        self.pointer_anchor(player, view, Some(slot))
+    }
+
+    fn pointer_anchor(
+        &self,
+        player: Player,
+        view: u32,
+        slot: Option<ContactSlot>,
+    ) -> Option<[i32; 2]> {
+        let mut anchor = match slot {
+            Some(slot) => self.input.anchors.slot_anchor(player, view, slot),
+            None => self
+                .input
+                .anchors
+                .primary
+                .iter()
+                .find(|a| a.0 == player && a.1 == view)
+                .map(|a| a.2),
+        };
         let now = self.tick();
         for event in &self.input.pending.queue {
             if event.at != now || event.player != player {
                 continue;
             }
-            if let InputKind::Pointer(p) = &event.kind {
-                if p.view == view {
+            if let Some((sample_slot, p)) = event.kind.pointer_sample() {
+                if p.view == view && sample_slot == slot {
                     match p.phase {
                         PointerPhase::Down => anchor = Some(p.position),
                         PointerPhase::Up | PointerPhase::Cancel => anchor = None,
@@ -376,6 +421,43 @@ impl crate::Sim {
             }
         }
         anchor
+    }
+
+    /// Logical contacts still down after input already queued for this tick. Focus loss
+    /// queues one cancellation for each, through the same door as physical releases.
+    #[cfg(exact_game_two_contacts)]
+    pub fn contact_cancellations(&self) -> Vec<InputEvent> {
+        let mut active = Anchors {
+            slots: self.input.anchors.slots.clone(),
+            ..Default::default()
+        };
+        let queued = self
+            .input
+            .pending
+            .queue
+            .iter()
+            .take_while(|e| e.at <= self.tick());
+        for event in queued
+            .chain(&self.input.moves)
+            .filter(|event| event.at == self.tick())
+        {
+            if let InputKind::Contact(slot, p) = event.kind {
+                active.admit(event.player, slot, p, true);
+            }
+        }
+        active
+            .slots
+            .into_iter()
+            .map(|held| {
+                let mut pointer = held.pointer;
+                pointer.phase = PointerPhase::Cancel;
+                InputEvent {
+                    at: self.tick(),
+                    player: held.player,
+                    kind: InputKind::Contact(held.slot, pointer),
+                }
+            })
+            .collect()
     }
 
     /// What input holds between ticks, as the events that make it, stamped with the
@@ -405,6 +487,19 @@ impl crate::Sim {
             };
             push(player, InputKind::Pointer(pointer));
         }
+        #[cfg(exact_game_two_contacts)]
+        for held in &self.input.anchors.slots {
+            push(
+                held.player,
+                InputKind::Contact(
+                    held.slot,
+                    Pointer {
+                        phase: PointerPhase::Down,
+                        ..held.pointer
+                    },
+                ),
+            );
+        }
         out.extend(pending.queue.iter().cloned());
         out
     }
@@ -420,7 +515,7 @@ pub struct Input {
     /// Each contact's held moves for the next tick, which its host holds ([`Sim::held_moves`]).
     pub(crate) moves: Vec<InputEvent>,
     /// Press anchors of admitted contacts still held, empty while idle.
-    pub(crate) anchors: Vec<ContactAnchor>,
+    pub(crate) anchors: Anchors,
     tick: Tick,
     pressed: Vec<Edge>,
     /// How this tick read each action that was pressed and released before it:
@@ -429,6 +524,8 @@ pub struct Input {
     taps: std::cell::RefCell<Vec<(Edge, Option<At>)>>,
     released: Vec<Edge>,
     pointers: Vec<Contact>,
+    #[cfg(exact_game_two_contacts)]
+    contact_events: Vec<(Player, ContactSlot, Pointer)>,
     messages: Vec<Inbound>,
     consumed: RefCell<Vec<Edge>>,
     /// Reused by event ordering after its largest tick.
@@ -496,15 +593,11 @@ impl Input {
         let omit_moves = false;
         if !omit_moves && !self.moves.is_empty() {
             let key = |e: &InputEvent| {
-                let view = match &e.kind {
-                    InputKind::Pointer(p) => p.view,
-                    _ => {
-                        unreachable!(
-                            "a held move must be a pointer; queue other input with Sim::input"
-                        )
-                    }
-                };
-                (e.player, view)
+                let (slot, pointer) = e
+                    .kind
+                    .pointer_sample()
+                    .expect("held moves belong to pointers");
+                (e.player, pointer.view, slot)
             };
             let mut moves: Vec<_> = self.moves.iter().collect();
             crate::data::shared_sort_by(&mut moves, |a, b| key(a).cmp(&key(b)));
@@ -515,8 +608,8 @@ impl Input {
             }
             hash.bytes(scratch.as_bytes());
         }
-        if !self.anchors.is_empty() {
-            let mut anchors: Vec<_> = self.anchors.iter().collect();
+        if !self.anchors.primary.is_empty() {
+            let mut anchors: Vec<_> = self.anchors.primary.iter().collect();
             crate::data::shared_sort_by(&mut anchors, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
             scratch.clear();
             scratch.u8(1);
@@ -524,6 +617,13 @@ impl Input {
             for anchor in anchors {
                 anchor.encode(scratch);
             }
+            hash.bytes(scratch.as_bytes());
+        }
+        #[cfg(exact_game_two_contacts)]
+        if !self.anchors.slots.is_empty() {
+            scratch.clear();
+            scratch.u8(2);
+            self.anchors.slots.encode(scratch);
             hash.bytes(scratch.as_bytes());
         }
     }
@@ -535,11 +635,13 @@ impl Input {
         #[cfg(debug_assertions)]
         let consumes = consumes && self.fault != Some(InputFault::AdmissionKeepsHeldMove);
         if consumes && !self.moves.is_empty() {
-            if let InputKind::Pointer(pointer) = &event.kind {
+            if let Some((slot, pointer)) = event.kind.pointer_sample() {
                 self.moves.retain(|held| {
                     held.at != event.at
                         || held.player != event.player
-                        || !matches!(&held.kind, InputKind::Pointer(p) if p.view == pointer.view)
+                        || !held.kind.pointer_sample().is_some_and(|(held_slot, p)| {
+                            p.view == pointer.view && held_slot == slot
+                        })
                 });
             }
         }
@@ -631,6 +733,8 @@ impl Input {
         self.pressed.clear();
         self.released.clear();
         self.pointers.clear();
+        #[cfg(exact_game_two_contacts)]
+        self.contact_events.clear();
         self.messages.clear();
         self.consumed.get_mut().clear();
         let max = PlayerInput::MAX_WINDOW as u64;
@@ -675,6 +779,8 @@ impl Input {
                     InputKind::Pressed(n) | InputKind::Released(n) => (e.player, n, 0, 0),
                     InputKind::Axis(n, _) => (e.player, n, 1, 0),
                     InputKind::Pointer(p) => (e.player, "", 2, p.view),
+                    #[cfg(exact_game_two_contacts)]
+                    InputKind::Contact(slot, p) => (e.player, "", 6 + *slot as u8, p.view),
                     InputKind::Message(_) => (Player(0), "", 3, 0),
                     InputKind::Arguments(_) => (Player(0), "", 4, 0),
                     InputKind::Content { .. } => (Player(0), "", 5, 0),
@@ -757,6 +863,12 @@ impl Input {
                     }
                     visits!(self, _work);
                 }
+                #[cfg(exact_game_two_contacts)]
+                InputKind::Contact(slot, pointer) => {
+                    if self.anchors.admit(player, slot, pointer, !fold) {
+                        self.contact_events.push((player, slot, pointer));
+                    }
+                }
                 InputKind::Pointer(pointer) => {
                     let contacts = &mut self.pending.contacts;
                     let owned = !fold;
@@ -780,12 +892,13 @@ impl Input {
                     if pointer.phase == PointerPhase::Down {
                         if let Some(a) = self
                             .anchors
+                            .primary
                             .iter_mut()
                             .find(|a| a.0 == player && a.1 == pointer.view)
                         {
                             a.2 = pointer.position;
                         } else {
-                            self.anchors.push(ContactAnchor(
+                            self.anchors.primary.push(ContactAnchor(
                                 player,
                                 pointer.view,
                                 pointer.position,
@@ -796,9 +909,10 @@ impl Input {
                         visits!(self, contacts.len() - at - 1);
                         contacts.remove(at);
                         self.anchors
+                            .primary
                             .retain(|a| a.0 != player || a.1 != pointer.view);
-                        if self.anchors.is_empty() {
-                            self.anchors = Vec::new();
+                        if self.anchors.primary.is_empty() {
+                            self.anchors.primary = Vec::new();
                         }
                     }
                 }
@@ -942,6 +1056,21 @@ impl<'a> PlayerInput<'a> {
             .iter()
             .filter(move |c| c.player == player)
             .map(|c| &c.pointer)
+    }
+
+    /// Logical contacts admitted by an opted-in world, in the order delivered to this tick.
+    pub fn contacts(&self) -> impl Iterator<Item = (ContactSlot, &'a Pointer)> + 'a {
+        #[cfg(exact_game_two_contacts)]
+        {
+            let player = self.player;
+            self.input
+                .contact_events
+                .iter()
+                .filter(move |c| c.0 == player)
+                .map(|c| (c.1, &c.2))
+        }
+        #[cfg(not(exact_game_two_contacts))]
+        std::iter::empty()
     }
 }
 

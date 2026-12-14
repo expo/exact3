@@ -130,6 +130,33 @@ fn rejected_hash_stays_rejected_and_cannot_deliver() {
 }
 
 #[test]
+fn seeded_boundary_panic_reports_the_tick_that_was_running() {
+    use exact_game_core::{Game, Input, Registration, World};
+    use exact_game_drift::interactive::Held;
+
+    struct BoundaryPanic;
+    impl Game for BoundaryPanic {
+        type Args = u32;
+        fn registration() -> Registration {
+            Quiet::registration().capability_with_boundary(
+                None,
+                |_| Box::<Held>::default(),
+                |_, world| assert_ne!(world.tick(), Tick(3), "seeded boundary panic"),
+            )
+        }
+        fn setup(_: &mut World, _: &u32) {}
+        fn tick(_: &mut World, _: &Input, _: &u32) {}
+    }
+
+    let capsule = quiet(4, None, true, 9);
+    let mut replay = Replay::open::<BoundaryPanic>(&capsule, Identity::default()).unwrap();
+    let error = replay.step_to(Tick(4)).unwrap_err();
+    assert_eq!(error.code(), "E0980");
+    assert!(error.to_string().contains("at tick 2"), "{error}");
+    assert_eq!(replay.sim().tick(), Tick(2));
+}
+
+#[test]
 fn caught_panic_replaces_the_poisoned_simulation() {
     let c = quiet(4, Some(2), true, 9);
     let mut r = Replay::open::<Panics>(&c, Identity::default()).unwrap();
@@ -208,6 +235,32 @@ fn search_counts_the_fold_and_refuses_excess() {
             assert_eq!(d.ticks_folded <= 16, fault == Fault::None);
         }
     }
+}
+
+#[test]
+fn seeded_changed_frames_compare_each_shared_ordinal_once() {
+    let frame = |ordinal: u64, action: &str| {
+        let player = (ordinal % 2) as u8;
+        Frame::Player {
+            tick: Tick(0),
+            ordinal,
+            player: exact_game_core::Player(player),
+            events: vec![event(0, player, InputKind::Released(action.into()))],
+        }
+    };
+    let left: Vec<_> = (0..256).map(|i| frame(i, "common")).collect();
+    let mut right = left.clone();
+    right[255] = frame(255, "changed");
+    right.remove(23);
+    right.push(frame(300, "extra"));
+    let mut comparisons = 0;
+    let (a, b) = crate::search::changed_frames(left, right, |a, b| {
+        comparisons += 1;
+        a == b
+    });
+    assert_eq!(comparisons, 255);
+    assert_eq!(a, [frame(23, "common"), frame(255, "common")]);
+    assert_eq!(b, [frame(255, "changed"), frame(300, "extra")]);
 }
 
 #[test]

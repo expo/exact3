@@ -3,7 +3,7 @@
 
 use super::{check_positive, check_segments, push_quad, push_tri, ring_dir};
 use crate::shapes::{Shape, Vertex};
-use exact_game_core::math::{Vec3, sin_cos};
+use exact_game_core::math::{sin_cos, Vec3};
 use std::f32::consts::PI;
 
 fn signed_area_xz(points: &[[f32; 2]]) -> f32 {
@@ -71,8 +71,9 @@ impl Shape {
             "a beveled cuboid's extents",
             &[half.x, half.y, half.z, bevel],
         );
-        assert!(
+        assert_with_values!(
             bevel < half.x && bevel < half.y && bevel < half.z,
+            "bevel must be smaller than every half extent",
             "bevel {bevel} must be smaller than every half extent {half:?}"
         );
         let inner = Vec3::new(half.x - bevel, half.y - bevel, half.z - bevel);
@@ -207,17 +208,15 @@ impl Shape {
         check_positive("an arch's dimensions", &[span, height, thickness, depth]);
         check_segments("an arch", segments, 4, 128);
         let r_in = span * 0.5;
-        assert!(
+        assert_with_values!(
             height >= r_in,
+            "an arch's height must be at least half its span",
             "an arch's height ({height}) must be at least half its span ({r_in})"
         );
         let r_out = r_in + thickness;
         let spring = height - r_in;
         let hz = depth * 0.5;
-        let mut shape = Shape {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-        };
+        let mut shape = Shape::empty();
 
         // Optional vertical jamb piers from y = 0 up to the springline.
         if spring > 1e-4 {
@@ -345,10 +344,7 @@ impl Shape {
             pts.reverse();
         }
         let tris = triangulate_ccw(&pts);
-        let mut shape = Shape {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-        };
+        let mut shape = Shape::empty();
         let p3 = |p: [f32; 2], y: f32| Vec3::new(p[0], y, p[1]);
 
         for [i0, i1, i2] in tris {
@@ -405,10 +401,7 @@ impl Shape {
                     .all(|p| p[0].is_finite() && p[1].is_finite() && p[0] >= 0.0),
             "lathe needs at least two finite (radius >= 0, y) profile points"
         );
-        let mut shape = Shape {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-        };
+        let mut shape = Shape::empty();
 
         // Revolve each profile segment as a ring of smooth-normal quads/triangles.
         for seg in 0..profile.len() - 1 {

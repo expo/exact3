@@ -27,9 +27,9 @@ jobs:
     name: Update Cargo.lock to latest expo/ibex3 main
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 1
+          persist-credentials: false
 
       - name: Check latest expo/ibex3 main commit
         id: ibex
@@ -37,8 +37,6 @@ jobs:
           remote_sha=$(git ls-remote https://github.com/expo/ibex3 refs/heads/main | awk '{print $1}')
           current_sha=$(awk -F'#' '/git\+https:\/\/github\.com\/expo\/ibex3\?branch=main#/{gsub(/"/,"",$2); print $2; exit}' Cargo.lock)
           test262_sha=$(awk -F'#' '/git\+https:\/\/github\.com\/expo\/ibex3\?branch=main#/{gsub(/"/,"",$2); print $2; exit}' js/test262/Cargo.lock)
-          echo "remote_sha=$remote_sha" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${remote_sha:0:10}" >> "$GITHUB_OUTPUT"
           echo "current_sha=$current_sha" >> "$GITHUB_OUTPUT"
           if [ -z "$remote_sha" ]; then
             echo "::error::Failed to resolve expo/ibex3 refs/heads/main"
@@ -54,20 +52,20 @@ jobs:
 
       - name: Install Rust toolchain
         if: steps.ibex.outputs.changed == 'true'
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.1
 
       # js/ibex/tests/slab_wire.rs runs the Web TypedSlab writer in Bun.
       - name: Install Bun
         if: steps.ibex.outputs.changed == 'true'
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: package.json
 
       - name: Cache Cargo builds
         if: steps.ibex.outputs.changed == 'true'
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             . -> target
@@ -159,7 +157,7 @@ jobs:
           git checkout -b "$branch"
           git add Cargo.lock js/test262/Cargo.lock
           git commit -m "Sync ibex3 lockfiles to ${resolved_short} (LLP 1208)"
-          git push --force-with-lease origin "$branch"
+          git -c credential.https://github.com.helper="!gh auth git-credential" push --force-with-lease origin "$branch"
 
           body=$(cat <<EOF
           Advances \`Cargo.lock\` and \`js/test262/Cargo.lock\` along \`expo/ibex3\` \`main\`:

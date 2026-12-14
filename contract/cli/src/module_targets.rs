@@ -247,6 +247,21 @@ pub(crate) fn saved_entry_admission(plan: &Plan, sources: &Sources, role: &str) 
     encode_admission(&plan.encode(), sources, role, Some(plan), None)
 }
 
+/// A saved action keeps a built-in command's opcode even when it has no module row.
+fn uses_clipboard_writer(plan: &Plan) -> bool {
+    plan.module_named("copyText").is_none()
+        && plan.actions.iter().any(|action| {
+            let code = plan.read_code(plan.code(action.body)).0;
+            exact_plan::bytecode::instructions(code)
+                .flatten()
+                .any(|op| {
+                    op.op == Opcode::Command
+                        && plan.strings.get(op.args[0] as usize).is_some()
+                        && plan.str(StrId(op.args[0] as u32)) == "copyText"
+                })
+        })
+}
+
 fn encode_admission(
     bytes: &[u8],
     sources: &Sources,
@@ -275,8 +290,12 @@ fn encode_admission(
                 .map(|call| call.operation)
                 .chain(row.events.iter().map(|(_, name)| name.as_str()))
                 .collect();
-            row.operations
-                .retain(|name| operations.contains(name.as_str()));
+            row.operations.retain(|name| {
+                operations.contains(name.as_str())
+                    || (row.name == "@exact/clipboard"
+                        && name == "writeText"
+                        && uses_clipboard_writer(plan))
+            });
         }
     }
     serde_json::to_string(&SavedAdmission {
@@ -689,6 +708,9 @@ fn saved_requirements(
         match admission_requirements(&mut declaration, row, &mut declarations) {
             Ok(requirements) => {
                 let mut operations = row.operations.clone();
+                if row.name == "@exact/clipboard" && uses_clipboard_writer(plan) {
+                    operations.insert("writeText".into());
+                }
                 let kind = declaration.json["kind"].as_str();
                 let interface = match kind {
                     Some("implementation") => {

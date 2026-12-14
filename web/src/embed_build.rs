@@ -232,7 +232,7 @@ pub(crate) fn bundle_module(
     let raw_body = unwrap_script(&page.activation);
     let sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history);
 
-    let adapter = match embed.history {
+    let mut adapter = match embed.history {
         HistoryMode::Document => {
             "const routeEmbedAc=new AbortController(),routeEmbedRoot=()=>r.getRootNode();\
 r.exactDestroy=()=>{routeEmbedAc.abort();};"
@@ -240,6 +240,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         }
         mode => embed_adapter(mode, "/"),
     };
+
+    if page.press_haptic {
+        adapter.push(';');
+        adapter.push_str(&crate::press_haptic::install("r,routeEmbedAc.signal"));
+    }
 
     let navigate_body = if plan.router.is_some() {
         "if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeURL==='function'&&typeof patch==='function'){const d=routeURL(String(url||'/'),true);nav=[0,d.row.name,d.url,'',[],d.fragment||''];patch(r,view());}"

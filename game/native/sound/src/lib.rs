@@ -44,7 +44,8 @@ pub use exact_game_sound::Sound;
 pub use handoff::{Callback, Counts, Event};
 pub use system::{Cpal, Lost, Platform, System, BLOCK};
 
-use exact_game_audio::Audio;
+use exact_game_audio::{Audio, BusId};
+use exact_game_audio_player::output::OutputVolume;
 use exact_game_core::Sim;
 use exact_game_native::{Consume, Consumer, Run, Wake};
 use exact_game_session::{Reader, Unread};
@@ -145,6 +146,7 @@ pub struct Heard {
     queue: Option<Queue>,
     counts: Arc<Counts>,
     suspended: Arc<AtomicBool>,
+    volume: Arc<OutputVolume>,
     /// The world's tick rate; turns until the next look for an output; whether the
     /// refusal of none was reported.
     hz: u32,
@@ -167,6 +169,7 @@ impl Heard {
             queue: None,
             counts: Arc::new(Counts::new()),
             suspended: Arc::default(),
+            volume: Arc::default(),
             hz: 0,
             retry: 0,
             reported: false,
@@ -203,6 +206,7 @@ impl Heard {
         let link = Arc::new(Link::default());
         let (sounds, hz, held) = (self.sounds.clone(), self.hz, self.recording.is_some());
         let (counts, suspended) = (self.counts.clone(), self.suspended.clone());
+        let volume = self.volume.clone();
         let callback = link.clone();
         self.generation += 1;
         self.output.open(
@@ -225,6 +229,7 @@ impl Heard {
                     spent,
                     link: callback,
                     suspended,
+                    volume,
                     counts,
                     channels,
                     taken,
@@ -352,6 +357,14 @@ impl Consume for Heard {
         let late = u64::from(self.is(Seed::Late));
         self.hand(sim.tick().0 + late, sim.is_paused());
         note.or_else(|| self.silenced())
+    }
+
+    fn volume(&mut self, bus: u64, level: u16) {
+        if bus == BusId::MASTER.0 {
+            if let Err(why) = self.volume.set(level, self.suspended.load(Relaxed)) {
+                eprintln!("{why}");
+            }
+        }
     }
 
     fn suspend(&mut self, on: bool) {

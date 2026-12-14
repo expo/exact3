@@ -5,7 +5,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import signal
@@ -37,15 +36,6 @@ def pack_module():
     return module
 
 
-def expected_target():
-    system, machine = platform.system(), platform.machine()
-    if (system, machine) == ("Linux", "x86_64"):
-        return "x86_64-unknown-linux-gnu"
-    if (system, machine) == ("Darwin", "arm64"):
-        return "aarch64-apple-darwin"
-    raise AssertionError(f"unsupported prebuilt acceptance host: {system} {machine}")
-
-
 def timed(label, argv, **kwargs):
     start = time.monotonic()
     result = subprocess.run(argv, capture_output=True, text=True, timeout=90, **kwargs)
@@ -63,7 +53,7 @@ def examine_pack(pack):
     assert (record["commit"], record["tree"]) == (revision, tree), record
     assert json.loads((pack / "commits" / f"{revision}.json").read_bytes()) == record
     bootstrap = pack / "exact-bootstrap"
-    assert record["target"] == expected_target()
+    assert record["target"] == pack_module().build_targets()[0], record["target"]
     assert record["reproducible"]
     assert sha(bootstrap.read_bytes()) == record["bootstrap_sha256"]
     assert bootstrap.stat().st_size == record["bootstrap_bytes"]
@@ -96,12 +86,17 @@ def examine_pack(pack):
                 raise AssertionError("non-system Mach-O dylib dependency was not refused")
     else:
         assert " INTERP " not in passed(command("readelf", "-lW", bootstrap))
-    assert set(record["parts"]) == {"javascript", "browser"}
+    base_parts = {"javascript", "browser", "web-motion"}
+    assert base_parts <= record["parts"].keys() <= base_parts | {"managed-rust", "web-bake"}
+    assert "web-bake" not in record["parts"] or "managed-rust" in record["parts"]
     print(f"pack {record['commit']}, bootstrap {record['bootstrap_bytes']} bytes {record['bootstrap_sha256']}")
     required = {
         "core": {"bin/exact", "docs/REFERENCE.md", "examples/hello/app.contract",
                  "examples/hello/app.json", "examples/notes/app.contract",
                  "examples/notes/app.json", "examples/notes/app.forma"},
+        "managed-rust": {"rust/bin/rustc"},
+        "web-motion": {"motion.wasm"},
+        "web-bake": {"libexec/exact-web-bake", "lib/wasm32-unknown-unknown/libexact_plan.rlib"},
         "javascript": {"bin/bun"},
         "browser": {"session/web/helper.mjs", "tools/browser/app.schema.json", "plan/tables/format.json"},
     }
@@ -117,7 +112,7 @@ def examine_pack(pack):
             assert required[component] <= set(archive.getnames())
             manifest = json.load(archive.extractfile("manifest.json"))
             assert (manifest["commit"], manifest["component"], manifest["target"]) == (
-                record["commit"], component, record["target"])
+                record["commit"], component, "any" if component == "web-motion" else record["target"])
             if component == "core":
                 assert manifest["parts"] == {
                     name: {"sha256": part["hash"], "archive_bytes": part["archive_bytes"]}
@@ -822,6 +817,60 @@ def clean_env(root):
     return env
 
 
+def check_packed_rust(root, release, record, origin, env):
+    cache = root / "rust-cache"
+    app = root / "letter counts"
+    shutil.copytree(CHECKOUT / "apps/web-fixture/data", app)
+    (app / "app.ts").unlink()
+    config = json.loads((app / "app.rust.json").read_bytes())
+    write(app / "app.json", dict(config, toolchain="sha256:" + record["hash"]))
+    # The in-tree fixture also serves native builds against checkout-relative SDK paths.
+    # A standalone app names the interfaces by version.
+    (app / "rust/Cargo.toml").write_text(
+        '[workspace]\n[package]\nname="web-fixture-rust-data"\nversion="0.1.0"\nedition="2021"\n'
+        '[lib]\ncrate-type=["cdylib"]\n[dependencies]\nexact-logic-abi="0.1"\nexact-data-seam="0.1"\n')
+    parts = record["parts"]
+    rust = cache / parts["managed-rust"]["hash"] / "rust"
+    commands = (release, cache / record["hash"] / "bin/exact", cache / parts["web-bake"]["hash"] / "libexec/exact-web-bake",
+                rust / "bin/cargo", rust / "bin/rustc", rust / "lib/rustlib" / record["target"] / "bin/rust-lld")
+    env = dict(env, CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER=str(root / "missing-system-linker"))
+    for mode in ("cold", "warm", "relocated", "edit"):
+        if mode == "relocated":
+            app = shutil.copytree(app, root / "moved app", ignore=shutil.ignore_patterns(".exact"))
+        if mode == "edit":
+            source = app / "rust/src/lib.rs"
+            original = source.read_text()
+            changed = original.replace("count(args, 97)", "count(args, 98)")
+            assert changed != original
+            source.write_text(changed)
+        site = root / ("rust-" + mode)
+        output, trace = clean_build(root, release, env, app, origin, cache, site,
+                                    airgapped=True, trace=True, allow_execs=commands)
+        report = json.loads(passed(output))
+        assert report["exit_code"] == 0
+        answer = 1 if mode == "edit" else 6
+        assert f'data-testid="data-answer">{answer}</div>' in (site / "answer/index.html").read_text()
+        if mode != "edit":
+            module, = (app / ".exact/web-bake/wasm32-unknown-unknown/release").glob("exact_bake_*.wasm")
+            if mode == "cold":
+                original_wasm = module.read_bytes()
+                built_at = module.stat().st_mtime_ns
+            elif mode == "warm":
+                assert module.stat().st_mtime_ns == built_at
+            else:
+                assert module.read_bytes() == original_wasm, "moving the app changed the Wasm"
+        if trace is not None:
+            assert not any(str(CHECKOUT) in line for line in trace)
+            allowed = set(map(str, commands))
+            programs = {match[1] for line in trace if line.rstrip().endswith("= 0")
+                        and (match := re.search(r'\bexecve\("([^"]+)"', line))}
+            assert programs <= allowed and str(commands[2]) in programs, programs
+        selected = {name for name, part in parts.items() if (cache / part["hash"]).exists()}
+        assert selected == {"web-bake", "managed-rust"}
+        for name in selected:
+            fetched = parts[name]["archive_bytes"] if mode == "cold" else 0
+            assert f"part={name} fetched_bytes={fetched} " in output.stderr
+
 class Prebuilt(unittest.TestCase):
     def test_signed_release_builds_without_rust(self):
         assert PACK, "set EXACT_TOOLCHAIN_TEST_PACK to a pack of the current committed revision"
@@ -851,6 +900,27 @@ class Prebuilt(unittest.TestCase):
                 app_file = app / "app.json"
                 write(app_file, dict(json.loads(app_file.read_bytes()), toolchain=initial_pin))
                 return app
+
+            motion_cache = root / "gesture-cache"
+            installed_cli = motion_cache / digest / "bin/exact"
+            for name in ("hello", "apple-gestures"):
+                app = app_copy(name, "motion")
+                site = root / f"{name}-motion-site"
+                output, trace = clean_build(root, release, env, app, s.origin, motion_cache, site,
+                                            airgapped=True, trace=True, allow_execs=(release, installed_cli))
+                passed(output)
+                assert_execs(trace, release, installed_cli)
+                selected = {part for part, row in record["parts"].items()
+                            if (motion_cache / row["hash"]).exists()}
+                assert selected == ({"web-motion"} if name == "apple-gestures" else set())
+                if selected:
+                    module = motion_cache / record["parts"]["web-motion"]["hash"] / "motion.wasm"
+                    assert (site / "motion.wasm").read_bytes() == module.read_bytes()
+                else:
+                    assert not (site / "motion.wasm").exists()
+
+            if "web-bake" in record["parts"]:
+                check_packed_rust(root, release, record, s.origin, env)
 
             def enroll(launcher, app, path, clean_env):
                 return timed("bootstrap trust-root", [launcher, "trust-root", app, path],
@@ -919,10 +989,14 @@ class Prebuilt(unittest.TestCase):
             authorized = command(release, parts_app, s.origin, parts_cache, "--airgapped-origin",
                                  "--", *browser, env=parts_env)
             assert "toolchain.origin-invalid" not in authorized.stdout + authorized.stderr
-            for part in record["parts"].values():
-                assert (parts_cache / part["hash"] / ".complete.json").is_file(), authorized
+            for part_name, part in record["parts"].items():
+                directory = parts_cache / part["hash"]
                 name = f"{part['hash']}.tar.gz"
-                assert (parts_cache / name).read_bytes() == (s.origin / name).read_bytes()
+                if part_name in ("javascript", "browser"):
+                    assert (directory / ".complete.json").is_file(), authorized
+                    assert (parts_cache / name).read_bytes() == (s.origin / name).read_bytes()
+                else:
+                    assert not directory.exists() and not (parts_cache / name).exists(), authorized
 
             if HAS_STRACE:
                 moved_app = app_copy("hello", "current-move")

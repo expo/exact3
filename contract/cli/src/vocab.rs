@@ -703,7 +703,7 @@ const MEANS: &[(&[&str], &str)] = &[
     ),
     (
         &["clipboard", "pasteboard", "UIPasteboard"],
-        "copying is the host command `copyText(text)` (`contract vocab copyText`)",
+        "on the web, `copyText(text)` copies after the action commits and requires the `clipboard.write` grant (`contract vocab copyText`)",
     ),
     (
         &[
@@ -858,6 +858,7 @@ const NOTIFICATIONS: &str = "a name of the standard package `@exact/notification
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
     let what = match name {
+        "copyText" => "; on the web, declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit",
         "requestMIDIAccess" | "sendMIDI" => "; `sendMIDI` to an output that is not connected drops the message; to `\"\"`, no output, it reaches no device and `exactMIDI().sent` lists it, with no access needed (`contract vocab exactMIDI`); MIDI answers only under the grant `device.midi purpose.midi` (a line of app.ts's `export const grants`), whose second word is a strings key: `\"purpose.midi\": \"…\"` in strings/en.json, the text the person is shown when asked",
         "setRangeText" =>"; `setRangeText(id, text[, start, end[, selectionMode]])`: web/macOS/iOS/Linux plain text field replacement, and on web/macOS/iOS the Markdown editor's, over its source; UTF-16 offsets, selectionMode preserve (default), select, start or end; one input (InputEvent.inputType insertReplacementText); no undo step on a plain field, one undo step each on the Markdown editor (LLP 1045 D1). Markdown on Linux, Windows, Android and terminal are not supported yet (LLP 1069.001)",
         "startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL" => "; experimental: `startTrace_EXPERIMENTAL()` records each display-link callback from now, in any build; `stopTrace_EXPERIMENTAL()` ends the recording and puts its trace on the clipboard as JSON: on iOS each drag and glide of an element's scroller, a route's page or the document with an estimate of its hitch time ratio, and each late frame with what the main thread did in it; `stopTrace_EXPERIMENTAL(maxBytes)` copies it cut to that many bytes, the frames late the longest first, for a conversation that limits a message (a budget too small for its totals copies a note naming the size that fits them). Apple hosts (tvOS, with no clipboard, only saves the file); the web and Linux refuse it in the journal",
@@ -890,7 +891,7 @@ fn kind(a: &AttrTarget) -> &'static str {
         AttrTarget::Flex => "flex",
         AttrTarget::Shorthand => "shorthand",
         AttrTarget::Surface => "surface",
-        AttrTarget::MediaMetadata => "record",
+        AttrTarget::MediaMetadata | AttrTarget::DataTransfer => "record",
     }
 }
 
@@ -926,6 +927,8 @@ const TRANSCRIPT_END: &str = "on a `list virtualized=true` (a grouped list never
 /// a warm deep link to another tab's route must not open over the tab the
 /// app was on.
 const NAVIGATE: &str = "on the navigation root: a location from outside the running app (a link, a protocol handler's or a notification's URL, the web's Back and Forward), whose action chooses the verb (LLP 1038 D8). `go` pops to the location when the selected stack holds it, selects the tab whose top it is, and otherwise pushes it on the selected tab, whatever tab declares its route. `open(nav, url)` lands in the route's declared tab, that tab's stack its declared chain. A cold launch's location is no event: it opens there, as `open` does";
+
+const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. Pictures need HTML. Pictures, files and names take lists of strings. Use bundled photo paths. UIKit and AppKit link sources only";
 
 /// What `metadata=` takes (LLP 1098 D1): the Media Session's record.
 const METADATA: &str = "MediaMetadata(title=, artist=, album=, artwork=), each a string";
@@ -1077,6 +1080,10 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
             }
         }
         AttrTarget::Surface => {}
+        AttrTarget::DataTransfer => {
+            doc["type"] = TRANSFER.into();
+            doc["props"] = json!(vocab::TRANSFER_FIELDS.map(|(_, p)| p.name()));
+        }
         AttrTarget::MediaMetadata => {
             doc["type"] = METADATA.into();
             doc["props"] = json!(["mediaTitle", "mediaArtist", "mediaAlbum", "mediaArtwork"]);
@@ -1346,6 +1353,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
             .chain([format!("event {event}")])
             .collect(),
         AttrTarget::Surface => vec!["a canvas's surface binding: surface=name(args)".into()],
+        AttrTarget::DataTransfer => vec![format!("record {TRANSFER}")],
         AttrTarget::MediaMetadata => vec![
             format!("record {METADATA}"),
             "props mediaTitle, mediaArtist, mediaAlbum, mediaArtwork, its fields".into(),
@@ -1420,6 +1428,7 @@ fn listing() -> String {
         let mut text = match a {
             AttrTarget::Prop(p) => prop_type(*p),
             AttrTarget::InvertedBoolProp(p) => format!("bool (inverse of {})", p.name()),
+            AttrTarget::DataTransfer => TRANSFER.into(),
             AttrTarget::MediaMetadata => METADATA.into(),
             _ => "surface=name(args), on `canvas`".into(),
         };

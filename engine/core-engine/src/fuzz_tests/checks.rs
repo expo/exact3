@@ -173,6 +173,29 @@ fn a_short_generated_pass_on_every_plan() {
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
+/// The count changes a child text while the child's key and position stand.
+#[test]
+fn pressing_one_counter_compares_its_child_once() {
+    let config = Config {
+        oracles: ORACLES.into_iter().collect(),
+        defect: None,
+    };
+    for variant in [Variant::Rows, Variant::Keyed] {
+        let plan = contract::compile(&source(variant)).unwrap();
+        let mut live = Live::new(&plan, variant, &config);
+        let rows = vec![(11, "First".into()), (12, "Second".into())];
+        for step in [
+            Step::List(0, rows, "first"),
+            Step::Settle,
+            Step::Press(11),
+            Step::Settle,
+        ] {
+            assert!(live.run(&step), "{variant:?} {step:?} {:?}", live.failures);
+        }
+        assert_eq!(live.model.counts.get(&11), Some(&1));
+    }
+}
+
 /// A nested plan's group kept between two inserted groups while a row joins it, and a
 /// one-row group moved past a large one: each revision's work at each size.
 #[test]

@@ -37,7 +37,12 @@ func cssCanReceive(_ view: UIView) -> Bool {
   guard let (host, id) = cssPolicy(view), let s = host.snapshot else { return true }
   guard let node = s.node(id) else { return false }
   let effect: ExactSceneEffect? = s.row(id, .effect)
-  return effect?.interactive != 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0
+  guard effect?.interactive != 0, node.flags & SceneFlag.disabled == 0 else { return false }
+  // The scene admits a native editor through its own header cover only.
+  if node.flags & SceneFlag.editable != 0 {
+    return s.acceptsTarget(id, generation: node.generation)
+  }
+  return !s.inert(id)
 }
 extension SessionView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
@@ -50,7 +55,7 @@ extension SessionView {
     let alpha = CGFloat(r?.opacity ?? 1)
     if let view = views[id] {
       if view.alpha != alpha { view.alpha = alpha }
-      if !(gated && r == nil) {
+      if !nativeSearchField(view) && !(gated && r == nil) {
         let interactive = r?.interactive != 0
         #if HOVER
           let enabled =

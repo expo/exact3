@@ -1,5 +1,5 @@
 use super::{Design, SourceEdit, TokenEdit};
-use crate::{census::Census, Build, ColdEntries};
+use crate::{census::Census, census_tests::collections, Build, ColdEntries};
 use contract_syntax::{Expr, Lexer, Node, TokenKind};
 use serde_json::{json, Value};
 use std::{
@@ -184,11 +184,20 @@ fn candidates(source: &str, kind: Kind) -> Vec<Paint> {
                 .iter()
                 .rev()
                 .find(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof))?;
-            let at = start + line.len() - trimmed.len() + last.span.end_col as usize - 1;
-            let mut base = source.to_owned();
-            if id.is_none() {
-                base.insert_str(at, &format!(" testId=\"{TARGET}\""));
-            }
+            let header = &trimmed[..last.span.end_col as usize - 1];
+            let head = header.strip_suffix(':').unwrap_or(header).trim_end();
+            // Keep a block's colon and any trailing comment outside the attribute list.
+            let (head, prefix, separator, suffix) = if head[tag.len()..].starts_with('(') {
+                let list = head.strip_suffix(')')?.trim_end();
+                let prefix = if list.ends_with(['(', ',']) { "" } else { ", " };
+                (list, prefix, ", ", "")
+            } else if header.ends_with(':') && head == tag {
+                (head, "(", ", ", ")")
+            } else {
+                (head, " ", " ", "")
+            };
+            let at = start + line.len() - trimmed.len() + head.len();
+            let row = attrs.iter().find(|a| a.name == kind.property);
             let start_value = kind.value(kind.token.map_or(kind.first, |_| TOKEN));
             let end_value = if kind.token.is_some() {
                 start_value.clone()
@@ -196,8 +205,18 @@ fn candidates(source: &str, kind: Kind) -> Vec<Paint> {
                 kind.value(kind.second)
             };
             let write = |value: &str| {
-                let mut result = base.clone();
-                if let Some(row) = attrs.iter().find(|a| a.name == kind.property) {
+                let mut result = source.to_owned();
+                let mut add = Vec::new();
+                if row.is_none() {
+                    add.push(format!("{}={value}", kind.property));
+                }
+                if id.is_none() {
+                    add.push(format!("testId=\"{TARGET}\""));
+                }
+                if !add.is_empty() {
+                    result.insert_str(at, &format!("{prefix}{}{suffix}", add.join(separator)));
+                }
+                if let Some(row) = row {
                     let span = match &row.value {
                         Expr::Number(_, span) | Expr::Str(_, span) => span,
                         _ => return None,
@@ -208,8 +227,6 @@ fn candidates(source: &str, kind: Kind) -> Vec<Paint> {
                         return None;
                     }
                     result.replace_range(offset + span.col as usize - 1..end, value);
-                } else {
-                    result.insert_str(at, &format!(" {}={value}", kind.property));
                 }
                 Some(result)
             };
@@ -221,6 +238,21 @@ fn candidates(source: &str, kind: Kind) -> Vec<Paint> {
         })
         .take(16)
         .collect()
+}
+
+#[test]
+fn paint_probes_fit_grouped_headers_and_bare_blocks() {
+    let cases = candidates(
+        "component App:\n  view:\n    column:\n      text(\"Shop\", opacity=0.5) // price\n",
+        KINDS[0],
+    );
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        for s in [case.before, case.after] {
+            contract::compile(&s).unwrap();
+            assert!(s.contains(TARGET) && s.ends_with(" // price\n"));
+        }
+    }
 }
 
 enum Edit {
@@ -262,7 +294,8 @@ fn build(census: &mut Census, app: &Path, out: &Path, development: bool) -> Resu
         None,
         ColdEntries::Automatic,
         crate::drawing::Transport::Worker,
-        crate::Measure::ExactBrotli,
+        // The probe reads inputs and compares files without using compressed sizes.
+        crate::Measure::RawOnly,
         census,
     );
     if result.exit_code != 0 {
@@ -530,14 +563,6 @@ fn a_length_change_before_selection_programs_matches_full_preparation() {
     );
 }
 
-/// The apps this corpus cannot publish, each with why. The web build refuses an app with an
-/// origin collection for want of the collection port: each named app must be refused so,
-/// and an app refused so must be named.
-const UNPUBLISHED: &[(&str, &str)] = &[(
-    "notebook",
-    "an origin collection: the web build carries no collection port",
-)];
-
 #[test]
 #[ignore = "hourly: compare all paint edit kinds on the publishing app corpus"]
 fn publishing_corpus() {
@@ -556,14 +581,15 @@ fn publishing_corpus() {
     for (id, path) in offered.iter().enumerate() {
         let name = path.strip_prefix(&root).unwrap().to_string_lossy();
         let original = scratch.path().join(format!("original-{id}"));
-        let named = UNPUBLISHED.iter().find(|(app, _)| **app == *name);
+        let source = path.strip_prefix(root.parent().unwrap()).unwrap();
+        let named = collections::unpublished(&source.join("app.contract"));
         match (build(&mut Census::default(), path, &original, false), named) {
             (Ok(_), None) => {}
             (Ok(_), Some(_)) => declined.push(format!("{name}: named unpublished, published")),
             (Err(why), named) => {
-                let port = why.starts_with("no target carries the collection port yet");
+                let port = why.starts_with(collections::PORT);
                 match (named, port) {
-                    (Some((_, reason)), true) => eprintln!("{name}: not published, {reason}"),
+                    (Some(reason), true) => eprintln!("{name}: not published, {reason}"),
                     (Some(_), false) => declined.push(format!("{name}: refused, not by the port")),
                     (None, true) => declined.push(format!("{name}: name it in UNPUBLISHED")),
                     (None, false) => {}
@@ -867,7 +893,6 @@ fn non_paint_token_compares_sixteen_routes_without_storing_candidate_scripts() {
 }
 #[test]
 fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
-    use std::os::unix::fs::PermissionsExt;
     for size in [2_000_000, 20_000_000] {
         let app = tempfile::tempdir().unwrap();
         let source = r#"component App
@@ -899,11 +924,30 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
             retained.asset_work
         );
         assert_eq!(retained.asset_work, (0, 0));
-        let permissions = fs::metadata(&asset).unwrap().permissions();
-        fs::set_permissions(&asset, fs::Permissions::from_mode(0o0)).unwrap();
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            let original = fs::metadata(&asset).unwrap().permissions();
+            fs::set_permissions(&asset, fs::Permissions::from_mode(0o0)).unwrap();
+            original
+        };
+        #[cfg(windows)]
+        let exclusive = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = fs::File::options()
+                .read(true)
+                .share_mode(0)
+                .open(&asset)
+                .unwrap();
+            assert!(fs::File::open(&asset).is_err());
+            file
+        };
         let reused = design.prepare_source_edit(after.clone());
         let fork = design.launch_copy().publish(&app.path().join("fork"));
+        #[cfg(unix)]
         fs::set_permissions(&asset, permissions).unwrap();
+        #[cfg(windows)]
+        drop(exclusive);
         assert!(
             reused.is_ok(),
             "an unchanged asset is fingerprinted without opening it"
@@ -930,13 +974,10 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
             assert_eq!(result.exit_code, 0, "{:?}", result.findings);
             build.out.join(&expected_asset)
         };
-        use std::os::unix::fs::MetadataExt;
         let first = publish("first");
         let next = publish("next");
-        assert_eq!(
-            fs::metadata(first).unwrap().ino(),
-            fs::metadata(next).unwrap().ino()
-        );
+        let identity = |path| exact_filesystem::identity(&fs::File::open(path).unwrap()).unwrap();
+        assert_eq!(identity(first), identity(next));
         bytes.push(1);
         fs::write(&asset, bytes).unwrap();
         assert!(!publish("changed").exists());

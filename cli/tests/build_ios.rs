@@ -27,7 +27,7 @@ fn make_app(dir: &Path) {
             "name": "Hello",
             "short_name": "Hello",
             "app": { "id": "com.exact.hello", "name": "Hello", "version": "1.2.0" },
-            "host": { "ios": { "minimumOS": "17.0", "deviceFamily": ["iphone", "ipad"] } },
+            "host": { "ios": { "minimumOS": "17.0", "deviceFamily": ["iphone", "ipad"], "associatedDomains": ["applinks:example.org"] } },
             "deploy": { "store": { "ios": "0" } }
         }))
         .unwrap(),
@@ -76,9 +76,17 @@ fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
     assert_eq!(env["verdict"], "pass");
     assert_eq!(env["result"]["flavor"], "development");
     assert_eq!(env["result"]["stampable"], true);
-    assert_eq!(env["result"]["build_mode"], "local-stamp");
+    if cfg!(windows) {
+        assert!(env["result"]["build_mode"].is_null());
+    } else {
+        assert_eq!(env["result"]["build_mode"], "local-stamp");
+    }
     assert_eq!(env["result"]["host"]["host_id"], "dev-device");
     assert_eq!(env["result"]["host"]["engine"], "core");
+    assert!(env["result"]["entitlements"]
+        .as_str()
+        .unwrap()
+        .contains("<key>get-task-allow</key>"));
 }
 
 #[test]
@@ -112,6 +120,17 @@ fn build_ios_unsigned_emits_pure_stdout_envelope_and_stderr_ndjson_events() {
         ])
         .output()
         .unwrap();
+    if cfg!(windows) {
+        let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(env["findings"][0]["id"], "build.stamp-refused");
+        assert_eq!(
+            env["findings"][0]["message"],
+            "stamp.publication: iOS stamping requires a Linux or Apple host"
+        );
+        assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
+        return;
+    }
     assert!(
         output.status.success(),
         "stdout: {}\nstderr: {}",
@@ -163,4 +182,65 @@ fn build_ios_release_unsigned_is_always_refused() {
         env["findings"][0]["id"],
         "build.release-requires-catalogue-link"
     );
+}
+
+#[test]
+fn release_plan_derives_metadata_without_opening_a_development_pack() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    let manifest = app.path().join("app.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    settings["grants"] = serde_json::json!(["clipboard.write"]);
+    fs::write(manifest, serde_json::to_vec(&settings).unwrap()).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  action copy:
+    copyText("Diary")
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    let plan = |extra: &[&str]| {
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .args([
+                "build",
+                "ios",
+                "--release",
+                "--plan",
+                "--json",
+                "--host-pack",
+                "missing",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let env = plan(&[]);
+    assert_eq!(env["verdict"], "pass", "{env}");
+    let result = &env["result"];
+    assert_eq!(result["stampable"], false);
+    assert_eq!(result["distributable"], false);
+    assert_eq!(
+        result["native_reasons"][0]["kind"],
+        "release_requires_catalogue_link"
+    );
+    assert_eq!(result["native_reasons"].as_array().unwrap().len(), 1);
+    assert_eq!(result["grants"], serde_json::json!(["clipboard.write"]));
+    assert_eq!(result.get("host"), Some(&serde_json::Value::Null));
+    assert_eq!(result.get("symbol_archive"), Some(&serde_json::Value::Null));
+    let entitlements = result["entitlements"].as_str().unwrap();
+    assert!(entitlements.contains("<string>applinks:example.org</string>"));
+    assert!(!entitlements.contains("get-task-allow"));
+    let invalid = plan(&["--version", "broken"]);
+    assert_eq!(invalid["verdict"], "findings");
+    assert!(invalid["findings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("CFBundleShortVersionString"));
 }

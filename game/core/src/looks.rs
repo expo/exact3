@@ -91,8 +91,9 @@ impl Owner {
             return None;
         };
         let length = u32::from_le_bytes(key.get(..4)?.try_into().ok()?) as usize;
-        let name = key.get(4..4 + length)?;
-        let ordinal = key.get(4 + length..8 + length)?;
+        // An ordinary instance key can start with any u32, even on a 32-bit host.
+        let (name, tail) = key[4..].split_at_checked(length)?;
+        let ordinal = tail.get(..4)?;
         (name == channel.as_bytes())
             .then(|| u32::from_le_bytes(ordinal.try_into().expect("four ordinal bytes")))
     }

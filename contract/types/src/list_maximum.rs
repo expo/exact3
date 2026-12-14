@@ -35,7 +35,9 @@ pub(super) fn declared_in(file: &File) -> bool {
         || file.components.iter().any(|c| {
             c.props.iter().chain(&c.injects).any(param)
                 || c.actions.iter().flat_map(|a| &a.params).any(param)
-                || c.resources.iter().any(|r| bounded(&r.shape))
+                || c.resources
+                    .iter()
+                    .any(|r| r.pages.is_some() || bounded(&r.shape))
                 || c.mutations.iter().any(|m| bounded(&m.shape))
                 || c.states
                     .iter()

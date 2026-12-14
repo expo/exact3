@@ -3,15 +3,72 @@ use super::*;
 
 impl<'a> Checker<'a> {
     /// Token `i`'s value for `tuple`, folded once; refusals reported.
-    pub(super) fn value(&mut self, i: usize, tuple: usize) -> Option<Value> {
-        if let Some(v) = self.memo.get(&(i, tuple)) {
-            return v.clone();
+    pub(super) fn value(&mut self, mut i: usize, tuple: usize) -> Option<Value> {
+        let mut levels = Vec::new();
+        let folded = loop {
+            if let Some(v) = self.memo.get(&(i, tuple)) {
+                break v.clone();
+            }
+            let Some(level) = self.enter(i, tuple) else {
+                break None;
+            };
+            levels.push(level);
+            let t = &self.design.tokens[i];
+            let digits = self.digits(tuple);
+            let chosen = self.select(t, &digits, false);
+            self.selected[i].insert(chosen);
+            if self.traced {
+                self.selected_by_tuple.insert((i, tuple), [chosen, chosen]);
+            }
+            let value = match chosen {
+                Some(w) if t.whens[w].conds.iter().any(|(a, _)| self.under(a)) => {
+                    let base = self.select(t, &digits, true);
+                    self.selected[i].insert(base);
+                    if self.traced {
+                        self.selected_by_tuple.insert((i, tuple), [base, chosen]);
+                    }
+                    break self.under_value(i, tuple, w, base).map(Value::Color);
+                }
+                Some(w) => &t.whens[w].value,
+                None => &t.value,
+            };
+            let Some(next) = self.alias(i, &value.value) else {
+                break self.fold_kind(tuple, value, self.kinds[i]);
+            };
+            self.note_token(next);
+            i = next;
+        };
+        // Each alias costs one level just as a computed reference does, without
+        // holding a Rust call frame for every name. They all share the same value.
+        for _level in levels {
+            if let Some(v) = &folded {
+                self.note_bases(v);
+            }
+            let token = self.stack.pop().expect("one token per level");
+            self.at.pop();
+            self.memo.insert((token, tuple), folded.clone());
         }
+        folded
+    }
+
+    fn alias(&self, i: usize, value: &str) -> Option<usize> {
+        let &j = self.names.get(value)?;
+        let kind = self.kinds[i];
+        if !matches!(kind, Kind::Color | Kind::Length | Kind::Number)
+            || self.kinds[j] != kind
+            || kind == Kind::Length && (self.named_length)(value)
+        {
+            return None;
+        }
+        matches!(css::parse(value).ok()?.as_slice(), [css::Item::Ident(name)] if name == value)
+            .then_some(j)
+    }
+
+    fn enter(&mut self, i: usize, tuple: usize) -> Option<crate::bound::Deeper> {
         let design = self.design;
         let t = &design.tokens[i];
-        if self.stack.contains(&i) {
-            let mut chain: Vec<&str> = self.stack
-                [self.stack.iter().position(|&s| s == i).unwrap_or(0)..]
+        if let Some(start) = self.stack.iter().position(|&s| s == i) {
+            let mut chain: Vec<&str> = self.stack[start..]
                 .iter()
                 .map(|&s| design.tokens[s].name.value.as_str())
                 .collect();
@@ -27,9 +84,7 @@ impl<'a> Checker<'a> {
             );
             return None;
         }
-        // Each name followed recurses: a chain past the bound is refused
-        // where it passes, before the stack would run out.
-        let Some(_level) = crate::bound::deeper() else {
+        let Some(level) = crate::bound::deeper() else {
             let (id, why) = crate::bound::too_deep();
             self.at(&t.name, id, why);
             self.memo.insert((i, tuple), None);
@@ -37,28 +92,7 @@ impl<'a> Checker<'a> {
         };
         self.stack.push(i);
         self.at.push(self.traced.then_some(tuple));
-        let digits = self.digits(tuple);
-        let chosen = self.select(t, &digits, false);
-        self.selected[i].insert(chosen);
-        if self.traced {
-            self.selected_by_tuple.insert((i, tuple), [chosen, chosen]);
-        }
-        let folded = match chosen {
-            Some(w) if t.whens[w].conds.iter().any(|(a, _)| self.under(a)) => {
-                let base = self.select(t, &digits, true);
-                self.selected[i].insert(base);
-                if self.traced {
-                    self.selected_by_tuple.insert((i, tuple), [base, chosen]);
-                }
-                self.under_value(i, tuple, w, base).map(Value::Color)
-            }
-            Some(w) => self.fold_kind(tuple, &t.whens[w].value, self.kinds[i]),
-            None => self.fold_kind(tuple, &t.value, self.kinds[i]),
-        };
-        self.stack.pop();
-        self.at.pop();
-        self.memo.insert((i, tuple), folded.clone());
-        folded
+        Some(level)
     }
 
     /// A value no tuple selects is still checked (folded at the first).
@@ -81,19 +115,18 @@ impl<'a> Checker<'a> {
             let digits = self.digits(tuple);
             self.stack.push(i);
             self.at.push(None);
-            match which {
+            let folded = match which {
                 // A hidden `when` on an axis `under scheme=dark` is checked
                 // as one: its light side against the value it would keep.
                 Some(w) if t.whens[w].conds.iter().any(|(a, _)| self.under(a)) => {
                     let base = self.select(t, &digits, true);
-                    let _ = self.under_value(i, tuple, w, base);
+                    self.under_value(i, tuple, w, base).map(Value::Color)
                 }
-                Some(w) => {
-                    let _ = self.fold_kind(tuple, &t.whens[w].value, self.kinds[i]);
-                }
-                None => {
-                    let _ = self.fold_kind(tuple, &t.value, self.kinds[i]);
-                }
+                Some(w) => self.fold_kind(tuple, &t.whens[w].value, self.kinds[i]),
+                None => self.fold_kind(tuple, &t.value, self.kinds[i]),
+            };
+            if let Some(v) = folded {
+                self.note_bases(&v);
             }
             self.stack.pop();
             self.at.pop();
@@ -263,36 +296,37 @@ impl<'a> Checker<'a> {
             _ => measure::number(&items, &mut scope).map(Value::Number),
         };
         match folded {
-            Ok(v) => {
-                // An unset base name it reads bare, noted on the token folding.
-                // And each an expression over base names reads (stage 12 B2),
-                // and a shadow's lengths (B3).
-                let named: Vec<&str> = match &v {
-                    Value::Length(Length::Named(n)) => vec![n],
-                    Value::Length(Length::Base(r)) => r.bases(),
-                    Value::Shadow(s) => s.bases(),
-                    Value::Type(t) => match &t.size {
-                        Length::Named(n) => vec![n],
-                        _ => Vec::new(),
-                    },
-                    _ => Vec::new(),
-                };
-                if let Some(&i) = self.stack.last() {
-                    for n in named {
-                        if self.bases.iter().any(|b| b == n) {
-                            self.note_base(n);
-                            if !self.based[i].iter().any(|b| b == n) {
-                                self.based[i].push(n.to_string());
-                            }
-                        }
-                    }
-                }
-                Some(v)
-            }
+            Ok(v) => Some(v),
             Err(e) if e.id.is_empty() => None,
             Err(e) => {
                 self.at(value, e.id, e.message);
                 None
+            }
+        }
+    }
+
+    fn note_bases(&mut self, v: &Value) {
+        // An unset base name it reads bare, noted on the token folding.
+        // And each an expression over base names reads (stage 12 B2),
+        // and a shadow's lengths (B3).
+        let named: Vec<&str> = match v {
+            Value::Length(Length::Named(n)) => vec![n],
+            Value::Length(Length::Base(r)) => r.bases(),
+            Value::Shadow(s) => s.bases(),
+            Value::Type(t) => match &t.size {
+                Length::Named(n) => vec![n],
+                _ => return,
+            },
+            _ => return,
+        };
+        if let Some(&i) = self.stack.last() {
+            for n in named {
+                if self.bases.iter().any(|b| b == n) {
+                    self.note_base(n);
+                    if !self.based[i].iter().any(|b| b == n) {
+                        self.based[i].push(n.to_string());
+                    }
+                }
             }
         }
     }

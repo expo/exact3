@@ -449,7 +449,7 @@ fn background_remains_a_refused_spelling_of_background_color() {
 /// focus, as CSS's does: a field, a button, a link, a native control, a
 /// `tabindex` box. The row is set from the element's own attribute or a
 /// class, and an unset arm clears it; an element without it has no row, the
-/// platform's ring. Only `none` is admitted.
+/// platform's ring.
 #[test]
 fn outline_none_takes_any_elements_ring_off() {
     let mut r = boot(
@@ -471,13 +471,9 @@ fn outline_none_takes_any_elements_ring_off() {
     }
     r.dispatch(id(&r, "flip"), Event::Press).unwrap();
     assert!(!has(&r, "arm"), "an unset arm gives the ring back");
-    for body in [
-        "input outline=\"solid\"",
-        "textarea outline=\"2px solid red\"",
-        "button outline=\"auto\"\n  text \"Go\"",
-    ] {
-        let e = contract::compile(&app("", body)).unwrap_err();
-        assert_eq!(e.id, "lower-attr-value", "{body}: {}", e.message);
+    for (name, value) in [("outline-style", "double"), ("outline-width", "-2px")] {
+        let e = contract::compile(&app("", &format!("input {name}=\"{value}\""))).unwrap_err();
+        assert_eq!(e.id, "lower-attr-value", "{name}: {}", e.message);
     }
 }
 

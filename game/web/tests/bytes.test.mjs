@@ -1,4 +1,5 @@
 import { demangle } from '../build-ledger.mjs';
+import { qualityRecord } from '../../starter/3d/page.mjs';
 import { assertOneCallDriver } from './devices.mjs';
 import { descriptionGuard, importsAt, missingRowGuard, recordGuard, subscriberGuard, textAssetGuard } from './build-guards.mjs';
 import assert from 'node:assert/strict';
@@ -19,6 +20,7 @@ import {
   refusalSources,
   refusalCheckSources,
   refusalTable,
+  assertCompilerLinks,
   assertKindCeilings,
   assertNoRefusalSentences,
   deliveryRefusalMarkers,
@@ -55,7 +57,6 @@ import {
   marked,
   assertHeard,
   assertFreeSpace,
-  freeSpace,
   servedFile,
   pageSeams,
   games,
@@ -116,20 +117,61 @@ test('check picture glue rebases every asset fetch and refuses an unchanged seed
   assert.throws(() => pictureCheck(source.replace('`./assets/${name}`', '`../assets/${name}`')), /picture check did not rebase/);
 });
 
-test('stubbed capacity and path.win32 containment report their platform-limited evidence', async () => {
-  assert.doesNotThrow(() => assertFreeSpace(15 * 1024 ** 3));
-  assert.throws(() => assertFreeSpace(15 * 1024 ** 3 - 1), error => error.name === 'DiskCapacityError' && /disk capacity.*15 GiB.*fix: remove/.test(error.message));
-  assert.equal(await freeSpace('C:\\', async path => (assert.equal(path, 'C:\\'), { bavail: 7, bsize: 4096 })), 7 * 4096);
-  await assert.rejects(freeSpace('C:\\', async () => { throw Error('unavailable'); }), error => error.name === 'DiskCapacityError' && /disk capacity could not be read.*fix: make/.test(error.message));
+test('disk capacity uses available blocks and never rounds a refusal up to the limit', async () => {
+  const disk = bytes => async path => {
+    assert.equal(path, 'C:\\');
+    return { bavail: BigInt(bytes), bsize: 1n, bfree: 32n * 1024n ** 3n };
+  };
+  const limit = 15 * 1024 ** 3;
+  await assertFreeSpace('C:\\', disk(limit));
+  await assert.rejects(assertFreeSpace('C:\\', disk(limit - 1)), error =>
+    error.name === 'DiskCapacityError' && error.message.includes('C:\\') && /14\.99 GiB.*15 GiB.*fix:.*volume/.test(error.message));
+});
+
+test('a missing output checks its nearest existing parent and other read errors stop there', async () => {
+  const dir = resolve('new', 'page'), parent = dirname(dir), seen = [];
+  const denied = Object.assign(Error('unavailable'), { code: 'EACCES' });
+  const missing = Object.assign(Error('absent'), { code: 'ENOENT' });
+  const read = async path => {
+    seen.push(path);
+    if (path === dir) throw missing;
+    throw denied;
+  };
+  await assert.rejects(assertFreeSpace(dir, read), error => error.name === 'DiskCapacityError'
+    && error.cause === denied && error.message.includes(dir) && /could not be read.*fix:/.test(error.message));
+  assert.deepEqual(seen, [dir, parent]);
+});
+
+test('served paths stay under a Windows root with path.win32', () => {
   assert.equal(servedFile('C:\\Games\\dist', '/', win32), 'C:\\Games\\dist\\index.html');
   assert.equal(servedFile('C:\\Games\\dist', '/../secret', win32), null);
 });
 
 describe('delivery byte table', () => {
+  test('a sidecar name inside a game label reports the byte match and keeps the refusal', () => {
+    const names = { 0: 'Cast', 1: 'Cast', 2: 'HUD', 3: 'Pose' };
+    const check = (text, held = []) => assertNoNames(Buffer.from(text), names, held);
+    assert.throws(() => check('Cast a power'), /"Cast" at byte 0.*"Cast a power".*game text.*fix:.*label.*data::shown/);
+    assert.throws(() => check('Cast a power\0Pose', ['Cast']), /holds names the sidecar owns: "Pose" at byte 13/);
+    assert.throws(() => check('Pose\0⚡ Cast a power\0private', ['Pose']), error => {
+      assert.match(error.message, /"Cast" at byte 9.*"⚡ Cast a power"/);
+      assert.doesNotMatch(error.message, /private|\0/);
+      return true;
+    });
+    assert.throws(() => check('Cast\0Cast a power'), /"Cast" at byte 0/);
+    assert.throws(() => check('Cast'), /data::shown/);
+    assert.throws(() => check('A'.repeat(80) + 'Cast' + 'Z'.repeat(80)), /near "A{32}CastZ{32}"/);
+    assert.throws(() => assertNoNames(Buffer.from('Élan actif'), { 0: 'Élan' }, []), /"Élan" at byte 0.*"Élan actif"/);
+    check('Cast a power', ['Cast']);
+    check('HUD');
+    assert.throws(() => check('Use a power', ['Cast']), /against the list.*namesHeld/);
+    assert.throws(() => check('Cast Pose', ['Pose', 'Cast']), /against the list.*sorted/);
+  });
+
   test('refuses post capability, shared post code and shader seeds in an effect-free page', () => {
     const bytes = Buffer.alloc(0);
     assertNoPost(['exact_game_render_core::renderer::Renderer::frame', '<alloc::raw_vec::RawVec<exact_game_render_core::frame::ParameterReport> as core::ops::drop::Drop>::drop'], bytes);
-    for (const name of ['exact_game_post::Post', 'exact_game_render_core::post::prepare', 'exact_game_render_core::snippet::ShaderSnippet', 'exact_game_render_core::snippet::unregistered_helper', '<exact_game_render_core::gpu::Gpu>::release_named', '<exact_game_core::Owner>::ordered_ordinal']) {
+    for (const name of ['exact_game_post::Post', 'exact_game_render_core::post::prepare', 'exact_game_render_core::phases::resolved_post_depth', 'exact_game_render_core::snippet::ShaderSnippet', 'exact_game_render_core::snippet::unregistered_helper', '<exact_game_render_core::gpu::Gpu>::release_named', '<exact_game_core::Owner>::ordered_ordinal']) {
       assert.throws(() => assertNoPost([name], bytes), /effect-free wasm links post code/);
     }
     assert.throws(() => assertNoPost([], Buffer.from('struct PostPayload')), /effect-free wasm links post code/);
@@ -163,10 +205,98 @@ describe('delivery byte table', () => {
 
   test('refuses a seeded float-formatting body in a delivery', () => {
     assert.doesNotThrow(() => assertKindCeilings({ 'float formatting': { bytes: 0 } }));
+    const kinds = { 'float formatting': { bytes: 1 } };
+    assertKindCeilings(kinds, { float: 1 }, Buffer.from('min > max, or either was NaN'));
     assert.throws(
-      () => assertKindCeilings({ 'float formatting': { bytes: 1 } }),
-      /float formatting function bodies are 1 bytes; the ceiling is 0/,
+      () => assertKindCeilings(kinds, {}, Buffer.from('score: {:.1}')),
+      error => {
+        assert.match(error.message, /float formatting function bodies are 1 bytes; the ceiling is 0.*fix:.*format!/);
+        assert.doesNotMatch(error.message, /clamp panic/);
+        return true;
+      },
     );
+  });
+
+  test('a single refusal lists each exceeded function budget and its three largest bodies', () => {
+    const kinds = {
+      'ordered map': { bytes: 12_001 },
+      'slice sort': { bytes: 12_376 },
+      'float formatting': { bytes: 18_893 },
+    };
+    const functions = Object.freeze([
+      { name: 'other::larger', bytes: 90_000 },
+      { name: 'alloc::collections::btree::map::insert', bytes: 12_001 },
+      { name: 'core::slice::sort::small', bytes: 76 },
+      { name: 'core::slice::sort::third', bytes: 2_300 },
+      { name: 'core::slice::sort::first', bytes: 6_000 },
+      { name: 'core::slice::sort::second', bytes: 4_000 },
+      { name: 'core::fmt::float::float_to_decimal_common_exact::<f32>', bytes: 18_893 },
+      { name: '<f32>::clamp', bytes: 45 },
+    ]);
+    const check = allow => assertKindCeilings(kinds, allow, Buffer.alloc(0), functions);
+    assert.throws(() => check({}), error => {
+      const text = error.message;
+      assert.match(text, /ordered map function bodies are 12001 bytes; the ceiling is 12000.*shared engine index/);
+      assert.match(text, /12001 bytes +alloc::collections::btree::map::insert/);
+      assert.match(text, /slice sort function bodies are 12376 bytes; the ceiling is 9000.*sort_unstable_by_key.*insertion/);
+      assert.match(text, /6000 bytes +core::slice::sort::first.*4000 bytes +core::slice::sort::second.*2300 bytes +core::slice::sort::third/s);
+      assert.doesNotMatch(text, /::small|other::larger/);
+      assert.match(text, /float formatting function bodies are 18893 bytes; the ceiling is 0.*<f32>::clamp.*runtime bounds.*format!/);
+      assert.match(text, /18893 bytes +core::fmt::float::float_to_decimal_common_exact::<f32>/);
+      assert.match(text, /<f32>::clamp \(45 bytes\)/);
+      assert.doesNotMatch(text, /clamp panic text/);
+      return true;
+    });
+    const covered = { ordered: 12_001, float: 18_893 };
+    assert.throws(() => check(covered), error => {
+      assert.match(error.message, /slice sort/);
+      assert.doesNotMatch(error.message, /ordered map|btree|float formatting|clamp/);
+      return true;
+    });
+    check({ ...covered, sort: 12_376 });
+  });
+
+  test('only float clamp symbols or panic text suggest runtime bounds', () => {
+    const kinds = { 'float formatting': { bytes: 2 } };
+    const check = name => assertKindCeilings(kinds, {}, undefined, [{ name, bytes: 3 }]);
+    for (const symbol of ['<f64>::clamp', 'core::f32::<impl f32>::clamp', 'f32::clamp']) {
+      assert.throws(() => check(symbol), error => {
+        assert(error.message.includes(symbol));
+        assert.match(error.message, /runtime bounds.*format!/);
+        return true;
+      });
+    }
+    for (const symbol of ['<u32>::clamp', 'game::Point::clamp', 'game::f32::clamp', '<f32>::clamp_factor']) {
+      assert.throws(() => check(symbol), error => {
+        assert.match(error.message, /format!.*assert_eq!/);
+        assert.doesNotMatch(error.message, /clamp|runtime bounds/);
+        return true;
+      });
+    }
+  });
+
+  test('stable Wasm reports a sort and a runtime clamp together with their linked bodies', () => {
+    const { native } = toolchainEnv({ nightly: false }, process.env);
+    const result = Bun.spawnSync(['rustc', '--target', 'wasm32-unknown-unknown', '--crate-type', 'cdylib', '-Copt-level=z', '-Cstrip=debuginfo', '-o', '-', '-'], {
+      env: native,
+      stdin: Buffer.from(`
+        #[no_mangle]
+        pub extern "C" fn limit(x: f32, upper: f32) -> f32 { x.clamp(0., upper) }
+        #[no_mangle]
+        pub fn order(slots: &mut [(u32, u32); 24]) {
+            slots.sort_unstable_by_key(|entry| entry.1);
+        }
+      `),
+    });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    const game = { name: 'fixture', allowances: { stable: { sort: 0 } } };
+    assert.throws(() => assertCompilerLinks(result.stdout, { game, kind: 'stable' }), error => {
+      assert.match(error.message, /slice sort function bodies are [1-9]\d* bytes; the ceiling is 0/);
+      assert.match(error.message, /[1-9]\d* bytes +core::slice::sort::/);
+      assert.match(error.message, /float formatting function bodies are [1-9]\d* bytes.*min > max, or either was NaN.*fix:.*clamp.*runtime bounds.*assert!\(min <= max.*README\.md/);
+      assert.match(error.message, /[1-9]\d* bytes +core::(?:num::imp::flt2dec|fmt::float)::/);
+      return true;
+    });
   });
 
   test('classifies a generic by its defining path', () => {
@@ -481,15 +611,16 @@ const ALLOWANCES = {
   "plant-life-stable": [131072, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
   "look-rows-plain-stable": [16384, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "look-rows-stable": [17408, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "cairn-nightly": [9216, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "cairn-nightly": [11264, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."],
   "wharf-stable": [8192, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "cairn-stable": [41984, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "lantern-isle-nightly": [23552, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "lantern-isle-stable": [56320, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "cairn-stable": [44032, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."],
+  "lantern-isle-nightly": [25600, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."],
+  "lantern-isle-stable": [58368, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."],
   "starter-2d-stable": [20480, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "greybox-stable": [40960, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and 3D lighting presets, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
   "plant-life-contract-web-nightly": [72704, "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
   "plant-life-contract-web-stable": [131072, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
+  "starter-3d-low-stable": [20480, "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps."],
   "starter-3d-stable": [36864, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"],
   "vector-swarm-contract-web-nightly": [53248, "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
   "vector-swarm-contract-web-stable": [80896, "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
@@ -499,6 +630,10 @@ async function recordedPages() {
   const records = JSON.parse(await readFile('game/web/bytes-recorded.json', 'utf8')), pages = [];
   for (const name of Object.keys(games)) {
     const page = await selectGame(['--game', name]); pages.push(page);
+    if (name === 'starter-3d') {
+      const other = process.env.EXACT_3D_QUALITY === 'low' ? 'high' : 'low';
+      pages.push({ ...page, record: qualityRecord(name, other) });
+    }
     if (page.check?.instrument) pages.push(await selectGame(['--game', name, '--check', '--store']));
   }
   const rows = pages.flatMap(page => ['nightly', 'stable'].map(kind => {
@@ -537,6 +672,13 @@ function tierBoundaries(assertRecorded) {
 }
 
 describe('game selection and allowances', () => {
+  test('a renamed 3D game keeps a separate record for each quality and toolchain', () => {
+    const page = quality => ({ name: 'courtyard', record: qualityRecord('courtyard', quality) });
+    for (const kind of ['nightly', 'stable']) {
+      assert.equal(recordKindFor(page('high'), kind), `courtyard-${kind}`);
+      assert.equal(recordKindFor(page('low'), kind), `courtyard-low-${kind}`);
+    }
+  });
   test('every row over its tier states the allowance the table holds, and no other row states one', async () => {
     const { records, rows } = await recordedPages();
     assert.deepEqual(allowancesHeld(records, rows, ALLOWANCES), []);
@@ -853,8 +995,8 @@ describe('delivery JavaScript bundling and minification', () => {
       'package.json',
       'game/web/build.mjs', 'game/web/bun-pin.mjs', 'game/web/bundler-pin.mjs', 'game/web/store.mjs', 'game/web/plain.mjs',
       'game/web/build-ledger.mjs', 'game/web/development-scan.mjs',
-      'game/web/pages.mjs', 'game/web/device-seams.mjs',
-      'game/dev/place.mjs',
+      'game/web/pages.mjs', 'game/web/device-seams.mjs', 'game/web/gamepad.mjs',
+      'game/dev/content.mjs', 'game/dev/line.mjs', 'game/dev/place.mjs',
       'game/web/head.mjs',
       'game/post/tests/linked.mjs',
       'game/web/host.mjs',
@@ -984,6 +1126,10 @@ describe('delivery JavaScript bundling and minification', () => {
       assert(tableA.sourceModules?.['host.mjs']?.length >= 3, 'host bundle attributes source modules');
       assert(tableA.sourceModules?.['worker.mjs']?.length >= 10, 'worker bundle attributes source modules');
       assert(tableA.sourceModules['worker.mjs'].some(r => r.file === 'ring/ring.mjs'), 'ring.mjs attributed');
+      assert(!tableA.sourceModules['worker.mjs'].some(r => r.file === 'frames.mjs'));
+      for (const file of ['host.mjs', 'worker.mjs']) {
+        assert.doesNotMatch(await readFile(join(a.dir, file), 'utf8'), /watchFrames|frameStats/);
+      }
       for (const rows of Object.values(tableA.sourceModules)) {
         const sum = rows.reduce((n, r) => n + r.share, 0);
         assert(Math.abs(sum - 1) < 0.01, `shares sum near 1, got ${sum}`);
@@ -996,6 +1142,27 @@ describe('delivery JavaScript bundling and minification', () => {
     }
   }, 120_000);
 
+  test('an opt-in delivery and its check copy expose the rate without development commands or pass timings', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'game-frame-rate-'));
+    try {
+      const page = await readFile('game/web/fixture/page.mjs', 'utf8');
+      await writeFile(join(dir, 'page.mjs'), page.replace('export default {', 'export default { frameRate: true,'));
+      for (const file of ['Cargo.toml', 'index.html']) await copyFile(join('game/web/fixture', file), join(dir, file));
+      const built = await runBuild(['--game', dir, '--check'], false, join(dir, 'dist'));
+      assert.equal(built.code, 0, built.err);
+      const table = JSON.parse(await readFile(join(built.dir, 'bytes.json'), 'utf8'));
+      assert(table.sourceModules['worker.mjs'].some(r => r.file === 'frames.mjs'));
+      for (const file of ['host.mjs', 'worker.mjs', 'check/host.mjs', 'check/worker.mjs']) {
+        const code = await readFile(join(built.dir, file), 'utf8');
+        assert.match(code, /watchFrames/);
+        assert.match(code, /frameStats/);
+        assert.doesNotMatch(code, /\bdevelopment\b|gpuFrames|intervals|timestamp-query/);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   test('development build ships unbundled source modules and refuses a seeded bundled list', async () => {
     assert.throws(() => assertUnbundledDev(['fixture.wasm', 'index.html', 'host.mjs', 'worker.mjs'], ['host.mjs', 'ring/ring.mjs']), /must stay unbundled; missing: ring\/ring\.mjs/);
     const dev = await runBuild(['--game', 'drift', '--development']);
@@ -1005,10 +1172,13 @@ describe('delivery JavaScript bundling and minification', () => {
       assert(table.files.some(f => f.file === 'ring/ring.mjs'), 'development ships ring/ring.mjs');
       assert(table.files.some(f => f.file === 'wire.mjs'), 'development ships wire.mjs');
       const sources = { './host.mjs': await readFile('game/web/host.mjs', 'utf8'), './worker.mjs': await readFile('game/web/worker.mjs', 'utf8') };
-      pageSeams(sources, await selectGame(['--game', 'drift']));
+      pageSeams(sources, { ...await selectGame(['--game', 'drift']), frameRate: true });
       sources['./host.mjs'] = sources['./host.mjs'].replace('    firstFrame:', "    development: (topic, bytes) => request('development', { topic, bytes: [...bytes] }),\n    firstFrame:");
       assert.equal(await readFile(join(dev.dir, 'host.mjs'), 'utf8'), marked(soundGate(sources['./host.mjs'].replace('/* BRIDGE_IMPORTS */', ''), false)));
-      assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), (await readFile('gpu/ring/ring.mjs', 'utf8')).replaceAll('EXACT_GPU_TIMESTAMPS', 'true'));
+      const ring = (await readFile('gpu/ring/ring.mjs', 'utf8'))
+        .replaceAll('EXACT_GPU_TIMESTAMPS', 'true')
+        .replace(/\/\* WARMUP \*\/.*?\/\* WARMUP_END \*\/\s*/gs, '');
+      assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), ring);
     } finally {
       await rm(dev.dir, { recursive: true, force: true });
     }

@@ -38,7 +38,7 @@ impl Loader<'_, '_> {
             .collect()
     }
 
-    fn names_module(&self, index: usize, name: &str) -> bool {
+    pub(super) fn names_module(&self, index: usize, name: &str) -> bool {
         let unit = &self.units[index];
         unit.file.modules.iter().any(|m| m.name == name)
             || unit

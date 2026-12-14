@@ -7,8 +7,13 @@ license = "MIT"
 [dependencies]
 exact-gpu-device = { path = "../device" }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", all(target_os = "ios", target_env = "sim"))))'.dependencies]
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
+
+# MTLSimDevice aborts during the wgpu 31.0.1 indirect command buffer probe.
+# Rejoin the native dependency once it includes wgpu commit 041e89aec1b9.
+[target.'cfg(all(target_os = "ios", target_env = "sim"))'.dependencies]
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl", "metal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "31", default-features = false, features = ["wgsl", "webgpu"] }

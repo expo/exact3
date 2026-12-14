@@ -2,8 +2,9 @@ import {test, expect} from 'bun:test';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
+import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
+import {countDoors, seedChunk} from './route-loading/literal-browser.mjs';
 
 const root=resolve(import.meta.dir,'../..');
 function dataSources(site){return JSON.parse(readFileSync(resolve(site,'reading.json'),'utf8')).files.filter(f=>/\.(html|js)$/.test(f.file)).map(f=>readFileSync(resolve(site,f.file),'utf8')).join('\n');}
@@ -27,8 +28,10 @@ test('finite CSS alternatives follow runner states and row frames in Chrome',asy
       try {
         await call('Page.enable');await call('Page.navigate',{url:server.url.href});
         await fixtureReady({evaluate},'style choices',"!!document.querySelector('[data-testid=next]')?.onclick");
-        for(const state of data.states){
+        for(const [step,state] of data.states.entries()){
           const actual=await evaluate(`Object.fromEntries(${JSON.stringify(Object.keys(state))}.map(id=>{const e=document.querySelector('[data-testid="'+id+'"]'),s=getComputedStyle(e);const c=s.color.match(/[0-9.]+/g).slice(0,3).map(Number);return [id,{color:'#'+c.map(x=>x.toString(16).padStart(2,'0')).join('')+'ff',width:e.style.width}]}))`);
+          const effects = await evaluate(`(() => {const s=getComputedStyle(document.querySelector('[data-testid=effects]'));return [s.rotate,s.filter]})()`);
+          expect(effects).toEqual([['none','none'],['y 30deg','contrast(1.5) blur(2px)'],['0deg','none']][step]);
           for(const [id,s] of Object.entries(state)){
             expect(actual[id].color,id+' color').toBe(s.color);
             expect(actual[id].width,id+' width').toBe(s.width==='Auto'?'':Number(/Points\((.*)\)/.exec(s.width)[1])+'px');
@@ -51,6 +54,57 @@ test('finite CSS alternatives follow runner states and row frames in Chrome',asy
     console.info('style choices: 3 runner states, 9 node comparisons; no helper bytes');
   } finally {await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
+
+test('root font commands resize rem lengths on accepted turns', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-root-font-'));
+  let browser, server;
+  try {
+    const fixture = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'root', 'root_font_command_publishes_only'], {
+      cwd: root, env: {...process.env, EXACT_ROOT_FONT_SITE: dir}, stdout: 'inherit', stderr: 'inherit',
+    });
+    expect(await fixture.exited).toBe(0);
+    browser = await suiteBrowser();
+    for (const mode of ['dev', 'release']) {
+      let html = readFileSync(resolve(dir, mode, 'index.html'), 'utf8');
+      server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: () => new Response(html, {headers: {'content-type': 'text/html'}})});
+      const page = await browser.newPage();
+      try {
+        await page.goto(server.url.href);
+        const sample = page.getByTestId('sample');
+        const width = () => sample.evaluate(node => node.getBoundingClientRect().width);
+        const settings = await page.context().newCDPSession(page);
+        const setDefault = standard => settings.send('Page.setFontSizes', {fontSizes: {standard}});
+        await setDefault(20);
+        expect(await width()).toBe(40);
+        await page.getByRole('button', {name: 'Relative'}).click();
+        expect(await width()).toBe(54);
+        await setDefault(24);
+        expect(Math.abs(await width() - 64.8)).toBeLessThan(1 / 32);
+        for (const [label, expected] of [['Fixed', 42], ['Refuse', 42], ['Invalid', 42], ['Reset', 48]]) {
+          await page.getByRole('button', {name: label, exact: true}).click();
+          expect(Math.abs(await width() - expected), label).toBeLessThan(1 / 32);
+        }
+        expect(await sample.textContent()).toBe('0');
+        if (mode === 'release') {
+          const queued = 'browserCommands.push([setRootFontSize,30]);';
+          expect(html.split(queued)).toHaveLength(2);
+          html = html.replace(queued, 'setRootFontSize(30);');
+          await page.reload();
+          await page.getByRole('button', {name: 'Refuse'}).click();
+          expect(await width()).toBe(60);
+          expect(await sample.textContent()).toBe('0');
+        }
+      } finally {
+        await page.close();
+        server.stop(true);
+      }
+    }
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);
 
 test('document head follows runner depth, order, navigation and removal in Chrome',async()=>{
   const dir=mkdtempSync(resolve(tmpdir(),'exact-root-head-'));
@@ -197,7 +251,7 @@ test('independent route roots carry shared state without requiring a resource',a
       const document=data.pages[mode];
       await compare(document);
       for(const [name,from,to]of [
-        ['selected root','this.tabs.find(t=>t[0]===this.tab)?.[1]','this.tabs[0]?.[1]'],
+        ['selected root','routeTab(this.tabs,this.tab)?.[1]','this.tabs[0]?.[1]'],
         ['navigate argument','e.location',"'/'"],
         ['state write','s0+1','s0'],
       ]){
@@ -247,11 +301,29 @@ test('Enter and requestSubmit deliver the native form submit event exactly once'
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 
+// A changed module and the documents that name it must describe the same test build.
+function seededPublication(site, edit) {
+  if (!edit) return content => content;
+  const {files} = JSON.parse(readFileSync(resolve(site, 'reading.json'), 'utf8'));
+  const chunks = new Map();
+  for (const {file} of files) {
+    if (!file.endsWith('.js')) continue;
+    const source = readFileSync(resolve(site, file), 'utf8');
+    if (edit(source) !== source) chunks.set('/' + file, seedChunk(site, '/' + file, edit));
+  }
+  return (content, path) => {
+    if (chunks.has(path)) return chunks.get(path).body;
+    let result = edit(content);
+    if (path.endsWith('.html')) for (const chunk of chunks.values()) result = chunk.seal(result);
+    return result;
+  };
+}
+
 test('routed href fragments retain native anchor scrolling in the same document',async()=>{
   const dir=mkdtempSync(resolve(tmpdir(),'exact-root-fragments-'));let browser,server,mutate=s=>s;
   try{const site=resolve(dir,'site'),child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','root-full'],{cwd:root,env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_ROOT_SITE:site},stdout:'inherit',stderr:'inherit'});expect(await child.exited).toBe(0);const table=JSON.parse(readFileSync(resolve(site,'routes.json'),'utf8'));const{documentFor}=await import('./routes-publication.mjs');
-    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:req=>{const u=new URL(req.url),row=(u.pathname.startsWith('/assets/')||u.pathname.endsWith('.js'))?{document:u.pathname.slice(1)}:documentFor(table,u.pathname+u.search);const content=readFileSync(resolve(site,row.document),'utf8');return new Response(/\.(html|js)$/.test(row.document)?mutate(content):content,{status:row.status??200,headers:{'content-type':row.document.endsWith('.svg')?'image/svg+xml':row.document.endsWith('.js')?'application/javascript':'text/html'}})}});browser=await cdpBrowser();
-    async function compare(change=s=>s){mutate=change;const{targetId,sessionId}=await browser.page(),call=(m,p)=>browser.cdp.send(m,p,sessionId),evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};try{
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:req=>{const u=new URL(req.url),row=(u.pathname.startsWith('/assets/')||u.pathname.endsWith('.js'))?{document:u.pathname.slice(1)}:documentFor(table,u.pathname+u.search);const content=readFileSync(resolve(site,row.document),'utf8');return new Response(/\.(html|js)$/.test(row.document)?mutate(content,'/'+row.document):content,{status:row.status??200,headers:{'cache-control':'no-store','content-type':row.document.endsWith('.svg')?'image/svg+xml':row.document.endsWith('.js')?'application/javascript':'text/html'}})}});browser=await cdpBrowser();
+    async function compare(change){mutate=seededPublication(site,change);const{targetId,sessionId}=await browser.page(),call=(m,p)=>browser.cdp.send(m,p,sessionId),evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};try{
       await call('Page.enable');await call('Page.addScriptToEvaluateOnNewDocument',{source:'self.failures=[];addEventListener("error",e=>failures.push(e.message));'});await call('Page.navigate',{url:new URL('/counter',server.url).href});await fixtureReady({evaluate},'root fragment entry',"document.readyState==='complete'&&!!document.querySelector('[data-testid=counter-increment]')?.onclick");await evaluate('self.fragmentDocument="retained"');
       const click=async id=>{const point=await evaluate(`(()=>{const n=document.querySelector('[data-testid=${id}]');n.scrollIntoView({block:'center'});const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});};
       await click('nav-docs');await fixtureReady({evaluate},'documentation route',"location.pathname==='/docs'&&!!document.querySelector('[data-testid=article-repeat-link]')");expect(await evaluate('fragmentDocument')).toBe('retained');expect(await evaluate("document.querySelector('[data-testid=article-repeat-link]').getAttribute('href')")).toBe('/docs#repeat');await click('article-repeat-link');await fixtureReady({evaluate},'native fragment',"location.hash==='#repeat'");await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');expect(await evaluate('scrollY')).toBeGreaterThan(1000);expect(await evaluate('failures')).toEqual([]);
@@ -265,9 +337,9 @@ test('the complete root journey matches runner checkpoints and native cold heads
   const virtual=`let now=0,serial=0;self.queue=new Map();const stale=[];self.exactClock={now:()=>now,set:(f,d)=>{const id=++serial;queue.set(id,{f,at:now+d});return id},clear:id=>{if(queue.has(id))stale.push(queue.get(id));queue.delete(id)}};self.advance=at=>{let n=0;for(;;){if(n++>1000)throw Error('deadline loop');const next=[...queue].filter(([,x])=>x.at<=at).sort((a,b)=>a[1].at-b[1].at||a[0]-b[0])[0];if(!next)break;now=next[1].at;queue.delete(next[0]);next[1].f()}now=at};self.staleFire=()=>{for(const t of stale.splice(0))t.f()};self.errors=[];addEventListener('error',e=>errors.push(e.message));`;
   try{
     const site=resolve(dir,'site'),child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','root-full','fixture_root_publishes_against_its_bar'],{cwd:root,env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_ROOT_SITE:site},stdout:'inherit',stderr:'inherit'});expect(await child.exited).toBe(0);const data=JSON.parse(readFileSync(resolve(site,'reading.json'),'utf8')),table=JSON.parse(readFileSync(resolve(site,'routes.json'),'utf8'));const{documentFor}=await import('./routes-publication.mjs');
-    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:req=>{const u=new URL(req.url),row=(u.pathname.startsWith('/assets/')||u.pathname.endsWith('.js'))?{document:u.pathname.slice(1)}:documentFor(table,u.pathname+u.search),content=readFileSync(resolve(site,row.document),'utf8');return new Response(/\.(html|js)$/.test(row.document)?mutate(content):content,{status:row.status??200,headers:{'content-type':row.document.endsWith('.svg')?'image/svg+xml':row.document.endsWith('.js')?'application/javascript':'text/html'}})}});browser=await cdpBrowser();
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:req=>{const u=new URL(req.url),row=(u.pathname.startsWith('/assets/')||u.pathname.endsWith('.js'))?{document:u.pathname.slice(1)}:documentFor(table,u.pathname+u.search),content=readFileSync(resolve(site,row.document),'utf8');return new Response(/\.(html|js)$/.test(row.document)?mutate(content,'/'+row.document):content,{status:row.status??200,headers:{'cache-control':'no-store','content-type':row.document.endsWith('.svg')?'image/svg+xml':row.document.endsWith('.js')?'application/javascript':'text/html'}})}});browser=await cdpBrowser();
     async function page(injected,run){const{targetId,sessionId}=await browser.page(),call=(m,p)=>browser.cdp.send(m,p,sessionId),evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};try{await call('Page.enable');if(injected)await call('Page.addScriptToEvaluateOnNewDocument',{source:injected});await run({call,evaluate});}finally{await browser.cdp.send('Target.closeTarget',{targetId});}}
-    async function compare(change=s=>s){mutate=change;await page(virtual,async p=>{
+    async function compare(change){mutate=seededPublication(site,change);await page(virtual,async p=>{
       await p.call('Page.navigate',{url:server.url.href});
       const click=async selector=>{const point=await p.evaluate(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)throw Error('missing input '+${JSON.stringify(selector)});n.scrollIntoView({block:'center'});const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await p.call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});};
       for(const [index,f]of data.frames.entries()){
@@ -289,7 +361,7 @@ test('the complete root journey matches runner checkpoints and native cold heads
     });}
     expect(data.frames.length).toBe(35);await compare();
     for(const[name,from,to]of [['computed router top','l0.stack.at(-1)','routeTop()'],['email selection API',"&&node.selectionStart!==null",''],['closed interval owner','if(k!==t.k)','if(k!==null&&k!==t.k)'],['scalar assignment','write(1,finite((s1+1)','write(1,finite((s1+2)'],['cold slot handoff','Object.hasOwn(regionState.slots,1)','false']]){const source=dataSources(site),seed=s=>s.replaceAll(from,to);expect(seed(source),name+' applies').not.toBe(source);await expect(compare(seed),name+' is refused').rejects.toThrow();console.info('root journey seed refused: '+name);}
-    async function submitHandoff(change=s=>s){mutate=change;await page('',async p=>{
+    async function submitHandoff(change){mutate=seededPublication(site,change);await page('',async p=>{
       await p.call('Page.navigate',{url:new URL('/form',server.url).href});
       await fixtureReady(p,'cold form submit',"!!document.querySelector('[data-testid=reply-address]')?._submitRun");
       await p.evaluate("document.querySelector('[data-testid=nav-counter]').click();true");
@@ -309,14 +381,15 @@ test('the complete root journey matches runner checkpoints and native cold heads
     console.info('root submit retirement seed refused');
     // /products loads the request-chunk kernel; back on /form it adopts the
     // cold document, and each typed key must stay in the field.
-    async function returnedForm(change=s=>s){mutate=change;let read;await page('self.errors=[];addEventListener("error",e=>errors.push(e.message));',async p=>{
+    async function returnedForm(change){mutate=seededPublication(site,change);let read;await page(`(${countDoors.toString()})();self.errors=[];addEventListener("error",e=>errors.push(e.message));`,async p=>{
       await p.call('Page.navigate',{url:new URL('/form',server.url).href});
-      await fixtureReady(p,'release form',"!!document.querySelector('[data-testid=reply-address]')?._submitRun");
-      await p.evaluate("document.querySelector('[data-testid=nav-products]').click();true");
-      await fixtureReady(p,'products with the kernel',"location.pathname==='/products'&&performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname.startsWith('/regions/'))");
+      await fixtureReady(p,'release form',"self.doors>0&&!!document.querySelector('[data-testid=reply-address]')?._submitRun");
+      await p.evaluate("self.formDocument=true;document.querySelector('[data-testid=nav-products]').click();true");
+      await fixtureReady(p,'products with the kernel',"location.pathname==='/products'&&!!document.querySelector('[data-testid=product-list]')");
       await p.evaluate("document.querySelector('[data-testid=nav-form]').click();true");
       await fixtureReady(p,'form by its link',"location.pathname==='/form'&&!!document.querySelector('[data-testid=reply-address]')?._submitRun");
       const field="document.querySelector('[data-testid=reply-address]')",frames='new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
+      expect(await p.evaluate('self.formDocument'),'the kernel keeps the cold document').toBe(true);
       await p.evaluate(field+'.focus()');read=[];
       for(const text of ['a','b']){await p.call('Input.insertText',{text});await p.evaluate(frames);read.push(await p.evaluate(field+'.value'));}
       read.push(await p.evaluate('errors'));

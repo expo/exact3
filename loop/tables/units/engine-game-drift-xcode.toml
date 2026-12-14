@@ -1,0 +1,22 @@
+check = """
+set -eu
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-drift --example drift_preview
+project=game/fixtures/drift/examples/uikit/DriftPreview.xcodeproj
+derived=target/drift-xcode
+xcodebuild -project "$project" -scheme DriftPreview -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO build
+phone=${EXACT_TEST_BOOTED_SIMULATOR:-}
+if [ -z "$phone" ]; then
+    pin=apple/tool/simulator-pin.json
+    phone=$(xcrun simctl create "Drift preview $$" "$(plutil -extract device_type raw -o - "$pin")" "$(plutil -extract runtime raw -o - "$pin")")
+    trap 'xcrun simctl delete "$phone"' EXIT
+fi
+xcodebuild -project "$project" -scheme DriftPreview -destination "id=$phone" -derivedDataPath "$derived" -parallel-testing-enabled NO test
+"""
+builds = "Xcode runs Cargo for the selected SDK and builds the Drift app and UI test."
+exclusive = ["build-directory", "simulator"]
+gate = false
+platform = "macos"
+simulator_slots = 1
+requires = ["xcrun --find xcodebuild", "xcrun --sdk iphoneos --show-sdk-path", "xcrun --sdk iphonesimulator --show-sdk-path"]
+paths = ["game/fixtures/drift", "game/session", "game/core", "game/2d", "game/Cargo.toml", "game/Cargo.lock", "rust-toolchain.toml", "apple/tool/simulator-pin.json"]
+reason = "Compare paused and resumed worlds, link the unsigned device app and visit the map picker on a simulator."

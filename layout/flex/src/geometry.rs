@@ -387,6 +387,20 @@ pub(crate) fn align(s: &BoxStyle, item: &BoxStyle) -> AlignItems {
     }
 }
 
+/// Resolve cross-axis alignment, including whether the line stretches the
+/// item. An automatic cross margin takes precedence over stretching.
+pub fn cross_alignment(parent: &BoxStyle, item: &BoxStyle, cross: usize) -> (AlignItems, bool) {
+    let alignment = align(parent, item);
+    let stretches = matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
+        && item.size[cross] == LengthValue::Auto
+        && item.flex_item_keywords.preferred(cross).is_none()
+        && axis_sides(cross, item.writing)
+            .iter()
+            .all(|&i| item.margin[i] != LengthValue::Auto);
+    // Explicit stretch fills the flex line regardless of self-alignment.
+    (alignment, stretches || item.size[cross].is_stretch())
+}
+
 pub(crate) fn solver(s: &BoxStyle) -> Solver {
     match s.display {
         Display::Flex | Display::InlineFlex => Solver::Flex,

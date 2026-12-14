@@ -27,6 +27,7 @@ pub struct TerminalNodeMeta {
     pub markup_markdown: bool,
     pub has_press: bool,
     pub has_key: bool,
+    pub negative_tab_index: bool,
     pub border_style: [u8; 4],
     pub opacity: f32,
     pub text_decoration_line: u8,
@@ -50,6 +51,13 @@ fn carried_str(row: &exact_core::scene_delta::TextNode, prop: PropId) -> Option<
         exact_core::scene_delta::columns::Value::Str(s) => s.try_string().ok(),
         _ => None,
     }
+}
+
+fn negative_tab_index(row: &exact_core::scene_delta::TextNode) -> bool {
+    row.properties.carried().is_some_and(|set| {
+        matches!(set.get(PropId::TabIndex as u16),
+            Some(exact_core::scene_delta::columns::Value::Int(index)) if *index < 0)
+    })
 }
 
 fn carried_bool(row: &exact_core::scene_delta::TextNode, prop: PropId) -> bool {
@@ -134,7 +142,7 @@ where
             return Ok(Some((rev, companion)));
         }
         #[cfg(not(exact_native))]
-        if was_ready && previous.is_some_and(|prev| self.has_terminal_opacity_change(prev)) {
+        if was_ready && previous.is_some_and(|prev| self.has_terminal_metadata_change(prev)) {
             let roots = self
                 .view
                 .last
@@ -153,7 +161,7 @@ where
     }
 
     #[cfg(not(exact_native))]
-    fn has_terminal_opacity_change(&self, previous: &TerminalCompanion) -> bool {
+    fn has_terminal_metadata_change(&self, previous: &TerminalCompanion) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
         };
@@ -171,6 +179,9 @@ where
             let Some(prev) = previous.nodes.get(&node_num) else {
                 continue;
             };
+            if negative_tab_index(row) != prev.negative_tab_index {
+                return true;
+            }
             let Some((_, site)) = self.view.sites.site(session.core(), row.id) else {
                 continue;
             };
@@ -195,7 +206,25 @@ where
         if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
             for cmd in core::mem::take(&mut self.window.pending_host_commands) {
                 match cmd {
-                    crate::state::PendingHostCommand::FocusId(id) => {
+                    // The terminal collects its own scroll commands.
+                    crate::state::PendingHostCommand::Share(_)
+                    | crate::state::PendingHostCommand::RevealInsets(..)
+                    | crate::state::PendingHostCommand::ScrollBy(..)
+                    | crate::state::PendingHostCommand::Reveal(..) => continue,
+                    crate::state::PendingHostCommand::FocusWindow => {
+                        out.push(("focus".into(), Vec::new()));
+                    }
+                    crate::state::PendingHostCommand::HideWindow => {
+                        out.push(("hideWindow".into(), Vec::new()));
+                    }
+                    crate::state::PendingHostCommand::ExitFullscreen => {
+                        out.push(("exitFullscreen".into(), Vec::new()));
+                    }
+                    crate::state::PendingHostCommand::SetWindowOpacity(bits) => {
+                        let value = exact_plan::Value::Number(f32::from_bits(bits).into());
+                        out.push(("setWindowOpacity".into(), alloc::vec![value]));
+                    }
+                    crate::state::PendingHostCommand::Focus(id) => {
                         out.push(("focus".into(), alloc::vec![exact_plan::Value::str(&id)]));
                     }
                     crate::state::PendingHostCommand::Blur => {
@@ -271,6 +300,7 @@ where
             return Ok(false);
         };
         let cmds_before = session.commands().len();
+        let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
         let changed = session
@@ -293,6 +323,7 @@ where
             );
         }
         let acted = !changed.is_empty()
+            || session.root_font_preference() != font_before
             || session.commands().len() > cmds_before
             || session.open_modals().map(<[String]>::to_vec) != modals_before
             || session.queued_terminal_work_count() > work_before;
@@ -429,6 +460,7 @@ where
                 .ok()
                 .flatten();
             meta.aria_keyshortcuts = carried_str(&row, PropId::AccessibilityKeyShortcuts);
+            meta.negative_tab_index = negative_tab_index(&row);
             meta.aria_busy = carried_bool(&row, PropId::AccessibilityBusy);
             meta.markup_markdown = carried_str(&row, PropId::Markup)
                 .is_some_and(|m| m.eq_ignore_ascii_case("markdown"));

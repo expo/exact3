@@ -1270,6 +1270,7 @@ struct LitWall(
     Option<([PipelineId; 3], GeometryId, GeometryId)>,
     bool,
     &'static str,
+    [bool; 2],
 );
 
 impl Producer for LitWall {
@@ -1303,12 +1304,14 @@ impl Producer for LitWall {
             None,
         );
         let screen = r.geometry(FLAT, quad(1.0), None);
-        let depth = r.pipeline(Pipeline::new(Role::DepthOnly, "v", FLAT));
-        let scene = r.pipeline(
+        let face = |p: Pipeline, front| if front { p.cull_front() } else { p };
+        let depth = r.pipeline(face(Pipeline::new(Role::DepthOnly, "v", FLAT), self.3[0]));
+        let scene = r.pipeline(face(
             Pipeline::new(Role::Color, "v", FLAT)
                 .fragment("red")
                 .linear(),
-        );
+            self.3[1],
+        ));
         let copy = r.pipeline(
             Pipeline::new(Role::Color, "v", FLAT)
                 .fragment("copy")
@@ -1367,13 +1370,14 @@ fn lit_wall_scheduled(
     omit_prepass_wall: bool,
     schedule: impl FnOnce(PassTarget, ScheduledPass, ScheduledPass) -> Vec<ScheduledPass>,
 ) -> Frame {
-    lit_wall_coverage(samples, omit_prepass_wall, "", schedule)
+    lit_wall_coverage(samples, omit_prepass_wall, "", [false; 2], schedule)
 }
 
 fn lit_wall_coverage(
     samples: SampleCount,
     omit_prepass_wall: bool,
     coverage: &'static str,
+    front: [bool; 2],
     schedule: impl FnOnce(PassTarget, ScheduledPass, ScheduledPass) -> Vec<ScheduledPass>,
 ) -> Frame {
     use exact_game_2d::{Atlas, Sprites};
@@ -1386,7 +1390,7 @@ fn lit_wall_coverage(
     });
     let mut renderer = Renderer::for_post(Capabilities::default(), 1, 1);
     renderer.add(Sprites::new(Atlas::flat(2, 5, &[[0, 0, 255, 255]; 5])));
-    renderer.add(LitWall(None, omit_prepass_wall, coverage));
+    renderer.add(LitWall(None, omit_prepass_wall, coverage, front));
     renderer.msaa(samples);
     renderer.advance(&mut sim, &mut [&mut view], 0, &settings());
     let scene = PassTarget::Linear("post.scene", size);

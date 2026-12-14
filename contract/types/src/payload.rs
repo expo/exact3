@@ -10,7 +10,7 @@ use contract_syntax::Expr;
 
 /// Every DOM/host event handler attribute recognized across `contract-types`,
 /// `contract-analyze`, and `contract-lower` (`LLP 1223.002` D4, `P15`).
-pub const HANDLERS: [&str; 89] = [
+pub const HANDLERS: [&str; 94] = [
     "press",
     "change",
     "input",
@@ -68,7 +68,10 @@ pub const HANDLERS: [&str; 89] = [
     // record.
     "drop",
     "dragenter",
+    "dragover",
     "dragleave",
+    "dragstart",
+    "dragend",
     // A press on an inline atom of a Markdown text or field (LLP 1045.000
     // D7); it may hand its action an `AtomEvent`.
     "atompress",
@@ -87,6 +90,7 @@ pub const HANDLERS: [&str; 89] = [
     "pan",
     // A pan that began ended (LLP 1057 §10.6 phase 2): release velocity.
     "panrelease",
+    "pancancel",
     "loadedmetadata",
     "durationchange",
     "fullscreenchange",
@@ -134,6 +138,7 @@ pub const HANDLERS: [&str; 89] = [
     "userpromptopened",
     "detentrelease",
     "longpress",
+    "keyboardgeometrychange",
     "heightrelease",
     "transformgeometry",
     "transformrelease",

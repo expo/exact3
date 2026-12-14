@@ -1,6 +1,6 @@
 //! Source snapshots and the declaration a selection follows (LLP 1172.020 E7).
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_session_host::selection::{Identity, Place, SourceIdentity, StaleSelection};
+use exact_session_host::selection::{Found, Identity, Place, SourceIdentity, StaleSelection};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -329,6 +329,37 @@ impl Sources {
             keys,
             anchor,
         })
+    }
+
+    /// Bind a hosted selection to the declaration and caller in its published sources.
+    pub fn mounted_identity(&self, found: &Found) -> Result<Identity, String> {
+        let keys = found
+            .node
+            .keys
+            .clone()
+            .ok_or("the node has no row keys; reopen the page")?;
+        let mut identity = self
+            .identity(found.place(), keys, found.node.test_id.as_deref())
+            .ok_or("the declaration's source is absent; reopen the app")?;
+        if found.node.use_id != found.site.instance.as_ref().map(|call| call.use_id) {
+            return Err("the mounted caller changed; select the element again".into());
+        }
+        if let Some(call) = &found.site.instance {
+            let place = Place {
+                file: call
+                    .file
+                    .clone()
+                    .ok_or("the caller has no source file; reopen the app")?,
+                start: call.source.start,
+                end: call.source.end,
+            };
+            identity.use_id = Some(call.use_id);
+            identity.call = Some(
+                self.caller(place)
+                    .ok_or("the caller's source is absent; reopen the app")?,
+            );
+        }
+        Ok(identity)
     }
 
     pub(crate) fn caller(&self, place: Place) -> Option<SourceIdentity> {

@@ -1,0 +1,20 @@
+component Score:
+  state home = 0
+  state away = 0
+  action homePoint:
+    home = home + 1
+  action awayPoint:
+    away = away + 1
+  action clear:
+    home = 0
+    away = 0
+  view:
+    column height="100%" align-items="center" justify-content="center" gap=60:
+      text `Home ${home}   Away ${away}` font-size="2rem"
+      row gap=40:
+        button width="9rem" height="3rem" press=homePoint aria-label="Add home point":
+          text "Home +1"
+        button width="9rem" height="3rem" press=awayPoint aria-label="Add away point":
+          text "Away +1"
+      button width="19rem" height="3rem" press=clear disabled=(home == 0 && away == 0):
+        text "Reset"

@@ -20,11 +20,13 @@ pub(crate) const TABPANEL_COVERING_CSS: &str = concat!(
 pub(crate) const DOCUMENT_END: &str = "</body></html>";
 
 pub(crate) fn plan_has_tabpanel(plan: &crate::plan::Plan) -> bool {
-    plan.nodes.iter().enumerate().any(|(site, _)| {
-        crate::projection::props::literal(plan, site, exact_kernel_style::PropId::AccessibilityRole)
-            .as_deref()
-            == Some("tabpanel")
-    })
+    (0..plan.nodes.len()).any(|site| is_tabpanel(plan, site))
+}
+
+pub(crate) fn is_tabpanel(plan: &crate::plan::Plan, site: usize) -> bool {
+    crate::projection::props::literal(plan, site, exact_kernel_style::PropId::AccessibilityRole)
+        .as_deref()
+        == Some("tabpanel")
 }
 
 pub(crate) fn covering_css(tabpanel: bool) -> &'static str {
@@ -99,7 +101,7 @@ pub(crate) fn open_document(
             )
         })
         .collect();
-    format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\"><link rel=\"icon\" href=\"data:,\">{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{description}{}</head><body{mode}>{markup}{launch}{scripts}", escape(lang), escape(title), page.scheme_head)
+    format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\"><link rel=\"icon\" href=\"data:,\">{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{description}{}</head><body{mode}>{markup}{launch}{scripts}", escape(lang), escape(title), page.host_head)
 }
 
 #[cfg(test)]

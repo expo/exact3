@@ -5,6 +5,10 @@ import UIKit
 
 final class VectorCatalogue {
   private(set) var records: [UInt32: VectorRecord] = [:]
+  private(set) var templates: [String: VectorRecord] = [:]
+  #if canImport(UIKit) && IMAGES
+    fileprivate lazy var templateCache = NSCache<NSString, UIImage>()
+  #endif
   #if VECTOR_ACCEPTANCE
     private(set) var decodes = 0
   #endif
@@ -36,6 +40,26 @@ final class VectorCatalogue {
       #if VECTOR_ACCEPTANCE
         decodes += 1
       #endif
+    }
+    if at < data.count {
+      let entries = try word()
+      guard entries > 0 else { throw VectorRecordError.truncated }
+      for _ in 0..<entries {
+        let size = Int(try word())
+        guard size > 0, at + size <= data.count,
+          let name = String(data: data[at..<at + size], encoding: .utf8),
+          templates[name] == nil
+        else { throw VectorRecordError.truncated }
+        at += size
+        let length = Int(try word())
+        guard at + length <= data.count else { throw VectorRecordError.truncated }
+        let (record, end) = try VectorRecord.decode(data, range: at..<at + length)
+        guard end == at + length, record.rows.isEmpty, !record.nodes.isEmpty,
+          record.nodes.allSatisfy({ $0.shape != nil && $0.parent == nil && $0.transform == nil })
+        else { throw VectorRecordError.truncated }
+        templates[name] = record
+        at = end
+      }
     }
     guard at == data.count else { throw VectorRecordError.truncated }
   }
@@ -76,6 +100,32 @@ final class SceneVectorView: UIView {
     paints = []
   }
 }
+#if IMAGES
+  extension VectorCatalogue {
+    @MainActor func templateImage(_ key: String, points: CGFloat, scale: CGFloat) -> UIImage? {
+      guard let record = templates[key], let bounds = record.viewBox else { return nil }
+      let pixels = max(1, min(2048, ceil(points * scale)))
+      let cacheKey = "\(pixels)/\(scale)/\(key)" as NSString
+      if let image = templateCache.object(forKey: cacheKey) { return image }
+      let factor = pixels / (scale * max(bounds.width, bounds.height))
+      let size = CGSize(width: bounds.width * factor, height: bounds.height * factor)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = scale
+      let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+        let context = renderer.cgContext
+        context.concatenate(record.viewBoxTransform(size))
+        for node in record.nodes {
+          guard let shape = node.shape else { continue }
+          context.addPath(shape.path)
+          context.fillPath(using: shape.evenOdd ? .evenOdd : .winding)
+        }
+      }.withRenderingMode(.alwaysTemplate)
+      templateCache.totalCostLimit = 4 * 1024 * 1024
+      templateCache.setObject(image, forKey: cacheKey, cost: Int(pixels * pixels) * 4)
+      return image
+    }
+  }
+#endif
 extension SessionView {
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {
     (view as? SceneVectorView)?.resetRecycledVector()

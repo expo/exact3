@@ -29,6 +29,7 @@ fn name(helper: Helper) -> Option<&'static str> {
         Helper::Range => "$range",
         Helper::Time => "$time",
         Helper::Sort => "$sort",
+        Helper::EscapeHtml => "$escapeHtml",
         Helper::Data => "$dataValue",
         Helper::StringExtent
         | Helper::CheckedConcat
@@ -53,6 +54,7 @@ fn generated_dataset_expressions_carry_their_helpers() {
                 Helper::Fixed => "count.toFixed(2)",
                 Helper::Range => "range(count).length",
                 Helper::Time => r#"formatTime(count, 60, "short")"#,
+                Helper::EscapeHtml => "escapeHtml(slug)",
                 Helper::Sort => "sortBy([count, 1], x => x).length",
                 Helper::Data => "slug",
                 Helper::StringExtent

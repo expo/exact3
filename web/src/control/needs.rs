@@ -26,6 +26,8 @@ pub(crate) struct ControlSource {
 pub(crate) struct Needs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input: Option<admission::Decision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) early_input_source: Option<exact_diag::Range>,
     controls: Vec<(usize, Vec<&'static str>)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) control_sources: Vec<ControlSource>,
@@ -68,11 +70,10 @@ pub(super) fn editable(plan: &Plan, site: usize) -> bool {
 /// Model parts selected by each managed control and their per-document union.
 pub(crate) fn needs(plan: &Plan, map: &contract::SourceMap, app: &Path) -> Needs {
     let turns = crate::projection::nodes::turns(plan);
+    let verdict = admission::for_plan(plan);
     let mut needs = Needs {
-        early_input: {
-            let verdict = admission::for_plan(plan);
-            (plan.router.is_some() || verdict.interactive).then_some(verdict.decision)
-        },
+        early_input: (plan.router.is_some() || verdict.interactive).then_some(verdict.decision),
+        early_input_source: verdict.location(plan, map, app),
         ..Needs::default()
     };
     for (site, node) in plan.nodes.iter().enumerate() {

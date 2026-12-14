@@ -2,6 +2,7 @@ function publicPath(path){
   return !path.some(key=>privateKey.test(key));
 }
 const captures=new Map();
+/*continuation{*/if(regionState.depart?.paths)captures.set(regionState.depart.key,regionState.depart.paths);/*}else{*//*}continuation*/
 function savePaths(fields){
   const key=historyEntry().key,prior=captures.get(key);
   captures.set(key,{...prior,...fields});

@@ -9,43 +9,72 @@ use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::StyleId;
 
-/// LLP 1021 §5.3 and LLP 1133.025 D4, D5: a button's place in the Mac's
-/// menu bar, as one menu id; `dock` beside it or alone files it in the Dock
-/// menu too; `status` alone presents it as the app's status item, which
-/// takes the button's place and so joins no menu.
+/// LLP 1253.001 D1. Spaces inside a menu title belong to that title.
 pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerError> {
-    const MENUS: &[&str] = &[
-        "about", "app", "file", "edit", "view", "go", "window", "help", "none",
-    ];
-    let ids: Vec<&str> = match &attr.value {
-        Expr::Str(value, _) if tag == "button" => value.split_whitespace().collect(),
-        _ => Vec::new(),
+    let invalid = || {
+        err(
+            "lower-menu-placement",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone",
+            attr.span,
+        )
     };
-    let known = |id: &&str| MENUS.contains(id) || matches!(*id, "status" | "dock");
-    if ids.is_empty() || !ids.iter().all(known) {
-        return err(
-            "lower-menu-placement",
-            "`-exact-menu` belongs to a button and takes a literal about, app, file, edit, view, go, window, help or none, `dock` beside one of them or alone, or `status` alone",
-            attr.span,
-        );
+    let Expr::Str(value, _) = &attr.value else {
+        return invalid();
+    };
+    let mut rest = value.trim();
+    if tag != "button" || rest.is_empty() {
+        return invalid();
     }
-    if ids.contains(&"status") && ids.len() > 1 {
-        return err(
-            "lower-menu-status",
-            "`-exact-menu=\"status\"` stands alone: the status item takes the button's place, so it joins no menu (LLP 1133.025 D4)",
-            attr.span,
-        );
+    if rest == "status" {
+        return Ok(());
     }
-    let menus = ids.iter().filter(|id| MENUS.contains(id)).count();
-    let docks = ids.iter().filter(|id| **id == "dock").count();
-    if menus > 1 || docks > 1 {
-        return err(
-            "lower-menu-placement",
-            "`-exact-menu` names one menu, and `dock` at most once beside it",
-            attr.span,
-        );
+    let mut destination = None;
+    let mut dock = false;
+    let mut separator = false;
+    while !rest.is_empty() {
+        let end = if rest.starts_with("menu(") {
+            let Some(close) = rest.find(')') else {
+                return invalid();
+            };
+            close + 1
+        } else {
+            rest.find(char::is_whitespace).unwrap_or(rest.len())
+        };
+        let (id, tail) = rest.split_at(end);
+        if !tail.is_empty() && !tail.starts_with(char::is_whitespace) {
+            return invalid();
+        }
+        rest = tail.trim_start();
+        match id {
+            "status" => return err(
+                "lower-menu-status",
+                "`-exact-menu=\"status\"` stands alone because a status item takes the button's place (LLP 1133.025 D4)",
+                attr.span,
+            ),
+            "dock" if !dock => dock = true,
+            "separator" if !separator => separator = true,
+            _ if destination.is_none() && menu_destination(id) => destination = Some(id),
+            _ => return invalid(),
+        }
+    }
+    if separator && matches!(destination, None | Some("none")) {
+        return invalid();
     }
     Ok(())
+}
+
+fn menu_destination(id: &str) -> bool {
+    const STANDARD: &[&str] = &[
+        "about", "app", "file", "edit", "view", "go", "window", "help", "none",
+    ];
+    let Some(title) = id.strip_prefix("menu(").and_then(|s| s.strip_suffix(')')) else {
+        return STANDARD.contains(&id);
+    };
+    !title.is_empty()
+        && title == title.trim()
+        && !title.contains('(')
+        && !title.contains(char::is_control)
+        && !STANDARD.iter().any(|name| name.eq_ignore_ascii_case(title))
 }
 
 /// LLP 1021 §5.3: a root's bounded opt-out from the Mac's standard items.

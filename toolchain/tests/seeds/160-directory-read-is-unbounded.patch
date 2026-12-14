@@ -4,10 +4,8 @@
 # platform: linux
 --- a/toolchain/src/fetch.rs
 +++ b/toolchain/src/fetch.rs
-@@ -169,5 +169,5 @@
-     ) -> Result<Vec<u8>> {
+@@ -185,3 +185,3 @@
          let root = self.root.clone();
 -        self.deadline.run(object, move || read(&root))
 +        read(&root)
      }
- }

@@ -22,6 +22,29 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 #[test]
+fn an_unclosed_condition_cannot_release_a_refresh() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, ResourcesId};
+
+    let source = include_str!("../../apps/web-fixture/requests/resource.contract")
+        .replace("  view:", "  action again:\n    retry answer\n  view:");
+    let mut builder = PlanBuilder::from_plan(contract::compile(&source).unwrap());
+    let mut body = Asm::new();
+    let done = body.label();
+    let resource = ResourcesId(0);
+    body.failed_resource(resource)
+        .jump_if_false(done)
+        .refresh(resource)
+        .place(done);
+    let code = builder.code(body);
+    let mut plan = builder.finish().unwrap();
+    plan.actions[0].body = code;
+    assert_eq!(
+        super::expr::expr(&crate::plan::Plan::new(&plan), code).unwrap_err(),
+        "unclosed resource branch"
+    );
+}
+
+#[test]
 fn lexical_concat_checks_at_most_one_pass_over_the_operands() {
     use super::expr::{Helper, Helpers};
     let helper = Helpers::default()
@@ -108,7 +131,7 @@ fn interpolated_lengths_check_each_reachable_string_once() {
             .unwrap()
             .expr;
         let mut scope = super::expr::Scope::default();
-        scope.dimension_strings = true;
+        scope.string_choices = true;
         let mut values = Vec::new();
         super::expr::finite(&plan, code, &scope, &mut |value| {
             let text = value.as_str().unwrap();
@@ -155,7 +178,7 @@ fn interpolated_lengths_check_each_reachable_string_once() {
 
 #[test]
 fn interpolated_lengths_work_with_derive_cache_enabled() {
-    // LLP 1243.001 D2: `Opcode::Concat` under `dimension_strings` must unfold
+    // LLP 1243.001 D2: `Opcode::Concat` under `string_choices` must unfold
     // lazy derives so `calc(10px${part0})` keeps working when `derive_cache` is on.
     let source = "\
 component Lengths
@@ -180,7 +203,7 @@ component Lengths
         .unwrap()
         .expr;
     let mut scope = super::expr::Scope::default();
-    scope.dimension_strings = true;
+    scope.string_choices = true;
     let mut values = Vec::new();
     let (js, _) = super::expr::finite(&plan, code, &scope, &mut |value| {
         let text = value.as_str().unwrap();
@@ -448,6 +471,7 @@ const CASES: &[(Of, Ty, &str)] = &[
     (O(Opcode::Map), Ty::L, "r.tags.map(t => r.ns.filter(x => x > t.n).map(x => (x + t.n).toString()).join(\"+\"))"),
     (F(Stdlib::First), Ty::Ot, "first(r.tags.filter(t => t.n > 0 && t.name != r.id))"),
     (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
+    (F(Stdlib::EscapeHtml), Ty::S, r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -808,6 +832,12 @@ pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
         "text:((((v[0]+\":\")",
     ),
     (
+        "a quoted attribute that leaves apostrophes unescaped",
+        r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#,
+        "'&#39;'",
+        r#""'""#,
+    ),
+    (
         "a function that rounds where the runner truncates",
         "r.ns.at(1.7)",
         ".at(1.7)",
@@ -859,7 +889,7 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
     );
 }
 
-fn helper_rows() -> [(&'static str, &'static str); 8] {
+fn helper_rows() -> [(&'static str, &'static str); 9] {
     use super::expr::Helper::*;
     [
         ("equal", Equal),
@@ -870,6 +900,7 @@ fn helper_rows() -> [(&'static str, &'static str); 8] {
         ("$range", Range),
         ("$time", Time),
         ("$sort", Sort),
+        ("$escapeHtml", EscapeHtml),
     ]
     .map(|(name, helper)| (name, helper.source()))
 }
@@ -969,17 +1000,57 @@ fn bytes(html: &str) -> Vec<String> {
 }
 
 #[test]
+fn page_failure_text_requires_a_scalar_field() {
+    use exact_plan::{
+        asm::{Arg, Asm},
+        builder::PlanBuilder,
+    };
+
+    let plan = contract::compile(
+        r#"component App:
+  resource rows = read(c) pages c: string next p => some(p) limit 2 as shape string
+  view:
+    text rows.length.toString()
+"#,
+    )
+    .unwrap();
+    let mut builder = PlanBuilder::from_plan(plan);
+    for op in [Opcode::FailureResource, Opcode::FailureMoreResource] {
+        // Drop the field read that the compiler requires before converting a failure to text.
+        let [record, code] = [false, true].map(|project| {
+            let mut body = Asm::new();
+            body.op(op, &[Arg::Idx(0)]).simple(Opcode::Unwrap);
+            if project {
+                body.field(0);
+            }
+            body.call(Stdlib::ToString);
+            builder.code(body)
+        });
+        let plan = crate::plan::Plan::new(builder.plan());
+        assert_eq!(
+            crate::expr::expr(&plan, record).unwrap_err(),
+            "resource text needs a scalar projection",
+            "{op:?}"
+        );
+        crate::expr::expr(&plan, code).unwrap();
+    }
+}
+
+#[test]
 fn seeded_first_guard_collector_loses_the_later_guard() {
-    let p = contract::compile(
+    let mut p = contract::compile(
         r#"source rows() -> number:
   url "https://audit.example/rows"
 component App:
+  state rowsForSeed = [1]
   resource values = rows() as shape number else empty()
   view:
     text (performanceNow().toString() + values.toString())
 "#,
     )
     .unwrap();
+    // A mismatched plan offers a list where the checked expression expects a number.
+    p.resources[0].ty = p.slots[0].ty;
     let code = p
         .bindings
         .iter()
@@ -1061,4 +1132,76 @@ fn negative_literals_under_sub_and_neg_are_parenthesized() {
             .js(),
         "(-(-0))"
     );
+}
+
+#[test]
+fn only_state_access_needs_the_page_slot_numbers() {
+    let compiled = contract::compile(
+        r#"component Counter
+  state count = 0
+  action add
+    count = count + 1
+  view
+    column
+      text "Counter"
+      button press=add
+        text `${count}`
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let mut texts = plan
+        .bindings
+        .iter()
+        .filter(|binding| binding.kind == BindingKind::Prop && binding.id == PropId::Text as u16);
+    let label = texts.next().unwrap().expr;
+    let value = texts.next().unwrap().expr;
+    assert_eq!(crate::expr::expr(&plan, label).unwrap(), r#""Counter""#);
+    assert!(plan.facts.slots.get().is_none());
+    assert!(crate::expr::expr(&plan, value).unwrap().contains("s0"));
+    assert_eq!(plan.facts.slots.get().unwrap(), &[0]);
+}
+
+#[test]
+fn slot_numbers_follow_shared_initializers_and_skip_unread_state() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
+    let mut builder = PlanBuilder::new(0, 1);
+    let number = builder.primitive(TypeKind::Number);
+    let zero = builder.constant(&exact_plan::Value::Number(0.0));
+    let seed = builder.slot("seed", number, zero);
+    builder.slot("unused", number, zero);
+    let read = |slot| {
+        let mut asm = Asm::new();
+        asm.load_slot(slot);
+        asm
+    };
+    let initial = builder.code(read(seed));
+    let left = builder.slot("left", number, initial);
+    let right = builder.slot("right", number, initial);
+    let mut total = read(left);
+    total.load_slot(right).simple(Opcode::Add);
+    let body = builder.code(total);
+    builder.derive("total", number, body);
+    let compiled = builder.finish().unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert_eq!(crate::active::reached(&plan), [seed.0, left.0, right.0]);
+}
+
+#[test]
+fn transfer_html_checks_utf8_expansion_before_replacing() {
+    let helper = super::expr::Helper::EscapeHtml.source();
+    let script = r#"
+if ($escapeHtml("峰&😀") !== "峰&amp;😀") throw Error("exact bound");
+if ($escapeHtml('""') !== '&quot;&quot;') throw Error("fast path");
+for (const s of ["峰&😀!", "'''", '&&<']) {
+    let reason;
+    try { $escapeHtml(s); } catch (error) { reason = error.message; }
+    if (reason !== 'StringTooLong') throw Error("expected byte limit");
+}
+"#;
+    let result = std::process::Command::new("bun")
+        .args(["-e", &format!("const $htmlLimit=12;{helper}{script}")])
+        .status()
+        .unwrap();
+    assert!(result.success());
 }

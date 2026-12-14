@@ -14,6 +14,7 @@ pub extern "C" fn lit_frames() -> u32 {
     let mut bytes = Vec::new();
     for frame in frames
         .into_iter()
+        .chain(lit_scene::scaled::comparison())
         .chain(patch::CASES.map(|(r, o)| patch::frame([64, 64], r, o)))
     {
         let frame = exact_gpu_device::encode(&frame);

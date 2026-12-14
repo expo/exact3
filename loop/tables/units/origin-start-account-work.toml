@@ -1,0 +1,8 @@
+check = "cargo test -p exact-origin-start --test start -- --ignored accounts::work:: --test-threads=1"
+gate = false
+platform = "linux"
+package = "exact-origin-start"
+requires = ["command -v strace"]
+paths = ["engine/origin-start", "session/tests/fixtures/origin-notes"]
+
+reason = "Count the file operations needed to open an account and reject the seeds that scan siblings or probe occupied draft names."

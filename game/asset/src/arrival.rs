@@ -496,18 +496,17 @@ impl Arrival {
     fn model_record(&mut self, rows: &[usize], bytes: Vec<u8>) -> Result<(), Missed> {
         let first = self.wanted[rows[0]].entry;
         let refused = |why| (why, first.handle);
-        let mut dependencies = Vec::new();
-        let (size, cells, visits) = match first.kind {
+        let (size, cells, visits, dependencies) = match first.kind {
             crate::Kind::Model => {
                 let m = crate::model::ModelRecord::read(&bytes).map_err(refused)?;
                 let n = m.counts();
                 let shelf = self.shelf.0.borrow();
                 let c = Catalogue::checked(&shelf.catalogue).ok_or(refused(Refused::Unlike))?;
-                dependencies = model_pictures(&m, &c).map_err(refused)?;
                 (
                     [n[0], n[1]],
                     crate::Cells::Grid([n[2], n[3]]),
                     u64::from(n[0]) + u64::from(n[1]),
+                    model_pictures(&m, &c).map_err(refused)?,
                 )
             }
             crate::Kind::ModelPicture => {
@@ -515,7 +514,7 @@ impl Arrival {
                 if first.border != u32::from(p.srgb) || first.keepers != p.encoding as u32 {
                     return Err(refused(Refused::Unlike));
                 }
-                ([p.size; 2], crate::Cells::Grid([p.levels(), 1]), 0)
+                ([p.size; 2], crate::Cells::Grid([p.levels(), 1]), 0, vec![])
             }
             _ => return Err(refused(Refused::Kind)),
         };
@@ -532,9 +531,11 @@ impl Arrival {
             }
         }
         self.visits += visits;
-        for &i in rows {
+        // Only additional handles for the same digest need their own copy.
+        for &i in &rows[1..] {
             self.wanted[i].bytes = Some(bytes.clone());
         }
+        self.wanted[rows[0]].bytes = Some(bytes);
         for entry in dependencies {
             let key = |e: &Entry| (e.kind != crate::Kind::Model, e.handle);
             if let Err(i) = self

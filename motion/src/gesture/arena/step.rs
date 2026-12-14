@@ -192,6 +192,9 @@ impl GestureArena {
                     let old_centroid = self.centroid_of(&prev_bound);
                     let rec = self.recognizers.get_mut(&id).unwrap();
                     rec.bound.insert(key);
+                    if rec.photo_handle && rec.bound.len() == 2 && rec.state == RecState::Possible {
+                        newly_qualified.push(id);
+                    }
                     let bound_copy = rec.bound.clone();
                     let new_centroid = self
                         .centroid_of(&bound_copy)
@@ -249,6 +252,9 @@ impl GestureArena {
                                 *focal = f;
                                 if span >= MIN_PINCH_SPAN {
                                     *anchor_span = Some(span);
+                                    if rec.photo_handle {
+                                        newly_qualified.push(id);
+                                    }
                                 }
                             }
                             tracker.reset();
@@ -327,6 +333,7 @@ impl GestureArena {
             return Ok(out);
         };
         let key = contact.key;
+        let moved = contact.x != sample.x || contact.y != sample.y;
         contact.x = sample.x;
         contact.y = sample.y;
         let candidates = contact.candidates.clone();
@@ -336,6 +343,9 @@ impl GestureArena {
                 self.handle_move(key, sample, &candidates, &mut out);
             }
             PointerPhase::Up => {
+                if moved {
+                    self.handle_move(key, sample, &candidates, &mut out);
+                }
                 self.handle_end(key, sample, &candidates, false, &mut out);
                 self.contacts.remove(&sample.pointer_id);
                 self.prune_retired_contact(key);
@@ -367,6 +377,11 @@ impl GestureArena {
                 continue;
             };
             if rec.state.is_terminal() || rec.retired.contains(&key) || !rec.bound.contains(&key) {
+                continue;
+            }
+            // A lift may carry the last movement of an active gesture.
+            // Recognition must start while the contact is still down.
+            if sample.phase == PointerPhase::Up && !rec.state.is_active() {
                 continue;
             }
             match rec.spec.clone() {

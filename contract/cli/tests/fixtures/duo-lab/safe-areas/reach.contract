@@ -1,0 +1,41 @@
+use Box, Chain, Readout, frameOf, bottomEdge, ownerRaw, safeOf, insetsSaid, near, topOf, bottomOf, pt from "./facts.contract"
+
+// The `reach` screen (LLP 1123 C39, D13): where a box's paint and touches reach past the safe edge it touches. Three
+// boxes stand on the route's content bottom, over the home indicator. The teal one paints a plain colour, so under
+// `auto` its colour runs to the screen's bottom; the orange one says `-exact-safe-area-reach: none` and stops at the
+// safe area's bottom; the indigo one has a border, which `auto` does not reach for, and names `bottom`, so it reaches
+// there all the same. The list above them is a scroller whose native view reaches under the bar to the screen's top, so
+// its accessibility frame is that reached frame. Reach moves no layout and no observation: the three boxes keep one
+// bottom and observe the same.
+
+component ReachScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-reach-probe") as shape Chain
+  resource probe = exactGeometry("sa-reach-probe") as shape Box
+  resource auto = exactGeometry("sa-reach-auto") as shape Box
+  resource stopped = exactGeometry("sa-reach-none") as shape Box
+  resource edges = exactGeometry("sa-reach-edges") as shape Box
+  resource list = exactGeometry("sa-reach-scroll") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  derive safeBottom = allocation.height - bottomOf(raw)
+  view
+    column navigationKey=routeKey navigationScroll="sa-reach-scroll" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-reach"
+      header
+        text "Reach" role="heading" aria-level=1
+      column id="sa-reach-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-reach-probe"
+      scroll id="sa-reach-scroll" flex=1 min-height=0 testId="sa-reach-scroll"
+        column padding=16 gap=4
+          text "Look at the screen's bottom edge: the teal and indigo colours run under the home indicator to the edge; the orange stops above it. This list runs under the bar at the top."
+          Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-reach-raw")
+          Readout(label="The three boxes' bottoms: auto, none, bottom", value=`${pt(bottomEdge(auto))} ${pt(bottomEdge(stopped))} ${pt(bottomEdge(edges))}`, expected=(native ? `${pt(safeBottom)} each, the safe area's bottom: reach moves no layout` : ""), ok=(native ? near(bottomEdge(auto), safeBottom) and near(bottomEdge(stopped), safeBottom) and near(bottomEdge(edges), safeBottom) : true), testId="sa-reach-bottoms")
+          Readout(label="What each observes", value=`${insetsSaid(safeOf(auto))} · ${insetsSaid(safeOf(stopped))} · ${insetsSaid(safeOf(edges))}`, expected=(native ? "the same three times" : ""), ok=(native ? near(bottomOf(safeOf(auto)), bottomOf(safeOf(stopped))) and near(bottomOf(safeOf(edges)), bottomOf(safeOf(stopped))) : true), testId="sa-reach-observed")
+          Readout(label="This list: its laid-out top", value=pt(frameOf(list).y), expected=(native ? `${pt(topOf(raw))}, the bar's bottom; its native view and accessibility frame start at 0` : ""), ok=(native ? near(frameOf(list).y, topOf(raw)) : true), testId="sa-reach-list")
+      // The boxes stand on the route's foot, where they reach; inside the list the list's inset would take the band
+      // exact-accept lower-list-beside-fixed
+      row height=56
+        column id="sa-reach-auto" flex=1 background-color="-exact-system-teal" aria-hidden=true testId="sa-reach-auto"
+        column id="sa-reach-none" flex=1 background-color="-exact-system-orange" -exact-safe-area-reach="none" aria-hidden=true testId="sa-reach-none"
+        column id="sa-reach-edges" flex=1 background-color="-exact-system-indigo" border="2px solid -exact-separator" -exact-safe-area-reach="bottom" aria-hidden=true testId="sa-reach-edges"

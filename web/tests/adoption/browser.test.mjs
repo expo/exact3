@@ -183,7 +183,12 @@ async function runOnce(engine, row, mutate) {
       await page.waitForFunction(wanted => !navigation.transition &&
         location.pathname==='/home' && document.querySelector('[data-testid=route]')?.textContent===wanted,
         turn === 'accepted' ? 'home' : 'start');
-      if (time === 'chunk') expect(origin.counts().chunks).toBeGreaterThan(1);
+      if (time === 'chunk') {
+        expect(origin.counts().chunks).toBeGreaterThan(1);
+        if (turn !== 'accepted') {
+          expect(await page.evaluate(() => navigation.currentEntry.getState() ?? null)).toBeNull();
+        }
+      }
     } else if (time === 'reply') {
       await page.waitForFunction(() => document.querySelector('[data-testid=rows]').textContent==='2');
       expect(origin.counts().chunks).toBe(0);
@@ -289,10 +294,10 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         const arrival = await snapshot();
         await get('delayed').blur();
         expect(edit.hits()).toBe(Number(seeded));
-        // The seed's repeated delivery also replaces the focused draft and moves its caret.
-        const model=seeded?'k!':'k', third=seeded?value+'!':value, selection=seeded?[2,2,'forward']:[0,1,'backward'];
+        // The replay appends its mark after the selected text, preserving the backward range.
+        const model=seeded?'k!':'k', third=seeded?value+'!':value;
         expect([arrival, (await snapshot()).slice(0,5)]).toEqual([
-          [third,third,model,model,'b',true,...selection],[third,third,model,model,'b']]);
+          [third,third,model,model,'b',true,0,1,'backward'],[third,third,model,model,'b']]);
 
       } finally { origin.close(); await page.context().close(); }
     }, 10000);
@@ -390,16 +395,17 @@ for (const engine of ['chromium','firefox']) for (const mode of ['development','
 }
 
 const activationSeeds = [
-  ['discard accepted input','accepted',"drain(verdict!=='Accepted');",'drain(true);','edits'],
-  ['deliver refused input','refused',"drain(verdict!=='Accepted');",'drain(false);','edits'],
-  ['discard another turn','nested','catch(error){putBack(saved);','catch(error){drain(true);putBack(saved);','edits'],
+  ['keep the launch script during adoption','accepted','launchScript.remove();','queueMicrotask(()=>launchScript.remove());','resource'],
+  ['discard accepted input','accepted',"drain(verdict!=='Accepted');",'drain(true);'],
+  ['deliver refused input','refused',"drain(verdict!=='Accepted');",'drain(false);'],
+  ['discard another turn','nested','catch(error){putBack(saved);','catch(error){drain(true);putBack(saved);'],
 ];
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
-  for (const [name,turn,needle,replacement,field] of activationSeeds) test([engine,mode,'seed',name].join('/'), async () => {
+  for (const [name,turn,needle,replacement,kind='routed'] of activationSeeds) test([engine,mode,'seed',name].join('/'), async () => {
     const edit = editSource(needle, replacement);
-    const failures = await run(engine,{kind:'routed',mode,time:'script',action:'type',turn,history:'none'},edit.apply);
+    const failures = await run(engine,{kind,mode,time:'script',action:'type',turn,history:'none'},edit.apply);
     expect(edit.hits()).toBe(1);
-    expect(failures.map(f=>f.name)).toContain(field);
+    expect(failures.map(f=>f.name)).toContain('edits');
     if (engine === 'firefox' && name === 'deliver refused input') console.info(`seed refused: deliver refused input :: edits were delivered after refusal (${mode})`);
   });
 

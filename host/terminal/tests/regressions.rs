@@ -242,6 +242,44 @@ component App
 }
 
 #[test]
+fn negative_index_keeps_explicit_focus_and_can_rejoin_traversal() {
+    let src = r#"component App
+  state index = -1
+  action jump
+    focus("middle")
+  action include
+    index = 0
+  view
+    column
+      button "First" id="first" press=jump
+      button "Middle" id="middle" tabindex=index press=include
+      button "Last" id="last"
+"#;
+    let mut host =
+        Host::boot(compile_terminal(src), "/", (), (), Mode::Fullscreen, 50, 12).unwrap();
+    host.frame();
+    for (key, target) in [
+        (Key::Named("Tab"), "last"),
+        (Key::BackTab, "first"),
+        (Key::Named("Enter"), "middle"),
+        (Key::Named("Tab"), "last"),
+        (Key::Named("ArrowUp"), "first"),
+        (Key::Named("Enter"), "middle"),
+        (Key::Named("Enter"), "middle"),
+        (Key::BackTab, "first"),
+        (Key::Named("Tab"), "middle"),
+    ] {
+        host.handle_key(key).unwrap();
+        host.frame();
+        assert_eq!(
+            host.focused(),
+            Some(host.find_by_id(target).unwrap()),
+            "{target}"
+        );
+    }
+}
+
+#[test]
 fn pure_scroll_and_focus_commands_bump_generation_and_wheel_end_post_scroll_event() {
     let items: String = (1..=20)
         .map(|i| format!("        text \"Row {i}\" id=\"row-{i}\"\n"))
@@ -547,4 +585,126 @@ component App
         "Inline::queries grew unbounded: {}",
         inline.unanswered()
     );
+}
+
+fn editor(kind: &str, value: &str) -> Host {
+    let src = format!(
+        r#"
+component App
+  state body = "{value}"
+  action setBody(v: string)
+    body = v
+  view
+    column width="100%" height="100%"
+      {kind} id="edit" value=body input=setBody aria-label="Body" height="2lh" width="5ch"
+      button id="save"
+        text "Save"
+"#
+    );
+    let mut host =
+        Host::boot(compile_terminal(&src), "/", (), (), Mode::Fullscreen, 20, 6).unwrap();
+    host.frame();
+    assert_eq!(host.focused(), Some(host.find_by_id("edit").unwrap()));
+    host
+}
+
+fn assert_body(host: &mut Host, expected: &str) {
+    host.frame();
+    let node = host.find_by_id("edit").unwrap();
+    assert_eq!(
+        host.companion().nodes[&node].value.as_deref(),
+        Some(expected)
+    );
+}
+
+#[test]
+fn textarea_moves_by_wrapped_rows_and_terminal_columns_without_leaving_the_field() {
+    let mut host = editor("textarea", "界abcde");
+    let mut vt = Vt::new(&host);
+    vt.render(&mut host);
+    assert_eq!(vt.cursor(), (1, 2));
+    host.handle_key(Key::Named("ArrowUp")).unwrap();
+    vt.render(&mut host);
+    assert_eq!(vt.cursor(), (0, 2));
+    host.handle_key(Key::Named("ArrowUp")).unwrap();
+    host.handle_key(Key::Char('!')).unwrap();
+    assert_body(&mut host, "界!abcde");
+    host.handle_key(Key::Named("ArrowDown")).unwrap();
+    host.handle_key(Key::Named("ArrowDown")).unwrap();
+    host.handle_key(Key::Char('?')).unwrap();
+    assert_body(&mut host, "界!abcde?");
+}
+
+#[test]
+fn mouse_targets_presented_rows_after_vertical_and_horizontal_scrolling() {
+    let mut host = editor("textarea", "abcde界xyzt");
+    let click = MouseEvent {
+        col: 1,
+        row: 0,
+        kind: MouseKind::Down,
+    };
+    // The continuation of the wide glyph on the first visible row belongs to that glyph.
+    assert_eq!(host.frame().grid.cell(0, 0).text, "界");
+    host.handle_mouse(click).unwrap();
+    host.handle_key(Key::Char('!')).unwrap();
+    assert_body(&mut host, "abcde!界xyzt");
+
+    let mut host = editor("input", "abcdefgh");
+    assert_eq!(host.frame().grid.cell(0, 0).text, "e");
+    // Home has not been presented. Hit-test what was actually flushed.
+    host.handle_key(Key::Named("Home")).unwrap();
+    host.handle_mouse(click).unwrap();
+    host.handle_key(Key::Char('!')).unwrap();
+    assert_body(&mut host, "abcde!fgh");
+}
+
+#[test]
+fn extending_a_grapheme_in_the_middle_keeps_the_next_edit_before_the_suffix() {
+    let mut host = editor("input", "az");
+    host.handle_key(Key::Named("ArrowLeft")).unwrap();
+    host.handle_key(Key::Char('\u{301}')).unwrap();
+    host.frame();
+    host.handle_key(Key::Char('!')).unwrap();
+    assert_body(&mut host, "a\u{301}!z");
+    host.handle_paste("\u{fe0f}").unwrap();
+    host.frame();
+    host.handle_key(Key::Named("Backspace")).unwrap();
+    assert_body(&mut host, "a\u{301}z");
+}
+
+#[test]
+fn split_bracketed_paste_treats_crlf_as_one_line_break() {
+    let mut decoder = exact_terminal::Decoder::new();
+    assert!(decoder.feed(b"\x1b[200~abc\r").is_empty());
+    let events = decoder.feed(b"\ndef\x1b[201~");
+    let [exact_terminal::TermInput::Paste(paste)] = events.as_slice() else {
+        panic!("expected one paste, got {events:?}");
+    };
+    for (kind, expected) in [("textarea", "abc\ndef"), ("input", "abc def")] {
+        let mut host = editor(kind, "");
+        host.handle_paste(paste).unwrap();
+        assert_body(&mut host, expected);
+    }
+}
+
+#[test]
+fn mouse_maps_the_password_mask_and_empty_hard_lines() {
+    let click = MouseEvent {
+        col: 1,
+        row: 0,
+        kind: MouseKind::Down,
+    };
+    let mut host = editor(r#"input type="password""#, "界abc");
+    let mut vt = Vt::new(&host);
+    vt.render(&mut host);
+    let screen = vt.text(false);
+    assert!(screen.contains("••••") && !screen.contains("界"));
+    host.handle_mouse(click).unwrap();
+    host.handle_key(Key::Named("Delete")).unwrap();
+    assert_body(&mut host, "界bc");
+
+    let mut host = editor("textarea", r"a\n\nb");
+    host.handle_mouse(click).unwrap();
+    host.handle_key(Key::Char('!')).unwrap();
+    assert_body(&mut host, "a\n!\nb");
 }

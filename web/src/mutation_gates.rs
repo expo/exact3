@@ -70,14 +70,8 @@ pub(crate) fn can_cycle_gates(plan: &Plan) -> bool {
         .collect();
     !codes.is_empty()
         && crate::active::walk(plan, codes).iter().any(|i| {
-            matches!(
-                i.op,
-                exact_plan::Opcode::LoadResource
-                    | exact_plan::Opcode::PendingResource
-                    | exact_plan::Opcode::FailedResource
-                    | exact_plan::Opcode::FailureResource
-                    | exact_plan::Opcode::CurrentResource
-            )
+            i.op.operands()
+                .contains(&exact_plan::Operand::Idx("resources"))
         })
 }
 
@@ -98,7 +92,14 @@ pub(crate) fn guard_gates(plan: &Plan, runtime: String, keyed: bool) -> Checked<
             "resources.length",
         )
     };
-    let runtime = crate::active::events::replace_once(&runtime, head_from, head_to)?;
+    let mut runtime = crate::active::events::replace_once(&runtime, head_from, head_to)?;
+    if keyed && !plan.resource_pages.is_empty() {
+        runtime = crate::active::events::replace_once(
+            &runtime,
+            "r.entries||r.platform",
+            "r.entries||r.platform||r.pageLimit||r.inputs",
+        )?;
+    }
     crate::active::events::replace_once(
         &runtime,
         "}while(changed);",
@@ -160,6 +161,129 @@ pub(crate) fn unread_router(plan: &Plan, router: exact_plan::SlotsId) -> bool {
 #[cfg(test)]
 mod resource_gate_tests {
     use super::resource_gate;
+
+    #[test]
+    fn routed_pages_settle_later_dependencies_before_releasing_requests() {
+        let source = r#"routes nav:
+  home "/"
+type Page = { after: string? }
+component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next p => p.after
+    limit 3
+    when current(other)
+    as shape Page
+  resource other = read(cursor)
+    pages cursor: string
+    next p => p.after
+    limit 3
+    as shape Page
+  view:
+    text top(nav).url
+"#;
+        let gates = |source: &str| {
+            let compiled = contract::compile(source).unwrap();
+            let mut plan = crate::plan::Plan::new(&compiled);
+            let runtime =
+                crate::routes::session(&plan, false, false, false, (false, false)).unwrap();
+            let start = runtime.find("function routeGates(){").unwrap();
+            let tail = &runtime[start..];
+            let end = tail.find("navigation.addEventListener(").unwrap();
+            plan.facts.app_module.asset_path = "app.mjs".into();
+            (tail[..end].to_owned(), crate::app_data::esm::runtime(&plan))
+        };
+        let (dependent, app) = gates(source);
+        let (independent, _) = gates(&source.replace("    when current(other)\n", ""));
+        assert!(!independent.contains("resource gate cycle"));
+        let helpers = crate::resource::sources::page_helpers(false);
+        let check = r#"
+const forced=new Set();
+let term=0;
+const batch={pageLimit:3,request:c=>[term,c],next:v=>v[0]};
+const other=pages({...batch,gate:()=>true,query:()=>[term]});
+const feed=pages({...batch,gate:()=>other.current,query:()=>[other.current]});
+const first={gate:()=>feed.current,request:()=>[]};
+const resources=[first,feed,other];
+routeGates();
+pageAnswer(other,other.active,{value:['a']});routeGates();
+pageAnswer(feed,feed.active,{value:['b']});routeGates();
+pageDemand(1,'more');routeGates();
+const tail=feed.active;
+if(!first.active||!feed.current||!feed.pendingMore||tail.cursor!=='b')throw Error('tail setup');
+term++;
+routeGates();
+if(first.active||feed.active||feed.current||feed.pendingMore||feed.count)throw Error('stale dependent');
+pageAnswer(feed,tail,{value:['stale']});
+if(feed.count||other.active.request[0]!==term)throw Error('stale answer');
+const generation=other.generation;
+forced.add(2);routeGates();
+if(other.generation!==generation+1||!other.active.forced)throw Error('refresh replayed');
+let error,cycles=0;
+first.gate=()=>{if(++cycles>10)throw Error('unbounded gates');return !first.pending;};
+try{routeGates();}catch(e){error=e.message;}
+if(error!=='resource gate cycle')throw Error('unbounded gates');
+"#;
+        let plain = source[source.find("type Page").unwrap()..]
+            .replace("top(nav).url", "feed.length.toString()");
+        let compiled = contract::compile(&plain).unwrap();
+        let mut plan = crate::plan::Plan::new(&compiled);
+        plan.facts.app_module.asset_path = "app.mjs".into();
+        let runtime = crate::resource::sources::wire(
+            &plan,
+            crate::mutation::full_transaction(),
+            &Default::default(),
+            false,
+            false,
+        )
+        .unwrap();
+        let runtime = crate::app_data::esm::wire(&plan, runtime, true).unwrap();
+        let mut routed = crate::app_data::esm::wire_route_gates(dependent.clone(), true);
+        let runtime = crate::resource::sources::order_gates(&plan, &mut routed, runtime).unwrap();
+        let begin = runtime.find("function gates(){").unwrap();
+        let end = runtime[begin..].find("function commitView(").unwrap();
+        let plain_gates = format!("{app}{}", &runtime[begin..begin + end]);
+        let app_gates = app + &routed;
+        let app_check = r#"
+const forced=new Set();
+const moduleRow={appEsm:'read',gate:()=>true,pending:false,args:()=>[],decode:v=>v};
+const feed=pages({pageLimit:3,gate:()=>moduleRow.pending,query:()=>[moduleRow.pending],request:()=>[]});
+const resources=[feed,moduleRow];
+routeGates();
+if(!feed.active||$appPending.length!==1||moduleRow.seq!==1)throw Error('lost module request');
+$appMod={read:()=>1};
+forced.add(1);routeGates();
+if(feed.active||$appPending.length||moduleRow.seq!==2)throw Error('module request replayed');
+let pinned=true;
+feed.gate=()=>pinned||moduleRow.pending;
+feed.query=()=>[feed.gate()];
+routeGates();
+const head=feed.active;
+pinned=false;
+$appMod=null;
+forced.add(1);routeGates();
+if(!head||feed.active!==head||!moduleRow.pending)throw Error('transient module gate');
+"#;
+        let plain_check = app_check.replace("routeGates()", "gates()");
+        let mut script = String::new();
+        for (code, body, expected) in [
+            (&dependent, check, ""),
+            (&independent, check, "stale dependent"),
+            (&app_gates, app_check, ""),
+            (&plain_gates, &plain_check, ""),
+        ] {
+            script.push_str(&format!(
+                "{{let cause='';try{{(()=>{{{}{helpers}{code}{body}}})();}}catch(e){{cause=e.message;}}if(cause!=={expected:?})throw Error(cause);}}",
+                crate::derive::equality()
+            ));
+        }
+        let output = crate::tests::bun::run(&script);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     #[test]
     fn only_a_row_with_a_mount_entry_puts_its_stand_in_back() {

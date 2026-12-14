@@ -1,0 +1,14 @@
+check = "cargo test -p exact-apple-tool --test plant_life_world --test product_paths -- --ignored --exact plant_life_builds_embedded_hud_with_metal_world_and_hello_links_zero_world notes_on_the_core_links_without_the_interim_engine --test-threads=1 --nocapture"
+
+builds = "Link the core products for the simulator and the two Notes device builds."
+exclusive = ["target/skelios/simulator-hello-release", "target/skelios/device-notes-release"]
+prebuilt = ["cache:apple-simulator", "cache:apple-device"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple", "engine", "scene", "apps/plant-life", "apps/hello", "apps/notes", "game/fixtures/plant-life"]
+requires = ["xcrun --sdk iphoneos --show-sdk-path", "xcrun --sdk iphonesimulator --show-sdk-path"]
+
+reason = "Compare the Metal symbols in Plant Life and Hello. Check the Notes device link map for dependencies on the interim engine and require the seeded build to retain them."

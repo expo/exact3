@@ -222,12 +222,11 @@ async function boot(app, client, { seed = null } = {}) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The whole journey for one app over a fresh origin storage. `seed` breaks one claimed
-// behaviour: 'tampered' changes one byte of sequence 2's first downloaded blob, 'uncounted'
-// reports first pixel before the plan boots, so a failure before any pixel is not counted as
-// one, and 'throwing' makes sequence 2's entry point throw as its page starts. `realClock`
+// behaviour: 'tampered' changes one byte of sequence 2's first downloaded blob and
+// 'throwing' makes sequence 2's entry point throw as its page starts. `realClock`
 // blesses sequence 2 on the platform's clock after the 30-second window.
 async function journey(app, storage, { seed = null, realClock = false } = {}) {
-  const { v2, v3 } = app.releases;
+  const { v2 } = app.releases;
   const blobs = [];
   const blobsAt = new URL('./blobs/', app.bootstrap.origin).href;
   const blobFetcher = async (url, bytes) => {
@@ -283,18 +282,22 @@ async function journey(app, storage, { seed = null, realClock = false } = {}) {
   publish(app, 'targets-rollback');
   await expect(client.checkAndStageUpdate()).rejects.toThrow(/^targets: sequence rollback refused$/);
   await client.markCleanExit();
-  ({ client, launched } = await load(app, storage));
-  expect([launched.kind, launched.sequence]).toEqual(['staged', 2]);
+  await checkRollback(app, storage);
+  return blobs;
+}
 
-  // (4) Sequence 3 is staged and fails twice before first pixel; the next load runs 2 again.
-  // Its activation ends the running boot's epoch, so the page leaves without another mark.
+// Both boots must fail before a first pixel for sequence 3 to roll back.
+async function checkRollback(app, storage, { prematureFirstPixel = false } = {}) {
+  const { v3 } = app.releases;
+  let { client, launched } = await load(app, storage);
+  expect([launched.kind, launched.sequence]).toEqual(['staged', 2]);
   await client.markFirstPixel(1_000);
   publish(app, 'v3');
   expect(await client.checkAndStageUpdate()).toEqual({ sequence: 3, manifest_sha256: v3.manifest_sha256 });
   for (const attempt of [1, 2]) {
     ({ client, launched } = await load(app, storage));
     expect([attempt, launched.sequence]).toEqual([attempt, 3]);
-    if (seed === 'uncounted') await client.markFirstPixel(1_000);
+    if (prematureFirstPixel) await client.markFirstPixel(1_000);
     await expect(boot(app, client)).rejects.toThrow(/failed before first pixel: .*SyntaxError/);
   }
   ({ client, launched } = await load(app, storage));
@@ -304,7 +307,6 @@ async function journey(app, storage, { seed = null, realClock = false } = {}) {
   expect(launched.quarantined).toContain(v3.manifest_sha256);
   expect(await boot(app, client)).toContain(app.shown);
   await expect(client.checkAndStageUpdate()).rejects.toThrow(/quarantined/);
-  return blobs;
 }
 
 // The state names each blob it holds in the cache; the cache holds exactly those.
@@ -334,13 +336,18 @@ test.skipIf(!vectors)('notes and shop stage, refuse and roll back their clean bu
   console.log(`notes without CacheStorage: localStorage holds ${inline.used()} code units; journey passed`);
 }, 180_000);
 
-test.skipIf(!vectors)('seeded: without CacheStorage, Shop overflows localStorage and stays on its embedded build', async () => {
+test.skipIf(!vectors)('seeded: Shop stays on its embedded build when origin storage is full', async () => {
   const app = await appOf('shop');
   const storage = originStorage({ cacheStorage: false });
-  await expect(journey(app, storage)).rejects.toThrow(/stage sequence 2 before activation: localStorage quota exceeded/);
-  const { client, launched } = await load(app, storage);
-  expect(launched.kind).toBe('embedded');
-  expect(await boot(app, client)).not.toContain(app.shown);
+  const { client } = await load(app, storage);
+  const key = 'saved draft';
+  storage.setItem(key, 'x'.repeat(LOCAL_STORAGE_QUOTA - storage.used() - key.length));
+  publish(app, 'v2');
+  await expect(client.checkAndStageUpdate()).rejects.toThrow(/localStorage quota exceeded/);
+  storage.setItem(key, '');
+  const next = await load(app, storage);
+  expect(next.launched.kind).toBe('embedded');
+  expect(await boot(app, next.client)).not.toContain(app.shown);
 }, 60_000);
 
 test.skipIf(!vectors)('seeded: a tampered release byte is refused before activation', async () => {
@@ -373,7 +380,16 @@ test.skipIf(!vectors)('seeded: an uncounted pre-first-pixel failure is refused',
   for (const name of names) {
     const app = await appOf(name);
     const storage = originStorage();
-    await expect(journey(app, storage, { seed: 'uncounted' })).rejects.toThrow(
+    const embedded = await load(app, storage);
+    publish(app, 'v2');
+    await embedded.client.checkAndStageUpdate();
+    const { client, launched: updated } = await load(app, storage);
+    expect(updated.sequence).toBe(2);
+    expect(await boot(app, client)).toContain(app.shown);
+    await client.markFirstPixel(1_000);
+    await client.markHealthy(1_000 + STABILITY_MS);
+    await client.markCleanExit();
+    await expect(checkRollback(app, storage, { prematureFirstPixel: true })).rejects.toThrow(
       /two failures before first pixel did not roll back to sequence 2/,
     );
     const { launched } = await load(app, storage);

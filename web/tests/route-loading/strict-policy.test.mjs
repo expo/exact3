@@ -867,6 +867,40 @@ component App
   });
 }, 60000);
 
+test('a deferred entry binds the captured ancestor at the requested address', async () => {
+  const item = '  item "/items/:id" render=request';
+  const nested = contract.replace(item, '    group "/groups/:id" render=request\n    ' + item);
+  const address = '/items/caf%C3%A9?campaign=test#top';
+  const browser = await suiteBrowser('chromium');
+  let opening;
+  try {
+    for (const deferred of [false, true]) {
+      const {out, regions} = publishSite('ancestor-' + deferred, nested, true, false, deferred);
+      assert.equal(!!regions, deferred);
+      await withPublicationHost(out, async origin => {
+        const page = await browser.newPage();
+        await page.addInitScript(countDoors);
+        await page.goto(new URL(address, origin).href);
+        await page.getByTestId('item').waitFor();
+        if (!deferred) {
+          opening = await page.evaluate(() => navigation.currentEntry.getState().router);
+          assert.deepEqual(opening.stack.map(v => v[2]), ['/', '/groups/caf%C3%A9', '/items/caf%C3%A9']);
+          return;
+        }
+        await page.waitForFunction(() => self.doors > 0);
+        await page.getByTestId('about-link').click();
+        await page.getByTestId('about').waitFor();
+        const departing = await page.evaluate(() => navigation.entries().at(-2).getState().router);
+        assert.deepEqual(departing, opening);
+        await page.goBack();
+        await page.getByTestId('item').waitFor();
+        const restored = await page.evaluate(() => navigation.currentEntry.getState().router.stack);
+        assert.deepEqual(restored, opening.stack);
+      });
+    }
+  } finally { await browser.close(); }
+}, 60000);
+
 test('encoded paths preserve explicit cold entries and their query', async () => {
   const served = publishSite('explicit-paths', `routes nav
   home "/" render=build

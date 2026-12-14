@@ -1,0 +1,89 @@
+routes nav:
+  home "/"
+  detail "/detail"
+  tiles "/tiles"
+component App:
+  state value = "Landmark"
+  state received = ""
+  state count = 0
+  state phases = ""
+  state members: string[] = []
+  state dropX = 0
+  state edge = 0
+  state surface = "None"
+  state denied: string[] = ["43"]
+  state hovered = "None"
+  state preview = "None"
+  action enter(tile: string):
+    hovered = tile
+  action aim(e: DragEvent):
+    preview = `${hovered} ${e.items.length} ${members.length}`
+  action leave:
+    preview = "Left"
+  action collect(tile: string, e: DragEvent):
+    surface = tile
+    members = members.concat(e.items.map((it) => it.data))
+    dropX = e.clientX
+    edge = e.clientY - e.offsetY
+  action mark(phase: string):
+    phases = phases + phase
+  action dropText(s: string):
+    received = s
+  action edit(s: string):
+    value = s
+  action previous:
+    nav = back(nav)
+  action navigate(url: string):
+    count = count + 1
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=navigate width="100%" height="100%" viewport-fit="cover" interactive-widget="resizes-visual":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
+            header:
+              h1 "Places"
+            column padding-top="var(--exact-safe-area-inset-top, 0px)":
+              column padding=16 gap=16:
+                input value=value input=edit aria-label="Source" width="100%" height=54
+                row gap=12:
+                  link href="/detail" springload=false aria-label="Plain" flex=1 height=76:
+                    text "Plain"
+                  link href="/detail" springload=(count == 0) aria-label="Collections" flex=1 height=76:
+                    text "Collections"
+                  link href="/tiles" springload=true aria-label="Tiles" flex=1 height=76:
+                    text "Tiles"
+                link href="/detail" draggable=true dataTransfer=DataTransfer(text="Sierra", html=`<p>Sierra</p><p><img src="assets/card.png"></p>`, pictures=["assets/card.png"], type="x-exact/landmark", data="42") dragstart=mark("S") dragend=mark("E") aria-label="Card" -exact-lift-shape=`inset(-12px round ${count + 27}px)` -exact-lift-background="-exact-secondary-grouped-background" height=68:
+                  text "Lift this place"
+                link href="/detail" draggable=true -exact-lift-background="transparent" dataTransfer=DataTransfer(text="Lake", type="x-exact/landmark", data="43") dragstart=mark("S") dragend=mark("E") aria-label="Existing" height=68:
+                  text "Already in collection"
+                text `Card phases ${phases}`
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
+            header:
+              h2 "Detail"
+              button id="back" press=previous:
+                text "Back"
+            column padding-top="var(--exact-safe-area-inset-top, 0px)":
+              input value=received input=dropText aria-label="Destination" width="100%" height=220
+              text `Opened ${count}`
+              text `Received ${received}`
+              text `Detail phases ${phases}`
+        if e.name == "tiles":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
+            header:
+              h2 "My tiles"
+            column padding-top="var(--exact-safe-area-inset-top, 0px)":
+              view width="100%" height=220 position="relative":
+                link href="/detail" drop=collect("Behind") dropAccept="x-exact/landmark" width="100%" height=220:
+                  text "Covered link"
+                scroll drop=collect("Rear") dragenter=enter("Rear") dragover=aim dragleave=leave dropAccept="x-exact/landmark" dropReject=denied position="absolute" inset=0 background-color="#eeeeee":
+                  text "Drop here" height=32
+                  view height=440
+                view drop=collect("Front") dragenter=enter("Front") dragover=aim dragleave=leave dropAccept="x-exact/landmark" dropReject=members position="absolute" top=0 right=16 width=184 height=184 border-radius=92 overflow="hidden" background-color="#aaccff":
+                  text "Round tile"
+              text `Receiver ${surface}`
+              text `Members ${members.join(",")}`
+              text `Location ${dropX} ${edge}`
+              text `Tile phases ${phases}`
+              text `Preview ${preview}`

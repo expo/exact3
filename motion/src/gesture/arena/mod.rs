@@ -148,6 +148,8 @@ struct Recognizer {
     last_payload: Option<GesturePayload>,
     /// For `Pinch`/`Rotate`: allows 2-finger re-entry if pointer 2 lifted while pointer 1 stayed live.
     ended_with_survivor: bool,
+    /// This recognizer belongs to a clipped photo handle.
+    photo_handle: bool,
 }
 
 impl Recognizer {
@@ -289,9 +291,49 @@ impl GestureArena {
                 retired: BTreeSet::new(),
                 last_payload: None,
                 ended_with_survivor: false,
+                photo_handle: false,
             },
         );
         Ok(id)
+    }
+
+    pub(super) fn register_photo_pair(
+        &mut self,
+        node: u64,
+        pan: GestureSpec,
+        scroll: ScrollPolicy,
+        clipped: bool,
+    ) -> Result<(GestureId, GestureId, Option<GestureId>), GestureError> {
+        let mut ids = Vec::with_capacity(3);
+        for spec in [
+            Some(pan),
+            Some(GestureSpec::pinch()),
+            (!clipped).then(GestureSpec::rotate),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let joined = self.register(node, spec, scroll).and_then(|id| {
+                ids.push(id);
+                for &other in &ids[..ids.len() - 1] {
+                    self.add_relation(Relation::Simultaneous(other, id))?;
+                }
+                Ok(())
+            });
+            if let Err(e) = joined {
+                for id in ids {
+                    self.unregister(id, self.now());
+                }
+                return Err(e);
+            }
+        }
+        for id in &ids {
+            self.recognizers
+                .get_mut(id)
+                .expect("registered gesture")
+                .photo_handle = clipped;
+        }
+        Ok((ids[0], ids[1], ids.get(2).copied()))
     }
 
     /// Removes one registered recognizer, cancelling it if active and failing any waiters.

@@ -72,25 +72,24 @@ const RUNTIME_NAMES: [&str; 5] = [
     "regionModule",
 ];
 
-/// Whether `regionPaths` carries a route module (used by `view-arms.rs` for inactive tabs).
-/// Check whether `name` is currently loaded in `regionLoaded` (always true when not in a split).
+/// Only a tab panel may defer visits to unloaded routes (LLP 1243.001 D4).
+/// An ordinary list can display all the stacks at once.
 pub(crate) fn tab_panel_active_expr(
     plan: &Plan,
     region_id: exact_plan::RegionsId,
+    scope: &crate::expr::Scope,
+    joined: bool,
 ) -> Option<String> {
-    if !plan.routes.iter().any(|r| r.tab) {
+    let (_, depth) = crate::route_scroll::entry_frame(plan, region_id).flatten()?;
+    let row = plan.region(region_id);
+    let parent = crate::route_scroll::dom_parent(plan, row.parent, row.arm)?;
+    if !crate::output::is_tabpanel(plan, parent.0 as usize) {
         return None;
     }
-    let _tab_region = crate::route_scroll::entry_tabs(plan, region_id).flatten()?;
-    // Inside `for tab in nav.tabs`, `items[0]` is `[tabName, stack]` (joined frames).
-    // Only render the tab's stack rows when this tab is the active tab (`nav[0]===tab[0]`)
-    // OR any entry's route in this tab is already loaded (`regionLoaded.has(entry[1])`),
-    // so cold `/` fetches only the active tab's module while keeping `<div role="tabpanel" hidden>`
-    // mounted (`LLP 1243.001` D4).
-    Some(
-        "typeof globalThis.__exactLoaded==='undefined'||nav[0]===items[0][0]||items[0][1].some(e=>globalThis.__exactLoaded.has(e[1]))"
-            .to_owned(),
-    )
+    let tab = scope.item(depth, joined)?;
+    Some(format!(
+        "typeof globalThis.__exactLoaded==='undefined'||nav[0]==={tab}[0]||{tab}[1].some(e=>globalThis.__exactLoaded.has(e[1]))"
+    ))
 }
 
 /// The inline boot, around the runtime's address and the document's routes, each with its

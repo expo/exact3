@@ -90,6 +90,7 @@ type TightWidthFn =
 /// Per-session settled inline line IDs, host shaper, multi-run synthetic
 /// inline children, and environment revision tracked transactionally for Tier-2 text.
 pub(crate) struct InlineState {
+    native_hyphens: Option<u16>,
     pub(crate) shaper: Rc<RefCell<dyn Shaper>>,
     pub(crate) tight_width: TightWidthFn,
     pub(crate) env_revision: u64,
@@ -103,6 +104,7 @@ impl InlineState {
     fn new(shaper: Rc<RefCell<dyn Shaper>>) -> Self {
         Self {
             shaper,
+            native_hyphens: None,
             tight_width: tight_width_with_exact_text,
             env_revision: 0,
             lines: BTreeMap::new(),
@@ -298,6 +300,16 @@ pub fn attach_shaper(
     driver: Box<dyn LayoutDriver>,
     shaper: Rc<RefCell<dyn Shaper>>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
+    attach_shaper_with_label_breaks(driver, shaper, None)
+}
+
+/// Keep paragraphs requesting the host's hyphenation keyword on its measured
+/// label path. Other paragraphs continue to use the attached inline shaper.
+pub fn attach_shaper_with_label_breaks(
+    driver: Box<dyn LayoutDriver>,
+    shaper: Rc<RefCell<dyn Shaper>>,
+    native_hyphens: Option<u16>,
+) -> Result<Box<dyn LayoutDriver>, String> {
     let mut driver = (driver as Box<dyn core::any::Any>)
         .downcast::<CoreLayoutDriver>()
         .map_err(|_| String::from("attach_shaper requires CoreLayoutDriver"))?;
@@ -310,7 +322,9 @@ pub fn attach_shaper(
     driver
         .job
         .set_shaper(Some(Box::new(SharedShaper(shaper.clone()))));
-    driver.inline = Some(Box::new(InlineState::new(shaper)));
+    let mut inline = InlineState::new(shaper);
+    inline.native_hyphens = native_hyphens;
+    driver.inline = Some(Box::new(inline));
     Ok(driver)
 }
 
@@ -595,12 +609,42 @@ pub(crate) fn encode_glyph_lines(
 }
 
 impl CoreLayoutDriver {
-    pub(crate) fn is_tier2_text(&self, kind: LayoutKind) -> bool {
-        self.inline.is_some() && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+    pub(crate) fn is_tier2_text(&self, kind: LayoutKind, style: &ComputedStyle) -> bool {
+        use exact_core::style_ir::{StylePropId, StyleValue};
+        let Some(inline) = &self.inline else {
+            return false;
+        };
+        matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && !(cfg!(any(exact_tier2_text, test))
+                && inline.native_hyphens.is_some_and(|value| {
+                    style.extension(StylePropId::HYPHENS) == Some(StyleValue::Keyword(value))
+                }))
     }
 
-    pub(crate) fn uses_measured_leaf(&self, kind: LayoutKind) -> bool {
-        !self.is_tier2_text(kind) && Self::is_measured_leaf(kind)
+    // A style change can move a live paragraph between the two solvers.
+    // Remove the old inputs before installing the new ones in the same turn.
+    pub(crate) fn switch_paragraph(
+        &mut self,
+        id: SlotId,
+        key: NodeKey,
+        kind: LayoutKind,
+        style: &ComputedStyle,
+    ) -> Result<(), CoreFault> {
+        if self.is_tier2_text(kind, style) {
+            self.job.txn_set_leaf(key, None);
+            let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
+            meta.first_line = None;
+            meta.leaf_stale = false;
+            self.sync_slot_inline_text(id)?;
+        } else {
+            self.clear_inline_on_kind(id, key, kind, style);
+            self.refresh_leaf(id, key);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn uses_measured_leaf(&self, kind: LayoutKind, style: &ComputedStyle) -> bool {
+        !self.is_tier2_text(kind, style) && Self::is_measured_leaf(kind)
     }
 
     pub(crate) fn sync_inline_text(
@@ -610,7 +654,7 @@ impl CoreLayoutDriver {
         style: &ComputedStyle,
         text: &DriverText,
     ) {
-        if !self.is_tier2_text(kind) {
+        if !self.is_tier2_text(kind, style) {
             return;
         }
         if kind == LayoutKind::Text {
@@ -634,7 +678,7 @@ impl CoreLayoutDriver {
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
             return Ok(());
         };
-        if meta.is_caption || !self.is_tier2_text(meta.kind) {
+        if meta.is_caption || !self.is_tier2_text(meta.kind, &meta.style) {
             return Ok(());
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
@@ -658,7 +702,7 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         style: &ComputedStyle,
     ) {
-        if self.is_tier2_text(kind) {
+        if self.is_tier2_text(kind, style) {
             let base_ts = text_style(kind, style);
             self.job.txn_set_text_style(key, base_ts.clone());
             self.job
@@ -689,7 +733,7 @@ impl CoreLayoutDriver {
         style: &ComputedStyle,
         fallback_text: &DriverText,
     ) {
-        if !self.is_tier2_text(kind) {
+        if !self.is_tier2_text(kind, style) {
             return;
         }
         let old_children = if let Some(inline) = self.inline.as_mut() {
@@ -792,11 +836,17 @@ impl CoreLayoutDriver {
         }
     }
 
-    pub(crate) fn clear_inline_on_kind(&mut self, id: SlotId, key: NodeKey, kind: LayoutKind) {
+    pub(crate) fn clear_inline_on_kind(
+        &mut self,
+        id: SlotId,
+        key: NodeKey,
+        kind: LayoutKind,
+        style: &ComputedStyle,
+    ) {
         if !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
             self.clear_text_runs(id);
         }
-        if !self.is_tier2_text(kind) {
+        if !self.is_tier2_text(kind, style) {
             self.clear_inline_lines(id);
             self.clear_inline_run_children(id);
             if self.inline.is_some() {
@@ -846,7 +896,10 @@ impl CoreLayoutDriver {
     ) -> Option<i32> {
         let inline = self.inline.as_ref()?;
         let meta = self.nodes.find(&slot_key(id))?;
-        if meta.kind != LayoutKind::Text || meta.text.is_empty() {
+        if meta.kind != LayoutKind::Text
+            || meta.text.is_empty()
+            || !self.is_tier2_text(meta.kind, &meta.style)
+        {
             return None;
         }
         let max_w = LayoutUnit::from_raw(max_width.max(0));
@@ -869,6 +922,9 @@ impl CoreLayoutDriver {
         let inline = self.inline.as_ref()?;
         let lines_id = *inline.lines.get(&id)?;
         let meta = self.nodes.find(&slot_key(id))?;
+        if !self.is_tier2_text(meta.kind, &meta.style) {
+            return None;
+        }
         let has_runs = self.text_runs.get(&id).is_some_and(|r| !r.is_empty());
         if meta.kind != LayoutKind::Text && !(meta.kind == LayoutKind::AbsentText && has_runs) {
             return None;

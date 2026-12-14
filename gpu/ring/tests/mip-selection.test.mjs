@@ -28,6 +28,8 @@ test('the linked mip reader seed is refused by the same byte check', async () =>
 });
 
 test('the compiler links select the mip readers', () => {
+  assert(frameMipCommands(['<exact_game_render_core::producer::Registrar>::mip_texture']));
+  assert(!frameMipCommands(['<exact_game_render_core::producer::Registrar>::texture']));
   assert(frameMipCommands(['<exact_game_render_core::producer::Registrar>::mip_array']));
   assert(frameMipCommands(['<exact_game_render_core::renderer::Renderer>::write_layer_mip']));
   assert(!frameMipCommands(['<exact_game_render_core::producer::Registrar>::array']));

@@ -1044,3 +1044,51 @@ fn photo_transform_rotates_and_pans_without_double_counting() {
         "2-finger pan+pinch must move ~50px (not double-counted ~100px), got {after_pan_x}"
     );
 }
+
+#[test]
+fn clipped_photo_holds_its_pair_until_the_last_finger_lifts() {
+    use PointerPhase::{Down, Move, Up};
+    for initial_scale in [1.0, 1e-7] {
+        let mut engine = Engine::new();
+        for (property, value) in [
+            (Property::Translate, Value::ZERO),
+            (Property::Scale, Value::scalar(initial_scale)),
+            (Property::Rotate, Value::ZERO),
+        ] {
+            observe_val(&mut engine, 42, property, value, 0.0);
+        }
+        let mut gestures = GestureRuntime::new();
+        gestures.register_photo_drag(42).unwrap();
+        let samples = [
+            (1, Down, -20.0),
+            (2, Down, 20.0),
+            (2, Move, 22.0),
+            (1, Move, -22.0),
+            (2, Up, 22.0),
+            (1, Move, -12.0),
+            (1, Move, -2.0),
+            (1, Up, 3.0),
+        ];
+        for (index, (id, phase, x)) in samples.into_iter().enumerate() {
+            let sample = PointerSample::new(id, phase, x, 0.0, index as f64 / 60.0);
+            let events = if phase == Down {
+                gestures.step_down(sample, &[42], &mut engine)
+            } else {
+                gestures.step(sample, &mut engine)
+            }
+            .unwrap();
+            let commits = events
+                .iter()
+                .filter(|event| matches!(event, GestureProgramEvent::Commit(_)))
+                .count();
+            assert_eq!(
+                commits,
+                usize::from(index == samples.len() - 1),
+                "sample {index}"
+            );
+        }
+        assert!((engine.value(42, Property::Translate).unwrap().x - 25.0).abs() < 0.001);
+        assert!((engine.value(42, Property::Scale).unwrap().x / initial_scale - 1.1).abs() < 0.001);
+        assert_eq!(engine.value(42, Property::Rotate).unwrap().x, 0.0);
+    }
+}

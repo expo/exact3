@@ -55,7 +55,7 @@ macro_rules! controls {
         keys: [$($key:literal),+ $(,)?],
         buttons: [$($button:ident = $button_name:literal),+ $(,)?],
         pointers: [$($pointer:ident = $pointer_name:literal),+ $(,)?],
-        motion: $motion:literal,
+        motion: $motion:literal, travel: $travel:literal,
         wheel: [$($wheel:ident = $wheel_name:literal),+ $(,)?],
         axes: [$($axis:ident = $axis_name:literal),+ $(,)?],
         sources: [$($source:ident = $source_name:literal => [$($part:ident),+]);+ $(;)?]
@@ -73,6 +73,8 @@ macro_rules! controls {
         }
         named_enum! { /// A digital wheel step in one direction.
             pub enum Wheel { $($wheel = $wheel_name),+ } }
+        named_enum! { /// A pointer axis whose value is a displacement during one tick.
+            pub enum RelativeAxis { Motion = $motion, Wheel = $travel } }
         pub const POINTER_MOTION: &str = $motion;
         /// A digital binding source for keys, buttons and directional wheel steps.
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,7 +88,7 @@ macro_rules! controls {
             /// Every accepted binding source name, generated from the acceptance table.
             pub const ALL: &'static str = concat!(
                 $($key, " ",)+ $($button_name, " ",)+ $($pointer_name, " ",)+
-                $($source_name, " ",)+ $($wheel_name, " ",)+ $motion,
+                $($source_name, " ",)+ $($wheel_name, " ",)+ $motion, " ", $travel,
             );
             pub fn kind(&self) -> DeviceKind {
                 match self {
@@ -118,7 +120,7 @@ macro_rules! controls {
         #[cfg(test)]
         pub(crate) fn is_known_control(name: &str) -> bool {
             is_known_key_code(name) || GamepadButton::parse(name).is_some()
-                || Wheel::parse(name).is_some() || name == POINTER_MOTION || PointerButton::parse(name).is_some() || AxisSource::parse(name).is_some()
+                || Wheel::parse(name).is_some() || RelativeAxis::parse(name).is_some() || PointerButton::parse(name).is_some() || AxisSource::parse(name).is_some()
         }
     };
 }
@@ -134,7 +136,7 @@ controls! {
     ],
     buttons: [South = "GamepadSouth", East = "GamepadEast", West = "GamepadWest", North = "GamepadNorth", L1 = "GamepadL1", R1 = "GamepadR1", L2 = "GamepadL2", R2 = "GamepadR2", Select = "GamepadSelect", Start = "GamepadStart", L3 = "GamepadL3", R3 = "GamepadR3", Up = "GamepadUp", Down = "GamepadDown", Left = "GamepadLeft", Right = "GamepadRight", Home = "GamepadHome"],
     pointers: [Left = "MouseLeft", Right = "MouseRight", Middle = "MouseMiddle", Back = "MouseBack", Forward = "MouseForward"],
-    motion: "PointerMotion",
+    motion: "PointerMotion", travel: "WheelTravel",
     wheel: [Up = "WheelUp", Down = "WheelDown", Left = "WheelLeft", Right = "WheelRight"],
     axes: [LeftX = "GamepadLeftX", LeftY = "GamepadLeftY", RightX = "GamepadRightX", RightY = "GamepadRightY", LeftTrigger = "GamepadLeftTrigger", RightTrigger = "GamepadRightTrigger"],
     sources: [LeftStick = "GamepadLeftStick" => [LeftX, LeftY]; RightStick = "GamepadRightStick" => [RightX, RightY]; Triggers = "GamepadTriggers" => [LeftTrigger, RightTrigger]; LeftX = "GamepadLeftX" => [LeftX]; LeftY = "GamepadLeftY" => [LeftY]; RightX = "GamepadRightX" => [RightX]; RightY = "GamepadRightY" => [RightY]; LeftTrigger = "GamepadLeftTrigger" => [LeftTrigger]; RightTrigger = "GamepadRightTrigger" => [RightTrigger]]
@@ -218,6 +220,8 @@ pub enum RawEvent {
     Motion([i32; 2]),
     /// Whole wheel lines for one tick, right and down positive.
     Wheel([i32; 2]),
+    /// Signed wheel displacement over one tick, in lines, right and down positive.
+    WheelTravel([f32; 2]),
 }
 /// A physical control and device kind for a UI prompt glyph.
 #[derive(Clone, Debug, PartialEq, Eq)]

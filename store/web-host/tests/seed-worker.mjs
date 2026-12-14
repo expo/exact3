@@ -70,7 +70,15 @@ const began = read => {
 const timeout = self.setTimeout.bind(self), cancel = self.clearTimeout.bind(self);
 let holds = false, resting, left = false;
 // A seeded worker arms no rest once its origin has room again, and one arms no retry.
-self.setTimeout = (run, delay) => !holds ? timeout(run, delay) : (defect === 'debt-pool-unarmed' && !room) || (defect === 'debt-pool-untried' && delay >= 5000) ? undefined : (resting = {run, delay});
+let rangeEnd;
+self.setTimeout = (run, delay) => {
+  // The worker arms its rest after paying the range's debt. Capture that
+  // boundary even if the page sees the reply after the timer has fired.
+  if (delay === 250 && rangeEnd) rangeEnd.resolve(pace.slice());
+  if (!holds) return timeout(run, delay);
+  if ((defect === 'debt-pool-unarmed' && !room) || (defect === 'debt-pool-untried' && delay >= 5000)) return;
+  return resting = {run, delay};
+};
 self.clearTimeout = token => token === resting ? (resting = undefined) : cancel(token);
 // An estimate that takes two seconds of the clock a test stepped. A seeded one moves the
 // clock once the worker has stamped its read, as a worker that stamps a read's start sees it.
@@ -410,6 +418,7 @@ let stepped = false, stepRefused = false, committed = false;
 // of the debt, `s` its question of the pool's step, and `r` once a reply is posted. And
 // whether a maintenance call was refused with no reply posted since: a call of the worker's own.
 let last, unanswered = false;
+let traceReplies = defect?.startsWith('debt-held');
 // The refusal a seeded worker keeps, and the commits that arrived next behind an open
 // while a commit was unanswered.
 let kept = 0, prior, swallows = false, untold = false;
@@ -449,8 +458,7 @@ serve({
     // A seeded worker says a store is new by the names it made.
     if (defect === 'fresh-made' && reply.value?.made !== undefined) reply.value.fresh = reply.value.made > 0;
     last = 'r';
-    // In the case of a reply held past five sixths, `r` is a reply posted.
-    if (defect?.startsWith('debt-held')) pace?.push(['r', 0, 0]);
+    if (traceReplies) pace?.push(['r', 0, 0]);
     // A seeded worker serves the commit behind a held reply ahead of it, where a call of its own was refused.
     const jumps = defect === 'quota-own-jumps' && unanswered && commits.size > 1;
     unanswered = !!(kept = 0);
@@ -518,6 +526,10 @@ self.onmessage = async event => {
   } else if (data.op === 'order') {
     // Answers the calls since the last asking.
     self.postMessage({id: data.id, ok: true, value: order.splice(0)});
+  } else if (data.op === 'rangeCalls') {
+    const log = await rangeEnd.promise;
+    rangeEnd = undefined;
+    self.postMessage({id: data.id, ok: true, value: log});
   } else if (data.op === 'pace') {
     // Answers the log since the last asking and whether the debt is still being paid. The
     // worker goes on behind a read it waits for, so the answer waits for that read too.
@@ -525,6 +537,7 @@ self.onmessage = async event => {
     // And whether a store left alone has another call to make, and the file calls so far.
     self.postMessage({id: data.id, ok: true, value: {log: pace ?? [], owed: owes !== 0, overlap, going, files: fileCalls, ...(data.waits && {waits: asks?.() === 1})}});
     pace = [];
+    if (data.replies) traceReplies = true;
     overlap = 0;
   } else if (data.op === 'reads') {
     // Answers the counts since the last asking, and takes the number of commits to come.
@@ -581,6 +594,10 @@ self.onmessage = async event => {
   } else if (data.hold) {
     self.postMessage({id: data.id, held: true});
   } else {
+    if (data.op === 'range' && data.traceRange) {
+      pace = [];
+      rangeEnd = Promise.withResolvers();
+    }
     if (data.count) counts = {calls: {}, copies: 0, bytes: 0, readBytes: 0};
     left = false;
     if (data.op === 'commit' && prior === 'open' && commits.size) behind.add(data);

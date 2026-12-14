@@ -95,7 +95,7 @@ component App
 - A refresh keeps the last answer on screen (`pending(feed)` is true meanwhile): show the
   spinner only while nothing is loaded.
 
-More: docs/recipes/fetch-loading-error.md (retry, pull to refresh, the data module)
+More: docs/recipes/fetch-loading-error.md (typed HTTP reads, retained rows and retry)
 
 ## plural: a count with its noun ("1 card", "2 cards")
 names: plurals, pluralize, count-noun
@@ -592,27 +592,36 @@ component App
 
 More: docs/recipes/timers.md
 
-## mutation: a write to the data module, and its reply (send)
+## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
 
-`mutation name as shape T` is the reply slot, an option (`none` until the reply lands);
-`send name = source(args)` in an action asks the data module's source. `pending(name)` is true
-while it is in flight; `refreshes res` asks a resource again when the reply lands, `then act`
-runs an action (no parameters) after it. A send forgets the one in flight; `queue` keeps sends
-in order, one at a time; `parallel` asks each at once and lands every reply (no `then`).
+A mutation holds its most recent shaped reply. Its value is `none` until a reply lands.
+On the web, declare the write's HTTP method, URL and body in Contract. An action calls
+it with `send`. Use `pending(name)` while the request is in flight. A shaped reply
+refreshes the reads named in `refreshes` and runs the action named in `then`.
+A second send replaces the outstanding request by default. Use `queue` to send one at
+a time or `parallel` to accept replies as they arrive. Parallel sends have no `then`.
 
 ```contract
 type Reply = {
   ok: bool,
 }
 
-component App
+source loadItems() -> string[]:
+  url "https://items.example/items"
+
+source addItem(name: string) -> Reply:
+  url "https://items.example/items"
+  method "POST"
+  body json
+
+component App:
   resource items = loadItems() as shape string[] else empty()
   mutation added as shape Reply refreshes items
-  action add
+  action add:
     send added = addItem("Milk")
-  view
-    button press=add disabled=pending(added) testId="add"
+  view:
+    button press=add disabled=pending(added) testId="add":
       text `Add (${items.length})`
 ```
 
@@ -1152,19 +1161,21 @@ More: docs/recipes/tabs.md
 ## menubar: adding commands to the Mac menu bar
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
 
-On a button, `-exact-menu` is a literal `about` (directly under About), `app`,
-`file`, `edit`, `view`, `go`, `window`, `help` or `none` (no item; the chord
-stays a shortcut). `dock` beside one of them, or alone, also files the button
-in the app's Dock menu (`-exact-menu="file dock"`). `status` alone presents the
-button as the app's status item, a menu bar item on macOS (Windows'
-notification-area icon is not built); it takes the button's place, its
-`popovertarget` menu is the item's menu, and with another id it fails
-`lower-menu-status` (LLP 1133.025).
-It adds an item even without a chord and overrides
-`aria-keyshortcuts` chord filing. The item's label is the button's accessible
-label or text; `disabled` disables it. An item in the app menu or Help is the
-app's: enabled with no key window, under a sheet and under a Contract modal dialog.
-Hidden/removed buttons leave the menu. Other hosts keep the ordinary button
+Use `-exact-menu` on a button to place a command in the key window's Mac menu bar.
+Choose `app`, `about`, `file`, `edit`, `view`, `go`, `window` or `help`. Use
+`none` to keep a shortcut without a menu item. A custom menu takes its literal
+title from `-exact-menu="menu(Move To…)"`. Custom menus appear before Window
+in order of first use. Items follow document order. A button with
+`-exact-menu="separator menu(Message)"` starts a new group in Message.
+The first item never gets a leading separator. Use standard ids for standard
+menus and keep parentheses and surrounding whitespace out of custom titles.
+
+The button's accessible label or text names its item. A shortcut is optional.
+The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
+keeps ordinary typing and undo or redo. A disabled or inert button cannot run.
+A true `aria-selected`, `aria-pressed` or `aria-checked` checks the item.
+The placement also accepts `dock` beside a menu id or alone. A `status` hint
+must stand alone (`lower-menu-status`, LLP 1133.025). Other hosts keep the ordinary button
 and ignore the hint. The agent taps the button. A root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1315,25 +1326,24 @@ More: docs/contract-for-agents.md, "Bar buttons, glass and the search field"
 ## haptics: a tap the hand feels
 names: haptic, vibrate, vibration, Haptics, impactAsync, selectionAsync, notificationAsync, UIImpactFeedbackGenerator, UISelectionFeedbackGenerator, UINotificationFeedbackGenerator, sensoryFeedback,
 
-`-exact-press-haptic` plays at touch-down on what is pressed, with no round trip:
-`"selection"`, or `"impact-light"`, `-medium`, `-heavy`, `-soft`, `-rigid`. From an action,
-`haptic(kind)` plays one of those or `"success"`, `"warning"` or `"error"`, as when a drag
-crosses a threshold; an outcome is an action's, since a press has none at touch-down. A
-native button (one with `buttonStyle`) plays its haptic from its action.
-iOS uses the feedback generators, the web vibrates where it can, Linux does nothing.
+On the web, `-exact-press-haptic` requests vibration when the primary pointer goes down
+on a control. Use `"selection"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`,
+`"impact-soft"` or `"impact-rigid"`. The browser decides whether to vibrate. The button
+runs its action on release.
 
 ```contract
-component App
+component App:
   state n = 0
-  action add
-    let next = n + 1
-    n = next
-    if next == 10
-      haptic("success")
-  view
-    button press=add -exact-press-haptic="impact-light" testId="add"
+  action add:
+    n = n + 1
+  view:
+    button press=add -exact-press-haptic="impact-light" testId="add":
       text `${n}`
 ```
+
+For iOS and Android, call `haptic(kind)` in the action. It plays after the action commits.
+An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
+Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 
 ## status-bar: the phone's status bar icons, and hiding the system bars
 names: status bar, statusbar, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive

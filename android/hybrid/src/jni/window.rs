@@ -189,6 +189,102 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
     measurer: JObject,
     wake_obj: JObject,
 ) -> JLong {
+    create_in_app_with_kept_and_ibc_inner(
+        env,
+        app_handle,
+        session_id,
+        is_primary,
+        rooted,
+        initial_url,
+        saved_nav,
+        kept_bytes,
+        ptr::null_mut(),
+        false,
+        width,
+        height,
+        font,
+        inset_top,
+        inset_right,
+        inset_bottom,
+        inset_left,
+        measurer,
+        wake_obj,
+    )
+}
+
+#[cfg(feature = "ibex-carrier")]
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn Java_exact_android_IbexNative_createInAppWithIbc(
+    env: JNIEnv,
+    _class: JClass,
+    app_handle: JLong,
+    session_id: JLong,
+    is_primary: JBoolean,
+    rooted: JBoolean,
+    initial_url: JString,
+    saved_nav: JByteArray,
+    kept_bytes: JByteArray,
+    ibc_bytes: JByteArray,
+    width: JFloat,
+    height: JFloat,
+    font: JFloat,
+    inset_top: JFloat,
+    inset_right: JFloat,
+    inset_bottom: JFloat,
+    inset_left: JFloat,
+    measurer: JObject,
+    wake_obj: JObject,
+) -> JLong {
+    if ibc_bytes.is_null() {
+        throw_refusal(env, "empty app.ibc bytecode");
+        return 0;
+    }
+    create_in_app_with_kept_and_ibc_inner(
+        env,
+        app_handle,
+        session_id,
+        is_primary,
+        rooted,
+        initial_url,
+        saved_nav,
+        kept_bytes,
+        ibc_bytes,
+        true,
+        width,
+        height,
+        font,
+        inset_top,
+        inset_right,
+        inset_bottom,
+        inset_left,
+        measurer,
+        wake_obj,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn create_in_app_with_kept_and_ibc_inner(
+    env: JNIEnv,
+    app_handle: JLong,
+    session_id: JLong,
+    is_primary: JBoolean,
+    rooted: JBoolean,
+    initial_url: JString,
+    saved_nav: JByteArray,
+    kept_bytes: JByteArray,
+    ibc_bytes: JByteArray,
+    require_ibc: bool,
+    width: JFloat,
+    height: JFloat,
+    font: JFloat,
+    inset_top: JFloat,
+    inset_right: JFloat,
+    inset_bottom: JFloat,
+    inset_left: JFloat,
+    measurer: JObject,
+    wake_obj: JObject,
+) -> JLong {
     if app_handle == 0 {
         return 0;
     }
@@ -199,7 +295,18 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
     let Some(nav) = read_byte_array(env, saved_nav) else {
         return 0;
     };
-    let kept = read_byte_array(env, kept_bytes);
+    let Some(kept) = read_byte_array(env, kept_bytes) else {
+        return 0;
+    };
+    let Some(ibc) = read_byte_array(env, ibc_bytes) else {
+        return 0;
+    };
+    if require_ibc && ibc.is_empty() {
+        throw_refusal(env, "empty app.ibc bytecode");
+        return 0;
+    }
+    let kept = (!kept.is_empty()).then_some(kept);
+    let ibc = (!ibc.is_empty()).then_some(ibc);
     let Some(measure) = JniMeasure::new(env, measurer) else {
         return 0;
     };
@@ -231,6 +338,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
             &url,
             (!nav.is_empty()).then_some(nav.as_slice()),
             kept.as_deref(),
+            ibc,
             viewport,
             insets,
             measure,
@@ -241,7 +349,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
         )
     };
     #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
-    let booted = Session::new_in_app_with_kept(
+    let booted = Session::new_in_app_with_kept_and_ibc(
         app,
         session_id as u64,
         is_primary != 0,
@@ -249,6 +357,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
         &url,
         (!nav.is_empty()).then_some(nav.as_slice()),
         kept.as_deref(),
+        ibc,
         viewport,
         insets,
         measure,

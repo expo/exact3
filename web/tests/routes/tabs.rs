@@ -9,12 +9,7 @@ fn routes_tabs_admission() {
         plan.slots.iter().any(|s| s.owner.is_some()),
         "draft is instance owned"
     );
-    let built = exact_static_web::build(&exact_static_web::Build {
-        app: generate::root().join(TABS),
-        out: dir.path().join("site"),
-        development: true,
-        fragment: None,
-    });
+    let built = exact_static_web::build(&super::publication(TABS, dir.path().join("site"), true));
     let awaited: Vec<String> =
         serde_json::from_str(include_str!("../routes-tabs-awaited.json")).unwrap();
     if !awaited.is_empty() {
@@ -44,76 +39,63 @@ fn comparison(browser: bool) {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
     let site = dir.path().join("site");
-    let built = exact_static_web::build(&exact_static_web::Build {
-        app: generate::root().join(TABS),
-        out: site.clone(),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let built = super::publish(TABS, &site, true);
     let value_seeds = json!({
         "redo-initializes":{"name":"retired","step":4,"field":"value"},
         "reload-initializes":{"name":"reload","step":3,"field":"value"},
         "fallback-initializes":{"name":"fallback-creates","step":5,"field":"value"},
         "reload-keeps-root":{"name":"root-reloads","step":4,"field":"count"}
     });
+    let (plan, title) = super::routes::subject(TABS);
+    let trace = |name: &str, entry: &str, steps| {
+        let case = generate::case(name, TABS, entry, steps, &[]);
+        super::routes::trace_plan(&case, plan.clone(), title.clone())
+    };
+    let press = |id: &str| json!({"op":"press","id":id});
+    let edit = |value: &str| json!({"op":"edit","value":value});
+    let product = press("push-product");
+    let collection = press("push-collection");
+    let search = press("tab-search");
+    let home = press("tab-home");
+    let reload = json!({"op":"reload"});
+    let back = json!({"op":"back"});
     let programs = [
-        (
-            "stack",
-            json!([{"op":"press","id":"push-collection"},{"op":"press","id":"tab-search"},{"op":"press","id":"push-product"},{"op":"press","id":"tab-home"}]),
-        ),
-        (
-            "cross-tab-back",
-            json!([{"op":"press","id":"push-product"},{"op":"press","id":"tab-search"},{"op":"back"}]),
-        ),
+        ("stack", json!([collection, search, product, home])),
+        ("cross-tab-back", json!([product, search, back])),
         (
             "retired",
-            json!([{"op":"press","id":"push-product"},{"op":"edit","value":"typed"},{"op":"back"},{"op":"forward"}]),
+            json!([product,edit("typed"),back,{"op":"forward"}]),
         ),
         (
             "retained-draft",
-            json!([{"op":"press","id":"push-product"},{"op":"edit","value":"retained"},{"op":"press","id":"tab-search"},{"op":"press","id":"tab-home"}]),
+            json!([product, edit("retained"), search, home]),
         ),
-        (
-            "reload",
-            json!([{"op":"press","id":"push-product"},{"op":"edit","value":"fresh"},{"op":"reload"},{"op":"back"}]),
-        ),
+        ("reload", json!([product, edit("fresh"), reload, back])),
         (
             "covered-reloads",
-            json!([{"op":"press","id":"push-product"},{"op":"edit","value":"covered"},{"op":"press","id":"push-collection"},{"op":"reload"},{"op":"back"}]),
+            json!([product, edit("covered"), collection, reload, back]),
         ),
         (
             "background-reloads",
-            json!([{"op":"press","id":"push-product"},{"op":"edit","value":"background"},{"op":"press","id":"tab-search"},{"op":"reload"},{"op":"back"}]),
+            json!([product, edit("background"), search, reload, back]),
         ),
         (
             "root-reloads",
-            json!([{"op":"press","id":"increment"},{"op":"press","id":"push-product"},{"op":"edit","value":"private draft"},{"op":"reload"}]),
+            json!([press("increment"), product, edit("private draft"), reload]),
         ),
-        (
-            "cancel",
-            json!([{"op":"press","id":"push-product"},{"op":"back"},{"op":"reply","ticket":1}]),
-        ),
-        (
-            "back-tab",
-            json!([{"op":"press","id":"tab-search"},{"op":"press","id":"push-product"},{"op":"back"}]),
-        ),
+        ("cancel", json!([product,back,{"op":"reply","ticket":1}])),
+        ("back-tab", json!([search, product, back])),
     ];
     let mut pages: Vec<_> = programs
-        .iter()
-        .map(|(name, steps)| {
-            super::routes::trace(&generate::case(name, TABS, "/", steps.clone(), &[]))
-        })
+        .into_iter()
+        .map(|(name, steps)| trace(name, "/", steps))
         .collect();
-    // Tab Home retires both the product and the collection below it. Back has
-    // the product's entry but cannot redo its original stack.
-    let mut fallback = super::routes::trace(&generate::case(
+    // Tab Home retires both the product and the collection below it.
+    let mut fallback = trace(
         "fallback-creates",
-        TABS,
         "/collections/a",
-        json!([{"op":"press","id":"push-product"},{"op":"edit","value":"restored"},{"op":"press","id":"push-collection"},{"op":"press","id":"tab-home"},{"op":"back"}]),
-        &[],
-    ));
+        json!([product, edit("restored"), collection, home, back]),
+    );
     assert_ne!(
         fallback["expected"][1]["visit"],
         fallback["expected"][5]["visit"]
@@ -159,87 +141,32 @@ fn comparison(browser: bool) {
         .extend(kept_seeds(&site, &built.result["files"], dir.path()));
     let release = if browser {
         let site = dir.path().join("release");
-        let built = exact_static_web::build(&exact_static_web::Build {
-            app: generate::root().join(TABS),
-            out: site.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let built = super::publish(TABS, &site, false);
         json!({"site":site,"seeds":kept_seeds(&site, &built.result["files"], &site),
             "reloads":["covered-reloads","background-reloads"]})
     } else {
         json!(null)
     };
-    let (plan, title) = super::routes::subject(TABS);
-    let destinations = entries();
-    let entries: Vec<_> = destinations
-        .iter()
-        .map(|entry| {
-            let p = super::routes::trace_plan(
-                &generate::case("cold", TABS, entry, json!([]), &[]),
-                plan.clone(),
-                title.clone(),
-            );
-            json!({"url":entry,"frame":p["expected"][0]})
-        })
-        .collect();
-    pages.extend(destinations.iter().map(|entry| {
-        super::routes::trace_plan(
-            &generate::case(&format!("cold-{entry}"), TABS, entry, json!([]), &[]),
-            plan.clone(),
-            title.clone(),
-        )
-    }));
+    let mut entries = vec![];
+    for entry in self::entries() {
+        let page = trace(&format!("cold-{entry}"), &entry, json!([]));
+        entries.push(json!({"url":entry,"frame":page["expected"][0]}));
+        pages.push(page);
+    }
     let a = alphabet();
     let mut state = 1172011u64;
-    let history: Vec<_> = if browser {
-        (0..64)
-            .map(|_| {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-                super::routes::trace_plan(
-                    &generate::case(
-                        "history",
-                        TABS,
-                        "/",
-                        json!(super::product::word(
-                            &a,
-                            4,
-                            (state >> 33) as usize % a.len().pow(4)
-                        )),
-                        &[],
-                    ),
-                    plan.clone(),
-                    title.clone(),
-                )
-            })
-            .collect()
-    } else {
-        vec![]
-    };
+    let history: Vec<_> = (0..if browser { 64 } else { 0 })
+        .map(|_| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let word = super::product::word(&a, 4, (state >> 33) as usize % a.len().pow(4));
+            trace("history", "/", json!(word))
+        })
+        .collect();
     let history_out = dir.path().join("history.json");
     let file = dir.path().join("payload.json");
     std::fs::write(&file,serde_json::to_vec(&json!({"subject":TABS,"site":site,"pages":pages,"entries":entries,"history":history,"historyOut":history_out,"seedCases":{"drops-stack":"stack","resurrects-state":"retired","survives-visit":"cancel","wrong-tab":"back-tab"},"seeds":seeds,"valueSeeds":value_seeds,"release":release})).unwrap()).unwrap();
-    assert!(std::process::Command::new("bun")
-        .arg("web/tests/routes-hostless.mjs")
-        .arg(&file)
-        .current_dir(generate::root())
-        .status()
-        .unwrap()
-        .success());
+    super::carriers(&file, browser);
     if browser {
-        assert!(std::process::Command::new("bun")
-            .args([
-                "test",
-                "web/tests/routes/browser.test.mjs",
-                "--test-name-pattern",
-                "routes emitted"
-            ])
-            .env("EXACT_ROUTES_EMITTED", &file)
-            .current_dir(generate::root())
-            .status()
-            .unwrap()
-            .success());
         let result: serde_json::Value =
             serde_json::from_slice(&std::fs::read(history_out).unwrap()).unwrap();
         assert_eq!(result["failures"], json!([]), "{result}");
@@ -271,11 +198,11 @@ fn kept_seeds(
         (
             "reload-keeps-root",
             vec![
+                (",kept});", ",kept,seedCount:read()[0]});"),
                 (
-                    "writeRecord({scope:routeScope,router:nav,kept});",
-                    "writeRecord({scope:routeScope,router:nav,kept,seedCount:read()[0]});",
+                    "let s0=0;",
+                    "let s0=globalThis.navigation?.currentEntry?.getState()?.seedCount??0;",
                 ),
-                ("let s0=0;", "let s0=start.seedCount??0;"),
             ],
         ),
     ]
@@ -293,23 +220,33 @@ fn tabs_seed(
 ) -> serde_json::Value {
     let mutant = root.join(seed);
     std::fs::create_dir(&mutant).unwrap();
-    let mut changed = false;
-    for file in files.as_array().unwrap() {
-        let name = file["file"].as_str().unwrap();
-        let original = std::fs::read_to_string(site.join(name)).unwrap();
-        let mut text = original.clone();
-        if name.ends_with(".html") {
-            for (from, to) in changes {
-                assert_eq!(text.matches(from).count(), 1, "{seed} {name}: {from}");
-                text = text.replacen(from, to, 1);
+    let list = files.as_array().unwrap();
+    let split = list
+        .iter()
+        .any(|f| f["file"].as_str().is_some_and(|n| n.ends_with(".js")));
+    let mut applied = vec![0usize; changes.len()];
+    let names = list.iter().map(|row| row["file"].as_str().unwrap());
+    super::seed_site(site, &mutant, names, |name, original| {
+        let mut text = original.to_owned();
+        if (split && name.ends_with(".js")) || (!split && name.ends_with(".html")) {
+            for (i, (from, to)) in changes.iter().enumerate() {
+                let count = text.matches(from).count();
+                if !split {
+                    assert_eq!(count, 1, "{seed} {name}: {from}");
+                } else {
+                    assert!(count <= 1, "{seed} {name}: {from}");
+                }
+                applied[i] += count;
+                if count == 1 {
+                    text = text.replacen(from, to, 1);
+                }
             }
         }
-        changed |= text != original;
-        let to = mutant.join(name);
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::write(to, text).unwrap();
+        text
+    });
+    for (i, (from, _)) in changes.iter().enumerate() {
+        assert!(applied[i] > 0, "{seed}: {from}");
     }
-    assert!(changed, "{seed}");
     serde_json::json!(mutant)
 }
 
@@ -382,8 +319,7 @@ fn product(full: bool) {
         .unwrap();
     }
     println!("{}", all.report("tabs history product", start.elapsed()));
-    let rows: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("../routes-disagreements.json")).unwrap();
+    let rows = super::disagreements();
     let (redo, errors) = all.redo_ledger(&rows, "tabs-history", |_| full);
     let unlisted = all.failures.len() - redo.len();
     assert!(
@@ -406,33 +342,10 @@ fn routes_history_product_hourly_tabs() {
 fn routes_tabs_script_cost() {
     let dir = tempfile::tempdir().unwrap();
     let site = dir.path().join("site");
-    let r = exact_static_web::build(&exact_static_web::Build {
-        app: generate::root().join(TABS),
-        out: site.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(r.exit_code, 0, "{:?}", r.findings);
+    let r = super::publish(TABS, &site, false);
     let html = std::fs::read_to_string(site.join("index.html")).unwrap();
     let script = recorded::inline_scripts(&html);
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
-    let mut child=Command::new("bun").args(["-e","import{brotliCompressSync,constants as c}from'node:zlib';console.log(brotliCompressSync(Buffer.from(await Bun.stdin.arrayBuffer()),{params:{[c.BROTLI_PARAM_QUALITY]:11,[c.BROTLI_PARAM_LGWIN]:22}}).length)"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(script.as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success());
-    let brotli = String::from_utf8(out.stdout)
-        .unwrap()
-        .trim()
-        .parse::<usize>()
-        .unwrap();
+    let brotli = super::script_brotli(&script);
     let limits: toml::Value = recorded::ratchets();
     println!(
         "tabs release script: {} raw, {brotli} Brotli; documents: {}",
@@ -464,6 +377,10 @@ fn routes_tabs_script_cost() {
         "routes.rs",
         "routes_tests.rs",
         "route-session.js",
+        "route-ancestor.js",
+        "route-path.js",
+        "route-valid.js",
+        "region-capture.js",
         "route-recorded-paths.js",
         "route-commit.js",
         "route-focus.js",
@@ -509,13 +426,7 @@ fn routes_tabs_static_roots_ship_no_script() {
     )
     .unwrap();
     let out = dir.path().join("site");
-    let r = exact_static_web::build(&exact_static_web::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(r.exit_code, 0, "{:?}", r.findings);
+    super::publish(app, &out, false);
     for name in ["index.html", "search/index.html", "cart/index.html"] {
         assert!(!std::fs::read_to_string(out.join(name))
             .unwrap()
@@ -533,8 +444,8 @@ fn routes_tabs_named_refusals() {
         .join("\n");
     for (name,text,message) in [
         ("resource-independent",no_record,""),
-        ("captured-input-mutation",source.replace("  state count = 0","  state count = 0\n  mutation saved as shape Product"),"Routed inputs with captured arguments and mutations need parameter-frame lowering"),
-        ("owned-request",source.replace("  state draft = \"\"","  state draft = \"\"\n  resource local = read(\"a\") as shape Product else empty()").replace("  view\n    input", "  view\n    text local.title\n    input"),"only the root, the root file's first component"),
+        ("captured-input-mutation",source.replace("  state count = 0","  state count = 0\n  mutation saved as shape Product"),""),
+        ("owned-request",source.replace("  state draft = \"\"","  state draft = \"\"\n  resource local = read(\"a\") as shape Product else empty()").replace("  view:\n    input", "  view:\n    text local.title\n    input"),"`Draft` owns a request"),
     ] {
         let dir=tempfile::tempdir().unwrap();let app=dir.path().join(name);std::fs::create_dir(&app).unwrap();std::fs::write(app.join("app.contract"),text).unwrap();std::fs::copy(generate::root().join(TABS).join("app.json"),app.join("app.json")).unwrap();
         let r=exact_static_web::build(&exact_static_web::Build{app,out:dir.path().join("site"),development:true,fragment:None});
@@ -560,13 +471,7 @@ fn routes_tabs_authored_slot_spelling_is_data() {
     )
     .unwrap();
     let site = dir.path().join("site");
-    let r = exact_static_web::build(&exact_static_web::Build {
-        app: app.clone(),
-        out: site.clone(),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(r.exit_code, 0, "{:?}", r.findings);
+    super::publish(&app, &site, true);
     let p = super::routes::trace(&generate::case(
         "literal",
         app.to_str().unwrap(),
@@ -580,11 +485,5 @@ fn routes_tabs_authored_slot_spelling_is_data() {
         serde_json::to_vec(&json!({"site":site,"pages":[p],"seedCases":{}})).unwrap(),
     )
     .unwrap();
-    assert!(std::process::Command::new("bun")
-        .arg("web/tests/routes-hostless.mjs")
-        .arg(file)
-        .current_dir(generate::root())
-        .status()
-        .unwrap()
-        .success());
+    super::carriers(&file, false);
 }

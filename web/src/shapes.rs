@@ -113,16 +113,7 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         if scope.component_def_has_slot {
             env.push("$s".into());
         }
-        if crate::routes::joined(plan) {
-            if scope.values_len() > 1 {
-                env.push("items".into());
-                if crate::expr::indexed(plan) {
-                    env.push("indices".into());
-                }
-            }
-        } else {
-            env.extend(scope.values(plan));
-        }
+        env.extend(scope.values(plan));
         return env;
     }
     if crate::routes::joined(plan) {

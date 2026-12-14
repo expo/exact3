@@ -20,7 +20,7 @@ pub(crate) const WASM_DIGEST: &str = "app_data_wasm_sha256";
 
 pub(crate) enum Input {
     TypeScript(Vec<u8>),
-    TypeScriptEsm(Vec<u8>, esm::AppModule),
+    TypeScriptEsm(esm::Inputs, esm::AppModule),
     Wasm(String),
 }
 const MODULE_BYTES: u64 = 1024;
@@ -126,7 +126,7 @@ pub(crate) fn specialize(
     let ineligible = |reason: &str| {
         diagnostic(
             &format!("cannot be specialised: {reason}"),
-            "Use a declared source or use an import-free pure export in app.ts",
+            "Use a declared source or export a pure named function from app.ts",
         )
     };
     let carrier = |reason: &str| {
@@ -142,17 +142,14 @@ pub(crate) fn specialize(
     if !path.starts_with(app) || !path.is_file() {
         return Err(ineligible("app.ts must be a file inside the app directory"));
     }
-    let bytes = std::fs::read(&path)
-        .map_err(|error| ineligible(&format!("cannot read app.ts ({error})")))?;
-    let try_count_bake = names.len() == 1 && bytes.len() as u64 <= MODULE_BYTES;
+    let bytes = esm::read_module(&path, MODULE).map_err(|reason| ineligible(&reason))?;
+    let try_count_bake =
+        names.len() == 1 && compiled.mutations.is_empty() && bytes.len() as u64 <= MODULE_BYTES;
     if try_count_bake {
         if let Some(mut data) = Count::read(name, &bytes) {
             let plan = Plan::new(compiled);
             let own = |row: &exact_plan::ResourcesRow| plan.str(row.source) == name;
-            if plan.resources.is_empty()
-                || !plan.mutations.is_empty()
-                || !plan.resources.iter().all(own)
-            {
+            if plan.resources.is_empty() || !plan.resources.iter().all(own) {
                 return Err(carrier("this slice needs only the app source's resources"));
             }
             let mut literals = Vec::with_capacity(plan.resources.len());
@@ -191,8 +188,9 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let module = esm::prepare(&bytes, &names).map_err(|reason| ineligible(&reason))?;
-    Ok(Some(Input::TypeScriptEsm(bytes, module)))
+    let (inputs, module) =
+        esm::prepare(app, &path, bytes, &names).map_err(|reason| ineligible(&reason))?;
+    Ok(Some(Input::TypeScriptEsm(inputs, module)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.
 fn seed_literals(
@@ -228,6 +226,13 @@ fn fixed_lifetime(row: &exact_plan::ResourcesRow) -> bool {
         && row.placeholder.is_none()
         && row.each.is_empty()
         && row.gate.is_empty()
+}
+
+fn reads_page(plan: &Plan, step: &exact_plan::bytecode::Instruction) -> bool {
+    step.op.operands() == [Operand::Idx("resources")]
+        && plan
+            .pagination(exact_plan::ResourcesId(step.args[0] as u32))
+            .is_some()
 }
 
 fn resource_steps(
@@ -328,6 +333,20 @@ fn fold(
     }
     for row in &mut folded.mutation_refreshes {
         row.resource = position(row.resource)?;
+    }
+    for i in 0..folded.resource_pages.len() {
+        let page = &folded.resource_pages[i];
+        let resource = position(page.resource)?;
+        // Distinct status reads can become one derive when their answers are fixed.
+        let key = exact_plan::bytecode::page_query_key(&folded, resource, page.next_expr)?.finish();
+        if folded.code(page.query_key_expr) != key {
+            folded.resource_pages[i].query_key_expr = exact_plan::Code {
+                offset: folded.code.len() as u32,
+                len: key.len() as u32,
+            };
+            folded.code.to_mut().extend(key);
+        }
+        folded.resource_pages[i].resource = resource;
     }
     folded.validate().map_err(|error| error.to_string())?;
     Ok(folded)

@@ -29,6 +29,8 @@ Supported locales are declared once in `app.json` under `"locales"` (`LLP 1198` 
 - **Delivery boundary (`LLP 1172.014` E2):** Adding a new native locale alters native bundle metadata and is therefore a binary release; any future lazy OTA locale pack requires an explicit amendment to `LLP 1172.014` preserving whole-or-absent offline rollback.
 - **Pay for what you use (`P9`):** Apps with no `locales` declaration ship zero string tables and zero locale formatting data.
 
+With only the default English catalog, Contract emits locale tables when the app translates text, uses a localized formatter, calls `setLocale`, or declares an `exactTime()` result with the `resolvedLocale` field. Displaying those names as text costs no locale table.
+
 ## 2. Active-locale ownership and Web URL projection (`P10`)
 
 - **Session preference:** The active locale is a session preference initialized from OS or browser locale settings using RFC 4647 longest-prefix lookup against the declared `locales`, overridable at runtime by user preference.

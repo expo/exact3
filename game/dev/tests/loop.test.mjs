@@ -6,13 +6,18 @@ import { cargoArtifact } from '../../scripts/artifact.mjs';
 import {
   createLoopController,
   createWebBuildLoop,
+  dev,
   loadPageShellOptions,
   parseDevArgs,
   spawnNativeInstance,
   startWebReloadServer,
 } from '../loop.mjs';
+import { devCacheRoot } from '../build-cache.mjs';
+import { readGame } from '../line.mjs';
+import { scaffold } from '../new.mjs';
 import { copyGenerationArtifacts } from '../snapshot.mjs';
-import { compactHoldQueue } from '../web-shell.mjs';
+import * as shell from '../web-shell.mjs';
+import { apart, copiedLock } from './games.mjs';
 
 const ENGINE = resolve(import.meta.dir, '../../..');
 const temps = [];
@@ -337,21 +342,74 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
     try {
       const html = await (await fetch(`${server.url}/`)).text();
       expect(html).toContain('/dev/web-shell.mjs');
-      expect((await fetch(`${server.url}/dev/web-shell.mjs`)).status).toBe(200);
-      expect((await fetch(`${server.url}/dev/web-worker.mjs`)).status).toBe(200);
-      expect((await fetch(`${server.url}/dev/wire.mjs`)).status).toBe(200);
+      for (const path of ['web-shell', 'web-worker', 'wire', 'ring/ring', 'ring/command-reader', 'ring/reply-schema', 'ring/shared/replies']) {
+        const response = await fetch(`${server.url}/dev/${path}.mjs`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('text/javascript');
+        expect((await response.text()).length).toBeGreaterThan(0);
+      }
       const wasmRes = await fetch(`${server.url}/gen/1/fixture.wasm`);
       expect(wasmRes.status).toBe(200);
       expect(wasmRes.headers.get('content-type')).toBe('application/wasm');
       const tuneRes = await (await fetch(`${server.url}/tune/status`)).json();
       expect(tuneRes).toEqual({ ok: true, revision: 1 });
+
+      async function reconnect(lastId, count = 1, onOpen) {
+        const stream = await fetch(`${server.url}/dev/reload/stream`, {
+          headers: lastId ? { 'Last-Event-ID': lastId } : {},
+          signal: AbortSignal.timeout(5_000),
+        });
+        onOpen?.();
+        let text = '';
+        for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
+          text += chunk;
+          if (text.split('\n\n').length > count) return text.split('\n\n').slice(0, count);
+        }
+        throw new Error('reload stream ended before an event');
+      }
+      server.broadcast('diagnostic', { message: 'initial build failed' });
+      expect((await reconnect())[0]).toContain('initial build failed');
+      server.broadcast('generation', { gen: 1 });
+      const [first] = await reconnect();
+      expect(first).toContain('event: generation');
+      const id = first.match(/^id: (.+)$/m)?.[1];
+      expect(id).toBeTruthy();
+      // Receipt can precede a failed Wasm fetch. Only the shell knows whether a swap succeeded.
+      expect(await reconnect(id)).toEqual([first]);
+      expect(await reconnect(id, 2, () => server.broadcast('retry'))).toEqual([first, first]);
+      server.broadcast('diagnostic', { message: 'src/lib.rs:1: expected item' });
+      const [replayed, diagnostic] = await reconnect(id, 2);
+      expect(replayed).toBe(first);
+      expect(diagnostic).toContain('event: diagnostic');
+      expect(diagnostic).toContain('src/lib.rs:1');
+      server.broadcast('generation', { gen: 2 });
+      const [next] = await reconnect(id);
+      expect(next).toContain('data: {"gen":2}');
+      expect(next).not.toContain(id);
     } finally {
       server.stop();
     }
   });
 
+  test('a reconnect retries a failed worker load, skipping only successful swaps in queue order', async () => {
+    const enqueue = shell.createReloadQueue();
+    const swaps = [];
+    const apply = async id => {
+      swaps.push(id);
+      if (swaps.length === 1) return { ok: false, stage: 'warm', error: 'Wasm fetch disconnected' };
+      return { ok: true };
+    };
+    const send = id => enqueue(() => apply(id), id);
+    await Promise.all([send('a'), send('a'), send('a'), send('b'), send('b')]);
+    expect(swaps).toEqual(['a', 'a', 'b']);
+    const back = await enqueue(() => ({ ok: true, gen: 'a' }));
+    expect(back.gen).toBe('a');
+    await send('b');
+    expect(swaps).toEqual(['a', 'a', 'b']);
+  });
+
   test('compactHoldQueue drops key pressed and released during hold (O12 Law 6)', () => {
-    const out = compactHoldQueue([
+    const out = shell.compactHoldQueue([
       { type: 'keydown', code: 'ArrowLeft', timeStamp: 1 },
       { type: 'keydown', code: 'ArrowRight', timeStamp: 2 },
       { type: 'keyup', code: 'ArrowLeft', timeStamp: 3 },
@@ -553,8 +611,13 @@ for await (const chunk of Bun.stdin.stream()) {
 
     let activeBuilds = 0;
     let maxConcurrentBuilds = 0;
-    let buildCount = 0;
-    let releaseFirst;
+    const compiled = [];
+    const schemas = [];
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const source = dir => readFileSync(join(dir, 'src/lib.rs'), 'utf8');
+    const original = source(game.dir);
+    const newest = original.replace('1', '3');
     const buildLoop = createWebBuildLoop({
       game,
       cacheRoot,
@@ -563,42 +626,48 @@ for await (const chunk of Bun.stdin.stream()) {
       compileWasm: async ({ snapshotDir }) => {
         activeBuilds += 1;
         maxConcurrentBuilds = Math.max(maxConcurrentBuilds, activeBuilds);
-        buildCount += 1;
-        const n = buildCount;
-        if (n === 1) {
-          await new Promise(r => {
-            releaseFirst = r;
-          });
+        if (!compiled.length) {
+          started.resolve();
+          await release.promise;
         }
-        const out = join(snapshotDir, `built-${n}.wasm`);
-        writeFileSync(out, Buffer.from([0x00, 0x61, 0x73, 0x6d, n]));
+        compiled.push(source(snapshotDir));
+        const out = join(cacheRoot, 'built.wasm');
+        writeFileSync(out, source(snapshotDir));
         activeBuilds -= 1;
         return { ok: true, compileMs: 2, artifactPath: out };
       },
-      generateSchema: async () => ({
-        ok: true,
-        schemaMs: 1,
-        schemaSource: 'export const input = {}; export const argumentsShape = {}; export const seed = 1n;\n',
-      }),
+      generateSchema: async ({ snapshotDir }) => {
+        schemas.push(source(snapshotDir));
+        return { ok: true, schemaMs: 1, schemaSource: 'export const argumentsShape = {};\n' };
+      },
     });
 
     try {
       const p1 = buildLoop.trigger();
-      await Bun.sleep(10);
-      // Two concurrent edits coalesce into one follow-up build instead of racing on snapshotDir.
+      await started.promise;
+      writeFileSync(join(game.dir, 'src/lib.rs'), original.replace('1', '2'));
       const p2 = buildLoop.trigger();
+      writeFileSync(join(game.dir, 'src/lib.rs'), newest);
       const p3 = buildLoop.trigger();
       expect(p2).toBe(p1);
       expect(p3).toBe(p1);
-      releaseFirst();
-      await p1;
+      release.resolve();
+      const result = await p1;
 
       expect(maxConcurrentBuilds).toBe(1);
-      expect(buildCount).toBe(2);
-      expect(broadcasts.map(b => b.payload.gen)).toEqual([1, 2]);
+      expect(compiled).toEqual([original, newest]);
+      expect(broadcasts.map(b => b.payload.gen)).toEqual([1]);
+      expect(broadcasts[0].payload.digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(schemas).toEqual([newest]);
+      expect(result.gen).toBe(1);
+      // A duplicate file notification after publication needs no compile or second swap.
+      expect(await buildLoop.trigger()).toEqual(result);
+      expect(compiled).toHaveLength(2);
+      expect(broadcasts.map(b => b.name)).toEqual(['generation', 'retry']);
 
       const wasmRes = await fetch(`${server.url}/gen/1/fixture.wasm`);
       expect(wasmRes.status).toBe(200);
+      expect(await wasmRes.text()).toBe(newest);
       const schemaRes = await fetch(`${server.url}/gen/1/schema.mjs`);
       expect(schemaRes.status).toBe(200);
       expect(await schemaRes.text()).toContain('export const argumentsShape');
@@ -610,6 +679,132 @@ for await (const chunk of Bun.stdin.stream()) {
       server.stop();
     }
   });
+
+  test('web dev keeps the last good generation on failure and drains edits made during schema generation', async () => {
+    const game = makeFakeGame();
+    const cacheRoot = makeTemp('exact-web-recovery-');
+    const artifactPath = join(cacheRoot, 'output.wasm');
+    const broadcasts = [];
+    const compiled = [];
+    const save = source => {
+      writeFileSync(join(game.dir, 'src/lib.rs'), source);
+      return loop.trigger();
+    };
+    const start = () => createWebBuildLoop({
+      game,
+      cacheRoot,
+      webServer: { broadcast: (name, payload) => broadcasts.push({ name, payload }) },
+      compileWasm: async ({ snapshotDir }) => {
+        const source = readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8');
+        compiled.push(source);
+        if (source === 'broken') return { ok: false, compileMs: 23, stderr: 'src/lib.rs:1: expected item' };
+        writeFileSync(artifactPath, source);
+        return { ok: true, artifactPath };
+      },
+      generateSchema: async () => {
+        const source = readFileSync(artifactPath, 'utf8');
+        if (source === 'bad schema') throw new Error('examples/schema.rs:3: missing shape');
+        if (source === 'invalid') return { ok: false, schemaMs: 7, stderr: 'invalid schema' };
+        if (source === 'revert') {
+          save('original');
+          throw new Error('superseded schema error');
+        }
+        if (source === 'stale') save('newest');
+        return { ok: true, schemaSource: source };
+      },
+    });
+
+    const loop = start();
+    const first = await save('original');
+    expect(await save('revert')).toEqual(first);
+    const failed = await save('broken');
+    expect(failed.stage).toBe('build');
+    expect(failed.compileMs).toBe(23);
+    expect(failed.message).toContain('23 ms');
+    expect(failed.message).toContain('src/lib.rs:1');
+    expect(failed.message).toContain('fix:');
+    const refused = await save('bad schema');
+    expect(refused.stage).toBe('schema');
+    expect(refused.message).toContain('examples/schema.rs:3');
+    expect(refused.schemaMs).toBeGreaterThanOrEqual(0);
+    expect(broadcasts.map(b => b.name)).toEqual(['generation', 'retry', 'diagnostic', 'diagnostic']);
+    expect(broadcasts.at(-1).payload.message).toBe(refused.message);
+    expect(existsSync(join(cacheRoot, 'gen/2'))).toBe(false);
+
+    const recovered = await save('stale');
+    expect(recovered.gen).toBe(2);
+    expect(broadcasts.filter(b => b.name === 'generation').map(b => b.payload.gen)).toEqual([1, 2]);
+    for (const file of ['fixture.wasm', 'schema.mjs']) {
+      expect(readFileSync(join(cacheRoot, 'gen/1', file), 'utf8')).toBe('original');
+      expect(readFileSync(join(cacheRoot, 'gen/2', file), 'utf8')).toBe('newest');
+    }
+    const invalid = await save('invalid');
+    expect(invalid.schemaMs).toBe(7);
+    expect(invalid.message).toContain('7 ms');
+    const attempts = compiled.length;
+    expect(await save('newest')).toEqual(recovered);
+    expect(compiled).toHaveLength(attempts);
+    expect(broadcasts.at(-1)).toEqual({ name: 'diagnostic', payload: { message: null } });
+    expect(broadcasts.filter(b => b.name === 'generation')).toHaveLength(2);
+
+    // A tab can reconnect after restarting the server and still need its original rollback URLs.
+    const restart = await start().trigger();
+    expect(restart.gen).toBe(3);
+    expect(restart.digest).toBe(recovered.digest);
+    expect(readFileSync(join(cacheRoot, first.wasmUrl), 'utf8')).toBe('original');
+    expect(readFileSync(join(cacheRoot, first.schemaUrl), 'utf8')).toBe('original');
+  });
+
+  test('web dev watches a standalone starter during the first broken build, while --once refuses it', async () => {
+    const root = makeTemp('exact-web-watch-');
+    const env = { EXACT_GAME_DEV_CACHE: join(root, 'cache') };
+    const dir = join(root, 'skiff');
+    scaffold({
+      ...apart,
+      engine: ENGINE,
+      dir,
+      env,
+      state: () => ({ commit: '0'.repeat(40), changed: [] }),
+      lock: copiedLock,
+      resolved: () => [],
+    });
+    const game = readGame(dir);
+    const source = join(dir, 'src/lib.rs');
+    const original = readFileSync(source, 'utf8');
+    writeFileSync(source, 'broken');
+    const refusal = { ok: false, stderr: 'src/lib.rs:1: expected item' };
+    await expect(dev(game, ['--port', '0', '--once'], {
+      env,
+      compileWasm: async () => refusal,
+    })).rejects.toThrow(/src\/lib.rs:1: expected item; fix: .*\.\/game dev --once/);
+
+    const stopped = Promise.withResolvers();
+    const artifactPath = join(root, 'compiled.wasm');
+    const cache = devCacheRoot(dir, env);
+    const timeout = setTimeout(() => stopped.reject(new Error('missed the startup edit')), 10_000);
+    try {
+      await dev(game, ['--port', '0'], {
+        env,
+        stopped: stopped.promise,
+        compileWasm: async ({ snapshotDir }) => {
+          const frozen = readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8');
+          if (frozen === 'broken') {
+            writeFileSync(source, original);
+            return refusal;
+          }
+          writeFileSync(artifactPath, frozen);
+          return { ok: true, artifactPath };
+        },
+        generateSchema: async () => {
+          stopped.resolve();
+          return { ok: true, schemaSource: 'export const seed = 1n;' };
+        },
+      });
+      expect(readFileSync(join(cache, 'gen/1/fixture.wasm'), 'utf8')).toBe(original);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }, 15_000);
 
   test('createLoopController serializes close() and restart() against in-flight reload without TypeError or leaked instances', async () => {
     const game = makeFakeGame();

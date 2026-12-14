@@ -21,6 +21,10 @@ pub(crate) fn instances(
     let mut framed_slots = false;
     for (i, id) in reached.iter().enumerate() {
         let mut arm = plan.slots[*id as usize].owner;
+        if let Some(depth) = slots.kept_depth(i) {
+            depths[i] = depth as isize;
+            continue;
+        }
         if arm.is_some_and(|owner| {
             plan.component_def_frames
                 .iter()
@@ -39,6 +43,7 @@ pub(crate) fn instances(
     if !plan.facts.flat_view.get() {
         let mut instrument = Census::default();
         instrument.development = census.development;
+        instrument.session_selection = census.session_selection;
         instrument.sites = census.sites.clone();
         for (i, id) in reached.iter().enumerate() {
             if let Some(owner) = plan.slots[*id as usize].owner {
@@ -159,7 +164,7 @@ pub(crate) fn instances(
     );
     *tail = kept::wire(std::mem::take(tail), &commit, own)?;
     let scope = if plan.facts.binding_graph.get() {
-        *tail = crate::bindings::scope_wire(plan, tail)?;
+        *tail = crate::bindings::scope_wire(tail)?;
         "scopeNew()"
     } else {
         "new Set()"

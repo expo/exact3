@@ -154,6 +154,31 @@ pub fn verify_directory(
     Ok(())
 }
 
+fn managed_command(rel: &str, target: &str) -> bool {
+    let windows = target == Target::WindowsX64.tag();
+    let matches = |name: &str| {
+        if windows {
+            rel.eq_ignore_ascii_case(name)
+        } else {
+            rel == name
+        }
+    };
+    if matches(crate::component_entry(Component::ManagedRust, target))
+        || matches(if windows {
+            "rust/bin/cargo.exe"
+        } else {
+            "rust/bin/cargo"
+        })
+    {
+        return true;
+    }
+    let linker = if windows { "rust-lld.exe" } else { "rust-lld" };
+    rel.rsplit('/')
+        .next()
+        .is_some_and(|file| file.eq_ignore_ascii_case(linker))
+        && matches(&format!("rust/lib/rustlib/{target}/bin/{linker}"))
+}
+
 fn verify_walk(
     component: Component,
     root: &Path,
@@ -190,15 +215,18 @@ fn verify_walk(
                 "remove unreadable entries before packing",
             )
         })?;
-        let rel = path
-            .strip_prefix(root)
-            .ok()
-            .and_then(|p| p.to_str())
-            .unwrap_or("<non-utf8>");
-        if meta.file_type().is_symlink() {
+        let name = crate::archive_name(root, &path).map_err(|e| {
+            bad(
+                &path.display().to_string(),
+                e.reason,
+                "use relative UTF-8 archive paths without colons or backslashes",
+            )
+        })?;
+        let rel = name.as_str();
+        if crate::is_link(&meta) {
             return Err(bad(
                 rel,
-                "symlink is forbidden in a toolchain payload",
+                "symlink or reparse point is forbidden in a toolchain payload",
                 "copy the target regular file instead of staging a symlink",
             ));
         }
@@ -275,17 +303,46 @@ fn verify_walk(
                     *verified_mobile += 1;
                 }
             }
-            Component::Core | Component::Javascript => {
-                let is_bin = rel.starts_with("bin/");
-                if (strict_host && is_bin) || (is_bin && has_native_magic(&bytes)) {
-                    verify_host_executable(&bytes, target, rel)?;
-                } else if is_android_so_path(rel) {
+            Component::Core
+            | Component::Javascript
+            | Component::WebBake
+            | Component::ManagedRust => {
+                let windows = target == Target::WindowsX64.tag();
+                let is_bin = if component == Component::ManagedRust {
+                    managed_command(rel, target)
+                } else if component == Component::WebBake {
+                    rel == crate::component_entry(component, target)
+                } else {
+                    rel.starts_with("bin/")
+                };
+                if matches!(component, Component::ManagedRust | Component::WebBake)
+                    && is_bin
+                    && strict_host
+                    && !crate::archive_executable(&path, &meta, target)
+                {
+                    return Err(bad(
+                        rel,
+                        "toolchain command lacks executable permission",
+                        "stage the executable with its execute bits set",
+                    ));
+                }
+                if is_bin && (strict_host || windows || has_native_magic(&bytes)) {
+                    if windows
+                        && path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+                    {
+                        verify_windows_image(&bytes, rel, true)?;
+                    } else {
+                        verify_host_executable(&bytes, target, rel)?;
+                    }
+                } else if component != Component::ManagedRust && is_android_so_path(rel) {
                     verify_android_so(&bytes, rel)?;
                 }
             }
             Component::Browser
+            | Component::WebMotion
             | Component::GameEngine
-            | Component::ManagedRust
             | Component::DebugSymbols => {}
         }
     }
@@ -863,25 +920,71 @@ fn verify_linux_elf_host(bytes: &[u8], want_machine: u16, path: &str) -> Result<
     Ok(())
 }
 
-fn verify_windows_pe_x64(bytes: &[u8], path: &str) -> Result<()> {
-    let fix = "rebuild the executable as an x86_64 Windows PE32+ binary";
-    if bytes.len() < 64 || !bytes.starts_with(b"MZ") {
-        return Err(bad(path, "not a Windows PE executable", fix));
+fn verify_windows_image(bytes: &[u8], path: &str, dll: bool) -> Result<()> {
+    let fix = if dll {
+        "rebuild the library as an x86_64 Windows DLL"
+    } else {
+        "rebuild the executable as an x86_64 Windows PE32+ binary"
+    };
+    let invalid = |reason: &str| bad(path, reason, fix);
+    if !bytes.starts_with(b"MZ") {
+        return Err(invalid("missing Windows DOS signature"));
     }
-    let pe_off = u32_le(bytes, 60).ok_or_else(|| bad(path, "truncated DOS header", fix))? as usize;
-    let sig_end = pe_off
-        .checked_add(24)
-        .filter(|&end| end <= bytes.len())
-        .ok_or_else(|| bad(path, "PE header offset exceeds file bounds", fix))?;
-    if &bytes[pe_off..pe_off + 4] != b"PE\0\0" {
-        return Err(bad(path, "missing PE signature", fix));
-    }
-    let machine = u16_le(bytes, pe_off + 4).unwrap();
-    if machine != 0x8664 || sig_end > bytes.len() {
+    let pe = u32_le(bytes, 60)
+        .filter(|offset| *offset >= 64)
+        .and_then(|offset| bytes.get(offset as usize..))
+        .filter(|pe| pe.len() >= 24 && pe.starts_with(b"PE\0\0"))
+        .ok_or_else(|| invalid("missing or truncated PE/COFF header"))?;
+    let machine = u16_le(pe, 4).unwrap();
+    if machine != 0x8664 {
         return Err(bad(
             path,
             format!("Windows PE machine 0x{machine:04x} is not x86_64 (0x8664)"),
             fix,
+        ));
+    }
+    let flags = u16_le(pe, 22).unwrap();
+    if flags & 0x0002 == 0 || (flags & 0x2000 != 0) != dll {
+        return Err(invalid(
+            "PE image characteristics disagree with the staged file's executable or library role",
+        ));
+    }
+
+    let header_end = 24 + usize::from(u16_le(pe, 20).unwrap());
+    let header = pe
+        .get(24..header_end)
+        .filter(|h| h.len() >= 112 && u16_le(h, 0) == Some(0x20b))
+        .ok_or_else(|| invalid("missing or truncated PE32+ optional header"))?;
+    if u32_le(header, 108).unwrap() as usize > (header.len() - 112) / 8 {
+        return Err(invalid("PE data directories exceed the optional header"));
+    }
+    let count = usize::from(u16_le(pe, 6).unwrap());
+    let sections = pe
+        .get(header_end..header_end + 40 * count)
+        .filter(|_| (1..=96).contains(&count))
+        .ok_or_else(|| invalid("missing or truncated PE section table"))?;
+    let entry = u32_le(header, 16).unwrap();
+    let mut has_entry = false;
+    for section in sections.chunks_exact(40) {
+        let raw_size = u32_le(section, 16).unwrap();
+        let raw_start = u32_le(section, 20).unwrap();
+        if raw_size != 0
+            && (raw_start == 0 || u64::from(raw_start) + u64::from(raw_size) > bytes.len() as u64)
+        {
+            return Err(invalid("PE section data exceeds file bounds"));
+        }
+        let rva = u32_le(section, 12).unwrap();
+        if u32_le(section, 36).unwrap() & 0x20000000 != 0
+            && entry
+                .checked_sub(rva)
+                .is_some_and(|offset| offset < raw_size)
+        {
+            has_entry = true;
+        }
+    }
+    if !(dll && entry == 0) && (entry == 0 || !has_entry) {
+        return Err(invalid(
+            "PE entry point is outside the file-backed executable sections",
         ));
     }
     Ok(())
@@ -900,6 +1003,6 @@ pub fn verify_host_executable(bytes: &[u8], target: &str, path: &str) -> Result<
             }
             verify_macho_thin(bytes, path, MachoPolicy::MacHost)
         }
-        Target::WindowsX64 => verify_windows_pe_x64(bytes, path),
+        Target::WindowsX64 => verify_windows_image(bytes, path, false),
     }
 }

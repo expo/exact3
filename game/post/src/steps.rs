@@ -197,7 +197,7 @@ fn variants(
         if scratch || n % 2 == 1 {
             p = p.linear();
         }
-        let id = r.pipeline(p);
+        let id = r.pipeline(p.lazy());
         if step.filtered || scratch {
             table.insert(
                 id,

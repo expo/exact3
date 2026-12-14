@@ -11,7 +11,7 @@ fn emitter_collects_four_refusals_across_arms_and_statements() {
         fragment: None,
     });
     assert_eq!(result.findings.len(), 4, "{:?}", result.findings);
-    for needle in ["symbol", "id reference", "Command", "PerformanceNow"] {
+    for needle in ["symbol", "id reference", "Command", "Sin"] {
         assert!(
             result.findings.iter().any(|d| d.message.contains(needle)),
             "{needle}: {:?}",

@@ -414,7 +414,9 @@ unsafe fn sample(
             h.session,
             h.generation,
             &target(h),
-            (start * ROW) as f64
+            (start * ROW) as f64,
+            (n * ROW - PORT) as f64,
+            false,
         ),
         "{source:?}: {}",
         error(raw)
@@ -435,7 +437,15 @@ unsafe fn sample(
     let (mut at, mut leeway, mut arm) = (0., 0., ptr::null_mut());
     // All work in this process is synchronous during this bracket.
     let ((posted, armed, revision), cost) = measured(|| {
-        let posted = product::scrolled(raw, h.session, h.generation, &target, offset as f64);
+        let posted = product::scrolled(
+            raw,
+            h.session,
+            h.generation,
+            &target,
+            offset as f64,
+            (n * ROW - PORT) as f64,
+            false,
+        );
         let armed = product::read_deadline(raw, uptime_ms(), &mut at, &mut leeway, &mut arm);
         (posted, armed, Taken(product::exact_session_take(raw)))
     });

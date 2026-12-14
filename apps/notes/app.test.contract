@@ -18,3 +18,18 @@ test "Saving a deliberate clear sends an empty title":
   type "title" ""
   tap "save"
   expect request PATCH "https://notes.example/notes/1" { "id": "1", "title": "" }
+
+test "Retrying a failed read preserves the draft and the other error":
+  at "/notes/1"
+  before data
+  fail fetch "https://notes.example/notes" times 1
+  fail fetch "https://notes.example/notes/1" times 1
+  expect tree has "retry-list"
+  expect tree has "retry-detail"
+  type "title" "Remember this"
+  tap "retry-detail"
+  expect tree missing "retry-detail"
+  expect tree has "retry-list"
+  tap "retry-list"
+  expect tree missing "retry-list"
+  expect text "title" == "Remember this"

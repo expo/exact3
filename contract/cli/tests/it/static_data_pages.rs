@@ -478,6 +478,22 @@ component App:
     .unwrap_err();
     assert_eq!(err.id, "route-pages-collision", "{err}");
 
+    let crossing = r#"routes nav:
+  home "/" render=build
+  first "/a/:slug" render=build pages=["x"]
+  second "/:section/x" render=build pages=["b"]
+component App:
+  view:
+    text(top(nav).url)"#;
+    contract::compile(crossing).expect("disjoint enumerated paths");
+    for section in ["a", "A"] {
+        let source = crossing.replace(r#"["b"]"#, &format!(r#"["{section}"]"#));
+        let err = contract::compile(&source).expect_err("two routes claim one output path");
+        assert_eq!(err.id, "route-pages-collision", "{err}");
+        assert_eq!(err.span.line, 4);
+        assert!(err.message.contains("first") && err.message.contains("second"));
+    }
+
     // 6. Typed param `:id: uint` mismatch.
     let err = contract::compile(
         r#"routes nav:
@@ -531,18 +547,37 @@ component App:
 
 #[test]
 fn seeded_pure_pages_non_empty_closed_domain_parity_in_runner_and_core_route() {
-    let plan = contract::compile(
-        r#"routes nav:
+    let article = r#"  article "/articles/:slug" render=build pages=["intro", "guide"]"#;
+    let edit = r#"  edit "/articles/edit" render=build"#;
+    let app = |first, second| {
+        format!(
+            r#"routes nav:
   home "/" render=build
-  article "/articles/:slug" render=build pages=["intro", "guide"]
+{first}
+{second}
   notfound render=build
 component App:
   view:
-    text(`${top(nav).name}:${top(nav).params.slug}`, testId="out")"#,
-    )
-    .expect("compile static pages");
-
+    text(`${{top(nav).name}}:${{top(nav).params.slug}}`, testId="out")"#
+        )
+    };
+    let plan = contract::compile(&app(article, edit)).expect("static route before literal");
+    let reversed = contract::compile(&app(edit, article)).expect("literal before static route");
+    exact_core_route::canonical_url(&reversed, None).expect("disjoint route domains");
+    for invalid in ["/articles/%2F", "/articles/.", "/articles/.."] {
+        assert_eq!(
+            exact_core_route::canonical_url(&plan, Some(invalid))
+                .unwrap_err()
+                .reason,
+            exact_route::loc::Reason::Type
+        );
+    }
     let core_routes = exact_core_eval::routes::Routes::new(&plan).expect("core routes");
+    exact_core_route::canonical_url(&plan, None).expect("disjoint literal and static page");
+    assert_eq!(
+        core_routes.canonical_url("/articles/edit").unwrap(),
+        "/articles/edit"
+    );
     assert_eq!(
         core_routes.table.matches("/articles/intro").unwrap().name,
         "article"
@@ -555,6 +590,7 @@ component App:
     for (url, expected) in [
         ("/articles/intro", "article:intro"),
         ("/articles/guide", "article:guide"),
+        ("/articles/edit", "edit:"),
         ("/articles/missing", "notfound:"),
     ] {
         let runner = Runner::boot(
@@ -923,6 +959,30 @@ fn check_refuses_overlapping_siblings() {
     assert!(!report.ok);
     assert_eq!(report.diagnostics[0].error.id, "route-pattern");
     assert_eq!(report.diagnostics[0].error.span.line, 4);
+    let with_pages = |source: &str, pages: &str| {
+        source.replace(
+            "component App:",
+            &format!("  guide \"/help/:slug\" render=build pages={pages}\ncomponent App:"),
+        )
+    };
+    for pages in ["[\"intro\"]", "[]"] {
+        let mixed = with_pages(src, pages);
+        let report = contract::check_path_source(&path, &mixed);
+        let error = &report
+            .diagnostics
+            .iter()
+            .find(|d| d.error.id == "route-pattern")
+            .expect("an unrelated page list must preserve open route diagnostics")
+            .error;
+        assert_eq!(error.span.line, 4);
+        assert!(
+            contract::check_path_source(
+                &path,
+                &with_pages(&src.replace(":id", ":id: uint"), pages)
+            )
+            .ok
+        );
+    }
     let typed = src.replace(":id", ":id: uint");
     let closed = src.replace(":id\"", ":id\" render=build pages=[\"old\"]");
     assert!(contract::check_path_source(&path, &typed).ok);

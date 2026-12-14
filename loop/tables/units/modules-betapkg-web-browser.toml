@@ -1,4 +1,6 @@
 check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs"
+tool_build = "cargo build -p exact-cli --bin exact"
+builds = "The clipboard publication test builds its Contract app with the prepared CLI."
 hourly_seconds = 60.0
 
 gate = false
@@ -24,6 +26,14 @@ paths = [
   "modules/registry/tests/betapkg_web_browser.test.mjs",
   "modules/registry/tests/betapkg_web_browser",
   "tools/browser/launch.mjs",
+  "tools/browser/origin.mjs",
+  "web/tests/route-loading/publication-host.mjs",
+  "web/serve",
+  "web/src/modules.rs",
+  "web/src/mutation.rs",
+  "web/src/commands.rs",
+  "web/src/expr.rs",
+  "web/src/app_data_esm.rs",
 ]
 
 reason = "Run the thirteen Beta Web adapters in real Chromium and Firefox pages under a no-eval policy, with their W1 seeds, in the daily tier."

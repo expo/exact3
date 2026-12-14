@@ -127,13 +127,7 @@ fn publications(dir: &Path) -> Vec<Value> {
         .map(|&(name, app, entry)| {
             let site = built.entry(app).or_insert_with(|| {
                 let out = dir.join(app.replace('/', "-"));
-                let result = exact_static_web::build(&exact_static_web::Build {
-                    app: root().join(app),
-                    out: out.clone(),
-                    development: true,
-                    fragment: None,
-                });
-                assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
+                super::publish(app, &out, true);
                 out
             });
             expected(name, app, entry, site)

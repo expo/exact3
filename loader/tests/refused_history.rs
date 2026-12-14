@@ -354,7 +354,7 @@ fn loaded_forget_turns_prunes_refused_and_preserves_indices() {
                     session: 1,
                     generation: 1,
                     owner: 1,
-                    kind: exact_model::Kind::OneShot,
+                    kind: Kind::OneShot,
                 },
                 target: "t".into(),
                 method: "GET".into(),

@@ -54,7 +54,7 @@ exact_core_plan::Links {
     routes: None,
     regions: None,
     clips: None,
-    styles: Some(&exact_core_plan::StyleUnit { borders: Some(exact_core_plan::read_border), named: None, parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir, paint::{ShadowLayer, ShadowColour::*}}; match b.id {
+    styles: Some(&exact_core_plan::StyleUnit { block: None, display_scope: None, borders: Some(exact_core_plan::read_border), named: None, parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir, paint::{ShadowLayer, ShadowColour::*}}; match b.id {
         43 if b.written == true && matches!(v, exact_plan::Value::Number(n) if n.to_bits() == 0) => Some(Set(Factor(0))),
         43 if b.written == true && matches!(v, exact_plan::Value::Number(n) if n.to_bits() == 4612811918334230528) => Some(Set(Factor(1075838976))),
         52 if b.written == true && matches!(v, exact_plan::Value::Number(n) if n.to_bits() == 4616189618054758400) => Some(Paint(exact_core_plan::paint::PaintOp::points(3, 1082130432))),
@@ -62,7 +62,7 @@ exact_core_plan::Links {
         57 if b.written == true && v.as_str() == Some("none") => Some(EmptyShadow),
         75 if b.written == true && v.as_str() == Some("no-colour") => Some(Invalid("invalid text-color value \"no-colour\"; unset".into())),
         75 if b.written == true && v.as_str() == Some("red") => Some(Set(Color(4278190335))),
-        _ => None, } }, bind: Some(|p,b,parse| match b.id { 43 => exact_core_plan::bind_border(p,b,parse), _ => exact_core_plan::bind_style(p,b,parse) }), metric: None, baked: None, paint: Some(&exact_core_plan::paint::FIXED), grid: None, math: None, insets: None, typography: None }),
+        _ => None, } }, bind: Some(|p,b,parse| match b.id { 43 => exact_core_plan::bind_border(p,b,parse), _ => exact_core_plan::bind_style(p,b,parse) }), metric: None, baked: None, paint: Some(&exact_core_plan::paint::FIXED), offsets: None, grid: None, math: None, font_math: None, insets: None, typography: None }),
     data: None,
     fetches: None,
     theme: None,

@@ -1,7 +1,9 @@
 //! Local toolchain archive and verified cache (LLP 1172.025 A1).
 pub use exact_toolchain_api::*;
+#[cfg(unix)]
 mod app_exchange;
 mod cache;
+#[cfg(unix)]
 mod cache_update;
 pub mod catalog;
 mod fetch;
@@ -12,10 +14,15 @@ pub mod payload;
 #[cfg(test)]
 mod payload_tests;
 pub mod release;
+#[cfg(unix)]
 pub mod trust_bridge;
+#[cfg(unix)]
 pub mod trust_publish;
+#[cfg(unix)]
 mod trust_publish_install;
+#[cfg(unix)]
 mod trust_publish_origin;
+mod trust_state;
 mod update;
 use flate2::{read::MultiGzDecoder, Compression, GzBuilder};
 pub use parts::*;
@@ -26,8 +33,10 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
+#[cfg(unix)]
+pub use update::hold;
 pub use update::{
-    hold, update, update_core_in_cache, update_core_in_cache_with_airgap, update_in_cache,
+    update, update_core_in_cache, update_core_in_cache_with_airgap, update_in_cache,
     update_in_cache_with_airgap, Status, Update,
 };
 
@@ -54,32 +63,64 @@ fn safe(name: &str) -> bool {
             .split('/')
             .all(|p| !p.is_empty() && p != "." && p != "..")
 }
-fn walk(root: &Path, dir: &Path, files: &mut Files) -> Result<()> {
+fn archive_name(root: &Path, path: &Path) -> Result<String> {
+    let relative = path.strip_prefix(root).map_err(io)?;
+    let name = relative
+        .to_str()
+        .ok_or_else(|| refuse("toolchain.unsafe-path", "use UTF-8 paths"))?;
+    let name = name.replace(std::path::MAIN_SEPARATOR, "/");
+    if !safe(&name) {
+        return Err(refuse("toolchain.unsafe-path", name));
+    }
+    Ok(name)
+}
+
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+fn archive_executable(path: &Path, metadata: &fs::Metadata, target: &str) -> bool {
+    if target == Target::WindowsX64.tag() {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            metadata.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(windows)]
+        {
+            let _ = metadata;
+            false
+        }
+    }
+}
+
+fn walk(root: &Path, dir: &Path, files: &mut Files, target: &str) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(io)? {
         let path = entry.map_err(io)?.path();
         let meta = fs::symlink_metadata(&path).map_err(io)?;
-        if meta.is_dir() {
-            walk(root, &path, files)?;
-            continue;
-        }
-        let name = path
-            .strip_prefix(root)
-            .map_err(io)?
-            .to_str()
-            .ok_or_else(|| refuse("toolchain.unsafe-path", "use UTF-8 paths"))?
-            .to_string();
-        if !meta.is_file() || !safe(&name) || (name == "manifest.json" || name == ".complete.json")
-        {
+        let name = archive_name(root, &path)?;
+        if is_link(&meta) {
             return Err(refuse("toolchain.unsafe-path", name));
         }
-        use std::os::unix::fs::PermissionsExt;
-        files.insert(
-            name,
-            (
-                fs::read(path).map_err(io)?,
-                meta.permissions().mode() & 0o111 != 0,
-            ),
-        );
+        if meta.is_dir() {
+            walk(root, &path, files, target)?;
+            continue;
+        }
+        if !meta.is_file() || name == "manifest.json" || name == ".complete.json" {
+            return Err(refuse("toolchain.unsafe-path", name));
+        }
+        let executable = archive_executable(&path, &meta, target);
+        files.insert(name, (fs::read(path).map_err(io)?, executable));
     }
     Ok(())
 }
@@ -133,19 +174,29 @@ fn pack_component_inner(
     strict_host: bool,
 ) -> Result<Packed> {
     component.validate_pack_target(&p.target)?;
+    #[cfg(windows)]
+    if p.target != Target::WindowsX64.tag() && p.target != "any" {
+        return Err(refuse(
+            "toolchain.unsupported-host",
+            "pack on Unix to preserve the target's executable permissions",
+        ));
+    }
     if !hex(&p.commit, 40) {
         return Err(refuse("toolchain.manifest-mismatch", "use a full commit"));
     }
     let mut files = Files::new();
-    walk(&p.directory, &p.directory, &mut files)?;
+    walk(&p.directory, &p.directory, &mut files, &p.target)?;
     payload::verify_directory(component, &p.directory, &p.target, strict_host)?;
     if files.keys().any(|name| name.starts_with("bin/exact-")) {
         return Err(refuse(
             "toolchain.extra-executable",
-            "pack only bin/exact; use its session and static-web modes",
+            format!(
+                "pack only {} and use its session and static-web modes",
+                component_entry(Component::Core, &p.target)
+            ),
         ));
     }
-    if !files.contains_key(required_file(component)) {
+    if !files.contains_key(component_entry(component, &p.target)) {
         return Err(refuse(
             "toolchain.manifest-mismatch",
             "the component entry point is required",
@@ -279,11 +330,19 @@ fn unpack(bytes: &[u8], expected: &str, target: &str) -> Result<(Manifest, Files
     }
     Ok((m, files))
 }
-fn required_file(component: Component) -> &'static str {
+/// The entry shipped by an archive for its declared target.
+pub fn component_entry(component: Component, target: &str) -> &'static str {
+    let windows = target == Target::WindowsX64.tag();
     match component {
+        Component::Core if windows => "bin/exact.exe",
+        Component::Javascript if windows => "bin/bun.exe",
+        Component::ManagedRust if windows => "rust/bin/rustc.exe",
         Component::Core => "bin/exact",
         Component::Javascript => "bin/bun",
         Component::Browser => "session/web/helper.mjs",
+        Component::WebMotion => "motion.wasm",
+        Component::WebBake if windows => "libexec/exact-web-bake.exe",
+        Component::WebBake => "libexec/exact-web-bake",
         Component::IosHost | Component::IosDevHost | Component::IosSimHost => "apple/manifest.json",
         Component::AndroidHost => "android/manifest.json",
         Component::GameEngine => "game/manifest.json",
@@ -294,6 +353,8 @@ fn required_file(component: Component) -> &'static str {
 pub(crate) const ALLOWED_PARTS: &[&str] = &[
     "javascript",
     "browser",
+    "web-motion",
+    "web-bake",
     "ios-host",
     "ios-dev-host",
     "ios-sim-host",
@@ -302,11 +363,45 @@ pub(crate) const ALLOWED_PARTS: &[&str] = &[
     "managed-rust",
     "debug-symbols",
 ];
+fn validate_windows_files(m: &Manifest) -> Result<()> {
+    use std::collections::BTreeSet;
+    let mut files = BTreeSet::from(["MANIFEST.JSON".to_owned(), ".COMPLETE.JSON".to_owned()]);
+    for name in m.files.keys() {
+        let key = name.to_uppercase();
+        if name
+            .split('/')
+            .any(|part| exact_grants::WindowsPath::validate_component(part).is_err())
+            || key.starts_with("BIN/EXACT-")
+            || !files.insert(key)
+        {
+            return Err(refuse("toolchain.unsafe-path", name));
+        }
+    }
+    for key in &files {
+        if key
+            .match_indices('/')
+            .any(|(i, _)| files.contains(&key[..i]))
+        {
+            return Err(refuse("toolchain.unsafe-path", key));
+        }
+    }
+    Ok(())
+}
+
 fn validate_manifest_structure(m: &Manifest) -> Result<()> {
     m.component.validate_pack_target(&m.target)?;
+    if m.target == Target::WindowsX64.tag() || cfg!(windows) {
+        validate_windows_files(m)?;
+    }
     if m.version != 2
         || !hex(&m.commit, 40)
-        || !m.files.contains_key(required_file(m.component))
+        || !m
+            .files
+            .contains_key(component_entry(m.component, &m.target))
+        || (m.component == Component::WebBake
+            && !m
+                .files
+                .contains_key("lib/wasm32-unknown-unknown/libexact_plan.rlib"))
         || m.files.keys().any(|p| p.starts_with("bin/exact-"))
         || (m.component != Component::Core && !m.parts.is_empty())
         || m.parts.iter().any(|(name, part)| {
@@ -422,6 +517,7 @@ fn install_as(
             fetched_bytes: 0,
         });
     }
+    #[cfg(unix)]
     hold("cache");
     let [origin, cache] = install_places(f, &found, app, false, deadline)?;
     let source = fetch::Origin::open(

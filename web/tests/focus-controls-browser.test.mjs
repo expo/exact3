@@ -1,5 +1,7 @@
+import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
+import helloPublication from './shadow-before/hello.json';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, resolve} from 'node:path';
@@ -348,6 +350,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
+  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
     for (const kind of kinds) {
@@ -850,7 +854,7 @@ test('publication selects only the requested helpers and records their bytes', a
       ['focus', focus, focus.replace('    focus("entry")\n', ''), 'function focusById('],
       ['blur', blur, blur.replaceAll('blur()', 'events = events'), 'function blurActive('],
       ['retainFocus', retain, editorSource('input', false), 'button[data-exact-retain-focus]'],
-      ['textarea', textarea, editorSource('input', false), 'function writeTextarea('],
+      ['textarea', textarea, textarea.replace(' value=draft', ''), 'function writeTextarea('],
       ['scopedDialog', dialog, dialogControl, 'r.getRootNode().getElementById(id)'],
     ]) {
       const enabled = (await publish(mode, yes)).html;
@@ -862,6 +866,9 @@ test('publication selects only the requested helpers and records their bytes', a
       if (name === 'scopedDialog') scopedBytes.push(reading);
       console.info('FOCUS_BYTES=' + JSON.stringify(reading));
     }
+    const controlledInput = editorSource('input', false);
+    expect((await publish(mode, controlledInput)).html).toContain('function writeTextarea(');
+    expect((await publish(mode, controlledInput.replace(' value=draft', ''))).html).not.toContain('function writeTextarea(');
   }
   expect(scopedBytes, 'both modes record raw and Brotli bytes for the scoped dialog and its control')
     .toEqual(modes.map(mode => ({
@@ -875,23 +882,18 @@ test('publication selects only the requested helpers and records their bytes', a
 test('publications without focus helpers match the base publisher digests', async () => {
   const digest = html => createHash('sha256').update(html).digest('hex');
   const fixtures = [
-    // The development surface reads own properties and cleared styles.
-    ['apps/hello', [
-      '1b505d8423e461b2cda5ff2b4399579b8d153c9f496e790a19f3391fc96c6070',
-      'facf9004af5e292eafede43cb903089dd5738eff3ae581535e1dd7a7287ee7d5',
-    ]],
-    // The dialog document records clicks at the root and delivers its bound press actions at activation.
-    ['apps/web-fixture/dialog-command', [
-      '1cf12b738ec64185eda49c05f4c0028b04210cff53b030d9ad347a46ca0a4e7f',
-      'c2b5e9fbed3207be5981d706ce70f9139088de2f1653214ce8ff29bfb147a804',
-    ]],
+    ['apps/hello', helloPublication.hello],
+    ['apps/web-fixture/dialog-command', {
+      release: 'd17c8eb3fd9d4ce522abcde2f5cc9ec801e020f9c0c91f11a959facf815ce5be',
+      development: '2000f3b700c18d7de5e8ea274b64d5084d6cbea053487a734c626ea2d22cddb2',
+    }],
   ];
   for (const [fixture, expected] of fixtures) {
     const source = readFileSync(fixture + '/app.contract', 'utf8');
-    for (const [index, mode] of modes.entries()) {
+    for (const mode of modes) {
       const {html} = await publish(mode, source);
-      expect(digest(html), `${fixture} ${mode} base publication digest`).toBe(expected[index]);
-      expect(digest(html + '\n')).not.toBe(expected[index]);
+      expect(digest(html), `${fixture} ${mode} base publication digest`).toBe(expected[mode]);
+      expect(digest(html + '\n')).not.toBe(expected[mode]);
     }
   }
 });
@@ -1070,9 +1072,15 @@ for (const mode of modes) {
   });
 
   test(`${mode} a refused native focus listener preserves the inner verdict`, async () => {
-    const source = focusSource('input')
-      .replace('  action enter\n    events = events + "focus;"', '  state zero = 0\n  state count = 1\n  action enter\n    events = "changed"\n    count = count / zero')
-      .replace('      text events', '      text `${count}` testId="count"\n      text events');
+    const source = replaceOnce(
+      replaceOnce(
+        focusSource('input'),
+        '  action enter:\n    events = events + "focus;"',
+        '  state zero = 0\n  state count = 1\n  action enter:\n    events = "changed"\n    count = count / zero',
+      ),
+      '      text events',
+      '      text `${count}` testId="count"\n      text events',
+    );
     for (const seeded of mode === 'development' ? [false,true] : [false]) await page(mode, source, async p => {
       const frame = await move(p);
       expect(frame).toMatchObject({active:'entry', events:''});
@@ -1122,7 +1130,6 @@ for (const mode of modes) {
       .toBe((await publish(mode, plain)).html);
   });
 }
-
 const recoverySource = `routes nav:
   tab home "/"
   tab other "/other"
@@ -1131,8 +1138,14 @@ const recoverySource = `routes nav:
 type Reading = { divisor: number }
 source readRows() -> Reading[]:
   url "https://focus.example/rows"
+source save() -> bool:
+  url "https://focus.example/save"
+  method "POST"
 component App:
   resource readings = readRows() when top(nav).name == "home" as shape Reading[] else empty()
+  mutation saved as shape bool refreshes readings
+  action submitReading:
+    send saved = save()
   derive result = 1 / (1 - readings.length)
   action choose:
     nav = select(nav, "other")
@@ -1141,6 +1154,7 @@ component App:
   view:
     main navigationKey=\`\${top(nav).id}\`:
       button "Other" press=choose
+      button "Save" press=submitReading
       for tab in nav.tabs key=tab.name:
         for visit in tab.stack key=visit.id:
           column navigationKey=\`\${visit.id}\`:
@@ -1362,12 +1376,12 @@ for (const mode of modes) {
   }
 
   test(`${mode} open, popover and missing targets keep the prior turn`, async () => {
-    const source = replaceOnce(dialogCopySource, '  action clear\n', `  state divisor = 0
-  action abort
+    const source = replaceOnce(dialogCopySource, '  action clear:\n', `  state divisor = 0
+  action abort:
     count = count + 1
     showModal(\`${'${prefix}'}-confirmation\`)
     count = 1 / divisor
-  action clear
+  action clear:
 `);
     const withAbort = replaceOnce(source, '      button "Open"', `      button "Abort" press=abort testId=\`${'${prefix}'}-abort\`
       button "Open"`);

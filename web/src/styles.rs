@@ -9,7 +9,7 @@
 
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
-use exact_kernel_style::style::env::{Edge, LOCAL_PREFIX};
+use exact_kernel_style::style::env::{Edge, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
@@ -29,7 +29,8 @@ pub(crate) fn html_css(css: &str, context: HtmlCss) -> Cow<'_, str> {
 #[derive(Default)]
 struct LengthReads {
     percent: bool,
-    local_inset: bool,
+    local_inset: u32,
+    container: bool,
     invalid: Option<String>,
 }
 
@@ -43,6 +44,11 @@ impl LengthReads {
     fn record(&mut self, parser: &mut Parser<'_, '_>) {
         while let Ok(token) = parser.next() {
             let var = match token {
+                Token::Dimension { unit, .. } => {
+                    self.container |=
+                        exact_kernel_style::style::calc::ContainerUnit::parse(unit).is_some();
+                    continue;
+                }
                 Token::Percentage { .. } => {
                     self.percent = true;
                     continue;
@@ -57,19 +63,22 @@ impl LengthReads {
                 if var {
                     let invalid = match nested.try_parse(|p| p.expect_ident_cloned()) {
                         Ok(name)
-                            if name
+                            if name == KEYBOARD_BOTTOM || name
                                 .strip_prefix(LOCAL_PREFIX)
                                 .and_then(Edge::from_name)
                                 .is_some() =>
                         {
-                            self.local_inset = true;
-                            (!nested.is_exhausted()).then(|| {
-                                format!("{name} is always defined; remove its var() fallback")
-                            })
+                            self.local_inset |= 1;
+                            None
                         }
-                        Ok(name) => Some(format!(
-                            "unmapped custom property {name}; use a declared token or an Exact local inset"
-                        )),
+                        Ok(name) => {
+                            if let Some((region, edge)) = name.strip_prefix('-').and_then(Region::from_name) {
+                                self.local_inset |= region_bit(region, edge);
+                                None
+                            } else {
+                                Some(format!("unmapped custom property {name}; use a declared token or an Exact local inset"))
+                            }
+                        }
                         Err(_) => Some("var() needs a custom property name".into()),
                     };
                     if self.invalid.is_none() {
@@ -83,7 +92,12 @@ impl LengthReads {
     }
 }
 
-pub(crate) fn reads_local_inset(css: &str) -> bool {
+// Bit zero selects the ordinary owner rules. Other bits request a region alias.
+fn region_bit(region: Region, edge: Edge) -> u32 {
+    2 << (region as u8 * 4 + edge as u8)
+}
+
+pub(crate) fn reads_local_inset(css: &str) -> u32 {
     LengthReads::of(css).local_inset
 }
 
@@ -134,30 +148,121 @@ fn comparison_css(
     if let Some(reason) = reads.invalid {
         return Err(format!("{property}: {reason}"));
     }
-    if reads.local_inset {
-        plan.facts.local_insets.set(true);
+    if reads.container {
+        plan.facts.container_units.set(true);
+    }
+    if reads.local_inset != 0 {
+        let selected = &plan.facts.local_insets;
+        selected.set(selected.get() | reads.local_inset);
     }
     Ok(css)
 }
 
-pub(crate) fn local_insets(css: &mut String, selector: &str) {
+pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32) {
     use std::fmt::Write;
     write!(css, "{selector}{{").unwrap();
     for edge in Edge::ALL.map(Edge::name) {
         write!(css, "{LOCAL_PREFIX}{edge}:env(safe-area-inset-{edge});").unwrap();
     }
-    css.push('}');
+    for region in Region::ALL {
+        for edge in Edge::ALL {
+            if selected & region_bit(region, edge) != 0 {
+                let name = edge.name();
+                write!(css, "-{}{name}:var({LOCAL_PREFIX}{name});", region.prefix()).unwrap();
+            }
+        }
+    }
+    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
 }
 
-pub(crate) fn local_inset_name(id: StyleId) -> Option<String> {
-    let edge = match id {
-        StyleId::LocalInsetTop => Edge::Top,
-        StyleId::LocalInsetRight => Edge::Right,
-        StyleId::LocalInsetBottom => Edge::Bottom,
-        StyleId::LocalInsetLeft => Edge::Left,
-        _ => return None,
+pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
+    match id {
+        StyleId::PressBackgroundColor => Some((":active", StyleId::BackgroundColor)),
+        StyleId::PressColor => Some((":active", StyleId::TextColor)),
+        StyleId::PressCursor => Some((":active", StyleId::Cursor)),
+        StyleId::PlaceholderColor => Some(("::placeholder", StyleId::TextColor)),
+        _ => None,
+    }
+}
+
+pub(crate) fn control_paint(
+    plan: &crate::plan::Plan,
+    census: &mut crate::census::Census,
+) -> Result<(), (usize, String)> {
+    let paint = |census: &mut crate::census::Census,
+                 site: usize,
+                 selector: &str,
+                 b: exact_plan::BindingsRow| {
+        let value = crate::expr::constant(plan, b.expr, &Default::default())
+            .ok_or_else(|| (site, format!("a literal {selector} style")))?;
+        let tuples = crate::mode::control_tuples(plan, exact_plan::NodesId(site as u32));
+        let (css, _) =
+            crate::mode::leaf(plan, &b, &value, &tuples, census).map_err(|why| (site, why))?;
+        census.paired_paint |= css.paired;
+        let rule = census.control_paint.entry(site).or_default();
+        let target = format!("[data-exact-control=\"{site}\"]");
+        if selector == "::placeholder" {
+            rule.push_str(&format!("{target}{selector}{{{}opacity:1}}", css.text));
+        } else {
+            // State paint wins over inline base declarations. Plan order puts
+            // keyboard focus above hover, then press above both.
+            let declaration = css.text.trim_end_matches(';');
+            let world = plan
+                .facts
+                .worlds
+                .admits(plan, &plan.node(exact_plan::NodesId(site as u32)));
+            let selector = match selector {
+                ":focus-visible" if world => {
+                    ":is(:focus-visible,:has(>canvas[data-exact-world]:focus-visible))"
+                }
+                ":active" if world && b.id == StyleId::Cursor as u16 => {
+                    ":has(>canvas[data-world-pressed])"
+                }
+                _ => selector,
+            };
+            rule.push_str(&format!(
+                "{target}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"
+            ));
+        }
+        Ok(())
     };
-    Some(format!("{LOCAL_PREFIX}{}", edge.name()))
+    for look in plan.looks.iter() {
+        let selector = match look.state {
+            1 => ":hover",
+            2 => ":focus-visible",
+            _ => return Err((look.node.0 as usize, "a supported control state".into())),
+        };
+        for id in look.bindings.iter() {
+            paint(census, look.node.0 as usize, selector, plan.binding(id))?;
+        }
+    }
+    for (site, node) in plan.view_nodes() {
+        for id in node.bindings.iter() {
+            let mut b = plan.binding(id);
+            if b.kind == exact_plan::BindingKind::Style {
+                if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
+                    b.id = property as u16;
+                    paint(census, site, selector, b)?;
+                }
+            } else if super::props::dataset(&b) {
+                for (property, value) in
+                    crate::expr::dataset::surface_colors(plan, b.expr).map_err(|why| (site, why))?
+                {
+                    super::props::surface_paint(plan, census, site, b, property, value)
+                        .map_err(|why| (site, why))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// SVG pattern tiles take geometry from XML length attributes.
+pub(crate) fn pattern_length(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::X | StyleId::Y | StyleId::Width | StyleId::Height
+    )
 }
 
 pub(crate) fn node_styles(
@@ -167,7 +272,7 @@ pub(crate) fn node_styles(
     census: &mut crate::census::Census,
     mode_runner: Option<&exact_core_engine::DevStyleSnapshot>,
     split_dyn: Option<&std::collections::BTreeSet<StyleId>>,
-) -> Result<(String, String), String> {
+) -> (String, String) {
     let mut css = String::new();
     let mut dyn_css = String::new();
     let mut gaps = [String::new(), String::new()];
@@ -186,7 +291,10 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if census.pointer.style(site, id) {
+        if part(id).is_some()
+            || census.pointer.style(site, id)
+            || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
+        {
             census.record(key, "markup");
             continue;
         }
@@ -202,11 +310,23 @@ pub(crate) fn node_styles(
                 &exact_plan::Value::str(&value),
                 &tuples,
                 census,
-            )?
-            .0
-            .text
+            )
+            .map(|(css, _)| css.text)
         } else {
-            declaration(node.style, id, plan)?
+            declaration(node.style, id, plan)
+        };
+        let declaration = match declaration {
+            Ok(css) => css,
+            Err(reason) => {
+                let owner =
+                    crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
+                        .map_or_else(
+                            || format!("node:{site}"),
+                            |binding| format!("binding:{}", binding.0),
+                        );
+                census.refuse(owner, reason);
+                continue;
+            }
         };
         if split_dyn.is_some_and(|s| s.contains(&id)) {
             dyn_css.push_str(&declaration);
@@ -227,7 +347,7 @@ pub(crate) fn node_styles(
         (Some(row), Some(column)) if row == column => css.push_str(&format!("gap:{row}")),
         _ => css.push_str(&(row + &column)),
     }
-    Ok((css, dyn_css))
+    (css, dyn_css)
 }
 
 /// Collected from cold elements and live templates for one publication.
@@ -370,6 +490,8 @@ pub(crate) enum Disposition {
     Print(Printer),
     /// Printing it would not reproduce what it does; the reason says what does.
     Behaviour(&'static str),
+    /// Part of the declaration printed by another row.
+    MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
     NotYet(&'static str),
 }
@@ -403,18 +525,20 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
-        S::CornerShape | S::BoxShadow => Print(Text),
+        S::ClipPath | S::CornerShape | S::BoxShadow | S::BackdropFilter | S::Filter | S::BackgroundImage => Print(Text),
         S::FontFamily => Print(FontStack),
 
+        S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft => Print(Length),
         S::TintColor => Print(Color),
         S::PositionArea => NotYet(POPOVER),
-        S::Transition => Print(Text),
-        S::Animation | S::ExitAnimation | S::LayoutTransition | S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
-        S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressHaptic => Behaviour(PRESS),
-        S::HoverEffect | S::ScrollEdgeEffect | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
+        S::Transition | S::Animation => Print(Text),
+        S::ExitAnimation | S::LayoutTransition | S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
+        S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
+        S::PressHaptic => Print(Keyword),
+        S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
         | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolValue
-        | S::SymbolEffect | S::Mode | S::SafeArea | S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom
-        | S::LocalInsetLeft | S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour(NATIVE),
+        | S::SymbolEffect | S::Mode | S::SafeArea
+        | S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour(NATIVE),
         S::Fill | S::Stroke | S::StopColor | S::FloodColor | S::LightingColor
         | S::StrokeDasharray | S::PaintOrder | S::MarkerStart | S::MarkerMid | S::MarkerEnd | S::SvgMask
         | S::AspectRatio | S::GridTemplateColumns | S::GridTemplateRows | S::GridColumn | S::GridRow
@@ -446,15 +570,18 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::ScrollTimelineAxis | S::ViewTimelineAxis | S::ScrollSnapStop | S::ImageRendering => Print(Keyword),
         S::WrapFlow => Behaviour("absolute exclusions need layout integration; Chrome does not implement wrap-flow"),
         S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),
-        S::Zoom => NotYet("zoom is admitted only on WebView, whose navigation and message policy is not projected"),
-        S::VerticalAlign | S::BaselineShift | S::OutlineWidth | S::OutlineColor | S::OutlineOffset => NotYet("inline image and atom paint rows need the paragraph atom projection"),
-        S::PlaceholderColor => NotYet("needs a ::placeholder rule, not an element declaration"),
+        S::Zoom => NotYet("zoom needs a web preview size and zoom projection"),
+        S::OutlineWidth | S::OutlineOffset => Print(Px),
+        S::OutlineColor => Print(Color),
+        S::VerticalAlign | S::BaselineShift => NotYet("inline image and atom paint rows need the paragraph atom projection"),
+        S::PlaceholderColor => Behaviour("the field paints its hint through ::placeholder"),
         S::FontSmoothing => NotYet("-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux"),
-        S::Rotate | S::RotateAxis => NotYet("rotation needs the axis and angle rows combined with a deg unit"),
+        S::Rotate => Print(Text),
+        S::RotateAxis => MergedInto(S::Rotate),
         S::Translate | S::TranslatePercent | S::TranslateZ => NotYet("translation needs its pixel and percentage rows combined"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::AnimationTrigger
         | S::ScrollTimelineName | S::ViewTimelineName | S::ViewTimelineInset => NotYet("timeline values need an animated target and scroll-driven browser cases"),
-        S::BackdropFilter | S::ClipPath | S::ShapeOutside | S::Filter | S::BackgroundImage
+        S::ShapeOutside
         | S::TextShadow | S::MaskImage | S::PositionTryFallbacks
         | S::FontVariationSettings | S::FontFeatureSettings => NotYet(UNUSED),
     }
@@ -475,7 +602,9 @@ const fn printed() -> usize {
 /// through a shorthand. Their output names belong to this projection.
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
+        StyleId::PressHaptic => return "--exact-press-haptic",
         StyleId::TintColor => return "color",
+        StyleId::Rotate => return "rotate",
         StyleId::LineClamp => return "-webkit-line-clamp",
         StyleId::TextBoxEdge => return "text-box-edge",
         StyleId::VerticalAlign | StyleId::BaselineShift => return "vertical-align",
@@ -488,18 +617,25 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         StyleId::OutlineColor => return "outline-color",
         _ => {}
     }
-    let mut at = 0;
-    while at < STYLE_NAMES.len() {
-        let (name, from, target) = &STYLE_NAMES[at];
-        let css = matches!(from.as_bytes(), [b'c', b's', b's', b' ', ..]);
-        if let AttrTarget::Styles([row]) = target {
-            if css && *row as u8 == id as u8 {
-                return name;
+    // Resolve each row once at compile time. The first
+    // matching spelling wins when the table lists aliases.
+    const NAMES: [Option<&str>; StyleId::COUNT] = {
+        let mut names = [None; StyleId::COUNT];
+        let mut at = 0;
+        while at < STYLE_NAMES.len() {
+            let (name, from, target) = &STYLE_NAMES[at];
+            let css = matches!(from.as_bytes(), [b'c', b's', b's', b' ', ..]);
+            if let AttrTarget::Styles([row]) = target {
+                let slot = *row as usize;
+                if names[slot].is_none() && (css || matches!(name.as_bytes(), [b'-', b'-', ..])) {
+                    names[slot] = Some(*name);
+                }
             }
+            at += 1;
         }
-        at += 1;
-    }
-    panic!("a printed style row needs a CSS name in STYLE_NAMES")
+        names
+    };
+    NAMES[id as usize].expect("a printed style row needs a CSS name in STYLE_NAMES")
 }
 
 /// Every printed row with its CSS property, in row order.
@@ -516,6 +652,10 @@ pub(crate) const STYLES: [(StyleId, &str, Printer); printed()] = {
     rows
 };
 
+pub(crate) fn unsupported(id: StyleId) -> String {
+    format!("The web publisher cannot emit the {} style", id.name())
+}
+
 /// Row `id` of `style` as one declaration, `name:value;`. `plan` resolves a
 /// font stack. A row the table does not print is refused by name.
 pub(crate) fn declaration(
@@ -523,17 +663,22 @@ pub(crate) fn declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
+    if matches!(disposition(id), Disposition::MergedInto(_)) {
+        return Ok(String::new());
+    }
     let Disposition::Print(printer) = disposition(id) else {
-        if plan.facts.motion.enabled() {
+        let pixels = match (id, style.get(id)) {
+            (StyleId::Translate, _) => true,
+            (StyleId::TranslatePercent, RowValue::Vec2(v)) => v.x == 0.0 && v.y == 0.0,
+            (StyleId::TranslateZ, RowValue::Number(0.0)) => true,
+            _ => false,
+        };
+        if pixels || plan.facts.motion.enabled() {
             if let Some(css) = motion_style_declaration(style, id) {
                 return Ok(css);
             }
         }
-        let name = local_inset_name(id);
-        return Err(format!(
-            "style {} projection",
-            name.as_deref().unwrap_or(id.name())
-        ));
+        return Err(unsupported(id));
     };
     let text = value(style, id, printer, plan)?;
     // Symbol ink already reads the computed colour; currentcolor must not reset it.
@@ -554,7 +699,15 @@ pub(crate) fn declaration(
     if printer == Printer::Clamp && style.mask.has(id) && text != "none" {
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
-    Ok(format!("{}:{text};", css_name(id)))
+    let mut css = format!("{}:{text};", css_name(id));
+    if id == StyleId::Transition {
+        if let (Some(drags), RowValue::Transitions(value)) =
+            (crate::height_drag::selected(plan), style.get(id))
+        {
+            drags.choice_declaration(value, &mut css)?;
+        }
+    }
+    Ok(css)
 }
 
 fn motion_style_declaration(style: &StyleProps, id: StyleId) -> Option<String> {
@@ -566,13 +719,6 @@ fn motion_style_declaration(style: &StyleProps, id: StyleId) -> Option<String> {
             Some("translate:0px 0px;".into())
         }
         StyleId::TranslatePercent | StyleId::TranslateZ => Some(String::new()),
-        StyleId::Rotate => {
-            if let RowValue::Number(deg) = style.get(StyleId::Rotate) {
-                return Some(format!("rotate:{deg}deg;"));
-            }
-            Some("rotate:0deg;".into())
-        }
-        StyleId::RotateAxis => Some(String::new()),
         _ => None,
     }
 }
@@ -584,7 +730,12 @@ pub(crate) fn value(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     if !style.mask.has(id) {
-        return Ok("unset".into());
+        return Ok(if id == StyleId::PressHaptic {
+            "none"
+        } else {
+            "unset"
+        }
+        .into());
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();
@@ -628,17 +779,23 @@ pub(crate) fn value(
         }
         (Printer::LineHeight, RowValue::LineHeight(line)) => line.css(),
         (Printer::Bits, RowValue::Number(bits)) => bits_text(id, bits).ok_or_else(refused)?,
-        (Printer::Text, RowValue::BoxShadow(v)) => {
-            if v.shadows().len() > 1 {
-                return Err(
-                    "box-shadow: more than one shadow is not projected; use one outer shadow"
-                        .into(),
-                );
+        (Printer::Text, RowValue::Number(degrees)) if id == StyleId::Rotate => {
+            let angle = format!("{}deg", crate::css_sheet::fmt_css_num(degrees));
+            match style.get(StyleId::RotateAxis) {
+                RowValue::RotateAxis(axis) if axis.is_3d() => format!("{} {angle}", axis.css()),
+                _ => angle,
             }
+        }
+        (Printer::Text, RowValue::BackdropFilter(v)) => v.css(),
+        (Printer::Text, RowValue::ClipPath(clip)) => {
+            if clip.url().is_some() {
+                return Err("clip-path requires a resolved SVG definition for url(#id)".into());
+            }
+            clip.css()
+        }
+        (Printer::Text, RowValue::Filter(v)) => v.css(),
+        (Printer::Text, RowValue::BoxShadow(v)) => {
             for shadow in v.shadows() {
-                if shadow.inset {
-                    return Err("box-shadow: inset is not projected; use one outer shadow".into());
-                }
                 if ![shadow.offset.x, shadow.offset.y, shadow.blur, shadow.spread]
                     .iter()
                     .all(|n| n.is_finite())
@@ -655,7 +812,9 @@ pub(crate) fn value(
             }
             v.css()
         }
+        (Printer::Text, RowValue::Animations(v)) => v.css(),
         (Printer::Text, RowValue::Transitions(v)) => crate::height_drag::transition_css(v, plan)?,
+        (Printer::Text, RowValue::BackgroundImage(image)) => image.css(),
         (Printer::Text, RowValue::Paint(v)) => v.css(),
         (Printer::Text, RowValue::DashArray(v)) => v.css(),
         (Printer::Text, RowValue::PaintOrder(v)) => v.css(),
@@ -701,8 +860,50 @@ fn bits_text(id: StyleId, bits: f64) -> Option<String> {
         .map(|n| n.join(" "))
 }
 
-/// The CSS family list of the plan's stack `handle`. A family whose faces the
-/// plan carries needs its font delivered, which the page does not yet do.
+fn quoted_css(value: &str) -> String {
+    format!(
+        "\"{}\"",
+        value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('<', "\\3c ")
+    )
+}
+
+pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let mut css = String::new();
+    for family in &plan.families {
+        let name = quoted_css(plan.str(family.name));
+        for face in family.faces.iter().map(|id| plan.face(id)) {
+            let authored = plan.str(face.source);
+            let path = authored.strip_prefix('/').unwrap_or(authored);
+            if !plan.facts.asset_urls.contains_key(path) {
+                return Err(format!("Place the local font {authored} under assets/"));
+            }
+            let source = quoted_css(&crate::assets::url_for(plan, authored));
+            let weight = if face.weight == face.weight_max {
+                face.weight.to_string()
+            } else {
+                format!("{} {}", face.weight, face.weight_max)
+            };
+            let stretch = if face.stretch_min == face.stretch_max {
+                format!("{}%", f64::from(face.stretch_min) / 10.0)
+            } else {
+                format!(
+                    "{}% {}%",
+                    f64::from(face.stretch_min) / 10.0,
+                    f64::from(face.stretch_max) / 10.0
+                )
+            };
+            let style = if face.italic { "italic" } else { "normal" };
+            write!(css, "@font-face{{font-family:{name};src:url({source});font-weight:{weight};font-stretch:{stretch};font-style:{style};font-display:swap}}").unwrap();
+        }
+    }
+    Ok(css)
+}
+
+/// The CSS family list of the plan's stack `handle`.
 fn stack(plan: &crate::plan::Plan, handle: usize) -> Option<String> {
     use exact_plan::StackMemberKind as K;
     let row = plan.stacks.get(handle)?;
@@ -711,15 +912,7 @@ fn stack(plan: &crate::plan::Plan, handle: usize) -> Option<String> {
         match (member.kind, member.family) {
             (K::Family, Some(family)) => {
                 let family = &plan.families[family.0 as usize];
-                family.faces.is_empty().then(|| {
-                    let name = plan.str(family.name);
-                    format!(
-                        "\"{}\"",
-                        name.replace('\\', "\\\\")
-                            .replace('"', "\\\"")
-                            .replace('<', "\\3c ")
-                    )
-                })
+                Some(quoted_css(plan.str(family.name)))
             }
             (K::Family, None) => None,
             (kind, _) => Some(kind.name().to_string()),

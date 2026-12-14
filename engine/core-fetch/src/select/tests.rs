@@ -190,3 +190,38 @@ fn an_empty_record_or_list_is_built_against_a_held_value_of_another_shape() {
         "{record:?}"
     );
 }
+
+#[test]
+fn a_page_reserves_missing_fields_before_expanding_its_records() {
+    let plan = contract::compile(
+        r#"type Row = { first: string?, second: string? }
+source rows() -> Row[2]:
+  url "https://example.test/rows"
+component App:
+  resource data = rows()
+  view:
+    text "ok"
+"#,
+    )
+    .unwrap();
+    let ty = plan.resources[0].ty;
+    // Each row costs three nodes, even when both optional fields are absent.
+    let body = br#"[{},{"first":"\u03c0"}]"#;
+    for (nodes, bytes, built) in [(6, 2, 1), (7, 1, 1), (7, 2, 4)] {
+        let left = std::cell::Cell::new(Ok((nodes, bytes)));
+        let (value, counts) = crate::with_selection(&plan, &plan.fetches[0], ty, None, |sel| {
+            select_with(
+                body,
+                sel,
+                Page {
+                    plan: &plan,
+                    ty,
+                    left: &left,
+                },
+            )
+        });
+        assert_eq!(counts.built, built, "{nodes} nodes, {bytes} bytes");
+        assert_eq!(value.is_some(), built == 4);
+        assert_eq!(left.get(), value.map(|_| (0, 0)).ok_or(Limit::Aggregate));
+    }
+}

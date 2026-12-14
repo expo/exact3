@@ -1,6 +1,32 @@
 use super::*;
 use crate::selection::OriginCollection;
 
+#[test]
+fn scroll_reports_use_the_origin_session_for_every_callback() {
+    let (mut header, mut swift) = (String::new(), String::new());
+    origin_product::startup(
+        &mut header,
+        &mut swift,
+        &mut Vec::new(),
+        false,
+        false,
+        None,
+        None,
+    );
+    for name in [
+        "scrolled",
+        "scroll_quiet",
+        "scroll_interactive",
+        "take_renewed",
+    ] {
+        assert!(swift.contains(&format!(
+            "let exact_session_{name} = exact_origin_view_{name}"
+        )));
+        assert!(include_str!("../../../include/Origin.h")
+            .contains(&format!("exact_origin_view_{name}(")));
+    }
+}
+
 const RELEASE: Options = Options {
     simulator: true,
     development: false,

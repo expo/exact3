@@ -416,7 +416,7 @@ impl Counts<'_> {
                     }
                     self.stmts(body, &scope, chosen);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             }
         }
     }

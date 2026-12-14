@@ -5,7 +5,7 @@
   "handoff install stamp/release": {
     "required": ["history"],
     "either": {
-      "focus": "The failed precommit leaves the draft mounted. It was active on macOS and inactive in one Linux run."
+      "focus": "A refused stamp leaves the draft mounted. It was active on macOS and inactive in one Linux run."
     }
   },
   "patch invalid attribute/development": ["count"],

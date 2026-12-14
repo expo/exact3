@@ -188,7 +188,24 @@ fn core_engine_scroll_and_full_list_swap_emit_pairs_only_when_opted_in() {
     // 2. Opt-in: scroll advance AND full-list swap emit valid 1:1 row pairs, while
     //    stripping `replaces` matches the opt-out revision byte-for-byte.
     let mut on = CoreEngine::new(&plan, 1, host()).unwrap();
-    enable_pairs(&mut on);
+    on.set_row_pairs(Some(RowPairConfig {
+        collect: |held, positions, numbers, parents, revision| {
+            let rows = positions.expect("match against the held projection's row index");
+            let removed = revision
+                .removals
+                .iter()
+                .filter(|r| r.table == Table::Node as u32)
+                .map(|r| r.key as u32);
+            for id in parents.iter().copied().chain(removed) {
+                let index = rows.index(numbers.id(id).unwrap()).unwrap();
+                assert_eq!(held.items[index].node.node, id);
+            }
+            let collect = RowPairConfig::DEFAULT.collect;
+            let pairs = collect(held, positions, numbers, parents, revision);
+            assert_eq!(pairs, collect(held, None, numbers, parents, revision));
+            pairs
+        },
+    }));
     assert_eq!(on.open("/").unwrap(), "/");
     let mut snap_on = Snapshot::default();
     let whole_on = on.take_revision().unwrap().unwrap();

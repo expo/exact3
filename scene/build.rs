@@ -39,12 +39,16 @@ fn lines<T>(items: impl IntoIterator<Item = T>, f: impl Fn(T) -> String) -> Stri
 }
 
 /// The stored fields of a declared one: a `str` or a `list` is an offset and a count.
-fn stored(field: &Value) -> Vec<(String, &str)> {
+fn stored(field: &Value) -> Vec<(String, &str, usize)> {
     match (s(&field[0]), s(&field[1])) {
         (name, "str" | "list") => {
-            ["offset", "count"].map(|p| (format!("{name}_{p}"), "u32")).into()
+            ["offset", "count"].map(|p| (format!("{name}_{p}"), "u32", 1)).into()
         }
-        (name, ty) => vec![(name.to_string(), ty)],
+        (name, ty) => {
+            let count = field[2].get("repeat").and_then(Value::as_u64).unwrap_or(1);
+            assert!((1..=32).contains(&count));
+            vec![(name.to_string(), ty, count as usize)]
+        }
     }
 }
 
@@ -97,16 +101,25 @@ fn enumeration_numbered(
     w!(swift, "enum Scene{name}: UInt32 {{\n{cases}}}\n");
 }
 
+fn rust_type(ty: &str, count: usize) -> String {
+    if count == 1 {
+        ty.into()
+    } else {
+        format!("[{ty}; {count}]")
+    }
+}
+
 /// A record in Rust and C (which Swift imports), with a constructor of its plain fields.
 fn record(rust: &mut String, c: &mut String, name: &str, fields: &[Value], extra: &[Value]) {
-    let all: Vec<(String, &str)> = fields.iter().chain(extra).flat_map(stored).collect();
-    let declared = fields.iter().map(|f| (s(&f[0]), s(&f[1])));
-    let plain: Vec<_> = declared.filter(|f| !matches!(f.1, "str" | "list")).collect();
-    let params = plain.iter().map(|(f, t)| format!("{f}: {t}, ")).collect::<String>();
-    let names = plain.iter().map(|(f, _)| format!("{f}, ")).collect::<String>();
+    let all: Vec<_> = fields.iter().chain(extra).flat_map(stored).collect();
+    let plain: Vec<_> =
+        fields.iter().filter(|f| !matches!(s(&f[1]), "str" | "list")).flat_map(stored).collect();
+    let params =
+        plain.iter().map(|(f, t, n)| format!("{f}: {}, ", rust_type(t, *n))).collect::<String>();
+    let names = plain.iter().map(|(f, ..)| format!("{f}, ")).collect::<String>();
     let rest = if plain.len() < all.len() { "..Self::default()" } else { "" };
     let derive = "Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize";
-    let pub_fields = lines(&all, |(f, ty)| format!("pub {f}: {ty},"));
+    let pub_fields = lines(&all, |(f, ty, n)| format!("pub {f}: {},", rust_type(ty, *n)));
     w!(
         rust,
         "#[derive({derive})]\n\
@@ -123,7 +136,13 @@ fn record(rust: &mut String, c: &mut String, name: &str, fields: &[Value], extra
         "u32" => "uint32_t".into(),
         name => format!("ExactScene{name}"),
     };
-    let fields = lines(&all, |(f, ty)| format!("{} {f};", c_type(ty)));
+    let fields = lines(&all, |(f, ty, n)| {
+        if *n == 1 {
+            format!("{} {f};", c_type(ty))
+        } else {
+            format!("{} {f}[{n}];", c_type(ty))
+        }
+    });
     w!(c, "typedef struct ExactScene{name} {{\n{fields}}} ExactScene{name};\n");
 }
 
@@ -257,7 +276,7 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
             w!(held, "if self.{rows}.contains_key(&u64::from(node)) {{ let r = match host {{ {tier} }}; if r as u32 > t as u32 {{ t = r; }} }}\n");
         }
         w!(named, "n.extend(self.{rows}.iter().map(|r| r.node));\nn.extend(self.removals.iter().filter(|x| x.table == Table::{name} as u32).map(|x| x.key as u32));\n");
-        w!(uikit, "if has(.{low}) && t.rawValue < SceneTier.{up}.rawValue {{ t = .{up} }}\n");
+        w!(uikit, "if t.rawValue < SceneTier.{up}.rawValue && has(.{low}) {{ t = .{up} }}\n");
         w!(scope, "{rows}.map {{ $0.node }} + removals.filter {{ $0.table == SceneTable.{low}.rawValue }}.map {{ UInt32(truncatingIfNeeded: $0.key) }} + ");
     }
     w!(rust, "impl Sides {{\n/// The node's tier on `host`: `own`, raised by the node's rows.\npub fn tier(&self, node: u32, host: Host, own: Tier) -> Tier {{\nlet mut t = own;\n{held}t\n}}\n}}\n\
@@ -275,17 +294,41 @@ fn side(t: &Value) -> String {
     let range = text.map(|f| format!("(self.{f}_offset, self.{f}_count)"));
     let (get, set) = range
         .map_or(("(0, 0)".into(), "let _ = at;".into()), |r| (r.clone(), format!("{r} = at;")));
-    let validation = list(&t["fields"]).iter().filter(|f| f[2].is_array()).map(|f| {
-        let (field, low, high) = (s(&f[0]), &f[2][0], &f[2][1]);
-        format!("if !({low}..={high}).contains(&self.{field}) {{ return Err(\"{name}.{field} outside {low}..={high}; publish a valid value\".into()); }}\n")
-    }).collect::<String>();
+    let validation = list(&t["fields"])
+        .iter()
+        .filter_map(|f| {
+            let field = s(&f[0]);
+            if f[2].is_array() {
+                let (low, high) = (&f[2][0], &f[2][1]);
+                Some(format!("if !({low}..={high}).contains(&self.{field}) {{ return Err(\"{name}.{field} outside {low}..={high}; publish a valid value\".into()); }}\n"))
+            } else if f[2].as_str() == Some("finite_nonneg") {
+                Some(format!("if !self.{field}.is_finite() || self.{field} < 0.0 {{ return Err(\"{name}.{field} must be finite and non-negative; publish a valid value\".into()); }}\n"))
+            } else {
+                None
+            }
+        })
+        .collect::<String>();
+    let text_validation = match t["text_codec"].as_str() {
+        Some("exka") => format!(
+            "fn validate_text(&self, text: &str) -> Result<(), String> {{ \
+             let (enter, exit) = crate::motion::decode_base64_wire(text)\
+             .map_err(|e| format!(\"{name}.wire invalid: {{e}}; publish a valid EXKA payload\"))?; \
+             let has_enter = self.flags & crate::motion::anim_flag::HAS_ENTER != 0; \
+             let has_exit = self.flags & crate::motion::anim_flag::HAS_EXIT != 0; \
+             if has_enter != !enter.is_empty() || has_exit != !exit.is_empty() {{ \
+             return Err(\"{name}.flags disagree with EXKA enter/exit counts; publish consistent flags\".into()); }} \
+             Ok(()) }}\n"
+        ),
+        Some(other) => panic!("{name}: unknown text_codec `{other}`"),
+        None => "fn validate_text(&self, _text: &str) -> Result<(), String> { Ok(()) }\n".into(),
+    };
     format!(
         "impl Side for {name} {{\nconst TABLE: Table = Table::{name};\nconst BY_NODE: bool = {};\n\
          #[allow(clippy::unnecessary_cast)]\nfn key(&self) -> u64 {{ self.{key} as u64 }}\nfn text(&self) -> (u32, u32) {{ {get} }}\n\
          fn set_text(&mut self, at: (u32, u32)) {{ {set} }}\n\
          fn rows(r: &Revision) -> &Vec<Self> {{ &r.{plural} }}\nfn rows_mut(r: &mut Revision) -> &mut Vec<Self> {{ &mut r.{plural} }}\n\
          fn of(s: &Sides) -> &Rows<Self> {{ &s.{plural} }}\nfn of_mut(s: &mut Sides) -> &mut Rows<Self> {{ &mut s.{plural} }}\n\
-         fn validate(&self) -> Result<(), String> {{ {validation}Ok(()) }}\n}}",
+         fn validate(&self) -> Result<(), String> {{ {validation}Ok(()) }}\n{text_validation}}}",
         key == "node"
     )
 }
@@ -487,6 +530,7 @@ fn access(table: &Value, rust: &mut String) -> String {
 mod codegen_exgl;
 mod codegen_kotlin;
 mod codegen_layout;
+mod codegen_motion;
 mod codegen_shadow;
 mod native_build;
 mod vector_build;
@@ -520,11 +564,13 @@ fn main() {
         "codegen_exgl.rs",
         "codegen_kotlin.rs",
         "codegen_layout.rs",
+        "codegen_motion.rs",
         "codegen_shadow.rs",
         "native_build.rs",
         "vector_build.rs",
         "src/revision.rs",
         "tables/exgl.json",
+        "tables/motion.json",
         "tables/shadows.json",
         "tables/scene.json",
         "../kernel/tables/schema.json",
@@ -535,6 +581,27 @@ fn main() {
         env::set_current_dir("..").unwrap();
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    if images {
+        let kernel = read_table("../kernel/tables/schema.json");
+        let mut swift = String::new();
+        enumeration(
+            &mut String::new(),
+            &mut swift,
+            "KernelSymbolRendering",
+            list(&kernel["enums"]["SymbolRendering"]["values"]),
+        );
+        swift.push_str(
+            "private func nativeSymbolInk(_ role: UInt32) -> SymbolInk? {\n  switch role {\n",
+        );
+        for (index, row) in list(&kernel["colors"]).iter().enumerate() {
+            if s(&row[0]).starts_with("system-") && row[2] == row[3] {
+                let name = s(&row[2]).strip_suffix("Color").unwrap();
+                w!(swift, "  case {}: return .{name}\n", index + 1);
+            }
+        }
+        swift.push_str("  default: return nil\n  }\n}\n");
+        fs::write(out.join("SymbolInk.swift"), swift).unwrap();
+    }
     let exgl_table = read_table("tables/exgl.json");
     let (exgl_rust, exgl_swift, exgl_kotlin) = codegen_exgl::generate(&exgl_table);
     fs::write(out.join("exgl.rs"), exgl_rust).unwrap();
@@ -545,6 +612,10 @@ fn main() {
     fs::write(out.join("shadow.rs"), shadow_rust).unwrap();
     fs::write(out.join("ShadowWire.swift"), shadow_swift).unwrap();
     fs::write(out.join("ShadowWire.kt"), shadow_kotlin).unwrap();
+    let motion_table = read_table("tables/motion.json");
+    let (motion_rust, motion_swift) = codegen_motion::generate(&motion_table);
+    fs::write(out.join("motion.rs"), motion_rust).unwrap();
+    fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
     table["uikit_styles"]["native"] = Value::Array(
@@ -564,7 +635,7 @@ fn main() {
         (2, "-images-vectors-native"),
         (3, "-images-vectors-admission"),
     ] {
-        generate(&vector_build::headers(&vectors_base, flavor), suffix);
+        generate_vector_headers(&vectors_base, flavor, suffix);
     }
     if env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
         generate_tier2_headers(&table);
@@ -759,7 +830,19 @@ fn generate_tier2_headers(source: &Value) {
         (2, "-images-vectors-native-tier2"),
         (3, "-images-vectors-admission-tier2"),
     ] {
-        generate(&vector_build::headers(source, flavor), suffix);
+        generate_vector_headers(source, flavor, suffix);
+    }
+}
+
+fn generate_vector_headers(source: &Value, flavor: u64, suffix: &str) {
+    let mut table = vector_build::headers(source, flavor);
+    generate(&table, suffix);
+    if env!("CARGO_PKG_NAME") == "exact-scene"
+        && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some()
+    {
+        // Match the core publisher's image-free table after promoting the SVG role.
+        omit_images(&mut table);
+        generate(&table, suffix.strip_prefix("-images").unwrap());
     }
 }
 
@@ -824,7 +907,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let mut rust = format!("pub const SCHEMA: u32 = {version};\n");
     let mut c = String::from("#pragma once\n#include <stdint.h>\n");
     let mut swift = format!(
-        "// Generated from scene/tables/scene.json.\nimport CoreGraphics\nimport Foundation\n#if canImport(UIKit)\nimport UIKit\n#elseif canImport(AppKit)\nimport AppKit\n#endif\nlet sceneSchema: UInt32 = {version}\n"
+        "// Generated from scene/tables/scene.json.\n#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\nimport Foundation\n#if canImport(UIKit)\nimport UIKit\n#elseif canImport(AppKit)\nimport AppKit\n#endif\nlet sceneSchema: UInt32 = {version}\n"
     );
     let records = [("Tier", "tiers"), ("Role", "roles"), ("Presentation", "presentations")];
     let tables = [("Host", "hosts"), ("Kind", "kinds"), ("Table", "tables"), ("Phase", "phases")];
@@ -839,8 +922,11 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let paragraphs = list(&table["tables"]).iter().any(|row| {
         row["name"] == "TextStyle" && list(&row["fields"]).iter().any(|field| field[0] == "clamp")
     });
-    let paragraph_enums: &[&str] =
-        if paragraphs { &["WhiteSpace", "TextOverflow", "FontVariantNumeric"] } else { &[] };
+    let paragraph_enums: &[&str] = if paragraphs {
+        &["WhiteSpace", "TextOverflow", "FontVariantNumeric", "Hyphens"]
+    } else {
+        &[]
+    };
     for name in
         ["TextAlign", "FontStyle", "Direction"].into_iter().chain(paragraph_enums.iter().copied())
     {
@@ -1037,10 +1123,10 @@ extension ExactSceneNode {
         .map(|row| format!("Kind::{}", s(row)))
         .collect::<Vec<_>>();
     let drawn = if drawers.is_empty() {
-        "false".into()
+        "|_| false".into()
     } else {
         format!(
-            "matches!(host, Host::Uikit | Host::Appkit) && matches!(k, {})",
+            "|k| matches!(host, Host::Uikit | Host::Appkit) && matches!(k, {})",
             drawers.join(" | ")
         )
     };
@@ -1051,20 +1137,7 @@ extension ExactSceneNode {
 impl Revision {{
     /// Check a revision for a UIKit catalogue whose plan's canvases all have 2D drawers.
     pub fn presentable_with_canvas(&self, host: Host) -> Refusal {{
-        let kinds = self.nodes.iter().map(|n| {{
-            (Kind::of(n.kind).map(|k| {{
-                let drawn = {drawn};
-                (k.presented(host) || drawn, k.name())
-            }}), n.node)
-        }});
-        let roles = self.roles.iter().map(|r| (Role::of(r.role).map(|v| (v.presented(host), v.name())), r.node));
-        match kinds.chain(roles).find(|(r, _)| !matches!(r, Some((true, _)))) {{
-            None => Ok(()),
-            Some((r, node)) => Err(format!(
-                "{{}} does not present {{}} (node {{node}}); see scene/tables/scene.json",
-                host.name(), r.map_or("a value outside the scene's table", |r| r.1)
-            )),
-        }}
+        self.check_presentation(host, {drawn})
     }}
 }}
 "#

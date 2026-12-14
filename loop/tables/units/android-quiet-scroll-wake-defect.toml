@@ -1,0 +1,17 @@
+check = "cargo test -p exact-android --test defect_quiet_scroll_wake -- --ignored --nocapture"
+hourly_seconds = 90.0
+
+unavailable_exit = 77
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+platform = "macos"
+
+package = "exact-android"
+
+paths = ["android/hybrid", "android/tool"]
+
+requires = ["command -v adb"]
+
+reason = "Build and drive unseeded and out-of-band seeded Android hybrid APKs on an attached Android emulator to verify zero engine wakes during and after a quiet scroll and refuse spurious quiet-scroll wakes."

@@ -21,8 +21,13 @@ exact-game-native.workspace = true
 
 [dev-dependencies]
 exact-game-bake.workspace = true
+exact-game-replay.workspace = true
 exact-gpu-bake = { path = "../../../gpu/bake" }
 exact-gpu-manifest.workspace = true
 exact-gpu-wgpu.workspace = true
 naga.workspace = true
 pollster.workspace = true
+
+[[example]]
+name = "review"
+test = true

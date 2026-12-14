@@ -1067,7 +1067,15 @@ impl SceneDelta {
                         bytes.push(border.roles);
                     }
                     if let Some(s) = beside.scroll.filter(|_| extended & 2 != 0) {
-                        for v in [s.left, s.top, s.width, s.height, s.overflow_bottom] {
+                        for v in [
+                            s.left,
+                            s.top,
+                            s.width,
+                            s.height,
+                            s.overflow_width,
+                            s.overflow_height,
+                            s.overflow_bottom,
+                        ] {
                             bytes.extend_from_slice(&v.to_le_bytes());
                         }
                     }

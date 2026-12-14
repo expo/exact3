@@ -1,0 +1,21 @@
+type Item = { color: string }
+fn bg(n: number) -> string = `${n == 25 ? "red" : "blue"}-soft`
+type Viewport = { width: number, prefersReducedMotion: bool }
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state n = 25
+  action grow:
+    n = 75
+  resource points = load() as shape Item[] else empty()
+  state chosen = "#112233"
+  action edit(value: string):
+    chosen = value
+  view:
+    column width=viewport.width:
+      view background-color=bg(n) width=100 height=30 testId="theme"
+      text (n.toString()) testId="number"
+      button "Grow" press=grow
+      input aria-label="Color" value=chosen input=edit
+      for item, i in points key=i:
+        view background-color=(i == 0 ? chosen : item.color) testId="swatch":
+          text "Node"

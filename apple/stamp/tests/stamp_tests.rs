@@ -1,7 +1,7 @@
 //! W1 seeded refusal, portability, plist, and empirical LLP 1172.010 Q1 corpus tests
 //! for `exact-apple-stamp` (`LLP 1242` D2–D4, D6).
 
-use exact_apple_stamp::classify::{classify, ClassifyRequest};
+use exact_apple_stamp::classify::{classify, ClassifyRequest, DevelopmentHost};
 use exact_apple_stamp::host_manifest::{
     current_kernel_schema_digest, HostPackManifest, HostTemplate, PlanFormatContract,
     RequiredPrivacyApi, SdkMetadata, HOST_MANIFEST_REL_PATH, HOST_MANIFEST_SCHEMA_VERSION,
@@ -10,7 +10,7 @@ use exact_apple_stamp::plist::{
     render_info_plist, validate_apple_version, validate_bundle_id, xml_escape, PlistOptions,
 };
 use exact_apple_stamp::stamp::{stamp, StampRequest};
-use exact_apple_stamp::{Flavor, SdkTarget, StepPhase};
+use exact_apple_stamp::{SdkTarget, StepPhase};
 use exact_module_schema::closure::{ArtifactKind, ArtifactSurfaceSet};
 use exact_toolchain_api::{HostBuildMode, HostEnvironment, Target};
 use sha2::{Digest, Sha256};
@@ -143,12 +143,14 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
         write_hello_app(tmp.path(), app_json);
         let result = classify(&ClassifyRequest {
             app_dir: tmp.path(),
-            flavor: Flavor::Development,
+            overrides: Default::default(),
             sdk: SdkTarget::Device,
             host_target: Target::LinuxX64,
             host_env: HostEnvironment::default(),
-            host_manifest: &manifest,
-            part_pin: None,
+            development_host: Some(DevelopmentHost {
+                manifest: &manifest,
+                part_pin: None,
+            }),
         });
         let res = match result {
             Ok(classified) => classified,
@@ -223,12 +225,14 @@ fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
         write_hello_app(tmp.path(), app_json);
         let res = classify(&ClassifyRequest {
             app_dir: tmp.path(),
-            flavor: Flavor::Development,
+            overrides: Default::default(),
             sdk: SdkTarget::Device,
             host_target: Target::LinuxX64,
             host_env: HostEnvironment::default(),
-            host_manifest: &manifest,
-            part_pin: None,
+            development_host: Some(DevelopmentHost {
+                manifest: &manifest,
+                part_pin: None,
+            }),
         })
         .unwrap();
         assert!(!res.stampable, "expected {want_kind} to block stamping");
@@ -237,6 +241,202 @@ fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
             "expected {want_kind}, got {:?}",
             res.native_reasons
         );
+    }
+}
+
+#[test]
+fn page_status_in_a_dataset_keeps_gesture_keys_distinct_from_values() {
+    for (attribute, expected) in [
+        (r#"data-title="exact-gesture""#, false),
+        (r#"gesture="detents(translate, 0, 300)""#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  resource feed = catalog(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  view:
+    column data-more=(hasMore(feed) ? "yes" : "no") {attribute}:
+      text "Feed"
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_apple_stamp::gesture::needs_gesture_bridge(&plan),
+            expected
+        );
+    }
+}
+
+#[test]
+fn plan_grants_include_only_reachable_clipboard_writes() {
+    let source = r#"component App:
+  action copy:
+    copyText("Diary")
+  view:
+    button "Copy" press=copy
+"#;
+    for (source, required) in [
+        (source.to_owned(), true),
+        (source.replace(" press=copy", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("clipboard.write"), required);
+    }
+}
+
+#[test]
+fn seeded_gesture_feedback_needs_a_per_app_host() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.test","name":"Test"}}),
+    );
+    let source = app.path().join("app.contract");
+    let reorder = r#"component App
+  state rows = ["a", "b"]
+  action moved(item: string, before: option<string>)
+    rows = rows
+  view
+    list id="items" virtualized=true height=200 reorderdrop=moved
+      for n in rows key=n
+        column reorderFor="items" height=40
+          text n
+"#;
+    for (sdk, engine) in [
+        (SdkTarget::Simulator, "interim"),
+        (SdkTarget::Device, "core"),
+    ] {
+        let pack = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let manifest = build_host_pack(pack.path(), sdk, COMMIT_A, engine);
+        let req = StampRequest {
+            app_dir: app.path(),
+            out_dir: out.path(),
+            host_pack_dir: pack.path(),
+            sdk,
+            host_target: Target::MacArm64,
+            host_env: HostEnvironment::default(),
+            expected_commit: Some(COMMIT_A),
+            allow_unpinned_host_pack: false,
+            bundle_id_override: None,
+            version_override: None,
+            build_number_override: None,
+            part_pin: None,
+        };
+        let classify_app = || {
+            classify(&ClassifyRequest {
+                app_dir: app.path(),
+                overrides: Default::default(),
+                sdk,
+                host_target: req.host_target,
+                host_env: HostEnvironment::default(),
+                development_host: Some(DevelopmentHost {
+                    manifest: &manifest,
+                    part_pin: None,
+                }),
+            })
+            .unwrap()
+        };
+        fs::write(&source, "component App\n  action tap\n    haptic(\"success\")\n  view\n    button \"exact-gesture\" press=tap\n").unwrap();
+        assert!(classify_app().stampable);
+        let product = stamp(&req, |_| {}).unwrap();
+        let plan = product.bundle_path.join("hello.plan");
+        let before = fs::read(&plan).unwrap();
+        for text in [
+            "component App\n  view\n    column gesture=\"detents(translate, 0, 300)\"\n      text \"Sheet\"\n",
+            r#"component App
+  state sheetPx = 140
+  action resize(height: number, velocity: number)
+    sheetPx = height
+  view
+    column id="sheet" height=sheetPx
+      column heightDragFor="sheet" heightrelease=resize
+        text "Resize"
+"#,
+            r#"component App
+  state shown = 0
+  action geometry(w: number, h: number, pw: number, ph: number)
+    shown = w
+  action release(x: number, y: number, scale: number, vx: number, vy: number, vs: number)
+    shown = scale
+  view
+    column overflow="hidden"
+      column id="photo" width="100%" height="100%" box-sizing="border-box"
+        column transformDragFor="photo" transformgeometry=geometry transformrelease=release
+          text "Move"
+"#,
+            reorder,
+        ] {
+            fs::write(&source, text).unwrap();
+            let result = classify_app();
+            assert!(!result.stampable, "{sdk:?} lacks a gesture bridge");
+            assert!(result.native_reasons.iter().any(|r| r.kind == "gesture_bridge_unsupported"));
+            let error = stamp(&req, |_| {}).unwrap_err();
+            assert_eq!(error.code, "stamp.not-stampable");
+            assert_eq!(fs::read(&plan).unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn seeded_stamp_uses_uikit_admission_for_diary_styles() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.diary","name":"Diary"}}),
+    );
+    let source = r#"component App:
+  view:
+    column rotate="45deg":
+      text "Hello" filter="blur(2px)"
+      text "Diary entry" user-select="text"
+      button "Save" -exact-press-haptic="impact-light"
+"#;
+    let path = app.path().join("app.contract");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let manifest = HostPackManifest::default_for(sdk);
+        let req = ClassifyRequest {
+            app_dir: app.path(),
+            overrides: Default::default(),
+            sdk,
+            host_target: Target::LinuxX64,
+            host_env: HostEnvironment::default(),
+            development_host: Some(DevelopmentHost {
+                manifest: &manifest,
+                part_pin: None,
+            }),
+        };
+        fs::write(&path, source).unwrap();
+        let result = classify(&req).unwrap();
+        assert!(result.stampable, "{sdk:?}: {:?}", result.native_reasons);
+
+        for (refused, style) in [
+            (source.replace("blur(2px)", "brightness(2)"), "filter"),
+            (
+                source.replace("text \"Hello\"", "button \"Hello\""),
+                "filter",
+            ),
+            (
+                source.replace("text \"Diary entry\"", "button \"Diary entry\""),
+                "user_select",
+            ),
+        ] {
+            fs::write(&path, &refused).unwrap();
+            let result = classify(&req).unwrap();
+            assert!(!result.stampable, "{sdk:?}: {refused}");
+            assert!(
+                result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.detail.contains(style)),
+                "{:?}",
+                result.native_reasons
+            );
+        }
     }
 }
 
@@ -250,12 +450,14 @@ fn delivery_bootstrap_selects_per_app_link() {
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let request = ClassifyRequest {
         app_dir: app.path(),
-        flavor: Flavor::Development,
+        overrides: Default::default(),
         sdk: SdkTarget::Device,
         host_target: Target::LinuxX64,
         host_env: HostEnvironment::default(),
-        host_manifest: &manifest,
-        part_pin: None,
+        development_host: Some(DevelopmentHost {
+            manifest: &manifest,
+            part_pin: None,
+        }),
     };
     assert!(classify(&request).unwrap().stampable);
     fs::write(app.path().join("delivery.json"), b"{}").unwrap();
@@ -280,12 +482,14 @@ fn seeded_release_flavor_always_refuses_stamping_on_minimal_app() {
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let dev = classify(&ClassifyRequest {
         app_dir: tmp.path(),
-        flavor: Flavor::Development,
+        overrides: Default::default(),
         sdk: SdkTarget::Device,
         host_target: Target::LinuxX64,
         host_env: HostEnvironment::default(),
-        host_manifest: &manifest,
-        part_pin: None,
+        development_host: Some(DevelopmentHost {
+            manifest: &manifest,
+            part_pin: None,
+        }),
     })
     .unwrap();
     assert!(dev.stampable);
@@ -293,12 +497,11 @@ fn seeded_release_flavor_always_refuses_stamping_on_minimal_app() {
 
     let rel = classify(&ClassifyRequest {
         app_dir: tmp.path(),
-        flavor: Flavor::Release,
+        overrides: Default::default(),
         sdk: SdkTarget::Device,
         host_target: Target::LinuxX64,
         host_env: HostEnvironment::default(),
-        host_manifest: &manifest,
-        part_pin: None,
+        development_host: None,
     })
     .unwrap();
     assert!(!rel.stampable);
@@ -486,8 +689,29 @@ fn seeded_xml_escaping_and_bundle_identity_validation() {
     let mut opts = PlistOptions::minimal("com.example.amp", "Alder & Spindle <Dev>");
     opts.display_name = Some("Alder & Spindle".into());
     let xml = render_info_plist(&opts);
+    assert!(!xml.contains("INAlternativeAppNames"));
     assert!(xml.contains("Alder &amp; Spindle &lt;Dev&gt;"));
     assert!(xml.contains("<key>CFBundleDisplayName</key><string>Alder &amp; Spindle</string>"));
+}
+
+#[test]
+fn seeded_minimum_os_respects_the_host_floor_and_manifest() {
+    use exact_apple_stamp::plist::minimum_os;
+    let dir = TempDir::new().unwrap();
+    let mut app = contract::Manifest::read(dir.path()).unwrap();
+    assert_eq!(minimum_os(&app, None).unwrap(), "17.0");
+    assert_eq!(minimum_os(&app, Some("16.6")).unwrap(), "16.6");
+    app.json["host"] = serde_json::json!({"ios": {"minimumOS": "16.10"}});
+    assert_eq!(minimum_os(&app, Some("16.6")).unwrap(), "16.10");
+    assert_eq!(
+        minimum_os(&app, Some("17.0")).unwrap_err().code,
+        "stamp.minimum-os-too-low"
+    );
+    app.json["host"]["ios"]["minimumOS"] = 17.into();
+    assert_eq!(
+        minimum_os(&app, None).unwrap_err().code,
+        "stamp.invalid-version"
+    );
 }
 
 #[test]
@@ -575,6 +799,10 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
             },
             "host": {
                 "ios": {
+                    "alternativeNames": [
+                        { "name": "Alder & Ink", "pronunciationHint": "all-der" },
+                        { "name": "Notebook" }
+                    ],
                     "minimumOS": "17.0",
                     "deviceFamily": ["iphone"],
                     "statusBarHidden": true,
@@ -637,6 +865,13 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     assert!(plist.contains("<key>CFBundleShortVersionString</key><string>2.5.0</string>"));
     assert!(plist.contains("<key>CFBundleVersion</key><string>42</string>"));
     assert!(plist.contains("<key>CFBundleDisplayName</key><string>Alder &amp; Spindle</string>"));
+    let expected_names = concat!(
+        "<key>INAlternativeAppNames</key><array>",
+        "<dict><key>INAlternativeAppName</key><string>Alder &amp; Ink</string>",
+        "<key>INAlternativeAppNamePronunciationHint</key><string>all-der</string></dict>",
+        "<dict><key>INAlternativeAppName</key><string>Notebook</string></dict></array>"
+    );
+    assert!(plist.contains(expected_names));
     assert!(plist.contains("<key>LSRequiresIPhoneOS</key><true/>"));
     assert!(plist.contains("<key>DTSDKName</key><string>iphoneos18.0</string>"));
     assert!(plist.contains("<key>UIUserInterfaceStyle</key><string>Dark</string>"));
@@ -724,12 +959,14 @@ fn empirical_q1_corpus_count_across_workspace_apps() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let dev = classify(&ClassifyRequest {
             app_dir: dir,
-            flavor: Flavor::Development,
+            overrides: Default::default(),
             sdk: SdkTarget::Device,
             host_target: Target::LinuxX64,
             host_env: HostEnvironment::default(),
-            host_manifest: &dev_device,
-            part_pin: None,
+            development_host: Some(DevelopmentHost {
+                manifest: &dev_device,
+                part_pin: None,
+            }),
         });
         if let Ok(c) = dev {
             if c.stampable {
@@ -742,12 +979,14 @@ fn empirical_q1_corpus_count_across_workspace_apps() {
         }
         let sim = classify(&ClassifyRequest {
             app_dir: dir,
-            flavor: Flavor::Development,
+            overrides: Default::default(),
             sdk: SdkTarget::Simulator,
             host_target: Target::MacArm64,
             host_env: HostEnvironment::default(),
-            host_manifest: &dev_sim,
-            part_pin: None,
+            development_host: Some(DevelopmentHost {
+                manifest: &dev_sim,
+                part_pin: None,
+            }),
         });
         if let Ok(c) = sim {
             if c.stampable {

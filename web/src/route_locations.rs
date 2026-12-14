@@ -17,6 +17,9 @@ pub(super) fn declared_rows<'a>(
             parent: r.parent.map(|p| p.0 as usize),
             tab: r.tab,
             notfound: r.notfound,
+            pages: plan
+                .route_static_pages(r)
+                .map(exact_location::StaticPages::new),
         })
         .collect();
     let mut params = Vec::new();
@@ -86,15 +89,25 @@ fn check_locations<'a>(
         let count = &_plan.facts.publication_work.location_checks;
         count.set(count.get() + 1);
     }
-    // Only the measured publication counts its path lookups.
+    let domains = _plan
+        .routes
+        .iter()
+        .filter(|r| !r.notfound)
+        .zip(rows)
+        .filter_map(|(r, row)| {
+            Some((
+                row.name,
+                exact_location::StaticPages::new(_plan.route_static_pages(r)?),
+            ))
+        });
     #[cfg(all(test, debug_assertions))]
     let table = if _plan.facts.publication_work.routing.is_some() {
-        exact_location::Routes::observed(rows)
+        exact_location::Routes::observed_with_static_pages(rows, domains)
     } else {
-        exact_location::Routes::new(rows)
+        exact_location::Routes::with_static_pages(rows, domains)
     };
     #[cfg(not(all(test, debug_assertions)))]
-    let table = exact_location::Routes::new(rows);
+    let table = exact_location::Routes::with_static_pages(rows, domains);
     let table = table.map_err(|e| e.to_string())?;
     #[cfg(all(test, debug_assertions))]
     {

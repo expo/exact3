@@ -4,7 +4,7 @@
 //! Every UTF-8 byte of input belongs to exactly one [`RawToken`]; invalid characters
 //! are preserved verbatim as [`RawKind::Error`] so CST round-tripping never drops bytes.
 
-use crate::grammar_table::{known_unit_static, OPERATORS};
+use crate::grammar_table::{known_unit_static, match_operator};
 use crate::lexer::template_literal_end;
 
 /// Category of a lossless raw token.
@@ -32,7 +32,7 @@ pub enum RawKind {
     Template,
     /// `#...` hex color literal (validated by `Lexer`).
     HexColor,
-    /// Operator or punctuation token (longest match from [`OPERATORS`]).
+    /// Operator or punctuation token (longest match from [`crate::grammar_table::OPERATORS`]).
     Punct,
     /// Unrecognized byte sequence preserved losslessly for error recovery.
     Error,
@@ -54,6 +54,14 @@ pub struct RawToken {
 }
 
 impl RawToken {
+    /// Skip spacing and comments when locating adjacent syntax for edits.
+    pub fn is_trivia(self) -> bool {
+        matches!(
+            self.kind,
+            RawKind::Whitespace | RawKind::Newline | RawKind::Comment
+        )
+    }
+
     /// Exact source slice covered by this raw token.
     pub fn text<'a>(self, src: &'a str) -> &'a str {
         &src[self.start as usize..self.end as usize]
@@ -258,16 +266,16 @@ pub fn split_unit_number(slice: &str) -> Option<(&str, &'static str)> {
     Some((&slice[..split], unit))
 }
 
-fn vendor_attr_dashes(src: &str, pos: usize) -> Option<usize> {
+pub(crate) fn vendor_attr_dashes(src: &str, pos: usize) -> Option<usize> {
     let rest_all = &src[pos..];
     let bytes = src.as_bytes();
-    for p in ["-webkit-", "-apple-", "-exact-", "--exact-"] {
+    for p in ["-webkit-", "-apple-", "-exact-", "--"] {
         if rest_all.starts_with(p)
             && bytes
                 .get(pos + p.len())
                 .is_some_and(|n| (*n as char).is_ascii_alphabetic())
         {
-            let dashes = p.find(|c| c != '-').unwrap_or(1);
+            let dashes = p.find(|c| c != '-').unwrap_or(p.len());
             let tail = &rest_all[dashes..];
             let end = tail
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
@@ -292,8 +300,4 @@ fn scan_ident_tail(bytes: &[u8], pos: &mut usize) {
     {
         *pos += 1;
     }
-}
-
-fn match_operator(rest: &str) -> Option<&'static str> {
-    OPERATORS.iter().copied().find(|op| rest.starts_with(op))
 }

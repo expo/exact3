@@ -1,0 +1,7 @@
+component App:
+  view:
+    column accent-color="-exact-system-indigo":
+      column:
+        view aria-label="Inherited" width=80 height=44 background-color="light-dark(#ffffff, #1c1c1e)"
+      column color-scheme="light":
+        view aria-label="Pinned" width=80 height=44 background-color="light-dark(#ffffff, #1c1c1e)"

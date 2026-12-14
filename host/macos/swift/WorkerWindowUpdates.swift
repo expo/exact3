@@ -1,0 +1,30 @@
+// A responder change can call take again. Finish this batch before taking a newer scene.
+struct AppWindowUpdates {
+  typealias Update = (kind: UInt32, arg: UInt32, value: Bool, request: UInt64, generation: UInt32)
+  private var applying = false
+
+  @MainActor func drain(_ host: SessionView, _ session: UnsafeMutableRawPointer) -> Bool {
+    guard !applying else { return false }
+    var updates: [Update] = []
+    withUnsafeMutablePointer(to: &updates) { buffer in
+      exact_worker_take_window_updates(session, buffer) {
+        context, kind, arg, value, request, generation in
+        context!.assumingMemoryBound(to: [Update].self).pointee.append(
+          (kind, arg, value, request, generation))
+      }
+    }
+    guard !updates.isEmpty else { return true }
+    host.windowUpdates.applying = true
+    defer { host.windowUpdates.applying = false }
+    var reveal = MacReveal()
+    for update in updates {
+      if update.kind == 0 {
+        applyWorkerDialog(host, update)
+      } else {
+        applyWorkerHostCommand(host, update, &reveal)
+      }
+      guard !host.retired, session == host.session else { return false }
+    }
+    return true
+  }
+}

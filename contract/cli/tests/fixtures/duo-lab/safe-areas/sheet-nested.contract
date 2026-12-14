@@ -1,0 +1,47 @@
+use Reading, ContentRoot, PresenterReads, Route from "./readouts.contract"
+
+// `sheet-nested` (LLP 1123 C22): a sheet over a sheet. Each is its own owner with its own content root (D2, D3); focus
+// and hit testing go to the top one, the outer sheet inert behind it; the inner sheet reads the outer as `presenter`
+// (D9).
+component SheetNestedScreen
+  props
+    routeKey: string
+    step: string
+    over: string
+    open: action
+    back: action
+  view
+    if over == "inner"
+      column navigationKey=routeKey navigationPresentation="modal" id="sheet-nested-inner" class=Route testId="sheet-nested-inner"
+        header testId="sheet-nested-inner-header"
+          text "Inner sheet" role="heading" aria-level=2
+          button press=back testId="sheet-nested-inner-done"
+            text "Done"
+        scroll flex=1 min-height=0 testId="sheet-nested-inner-scroll"
+          column padding=16 gap=8
+            text "This sheet is over the outer sheet, which presented it: it reads the outer sheet's insets as its presenter's. The outer sheet behind is inert."
+            ContentRoot(id="sheet-nested-inner", name="sheet-nested-inner")
+            PresenterReads(id="sheet-nested-inner", name="sheet-nested-inner")
+    else if step == "outer"
+      column navigationKey=routeKey navigationPresentation="modal" id="sheet-nested-outer" class=Route testId="sheet-nested-outer"
+        header testId="sheet-nested-outer-header"
+          text "Outer sheet" role="heading" aria-level=2
+          button press=back testId="sheet-nested-outer-done"
+            text "Done"
+        scroll flex=1 min-height=0 testId="sheet-nested-outer-scroll"
+          column padding=16 gap=8
+            text "Open a sheet over this one."
+            button press=open("/safe-areas/sheet-nested/outer/inner") buttonStyle="tinted" align-self="flex-start" testId="sheet-nested-open-inner"
+              text "Open the inner sheet"
+            ContentRoot(id="sheet-nested-outer", name="sheet-nested-outer")
+            PresenterReads(id="sheet-nested-outer", name="sheet-nested-outer")
+    else
+      column navigationKey=routeKey id="sheet-nested-root" class=Route testId="sheet-nested-root"
+        header testId="sheet-nested-header"
+          text "Nested sheets" role="heading" aria-level=2
+        scroll flex=1 min-height=0 testId="sheet-nested-scroll"
+          column padding=16 gap=8
+            text "Open a sheet, then a sheet over it."
+            button press=open("/safe-areas/sheet-nested/outer") buttonStyle="tinted" align-self="flex-start" testId="sheet-nested-open-outer"
+              text "Open the outer sheet"
+            ContentRoot(id="sheet-nested-root", name="sheet-nested")

@@ -1,7 +1,7 @@
 //! Checkpoints, restores and forks of one simulation.
 
 use super::*;
-use crate::input::ContactAnchor;
+use crate::input::Anchors;
 use crate::outbox::Outbox;
 use crate::registry::Cost;
 use crate::resources::ResourceCapture;
@@ -15,7 +15,7 @@ pub(super) struct State {
     outbox: Outbox,
     input: Pending,
     moves: Vec<InputEvent>,
-    anchors: Vec<ContactAnchor>,
+    anchors: Anchors,
     queued: Vec<QueuedArgs>,
     content: Option<Rc<dyn Any>>,
     args: Rc<dyn Any>,

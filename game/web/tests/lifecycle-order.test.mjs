@@ -35,18 +35,18 @@ const seeds = [
   ['resize', 'host', "facts = next; request('resize', { facts: next }).catch(failure);", "request('resize', { facts: next }).then(() => { facts = next; }).catch(failure);"],
   ['refusalSink', 'host', ' : console.error(reason)', ' : undefined'],
   ['stopLoss', 'worker', 'stopped = true; lifetime.abort();', 'stopped = false;'],
-  ['queuedStop', 'worker', "if (data.type === 'stop' ||", 'if (false ||'],
-  ['queuedLoss', 'worker', 'if ((!away && held && !repaint) || suspended || failed || (stopped || recovering)) return;', 'if ((!away && held && !repaint) || suspended || failed || stopped) return;'],
-  ['suspended', 'worker', 'if (!held && !suspended && !recovering)', 'if (!held && !recovering)'],
+  ['queuedStop', 'worker', "if (data.type === 'stop' ||", 'if (false ||', 'Error: stop interrupts a pending frame'],
+  ['queuedLoss', 'worker', 'if ((!away && held && !repaint) || suspended || failed || (stopped || recovering)) return;', 'if ((!away && held && !repaint) || suspended || failed || stopped) return;', 'Error: queued turn never draws on the lost device'],
+  ['suspended', 'worker', 'if (!held && !suspended && !recovering)', 'if (!held && !recovering)', 'Error: suspended resize submits nothing'],
   ['firstLoss', 'worker', 'if (++losses >= 5)', 'if (++losses >= 1)'],
-  ['frameRefusal', 'worker', '{ request, refused }', '{ request }'],
+  ['frameRefusal', 'worker', 'bindEncoder(answered, module, { request, refused,', 'bindEncoder(answered, module, { request,', 'Error: frame refusal keeps the session repair'],
   ['diagnostic', 'refusal', 'AbortSignal.timeout(5000)', 'new AbortController().signal'],
-  ['soundClock', 'sound', 'node.port.postMessage({ held });', ''],
+  ['soundClock', 'sound', 'node.port.postMessage({ held, volume });', 'node.port.postMessage({ volume });'],
   ['soundClose', 'sound', 'if (!current()) return null;', ''],
   ['sharedStop', 'shared', "if (type === 'stop') {", 'if (false) {'],
   ['assetBody', 'assets', '.catch(() => null);', ';'],
 ];
-for (const [name, file, from, to] of seeds) test(`lifecycle seed ${name} is refused`, async () => {
+for (const [name, file, from, to, expected] of seeds) test(`lifecycle seed ${name} is refused`, async () => {
   assert(sources[file].includes(from), `seed exists: ${name}`);
   const changed = { ...sources, [file]: sources[file].replace(from, to) };
   if (name === 'queuedLoss') changed.worker = changed.worker.replace('if (recovering) await recover();', '').replace('if (recovering) return;', '');
@@ -59,6 +59,7 @@ for (const [name, file, from, to] of seeds) test(`lifecycle seed ${name} is refu
       try { const { cases } = await import('./lifecycle-cases.mjs'); await cases[name](sources); return null; }
       catch (error) { return String(error); }
     }, { name, sources: changed });
-    assert(error && !/ReferenceError|SyntaxError/.test(error), `seed refused by its acceptance: ${name}: ${error}`);
+    assert(error && !/ReferenceError|SyntaxError|TypeError/.test(error), `seed refused by its acceptance: ${name}: ${error}`);
+    if (expected) assert.equal(error, expected);
   } finally { await page.close(); }
 }, 60000);

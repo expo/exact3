@@ -14,6 +14,9 @@ SIM = ["--target", "aarch64-apple-ios-sim"]
 # fails does not exit.
 LIMIT = 45
 BUILDS = [
+    # Open the ordinary wgpu device and check its pixels. Metal parity opens the comparison device.
+    ("wgpu", ["--manifest-path", "gpu/Cargo.toml", "-p", "exact-gpu-wgpu",
+              "--test", "blend_constant"]),
     ("metal", ["--manifest-path", "gpu/Cargo.toml", "-p", "exact-gpu-metal", "--lib",
                "--test", "device", "--test", "parity", "--test", "spike", "--test", "lifecycle",
                "--test", "hostile", "--test", "registration", "--test", "boundaries"]),
@@ -29,6 +32,7 @@ BUILDS = [
 SERVICE = ("SimMetalHost",)
 # The executables each build must make, and the fewest tests each must list.
 FLOORS = {
+    "wgpu/blend_constant": 3,
     "metal/exact_gpu_metal": 1, "metal/device": 1, "metal/parity": 1, "metal/spike": 1,
     "metal/lifecycle": 1, "metal/hostile": 1, "metal/registration": 1,
     "metal/boundaries": 1, "painter/gpu_parity": 1, "painter/operators": 1,

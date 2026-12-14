@@ -123,6 +123,16 @@ mod seeds {
             "",
             r#"<div id="t" style="width:20px;height:10px" data-expected-width="20"></div>"#,
         );
+        let scroll_item = |overflow| {
+            simple(
+                "",
+                &format!(
+                    r#"<p>Flex item</p><div style="display:flex;width:40px">
+                    <div id="t" style="overflow:{overflow}" data-expected-width="80">
+                    <div style="width:80px;height:20px"></div></div></div>"#
+                ),
+            )
+        };
         let static_position = page(
             "",
             AHEM,
@@ -151,7 +161,87 @@ mod seeds {
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
         vec![
             same("control", control.clone(), "pass"),
+            same(
+                "preceding-block-overflow",
+                simple(
+                    "",
+                    &format!(
+                        r#"<p>{}</p><div id="t" data-expected-width="784"></div>"#,
+                        "W".repeat(200)
+                    ),
+                ),
+                "fails",
+            ),
+            Seed {
+                name: "single-axis-minimum",
+                original: scroll_item("clip hidden"),
+                believed: scroll_item("hidden"),
+                edit: None,
+                status: "reading-differs",
+            },
+            same(
+                "overlay-scrollbars",
+                page(
+                    r#" style="overflow:auto;scrollbar-gutter:stable both-edges""#,
+                    "<style>body{margin:0}</style>",
+                    r#"<div id="t" style="overflow:scroll;width:100vw;height:50px"
+                       data-expected-client-width="800" data-expected-client-height="50"></div>"#,
+                    "checkLayout('#t')",
+                ),
+                "pass",
+            ),
+            Seed {
+                name: "viewport-expectation",
+                original: page(
+                    "",
+                    "<style>body{margin:0}</style>",
+                    r#"<div id="t" style="width:100vw"></div>"#,
+                    "t.setAttribute('data-expected-width', window.innerWidth); checkLayout('#t')",
+                ),
+                believed: simple(
+                    "<style>body{margin:0}</style>",
+                    r#"<div id="t" style="width:100vw" data-expected-width="799"></div>"#,
+                ),
+                edit: None,
+                status: "reading-differs",
+            },
             same("one-call", page("", "", pair, "checkLayout('.t')"), "pass"),
+            same(
+                "vertical-scrollport",
+                simple("", crate::findings::VERTICAL_SCROLLPORT),
+                "pass",
+            ),
+            same(
+                "sticky-scrollport",
+                page(
+                    "",
+                    "",
+                    crate::findings::STICKY_GRID,
+                    crate::findings::CHANGE_SCROLLPORT,
+                ),
+                "pass",
+            ),
+            same(
+                "sticky-grid-line",
+                page(
+                    "",
+                    "",
+                    crate::findings::STICKY_ROWS,
+                    crate::findings::MOVE_STICKY_LINE,
+                ),
+                "pass",
+            ),
+            same(
+                "anonymous-line-overflow",
+                simple(
+                    "",
+                    &format!(
+                        r#"{}<div><svg id="t" width="20" height="10" data-expected-client-width="20"></svg></div>"#,
+                        "W".repeat(200)
+                    ),
+                ),
+                "fails",
+            ),
             same(
                 "two-calls",
                 page(
@@ -163,6 +253,35 @@ mod seeds {
                 "pass",
             ),
             same("static-position", static_position, "reading-differs"),
+            same(
+                "float-below-viewport",
+                simple(
+                    "",
+                    r#"<div>One line before the float</div>
+                    <div id="t" style="float:left;width:50px;height:584px" data-expected-width="50"></div>"#,
+                ),
+                "fails",
+            ),
+            same(
+                "label-above-inline-block",
+                simple(
+                    "",
+                    r#"Label<br><div style="display:inline-block;position:relative;width:40px;height:575px">
+                        <div id="t" style="width:50px;justify-self:safe end" data-offset-x="0"></div>
+                    </div>"#,
+                ),
+                "fails",
+            ),
+            // The canvases fit on one line only if the space is lost. With
+            // the space, the second line extends beyond the 600px viewport.
+            same(
+                "atomic-gap-wrap",
+                simple(
+                    "",
+                    r#"<canvas width="392" height="300"></canvas> <canvas id="t" width="392" height="300" data-expected-width="392"></canvas>"#,
+                ),
+                "fails",
+            ),
             Seed {
                 name: "titled-sheets",
                 original: simple(

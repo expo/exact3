@@ -96,15 +96,13 @@ pub fn draw(sim: &Sim, view: &View, renderer: &mut Renderer, create: bool) -> Fr
         PresentTarget::SharedTexture(Handle::new(0, 1)),
     );
     if create {
+        let [width, height] = view.size_pixels();
         frame.commands.insert(
             0,
             Command::CreateTexture(
                 Handle::new(0, 1),
                 TextureDesc {
-                    size: exact_gpu_device::Size {
-                        width: 32,
-                        height: 32,
-                    },
+                    size: exact_gpu_device::Size { width, height },
                     format: TARGET_FORMAT,
                     usage: TextureUsage::RENDER_ATTACHMENT
                         | TextureUsage::COPY_SRC
@@ -121,3 +119,5 @@ pub fn draw(sim: &Sim, view: &View, renderer: &mut Renderer, create: bool) -> Fr
     });
     frame
 }
+
+pub mod scaled;

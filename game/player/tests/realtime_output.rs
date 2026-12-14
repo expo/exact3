@@ -248,6 +248,9 @@ fn realtime_planar_and_interleaved_render_are_zero_alloc_and_bit_identical() {
     DEALLOC_EVENTS.store(0, Ordering::SeqCst);
     COUNT_THIS_THREAD.with(|c| c.set(true));
 
+    for node in [&node_a, &node_b] {
+        node.set_master_volume(350).unwrap();
+    }
     let mismatch_a = node_a.render_planar_realtime(&mut left, &mut right, 48_000);
     let mismatch_b = node_b.render_interleaved_realtime(&mut interleaved, 48_000);
 
@@ -578,4 +581,65 @@ fn same_rate_reconnect_ring_full_recovery_and_burst_drain_stay_zero_alloc_and_re
         "deferred slots must drain on later callbacks"
     );
     assert_eq!(burst_node.player_counter(Count::Refusals), 0);
+}
+
+#[test]
+fn master_volume_survives_silent_interruptions_and_route_changes() {
+    use exact_game_audio::{encode, AudioCommand, AudioKind, BusId, Pitch, Play, Stream, PLAY};
+    use exact_game_core::{CueKey, Tick};
+
+    let open = || AudioRenderNode::new(bank().encode(), HZ, 0, true).unwrap();
+    let (full, quiet) = (open(), open());
+    quiet.set_master_volume(650).unwrap();
+    let mut expected = 0.65;
+    let mut stereo = [0.0; 512];
+    let mut left = [0.0; 256];
+    let mut right = [0.0; 256];
+    let mut compare = |rate, gain| {
+        assert_eq!(full.render_interleaved_realtime(&mut stereo, rate), 0);
+        assert_eq!(quiet.render_planar_realtime(&mut left, &mut right, rate), 0);
+        assert!(stereo.iter().any(|&s| s.abs() > 0.01));
+        for (i, pair) in stereo.chunks_exact(2).enumerate() {
+            assert_eq!([left[i], right[i]], [pair[0] * gain, pair[1] * gain]);
+        }
+        assert_eq!(
+            full.player_counter(Count::Digest),
+            quiet.player_counter(Count::Digest)
+        );
+    };
+    for rate in [48_000, 48_000, 44_100] {
+        let mut stream = Stream::begin(1, Tick(0), rate, HZ);
+        let hit = AudioKind::Play {
+            key: CueKey {
+                tick: Tick(0),
+                kind: PLAY.id,
+                source: None,
+                n: 0,
+            },
+            play: Play {
+                sound: CHIME,
+                bus: BusId::MASTER,
+                gain: Gain::new(0.5),
+                pitch: Pitch::UNITY,
+                place: None,
+            },
+        };
+        let batch = encode(&stream.batch([AudioCommand::at(Tick(0), hit)]));
+        for node in [&full, &quiet] {
+            node.configure(rate).unwrap();
+            node.sender().try_push(3, &batch).unwrap();
+        }
+        compare(rate, expected);
+        // No callback runs between loss and recovery of the output.
+        quiet.set_pause_bit(PAUSE_INTERRUPTED, true);
+        quiet.set_master_volume(0).unwrap();
+        quiet.set_pause_bit(PAUSE_INTERRUPTED, false);
+        compare(rate, 0.0);
+        quiet.set_pause_bit(PAUSE_HIDDEN, true);
+        quiet.set_master_volume(350).unwrap();
+        assert!(quiet.set_master_volume(1001).is_err());
+        quiet.set_pause_bit(PAUSE_HIDDEN, false);
+        expected = 0.35;
+        compare(rate, expected);
+    }
 }

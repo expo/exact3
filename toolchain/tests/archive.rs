@@ -1,45 +1,43 @@
+#[cfg(windows)]
+#[path = "support/junction.rs"]
+mod junction;
+#[path = "support/lookup.rs"]
+mod lookup;
 use exact_toolchain::*;
 use flate2::{Compression, GzBuilder};
+use lookup::{core_entry, core_name};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
-    net::TcpListener,
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
     path::PathBuf,
 };
 
-struct Tree(PathBuf);
+struct Tree(tempfile::TempDir);
 impl Tree {
-    /// `create_dir` is exclusive, so a name another test holds is skipped, never shared; a
-    /// clock reading is not unique between threads.
     fn new() -> Self {
-        let path = (0..)
-            .map(|n| {
-                std::env::temp_dir().join(format!("exact-toolchain-{}-{n}", std::process::id()))
-            })
-            .find(|path| match std::fs::create_dir(path) {
-                Ok(()) => true,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
-                Err(e) => panic!("{}: {e}", path.display()),
-            })
-            .unwrap();
-        std::fs::create_dir_all(path.join("input/bin")).unwrap();
-        std::fs::write(path.join("input/bin/exact"), b"prepared executable").unwrap();
-        Self(path)
+        // Windows can still be deleting a previous fixture when the next one starts.
+        let dir = tempfile::Builder::new().rand_bytes(12).tempdir().unwrap();
+        lookup::stage(&dir.path().join("input").join(core_entry()));
+        Self(dir)
+    }
+    fn path(&self) -> &std::path::Path {
+        self.0.path()
     }
     fn pack(&self) -> Pack {
         Pack {
-            directory: self.0.join("input"),
+            directory: self.path().join("input"),
             commit: "a".repeat(40),
             target: TARGET.into(),
-            origin: self.0.join("origin"),
+            origin: self.path().join("origin"),
         }
     }
     fn fetch(&self, hash: &str, origin: String) -> Fetch {
         Fetch {
             hash: hash.into(),
             origin,
-            cache: self.0.join("cache"),
+            cache: self.path().join("cache"),
             target: self.pack().target,
         }
     }
@@ -53,13 +51,6 @@ fn install(f: &Fetch) -> Result<Installed> {
 }
 fn verify(f: &Fetch) -> Result<Installed> {
     exact_toolchain::verify(f, &beside(f))
-}
-impl Drop for Tree {
-    /// Cleanup cannot panic: a panic here while a failing test unwinds aborts the process and
-    /// hides that test's own failure.
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 fn digest(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
@@ -93,7 +84,7 @@ fn manifest() -> Manifest {
         commit: "a".repeat(40),
         target: TARGET.into(),
         files: BTreeMap::from([(
-            "bin/exact".into(),
+            core_entry().into(),
             File {
                 sha256: digest(b"ok"),
                 bytes: 2,
@@ -102,38 +93,64 @@ fn manifest() -> Manifest {
         )]),
     }
 }
+fn accept_archive(
+    listener: &TcpListener,
+    expected: &str,
+    finished: impl Fn() -> bool,
+) -> Option<TcpStream> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let prefix = format!("GET /{expected}.tar.gz ");
+    listener.set_nonblocking(true).unwrap();
+    while !finished() {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .expect("bootstrap never fetched the expected archive");
+        let mut socket = match listener.accept() {
+            Ok((socket, _)) => socket,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            Err(e) => panic!("archive origin: {e}"),
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket.set_read_timeout(Some(remaining)).unwrap();
+        let mut lines = BufReader::new(&socket)
+            .lines()
+            .map_while(std::io::Result::ok);
+        let Some(request) = lines.next() else {
+            continue;
+        };
+        if !lines.any(|line| line.is_empty()) {
+            continue;
+        }
+        if request.starts_with(&prefix) {
+            return Some(socket);
+        }
+        let _ = socket
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+    None
+}
 fn serve(bytes: Vec<u8>, expected: String) -> (String, std::thread::JoinHandle<()>) {
     serve_all(vec![(bytes, expected)])
 }
 fn serve_all(replies: Vec<(Vec<u8>, String)>) -> (String, std::thread::JoinHandle<()>) {
-    serve_delayed(replies, std::time::Duration::ZERO)
+    serve_delayed(replies, std::time::Duration::ZERO, || false)
 }
 fn serve_delayed(
     replies: Vec<(Vec<u8>, String)>,
     delay: std::time::Duration,
+    finished: impl Fn() -> bool + Send + 'static,
 ) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let thread = std::thread::spawn(move || {
-        listener.set_nonblocking(true).unwrap();
         for (bytes, expected) in replies {
-            let started = std::time::Instant::now();
-            let mut socket = loop {
-                if let Ok((socket, _)) = listener.accept() {
-                    // An accepted socket inherits the listener's nonblocking mode on macOS.
-                    socket.set_nonblocking(false).unwrap();
-                    break socket;
-                }
-                assert!(
-                    started.elapsed().as_secs() < 20,
-                    "bootstrap never fetched the real origin"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            let Some(mut socket) = accept_archive(&listener, &expected, &finished) else {
+                return;
             };
-            let mut request = [0; 4096];
-            let n = socket.read(&mut request).unwrap();
-            assert!(String::from_utf8_lossy(&request[..n])
-                .starts_with(&format!("GET /{expected}.tar.gz ")));
             if !delay.is_zero() {
                 std::thread::sleep(delay);
             }
@@ -157,8 +174,8 @@ fn refused(bytes: Vec<u8>, expected: &str) {
     let e = install(&tree.fetch(&hash, url)).unwrap_err();
     server.join().unwrap();
     assert_eq!(e.code, expected, "{e}");
-    assert!(!tree.0.join("cache").join(hash).exists());
-    assert!(!tree.0.join("escape").exists());
+    assert!(!tree.path().join("cache").join(hash).exists());
+    assert!(!tree.path().join("escape").exists());
 }
 #[test]
 fn reproducible_pack_and_two_apps_share_one_fetch() {
@@ -166,10 +183,20 @@ fn reproducible_pack_and_two_apps_share_one_fetch() {
     let first = pack(&tree.pack()).unwrap();
     let second = pack(&tree.pack()).unwrap();
     assert_eq!(first.hash, second.hash);
-    let bytes =
-        std::fs::read(tree.0.join("origin").join(format!("{}.tar.gz", first.hash))).unwrap();
+    let bytes = std::fs::read(
+        tree.path()
+            .join("origin")
+            .join(format!("{}.tar.gz", first.hash)),
+    )
+    .unwrap();
     assert_eq!(digest(&bytes), first.hash);
     let (url, server) = serve(bytes, first.hash.clone());
+    let mut other = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+    other
+        .write_all(b"GET /other HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let status = BufReader::new(other).lines().next().unwrap().unwrap();
+    assert_eq!(status, "HTTP/1.1 404 Not Found");
     let first_app = install(&tree.fetch(&first.hash, url.clone())).unwrap();
     server.join().unwrap();
     assert!(first_app.fetched_bytes > 0);
@@ -183,7 +210,7 @@ fn seeded_wrong_hash() {
     let tree = Tree::new();
     let hash = "0".repeat(64);
     let (url, server) = serve(
-        archive(&manifest(), &[("bin/exact", b"ok", b'0')]),
+        archive(&manifest(), &[(core_entry(), b"ok", b'0')]),
         hash.clone(),
     );
     assert_eq!(
@@ -194,14 +221,14 @@ fn seeded_wrong_hash() {
 }
 #[test]
 fn seeded_truncated_archive() {
-    let mut bytes = archive(&manifest(), &[("bin/exact", b"ok", b'0')]);
+    let mut bytes = archive(&manifest(), &[(core_entry(), b"ok", b'0')]);
     bytes.truncate(bytes.len() - 5);
     refused(bytes, "toolchain.archive-truncated");
 }
 #[test]
 fn seeded_manifest_file_mismatch() {
     refused(
-        archive(&manifest(), &[("bin/exact", b"NO", b'0')]),
+        archive(&manifest(), &[(core_entry(), b"NO", b'0')]),
         "toolchain.manifest-mismatch",
     );
 }
@@ -235,7 +262,7 @@ fn seeded_manifest_fields() {
         sha256,
         bytes,
         executable,
-    } = files["bin/exact"].clone();
+    } = files[core_entry()].clone();
     assert_eq!(component, Component::Core);
     assert!(parts.is_empty());
     let mut seeds = vec![];
@@ -264,28 +291,28 @@ fn seeded_manifest_fields() {
     m.files.clear();
     seeds.push(m);
     let mut m = good.clone();
-    m.files.get_mut("bin/exact").unwrap().sha256 = format!("{sha256}0");
+    m.files.get_mut(core_entry()).unwrap().sha256 = format!("{sha256}0");
     seeds.push(m);
     let mut m = good.clone();
-    m.files.get_mut("bin/exact").unwrap().bytes = bytes + 1;
+    m.files.get_mut(core_entry()).unwrap().bytes = bytes + 1;
     seeds.push(m);
     let mut m = good.clone();
-    m.files.get_mut("bin/exact").unwrap().executable = !executable;
+    m.files.get_mut(core_entry()).unwrap().executable = !executable;
     seeds.push(m);
     for m in seeds {
         refused(
-            archive(&m, &[("bin/exact", b"ok", b'0')]),
+            archive(&m, &[(core_entry(), b"ok", b'0')]),
             "toolchain.manifest-mismatch",
         );
     }
     refused(
-        archive(&good, &[("bin/exact", b"ok", b'0'), ("extra", b"x", b'0')]),
+        archive(&good, &[(core_entry(), b"ok", b'0'), ("extra", b"x", b'0')]),
         "toolchain.manifest-mismatch",
     );
     refused(
         archive(
             &good,
-            &[("bin/exact", b"ok", b'0'), ("bin/exact", b"ok", b'0')],
+            &[(core_entry(), b"ok", b'0'), (core_entry(), b"ok", b'0')],
         ),
         "toolchain.manifest-mismatch",
     );
@@ -299,7 +326,7 @@ fn seeded_cache_tamper_is_refused_without_execution() {
     let fetch = tree.fetch(&p.hash, url);
     let installed = install(&fetch).unwrap();
     server.join().unwrap();
-    std::fs::write(installed.directory.join("bin/exact"), "changed").unwrap();
+    std::fs::write(installed.directory.join(core_entry()), "changed").unwrap();
     assert_eq!(
         install(&fetch).unwrap_err().code,
         "toolchain.manifest-mismatch"
@@ -315,28 +342,35 @@ fn seeded_pin_shape_and_missing_pin() {
         serde_json::json!({"toolchain": "sha256:short"}),
         serde_json::json!({"toolchain": format!("sha256:{}", "A".repeat(64))}),
     ] {
-        std::fs::write(tree.0.join("app.json"), value.to_string()).unwrap();
-        assert_eq!(pin(&tree.0).unwrap_err().code, "toolchain.pin-invalid");
+        std::fs::write(tree.path().join("app.json"), value.to_string()).unwrap();
+        assert_eq!(pin(tree.path()).unwrap_err().code, "toolchain.pin-invalid");
     }
     let hash = "a".repeat(64);
     std::fs::write(
-        tree.0.join("app.json"),
+        tree.path().join("app.json"),
         serde_json::json!({"toolchain":format!("sha256:{hash}")}).to_string(),
     )
     .unwrap();
-    assert_eq!(pin(&tree.0).unwrap(), hash);
+    assert_eq!(pin(tree.path()).unwrap(), hash);
 }
 
 #[test]
 fn seeded_pack_link_and_missing_executable() {
     let tree = Tree::new();
-    std::os::unix::fs::symlink("/etc/passwd", tree.0.join("input/link")).unwrap();
+    let input = tree.path().join("input");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("bin", input.join("link")).unwrap();
+    #[cfg(windows)]
+    junction::create(&input, "bin");
     assert_eq!(
         pack(&tree.pack()).unwrap_err().code,
         "toolchain.unsafe-path"
     );
-    std::fs::remove_file(tree.0.join("input/link")).unwrap();
-    std::fs::remove_file(tree.0.join("input/bin/exact")).unwrap();
+    #[cfg(unix)]
+    std::fs::remove_file(input.join("link")).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(input.join("link")).unwrap();
+    std::fs::remove_file(tree.path().join("input").join(core_entry())).unwrap();
     assert_eq!(
         pack(&tree.pack()).unwrap_err().code,
         "toolchain.manifest-mismatch"
@@ -355,12 +389,12 @@ fn archive_contains_exactly_one_exact_executable() {
         1
     );
     for name in ["exact-session", "exact-static-web"] {
-        std::fs::write(tree.0.join("input/bin").join(name), b"duplicate engine").unwrap();
+        lookup::stage(&tree.path().join("input/bin").join(name));
         assert_eq!(
             pack(&tree.pack()).unwrap_err().code,
             "toolchain.extra-executable"
         );
-        std::fs::remove_file(tree.0.join("input/bin").join(name)).unwrap();
+        std::fs::remove_file(tree.path().join("input/bin").join(name)).unwrap();
     }
 }
 
@@ -381,11 +415,14 @@ fn seeded_incomplete_install_has_no_completion_marker() {
 }
 
 fn javascript(tree: &Tree) -> Packed {
-    let root = tree.0.join("javascript/bin");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("bun"), b"javascript runtime").unwrap();
+    lookup::stage(
+        &tree
+            .path()
+            .join("javascript")
+            .join(component_entry(Component::Javascript, TARGET)),
+    );
     let mut p = tree.pack();
-    p.directory = tree.0.join("javascript");
+    p.directory = tree.path().join("javascript");
     pack_component(&p, Component::Javascript, BTreeMap::new()).unwrap()
 }
 fn core_with_part(p: &Packed) -> Manifest {
@@ -407,13 +444,77 @@ fn core_with_part(p: &Packed) -> Manifest {
     core
 }
 
+#[test]
+fn motion_is_portable_and_only_a_gesture_build_selects_it() {
+    let tree = Tree::new();
+    let mut request = tree.pack();
+    request.directory = tree.path().join("web-motion");
+    std::fs::create_dir(&request.directory).unwrap();
+    let module = b"\0asm\x01\0\0\0";
+    std::fs::write(request.directory.join("motion.wasm"), module).unwrap();
+    assert!(pack_component(&request, Component::WebMotion, BTreeMap::new()).is_err());
+    request.target = "any".into();
+    let part = pack_component(&request, Component::WebMotion, BTreeMap::new()).unwrap();
+    let mut core = manifest();
+    core.parts.insert(
+        "web-motion".into(),
+        Part {
+            sha256: part.hash.clone(),
+            archive_bytes: part.archive_bytes,
+        },
+    );
+    let fetch = tree.fetch(&part.hash, String::new());
+    assert!(part_directories(&fetch, &core).is_empty());
+    for usage in [Use::Hostless, Use::WebBuild, Use::Browser] {
+        assert!(!parts_for(usage).contains(&"web-motion"));
+    }
+    assert_eq!(parts_for(Use::WebMotion), &["web-motion"]);
+    for host in Target::ALL {
+        Component::WebMotion
+            .accepts_host_target("any", host.tag())
+            .unwrap();
+    }
+}
+
+#[test]
+fn rust_publication_selects_both_pins_and_keeps_the_evaluator_off_path() {
+    assert_eq!(parts_for(Use::WebBake), &["managed-rust", "web-bake"]);
+    for usage in [Use::Hostless, Use::WebBuild, Use::WebMotion, Use::Browser] {
+        assert!(parts_for(usage)
+            .iter()
+            .all(|part| !matches!(*part, "web-bake" | "managed-rust")));
+    }
+    let mut core = manifest();
+    let hash = "e".repeat(64);
+    core.parts.insert(
+        "web-bake".into(),
+        Part {
+            sha256: hash.clone(),
+            archive_bytes: 100,
+        },
+    );
+    let tree = Tree::new();
+    let fetch = tree.fetch(&hash, String::new());
+    assert!(part_directories(&fetch, &core).is_empty());
+    assert!(Component::WebBake.validate_pack_target("any").is_err());
+    for host in Target::ALL {
+        Component::WebBake
+            .accepts_host_target(host.tag(), host.tag())
+            .unwrap();
+    }
+    assert_eq!(
+        component_entry(Component::WebBake, Target::WindowsX64.tag()),
+        "libexec/exact-web-bake.exe"
+    );
+}
+
 fn two_parts(tree: &Tree) -> (Manifest, [Packed; 2]) {
     let javascript = javascript(tree);
-    let helper = tree.0.join("browser/session/web");
+    let helper = tree.path().join("browser/session/web");
     std::fs::create_dir_all(&helper).unwrap();
     std::fs::write(helper.join("helper.mjs"), "browser driver").unwrap();
     let mut p = tree.pack();
-    p.directory = tree.0.join("browser");
+    p.directory = tree.path().join("browser");
     let browser = pack_component(&p, Component::Browser, BTreeMap::new()).unwrap();
     let mut core = core_with_part(&javascript);
     core.parts.insert(
@@ -460,7 +561,10 @@ fn only_a_used_part_is_fetched_from_the_real_origin() {
     .unwrap();
     server.join().unwrap();
     assert_eq!(installed.len(), 2);
-    assert!(installed["javascript"].directory.join("bin/bun").is_file());
+    assert!(installed["javascript"]
+        .directory
+        .join(component_entry(Component::Javascript, TARGET))
+        .is_file());
     assert!(installed["browser"]
         .directory
         .join("session/web/helper.mjs")
@@ -486,6 +590,9 @@ fn only_a_used_part_is_fetched_from_the_real_origin() {
 #[test]
 fn seeded_optional_parts_share_the_origin_deadline() {
     const CHILD: &str = "EXACT_PART_DEADLINE_TEST_CHILD";
+    // Leave room for Windows scheduling under parallel load. Each reply fits alone,
+    // but the pair takes longer than one deadline.
+    const BUDGET_MS: u64 = if cfg!(windows) { 4_000 } else { 800 };
     if std::env::var_os(CHILD).is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -494,7 +601,7 @@ fn seeded_optional_parts_share_the_origin_deadline() {
                 "--nocapture",
             ])
             .env(CHILD, "1")
-            .env("EXACT_TOOLCHAIN_FETCH_TIMEOUT_MS", "800")
+            .env("EXACT_TOOLCHAIN_FETCH_TIMEOUT_MS", BUDGET_MS.to_string())
             .output()
             .unwrap();
         assert!(
@@ -507,9 +614,12 @@ fn seeded_optional_parts_share_the_origin_deadline() {
     }
     let tree = Tree::new();
     let (core, parts) = two_parts(&tree);
+    // The first install can exhaust the shared deadline before a second request is sent.
+    let (done, finished) = std::sync::mpsc::channel();
     let (url, server) = serve_delayed(
         replies(&tree, &parts),
-        std::time::Duration::from_millis(480),
+        std::time::Duration::from_millis(BUDGET_MS * 3 / 5),
+        move || finished.try_recv().is_ok(),
     );
     let fetch = tree.fetch(&"a".repeat(64), url);
     let result = install_parts(
@@ -519,13 +629,14 @@ fn seeded_optional_parts_share_the_origin_deadline() {
         parts_for(Use::Browser),
         &beside(&fetch),
     );
+    let _ = done.send(());
+    server.join().unwrap();
     assert!(
         matches!(result, Err(ref e) if e.code == "toolchain.origin-timeout"),
         "optional parts started fresh deadlines: {result:?}"
     );
     assert!(fetch.cache.join(&parts[0].hash).is_dir());
     assert!(!fetch.cache.join(&parts[1].hash).exists());
-    server.join().unwrap();
 }
 #[test]
 fn seeded_unused_and_unpinned_parts_are_refused_before_fetch() {
@@ -620,7 +731,7 @@ fn seeded_same_size_edit_is_refused_by_full_verification() {
     let fetch = tree.fetch(&p.hash, url);
     let installed = install(&fetch).unwrap();
     server.join().unwrap();
-    let file = installed.directory.join("bin/exact");
+    let file = installed.directory.join(core_entry());
     let old = std::fs::metadata(&file).unwrap().modified().unwrap();
     let n = std::fs::metadata(&file).unwrap().len() as usize;
     std::fs::write(&file, vec![b'x'; n]).unwrap();
@@ -678,7 +789,7 @@ fn warm_install_is_taken_on_its_app_record_and_on_no_other() {
     std::fs::rename(&origin, origin.with_extension("away")).unwrap();
     // The app that kept the record asks nothing of the origin; another app has no record.
     assert_eq!(install(&fetch).unwrap().fetched_bytes, 0);
-    let refused = exact_toolchain::install(&fetch, &tree.0.join("another")).unwrap_err();
+    let refused = exact_toolchain::install(&fetch, &tree.path().join("another")).unwrap_err();
     assert_eq!(refused.code, "toolchain.origin-unchecked");
 }
 
@@ -721,18 +832,21 @@ fn explicit_verification_rehashes_the_archive() {
 #[test]
 fn hourly_origin_retains_complete_records_and_shared_parts() {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pack_test.py");
-    assert!(std::process::Command::new("python3")
-        .arg(script)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+            .arg(script)
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 #[test]
 fn seeded_missing_or_unknown_manifest_fields_are_refused() {
     let mut base = serde_json::to_value(manifest()).unwrap();
     base["parts"] = serde_json::json!({"javascript":{"sha256":"a".repeat(64),"archive_bytes":1}});
-    for pointer in ["", "/files/bin~1exact", "/parts/javascript"] {
+    let core_file = format!("/files/{}", core_entry().replace('/', "~1"));
+    for pointer in ["", &core_file, "/parts/javascript"] {
         let keys: Vec<String> = base
             .pointer(pointer)
             .unwrap()
@@ -749,7 +863,7 @@ fn seeded_missing_or_unknown_manifest_fields_are_refused() {
                 .unwrap()
                 .remove(&key);
             refused(
-                archive(&seed, &[("bin/exact", b"ok", b'0')]),
+                archive(&seed, &[(core_entry(), b"ok", b'0')]),
                 "toolchain.manifest-mismatch",
             );
         }
@@ -760,7 +874,7 @@ fn seeded_missing_or_unknown_manifest_fields_are_refused() {
             .unwrap()
             .insert("unknown".into(), serde_json::json!(true));
         refused(
-            archive(&seed, &[("bin/exact", b"ok", b'0')]),
+            archive(&seed, &[(core_entry(), b"ok", b'0')]),
             "toolchain.manifest-mismatch",
         );
     }
@@ -794,17 +908,7 @@ fn held(bytes: Vec<u8>, expected: String) -> Held {
     let (arrived, first_arrived) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        let request = || {
-            let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(std::time::Duration::from_secs(20)))
-                .unwrap();
-            let mut request = [0; 4096];
-            let n = socket.read(&mut request).unwrap();
-            assert!(String::from_utf8_lossy(&request[..n])
-                .starts_with(&format!("GET /{expected}.tar.gz ")));
-            socket
-        };
+        let request = || accept_archive(&listener, &expected, || false).unwrap();
         let reply = |mut socket: std::net::TcpStream| {
             write!(
                 socket,
@@ -828,10 +932,6 @@ fn held(bytes: Vec<u8>, expected: String) -> Held {
     }
 }
 fn packed_runnable(tree: &Tree) -> (Packed, Vec<u8>) {
-    use std::os::unix::fs::PermissionsExt;
-    let exact = tree.0.join("input/bin/exact");
-    std::fs::write(&exact, b"#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exact, std::fs::Permissions::from_mode(0o755)).unwrap();
     let p = pack(&tree.pack()).unwrap();
     let bytes = std::fs::read(tree.pack().origin.join(format!("{}.tar.gz", p.hash))).unwrap();
     (p, bytes)
@@ -871,7 +971,7 @@ fn two_processes_install_one_pin_at_once() {
     let tree = Tree::new();
     let (p, bytes) = packed_runnable(&tree);
     let origin = held(bytes, p.hash.clone());
-    let app = tree.0.join("app");
+    let app = tree.path().join("app");
     std::fs::create_dir(&app).unwrap();
     std::fs::write(
         app.join("app.json"),
@@ -884,7 +984,7 @@ fn two_processes_install_one_pin_at_once() {
             .arg(&app)
             .arg(&origin.url)
             .arg(&fetch.cache)
-            .args(["--", "version"])
+            .args(["--", core_name()])
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap()
@@ -948,13 +1048,10 @@ fn a_crashed_attempts_stage_is_swept_by_age() {
     let young = fetch.cache.join(format!(".{}.1.0.stage", "c".repeat(64)));
     for stage in [&stale, &young] {
         std::fs::create_dir_all(stage.join("bin")).unwrap();
-        std::fs::write(stage.join("bin/exact"), b"half written").unwrap();
+        std::fs::write(stage.join(core_entry()), b"half written").unwrap();
     }
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
-    std::fs::File::open(&stale)
-        .unwrap()
-        .set_times(std::fs::FileTimes::new().set_modified(old))
-        .unwrap();
+    std::fs::set_times(&stale, std::fs::FileTimes::new().set_modified(old)).unwrap();
     let (url, server) = serve(bytes, p.hash.clone());
     install(&Fetch {
         origin: url,
@@ -963,10 +1060,11 @@ fn a_crashed_attempts_stage_is_swept_by_age() {
     .unwrap();
     server.join().unwrap();
     assert!(!stale.exists(), "a stale stage survived the next install");
-    assert!(young.join("bin/exact").is_file());
+    assert!(young.join(core_entry()).is_file());
 }
 #[test]
 fn two_trees_created_at_once_are_distinct() {
+    let mut names = std::collections::BTreeSet::new();
     for _ in 0..2 {
         let start = std::sync::Arc::new(std::sync::Barrier::new(16));
         let trees: Vec<Tree> = (0..16)
@@ -981,7 +1079,11 @@ fn two_trees_created_at_once_are_distinct() {
             .into_iter()
             .map(|t| t.join().unwrap())
             .collect();
-        let names: std::collections::BTreeSet<_> = trees.iter().map(|t| t.0.clone()).collect();
-        assert_eq!(names.len(), trees.len(), "two tests would share one tree");
+        for tree in &trees {
+            assert!(
+                names.insert(tree.path().to_owned()),
+                "a fixture reused a tree name"
+            );
+        }
     }
 }

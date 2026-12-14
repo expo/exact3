@@ -68,8 +68,10 @@ fn schema_for(envelope: &Envelope) -> Value {
 fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<String> {
     let name = entry.id.name;
     let mut failures = Vec::new();
-    let (record, envelope) = if let Some(line) = command(entry.input) {
-        let envelope = run(&line, &files(entry.input));
+    let commands = command(entry.input);
+    let mut lines = commands.as_deref().unwrap_or_default().lines();
+    let (record, envelope) = if let Some(line) = lines.next() {
+        let envelope = run(line, &files(entry.input));
         if envelope.findings.len() != 1 {
             return vec![format!(
                 "{name}: `{line}` gives {} findings, not one",
@@ -142,7 +144,17 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             entry.record
         ));
     }
-    if let Some(envelope) = envelope {
+    for envelope in envelope
+        .into_iter()
+        .chain(lines.map(|line| run(line, &files(entry.input))))
+    {
+        if envelope.findings.len() != 1 || envelope.findings[0].id != name {
+            failures.push(format!(
+                "{name}: {:?} gave {:?}",
+                envelope.receipt.argv, envelope.findings
+            ));
+            continue;
+        }
         let verb = envelope.verb.clone().unwrap_or_default();
         emitted.insert((verb.clone(), name.to_string()));
         let listed = exact_cli::help::parser_refusals().contains(&name)

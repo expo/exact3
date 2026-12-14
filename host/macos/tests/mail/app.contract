@@ -1,0 +1,284 @@
+type WindowState = { hasFocus: bool }
+
+type Thread = {
+  id: number,
+  sender: string,
+  subject: string,
+  snippet: string,
+  unread: bool,
+}
+
+component Mail:
+  state box = 0
+  state start = 0
+  state cursor = 0
+  state pointed = -1
+  state aimed = -1
+  state checked: number[200] = []
+  state selecting = false
+  state includeRead = false
+  state folder = "later"
+  state batch = 10
+  state done: number[200] = []
+  state previous: number[200] = []
+  state mode = "list"
+  state query = ""
+  state recipients = ""
+  state copies = ""
+  state body = ""
+  state rich = true
+  state holdHelp = true
+  state helpCloses = 0
+  resource windowState = exactPage() as shape WindowState
+  resource page = mailWindow(box, start) as shape Thread[] else empty()
+  derive rows = page.slice(0, 200)
+  derive inbox = done.length == 0 ? rows : rows.filter(t => !done.includes(t.id))
+  derive visible = mode == "search" && query != "" ? inbox.filter(t => t.subject.toLowerCase().includes(query.toLowerCase())) : inbox
+  derive active = match visible.at(cursor) { case some(t) => t.id, case none => -1 }
+  derive subject = match visible.at(cursor) { case some(t) => t.subject, case none => "" }
+
+  action openHelp:
+    showModal("shortcuts")
+
+  action dismissHelp:
+    close("shortcuts")
+
+  action cancelHelp:
+    if holdHelp:
+      holdHelp = false
+      preventDefault()
+
+  action closedHelp:
+    helpCloses = helpCloses + 1
+
+  action finishDraft:
+    mode = "list"
+
+  action toggleFormat:
+    rich = !rich
+
+  action editCopies(value: string):
+    copies = value
+
+  action pointThread(id: number, entered: bool):
+    if entered:
+      pointed = id
+    elif pointed == id:
+      pointed = -1
+
+  action aimThread(id: number):
+    aimed = id
+
+  action archiveThread(id: number):
+    previous = done
+    done = done.concat([id])
+    pointed = -1
+
+  action selectThread(id: number, enabled: bool):
+    if enabled && !checked.includes(id):
+      checked = checked.concat([id])
+    elif !enabled:
+      checked = checked.filter(item => item != id)
+
+  action setFolder(value: string):
+    folder = value
+
+  action setIncludeRead(value: bool):
+    includeRead = value
+
+  action switchBox:
+    box = 1 - box
+    start = 0
+    cursor = 0
+    checked = []
+    done = []
+    previous = []
+
+  action openPalette:
+    mode = "palette"
+    query = ""
+    focus("filter")
+
+  action leaveFilter:
+    blur()
+    setScheme("dark")
+
+  action resumeFilter:
+    setScheme("system")
+    focus("filter")
+
+  action moveTo(next: number):
+    let id = match visible.at(next) { case some(t) => t.id, case none => -1 }
+    if id >= 0:
+      cursor = next
+      scrollIntoView("threads", id, block="nearest", behavior="instant")
+
+  derive pageStart = match rows.at(0) { case some(t) => t.id, case none => -1 }
+  task followPage when pageStart == box * 50000 + start key=pageStart:
+    change(revealPage)
+
+  action revealPage:
+    scrollIntoView("threads", active, block="center", behavior="instant")
+
+  action onKey(keyName: string):
+    if keyName == "Escape":
+      mode = "list"
+      query = ""
+    elif mode == "list":
+      if keyName == "j":
+        moveTo(cursor + 1)
+      elif keyName == "k" && cursor > 0:
+        moveTo(cursor - 1)
+      elif keyName == "s":
+        selecting = !selecting
+      elif keyName == "x":
+        checked = checked.includes(active) ? checked.filter(id => id != active) : checked.concat([active])
+      elif keyName == "e":
+        previous = done
+        done = checked.length == 0 ? [active] : checked
+      elif keyName == "z":
+        done = previous
+      elif keyName == "Tab":
+        switchBox()
+      elif keyName == "Enter":
+        mode = "conversation"
+      elif keyName == "/":
+        mode = "search"
+        query = ""
+        focus("filter")
+      elif keyName == "c":
+        mode = "compose"
+        recipients = ""
+        copies = ""
+        body = ""
+      elif keyName == "End":
+        start = 49800
+        cursor = 199
+      elif keyName == "Home":
+        start = 0
+        cursor = 0
+
+  view:
+    column(width="100%", height="100%", keydown=onKey, testId="mail"):
+      row(height=42, gap=18, align-items="center", padding="0 12px"):
+        button(press=switchBox):
+          text(box == 0 ? "Inbox" : "Updates")
+        button(
+          press=openPalette, -exact-menu="view", aria-keyshortcuts="Meta+K",
+          aria-label="Commands", testId="commands",
+          buttonStyle=(mode == "palette" ? "prominent-clear-glass" : "bordered")
+        ):
+          text("Commands")
+        image("assets/sender.png", testId="natural", alt="")
+        text(`Thread ${active}`, testId="cursor")
+        text(`${visible.length} loaded`, testId="count")
+        text(`${checked.length} selected`, testId="checked")
+        text(`${done.length} done`, testId="done")
+        text(mode, testId="mode")
+        button(press=openHelp, aria-keyshortcuts="Meta+/", testId="help"):
+          text("Help")
+      column id="thread-menu" popover="auto" role="menu":
+        button press=archiveThread(aimed) popovertarget="thread-menu" popovertargetaction="hide" disabled=(aimed == 198) testId="menu-archive":
+          text(`Archive ${aimed}`)
+        button press=selectThread(aimed, true) popovertarget="thread-menu" popovertargetaction="hide" aria-checked=(aimed == 198) testId="menu-select":
+          text("Select thread")
+      dialog(
+        id="shortcuts", width=360, height=190, aria-label="Keyboard Shortcuts",
+        backgroundMaterial="glass", border-radius=18, testId="shortcuts", cancel=cancelHelp, close=closedHelp
+      ):
+        column(padding=18, gap=10):
+          text("Keyboard Shortcuts", font-weight=700)
+          text("J / K   Next / previous thread")
+          text("X   Select thread     E   Archive")
+          text(holdHelp ? "Press Escape twice to dismiss" : "Press Escape to dismiss", testId="hint")
+          button(press=dismissHelp, testId="done-help"):
+            text("Done")
+          text(`Closed ${helpCloses}`, testId="help-closes")
+      if mode == "palette" || mode == "search":
+        row(
+          height=44, gap=12, align-items="center", border-radius=14, testId="command-bar",
+          backgroundMaterial=(mode == "palette" ? "glass" : "sidebar"), glassInteractive=false
+        ):
+          input(
+            id="filter", bind=query, placeholder="Filter", aria-label="Filter", testId="query",
+            width="17.5rem", autocorrect="off", spellcheck=false, autocapitalize="none"
+          )
+          if mode == "palette":
+            for cmd in ["Archive", "Compose", "Move", "Search", "Undo"] key=cmd:
+              if cmd.toLowerCase().includes(query.toLowerCase()):
+                text(cmd)
+          text(query, testId="filter-value")
+          if mode == "search":
+            button(press=leaveFilter, testId="leave"):
+              text("Preview dark")
+            button(press=resumeFilter, testId="resume"):
+              text("Resume")
+      if mode == "compose":
+        column(height=172):
+          row(height=30, gap=8):
+            input(type="email", multiple=true, bind=recipients, placeholder="To", aria-label="Recipients", height=30, flex=2, testId="to")
+            input(type="email", multiple=true, value=copies, change=editCopies, autocomplete="off", placeholder="Cc", aria-label="Copy", height=30, flex=1, testId="cc")
+          row:
+            text(recipients, testId="to-value")
+            text(copies, testId="cc-value")
+            button(
+              press=finishDraft, appearance="none", testId="send", color="#FFFFFF", padding="2px 10px",
+              background-color=(windowState.hasFocus ? "#1F6FEB" : "#67686A")
+            ):
+              text("Send")
+            button(press=toggleFormat, testId="format"):
+              text(rich ? "Plain Text" : "Markdown")
+          textarea(bind=body, markup=(rich ? "markdown" : "none"), aria-label="Message body", height=80, testId="body")
+          text(body, testId="body-value")
+      if mode == "conversation":
+        column(height=112, padding=12):
+          text(subject, testId="subject", font-weight=700)
+          text("The meeting agenda and follow-up notes are ready to review.")
+      if selecting:
+        row(height=36, gap=12, align-items="center"):
+          select value=folder change=setFolder testId="folder" aria-label="Move to" width=130 height=28:
+            option "Read later" value="later"
+            option "Reference" value="saved"
+          input type="checkbox" switch checked=includeRead change=setIncludeRead aria-label="Include read" testId="include" width=50 height=28
+          input type="range" min=5 max=50 step=5 bind=batch aria-label="Batch size" testId="batch" width=120 height=28
+          row(contextmenu=aimThread(197), contextPopover="thread-menu", testId="batch-menu"):
+            text(`${folder} ${includeRead ? "all" : "unread"} ${batch}`, testId="batch-info")
+          link(href="mailto:team@example.test", testId="contact", aria-label="Contact team"):
+            text("Contact")
+          row(contextmenu=aimThread(196)):
+            button(press=openHelp, testId="secondary"):
+              text(`More ${aimed}`, testId="aim-result")
+      list(id="threads", virtualized=true, flex=1, min-height=0, width="100%", estimated-item-height=36,
+        scroll-padding-top=72, scroll-padding-bottom=72, testId="rows"):
+        for t in visible key=t.id:
+          row(
+            height=36, box-sizing="border-box", padding="0px 10px", gap=12, align-items="center",
+            background-color=(t.id == active ? "-exact-fill" : checked.includes(t.id) ? "-exact-secondary-fill" : "-exact-background"),
+            contextmenu=aimThread(t.id), contextPopover="thread-menu",
+            hover=pointThread(t.id), testId=`thread-${t.id}`
+          ):
+            if selecting:
+              input(
+                type="checkbox", checked=checked.includes(t.id), change=selectThread(t.id),
+                width=22, height=22, aria-label=`Select ${t.id}`, testId=`check-${t.id}`
+              )
+            else:
+              text(checked.includes(t.id) ? "✓" : "□", width="1rem")
+            image(
+              "assets/sender.png", width=24, height=24, border-radius=12, object-fit="cover",
+              aria-label=t.sender, testId=`avatar-${t.id}`
+            )
+            text(t.sender, font-weight=(t.unread ? 700 : 400), width="7.25rem")
+            if selecting:
+              text(
+                t.subject, href=`https://example.test/thread/${t.id}`, testId=`open-${t.id}`,
+                font-weight=(t.unread ? 700 : 400), width="15rem"
+              )
+            else:
+              text(t.subject, font-weight=(t.unread ? 700 : 400), width="15rem")
+            text(t.snippet, flex=1, color="-exact-secondary-label")
+            if pointed == t.id:
+              button(press=archiveThread(t.id), testId=`archive-${t.id}`, width=76, height=28):
+                text("Archive")
+            else:
+              text(t.unread ? "New" : "", width=76)

@@ -32,7 +32,8 @@ internal class ExactSymbolRenderer {
         val dx = (wPx - sym.vbW * scale) * 0.5f
         val dy = (hPx - sym.vbH * scale) * 0.5f
 
-        paint.color = if (tintColor != 0) tintColor else 0xFF0F172A.toInt()
+        if ((tintColor ushr 24) == 0) return true
+        paint.color = tintColor
         if (sym.filled) {
             paint.style = Paint.Style.FILL
         } else {

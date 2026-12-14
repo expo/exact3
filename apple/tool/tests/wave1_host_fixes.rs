@@ -13,6 +13,9 @@
 //!    the presenting controller is mid-transition.
 //! 4. `Applier.swift` `SessionView.dispose()` clears held delegates/caches/collections cleanly.
 
+#[path = "navigation/applier_helpers.rs"]
+mod applier_helpers;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -168,7 +171,7 @@ enum SceneTable { case paintorder, cliprect, slop, textcolour, paint }
 enum SceneFlag {
   static let pressable: UInt32 = 1 << 0
   static let editable: UInt32 = 1 << 1
-  static let scrolls: UInt32 = 1 << 3
+  static let stickyTopHeader: UInt32 = 1 << 30
 }
 struct ExactSceneNode {
   var node: UInt32
@@ -178,8 +181,12 @@ struct ExactSceneNode {
 final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { nil }
-  func parent(_ id: UInt32) -> Int64 { -1 }
+  var ranks: [UInt32: ExactScenePaintOrder] = [:]
+  var parents: [UInt32: Int64] = [:]
+  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    table == .paintorder ? ranks[id] as? T : nil
+  }
+  func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func children(_ id: UInt32) -> [UInt32] { [] }
 }
 final class SessionView: UIView {
@@ -249,6 +256,36 @@ struct StyleHitTestMain {
     let hit4 = host.hitTest(CGPoint(x: 60, y: 60), with: nil)
     check(hit4 === negative, "all zero zPosition must prefer later subview; got tag=\(hit4?.tag ?? -1)")
 
+    // Two transparent wrappers have no UIView. The nested input must paint
+    // with the positioned wrapper above the earlier sibling and take its tap.
+    let scene = host.snapshot!
+    scene.nodes[1] = ExactSceneNode(node: 1, flags: 0, frame: elevated.frame)
+    scene.nodes[2] = ExactSceneNode(node: 2, flags: 0, frame: lower.frame)
+    host.views = [1: elevated, 2: lower]
+    scene.parents = [2: 3, 3: 4]
+    scene.ranks = [1: .init(node: 1, rank: 1), 4: .init(node: 4, rank: 1)]
+    host.paintOrderNodes = [1, 4]
+    host.style(1)
+    host.style(2)
+    check(lower.layer.zPosition == 1, "positioned wrapper lost its paint rank")
+    check(host.hitTest(CGPoint(x: 60, y: 60), with: nil) === lower, "nested input lost its tap")
+    let backing = CALayer()
+    host.layers[2] = backing
+    host.applyPaintOrder(2, scene)
+    check(backing.zPosition == 1, "backing layer lost its paint rank")
+    host.views[3] = UIView()
+    host.applyPaintOrder(2, scene)
+    check(lower.layer.zPosition == 0 && backing.zPosition == 0, "rank crossed a mounted parent")
+    host.views[3] = nil
+    scene.ranks[2] = .init(node: 2, rank: -2)
+    host.paintOrderNodes.insert(2)
+    host.style(2)
+    check(lower.layer.zPosition == -2, "explicit child rank changed")
+    scene.ranks = [:]
+    host.paintOrderNodes.removeAll()
+    host.style(2)
+    check(lower.layer.zPosition == 0, "removed rank survived")
+
     print("STYLE_ZPOSITION_HITTEST_PASSED")
     exit(0)
   }
@@ -304,6 +341,9 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         "W1 seed anchor must exist in Style.swift"
     );
     let seeded_bin = compile(tmp.path(), &seeded_src, "style_hit_seeded");
+    let lost = style_src.replacen("node = parent", "return 0", 1);
+    assert_ne!(lost, style_src);
+    let flattened = compile(tmp.path(), &lost, "style_flattened");
 
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
@@ -315,6 +355,12 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     assert!(
         res.status.success() && stdout.contains("STYLE_ZPOSITION_HITTEST_PASSED"),
         "style hitTest failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let failure = run_on_sim(&sim, &flattened);
+    assert!(
+        !failure.status.success()
+            && String::from_utf8_lossy(&failure.stderr)
+                .contains("positioned wrapper lost its paint rank")
     );
     let seeded_res = run_on_sim(&sim, &seeded_bin);
     assert!(
@@ -494,6 +540,21 @@ struct ViewportKeyboardMain {
       "viewSafeAreaInsetsDidChange must re-fit non-routed cover=false SessionView to \(settled); got \(session.lastResize)"
     )
 
+    // During rotation iOS can move the resting portrait guide to the new bottom
+    // before updating its width or height. There is no editing notification.
+    root.bounds = CGRect(x: 0, y: 0, width: 844, height: 390)
+    root.overrideSafeAreaInsets = UIEdgeInsets(top: 0, left: 47, bottom: 20, right: 47)
+    func landscape(_ rect: CGRect, _ height: CGFloat, _ reason: String) {
+      root.fakeKeyboard.overrideFrame = rect
+      controller.fitViewport(session, cover: true)
+      check(session.lastResize.height == height, "\(reason), got \(session.lastResize)")
+    }
+    landscape(CGRect(x: 0, y: 356, width: 390, height: 34), 390, "stale portrait guide")
+    landscape(CGRect(x: 390, y: 178, width: 454, height: 212), 390, "right floating guide")
+    landscape(CGRect(x: 0, y: 60, width: 844, height: 210), 390, "undocked guide")
+    landscape(CGRect(x: 47, y: 166, width: 750, height: 224), 166, "docked across safe width")
+    landscape(CGRect(x: 0, y: 346, width: 844, height: 44), 346, "landscape shortcut bar")
+
     _ = window
     print("APP_VIEWPORT_COVER_KEYBOARD_PASSED")
     exit(0)
@@ -551,7 +612,7 @@ fn viewport_cover_applies_keyboard_avoidance_and_refuses_bypass_seed() {
     let tmp = tempfile::tempdir().unwrap();
     let bin = compile(tmp.path(), &app_src, "viewport_kb");
     let seeded_src = app_src.replacen(
-        "let area = keyboardAdjustedArea(raw)",
+        "let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)",
         "let area = cover ? raw : keyboardAdjustedArea(raw)",
         1,
     );
@@ -604,196 +665,22 @@ fn viewport_cover_applies_keyboard_avoidance_and_refuses_bypass_seed() {
     );
 }
 
-const DIALOGS_HARNESS_SWIFT: &str = r#"
-import Foundation
-import UIKit
-
-func argument(_ name: String) -> String? { nil }
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
-  var count = 0
-  return String(decoding: UnsafeBufferPointer(start: read(&count), count: count), as: UTF8.self)
-}
-
-enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3 }
-enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
-enum SceneFlag { static let disabled: UInt32 = 1 << 0 }
-enum SceneNativeEvent: UInt32 { case activate = 1, close = 2, requestclose = 3 }
-struct ExactSceneHeader { var session: UInt64 = 1; var revision: UInt64 = 1; var generation: UInt64 = 1 }
-struct ExactSceneTarget { var revision: UInt64; var node: UInt32; var generation: UInt32 }
-struct NativeTarget { var target: ExactSceneTarget }
-struct ExactSceneNode {
-  var node: UInt32; var generation: UInt32; var kind: UInt32; var flags: UInt32
-  var width: Float; var height: Float
-}
-struct ExactSceneDialog {
-  var node: UInt32; var kind: UInt32; var commanded: UInt32; var closedby: UInt32
-}
-struct ExactSceneDialogPart {
-  var node: UInt32; var owner: UInt32; var part: UInt32; var style: UInt32
-}
-struct ExactSceneInvocation { var target: UInt32; var command: UInt32 }
-struct ExactSceneNativeDecision {
-  var request: UInt64 = 0; var node: UInt32 = 0; var generation: UInt32 = 0; var allowed: UInt32 = 0
-}
-func exact_snapshot_side_text(
-  _ raw: UnsafeRawPointer?, _ table: UInt32, _ id: UInt64, _ count: UnsafeMutablePointer<Int>?
-) -> UnsafePointer<UInt8>? {
-  count?.pointee = 0
-  return nil
-}
-func exact_session_native_decision(
-  _ session: UnsafeMutableRawPointer?, _ out: UnsafeMutablePointer<ExactSceneNativeDecision>?
-) -> Bool { false }
-
-final class SceneContent: UIView { weak var host: SessionView? }
-
-final class Snapshot {
-  let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
-  deinit { raw.deallocate() }
-  var header = ExactSceneHeader()
-  var all: [UInt32] = [1, 2, 3, 4]
-  var dialogs: [UInt32: ExactSceneDialog] = [:]
-  var parts: [UInt32: ExactSceneDialogPart] = [:]
-  var nodes: [UInt32: ExactSceneNode] = [:]
-  var names: [UInt32: String] = [:]
-  var texts: [UInt32: String] = [:]
-  var inertNodes: Set<UInt32> = []
-  func subtree(_ roots: [UInt32]) -> [UInt32] { all }
-  func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func name(_ id: UInt32) -> String { names[id] ?? "" }
-  func text(_ id: UInt32) -> String { texts[id] ?? "" }
-  func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
-  func nativeTarget(_ id: UInt32) -> NativeTarget? {
-    nodes[id].map { NativeTarget(target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation)) }
-  }
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    switch table {
-    case .dialog: return dialogs[id] as? T
-    case .dialogpart: return parts[id] as? T
-    case .invocation: return nil
-    }
-  }
-}
-
-final class SessionView: UIView {
-  var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
-  var snapshot: Snapshot? = Snapshot()
-  var views: [UInt32: UIView] = [:]
-  var refusals: [String] = []
-  var events: [(UInt32, SceneNativeEvent)] = []
-  lazy var dialogues = DialogHost(self)
-  func worked(_ kind: String, _ id: UInt32) {}
-  func refuse(_ msg: String) { refusals.append(msg) }
-  @discardableResult func nativeInput(
-    _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
-    reportError: Bool = true
-  ) -> Bool {
-    events.append((input.target.node, kind))
-    return true
-  }
-}
-
-extension DialogHost {
-  func allowsRetiredAlertHandler() -> Bool { false }
-  func auditDialogDetached(_ host: SessionView) {}
-  func auditDialogInnerCover(_ content: SceneContent) {}
-  func auditDialogFocus(_ phase: String, _ labels: [String]) {}
-}
-
-final class TransitioningOwner: UIViewController {
-  var fakeMoving = false
-  override var isBeingPresented: Bool { fakeMoving }
-}
-
-@main
-@MainActor
-struct DialogsMain {
-  static func check(_ cond: Bool, _ msg: String) {
-    if !cond {
-      fputs("FAIL: \(msg)\n", stderr)
-      exit(2)
-    }
-  }
-
-  static func main() {
-    let owner = TransitioningOwner()
-    owner.view.backgroundColor = .systemBackground
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-    window.rootViewController = owner
-    window.isHidden = false
-    window.layoutIfNeeded()
-
-    let host = SessionView(frame: owner.view.bounds)
-    owner.view.addSubview(host)
-    let s = host.snapshot!
-    // Alert dialog id=1 with message node=2 and two actions: Cancel (id=3) and Save (id=4, initially disabled).
-    s.dialogs[1] = ExactSceneDialog(node: 1, kind: 0, commanded: 1, closedby: 1)
-    s.nodes[1] = ExactSceneNode(node: 1, generation: 1, kind: SceneKind.box.rawValue, flags: 0, width: 300, height: 180)
-    s.nodes[2] = ExactSceneNode(node: 2, generation: 1, kind: SceneKind.text.rawValue, flags: 0, width: 280, height: 20)
-    s.parts[2] = ExactSceneDialogPart(node: 2, owner: 1, part: 2, style: 0)
-    s.texts[2] = "Enter a name"
-    s.nodes[3] = ExactSceneNode(node: 3, generation: 1, kind: SceneKind.button.rawValue, flags: 0, width: 80, height: 40)
-    s.parts[3] = ExactSceneDialogPart(node: 3, owner: 1, part: 4, style: UInt32(UIAlertAction.Style.cancel.rawValue))
-    s.names[3] = "Cancel"
-    s.nodes[4] = ExactSceneNode(node: 4, generation: 1, kind: SceneKind.button.rawValue, flags: SceneFlag.disabled, width: 80, height: 40)
-    s.parts[4] = ExactSceneDialogPart(node: 4, owner: 1, part: 4, style: UInt32(UIAlertAction.Style.default.rawValue))
-    s.names[4] = "Save"
-
-    host.dialogues.refresh(replaced: [])
-    // 1. Mid-transition show() retry: owner reports isBeingPresented == true on first show().
-    owner.fakeMoving = true
-    host.dialogues.show(1)
-    check(host.dialogues.controllers[1]?.presentingViewController == nil, "should not present while owner is mid-transition")
-    // Transition ends -> scheduled retry presents dialog 1 automatically.
-    owner.fakeMoving = false
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-    guard let alert = host.dialogues.controllers[1] as? UIAlertController,
-      alert.presentingViewController != nil
-    else {
-      check(false, "DialogHost.show() retry did not present alert after transition ended")
-      return
-    }
-    check(alert.actions.count == 2, "expected 2 alert actions")
-    check(alert.actions[1].isEnabled == false, "Save action must start disabled")
-
-    // 2. Dynamic toggle of disabled bit on open alert MUST update isEnabled in place without refusing!
-    s.nodes[4]!.flags = 0
-    host.dialogues.refresh(replaced: [])
-    check(host.refusals.isEmpty, "toggling disabled on open alert MUST NOT refuse: \(host.refusals)")
-    check(host.dialogues.controllers[1] === alert, "open alert controller must stay intact on disabled toggle")
-    check(alert.actions[1].isEnabled == true, "Save action.isEnabled must update to true in place")
-
-    // Toggle back to disabled -> updates to false in place without refusing.
-    s.nodes[4]!.flags = SceneFlag.disabled
-    host.dialogues.refresh(replaced: [])
-    check(host.refusals.isEmpty, "re-disabling action on open alert MUST NOT refuse: \(host.refusals)")
-    check(alert.actions[1].isEnabled == false, "Save action.isEnabled must update back to false")
-
-    // 3. Structural change (renaming action title) on open alert MUST still refuse.
-    s.names[4] = "Commit"
-    host.dialogues.refresh(replaced: [])
-    check(
-      host.refusals.last?.contains("open alert action list changed") == true,
-      "structural action title change on open alert MUST still refuse; got \(host.refusals)"
-    )
-
-    _ = window
-    print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
-    exit(0)
-  }
-}
-"#;
+const DIALOGS_HARNESS_SWIFT: &str = include_str!("DialogsHarness.swift");
 
 #[test]
 fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let sdk = sim_sdk();
     let triple = sim_target();
+    let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
+    let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
 
     let compile = |dir: &Path, src: &str, name: &str| -> PathBuf {
+        let anim_path = dir.join("AnimHelpers.swift");
         let dialogs_path = dir.join("Dialogs.swift");
         let harness_path = dir.join("Harness.swift");
         let bin_path = dir.join(name);
+        fs::write(&anim_path, &anim_helpers).unwrap();
         fs::write(&dialogs_path, src).unwrap();
         fs::write(&harness_path, DIALOGS_HARNESS_SWIFT).unwrap();
         let out = Command::new("xcrun")
@@ -808,6 +695,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
                 "5",
                 "-D",
                 "ALERTS",
+                anim_path.to_str().unwrap(),
                 dialogs_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",
@@ -1060,10 +948,6 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                 "-D",
                 "REPORTS",
                 applier_path.to_str().unwrap(),
-                repo_root()
-                    .join("apple/swift/TextBreaks.swift")
-                    .to_str()
-                    .unwrap(),
                 dialogs_path.to_str().unwrap(),
                 modal_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
@@ -1431,4 +1315,74 @@ fn tab_bar_host_propagates_accent_color_and_refuses_seed() {
         "unexpected TabBarHost accent seed stderr: {}",
         String::from_utf8_lossy(&seeded_res.stderr)
     );
+}
+
+#[test]
+fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
+    let src = fs::read_to_string(repo_root().join("apple/swift/GestureBridge.swift")).unwrap();
+    let geometry = src
+        .split_once("private let gestureSessionAssocKey")
+        .unwrap()
+        .0;
+    let probe = include_str!("gestures/ReorderViewport.swift");
+    let recognizer = src
+        .split_once("final class ExactReorderRecognizer:")
+        .unwrap()
+        .1;
+    let reset = &recognizer[recognizer.find("override func reset()").unwrap()
+        ..recognizer.find("  func gestureRecognizer(").unwrap()];
+    let probe = probe.replace("// Recognizer reset implementation", reset);
+    check_gesture_probe(geometry, &probe, "reorder geometry passed");
+}
+
+#[test]
+fn pan_reports_incremental_window_points_and_one_release() {
+    let src = include_str!("../../transform/TransformHost.swift");
+    let start = src.find("class ScrollPolicyPan:").unwrap();
+    let end = src.find("private final class PresentationPolicy").unwrap();
+    let gate = src[start..end].trim_end().trim_end_matches("@MainActor");
+    let layout = include_str!("../../transform/LayoutPan.swift");
+    check_gesture_probe(
+        &format!("@MainActor {gate}\n{layout}"),
+        include_str!("gestures/Pan.swift"),
+        "incremental pan passed",
+    );
+}
+
+fn check_gesture_probe(source: &str, probe: &str, success: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let harness = tmp.path().join("List.swift");
+    let bin = tmp.path().join("list");
+    let scroll = include_str!("../../swift/GestureScroll.swift");
+    fs::write(&harness, format!("{scroll}\n{source}\n{probe}")).unwrap();
+    let out = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-sdk",
+            &sim_sdk(),
+            "-target",
+            &sim_target(),
+        ])
+        .arg(&harness)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let Some(sim) = acquire_simulator() else {
+        eprintln!("no simulator runtime; verified compilation only");
+        return;
+    };
+    let result = run_on_sim(&sim, &bin);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains(success));
 }

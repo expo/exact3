@@ -1,5 +1,11 @@
 import UIKit
 
+// Dynamic Type supplies the body size. A weighted system heading can also
+// carry a text style, so normalize only the body to a regular face.
+func bodyTextFont(_: SessionView, _: UIFont, _ size: Float) -> UIFont {
+  .systemFont(ofSize: CGFloat(size))
+}
+
 func textWeight(_ css: UInt32) -> UIFont.Weight {
   let w: [UIFont.Weight] = [
     .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
@@ -17,10 +23,7 @@ extension SessionView {
     #if TYPOGRAPHY
       return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)
     #else
-      return weight == 0
-        ? (font.fontDescriptor.object(forKey: .textStyle) != nil
-          ? .systemFont(ofSize: font.pointSize, weight: .regular) : font)
-        : .systemFont(ofSize: font.pointSize, weight: textWeight(weight))
+      return weight == 0 ? font : .systemFont(ofSize: font.pointSize, weight: textWeight(weight))
     #endif
   }
   private func applyAlignment(_ label: UILabel, _ id: UInt32) {
@@ -31,29 +34,23 @@ extension SessionView {
       label.textAlignment = next
     }
   }
-  #if TYPOGRAPHY
-    func applyLabel(_ label: UILabel, _ id: UInt32) {
-      let f = platformFont(id)
-      if label.font != f { label.font = f }
-      if label.lineBreakStrategy != [] { label.lineBreakStrategy = [] }
+  func applyLabel(_ label: UILabel, _ id: UInt32) {
+    let font = platformFont(id)
+    if label.font != font { label.font = font }
+    if label.lineBreakStrategy != [] { label.lineBreakStrategy = [] }
+    styleText(label, id, text: snapshot?.text(id) ?? "")
+  }
+
+  func styleText(_ label: UILabel, _ id: UInt32, text: String? = nil) {
+    #if TYPOGRAPHY
+      let content = text ?? label.text ?? ""
       applyAlignment(label, id)
-      applyTypography(label, id, text: snapshot?.text(id) ?? "")
-    }
-    func styleText(_ label: UILabel, _ id: UInt32) {
-      let existing = label.text ?? ""
+      applyTypography(label, id, text: content)
+    #else
+      if let text, label.text != text { label.text = text }
       applyAlignment(label, id)
-      applyTypography(label, id, text: existing)
-    }
-  #else
-    func applyLabel(_ label: UILabel, _ id: UInt32) {
-      let (f, t) = (platformFont(id), snapshot?.text(id) ?? "")
-      if label.font != f { label.font = f }
-      if label.lineBreakStrategy != [] { label.lineBreakStrategy = [] }
-      if label.text != t { label.text = t }
-      styleText(label, id)
-    }
-    func styleText(_ label: UILabel, _ id: UInt32) { applyAlignment(label, id) }
-  #endif
+    #endif
+  }
 }
 @inline(__always)
 private func clearAttributedForTypography<T: UIView>(_: T, _: UILabel) {}

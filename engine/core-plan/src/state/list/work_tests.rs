@@ -66,7 +66,7 @@ fn window_work_at_three_logical_lengths() {
         let rendered = s.core().table_work().read().rows_rendered - render;
         let scroll_keys = s.core().table_work().read().keys_compared - keys;
         if cfg!(debug_assertions) {
-            assert_eq!(scroll_keys, 3);
+            assert_eq!(scroll_keys, 2);
             assert_eq!(rendered, 1);
         }
         let mounted = after.difference(&before).count();
@@ -1417,6 +1417,7 @@ fn row_charge_rejects_overflow_and_keeps_the_exact_limit() {
 }
 
 mod ordered_turns_tests;
+mod page_tests;
 mod streaming_tests;
 
 #[test]
@@ -1430,4 +1431,64 @@ fn scrolling_after_paging_does_not_copy_the_page() {
     let bytes = sample(&mut s, |s| settle(s, id, 744.)[0])[4];
     assert!(bytes <= 524288, "{bytes} bytes");
     assert_eq!(s.window_position(id).unwrap().0, 744.);
+}
+
+#[test]
+fn quiet_band_checks_the_applied_height_after_a_highlight_change() {
+    for (height, quiet) in [("24", true), ("(taller ? 25 : 24)", false)] {
+        let row = format!(
+            r#"view height={height} background-color=(taller ? "-exact-fill" : "-exact-background")"#
+        );
+        let doc = DOC.replace("view height=(taller ? 25 : 24)", &row);
+        let p = Plan::decode(&contract::compile(&doc).unwrap().encode()).unwrap();
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
+        let id = s.target("list").unwrap();
+        s.action(ActionsId(0), &[numbers(0..200)]).unwrap();
+        settle(&mut s, id, 0.);
+        let original = s.window_quiet_interval(id).unwrap();
+        s.action(ActionsId(1), &[]).unwrap();
+        assert!(s.window_remeasures(id));
+        assert_eq!(s.window_quiet_interval(id), quiet.then_some(original));
+    }
+}
+
+#[test]
+fn quiet_band_returns_when_a_small_step_leaves_a_jump_landing() {
+    let p = Plan::decode(&contract::compile(DOC).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
+    let id = s.target("list").unwrap();
+    s.action(ActionsId(0), &[numbers(0..200)]).unwrap();
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 960.);
+    assert!(s.window_quiet_interval(id).is_none());
+    settle(&mut s, id, 984.);
+    let (lo, hi) = s.window_quiet_interval(id).expect("resumed movement");
+    assert!(lo < 984. && hi > 984.);
+}
+
+#[test]
+fn painting_a_row_does_not_copy_its_unchanged_child_strings() {
+    let allocations = |len| {
+        // Use a shared value so the bracket counts placement, not literal construction.
+        let doc = DOC
+            .replace("  state taller", &format!("  state label = \"{}\"\n  state taller", "x".repeat(len)))
+            .replace(
+                "view height=(taller ? 25 : 24)",
+                "view height=24 background-color=(taller ? \"-exact-fill\" : \"-exact-background\")\n          text label",
+            );
+        let p = Plan::decode(&contract::compile(&doc).unwrap().encode()).unwrap();
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
+        let id = s.target("list").unwrap();
+        s.action(ActionsId(0), &[numbers(0..200)]).unwrap();
+        settle(&mut s, id, 0.);
+        let expected = rows(&s, id);
+        let (_, bytes) = super::super::work_tests::allocation_work(|| {
+            s.action(ActionsId(1), &[]).unwrap();
+        });
+        assert_eq!(rows(&s, id), expected);
+        (bytes, expected.len())
+    };
+    let (short, count) = allocations(8);
+    let (long, _) = allocations(2048);
+    assert!(long <= short + 512, "{short} to {long} in {count} rows");
 }

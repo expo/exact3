@@ -39,10 +39,16 @@ fn dex(class: &str) -> Vec<u8> {
     let mut bytes = b"dex\n035\0".to_vec();
     bytes.resize(0x70, 0);
     // One string, one type and one class, each table after the last.
-    for (at, value) in [(0x38, 1), (0x3c, 0x70), (0x40, 1), (0x44, 0x74)] {
-        bytes[at..at + 4].copy_from_slice(&u32::to_le_bytes(value));
-    }
-    for (at, value) in [(0x60, 1), (0x64, 0x78)] {
+    for (at, value) in [
+        (0x24, 0x70),
+        (0x28, 0x1234_5678),
+        (0x38, 1),
+        (0x3c, 0x70),
+        (0x40, 1),
+        (0x44, 0x74),
+        (0x60, 1),
+        (0x64, 0x78),
+    ] {
         bytes[at..at + 4].copy_from_slice(&u32::to_le_bytes(value));
     }
     bytes.extend(0x98u32.to_le_bytes());
@@ -51,6 +57,8 @@ fn dex(class: &str) -> Vec<u8> {
     bytes.push(descriptor.len() as u8);
     bytes.extend(descriptor.as_bytes());
     bytes.push(0);
+    let len = bytes.len() as u32;
+    bytes[0x20..0x24].copy_from_slice(&len.to_le_bytes());
     bytes
 }
 

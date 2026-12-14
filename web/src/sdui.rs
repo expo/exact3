@@ -518,19 +518,16 @@ try { applyRemoteSlotDelta(host, { tag: 3, skeletonId: 77n, seq: 2n, patches: [[
 catch (e) { err = e.message; }
 if (err !== "InvalidTag") throw new Error(`expected InvalidTag for island SlotDelta, got ${err}`);
 
-// 6. Test StreamDecoder from surface-host.mjs (rewrite bare specifier in memory via Blob/vm-free inline check).
-import fs from "node:fs";
-const surfSrc = fs.readFileSync("./web/src/sdui/surface-host.mjs", "utf8");
-const tmpFile = "/tmp/exact-sdui-stream-test.mjs";
-fs.writeFileSync(
-  tmpFile,
-  surfSrc
-    .replace('"exact-sdui/host-core"', `"${process.cwd()}/web/src/sdui/host-core.mjs"`)
-    .replace('"exact-sdui/cell-graph"', `"${process.cwd()}/web/src/sdui/cell-graph.mjs"`)
-    .replace('"exact-sdui/chart"', `"${process.cwd()}/web/src/sdui/chart.mjs"`),
-);
-const { StreamDecoder } = await import(tmpFile);
-fs.unlinkSync(tmpFile);
+// 6. Resolve the browser import map against this checkout and load the host in memory.
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const hostURL = pathToFileURL("web/src/sdui/surface-host.mjs");
+let moduleSource = readFileSync(hostURL, "utf8");
+for (const name of ["host-core", "cell-graph", "chart"]) {
+  const file = new URL(name + ".mjs", hostURL);
+  moduleSource = moduleSource.replace(JSON.stringify("exact-sdui/" + name), JSON.stringify(file.href));
+}
+const { StreamDecoder } = await import("data:text/javascript," + encodeURIComponent(moduleSource));
 
 const initF = frame(MAGIC_X3RS, 1, [...str("s"), ...str("S"), ...u64(11)]);
 const doneF = frame(MAGIC_X3RS, 7, [...u64(77)]);

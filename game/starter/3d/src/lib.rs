@@ -184,24 +184,44 @@ fn yaw(radians: f32) -> Quat {
     }
 }
 
-fn look_at(eye: Vec3, target: Vec3) -> Pose {
+fn courtyard_camera(read: &Read) -> Camera {
+    let focus = read
+        .query::<&Rover>()
+        .iter()
+        .next()
+        .map(|(_, r)| Vec3::new(r.x as f32 / 64.0, 0.0, r.z as f32 / 64.0))
+        .unwrap_or(Vec3::ZERO);
+    let eye = Vec3::new(focus.x * 0.25 + 9.4, 4.45, focus.z * 0.25 + 10.6);
+    let target = Vec3::new(focus.x * 0.35 - 0.35, 1.95, focus.z * 0.35 - 1.25);
     let back = (eye - target).normalize_or_zero();
     let right = Vec3::Y.cross(back).normalize_or_zero();
     let up = back.cross(right);
-    Pose {
+    let pose = Pose {
         translation: eye,
         rotation: Quat::from_columns(right, up, back),
         scale: Vec3::splat(1.0),
-    }
+    };
+    Camera::new(pose, Lens::perspective(0.64, 0.1))
 }
 
-pub struct TheGame;
+// A build selects one set of producers and shaders for both the window and the page.
+const LOW_POWER_BUILD: bool = match option_env!("EXACT_3D_QUALITY") {
+    None => false,
+    Some(value) => match value.as_bytes() {
+        b"high" => false,
+        b"low" => true,
+        _ => panic!("unknown EXACT_3D_QUALITY, fix: use high or low"),
+    },
+};
 
-impl Game for TheGame {
+pub type TheGame = Courtyard<LOW_POWER_BUILD>;
+pub struct Courtyard<const LOW_POWER: bool>;
+
+impl<const LOW_POWER: bool> Game for Courtyard<LOW_POWER> {
     type Args = Args;
 
     fn registration() -> Registration {
-        Registration::new()
+        let mut game = Registration::new()
             .hz(60)
             .pause("paused")
             .list(list())
@@ -210,11 +230,14 @@ impl Game for TheGame {
             .list(lamp_list())
             .list(exact_game_post::list())
             .list(exact_game_post::grade_list())
-            .list(exact_game_post::tone_map_list())
-            .list(ao_list())
-            .list(contact_shadows_list())
-            .list(bloom_list())
-            .list(exact_game_render_core::list())
+            .list(exact_game_post::tone_map_list());
+        if !LOW_POWER {
+            game = game
+                .list(ao_list())
+                .list(contact_shadows_list())
+                .list(bloom_list());
+        }
+        game.list(exact_game_render_core::list())
     }
 
     fn setup(world: &mut World, _: &Args) {
@@ -293,82 +316,70 @@ impl Game for TheGame {
                 Mood::Night => 28.0,
             };
 
-            // Continuous rolling meadow heightfield fading into horizon haze.
-            out.instance("terrain")
-                .look(at(0.0, -1.08, 0.0))
-                .look(Solid::new(TERRAIN, GRASS));
-
-            // Beveled coursed-stone island terrace and cobblestone courtyard.
-            out.instance("plinth")
-                .look(at(0.0, -0.58, 0.0))
-                .look(Solid::new(PLINTH, LIMESTONE));
-            out.instance("court")
-                .look(at(0.0, 0.0, 0.0))
-                .look(Solid::new(COURT, FLAGSTONE));
-            for (name, p, s) in [
-                ("curb-n", at(0.0, 0.24, -5.56), CURB_X),
-                ("curb-s", at(0.0, 0.24, 5.56), CURB_X),
-                ("curb-w", at(-5.56, 0.24, 0.0), CURB_Z),
-                ("curb-e", at(5.56, 0.24, 0.0), CURB_Z),
+            // Fixed scenery in presentation order, with positions in metres and local scale factors.
+            const UNIT: [f32; 3] = [1.0; 3];
+            for &(name, shape, material, [x, y, z], [sx, sy, sz]) in &[
+                ("terrain", TERRAIN, GRASS, [0.0, -1.08, 0.0], UNIT),
+                ("plinth", PLINTH, LIMESTONE, [0.0, -0.58, 0.0], UNIT),
+                ("court", COURT, FLAGSTONE, [0.0, 0.0, 0.0], UNIT),
+                ("curb-n", CURB_X, LIMESTONE, [0.0, 0.24, -5.56], UNIT),
+                ("curb-s", CURB_X, LIMESTONE, [0.0, 0.24, 5.56], UNIT),
+                ("curb-w", CURB_Z, LIMESTONE, [-5.56, 0.24, 0.0], UNIT),
+                ("curb-e", CURB_Z, LIMESTONE, [5.56, 0.24, 0.0], UNIT),
+                ("entry-ramp", RAMP, LIMESTONE, [-1.2, -0.45, 6.9], UNIT),
+                ("basin-rim", BASIN_RIM, LIMESTONE, [3.25, 0.14, 1.45], UNIT),
+                ("basin-water", BASIN_WATER, WATER, [3.25, 0.295, 1.45], UNIT),
+                ("stone-arch", ARCHWAY, LIMESTONE, [1.15, 0.06, -3.55], UNIT),
+                (
+                    "tower-base",
+                    TOWER,
+                    LIMESTONE,
+                    [-3.35, 0.24, -3.25],
+                    [1.12, 0.16, 1.12],
+                ),
+                ("tower-body", TOWER, STUCCO, [-3.35, 1.75, -3.25], UNIT),
+                (
+                    "tower-door",
+                    TOWER,
+                    CEDAR,
+                    [-3.35, 0.88, -2.07],
+                    [0.30, 0.44, 0.09],
+                ),
+                (
+                    "tower-window",
+                    TOWER,
+                    LANTERN,
+                    [-3.35, 2.38, -2.07],
+                    [0.22, 0.28, 0.08],
+                ),
+                ("tower-roof", GABLE, TERRACOTTA, [-3.35, 3.24, -3.25], UNIT),
+                ("tower-chimney", CHIMNEY, BRICK, [-2.55, 3.95, -3.70], UNIT),
+                (
+                    "brazier-base",
+                    BRAZIER,
+                    LIMESTONE,
+                    [0.45, 0.06, -1.05],
+                    UNIT,
+                ),
+                ("brazier-ring", RING, BRASS, [0.45, 0.90, -1.05], UNIT),
+                ("brazier-orb", ORB, LANTERN, [0.45, 1.16, -1.05], UNIT),
             ] {
-                out.instance(name).look(p).look(Solid::new(s, LIMESTONE));
+                let solid = Solid::new(shape, material);
+                let lit = match (shape, material) {
+                    (TOWER, LANTERN) => solid.emissive(window_glow),
+                    (ORB, LANTERN) => solid.emissive(lantern_glow),
+                    _ => solid,
+                };
+                out.instance(name)
+                    .look(scaled(x, y, z, sx, sy, sz))
+                    .look(lit);
             }
-            // Stepped wedge entry ramp on the south terrace edge.
-            out.instance("entry-ramp")
-                .look(at(-1.2, -0.45, 6.9))
-                .look(Solid::new(RAMP, LIMESTONE));
-
-            // Reflecting animated water pool framed by beveled limestone rim.
-            out.instance("basin-rim")
-                .look(at(3.25, 0.14, 1.45))
-                .look(Solid::new(BASIN_RIM, LIMESTONE));
-            out.instance("basin-water")
-                .look(at(3.25, 0.295, 1.45))
-                .look(Solid::new(BASIN_WATER, WATER));
-
-            // Semicircular cut-stone architectural archway on the north plaza.
-            out.instance("stone-arch")
-                .look(at(1.15, 0.06, -3.55))
-                .look(Solid::new(ARCHWAY, LIMESTONE));
-
-            // Cozy northwest stucco cottage tower with pitched shingled gable roof,
-            // brick chimney, plank door, and glowing warm upper window.
-            out.instance("tower-base")
-                .look(scaled(-3.35, 0.24, -3.25, 1.12, 0.16, 1.12))
-                .look(Solid::new(TOWER, LIMESTONE));
-            out.instance("tower-body")
-                .look(at(-3.35, 1.75, -3.25))
-                .look(Solid::new(TOWER, STUCCO));
-            out.instance("tower-door")
-                .look(scaled(-3.35, 0.88, -2.07, 0.30, 0.44, 0.09))
-                .look(Solid::new(TOWER, CEDAR));
-            out.instance("tower-window")
-                .look(scaled(-3.35, 2.38, -2.07, 0.22, 0.28, 0.08))
-                .look(Solid::new(TOWER, LANTERN).emissive(window_glow));
-            out.instance("tower-roof")
-                .look(at(-3.35, 3.24, -3.25))
-                .look(Solid::new(GABLE, TERRACOTTA));
-            out.instance("tower-chimney")
-                .look(at(-2.55, 3.95, -3.70))
-                .look(Solid::new(CHIMNEY, BRICK));
-
-            // Turned stone lantern pedestal (Shape::lathe) with brass ring, blooming
-            // orb, and warm local firelight lamp.
-            out.instance("brazier-base")
-                .look(at(0.45, 0.06, -1.05))
-                .look(Solid::new(BRAZIER, LIMESTONE));
-            out.instance("brazier-ring")
-                .look(at(0.45, 0.90, -1.05))
-                .look(Solid::new(RING, BRASS));
-            out.instance("brazier-orb")
-                .look(at(0.45, 1.16, -1.05))
-                .look(Solid::new(ORB, LANTERN).emissive(lantern_glow));
             out.instance("brazier-lamp")
                 .look(at(0.45, 1.60, -1.05))
                 .look(Lamp::new([1.0, 0.64, 0.26], glow_unit * lamp_gain, 11.0));
 
             // Layered wind-swaying, backlit cypress and pine trees framing the terrace.
-            for (idx, (tx, tz, scale)) in [
+            for (idx, &(tx, tz, scale)) in [
                 (-4.25f32, 2.15f32, 1.02f32),
                 (-4.45, -0.45, 0.86),
                 (4.05, -3.45, 1.12),
@@ -377,7 +388,7 @@ impl Game for TheGame {
                 (-7.6, -6.4, 1.35),
                 (6.8, -7.2, 1.28),
             ]
-            .into_iter()
+            .iter()
             .enumerate()
             {
                 let base_y = if tx.abs() > 5.8 || tz.abs() > 5.8 {
@@ -385,43 +396,28 @@ impl Game for TheGame {
                 } else {
                     0.06
                 };
-                out.instance(&format!("trunk-{idx}"))
-                    .look(scaled(tx, base_y + 0.65 * scale, tz, scale, scale, scale))
-                    .look(Solid::new(TRUNK, CEDAR));
-                out.instance(&format!("pine-a-{idx}"))
-                    .look(scaled(
-                        tx,
-                        base_y + 1.85 * scale,
-                        tz,
-                        1.1 * scale,
-                        scale,
-                        1.1 * scale,
-                    ))
-                    .look(Solid::new(FOLIAGE, PINE_DARK));
-                out.instance(&format!("pine-b-{idx}"))
-                    .look(scaled(
-                        tx,
-                        base_y + 2.72 * scale,
-                        tz,
-                        0.82 * scale,
-                        0.88 * scale,
-                        0.82 * scale,
-                    ))
-                    .look(Solid::new(FOLIAGE, PINE_BRIGHT));
-                out.instance(&format!("pine-c-{idx}"))
-                    .look(scaled(
-                        tx,
-                        base_y + 3.45 * scale,
-                        tz,
-                        0.52 * scale,
-                        0.72 * scale,
-                        0.52 * scale,
-                    ))
-                    .look(Solid::new(FOLIAGE, PINE_BRIGHT));
+                for &(part, shape, material, height, width, stretch) in &[
+                    ("trunk", TRUNK, CEDAR, 0.65, 1.0, 1.0),
+                    ("pine-a", FOLIAGE, PINE_DARK, 1.85, 1.1, 1.0),
+                    ("pine-b", FOLIAGE, PINE_BRIGHT, 2.72, 0.82, 0.88),
+                    ("pine-c", FOLIAGE, PINE_BRIGHT, 3.45, 0.52, 0.72),
+                ] {
+                    let radius = width * scale;
+                    out.instance(&format!("{part}-{idx}"))
+                        .look(scaled(
+                            tx,
+                            base_y + height * scale,
+                            tz,
+                            radius,
+                            stretch * scale,
+                            radius,
+                        ))
+                        .look(Solid::new(shape, material));
+                }
             }
 
             // Swaying, backlit grass tufts with baked root-to-tip AO along walls & pool.
-            for (idx, (gx, gz, s, rot)) in [
+            for (idx, &(gx, gz, s, rot)) in [
                 (-4.95f32, 3.3f32, 1.0f32, 0.2f32),
                 (-4.85, 0.9, 0.85, 1.4),
                 (-1.95, -4.85, 0.92, 0.8),
@@ -431,7 +427,7 @@ impl Game for TheGame {
                 (3.65, 3.05, 0.88, 2.8),
                 (-3.95, 4.75, 1.0, 1.1),
             ]
-            .into_iter()
+            .iter()
             .enumerate()
             {
                 out.instance(&format!("tuft-{idx}"))
@@ -450,43 +446,42 @@ impl Game for TheGame {
     }
 
     fn view(read: &Read, view: &mut ViewTick) {
+        view.camera(courtyard_camera(read));
         let mood = read.resource::<SkyMood>().mood;
         let lighting = mood.lighting();
-        let focus = read
-            .query::<&Rover>()
-            .iter()
-            .next()
-            .map(|(_, r)| Vec3::new(r.x as f32 / 64.0, 0.0, r.z as f32 / 64.0))
-            .unwrap_or(Vec3::ZERO);
-        let eye = Vec3::new(focus.x * 0.25 + 9.4, 4.45, focus.z * 0.25 + 10.6);
-        let target = Vec3::new(focus.x * 0.35 - 0.35, 1.95, focus.z * 0.35 - 1.25);
-        view.camera(Camera::new(
-            look_at(eye, target),
-            Lens::perspective(0.64, 0.1),
-        ));
+        let look = mood.look(lighting.exposure);
+        if LOW_POWER {
+            look.apply_builtins(view);
+            return;
+        }
         let sun_dir = lighting.sun.direction;
         let contact_strength = if mood == Mood::Night { 0.30 } else { 0.45 };
-        mood.look(lighting.exposure)
-            .contact_shadows(
-                ContactShadows::sun([sun_dir.x, sun_dir.y, sun_dir.z])
-                    .max_distance(0.38)
-                    .strength(contact_strength),
-            )
-            .apply(view);
+        look.contact_shadows(
+            ContactShadows::sun([sun_dir.x, sun_dir.y, sun_dir.z])
+                .max_distance(0.38)
+                .strength(contact_strength),
+        )
+        .apply(view);
     }
 }
 
 /// Builds the 3D solids producer with shadows, local lamps, GPU surface patterns,
 /// clouds, and backlit foliage translucency enabled.
 pub fn solids() -> Solids {
+    courtyard::<LOW_POWER_BUILD>()
+}
+
+fn courtyard<const LOW_POWER: bool>() -> Solids {
     let mut solids = Solids::new();
-    solids.shadows(
-        Shadows::new()
+    let shadows = Shadows::new().distance(38.0);
+    solids.shadows(if LOW_POWER {
+        shadows.cascades(2).size(512)
+    } else {
+        shadows
             .size(1024)
-            .distance(38.0)
             .quality(ShadowQuality::High)
-            .filter_radius(1.6),
-    );
+            .filter_radius(1.6)
+    });
     solids.effects();
     solids.translucency();
     solids.dither_discard(false);
@@ -511,144 +506,124 @@ pub fn solids() -> Solids {
         [0.40, 0.84],
     ];
 
-    let shapes = [
-        terrain,
-        Shape::beveled_cuboid(Vec3::new(6.4, 0.56, 6.4), 0.14),
-        Shape::beveled_cuboid(Vec3::new(5.8, 0.09, 5.8), 0.04),
-        Shape::beveled_cuboid(Vec3::new(5.8, 0.24, 0.24), 0.06),
-        Shape::beveled_cuboid(Vec3::new(0.24, 0.24, 5.32), 0.06),
-        Shape::arch(2.1, 3.1, 0.42, 0.58, 16),
-        Shape::beveled_cuboid(Vec3::new(1.12, 1.54, 1.12), 0.08),
-        Shape::gable_roof(1.16, 1.38, 1.18, 0.26),
-        Shape::beveled_cuboid(Vec3::new(0.26, 0.85, 0.26), 0.05),
-        Shape::beveled_cuboid(Vec3::new(1.62, 0.14, 1.22), 0.05),
-        Shape::plane(1.44, 1.04),
-        Shape::cylinder(0.14, 0.65, 12),
-        Shape::cone(0.72, 1.15, 12),
-        Shape::lathe(&brazier_profile, 20),
-        Shape::torus(0.36, 0.06, 20, 10),
-        Shape::sphere(0.26, 20),
-        Shape::capsule(0.28, 0.26, 20),
-        Shape::grass_tuft(9, 0.34, 0.52),
-        Shape::wedge(Vec3::new(1.1, 0.52, 0.95)),
-    ];
-    for (shape, id) in shapes.into_iter().zip([
-        TERRAIN,
-        PLINTH,
-        COURT,
-        CURB_X,
-        CURB_Z,
-        ARCHWAY,
-        TOWER,
-        GABLE,
-        CHIMNEY,
-        BASIN_RIM,
-        BASIN_WATER,
-        TRUNK,
-        FOLIAGE,
-        BRAZIER,
-        RING,
-        ORB,
-        ROVER_BODY,
-        TUFT,
-        RAMP,
-    ]) {
-        assert_eq!(solids.shape(shape), id, "shapes registered in order");
-    }
+    let mut shape = |id, value| {
+        assert_eq!(solids.shape(value), id, "shapes registered in order");
+    };
+    let beveled = |x, y, z, bevel| Shape::beveled_cuboid(Vec3::new(x, y, z), bevel);
+    shape(TERRAIN, terrain);
+    shape(PLINTH, beveled(6.4, 0.56, 6.4, 0.14));
+    shape(COURT, beveled(5.8, 0.09, 5.8, 0.04));
+    shape(CURB_X, beveled(5.8, 0.24, 0.24, 0.06));
+    shape(CURB_Z, beveled(0.24, 0.24, 5.32, 0.06));
+    shape(ARCHWAY, Shape::arch(2.1, 3.1, 0.42, 0.58, 16));
+    shape(TOWER, beveled(1.12, 1.54, 1.12, 0.08));
+    shape(GABLE, Shape::gable_roof(1.16, 1.38, 1.18, 0.26));
+    shape(CHIMNEY, beveled(0.26, 0.85, 0.26, 0.05));
+    shape(BASIN_RIM, beveled(1.62, 0.14, 1.22, 0.05));
+    shape(BASIN_WATER, Shape::plane(1.44, 1.04));
+    shape(TRUNK, Shape::cylinder(0.14, 0.65, 12));
+    shape(FOLIAGE, Shape::cone(0.72, 1.15, 12));
+    shape(BRAZIER, Shape::lathe(&brazier_profile, 20));
+    shape(RING, Shape::torus(0.36, 0.06, 20, 10));
+    shape(ORB, Shape::sphere(0.26, 20));
+    shape(ROVER_BODY, Shape::capsule(0.28, 0.26, 20));
+    shape(TUFT, Shape::grass_tuft(9, 0.34, 0.52));
+    shape(RAMP, Shape::wedge(Vec3::new(1.1, 0.52, 0.95)));
 
-    let materials = [
-        Material::new([0.16, 0.30, 0.11])
-            .roughness(0.90)
-            .pattern(SurfacePattern::Grass, 3.5, 0.85),
-        Material::new([0.66, 0.60, 0.51]).roughness(0.84).pattern(
-            SurfacePattern::Stone,
-            1.25,
-            0.72,
-        ),
-        Material::new([0.74, 0.66, 0.55]).roughness(0.80).pattern(
-            SurfacePattern::Cobble,
+    let mut material = |id, value| {
+        assert_eq!(solids.material(value), id, "materials registered in order");
+    };
+    use SurfacePattern::{Brick, Cobble, Grass, Planks, Shingles, Stone, Stucco, Water};
+    for &(id, color, roughness, pattern, scale, strength, coat) in &[
+        (GRASS, [0.16, 0.30, 0.11], 0.90, Grass, 3.5, 0.85, 0.0),
+        (LIMESTONE, [0.66, 0.60, 0.51], 0.84, Stone, 1.25, 0.72, 0.0),
+        (
+            FLAGSTONE,
+            [0.74, 0.66, 0.55],
+            0.80,
+            Cobble,
             1.125,
             0.55,
+            0.0,
         ),
-        Material::new([0.86, 0.80, 0.70]).roughness(0.84).pattern(
-            SurfacePattern::Stucco,
-            1.5,
-            0.75,
-        ),
-        Material::new([0.62, 0.23, 0.13])
-            .roughness(0.62)
-            .clearcoat(0.16)
-            .pattern(SurfacePattern::Shingles, 0.875, 0.85),
-        Material::new([0.52, 0.22, 0.16]).roughness(0.82).pattern(
-            SurfacePattern::Brick,
-            0.75,
+        (STUCCO, [0.86, 0.80, 0.70], 0.84, Stucco, 1.5, 0.75, 0.0),
+        (
+            TERRACOTTA,
+            [0.62, 0.23, 0.13],
+            0.62,
+            Shingles,
+            0.875,
             0.85,
+            0.16,
         ),
-        Material::new([0.34, 0.21, 0.12]).roughness(0.80).pattern(
-            SurfacePattern::Planks,
-            0.75,
-            0.80,
-        ),
-        Material::new([0.07, 0.32, 0.42])
-            .roughness(0.08)
-            .clearcoat(0.92)
-            .pattern(SurfacePattern::Water, 1.0, 0.90),
+        (BRICK, [0.52, 0.22, 0.16], 0.82, Brick, 0.75, 0.85, 0.0),
+        (CEDAR, [0.34, 0.21, 0.12], 0.80, Planks, 0.75, 0.80, 0.0),
+        (WATER, [0.07, 0.32, 0.42], 0.08, Water, 1.0, 0.90, 0.92),
+    ] {
+        material(
+            id,
+            Material::new(color)
+                .roughness(roughness)
+                .clearcoat(coat)
+                .pattern(pattern, scale, strength),
+        );
+    }
+    material(
+        PINE_DARK,
         Material::new([0.14, 0.32, 0.15])
             .roughness(0.76)
             .sway(0.05)
             .translucency(0.45),
+    );
+    material(
+        PINE_BRIGHT,
         Material::new([0.24, 0.46, 0.17])
             .roughness(0.72)
             .sway(0.08)
             .translucency(0.62),
+    );
+    material(
+        TUFT_GREEN,
         Material::new([0.22, 0.44, 0.14])
             .roughness(0.74)
             .sway(0.11)
             .translucency(0.70),
+    );
+    material(
+        BRASS,
         Material::new([0.88, 0.68, 0.26])
             .metallic(0.90)
             .roughness(0.24),
+    );
+    material(
+        GLAZE,
         Material::new([0.10, 0.48, 0.56])
             .roughness(0.26)
             .clearcoat(0.55),
+    );
+    material(
+        LANTERN,
         Material::new([1.0, 0.90, 0.72])
             .roughness(0.20)
             .casts(false),
-    ];
-    for (material, id) in materials.into_iter().zip([
-        GRASS,
-        LIMESTONE,
-        FLAGSTONE,
-        STUCCO,
-        TERRACOTTA,
-        BRICK,
-        CEDAR,
-        WATER,
-        PINE_DARK,
-        PINE_BRIGHT,
-        TUFT_GREEN,
-        BRASS,
-        GLAZE,
-        LANTERN,
-    ]) {
-        assert_eq!(
-            solids.material(material),
-            id,
-            "materials registered in order"
-        );
-    }
+    );
     solids
 }
 
-impl WebGame for TheGame {
+impl<const LOW_POWER: bool> WebGame for Courtyard<LOW_POWER> {
     fn renderer(capabilities: Capabilities, generation: u32, lifetime: u64) -> Renderer {
         Renderer::for_post(capabilities, generation, lifetime)
     }
 
     fn producers(renderer: &mut Renderer) {
-        renderer.add(solids());
-        renderer
-            .add(exact_game_post::post!(lit; builtins, AmbientOcclusion, ContactShadows, Bloom));
+        renderer.add(courtyard::<LOW_POWER>());
+        if LOW_POWER {
+            renderer.add(exact_game_post::post!(lit; builtins));
+        } else {
+            renderer.add(
+                exact_game_post::post!(lit; builtins, AmbientOcclusion, ContactShadows, Bloom),
+            );
+        }
         renderer.light(ViewId(0));
     }
 

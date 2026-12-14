@@ -1,8 +1,6 @@
-// The engine line (LLP 1183.009 O2, O3): a game that is its own workspace names its engine
-// once, `[package.metadata.exact-game] engine = "<commit>"`, and builds against the checkout its
-// `engine` link leads to. `holds` is what every command checks first: the checkout is at that
-// commit with every input of a build as committed, and the game's copy of the toolchain file,
-// its profiles, its package fields and its lock are the engine's. Each refusal names its fix.
+// The engine line (LLP 1183.009 O2, O3). Each command checks the linked checkout,
+// toolchain, profiles, package fields and lock before using a standalone game's pin.
+import '../web/bun-pin.mjs';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
@@ -10,10 +8,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 /** The inputs of a build, from an engine checkout's root (including android/shell and root Cargo.toml). */
 export const INPUTS = ['game', 'gpu', 'android/shell', 'Cargo.toml', 'rust-toolchain.toml', 'package.json', 'bun.lock'];
 
-/** What the engine's own builds and a desktop write under those inputs, which no commit holds
- * and no build of a game reads: a directory or a file of one of these names wherever it is,
- * and what two fixtures make at these paths. Nothing else is left out of the commit check,
- * whatever rule ignores it: Cargo compiles a file whether or not Git lists it. */
+/** Ignore only known outputs. Cargo can compile a source even if Git ignores it. */
 export const OUTPUTS = { names: ['target', 'dist', 'dist-kept', 'node_modules', '.DS_Store'], paths: ['game/fixtures/look-rows/web/plain', 'game/fixtures/plant-life/assets'] };
 
 /** A refusal with the command or the edit that fixes it. */
@@ -45,7 +40,7 @@ const within = (root, path) => { const to = relative(root, path); return !!to &&
 /** A game's directory as its manifest states it: a workspace of its own with an engine line,
  * or a member of the engine workspace it is in, whose engine is its checkout. */
 export function readGame(dir) {
-  dir = resolve(dir);
+  dir = existsSync(dir) ? realpathSync(dir) : resolve(dir);
   const file = join(dir, 'Cargo.toml');
   if (!existsSync(file)) throw new Refusal(`${dir} holds no Cargo.toml, so it is no game`, 'run this from a game\'s directory, or make one with game new <dir>');
   const manifest = toml(file), name = manifest.package?.name, line = manifest.package?.metadata?.['exact-game']?.engine;
@@ -95,55 +90,53 @@ export function assertLock(gamePackages, enginePackages, lock = 'Cargo.lock') {
  * target directory, the compiler's flags, and the compiler, which the toolchain file names. */
 const STATED = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_ENCODED_RUSTFLAGS', 'RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_ENCODED_RUSTDOCFLAGS', 'RUSTDOCFLAGS', 'CARGO_BUILD_RUSTDOCFLAGS', 'RUSTUP_TOOLCHAIN'];
 
-/** The environment a command gives Cargo for `game`, made from `env`. For a game of its own it
- * holds the game's target directory, `flags` and no other flag (Cargo reads the encoded form
- * before `RUSTFLAGS` and before any `rustflags` a file configures), and no toolchain, so the
- * game's toolchain file names the compiler. A member builds as its workspace does. */
+/** Cargo can reuse older sources behind the same engine link. Separate builds by pin.
+ * Lock seeding only reads metadata and dev snapshots supply their own keyed directory. */
 export function cargoEnv(game, flags = [], env = process.env) {
   if (!game.own) return { ...env };
   const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !STATED.includes(name)));
-  return { ...kept, CARGO_TARGET_DIR: join(game.dir, 'target'), CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_ENCODED_RUSTDOCFLAGS: '' };
+  return { ...kept, CARGO_TARGET_DIR: join(game.dir, 'target', game.line ?? ''), CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_ENCODED_RUSTDOCFLAGS: '' };
 }
 
 /** Whether a variable changes what Cargo builds and is none a command states: a profile's
  * setting but its debug information, a build's or a target's but the job count, a compiler. */
 const changes = name => !STATED.includes(name) && name !== 'CARGO_BUILD_JOBS' && (/^CARGO_(?:BUILD|TARGET|UNSTABLE)_|^RUSTC(?:$|_)/.test(name) || (/^CARGO_PROFILE_/.test(name) && !/^CARGO_PROFILE_\w+_DEBUG$/.test(name)));
 
-/** The first key of a Cargo configuration that changes what is built and that no command
- * states over it; undefined where it holds none. */
-function changing(stated) {
-  for (const table of ['env', 'patch', 'paths', 'profile', 'unstable']) if (stated[table] !== undefined) return table;
-  const key = Object.keys(stated.build ?? {}).find(key => !['jobs', 'rustflags', 'rustdocflags', 'target-dir'].includes(key));
-  if (key) return `build.${key}`;
-  for (const [target, table] of Object.entries(stated.target ?? {})) for (const key of Object.keys(table ?? {})) if (key !== 'rustflags') return `target.${target}.${key}`;
+/** Configuration keys that affect a build and that no command overrides. */
+function* changing(stated) {
+  for (const key of ['env', 'patch', 'paths', 'profile', 'unstable']) if (stated[key] !== undefined) yield key;
+  for (const key of Object.keys(stated.build ?? {})) if (!['jobs', 'rustflags', 'rustdocflags', 'target-dir'].includes(key)) yield `build.${key}`;
+  for (const [target, table] of Object.entries(stated.target ?? {})) for (const key of Object.keys(table ?? {})) if (key !== 'rustflags') yield `target.${target}.${key}`;
 }
 
-/** Refuses what would make Cargo build `game` otherwise than its line says and that a command
- * cannot set back (`cargoEnv`): a variable of the environment, or a key of a configuration
- * file in the game's directory, a directory above it or Cargo's home. */
-function configured(game, env, home = env.CARGO_HOME || join(env.HOME ?? homedir(), '.cargo')) {
-  const name = Object.keys(env).sort().find(changes);
-  if (name) throw new Refusal(`the environment sets ${name}, which changes what Cargo builds for this game`, `unset ${name}`);
+/** Check even before seeding a lock. Cargo reads these settings during metadata resolution. */
+export function checkCargo(dir, env = process.env, home = env.CARGO_HOME ? resolve(dir, env.CARGO_HOME) : join(env.HOME ?? homedir(), '.cargo')) {
+  const causes = [], fixes = [], names = Object.keys(env).filter(changes).sort();
+  if (names.length) {
+    causes.push(`the environment sets ${names.join(', ')}`);
+    fixes.push(`unset ${names.join(' ')}`);
+  }
   const above = [];
-  for (let at = game.dir; above.at(-1) !== join(at, '.cargo'); at = dirname(at)) above.push(join(at, '.cargo'));
-  for (const dir of [...above, ...(above.includes(home) ? [] : [home])]) for (const file of [join(dir, 'config.toml'), join(dir, 'config')]) {
+  for (let at = dir; above.at(-1) !== join(at, '.cargo'); at = dirname(at)) above.push(join(at, '.cargo'));
+  for (const folder of new Set([...above, home])) for (const file of [join(folder, 'config.toml'), join(folder, 'config')]) {
     if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
     let stated;
     try { stated = toml(file); } catch (error) { throw new Refusal(`${file} is not read as TOML (${String(error.message ?? error).split('\n')[0]}), so what it changes in a build is not known`, 'write it as Cargo reads it, or remove it'); }
-    const key = changing(stated);
-    if (key) throw new Refusal(`${file} states ${key}, which changes what Cargo builds for this game`, `remove ${key} from ${file}, or ${above.includes(dir) ? `move the game out from under ${dirname(dir)}` : 'give CARGO_HOME a directory whose configuration states none'}`);
+    const keys = [...changing(stated)].join(', ');
+    if (!keys) continue;
+    causes.push(`${file} states ${keys}`);
+    fixes.push(`remove ${keys} from ${file}, or ${above.includes(folder) ? `move the game out from under ${dirname(folder)}` : 'give CARGO_HOME a directory whose configuration states none'}`);
   }
+  if (causes.length === 1) throw new Refusal(`${causes[0]}, which changes what Cargo builds for this game`, fixes[0]);
+  if (causes.length) throw new Refusal(`Cargo build settings conflict with the game (${causes.join(' / ')})`, fixes.join('. Then '));
 }
 
-/** Refuses unless the engine line holds for `game` (what `readGame` gave). A member's engine is
- * its checkout, so nothing of a member is checked. `state` reads the checkout as Git has it,
- * `env` is the environment a command's Cargo would be made from, and `home` Cargo's home.
- * `game.at` is the path a fix names the checkout by where the link does not lead to it yet. */
+/** Check a standalone game's pin. Before relinking, fixes name the candidate checkout (`game.at`). */
 export function holds(game, state = engineState, { env = process.env, home } = {}) {
   if (!game.own) return;
   const { dir, engine, line, manifest } = game, root = join(engine, 'game/Cargo.toml'), at = game.at ?? 'engine';
   if (!existsSync(root)) throw new Refusal(`${engine} leads to no engine checkout`, './game engine --at <an engine checkout>');
-  configured(game, env, home);
+  checkCargo(dir, env, home);
   const { commit, changed } = state(engine);
   if (commit !== line) throw new Refusal(`the engine checkout is at ${commit}, and Cargo.toml names ${line}`, game.at ? `git -C ${at} checkout ${line}, then ./game engine --at ${at}` : `git -C engine checkout ${line}, or move the game to that commit with ./game engine ${commit}`);
   if (changed.length) throw new Refusal(`${changed.length} of the engine's build inputs differ from its commit (${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ', …' : ''})`, `put them back with git -C ${at} restore --source HEAD --staged --worktree -- ${INPUTS.join(' ')} (an untracked file is removed by hand), or commit them there and run ./game engine <that commit>`);
@@ -190,3 +183,18 @@ export function sourced(game, packages) {
   }
 }
 
+/** The proof and page builder can also be invoked directly. Check the pin before sharing its artifacts. */
+export function standaloneCargo(dir, content = false) {
+  const game = readGame(dir);
+  if (!game.own) throw new Refusal(`${dir} belongs to the engine workspace`, 'omit --game for a member proof');
+  holds(game);
+  if (content) {
+    const engine = realpathSync(resolve(import.meta.dir, '../..'));
+    if (realpathSync(game.engine) !== engine || realpathSync('.') !== engine)
+      throw new Refusal(`${dir} needs its linked engine for the checker and the page`, `from the linked engine checkout run bun game/web/build.mjs --game ${JSON.stringify(game.dir)} --development`);
+  }
+  sourced(game, resolvedPackages(game));
+  return cargoEnv(game);
+}
+
+if (import.meta.main) console.log(standaloneCargo(process.argv[2]).CARGO_TARGET_DIR);

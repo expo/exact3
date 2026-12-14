@@ -328,6 +328,19 @@ component App:
 }
 
 #[test]
+fn multiline_route_with_a_declaration_name_keeps_its_child_block() {
+    let source = r#"routes nav:
+  query "/" split List width=(
+    240
+  )
+    detail "/detail" Detail
+"#;
+    let slate = format_slate(source).unwrap();
+    assert!(slate.contains("):\n    detail"), "{slate}");
+    assert_eq!(format_slate(&slate).unwrap(), slate);
+}
+
+#[test]
 fn matches_in_ternary_arms_keep_their_braces() {
     let source = "fn f(x: number?) -> number = true ? match x {\n  case some(y) => y,\n  case none => 0\n} : match x {\n  case some(y) => 1,\n  case none => 2\n}\n";
     let slate = format_slate(source).unwrap();

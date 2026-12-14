@@ -76,6 +76,54 @@ export async function splitBundleCase(browser, origin, directory, served) {
   return results;
 }
 
+// Exercise both sides of the development protocol on the same held worker.
+async function developmentTrace(ctx) {
+  if (ctx.developmentTrace) return ctx.developmentTrace;
+  const page = await ctx.browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.commandRequests = []; window.commandReplies = [];
+      const Worker = window.Worker;
+      window.Worker = class extends Worker {
+        constructor(...args) { super(...args); this.addEventListener('message', e => window.commandReplies.push(e.data)); }
+        postMessage(message, ...rest) { window.commandRequests.push(message); super.postMessage(message, ...rest); }
+      };
+    });
+    await page.goto(`${ctx.origin}/index.html?held`);
+    await page.evaluate(() => window.game);
+    const topic = 'check.command', bytes = [2, 3, 5], before = await call(page, 'save');
+    const accepted = await call(page, 'development', topic, bytes);
+    assert.equal(accepted.ok, true);
+    assert.notDeepEqual(await call(page, 'save'), before, 'the message is pending');
+    const delivered = await page.evaluate(async () => {
+      const game = await window.game;
+      let sample;
+      await game.onFrame(value => { sample = value; });
+      const deadline = performance.now() + 5000;
+      while (!sample && performance.now() < deadline) {
+        await game.draw(1);
+        await new Promise(requestAnimationFrame);
+      }
+      await game.onFrame(null);
+      return sample;
+    });
+    const trace = await page.evaluate(() => ({ requests: window.commandRequests, replies: window.commandReplies }));
+    const sent = trace.requests.find(r => r.type === 'development');
+    assert.equal(sent.topic, topic); assert.deepEqual(sent.bytes, bytes);
+    assert(trace.replies.some(r => r.type === 'reply' && r.id === sent.id && r.error === ''), 'the answer retains its request id');
+    const subscriptions = trace.requests.filter(r => r.type === 'watchFrames');
+    assert.deepEqual(subscriptions.map(r => r.value), [true, false]);
+    for (const request of subscriptions) {
+      assert(trace.replies.some(r => r.type === 'reply' && r.id === request.id && r.error === ''));
+    }
+    const stats = trace.replies.find(r => r.type === 'frameStats');
+    assert(stats?.value.frames > 0 && stats.value.fps > 0);
+    assert.equal(stats.value.intervals.length, stats.value.frames);
+    assert.deepEqual(delivered, stats.value);
+    return ctx.developmentTrace = { development: accepted, watchFrames: subscriptions, frameStats: stats };
+  } finally { await page.close(); }
+}
+
 /** Table-derived message coverage: every message and every field in messages.json must be named here. */
 export const messageDrivers = {
   // Run on a page that plays by its game's own bindings (`devices`), as Grey box's check does.
@@ -120,32 +168,17 @@ export const messageDrivers = {
       await assert.rejects(call(ctx.page, 'rebind', 'act KeySpace'), /unknown physical control `KeySpace`/, 'a control it does not know is refused, and named');
     },
   },
+  watchFrames: {
+    fields: ['id', 'value'],
+    async run(ctx) { return (await developmentTrace(ctx)).watchFrames; },
+  },
+  frameStats: {
+    fields: ['value'],
+    async run(ctx) { return (await developmentTrace(ctx)).frameStats; },
+  },
   development: {
     fields: ['id', 'topic', 'bytes'],
-    async run(ctx) {
-      const page = await ctx.browser.newPage();
-      try {
-        await page.addInitScript(() => {
-          window.commandRequests = []; window.commandReplies = [];
-          const Worker = window.Worker;
-          window.Worker = class extends Worker {
-            constructor(...args) { super(...args); this.addEventListener('message', e => window.commandReplies.push(e.data)); }
-            postMessage(message, ...rest) { window.commandRequests.push(message); super.postMessage(message, ...rest); }
-          };
-        });
-        await page.goto(`${ctx.origin}/index.html?held`);
-        await page.evaluate(() => window.game);
-        const topic = 'check.command', bytes = [2, 3, 5], before = await call(page, 'save');
-        const accepted = await call(page, 'development', topic, bytes);
-        assert.equal(accepted.ok, true);
-        assert.notDeepEqual(await call(page, 'save'), before, 'the message is pending');
-        const trace = await page.evaluate(() => ({ requests: window.commandRequests, replies: window.commandReplies }));
-        const sent = trace.requests.find(r => r.type === 'development');
-        assert.equal(sent.topic, topic); assert.deepEqual(sent.bytes, bytes);
-        assert(trace.replies.some(r => r.type === 'reply' && r.id === sent.id && r.error === ''), 'the answer retains its request id');
-        return accepted;
-      } finally { await page.close(); }
-    },
+    async run(ctx) { return (await developmentTrace(ctx)).development; },
   },
   start: {
     fields: ['id', 'canvas', 'facts', 'options'],

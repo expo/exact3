@@ -28,6 +28,40 @@ pub fn render_info_plist_with_fonts(
     config: &MacosAppConfig,
     has_bundled_fonts: bool,
 ) -> Result<String, String> {
+    render(config, has_bundled_fonts, "")
+}
+
+/// Root menu attributes are literals. Stamp each bundle, including clones of
+/// the cached development host, without changing the host executable.
+pub(crate) fn render_plan_plist(
+    config: &MacosAppConfig,
+    has_bundled_fonts: bool,
+    plan: &exact_plan::Plan,
+) -> Result<String, String> {
+    use exact_schema::PropId;
+    let mut menus = String::new();
+    for binding in plan.bindings.iter() {
+        if binding.kind != exact_plan::BindingKind::Prop {
+            continue;
+        }
+        let key = match PropId::from_wire(binding.id) {
+            Some(PropId::MenuKeys) => "ExactMenuKeys",
+            Some(PropId::MenuRemove) => "ExactMenuRemove",
+            _ => continue,
+        };
+        let value = exact_apple_tool::selection::literal_string(plan, binding.expr)
+            .ok_or_else(|| format!("{key} requires a literal"))?;
+        if !value.is_empty() {
+            menus.push_str(&format!(
+                "  <key>{key}</key>\n  <string>{}</string>\n",
+                xml_escape(value)
+            ));
+        }
+    }
+    render(config, has_bundled_fonts, &menus)
+}
+
+fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Result<String, String> {
     config.validate()?;
     let exec = xml_escape(&config.executable_name());
     let name = xml_escape(&config.name);
@@ -36,6 +70,16 @@ pub fn render_info_plist_with_fonts(
     let build = xml_escape(&config.build_number);
     let min_os = xml_escape(&config.minimum_os);
     let start_url = xml_escape(&config.start_url);
+    let accessory = if config.accessory {
+        "  <key>LSUIElement</key>\n  <true/>\n"
+    } else {
+        ""
+    };
+    let keep_running = if config.window.keep_running {
+        "    <key>keepRunning</key>\n    <true/>\n"
+    } else {
+        ""
+    };
     let otp = if config.explicit_otp_autofill {
         "  <key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key>\n  <true/>\n"
     } else {
@@ -45,6 +89,31 @@ pub fn render_info_plist_with_fonts(
         "  <key>ATSApplicationFontsPath</key>\n  <string>assets/fonts</string>\n"
     } else {
         ""
+    };
+    let workspace = if let Some(workspace) = &config.workspace {
+        let json = xml_escape(&serde_json::to_string(workspace).map_err(|e| e.to_string())?);
+        format!(
+            r#"  <key>ExactWorkspace</key>
+  <string>{json}</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>UTF-8 Text</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>NSDocumentClass</key>
+      <string>ExactTextDocument</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.plain-text</string><string>net.daringfireball.markdown</string></array>
+    </dict>
+  </array>
+"#
+        )
+    } else {
+        String::new()
     };
     let url_types = if config.url_schemes.is_empty() {
         String::new()
@@ -91,11 +160,11 @@ pub fn render_info_plist_with_fonts(
   <true/>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
-{otp}{fonts}{url_types}  <key>ExactStartURL</key>
+{accessory}{otp}{fonts}{workspace}{url_types}{menus}  <key>ExactStartURL</key>
   <string>{start_url}</string>
   <key>ExactWindow</key>
   <dict>
-    <key>width</key>
+{keep_running}    <key>width</key>
     <real>{}</real>
     <key>height</key>
     <real>{}</real>

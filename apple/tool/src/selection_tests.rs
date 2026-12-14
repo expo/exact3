@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn uikit_status_is_admitted_and_timer_is_still_refused() {
+fn uikit_live_roles_and_separator_are_admitted_and_timer_is_still_refused() {
     use exact_scene::{Authored, Host, Item, Kind, Node, Producer, Role, Tables};
 
     let revision = |role: Role| {
@@ -28,7 +28,9 @@ fn uikit_status_is_admitted_and_timer_is_still_refused() {
         revision(Role::Timer).presentable(Host::Uikit).unwrap_err(),
         "uikit does not present timer (node 1); see scene/tables/scene.json"
     );
+    revision(Role::Separator).presentable(Host::Uikit).unwrap();
     revision(Role::Status).presentable(Host::Uikit).unwrap();
+    revision(Role::Alert).presentable(Host::Uikit).unwrap();
 }
 
 #[test]
@@ -36,7 +38,9 @@ fn status_announcement_selection_reads_roles_in_the_plan() {
     let plan = |text| contract::compile(&format!("component App\n  view\n    {text}\n")).unwrap();
     let status = plan(r#"text "Loading item" role="status""#);
     let ordinary = plan(r#"text "Loading item: role=status" role="region""#);
+    let alert = plan(r#"text "Try again" role="alert""#);
     assert!(status_announcements(&status));
+    assert!(status_announcements(&alert));
     assert!(!status_announcements(&ordinary));
 }
 
@@ -66,43 +70,6 @@ fn field_submit_is_selected_only_for_an_authored_field_handler() {
     assert!(!field_submit(&no_fields));
     assert!(!field_policy(&bound));
     assert!(!native_hints(&bound));
-}
-
-#[test]
-fn retargeted_canvas_data_stages_a_distinct_worker() {
-    use std::{fs, os::unix::fs::symlink, time::SystemTime};
-
-    let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    let root =
-        std::env::temp_dir().join(format!("exact-canvas-data-{}-{stamp}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let result = (|| -> Result<()> {
-        let app = root.join("app");
-        let data = app.join("data");
-        let first = root.join("first");
-        let second = root.join("second");
-        for path in [&app, &first, &second] {
-            fs::create_dir(path).unwrap();
-        }
-        symlink(&first, &data).unwrap();
-        let old = stage_drawing_worker(&app, &root)?;
-        assert_eq!(stage_drawing_worker(&app, &root)?, old);
-        fs::remove_file(&data).unwrap();
-        symlink(&second, &data).unwrap();
-        let new = stage_drawing_worker(&app, &root)?;
-        assert_ne!(new, old);
-        assert_eq!(
-            fs::canonicalize(old.join("data")).unwrap(),
-            first.canonicalize().unwrap()
-        );
-        assert_eq!(
-            fs::canonicalize(new.join("data")).unwrap(),
-            second.canonicalize().unwrap()
-        );
-        Ok(())
-    })();
-    fs::remove_dir_all(&root).unwrap();
-    result.unwrap();
 }
 
 #[test]

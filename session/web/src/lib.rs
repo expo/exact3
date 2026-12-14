@@ -567,13 +567,15 @@ impl Web {
                     .shifts
                     .iter()
                     .try_for_each(|shift| shift.apply(&mut here))
-                    .and_then(|()| self.sources.resolve(&here));
+                    .and_then(|()| self.sources.resolve(&here))
+                    .map(|place| serde_json::json!({"place":place,"call":here.call.map(|c| c.place)}));
                 let launched = self
                     .shifts
                     .iter()
                     .rev()
                     .try_for_each(|shift| shift.revert(&mut launched))
-                    .and_then(|()| self.launched_sources.resolve(&launched));
+                    .and_then(|()| self.launched_sources.resolve(&launched))
+                    .map(|place| serde_json::json!({"place":place,"call":launched.call.map(|c| c.place)}));
                 wire["site"] = serde_json::json!({
                     "keys": identity.keys,
                     "here": here,
@@ -789,18 +791,7 @@ impl Web {
             } else {
                 return Err("the page supplied an unknown source revision; reopen it".into());
             };
-            found.identity = sources.identity(
-                found.place(),
-                found
-                    .node
-                    .keys
-                    .clone()
-                    .ok_or("the node has no row keys; reopen the page")?,
-                found.node.test_id.as_deref(),
-            );
-            if found.identity.is_none() {
-                return Err("the declaration's source is absent; reopen the app".into());
-            }
+            found.identity = Some(sources.mounted_identity(found)?);
         }
         if self.offer.is_some() {
             if !offering {

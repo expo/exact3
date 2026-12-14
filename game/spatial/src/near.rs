@@ -121,44 +121,43 @@ impl Front {
         exact
     }
 
-    /// Puts a box within the limit among the `k` best, unless it ties the
-    /// `k`th and comes after it, or is among them already, having been found
-    /// in another of its cells: then it is the same pick as the one kept, and
-    /// next to where it would go. Small `k` inserts by moving the worse down
-    /// one at a time.
+    /// Only a box in several cells can arrive twice. Reject repeats before
+    /// shifting worse picks down as we find the insertion point.
     fn choose(&mut self, item: &Item, near: f64, keep: Keep) {
         let i = item.index;
         let tie = if keep.ties { self.arrived } else { i };
         self.arrived += 1;
         let pick = u128::from(near.to_bits()) << 64 | u128::from(tie) << 32 | u128::from(i);
-        // Under ties by arrival, a box found again is a pick of its own.
-        let again = item.spread() && (keep.ties || !keep.cut);
-        if again && self.best.iter().any(|&b| b as u32 == i) {
+        // An earlier copy has the same pick, so only the suffix we would
+        // shift can precede it in a backward scan. The seeds can change
+        // the tie key or leave the selection unsorted.
+        if item.spread()
+            && self
+                .best
+                .iter()
+                .rev()
+                .take_while(|&&b| !keep.cut || keep.ties || b >= pick)
+                .any(|&b| b as u32 == i)
+        {
             return;
         }
         if !keep.cut {
             return self.best.push(pick);
         }
-        let (n, full) = (self.best.len(), self.best.len() == self.k);
-        if full && pick >= self.best[n - 1] {
-            return;
+        let mut at = self.best.len();
+        if at == self.k {
+            at -= 1;
+            if pick >= self.best[at] {
+                return;
+            }
+        } else {
+            self.best.push(pick);
         }
-        let mut at = n - usize::from(full);
         while at > 0 && self.best[at - 1] > pick {
+            self.best[at] = self.best[at - 1];
             at -= 1;
         }
-        if at > 0 && self.best[at - 1] == pick {
-            return;
-        }
-        match full {
-            true => self.best[n - 1] = pick,
-            false => self.best.push(pick),
-        }
-        let mut j = self.best.len() - 1;
-        while j > at {
-            self.best.swap(j, j - 1);
-            j -= 1;
-        }
+        self.best[at] = pick;
         if let Some(worst) = self.worst() {
             self.limit = self.max.min(f64::from_bits((worst >> 64) as u64));
             self.near = roomy(self.limit);

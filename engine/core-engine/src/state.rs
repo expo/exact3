@@ -10,33 +10,65 @@ use super::*;
 /// Allocated lazily on non-default regions/fold/keyboard so `apps/hello` pays `+0 B`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct BoxedEnv {
+    pub(super) announced_keyboard: f32,
+    pub(super) preferences: u32,
     pub(super) env: exact_core::layout_seam::LayoutEnv,
     pub(super) font: f32,
 }
 
 /// Ordered host command delivered after revision apply (`LLP 1258.001` D3).
-/// Wire kind: `1 = setScheme(arg = 0|1|2)`, `2 = focus(node)`, `3 = blur(0)`.
+/// A field name becomes a node only after the turn has projected its scene.
 #[cfg(not(exact_core_no_std))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostCommand {
-    SetScheme(u8),
-    Focus(u32),
-    Blur,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRequest<Id> {
+    pub origin: Option<u32>,
+    pub title: String,
+    pub text: String,
+    pub url: Option<String>,
+    pub pictures: Vec<Id>,
 }
 
 #[cfg(not(exact_core_no_std))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum PendingHostCommand {
+pub enum HostCommand<Id = u32, Target = u32> {
     SetScheme(u8),
-    FocusId(String),
+    Focus(Id),
     Blur,
+    FocusWindow,
+    HideWindow,
+    SetWindowOpacity(u32),
+    ExitFullscreen,
+    /// Top, right, bottom and left in layout units for the following aligned reveal.
+    RevealInsets(Target, [i32; 4]),
+    Reveal(Target, RevealPosition),
+    /// A refused request still occupies its place in the ordered drain.
+    Share(Option<Box<ShareRequest<Id>>>),
+    /// Named scroll view and signed x/y distances as finite float bits.
+    ScrollBy(Id, [u32; 2]),
 }
+
+#[cfg(not(exact_core_no_std))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevealPosition {
+    Align { block: u8, inline: u8, smooth: bool },
+    Offset(u32),
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) enum RevealTarget {
+    Element(String),
+    Row(exact_core::SlotId),
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) type PendingHostCommand = HostCommand<String, RevealTarget>;
 
 /// Viewport constraints, split geometry, window identity, and outbound window/surface queues.
 pub(super) struct WindowState {
     pub(super) viewport: Constraints,
     pub(super) env: Option<Box<BoxedEnv>>,
     pub(super) rooted: bool,
+    pub(super) back_to_first_tab: bool,
     pub(super) webpage_origin: Option<String>,
     pub(super) intents: Vec<WindowIntent>,
     pub(super) surface_messages: Vec<SurfaceMessage>,
@@ -50,7 +82,7 @@ pub(super) struct WindowState {
     /// attached to a shared `ExactApp` (`LLP 1258.001` D3).
     #[cfg(not(exact_core_no_std))]
     pub(super) local_app_scheme: u8,
-    /// Ordered unresolved host commands (`setScheme`, `focus`, `blur`) drained in authored action order.
+    /// Host commands in action order, before field names resolve.
     #[cfg(not(exact_core_no_std))]
     pub(super) pending_host_commands: Vec<PendingHostCommand>,
     /// Ordered resolved host commands waiting to be delivered on revision acknowledgement or command-only drain.
@@ -70,6 +102,7 @@ impl WindowState {
             viewport,
             env: None,
             rooted: false,
+            back_to_first_tab: false,
             webpage_origin: None,
             intents: Vec::new(),
             surface_messages: Vec::new(),
@@ -99,6 +132,7 @@ impl WindowState {
             viewport: self.viewport,
             env: self.env.as_deref().copied().map(Box::new),
             rooted: self.rooted,
+            back_to_first_tab: self.back_to_first_tab,
             webpage_origin: self.webpage_origin.clone(),
             intents: Vec::new(),
             surface_messages: Vec::new(),
@@ -134,6 +168,10 @@ impl WindowState {
                 ..exact_core::layout_seam::LayoutEnv::default()
             }
         }
+    }
+
+    pub(super) fn preferences(&self) -> u32 {
+        self.env.as_deref().map_or(0, |b| b.preferences)
     }
 
     pub(super) fn font_points(&self) -> f32 {
@@ -174,6 +212,8 @@ pub(super) struct KeptStore {
 pub(super) struct HostConfig {
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
     pub(super) measure: exact_core::layout_seam::MeasurePoints,
+    #[cfg(exact_host_appkit)]
+    pub(super) text_scale: alloc::rc::Rc<core::cell::Cell<f32>>,
     #[cfg(exact_tier2_text)]
     pub(super) tier2_driver: Option<viewport::Tier2DriverHook>,
     #[cfg(exact_tier2_text)]
@@ -181,7 +221,7 @@ pub(super) struct HostConfig {
     /// The kernel text-style table column the host selected.
     pub(super) column: usize,
     #[cfg(not(exact_core_no_std))]
-    pub(super) image_intrinsics: alloc::collections::BTreeMap<(u32, u32), Option<(f32, f32)>>,
+    pub(super) image_intrinsics: alloc::collections::BTreeMap<u32, (u32, (f32, f32))>,
     #[cfg(not(exact_core_no_std))]
     pub(super) platform_dark: bool,
     pub(super) native_button_sizing: bool,
@@ -192,6 +232,8 @@ impl HostConfig {
         Self {
             facts: None,
             measure,
+            #[cfg(exact_host_appkit)]
+            text_scale: alloc::rc::Rc::new(core::cell::Cell::new(1.)),
             #[cfg(exact_tier2_text)]
             tier2_driver: None,
             #[cfg(exact_tier2_text)]
@@ -210,6 +252,8 @@ impl HostConfig {
         Self {
             facts: self.facts.clone(),
             measure: self.measure.clone(),
+            #[cfg(exact_host_appkit)]
+            text_scale: alloc::rc::Rc::new(core::cell::Cell::new(self.text_scale.get())),
             #[cfg(exact_tier2_text)]
             tier2_driver: None,
             #[cfg(exact_tier2_text)]
@@ -228,11 +272,32 @@ impl HostConfig {
     ) -> SessionInputs {
         let mut inputs =
             SessionInputs::with_column(scene_session, self.column).expect("kernel font column");
-        inputs.measure = Some(self.measure.clone());
+        #[cfg(not(exact_host_appkit))]
+        {
+            inputs.measure = Some(self.measure.clone());
+        }
+        #[cfg(exact_host_appkit)]
+        {
+            // Keep cached CoreText advances display independent. Only the
+            // layout receipt belongs to this particular window's pixel grid.
+            let measure = self.measure.clone();
+            let scale = self.text_scale.clone();
+            inputs.measure = Some(alloc::rc::Rc::new(move |request| {
+                let mut metrics = measure(request);
+                let factor = scale.get();
+                #[cfg(exact_core_no_std)]
+                let ceil = libm::ceilf;
+                #[cfg(not(exact_core_no_std))]
+                let ceil = f32::ceil;
+                metrics[0] = ceil(metrics[0] * factor) / factor;
+                metrics
+            }));
+        }
         inputs.body = window.body;
         inputs.viewport_points = window.points;
         inputs.insets = window.insets;
         inputs.layout_env = window.env.as_deref().map(|b| b.env);
+        inputs.viewport_preferences = window.preferences();
         inputs.native_button_sizing = self.native_button_sizing;
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {

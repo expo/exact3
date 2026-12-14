@@ -413,13 +413,33 @@ fn integrity_tag_substitution_between_astc4x4_and_bc7_caught_by_catalogue_digest
             size: [3, 3],
             cells: Cells::Grid([1, 1]),
         };
-        let cat = catalogue::write(0, [0, 0], &[pic_e, mdl_e], &[]);
+        let alias = Entry {
+            handle: 21,
+            ..mdl_e
+        };
+        let cat = catalogue::write(0, [0, 0], &[pic_e, mdl_e, alias], &[]);
         let shelf = Shelf::default();
         let mut arr = Arrival::models(&shelf, cat, 1, 1024).unwrap();
-        arr.record(mdl_digest, mdl.clone()).unwrap();
+        let model = mdl.clone();
+        let model_ptr = model.as_ptr();
+        arr.record(mdl_digest, model).unwrap();
         assert_eq!(
             arr.record(pic_digest, substituted_rec.clone()),
             Err((Refused::Digest, 10))
         );
+        assert!(arr.take_record().is_none());
+        let picture = expected_rec.clone();
+        let picture_ptr = picture.as_ptr();
+        arr.record(pic_digest, picture).unwrap();
+        let (first, a) = arr.take_record().unwrap();
+        let (second, b) = arr.take_record().unwrap();
+        let (texture, pixels) = arr.take_record().unwrap();
+        assert_eq!((first, second, texture), (mdl_e, alias, pic_e));
+        assert_eq!(a, mdl);
+        assert_eq!(b, mdl);
+        assert_eq!(&pixels, expected_rec);
+        assert!(a.as_ptr() == model_ptr || b.as_ptr() == model_ptr);
+        assert_eq!(pixels.as_ptr(), picture_ptr);
+        assert!(arr.is_complete());
     }
 }

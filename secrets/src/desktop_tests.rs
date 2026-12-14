@@ -117,14 +117,16 @@ fn linux_absent_secret_service_uses_journaled_0600_fallback_and_recovers_torn_sl
     store.write_secret("api_key", Some("v2")).unwrap();
     assert_eq!(store.read_secret("api_key").unwrap().as_deref(), Some("v2"));
 
+    let latest = fb_dir.join("secrets.slot0.json");
+    let slot: ChecksummedSlot = serde_json::from_slice(&fs::read(&latest).unwrap()).unwrap();
+    assert_eq!(
+        slot.sha256,
+        "cb0e2e0c46078533a961adfb9fa04966eb3322fd2dc360a0b98148d7ed0496b4"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(fb_dir.join("secrets.slot0.json"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = fs::metadata(&latest).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
 
@@ -136,7 +138,7 @@ fn linux_absent_secret_service_uses_journaled_0600_fallback_and_recovers_torn_sl
     assert!(!raw_journal.contains("v2"));
 
     // Seed torn write on latest slot (seq=2 -> slot0): recovers cleanly from intact slot1 (v1)!
-    fs::write(fb_dir.join("secrets.slot0.json"), b"{torn-json").unwrap();
+    fs::write(latest, b"{torn-json").unwrap();
     assert_eq!(store.read_secret("api_key").unwrap().as_deref(), Some("v1"));
 }
 

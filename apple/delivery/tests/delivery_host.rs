@@ -2,12 +2,12 @@ use exact_apple_delivery::{
     activate_with_clock, apply_update_with_clock, exact_delivery_abandon, exact_delivery_activate,
     exact_delivery_apply_update, exact_delivery_close, exact_delivery_crash_marker_mark,
     exact_delivery_crash_marker_release, exact_delivery_crash_marker_retain, exact_delivery_error,
-    exact_delivery_mark_abnormal_exit, exact_delivery_mark_clean_exit,
-    exact_delivery_mark_first_pixel, exact_delivery_mark_healthy, exact_delivery_open,
-    exact_delivery_open_asset, exact_delivery_open_bootstrap, exact_delivery_open_with_prior,
-    exact_delivery_report_unhealthy, exact_delivery_resume, exact_delivery_stage_blob_file,
-    exact_delivery_stage_metadata, exact_delivery_status, exact_delivery_suspend, BootstrapTrust,
-    HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
+    exact_delivery_has_boot_attempt, exact_delivery_mark_abnormal_exit,
+    exact_delivery_mark_clean_exit, exact_delivery_mark_first_pixel, exact_delivery_mark_healthy,
+    exact_delivery_open, exact_delivery_open_asset, exact_delivery_open_bootstrap,
+    exact_delivery_open_with_prior, exact_delivery_report_unhealthy, exact_delivery_resume,
+    exact_delivery_stage_blob_file, exact_delivery_stage_metadata, exact_delivery_status,
+    exact_delivery_suspend, BootstrapTrust, HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
 };
 use exact_delivery::{encode_hex, BinaryEnvelope, Blob, BundleManifest, DeliveryBootstrap, Schema};
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -840,6 +840,7 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         let h = exact_delivery_open(cfg.as_ptr(), cfg.len());
         let (mut p, mut n) = (std::ptr::null(), 0);
         assert!(exact_delivery_mark_first_pixel(h, 1_000));
+        assert!(exact_delivery_has_boot_attempt(h));
         let why = b"render-fault";
         assert!(exact_delivery_report_unhealthy(
             h,
@@ -858,6 +859,7 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         assert_eq!(after["kind"], "staged");
         assert_eq!(after["sequence"], 2);
         assert!(after["boot_id"].is_null());
+        assert!(!exact_delivery_has_boot_attempt(h));
         let name = b"app.plan";
         assert!(exact_delivery_open_asset(
             h,
@@ -1047,8 +1049,8 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let redir_url = format!("{}/redirect.json", server.base_url);
 
     // Genuine Ed25519 signature nibble flip with intact key_id and valid matching timestamp.
-    let raw_forged = build_signed_bundle(&keys, 3, base_now + 110, b"swift-forged");
-    let forged = forge_bundle_signature(&keys, &raw_forged, 3, base_now + 110);
+    let signed_v3 = build_signed_bundle(&keys, 3, base_now + 110, b"swift-v3");
+    let forged = forge_bundle_signature(&keys, &signed_v3, 3, base_now + 110);
     let forged_json = serde_json::to_vec(&forged).unwrap();
 
     let dir = tmp.path().join("swift-build");
@@ -1056,12 +1058,26 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let header = manifest.join("include/exact_delivery.h");
     let harness = dir.join("Harness.swift");
-    fs::write(&harness, SWIFT_HARNESS).unwrap();
+    let signed_v4 = build_signed_bundle(&keys, 4, base_now + 110, b"swift-v4");
+    let updates = [signed_v3, signed_v4].map(|update| serde_json::to_vec(&update).unwrap());
+    fs::write(
+        &harness,
+        SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("{updates:?}")),
+    )
+    .unwrap();
 
     // A seed run names a mutated host (`seeded_swift_host_mutations_are_refused`).
     let swift_host = std::env::var_os(SWIFT_SEED)
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| manifest.join("swift/DeliveryHost.swift"));
+    // Fail at the C boundary after the store commits a real demotion.
+    let source = fs::read_to_string(swift_host).unwrap();
+    let swift_host = dir.join("DeliveryHost.swift");
+    fs::write(
+        &swift_host,
+        source.replace("exact_delivery_report_unhealthy(", "reportWithReopenFault("),
+    )
+    .unwrap();
     let cache = manifest.join("../../target/swift-cache");
     let library = dir.join("delivery_host.dylib");
     let s = |p: &Path| p.display().to_string();
@@ -1163,6 +1179,12 @@ fn seeded_swift_host_mutations_are_refused() {
             "        self.reportError(Self.lastErr(h))\n",
             Some(-52),
         ),
+        (
+            "skips_demotion_on_reopen_failure",
+            "if demoted { onDemoted?(result) }",
+            "if demoted && !result.isEmpty { onDemoted?(result) }",
+            Some(-56),
+        ),
     ] {
         assert_eq!(
             source.matches(from).count(),
@@ -1204,6 +1226,15 @@ const SWIFT_HARNESS: &str = r#"import Foundation
 final class Box: @unchecked Sendable {
   var sequence: UInt64 = 0
   var host: DeliveryHost?
+}
+
+func reportWithReopenFault(
+  _ h: UnsafeMutableRawPointer, _ reason: UnsafePointer<UInt8>?, _ count: Int,
+  _ time: UInt64, _ bytes: UnsafeMutablePointer<UnsafePointer<UInt8>?>, _ length: UnsafeMutablePointer<Int>
+) -> Bool {
+  let ok = exact_delivery_report_unhealthy(h, reason, count, time, bytes, length)
+  let message = String(decoding: UnsafeBufferPointer(start: reason, count: count), as: UTF8.self)
+  return ok && message != "failed reopen"
 }
 
 @_cdecl("exact_swift_verify_delivery")
@@ -1320,6 +1351,26 @@ public func exactSwiftVerifyDelivery(
     finalAsset.count <= outCap
   else { return -5 }
   recovered.close()
+  let updates: [[UInt8]] = SIGNED_UPDATES
+  for (reason, update) in zip(["rollback", "failed reopen"], updates) {
+    guard let host = try? DeliveryHost(configJSON: cfg),
+      (try? host.applyUpdate(bundleJSON: Data(update), nowUnixSeconds: nowSec + 10)) != nil
+    else { return -54 }
+    host.close()
+    guard let release = try? DeliveryHost(configJSON: cfg) else { return -55 }
+    defer { release.close() }
+    var demotions: [Data] = []
+    release.onDemoted = { demotions.append($0) }
+    guard (try? release.reportUnhealthy("too early", nowMs: 100)) == nil, demotions.isEmpty,
+      (try? release.markFirstPixel(nowMs: 200)) != nil
+    else { return -56 }
+    let result = try? release.reportUnhealthy(reason, nowMs: 300)
+    if reason == "rollback" {
+      guard let result, !result.isEmpty, demotions == [result] else { return -57 }
+    } else {
+      guard result == nil, demotions == [Data()] else { return -56 }
+    }
+  }
   finalAsset.copyBytes(to: outPtr, count: finalAsset.count)
   return finalAsset.count
 }

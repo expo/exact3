@@ -88,10 +88,6 @@ fn request(target: Target, kind: NativeEvent, request: u64) -> Event {
 fn legacy_native_identity_matrix() {
     for name in NativeEvent::SPELLINGS.split_whitespace() {
         let kind = NativeEvent::named(name);
-        if !cfg!(exact_canvas_field_events) && matches!(name, "focus" | "blur") {
-            assert_eq!(kind, None);
-            continue;
-        }
         let kind = kind.expect("each selected native kind is accepted");
         let (id, draft) = match kind {
             NativeEvent::Key
@@ -102,15 +98,33 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::DetentRelease
             | NativeEvent::HeightRelease
             | NativeEvent::TransformRelease
+            | NativeEvent::TransformGeometry
             | NativeEvent::DoubleTap
             | NativeEvent::LongPress
+            | NativeEvent::Pan
+            | NativeEvent::PanCancel
             | NativeEvent::PanRelease
-            | NativeEvent::ReorderDrop => continue,
+            | NativeEvent::ReorderDrop
+            | NativeEvent::Contextmenu
+            | NativeEvent::ControlInput
+            | NativeEvent::ControlChange
+            | NativeEvent::Load
+            | NativeEvent::Message
+            | NativeEvent::Submit
+            | NativeEvent::PointerDown
+            | NativeEvent::PointerMove
+            | NativeEvent::PointerUp
+            | NativeEvent::DragStart
+            | NativeEvent::DragEnd
+            | NativeEvent::LocalDrop
+            | NativeEvent::LocalDropPreviewed
+            | NativeEvent::LocalEnter
+            | NativeEvent::LocalOver
+            | NativeEvent::LocalLeave
+            | NativeEvent::Refresh => continue,
             NativeEvent::Activate | NativeEvent::Navigate => ("action", "start"),
             NativeEvent::Close | NativeEvent::RequestClose => ("dialog", "start"),
-            #[cfg(exact_canvas_field_events)]
             NativeEvent::Focus => ("field", "focused"),
-            #[cfg(exact_canvas_field_events)]
             NativeEvent::Blur => ("field", "blurred"),
         };
         let mut d = Drive::new(interim(SOURCE, 7));
@@ -161,6 +175,13 @@ fn legacy_native_identity_matrix() {
             }
             let before = d.capture();
             let verdict = event(&mut d.e, input(t, kind));
+            if kind == NativeEvent::Blur && fault == "disabled-owner" {
+                // A field losing eligibility can still deliver its final blur.
+                assert_eq!(verdict, Verdict::Accepted);
+                assert_eq!(d.e.state(&["draft".into()]).unwrap(), [r#""blurred""#]);
+                d.usable();
+                continue;
+            }
             assert_eq!(verdict, Verdict::Dropped, "{kind:?}: {fault}");
             unchanged(&before, &d.capture(), verdict).unwrap();
             d.usable();
@@ -663,7 +684,11 @@ fn seeded_image_stamp_without_eligibility_admits_covered_callbacks() {
 
 #[test]
 fn a_standing_cancel_commit_reports_its_own_denial() {
-    let source = SOURCE.replace("    preventDefault()", "    focus(\"field\")");
+    // Focus is now supported. Deny dismissal explicitly after the focus command.
+    let source = SOURCE.replace(
+        "    preventDefault()",
+        "    focus(\"field\")\n    preventDefault()",
+    );
     let mut raw = Publication::new(&source, false, 7);
     let dialog = raw.target("dialog");
     let verdict = event(

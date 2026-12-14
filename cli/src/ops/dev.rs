@@ -77,6 +77,9 @@ pub fn run(request: &Request) -> Outcome {
 
     // A save during startup must still be visible to the first poll.
     let mut inputs = Snapshot::capture(&app);
+    if host == Some("macos") {
+        inputs.watch_macos(&app);
+    }
     let mut last_poll = Instant::now();
 
     // `exact dev macos` runs strictly native without starting `DevServer` or invoking
@@ -174,6 +177,7 @@ pub fn run(request: &Request) -> Outcome {
                     }
                     b'r' => manual = true,
                     b'm' => {
+                        inputs.watch_macos(&app);
                         if let Err(err) = macos.launch() {
                             eprintln!("exact dev (macOS): {err}");
                         }
@@ -830,18 +834,14 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 fn open_browser(url: &str) {
-    #[cfg(target_os = "macos")]
-    let cmd = ("open", vec![url]);
-    #[cfg(target_os = "linux")]
-    let cmd = ("xdg-open", vec![url]);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let cmd: (&str, Vec<&str>) = ("", vec![]);
-
-    if cmd.0.is_empty() {
-        return;
-    }
-    let _ = Command::new(cmd.0)
-        .args(cmd.1)
+    let command = match std::env::consts::OS {
+        "macos" => "open",
+        "linux" => "xdg-open",
+        "windows" => "explorer.exe",
+        _ => return,
+    };
+    let _ = Command::new(command)
+        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

@@ -73,12 +73,13 @@ object VideoCanvasTest {
         testAuthoredInertVsCoveredPaintAndVideo()
         testTranslucentAncestorVideoCutoutAndSiblings()
         testOffCenterVideoParentScaleRotationAndNested()
+        testGestureHeight()
         testDeepVideoDiscoveryGeometryAndClipping()
         testScrollOutPlaybackPositionRetention()
         testPrunedPaintOrderTraversalConstantInUnrelatedSubtreeSize()
         testWholeDeltaPreservesSavedPositionsAndHardResetClears()
         testVideoStackZOrderAndPrivacySafeErrorLogs()
-        println("VideoCanvasTest: all 8 suites passed")
+        println("VideoCanvasTest: all 9 suites passed")
     }
 
     // Authored inert=true must NOT hide video or canvas paint, whereas FLAG_COVERED must.
@@ -241,6 +242,25 @@ object VideoCanvasTest {
         val nestedBmp = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
         paintNested(Canvas(nestedBmp), nRoot)
         requireEquals(0x00000000, nestedBmp.getPixel(40, 40), "nested translucent ancestors must leave video clear")
+    }
+
+    internal fun testGestureHeight() {
+        val scene = SceneState()
+        val video = addNode(scene, 1, kind = KIND_VIDEO, w = 80f, h = 48f, flags = FLAG_PRESSABLE)
+        scene.roots = intArrayOf(video.id)
+        val transform = GestureController.TransformState()
+        for ((sample, expected) in listOf(0f to 0f, Float.NaN to 48f, -1f to 48f, 16f to 16f)) {
+            transform.readSample(doubleArrayOf(0.0, 0.0, 1.0, 0.0, 1.0, sample.toDouble()))
+            val hit = hitTestScene(scene, 0, { transform }, 8f, 0f)
+            requireEquals(if (expected > 0f) video.id else 0, hit.pressableId, "hit on upper edge at height $sample")
+            if (expected > 0f) requireClose(expected, hit.pressableH, 0f, "press bounds")
+            val accessible = CanvasAccessibility.hitVirtualAt(scene, 8f, 4f, 160f, 160f, { transform })
+            requireTrue((accessible == video.id) == (expected > 0f)) { "accessibility hit at height $sample" }
+            val projection = ExactVideoHost.projectVideoGeometry(scene, video) { transform }
+            requireEquals(if (expected > 0f) expected else null, projection?.heightDp, "video height")
+        }
+        video.height = 0f
+        requireEquals(16f, ExactVideoHost.projectVideoGeometry(scene, video) { transform }?.heightDp, "reopened video")
     }
 
     // Off-center video under parent scale, rotation, and nested transforms matches ExactCanvasView.
@@ -502,7 +522,7 @@ object VideoCanvasTest {
         requireEquals(1, store.size(), "saved playback position survives whole delta")
 
         // Decode failure hard reset invokes hardReset=true and wipes saved positions.
-        val modal = SceneEntry(1, 10, 0, 0f, 0f, 0, 1, 0, 0, true, false, false)
+        val modal = SceneEntry(1, 10, 0, 0f, 0f, 0, 1, 0, 0, true, false, false, isBackTop = true)
         scene.entries.add(modal)
         scene.entryByNode[10] = modal
         check(scene.predictiveBackEnabled())

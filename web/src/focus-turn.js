@@ -1,7 +1,9 @@
 let browserCommands;
-const commitBrowserTurn=turn;
+/*module{*/function turn(body){
+  const args=arguments;
+/*}else{*/const commitBrowserTurn=turn;
 turn=(...args)=>{
-  const previous=browserCommands, commands=[];
+/*}module*/  const previous=browserCommands, commands=[];
   browserCommands=commands;
   let result;
   try{result=commitBrowserTurn(...args);}

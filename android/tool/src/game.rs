@@ -585,34 +585,186 @@ pub(crate) fn asset_bundle(name: &str, bytes: &[u8]) -> Result<()> {
     }
 }
 
+/// Validate `dex`'s header and class-definition tables and report whether `class` is defined.
+/// Fails closed (`Err`) on unsupported DEX versions, invalid headers, undeclared trailing bytes,
+/// out-of-range table extents, header-pointing string offsets, invalid indices, or non-canonical
+/// MUTF-8/ULEB128 string lengths (`P13`).
+pub(crate) fn defines_checked(dex: &[u8], class: &str) -> Result<bool> {
+    if dex.len() < 0x70 || &dex[..4] != b"dex\n" || dex[7] != 0 {
+        return Err("malformed DEX: invalid magic or header shorter than 112 bytes".into());
+    }
+    let version = &dex[4..7];
+    if !matches!(version, b"035" | b"037" | b"038" | b"039" | b"040" | b"041") {
+        return Err(format!(
+            "malformed DEX: unsupported version {:?}",
+            String::from_utf8_lossy(version)
+        ));
+    }
+    let read_word = |buf: &[u8], at: usize| -> Result<usize> {
+        let bytes = buf
+            .get(at..at.checked_add(4).ok_or("malformed DEX: offset overflow")?)
+            .ok_or("malformed DEX: truncated word")?;
+        usize::try_from(u32::from_le_bytes(bytes.try_into().unwrap()))
+            .map_err(|_| "malformed DEX: offset exceeds usize".into())
+    };
+    let header_size = read_word(dex, 0x24)?;
+    let expected_header = if version == b"041" { 0x78 } else { 0x70 };
+    if header_size != expected_header {
+        return Err(format!(
+            "malformed DEX: header_size {header_size:#x} != expected {expected_header:#x}"
+        ));
+    }
+    let file_size = read_word(dex, 0x20)?;
+    if file_size < header_size || file_size != dex.len() {
+        return Err(format!(
+            "malformed DEX: header file_size {file_size} != actual {} (min {header_size})",
+            dex.len()
+        ));
+    }
+    if version == b"041" {
+        let container_size = read_word(dex, 0x70)?;
+        let header_offset = read_word(dex, 0x74)?;
+        if container_size != file_size || header_offset != 0 {
+            return Err(format!(
+                "malformed DEX: unsupported DEX 041 container (container_size={container_size}, header_offset={header_offset}, file_size={file_size})"
+            ));
+        }
+    }
+    let endian_tag = read_word(dex, 0x28)?;
+    if endian_tag != 0x1234_5678 {
+        return Err(format!(
+            "malformed DEX: unsupported endian_tag {endian_tag:#x}"
+        ));
+    }
+    let word = |at: usize| read_word(dex, at);
+    let check_table =
+        |size_at: usize, off_at: usize, width: usize, name: &str| -> Result<(usize, usize)> {
+            let count = word(size_at)?;
+            let off = word(off_at)?;
+            if count == 0 {
+                return Ok((0, off));
+            }
+            let span = count
+                .checked_mul(width)
+                .ok_or_else(|| format!("malformed DEX: {name} table size overflow"))?;
+            let end = off
+                .checked_add(span)
+                .ok_or_else(|| format!("malformed DEX: {name} table end overflow"))?;
+            if off < header_size || end > dex.len() {
+                return Err(format!(
+                    "malformed DEX: {name} table ({off}..{end}) exceeds DEX size {}",
+                    dex.len()
+                ));
+            }
+            Ok((count, off))
+        };
+    let (str_count, str_off) = check_table(0x38, 0x3c, 4, "string_ids")?;
+    let (type_count, type_off) = check_table(0x40, 0x44, 4, "type_ids")?;
+    let (def_count, def_off) = check_table(0x60, 0x64, 32, "class_defs")?;
+
+    let descriptor = format!("L{};", class.replace('.', "/"));
+    let mut found = false;
+    for def in 0..def_count {
+        let class_idx = word(def_off + def * 32)?;
+        if class_idx >= type_count {
+            return Err(format!(
+                "malformed DEX: class_def[{def}] class_idx {class_idx} >= type_ids_size {type_count}"
+            ));
+        }
+        let desc_idx = word(type_off + class_idx * 4)?;
+        if desc_idx >= str_count {
+            return Err(format!(
+                "malformed DEX: type_id[{class_idx}] descriptor_idx {desc_idx} >= string_ids_size {str_count}"
+            ));
+        }
+        let mut at = word(str_off + desc_idx * 4)?;
+        if at < header_size || at >= dex.len() {
+            return Err(format!(
+                "malformed DEX: string_data_off {at:#x} out of data bounds"
+            ));
+        }
+        let mut utf16_len = 0usize;
+        let mut shift = 0u32;
+        loop {
+            let byte = *dex
+                .get(at)
+                .ok_or("malformed DEX: string_data_off out of bounds")?;
+            at += 1;
+            if shift == 28 && (byte & 0xF0) != 0 {
+                return Err("malformed DEX: ULEB128 string length overflow".into());
+            }
+            utf16_len |= usize::from(byte & 0x7F) << shift;
+            if byte & 0x80 == 0 {
+                if shift > 0 && byte == 0 {
+                    return Err(
+                        "malformed DEX: non-canonical overlong ULEB128 string length".into(),
+                    );
+                }
+                break;
+            }
+            shift += 7;
+            if shift >= 35 {
+                return Err("malformed DEX: unterminated ULEB128 string length".into());
+            }
+        }
+        let rest = dex
+            .get(at..)
+            .ok_or("malformed DEX: string_data missing payload")?;
+        let nul = rest
+            .iter()
+            .position(|&b| b == 0)
+            .ok_or("malformed DEX: string_data missing NUL terminator")?;
+        let raw = &rest[..nul];
+        let mut units = 0usize;
+        let mut p = 0usize;
+        while p < raw.len() {
+            let b0 = raw[p];
+            if b0 < 0x80 {
+                p += 1;
+            } else if (b0 & 0xE0) == 0xC0 {
+                if p + 1 >= raw.len() || (raw[p + 1] & 0xC0) != 0x80 {
+                    return Err("malformed DEX: invalid 2-byte MUTF-8 sequence".into());
+                }
+                let b1 = raw[p + 1];
+                if b0 < 0xC2 && !(b0 == 0xC0 && b1 == 0x80) {
+                    return Err("malformed DEX: overlong 2-byte MUTF-8 sequence".into());
+                }
+                p += 2;
+            } else if (b0 & 0xF0) == 0xE0 {
+                if p + 2 >= raw.len() || (raw[p + 1] & 0xC0) != 0x80 || (raw[p + 2] & 0xC0) != 0x80
+                {
+                    return Err("malformed DEX: invalid 3-byte MUTF-8 sequence".into());
+                }
+                if b0 == 0xE0 && raw[p + 1] < 0xA0 {
+                    return Err("malformed DEX: overlong 3-byte MUTF-8 sequence".into());
+                }
+                p += 3;
+            } else {
+                return Err("malformed DEX: invalid MUTF-8 leading byte".into());
+            }
+            units += 1;
+        }
+        if units != utf16_len {
+            return Err(format!(
+                "malformed DEX: string_data utf16_size {utf16_len} != decoded {units}"
+            ));
+        }
+        if raw == descriptor.as_bytes() {
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
 /// `classes.dex` is a DEX file whose class definitions include `class`.
 pub(crate) fn defines(dex: &[u8], class: &str) -> Result<()> {
-    let descriptor = format!("L{};", class.replace('.', "/"));
-    let word = |at: usize| {
-        let bytes = dex.get(at..at.checked_add(4)?)?;
-        usize::try_from(u32::from_le_bytes(bytes.try_into().ok()?)).ok()
-    };
-    // Each table is located by its size and offset in the header.
-    let row = |size: usize, offset: usize, index: usize, width: usize| {
-        (index < word(size)?).then_some(())?;
-        word(word(offset)?.checked_add(index.checked_mul(width)?)?)
-    };
-    let string = |index: usize| -> Option<&[u8]> {
-        let mut at = row(0x38, 0x3c, index, 4)?;
-        // Past the ULEB128 count of UTF-16 units to the NUL-terminated MUTF-8 bytes.
-        while *dex.get(at)? & 0x80 != 0 {
-            at += 1;
-        }
-        let text = dex.get(at + 1..)?;
-        Some(&text[..text.iter().position(|&byte| byte == 0)?])
-    };
-    let named = |def: usize| string(row(0x40, 0x44, row(0x60, 0x64, def, 32)?, 4)?);
-    let defs = word(0x60).unwrap_or(0).min(dex.len() / 32);
-    if dex.starts_with(b"dex\n") && (0..defs).any(|def| named(def) == Some(descriptor.as_bytes())) {
-        Ok(())
-    } else {
-        Err(format!(
+    match defines_checked(dex, class) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
             "classes.dex is not a DEX file that defines {class}; compile the shell's Activity into it"
-        ))
+        )),
+        Err(reason) => Err(format!(
+            "classes.dex is not a DEX file that defines {class} ({reason}); compile the shell's Activity into it"
+        )),
     }
 }

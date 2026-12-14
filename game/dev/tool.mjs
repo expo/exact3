@@ -1,13 +1,9 @@
-// The commands of a game's directory but `ship` (LLP 1183.009 O4): `test [filter]`, `prove`,
-// `inspect`, `engine --at <path>`, `engine <commit>`, `guide`, and `new <dir> [--starter <kind>]
-// [--member]`. `main` checks a game's engine line (`line.mjs`) before any of them runs, and
-// before one that compiles what Cargo would build the engine's crates from, and refuses with
-// the fix. `ship` builds deliveries and is in `ship.mjs`, which the entry adds:
-// nothing here links the page build, so a check of these commands needs no optimizer.
+// The launcher supplies `ship` separately so command tests need no page optimizer
+// (LLP 1183.009 O4). Before a build, check the engine pin and the crates Cargo resolved.
 import { existsSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { inspect } from './inspect.mjs';
-import { cargoEnv, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
+import { cargoEnv, checkCargo, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
 import { movedManifest, relink, scaffold, seedLock } from './new.mjs';
 
 /** The engine checkout this tool is in. */
@@ -42,17 +38,14 @@ export async function prove(game, _, { env = process.env } = {}) {
   await run([join(game.engine, 'game/scripts/architectures'), ...(game.own ? ['--game', game.dir] : []), '--histories', game.name, 'drive'], { cwd: game.dir, env: cargoEnv(game, [], env) });
 }
 
-/** What `ship` asks of the page build, one list of arguments a delivery: on stable, with what a
- * first stable record may read over its tier (`allowance`), then on the engine's pinned
- * nightly, named from where the page build states it, so that no toolchain the environment
- * names is built instead. The game is named by its directory, a member's from its engine's
- * root as the page table has it, and never by its page's name, which selects whichever page
- * the table holds under it. */
-export function deliveries(game, allowance = []) {
+/** Select by directory because another game can share the page name. Pin both toolchains
+ * explicitly so the environment cannot override them. Both run the requested checks.
+ * Only a standalone game's first stable record can use the starter's allowance. */
+export function deliveries(game, allowance = [], checks = []) {
   const dir = game.own ? game.dir : relative(game.engine, game.dir).split(sep).join('/'), build = join(game.engine, 'game/web/build.mjs');
   const nightly = existsSync(build) && readFileSync(build, 'utf8').match(/^export const NIGHTLY = '(nightly-\d{4}-\d{2}-\d{2})';$/m)?.[1];
   if (!nightly) throw new Refusal(`${build} does not state the engine's pinned nightly`, "state it there as export const NIGHTLY = 'nightly-YYYY-MM-DD';");
-  return [['stable', ...(game.own ? allowance : [])], [nightly]].map(toolchain => ['--game', dir, '--toolchain', ...toolchain, '--check', ...(game.own ? ['--record'] : [])]);
+  return [['stable', ...(game.own ? allowance : [])], [nightly]].map(toolchain => ['--game', dir, '--toolchain', ...toolchain, '--check', ...(game.own ? ['--record'] : []), ...checks]);
 }
 
 /** `game engine --at <path>` points the game at a checkout; `game engine <commit>` moves its line
@@ -62,6 +55,9 @@ async function engine(game, [first, path], seams) {
   const { state, resolved = resolvedPackages, commands, lock = seedLock, env, home } = seams;
   if (first === '--at' && path) return console.log(`engine: engine -> ${relink(game, path, { ...seams, lock })}`);
   if (!/^[0-9a-f]{40}$/.test(first ?? '') || !game.own) throw new Refusal('engine takes --at <an engine checkout>, or the 40 hex digits of the commit a game of its own workspace moves to', './game engine --at <path>, or ./game engine $(git -C engine rev-parse HEAD)');
+  checkCargo(game.dir, env, home);
+  const { commit } = state(game.engine);
+  if (commit !== first) throw new Refusal(`the engine checkout is at ${commit}, but you requested ${first}`, `git -C engine checkout ${first} && ./game engine ${first}`);
   const kept = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'].map(name => [join(game.dir, name), existsSync(join(game.dir, name)) ? readFileSync(join(game.dir, name)) : null]);
   const restore = () => { for (const [file, bytes] of kept) if (bytes) writeFileSync(file, bytes); else rmSync(file, { force: true }); };
   try {
@@ -94,7 +90,7 @@ export const NAMES = ['test', 'prove', 'inspect', 'ship', 'dev', 'guide', 'engin
 export const BUILDS = ['test', 'prove', 'inspect', 'ship', 'dev'];
 /** Their bodies, but `ship`'s. */
 export const BODIES = { test, prove, inspect, dev, guide, engine };
-const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship | dev | guide | engine --at <path> | engine <commit>';
+const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--webgpu hardware|software] | dev | guide | engine --at <path> | engine <commit>';
 
 /** Runs one command line with the bodies in `commands`, one for each of `NAMES`. A check
  * doubles how the engine checkout is read (`state`), the check itself (`held`), what Cargo
@@ -116,6 +112,9 @@ export async function main(argv, { cwd = process.cwd(), state = engineState, hel
   if (command !== 'engine') held(game, state, { env, home });
   if (command === 'dev' && rest.some(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a))) {
     throw new Refusal(`game dev has no option ${JSON.stringify(rest.find(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a)))}`, 'game dev [--window] [--port N] [--once]');
+  }
+  if (command === 'ship' && rest.length && (rest.length !== 2 || rest[0] !== '--webgpu' || !['hardware', 'software'].includes(rest[1]))) {
+    throw new Refusal('invalid ship options', './game ship [--webgpu hardware|software]');
   }
   if (game.own && BUILDS.includes(command)) sourced(game, resolved(game, env));
   return commands[command](game, rest, { cwd, state, resolved, commands, env, home, ...(lock ? { lock } : {}) });

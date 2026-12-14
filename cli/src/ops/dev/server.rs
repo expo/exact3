@@ -5,7 +5,7 @@ use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, ErrorKind, PipeReader, PipeWriter, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
@@ -15,6 +15,24 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(not(windows))]
+use std::io::{pipe as shutdown_pair, PipeReader as Stop, PipeWriter as Wake};
+#[cfg(windows)]
+use std::net::{TcpStream as Stop, TcpStream as Wake};
+
+// Winsock can wait only on sockets. Reserve both ends before serving so
+// shutdown still works when the process can't open another descriptor.
+#[cfg(windows)]
+fn shutdown_pair() -> std::io::Result<(Stop, Wake)> {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    let wake = TcpStream::connect(listener.local_addr()?)?;
+    let (stop, peer) = listener.accept()?;
+    if peer != wake.local_addr()? {
+        return Err(std::io::Error::other("unexpected shutdown peer"));
+    }
+    Ok((stop, wake))
+}
 
 const MAX_CONNECTIONS: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -58,7 +76,7 @@ pub struct DevServer {
     retained: Vec<PathBuf>,
     session: exact_static_web::DevSession,
     state: Arc<RwLock<ActiveState>>,
-    worker: Option<(PipeWriter, JoinHandle<()>)>,
+    worker: Option<(Wake, JoinHandle<()>)>,
 }
 
 impl DevServer {
@@ -75,7 +93,7 @@ impl DevServer {
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure listener: {e}"))?;
-        let (stop, wake) = std::io::pipe().map_err(|e| format!("create shutdown pipe: {e}"))?;
+        let (stop, wake) = shutdown_pair().map_err(|e| format!("create shutdown pair: {e}"))?;
 
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -186,7 +204,7 @@ impl DevServer {
 
     pub fn shutdown(&mut self) {
         if let Some((wake, worker)) = self.worker.take() {
-            // Closing the pipe wakes poll even when no new sockets can be opened.
+            // Closing the write end wakes poll.
             drop(wake);
             let _ = worker.join();
         }
@@ -299,7 +317,7 @@ fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
     Some(ConnectionGuard(Arc::clone(active)))
 }
 
-fn serve_loop(listener: TcpListener, port: u16, state: Arc<RwLock<ActiveState>>, stop: PipeReader) {
+fn serve_loop(listener: TcpListener, port: u16, state: Arc<RwLock<ActiveState>>, stop: Stop) {
     let active = Arc::new(AtomicUsize::new(0));
     let mut fds = [
         PollFd::new(&listener, PollFlags::IN),
@@ -378,7 +396,7 @@ fn strip_http_crlf(line: &str) -> Result<&str, (u16, &'static str)> {
 }
 
 fn read_bounded_line(
-    reader: &mut BufReader<TcpStream>,
+    reader: &mut BufReader<&TcpStream>,
     max_bytes: usize,
     deadline: Instant,
 ) -> Result<String, (u16, &'static str)> {
@@ -425,8 +443,7 @@ fn parse_request(
     port: u16,
     deadline: Instant,
 ) -> Result<(String, String), (u16, &'static str)> {
-    let read_stream = stream.try_clone().map_err(|_| (500, "clone socket"))?;
-    let mut reader = BufReader::new(read_stream);
+    let mut reader = BufReader::new(stream);
     let line = read_bounded_line(&mut reader, MAX_HEADER_LINE, deadline)?;
     let mut total_headers = line.len();
     let req_line = strip_http_crlf(&line)?;
@@ -821,6 +838,9 @@ fn content_type_for(path: &Path) -> &'static str {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("wasm") => "application/wasm",
         Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
         _ => "application/octet-stream",
     }
 }

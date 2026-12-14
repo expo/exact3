@@ -394,6 +394,30 @@ pub extern "C" fn m_gp_register_photo_transform(
         .unwrap_or(0)
 }
 
+/// Register a pan and pinch on a clipped ancestor, in coordinates relative to the photo centre.
+#[no_mangle]
+pub extern "C" fn m_gp_register_photo_drag(node: f64) -> u32 {
+    codec::node_from_f64(node)
+        .and_then(|id| state().gestures.register_photo_drag(id).ok())
+        .map_or(0, |p| p.0)
+}
+
+/// Retire a captured contact at the arena's current sample time.
+#[no_mangle]
+pub extern "C" fn m_gp_cancel_pointer(pointer_id: u32) -> u32 {
+    let time = state().gestures.arena().now();
+    m_gp_pointer(
+        pointer_id,
+        3,
+        0.0,
+        0.0,
+        time,
+        f64::INFINITY,
+        f64::INFINITY,
+        0,
+    )
+}
+
 /// Unregisters a Gesture Program by `program_id`, queueing any cancellation events into `GP_EVENTS`.
 #[no_mangle]
 pub extern "C" fn m_gp_remove(program_id: u32) -> u32 {

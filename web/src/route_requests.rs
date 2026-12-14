@@ -5,14 +5,16 @@ use exact_plan::launch_set::{Launch as Term, LaunchSet};
 use exact_plan::{RenderPolicy, TypeKind, Value};
 use std::collections::BTreeSet;
 
+const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
+
 pub(crate) fn attach_launch(startup: bool) -> String {
-    const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;";
+    // Adoption pairs the root's children with view rows before the retirement microtask.
+    const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
     const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,encode,formatters,fetchRequest,requestArgs}=launch;";
-    const RETIRE: &str = "launch.retire();launch=null;launchScript.remove();";
     if startup {
-        format!("{ATTACH}launchScript.remove();{SHARE}")
+        format!("{ATTACH}{SHARE}")
     } else {
-        format!("{ATTACH}{SHARE}launch.attach();queueMicrotask(()=>{{{RETIRE}}});")
+        format!("{ATTACH}{SHARE}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
     }
 }
 
@@ -108,6 +110,12 @@ pub(crate) fn document(
     let mut early = false;
     let mut reads_route = false;
     let mut compares = false;
+    // Page zero needs the settled query. Later requests must not overtake it.
+    let first_page = plan
+        .resource_pages
+        .iter()
+        .map(|p| p.resource.0 as usize)
+        .min();
     for row in &set.rows {
         let (gate, value) = decide(&row.gate, Some(&own), name);
         let prepare = match value {
@@ -118,6 +126,9 @@ pub(crate) fn document(
         let index = (plan.resources.iter())
             .position(|r| plan.str(r.name) == row.resource)
             .ok_or("A launch row names a resource")?;
+        if first_page.is_some_and(|first| index >= first) {
+            continue;
+        }
         if let Some(allowed) = &route_guard_res {
             if !allowed.contains(&index) {
                 continue;
@@ -413,10 +424,19 @@ fn launch_template(template: &str, development: bool, compares: bool) -> Result<
         .collect())
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Startup {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Transport {
+    pub startup: bool,
     pub development: bool,
+    pub keyed: bool,
     pub mutations: bool,
+    pub app_mutations: bool,
+}
+
+impl Transport {
+    pub(crate) fn decode_from_row(self) -> bool {
+        (self.startup || self.keyed) && !self.mutations
+    }
 }
 
 const TRACE_REQUEST: &str = "const {request}=entry,forced=entry.forced||false;work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});";
@@ -563,7 +583,7 @@ pub(crate) fn startup_activation(
         js.push_str("controlRestored=undefined;");
     }
     if launch {
-        js.push_str("launch.retire();launch=null;");
+        js.push_str(RETIRE_LAUNCH);
     }
     js.push_str("}}if(");
     if development {
@@ -579,15 +599,9 @@ pub(crate) fn startup_activation(
     js.push_str("})();</script>");
 }
 
-fn startup_carrier(
-    sender: &str,
-    launch: bool,
-    development: bool,
-    mutations: bool,
-    keyed: bool,
-) -> String {
+fn startup_carrier(sender: &str, launch: bool, transport: Transport) -> String {
     // A replacement keeps the entry's key: `take` adopts only at the URL the launch read.
-    let take = if keyed {
+    let take = if transport.keyed {
         LAUNCH_TAKE_KEYED
     } else {
         LAUNCH_TAKE
@@ -598,12 +612,12 @@ fn startup_carrier(
         String::new()
     };
     let held = if launch { ",held" } else { "" };
-    let mutation = if mutations {
+    let mutation = if transport.mutations {
         "||entry.mutation!==undefined"
     } else {
         ""
     };
-    let accepts = if development {
+    let accepts = if transport.development {
         STARTUP_ACCEPTS
     } else {
         STARTUP_ACCEPTS_RELEASE
@@ -619,15 +633,19 @@ fn startup_carrier(
 pub(crate) fn wire_transport(
     source: &str,
     launch: bool,
-    startup: Option<Startup>,
+    transport: Transport,
     normalized: bool,
-    keyed: bool,
     keep_headers: bool,
 ) -> Result<String, String> {
-    let prepare = if launch {
-        "const requestFor=(source,args)=>{const request=sources[source](args);if(launch)request[requestArgs]=args;return request;};"
+    let factory = if transport.app_mutations {
+        "typeof source==='string'?{appSource:source,args}:sources[source](args)"
     } else {
-        "const requestFor=(source,args)=>sources[source](args);"
+        "sources[source](args)"
+    };
+    let prepare = if launch {
+        format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
+    } else {
+        format!("const requestFor=(source,args)=>{factory};")
     };
     let encode = if launch {
         ""
@@ -635,63 +653,66 @@ pub(crate) fn wire_transport(
         "const encode=value=>encodeURIComponent(String(value)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());"
     };
     let template = include_str!("request-transport.js");
-    let carrier = match (startup, launch) {
-        (Some(startup), true) => startup_carrier(
+    let carrier = match (transport.startup, launch) {
+        (true, true) => startup_carrier(
             "function sendRequest(entry,referrer,held){const {capability,request,forced=false}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)).then(reply=>complete(capability,reply));}",
             true,
-            startup.development,
-            startup.mutations,
-            keyed,
+            transport,
         ),
-        (Some(startup), false) => startup_carrier(
+        (true, false) => startup_carrier(
             &transport_with_headers(template, false, normalized, true, keep_headers)?,
             false,
-            startup.development,
-            startup.mutations,
-            keyed,
+            transport,
         ),
-        (None, true) => {
-            let target = if keyed {
+        (false, true) => {
+            let target = if transport.keyed {
                 "resources[e.resource]?.family??e.resource"
             } else {
                 "e.resource"
             };
             format!("function carry(capability,request,controller,forced){{const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced)).then(reply=>complete(capability,reply));}}")
         }
-        (None, false) => transport_with_headers(template, false, normalized, false, keep_headers)?,
+        (false, false) => transport_with_headers(template, false, normalized, false, keep_headers)?,
     };
-    let grant = if startup.is_some() {
+    let grant = if transport.startup {
         ";book.set(capability,Object.assign(entry,{capability,status:'Pending'}));"
     } else {
         ",controller=new AbortController();Object.assign(entry,{capability,controller,status:'Pending'});book.set(capability,entry);"
     };
-    let send = match startup {
-        Some(Startup {
-            development: true, ..
-        }) => format!("{TRACE_REQUEST}carry(entry);"),
-        Some(_) => "carry(entry);".into(),
-        None => format!("{TRACE_REQUEST}carry(capability,request,controller,forced);"),
+    let send = match (transport.startup, transport.development) {
+        (true, true) => format!("{TRACE_REQUEST}carry(entry);"),
+        (true, false) => "carry(entry);".into(),
+        (false, _) => format!("{TRACE_REQUEST}carry(capability,request,controller,forced);"),
     };
-    let decode = if startup.is_some_and(|startup| !startup.mutations) {
+    let decode = if transport.decode_from_row() {
         "const row=resources[entry.resource],{source,origin}=row;"
     } else {
         "const row=entry.mutation===undefined?resources[entry.resource]:mutations[entry.mutation],source=entry.mutation===undefined?row.source:sourceNames[entry.source],origin=entry.mutation===undefined?row.origin:origins[entry.source];"
     };
-    let carrier = carrier + "\n";
-    let (direct, deferred, retirement) = if startup.is_some() {
+    let (send, decode) = if transport.app_mutations {
+        (format!("if(entry.request.appSource!==undefined){{appMutationStart(entry);continue;}}{send}"),
+         format!("if(entry.request.appSource!==undefined)return appMutationReply(entry,reply);{decode}"))
+    } else {
+        (send, decode.to_owned())
+    };
+    let mut carrier = carrier + "\n";
+    if transport.app_mutations {
+        carrier.push_str(include_str!("app-mutation.js"));
+    }
+    let (direct, deferred, retirement) = if transport.startup {
         ("", carrier.as_str(), "entry.controller?.abort();")
     } else {
         (carrier.as_str(), "", "entry.controller.abort();")
     };
     let mut source = source.to_owned();
     for (anchor, content) in [
-        ("/*request.factory*/", prepare),
+        ("/*request.factory*/", prepare.as_str()),
         ("/*request.encode*/", encode),
         ("/*request.transport*/", direct),
         ("/*request.startup*/", deferred),
         ("/*request.grant*/", grant),
         ("/*request.send*/", &send),
-        ("/*request.decode*/", decode),
+        ("/*request.decode*/", decode.as_str()),
     ] {
         source = active::events::replace_once(&source, anchor, content)?;
     }

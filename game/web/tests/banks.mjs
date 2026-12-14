@@ -51,18 +51,36 @@ async function heard(dist, schema, start) {
     AudioWorkletProcessor: class { constructor() { this.port = { said: [], postMessage(data) { this.said.push(data); } }; } },
   });
   await import(`${dist}/worklet.mjs`);
-  const node = new Processor({ processorOptions: { module: await WebAssembly.compile(await read('mixer.wasm')), sounds, rate: RATE, hz, delay: DELAY, held: true } });
-  const batches = {};
-  node.port.onmessage({ data: { port: batches } });
-  sound.message({ port: { postMessage: data => batches.onmessage({ data }) }, open: RATE });
+  const processorOptions = { module: await WebAssembly.compile(await read('mixer.wasm')), sounds, rate: RATE, hz, delay: DELAY, held: true };
+  const node = new Processor({ processorOptions }), listener = new Processor({ processorOptions });
+  const ports = [node, listener].map(mixer => {
+    const port = {};
+    mixer.port.onmessage({ data: { port } });
+    return port;
+  });
+  sound.message({ port: { postMessage(data) { for (const port of ports) port.onmessage({ data }); } }, open: RATE });
   for (let tick = 0; tick < TICKS; tick++) { assert.equal(e.advance(session, 1n), 0, `tick ${tick} runs`); sound.take(); }
   const left = new Float32Array(QUANTUM), right = new Float32Array(QUANTUM);
-  let loud = 0;
+  const quiet = [new Float32Array(QUANTUM), new Float32Array(QUANTUM)];
+  let loud = 0, gain = 1;
   for (let frame = 0; frame < TICKS * RATE / hz; frame += QUANTUM) {
+    // No render callback runs between hiding and showing this listener.
+    if (frame === 8 * QUANTUM || frame === 24 * QUANTUM) {
+      const volume = frame === 8 * QUANTUM ? 0 : 350;
+      for (const data of [{ hidden: true }, { volume }, { hidden: false }]) listener.port.onmessage({ data });
+      gain = Math.fround(volume / 1000);
+    }
     node.process(null, [[left, right]]);
+    listener.process(null, [quiet]);
+    for (const [i, channel] of [left, right].entries()) {
+      const bad = channel.findIndex((sample, j) => quiet[i][j] !== Math.fround(sample * gain));
+      assert.equal(bad, -1, `listener gain ${gain} at frame ${frame + bad}, channel ${i}`);
+    }
     loud += left.some(x => x !== 0) || right.some(x => x !== 0);
   }
   node.port.onmessage({ data: { count: 1 } });
+  listener.port.onmessage({ data: { count: 1 } });
+  assert.deepEqual(listener.port.said.at(-1).values, node.port.said.at(-1).values, 'listener volume changed the mix digest or timing');
   const { values } = node.port.said.at(-1).values, refusal = node.port.said.find(data => data.refused);
   const sentence = sentences(async () => JSON.parse(await read('refusals.json')));
   return {

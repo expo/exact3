@@ -211,6 +211,8 @@ mod tests {
             let mut collected = Vec::new();
             let before = store.planning_work();
             Pass {
+                view_id: exact_game_core::ViewId(0),
+                view_pixels: [64, 64],
                 filter: None,
                 collected: Some(&mut collected),
                 store: &store,

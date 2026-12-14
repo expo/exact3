@@ -11,6 +11,8 @@ exact-gpu-device = { path = "../device" }
 exact-gpu-manifest = { path = "../manifest" }
 
 [features]
+runtime-creation = []
+borrowed-presentation = []
 frame-pacing = []
 surface-tests = []
 xlib-test = ["surface-tests"]

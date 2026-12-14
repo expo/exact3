@@ -60,6 +60,8 @@ pub struct Settings {
     pub grid: Option<[u32; 2]>,
     /// Each named rectangle: its name, x, y, width, height and pivot.
     pub rects: Vec<(String, [u32; 4], [i32; 2])>,
+    /// JSON array export and shared animation timeline.
+    pub aseprite: Option<(String, String)>,
     pub filter: Option<Sampling>,
     /// `tiles` or `glyphs`: the picture is its producer's own texture.
     pub whole: Option<&'static str>,
@@ -67,10 +69,12 @@ pub struct Settings {
     /// array of its own; one unless stated.
     pub keepers: Option<u32>,
     pub group: Option<String>,
+    /// The line that requests packed samples, for a refusal beside a non-WAV.
+    pub pack_pcm: Option<u32>,
 }
 
-pub const SETTINGS: [&str; 7] = [
-    "grid", "rect", "filter", "tiles", "glyphs", "keepers", "group",
+pub const SETTINGS: [&str; 9] = [
+    "grid", "rect", "filter", "tiles", "glyphs", "keepers", "group", "aseprite", "pack-pcm",
 ];
 
 /// The game's manifest: a layer's size, the default sampling, the layers each
@@ -177,10 +181,7 @@ fn args(line: &[Tok], shape: &str, counts: &[usize]) -> Result<Vec<i64>, Fault> 
             Tok::Str(_) => return Err(wrong()),
         }
     }
-    match counts.contains(&out.len()) {
-        true => Ok(out),
-        false => Err(wrong()),
-    }
+    counts.contains(&out.len()).then_some(out).ok_or_else(wrong)
 }
 
 fn unsigned(v: i64) -> Result<u32, Fault> {
@@ -247,6 +248,25 @@ pub fn settings(text: &str) -> Result<Settings, Vec<(u32, Fault)>> {
     let mut keepers = 0;
     for (n, line) in lines(text).map_err(|f| vec![f])? {
         let got = match (&line[0], &line[1..]) {
+            (Tok::Word(w), [Tok::Str(file), Tok::Word(t), Tok::Str(group)])
+                if w == "aseprite" && t == "timeline" && !file.is_empty() && !group.is_empty() =>
+            {
+                if s.aseprite.is_some() {
+                    Err(Fault::new(
+                        "A-setting",
+                        "duplicate Aseprite export".into(),
+                        "select one export per picture",
+                    ))
+                } else {
+                    s.aseprite = Some((file.clone(), group.clone()));
+                    Ok(())
+                }
+            }
+            (Tok::Word(w), _) if w == "aseprite" => Err(Fault::new(
+                "A-setting",
+                "invalid Aseprite setting".into(),
+                "write aseprite \"body.json\" timeline \"hero\"",
+            )),
             (Tok::Word(w), rest) if w == "grid" => {
                 args(rest, "grid COLUMNS ROWS", &[2]).and_then(|a| {
                     s.grid = Some([unsigned(a[0])?, unsigned(a[1])?]);
@@ -278,6 +298,15 @@ pub fn settings(text: &str) -> Result<Settings, Vec<(u32, Fault)>> {
                 s.group = Some(g.clone());
                 Ok(())
             }
+            (Tok::Word(w), []) if w == "pack-pcm" && s.pack_pcm.is_none() => {
+                s.pack_pcm = Some(n);
+                Ok(())
+            }
+            (Tok::Word(w), _) if w == "pack-pcm" => Err(Fault::new(
+                "A-setting",
+                "duplicate or malformed `pack-pcm`".into(),
+                "write `pack-pcm` once on a line of its own",
+            )),
             (Tok::Word(w), rest) if w == "keepers" => args(rest, "keepers N", &[1]).and_then(|a| {
                 let most = exact_game_asset::KEPT.len() as i64;
                 if !(1..=most).contains(&a[0]) {
@@ -315,10 +344,7 @@ pub fn settings(text: &str) -> Result<Settings, Vec<(u32, Fault)>> {
             "`keepers` counts the producers that keep a picture whole, and this one is not".into();
         faults.push((keepers, Fault::new("A-setting", message, fix)));
     }
-    match faults.is_empty() {
-        true => Ok(s),
-        false => Err(faults),
-    }
+    faults.is_empty().then_some(s).ok_or(faults)
 }
 
 /// The game's manifest, or each line's refusal.
@@ -355,8 +381,5 @@ pub fn manifest(text: &str) -> Result<Manifest, Vec<(u32, Fault)>> {
             Fault::new("A-setting", format!("a layer of {} pixels", m.layer), fix),
         ));
     }
-    match faults.is_empty() {
-        true => Ok(m),
-        false => Err(faults),
-    }
+    faults.is_empty().then_some(m).ok_or(faults)
 }

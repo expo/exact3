@@ -5,6 +5,8 @@
 //! its tests run under `--cfg exact_canvas_images`; the plain selection checks that it is
 //! refused by name.
 
+#[path = "apps/capability_door.rs"]
+mod capability_door;
 mod wire;
 
 use exact_android::{FixedMeasure, PendingHttp, Session};
@@ -153,17 +155,21 @@ fn shows(phone: &Phone, test_id: &str, texts: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// A press the session refuses leaves the scene, the requests and the table as they were.
 fn refused_without_effect(phone: &mut Phone, node: u32) -> Result<(), String> {
+    check_refusal(phone, |p| p.press_node(node))
+        .map_err(|error| format!("press on node {node}: {error}"))
+}
+
+fn check_refusal(phone: &mut Phone, turn: impl FnOnce(&mut Phone) -> bool) -> Result<(), String> {
     let before = phone.mirror.revision;
-    let accepted = phone.press_node(node);
-    let deltas = phone.pump();
-    let requests = phone.requests();
-    if accepted || !deltas.is_empty() || !requests.is_empty() || phone.mirror.revision != before {
+    let accepted = turn(phone);
+    let deltas = phone.pump().len();
+    let requests = phone.requests().len();
+    let aborted = phone.session.take_aborted_http();
+    let after = phone.mirror.revision;
+    if accepted || deltas != 0 || requests != 0 || !aborted.is_empty() || after != before {
         return Err(format!(
-            "press on node {node}: accepted={accepted}, deltas={}, requests={}",
-            deltas.len(),
-            requests.len()
+            "refused turn left changed state or effects (accepted={accepted}, deltas={deltas}, requests={requests}, aborted={aborted:?}, revision={before}->{after})"
         ));
     }
     Ok(())
@@ -371,7 +377,7 @@ component App
     shows(&p, "count", &["Taps: 1"]).unwrap();
 }
 
-#[cfg(exact_canvas_images)]
+#[cfg(all(exact_canvas_images, exact_dynamic_colours))]
 mod shop {
     use super::*;
     use wire::SCROLLS;

@@ -13,6 +13,7 @@ class Mixer extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       if (data.port) data.port.onmessage = ({ data }) => this.batch(data);
       if ('hidden' in data) this.pause(2, data.hidden);
+      if ('volume' in data) this.m.player_volume(this.p, data.volume);
       if ('held' in data) this.m.player_clock(this.p, data.held ? 1 : 0);
       if ('count' in data) this.port.postMessage({ count: data.count, values: this.counts() });
     };

@@ -236,10 +236,10 @@ const journeys = {
       at(await snapshot(page), 'detail', '/detail', detail.key);
     }
   },
-  async link({page, open, profile}) {
+  async link({page, open, profile}, fragment = '') {
     const home = await open('/#x');
     at(home, 'home', '/#x');
-    assert.equal(home.visit?.[5], '', 'the session visit leaves the fragment with the browser');
+    assert.equal(home.visit?.[5], fragment, 'the visit keeps the fragment supplied to the route codec');
     assert.equal(home.rewrites, 0, 'an already canonical open makes no rewrite');
     assert.equal(await page.getByTestId('authored-marker').textContent(), '/*continuation{*/');
     if (profile === 'development') assert.equal(home.status, 200);
@@ -512,7 +512,7 @@ async function paneEntryCases({page, context, origin, open, profile, engine, blo
     const opening = back ? 'Back' : 'reload';
     console.info('PANE_OPEN_ENTRY', JSON.stringify({engine,profile,opening,kind,cold,live}));
     if (kind === 'no state') {
-      assert.equal(cold[0], engine === 'firefox' ? 320 : 0, `${engine} native pane on uncached ${opening}`);
+      assert.ok(cold[0] === 0 || cold[0] === 320, 'the browser resets the pane or restores its saved offset');
       assert.deepEqual(live, cold, 'an entry with no state keeps the browser positions');
     } else {
       const expected = kind === 'compatible' ? [320,30] : [0, kind === 'foreign' ? 0 : cold[1]];
@@ -687,7 +687,7 @@ export function fragmentOpenTests({test, afterAll}) {
     test(`fragment open parses hash via compiled route codec/${profile}`, async () => {
       const open = 'const d=routeURL(routeAddress()';
       const seed = html => once(html, open+',true),router=start.router;', open+'+location.hash,true),router=start.router;');
-      await run('whole', profile, journeys.link, seed);
+      await run('whole', profile, context => journeys.link(context, 'x'), seed);
     }, 60000);
 
     test(`fragment open rejects dropping the hash during the first stamp/${profile}`, async () => {

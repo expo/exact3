@@ -1,0 +1,49 @@
+// `sheet-detents`'s readouts (LLP 1123 C18, C24a): custom and medium detents in separate sheets, each detent's content
+// root, 300 tall at the custom detent, and the screen behind live there.
+
+test "sheet-detents states its expectations"
+  at "/safe-areas/sheet-detents"
+  clock settle
+  expect tree has "sheet-detents-content-root"
+
+test "sheet-detents: the content root at each detent, 300 tall at the custom one, and the screen behind live" on ios
+  at "/safe-areas/sheet-detents"
+  clock settle
+  tap "sheet-detents-open"
+  clock settle
+  expect text "sheet-detents-selected" == "300"
+  expect text "sheet-detents-300-tall-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-top-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-left-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-right-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-bottom-verdict" == "holds"
+  tap "sheet-detents-behind"
+  clock settle
+  expect text "sheet-detents-taps" == "1"
+  expect text "sheet-detents-sheet-root-top-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-left-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-right-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-bottom-verdict" == "holds"
+  tap "sheet-detents-large"
+  clock settle
+  expect text "sheet-detents-sheet-root-top-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-left-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-right-verdict" == "holds"
+  expect text "sheet-detents-sheet-root-bottom-verdict" == "holds"
+  tap "sheet-detents-done"
+  clock settle
+  tap "sheet-detents-open-medium"
+  clock settle
+  expect text "sheet-detents-medium-selected" == "medium"
+  expect text "sheet-detents-medium-root-top-verdict" == "holds"
+  expect text "sheet-detents-medium-root-left-verdict" == "holds"
+  expect text "sheet-detents-medium-root-right-verdict" == "holds"
+  expect text "sheet-detents-medium-root-bottom-verdict" == "holds"
+  tap "sheet-detents-medium-large"
+  clock settle
+  expect text "sheet-detents-medium-root-top-verdict" == "holds"
+  expect text "sheet-detents-medium-root-left-verdict" == "holds"
+  expect text "sheet-detents-medium-root-right-verdict" == "holds"
+  expect text "sheet-detents-medium-root-bottom-verdict" == "holds"
+  tap "sheet-detents-medium-done"
+  clock settle

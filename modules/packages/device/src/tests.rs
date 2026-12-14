@@ -440,26 +440,23 @@ fn check_queued_read(early: bool) -> Result<(), String> {
     let (holder, held) = admit(&mut door, &mut coords);
     assert!(matches!(held, Admission::Acquired(_)));
 
-    let queued = if early {
-        let (ctx, admission) = admit(&mut door, &mut coords);
-        assert!(matches!(admission, Admission::Queued(_)));
-        door.deliver_reply(&mut coords, ctx.request_id, &Ok(wifi.clone()))
-            .unwrap();
-        None
-    } else {
-        match host.get_network(&mut door, &mut coords, 1).unwrap() {
-            HostReply::Pending { request_id } => Some(request_id),
-            done => return Err(format!("a read behind a held lease answered {done:?}")),
-        }
+    let request_id = match host.get_network(&mut door, &mut coords, 1).unwrap() {
+        HostReply::Pending { request_id } => request_id,
+        done => return Err(format!("a read behind a held lease answered {done:?}")),
     };
+    if early {
+        let result = door.deliver_reply(&mut coords, request_id, &Ok(wifi.clone()));
+        assert_eq!(
+            result,
+            Err(exact_module_door::DoorError::LeasePending { request_id })
+        );
+    }
     let woken = door
         .deliver_reply(&mut coords, holder.request_id, &Ok(wifi.clone()))
         .unwrap();
-    if let Some(request_id) = queued {
-        let replies = host.resume(&mut door, &mut coords, woken);
-        if replies != vec![(request_id, Ok(wifi.clone()))] {
-            return Err(format!("the woken read answered {replies:?}"));
-        }
+    let replies = host.resume(&mut door, &mut coords, woken);
+    if replies != vec![(request_id, Ok(wifi.clone()))] {
+        return Err(format!("the woken read answered {replies:?}"));
     }
     match host.get_network(&mut door, &mut coords, 1).unwrap() {
         HostReply::Done(v) if v == wifi && door.pending_call_count() == 0 => Ok(()),
@@ -476,9 +473,8 @@ fn queued_network_read_runs_when_the_holder_releases_and_leaks_no_lease() {
 }
 
 #[test]
-fn seeded_queued_read_answered_at_admission_leaks_its_lease() {
-    let err = check_queued_read(true).unwrap_err();
-    assert!(err.contains("leaked lease"), "{err}");
+fn seeded_queued_read_answered_at_admission_waits_for_its_lease() {
+    check_queued_read(true).unwrap();
 }
 
 /// A network edge that keeps every callback and hands out one per clock tick: the

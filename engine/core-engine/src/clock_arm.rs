@@ -21,15 +21,21 @@ pub(super) enum ClockMode {
 }
 
 /// Opaque queue carrier for transferring posted inputs across engine wrappers.
-pub struct PostedInputs(Vec<QueuedInput>);
+pub struct PostedInputs {
+    items: Vec<QueuedInput>,
+    #[cfg(exact_back_fence_active)]
+    fences: Vec<(usize, Option<u64>)>,
+    #[cfg(exact_back_fence_active)]
+    auth_epoch: u64,
+}
 
 impl PostedInputs {
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.items.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.items.is_empty()
     }
 }
 
@@ -100,17 +106,58 @@ where
         self.queue.is_empty()
     }
 
-    /// Drain all currently queued inputs, preserving arrivals and shown capture flags.
+    /// Drain all currently queued inputs, preserving arrivals, shown capture flags, and fences.
     pub fn take_posted(&mut self) -> Result<PostedInputs, Verdict> {
-        Ok(PostedInputs(self.queue.drain(..).collect()))
+        #[cfg(exact_back_fence_active)]
+        let fences = if self.back_fences.1.is_empty() {
+            Vec::new()
+        } else {
+            let (base, len) = (self.back_fences.0, self.queue.len());
+            self.back_fences
+                .1
+                .drain(..)
+                .filter_map(|(k, want)| {
+                    let rel = usize::try_from(k.wrapping_sub(base)).ok()?;
+                    (rel < len).then_some((rel, want))
+                })
+                .collect()
+        };
+        Ok(PostedInputs {
+            items: self.queue.drain(..).collect(),
+            #[cfg(exact_back_fence_active)]
+            fences,
+            #[cfg(exact_back_fence_active)]
+            auth_epoch: self.window.seen_auth_epoch,
+        })
     }
 
-    /// Restore previously taken inputs onto an empty queue.
+    /// Restore previously taken inputs onto an empty queue, refusing carriers that predate an
+    /// intervening auth-fence reset when fence tracking is linked.
     pub fn restore_posted(&mut self, inputs: PostedInputs) -> Result<(), Verdict> {
+        #[cfg(exact_back_fence_active)]
+        {
+            self.sync_auth_fence();
+            if inputs.auth_epoch != self.window.seen_auth_epoch {
+                return Err(Verdict::Dropped);
+            }
+        }
         if !self.queue.is_empty() {
             return Err(Verdict::OutOfOrder);
         }
-        self.queue.extend(inputs.0);
+        self.queue.extend(inputs.items);
+        #[cfg(exact_back_fence_active)]
+        {
+            self.back_fences.1.clear();
+            if !inputs.fences.is_empty() {
+                let base = self.back_fences.0;
+                self.back_fences.1.extend(
+                    inputs
+                        .fences
+                        .into_iter()
+                        .map(|(rel, want)| (base.wrapping_add(rel as u64), want)),
+                );
+            }
+        }
         Ok(())
     }
 

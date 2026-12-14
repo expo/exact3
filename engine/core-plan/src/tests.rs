@@ -1,5 +1,5 @@
 use super::*;
-use exact_plan::{Code, Opcode, Stdlib};
+use exact_plan::{Code, Opcode, Stdlib, Value};
 use std::{collections::BTreeSet, path::Path};
 
 #[path = "../../core-link/src/style.rs"]
@@ -7,18 +7,33 @@ mod dynamic_style;
 #[path = "../../core-link/src/grid.rs"]
 mod grid;
 
+#[test]
+fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
+    let web = Some(StyleColumn::Web);
+    let ios = Some(StyleColumn::Ios);
+    assert!(AdmissionHost::UIKit.uikit_viewport(web));
+    assert!(AdmissionHost::Portable.uikit_viewport(ios));
+    assert!(!AdmissionHost::Portable.uikit_viewport(web));
+    assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
+}
+
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
     product: None,
     opcodes: exact_core_eval::supports,
     property_mask: PAINT_ORDER
+        | VIEWPORT_MINIMA
         | PROPERTY_WORDS
         | LISTS
         | UNREAD_ROWS
         | GUARD_CALLS
+        | DISPLAY_TOGGLE
+        | OPTIONAL_DISPLAY
         | NATIVE_BAR
+        | CENTERED_CAPTION
         | TABS
         | WINDOWS
+        | SCROLL_ACTIONS
         | TIMERS,
     style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
@@ -26,21 +41,31 @@ pub(crate) const DYNAMIC: Links = Links {
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
         borders: Some(exact_core::layout_seam::read_border),
+        block: Some(unsupported_blocks::<true>),
+        display_scope: Some(display_in_scope::<true>),
         grid: Some(grid::LINK),
+        offsets: Some(&OFFSET_BASES),
         math: Some(dynamic_style::math::attach),
+        font_math: Some(dynamic_style::math::resolve_font),
         typography: Some(exact_core_layout::with_typography),
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(NAMED_STYLES),
         metric: Some(dynamic_style::metric),
-        baked: Some(baked::prepare_guarded),
+        baked: Some(baked::prepare_with::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>),
         paint: Some(const { &paint::dynamic_bound_with::<{ UNREAD_ROWS | GUARD_CALLS }>() }),
         parse: dynamic_style::parse,
         bind: Some(bind_painted_style),
     }),
     routes: Some(ROUTES),
-    regions: Some(KEYED_REGIONS),
-    clips: Some(CLIPS),
-    data: Some(&SOURCES.with_members().with_viewport().with_host_facts()),
+    regions: Some(KEYED_REGIONS.with_descriptions()),
+    clips: Some(bound_clips::<true>()),
+    data: Some(
+        &SOURCES
+            .with_members()
+            .with_viewport()
+            .with_host_facts()
+            .with_page(),
+    ),
     fetches: None,
     theme: Some(THEME),
     columns: Some(&COLUMNS),
@@ -58,6 +83,53 @@ pub(crate) fn boot(plan: &Plan, session_id: u64, space: Constraints) -> Result<S
 fn hello() -> Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
+}
+
+#[test]
+fn list_seeks_leave_element_reveals_in_order_with_field_commands() {
+    let plan = contract::compile(
+        "component App:\n  state count = 0\n  view:\n    text `Count ${count}`\n",
+    )
+    .unwrap();
+    let mut session = boot(&plan, 1, Constraints::new(640, 640)).unwrap();
+    let command = |name: &str, n: usize| (name.to_owned(), vec![Value::Number(0.); n]);
+    let focus = command("focus", 1);
+    let reveal = command("scrollIntoView", 4);
+    let seek = command("scrollIntoView", 7);
+    let blur = command("blur", 0);
+    session.restore_commands(vec![
+        focus.clone(),
+        seek.clone(),
+        reveal.clone(),
+        blur.clone(),
+    ]);
+    let seeks = session.drain_command_overloads(|name, n| name == "scrollIntoView" && n == 7);
+    assert_eq!(seeks, [seek]);
+    assert_eq!(session.drain_commands(), [focus, reveal, blur]);
+}
+
+#[test]
+fn a_page_table_requires_explicit_admission_even_without_tail_opcodes() {
+    let plan = contract::compile(
+        "component App:\n  resource feed = fetch() pages c: string next p => none limit 3 as shape string\n  view:\n    text \"ready\"\n",
+    ).unwrap();
+    let links = Links {
+        property_mask: DYNAMIC.property_mask | CONTROLS,
+        ..DYNAMIC
+    };
+    assert!(links.admit(&plan).is_err());
+
+    let key = "table.resource_pages";
+    assert!(support::lookup(key).is_none());
+    let pages = Links {
+        property_mask: links.property_mask | PAGINATED,
+        data: Some(const { &SOURCES.with_pages() }),
+        ..links
+    };
+    assert!(pages.lookup::<0>()(key).is_none());
+    let admission = pages.admit(&plan).unwrap();
+    assert_eq!(admission.used.get(key), Some(&1));
+    assert!(!admission.missing.contains_key(key));
 }
 
 #[test]
@@ -210,6 +282,50 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
         assert_eq!(fixture.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
+    let transfer = contract::compile(
+        r#"component App:
+  state label = "Bay & Ridge"
+  resource receipt = preview() with escapeHtml(label) as shape string else empty()
+  state x = 0
+  action settled:
+    x = 0
+  action measured(w: number, h: number, pw: number, ph: number):
+    x = w
+  action released(dx: number, dy: number, scale: number, vx: number, vy: number, vs: number):
+    x = dx
+  view:
+    main keyboardgeometrychange=settled:
+      list height=120 scrollend=settled:
+        text receipt
+      link href="/detail" draggable=true dragstart=settled dragend=settled dataTransfer=DataTransfer(text=label, type="x-exact/thread", data=label):
+        text label
+      row dropAccept="x-exact/thread" dragenter=settled dragover=settled dragleave=settled drop=settled:
+        text "Move here"
+      column overflow="hidden":
+        column id="photo" width="100%" height="100%" box-sizing="border-box":
+          column transformDragFor="photo" transformgeometry=measured transformrelease=released
+"#,
+    )
+    .unwrap();
+    let transfer = Plan::decode(&transfer.encode()).unwrap();
+    let transfer = DYNAMIC.admit(&transfer).unwrap();
+    assert!(transfer.missing.is_empty(), "{:?}", transfer.missing);
+    for key in [
+        "resources.context",
+        "stdlib.escapeHtml",
+        "handlers.event.scrollend",
+        "handlers.event.keyboardgeometrychange",
+        "handlers.event.transformgeometry",
+        "handlers.event.dragstart",
+        "handlers.event.dragend",
+        "handlers.event.dragenter",
+        "handlers.event.dragover",
+        "handlers.event.dragleave",
+        "handlers.event.drop",
+    ] {
+        assert_eq!(transfer.used.get(key), Some(&1), "{key}");
+        keys.insert(key.into());
+    }
     // Exercise declarative typed routing metadata rows and commands (`LLP 1212`, `LLP 1212.000`).
     let route_src = r#"
 enum Sort = Top
@@ -272,7 +388,7 @@ type Reading = {
 }
 component App:
   state count = 0
-  resource reading = readClock() as shape Reading else empty()
+  resource reading = readClock() with count as shape Reading else empty()
   action tick:
     count = count + 1
   task changed key=1:
@@ -283,7 +399,7 @@ component App:
     column contextmenu=tick:
       text `${count}/${reading.timestamp}`
 "#;
-    let mut poll_plan = Plan::decode(&contract::compile(poll_src).unwrap().encode()).unwrap();
+    let mut poll_plan = contract::compile(poll_src).unwrap();
     poll_plan.slots[0].persist = true;
     let source_index = poll_plan
         .sources
@@ -291,11 +407,9 @@ component App:
         .position(|row| poll_plan.str(row.name) == "readClock")
         .unwrap();
     let mut poll_builder = exact_plan::builder::PlanBuilder::from_plan(poll_plan);
-    poll_builder.set_resource_initial(
-        exact_plan::generated::ResourcesId(0),
-        &exact_plan::Value::record(vec![exact_plan::Value::Number(0.0)]),
-    );
-    poll_builder.set_resource_initial_args(exact_plan::generated::ResourcesId(0), &[]);
+    let reading = exact_plan::generated::ResourcesId(0);
+    poll_builder.set_resource_initial(reading, &Value::record(vec![Value::Number(0.0)]));
+    poll_builder.set_resource_initial_args(reading, &[Value::Number(0.0)]);
     poll_builder.module(
         exact_plan::generated::SourcesId(source_index as u32),
         ("fixture", "@fixture/meters"),
@@ -306,14 +420,12 @@ component App:
         "",
         r#"{"takes":[],"default":{"timestamp":0},"poll":{"option":"period","default":5},"samples":{"rate":1000}}"#,
     );
-    poll_builder.set_resource_initial(
-        exact_plan::generated::ResourcesId(0),
-        &exact_plan::Value::Record(vec![exact_plan::Value::Number(0.0)].into()),
-    );
-    poll_builder.set_resource_initial_args(exact_plan::generated::ResourcesId(0), &[]);
-    poll_builder.set_resource_reader(exact_plan::generated::ResourcesId(0), true);
-    let poll_plan = poll_builder.finish().unwrap();
+    poll_builder.set_resource_reader(reading, true);
+    let poll_plan = Plan::decode(&poll_builder.finish().unwrap().encode()).unwrap();
+    let clock = &poll_plan.resources[0];
+    assert_eq!((clock.args.len, clock.context), (1, 1));
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
+    assert_eq!(poll_adm.used.get("resources.context"), Some(&1));
     assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
     keys.extend(
         poll_adm
@@ -322,20 +434,29 @@ component App:
             .filter(|k| support::keys().any(|name| name == k.as_str()))
             .cloned(),
     );
-    // Observed: the dynamic loader's own lookup, its rows with no unit selected and
-    // its lists not. The table's inventory below is only what is expected of it.
-    let lookup = DYNAMIC.lookup::<UNREAD_ROWS>();
-    let mut classified = Admission::default();
-    for k in &keys {
-        let supported = match k.strip_prefix("opcode.") {
-            Some(name) => (DYNAMIC.opcodes)(name),
-            None => lookup(k).is_some(),
-        };
-        classified.count(k.clone(), 1, supported);
-    }
+    let refresh_src = r#"
+component App:
+  state busy = false
+  action reload:
+    busy = true
+  view:
+    scroll refresh=reload refreshing=busy height=200:
+      text "Feed"
+"#;
+    let refresh_plan = Plan::decode(&contract::compile(refresh_src).unwrap().encode()).unwrap();
+    let refresh_adm = DYNAMIC.admit(&refresh_plan).unwrap();
+    assert!(refresh_adm.missing.is_empty(), "{:?}", refresh_adm.missing);
+    keys.extend(
+        refresh_adm
+            .used
+            .keys()
+            .filter(|k| support::keys().any(|name| name == k.as_str()))
+            .cloned(),
+    );
     let mut positive = BTreeSet::new();
+    let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
+    assert!(stale.is_empty(), "stale support declarations {stale:?}");
     for key in support::keys() {
-        assert!(keys.contains(key), "stale support declaration {key}");
         assert!(
             positive.insert(key.to_owned()),
             "duplicate support declaration {key}"
@@ -354,11 +475,71 @@ component App:
             .filter(|f| exact_core_eval::calls::handler(*f).is_some())
             .map(|f| format!("stdlib.{}", f.name())),
     );
-    assert_eq!(classified.used.len(), keys.len());
-    assert_eq!(
-        classified.missing.keys().cloned().collect::<BTreeSet<_>>(),
-        keys.difference(&positive).cloned().collect()
-    );
+    let apple_keys = [
+        "handlers.event.pan",
+        "handlers.event.pancancel",
+        "style.rotate",
+        "style.rotate_axis",
+    ];
+    keys.extend(apple_keys.map(String::from));
+    for host in [
+        AdmissionHost::AppKit,
+        AdmissionHost::UIKit,
+        AdmissionHost::Portable,
+    ] {
+        let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(host);
+        let mut classified = Admission::default();
+        for k in &keys {
+            let supported = match k.strip_prefix("opcode.") {
+                Some(name) => (DYNAMIC.opcodes)(name),
+                None => lookup(k).is_some(),
+            };
+            classified.count(k.clone(), 1, supported);
+        }
+        let mut expected = positive.clone();
+        if host == AdmissionHost::UIKit {
+            expected.extend(apple_keys.map(String::from));
+            assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
+            assert!(matches!(
+                lookup("style.layout_transition"),
+                Some(Lower::Paint(_))
+            ));
+        } else {
+            if host == AdmissionHost::AppKit {
+                expected.extend(apple_keys.map(String::from));
+                assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
+                assert!(matches!(
+                    lookup("style.layout_transition"),
+                    Some(Lower::Paint(_))
+                ));
+            } else {
+                assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
+                assert!(expected.remove("style.background_image"));
+                assert!(lookup("style.background_image").is_none());
+                assert!(expected.remove("style.layout_transition"));
+                assert!(lookup("style.layout_transition").is_none());
+            }
+            assert!(expected.remove("style.press_haptic"));
+            assert!(expected.remove("style.filter"));
+        }
+        if host != AdmissionHost::AppKit {
+            assert!(expected.remove("style.caret_color"));
+        }
+        if host == AdmissionHost::Portable {
+            for edge in ["top", "right", "bottom", "left"] {
+                assert!(expected.remove(&format!("style.scroll_margin_{edge}")));
+                assert!(expected.remove(&format!("style.scroll_padding_{edge}")));
+            }
+        }
+        assert_eq!(classified.used.len(), keys.len());
+        assert_eq!(
+            classified.missing.keys().cloned().collect::<BTreeSet<_>>(),
+            keys.difference(&expected).cloned().collect(),
+            "appkit={}, uikit={}",
+            host == AdmissionHost::AppKit,
+            host == AdmissionHost::UIKit
+        );
+    }
 }
 
 #[test]
@@ -521,7 +702,10 @@ fn decimal_percent_parses_exact_basis_points_and_admits() {
 #[test]
 fn each_schema_property_reaches_its_wire_disposition() {
     use exact_core::scene_delta::columns::Kind;
-    let mut p = hello();
+    let mut plain = hello();
+    // Native admission checks both the command word and its target.
+    let mut command =
+        contract::compile("component App:\n  view:\n    text \"close\" id=\"close\"").unwrap();
     let check = |plan: &Plan, id, name: &str, lookup: fn(&str) -> Option<Lower>| {
         let key = format!("prop.{name}");
         let report = inspect(plan, lookup, &mut code::Scan::default(), DYNAMIC).unwrap();
@@ -533,9 +717,14 @@ fn each_schema_property_reaches_its_wire_disposition() {
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
     let (mut carried, mut refused) = (0, vec![]);
-    for row in schema["props"].as_array().unwrap() {
+    let props = schema["props"].as_array().unwrap();
+    for row in props {
         let id = u16::try_from(row["id"].as_u64().unwrap()).unwrap();
         let name = row["name"].as_str().unwrap();
+        let p = match name {
+            "command" | "commandfor" => &mut command,
+            _ => &mut plain,
+        };
         p.bindings.to_mut()[0].id = id;
         let wire = Plan::decode(&p.encode()).unwrap();
         assert!(check(&wire, id, name, support::lookup), "{name}");
@@ -548,11 +737,8 @@ fn each_schema_property_reaches_its_wire_disposition() {
                     Kind::Int => "int",
                     Kind::Float => "float",
                 };
-                assert_eq!(
-                    (column, named),
-                    (id, row["kind"].as_str().unwrap()),
-                    "{name}"
-                );
+                let expected = (id, row["kind"].as_str().unwrap());
+                assert_eq!((column, named), expected, "{name}");
                 assert_eq!(crate::carried_kind(id), Some(kind), "{name}");
                 carried += 1;
             }
@@ -560,13 +746,9 @@ fn each_schema_property_reaches_its_wire_disposition() {
             None => refused.push(name),
         }
         if name == "accessibilityRole" {
-            assert!(!check(&wire, id, name, |key| {
-                if key == "prop.accessibilityRole" {
-                    None
-                } else {
-                    support::lookup(key)
-                }
-            }));
+            let omit_role =
+                |key: &str| support::lookup(key).filter(|_| key != "prop.accessibilityRole");
+            assert!(!check(&wire, id, name, omit_role));
         }
     }
     // Every refused property is named with its reason in the awaited record, by its own
@@ -581,7 +763,7 @@ fn each_schema_property_reaches_its_wire_disposition() {
     }
     assert_eq!(
         carried + refused.len() + 16,
-        306 - usize::from(catalog::IMAGE_NODES)
+        props.len() - usize::from(catalog::IMAGE_NODES)
     );
 }
 
@@ -742,4 +924,20 @@ fn catalog_roles_match_scene_role_ordinals() {
             .iter()
             .all(|(n, _)| *n != "image" && *n != "img"));
     }
+}
+
+#[test]
+fn spellcheck_selects_the_native_field_reader() {
+    let readers = |attr| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state draft = \"\"\n  view:\n    input bind=draft aria-label=\"Draft\" {attr}\n"
+        ))
+        .unwrap();
+        native_tables::selection_for_native(&plan, false)
+    };
+    let default = readers("");
+    let field = readers(r#"autocorrect="off""#);
+    assert_ne!(default, field);
+    assert_eq!(readers("spellcheck=false"), field);
+    assert_eq!(readers(r#"spellcheck="true""#), field);
 }

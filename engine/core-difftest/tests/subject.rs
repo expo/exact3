@@ -383,6 +383,15 @@ fn turns() -> Vec<(String, String, Disposition)> {
         .collect()
 }
 
+// Parallel comparisons share Lake's build directory.
+fn build_oracle() {
+    static BUILD: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    BUILD
+        .get_or_init(|| leanrun::build_targets(&["Contract.Observe", "Contract.OracleText"]))
+        .as_ref()
+        .unwrap();
+}
+
 /// The reference's observation followed by every text node of each step's
 /// view in preorder: what the core publishes, not only what carries a testId.
 fn lean_module(cases: &[&leanrun::LeanCase]) -> String {
@@ -537,7 +546,7 @@ fn compare_programs() {
         !pending.is_empty(),
         "no program reached the semantics comparison"
     );
-    leanrun::build_targets(&["Contract.Observe", "Contract.OracleText"]).unwrap();
+    build_oracle();
     for chunk in pending.chunks(16) {
         let terms: Vec<_> = chunk.iter().map(|p| &p.1.lean).collect();
         for ((at, p), answer) in chunk.iter().zip(reference(&terms, "core")) {
@@ -596,7 +605,7 @@ fn seeded_observation() {
     .enumerate()
     .map(|(i, (family, s))| prepare(family, s, i).unwrap())
     .collect();
-    leanrun::build_targets(&["Contract.Observe", "Contract.OracleText"]).unwrap();
+    build_oracle();
     let terms: Vec<_> = pending.iter().map(|p| &p.lean).collect();
     let answers = reference(&terms, "core-seeds");
     let (hello, tap, refusing) = (
@@ -780,7 +789,7 @@ fn a_direct_action_matches_lean_after_commit_and_after_refusal() {
         observed
     };
     let module=format!("import Contract.Observe\nopen Contract\n{}\ndef main : IO Unit := do\n  let (c, _) := boot p0 {{}}\n  let (d, o) := runAction p0 {{}} c \"change\" [.str \"!\"] []\n  for l in Observe.lines p0 \"action\" d o 0 do IO.println l\n  let (e, r) := runAction p0 {{}} d \"change\" [.bool true] []\n  for l in Observe.lines p0 \"action\" e r 0 do IO.println l\n",prepared.program);
-    leanrun::build_targets(&["Contract.Observe"]).unwrap();
+    build_oracle();
     let reference = leanrun::run_module(&module, &diff::work_dir(), "core-action").unwrap();
     assert_eq!(first_difference(&observe_action("!"), &reference), None);
     let diff = first_difference(&observe_action("?"), &reference).unwrap();
@@ -843,7 +852,7 @@ fn switching_arms_reordering_and_repeating_keys_match_lean_turns() {
             let next = i + 1;
             writeln!(module,"  let (c{next}, o) := runAction p0 {{}} c{i} \"{action}\" [] []\n  for l in Observe.lines p0 \"action\" c{next} o 0 do IO.println l").unwrap();
         }
-        leanrun::build_targets(&["Contract.Observe"]).unwrap();
+        build_oracle();
         let expected =
             leanrun::run_module(&module, &diff::work_dir(), &format!("core-{name}")).unwrap();
         assert_eq!(first_difference(&observed, &expected), None, "{name}");
@@ -999,7 +1008,7 @@ fn native_field_handlers_and_missing_handlers_match_lean_dispatch() {
             observe::publish_now(&mut core, &mut mirror);
             observe::state(&p, &core, &mirror, &mut 0, None, &mut subject).unwrap();
         }
-        leanrun::build_targets(&["Contract.Observe"]).unwrap();
+        build_oracle();
         let expected =
             leanrun::run_module(&module, &diff::work_dir(), &format!("core-field-{name}")).unwrap();
         assert!(
@@ -1027,6 +1036,7 @@ fn review_mirror_reads_typography_and_pointer_events_before_the_next_row() {
       text "spaced" letter-spacing=2 testId="spaced"
       text "quiet" pointer-events="none" testId="quiet"
       text "both" letter-spacing=2 pointer-events="none" testId="both"
+      scroll height=60 scrollbar-width="none" pointer-events="none" testId="scroll"
       text "next" testId="next"
 "#,
     )
@@ -1045,10 +1055,11 @@ fn review_mirror_reads_typography_and_pointer_events_before_the_next_row() {
     let order = mirror.preorder().unwrap();
     assert_eq!(
         order.iter().map(|n| n.1).collect::<Vec<_>>(),
-        ["", "spaced", "quiet", "both", "next"]
+        ["", "spaced", "quiet", "both", "", "next"]
     );
     assert_eq!(mirror.test_id(order[1].0), Some("spaced"));
     assert_eq!(mirror.test_id(order[2].0), Some("quiet"));
     assert_eq!(mirror.test_id(order[3].0), Some("both"));
-    assert_eq!(mirror.test_id(order[4].0), Some("next"));
+    assert_eq!(mirror.test_id(order[4].0), Some("scroll"));
+    assert_eq!(mirror.test_id(order[5].0), Some("next"));
 }

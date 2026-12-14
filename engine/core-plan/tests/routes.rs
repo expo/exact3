@@ -205,3 +205,55 @@ fn every_entry_of_a_router_value_passes_the_products_check() {
     }
     println!("ROUTER entries checked: {}", ENTRIES.len());
 }
+
+#[test]
+fn route_font_size_checks_closed_alternatives_for_named_text_styles() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{
+        guard_calls, names_text_style, Links, StyleColumn, StyleUnit, GUARD_CALLS,
+    };
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            bind: Some(exact_core_plan::bind_guarded_style),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = include_str!("fixtures/route-font.contract");
+    let cap = r#""min(-exact-body, 19px)""#;
+    let inspect = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let missing = CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(&plan)
+            .unwrap()
+            .missing;
+        let named = plan
+            .bindings
+            .iter()
+            .any(|b| names_text_style(&plan, &b, DYNAMIC));
+        (missing, guard_calls(&plan), named)
+    };
+    assert_eq!(inspect(source), (Default::default(), GUARD_CALLS, true));
+    assert_eq!(
+        inspect(&source.replace(cap, r#""18px""#)),
+        (Default::default(), GUARD_CALLS, false)
+    );
+    for seed in [
+        source.replace(cap, "top(nav).name"),
+        source.replace(
+            r#"top(nav).name == "home""#,
+            r#"top(nav).name.endsWith("e")"#,
+        ),
+    ] {
+        let (missing, calls, named) = inspect(&seed);
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+        assert_eq!(calls, 0, "{seed}");
+        assert!(!named, "{seed}");
+    }
+}

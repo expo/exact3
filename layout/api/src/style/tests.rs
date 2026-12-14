@@ -1,6 +1,124 @@
 use super::*;
 
 #[test]
+fn box_changes_read_each_new_set_of_dimensions_once() {
+    use alloc::rc::Rc;
+
+    let fixed = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Px(120.), LengthValue::Auto],
+        ..Default::default()
+    };
+    for local in [false, true] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle::default());
+        let mut crossed = Vec::new();
+        let k = tree.insert(Some(root), fixed.clone());
+        assert_eq!(tree.calc.box_scans.get(), 2);
+        assert!(tree.hints(k).node_fixed_px_inline());
+        let mut work = Vec::new();
+        for width in [0, 90, 0, 120] {
+            let mut next = fixed.clone();
+            next.size[0] = if width == 0 {
+                LengthValue::Percent(0.5)
+            } else {
+                LengthValue::Px(width as f32)
+            };
+            let measured = width == 0 || width == 90;
+            let source = measured.then(|| {
+                Rc::new(crate::LeafMetrics::fixed([LayoutUnit::ZERO; 2]))
+                    as Rc<dyn crate::MeasureLeaf>
+            });
+            let before = tree.calc.box_scans.get();
+            if local {
+                tree.replace_measured_leaf_local(k, source);
+            } else {
+                tree.set_measured_leaf(k, tree.epoch(k), source).unwrap();
+            }
+            if measured {
+                assert_eq!(tree.hints(k).node_flags, 0);
+                assert_eq!(
+                    before,
+                    tree.calc.box_scans.get(),
+                    "installing a measurement"
+                );
+            }
+            let before = tree.calc.box_scans.get();
+            if local {
+                tree.set_style_local(k, next, &mut crossed);
+            } else {
+                tree.set_style(k, next);
+            }
+            work.push(tree.calc.box_scans.get() - before);
+            assert_eq!(
+                tree.hints(k).node_fixed_px_inline(),
+                !measured && width != 0
+            );
+            assert_eq!(tree.deps(k).percentage, [u64::from(width == 0), 0]);
+            assert_eq!(tree.deps(k).available_block, u64::from(measured));
+            assert_eq!(tree.deps(root), tree.deps(k));
+        }
+        assert_eq!(work, [1; 4]);
+    }
+}
+
+#[test]
+fn restyling_keeps_child_and_text_reads_separate_through_rollback() {
+    let mut tree = SimpleTree::default();
+    let mut fixed = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Px(80.), LengthValue::Auto],
+        ..Default::default()
+    };
+    let root = tree.insert(None, fixed.clone());
+    let label = tree.insert(Some(root), fixed.clone());
+    let mut text = TextStyle::default();
+    text.properties_mut().indent.amount = LengthValue::Percent(0.25);
+    tree.set_text_style(label, text);
+    let image = tree.insert(Some(root), fixed.clone());
+    let source = alloc::rc::Rc::new(crate::LeafMetrics::fixed([LayoutUnit::ZERO; 2]));
+    tree.set_measured_leaf(image, tree.epoch(image), Some(source))
+        .unwrap();
+    assert_eq!(tree.deps(root).percentage, [1, 0]);
+    assert!(tree.hints(root).node_fixed_px_inline());
+    assert!(!tree.hints(label).node_fixed_px_inline());
+    assert!(!tree.hints(image).node_fixed_px_inline());
+
+    let mut job = crate::LayoutReleases::default().into_job(
+        1,
+        1,
+        tree,
+        crate::SolverRegistry::new(|_, _| unreachable!()),
+    );
+    let before = job.state_text();
+    let mut relative = fixed.clone();
+    relative.size = [LengthValue::Percent(0.5); 2];
+    fixed.size[0] = LengthValue::Px(96.);
+    for _ in 0..2 {
+        job.begin_txn();
+        for k in [root, label, image] {
+            job.txn_set_style(k, relative.clone());
+        }
+        assert_eq!(job.tree().deps(root).percentage, [4, 3]);
+        assert_eq!(job.tree().deps(root).available_block, 4);
+        assert!(!job.tree().hints(root).node_no_own_inline_basis());
+        for k in [image, label, root] {
+            job.txn_set_style(k, fixed.clone());
+        }
+        assert_eq!(job.tree().deps(root).percentage, [1, 0]);
+        assert_eq!(job.tree().deps(root).available_block, 1);
+        assert!(job.tree().hints(root).node_fixed_px_inline());
+        assert!(!job.tree().hints(label).node_fixed_px_inline());
+        job.txn_set_leaf(image, None);
+        assert!(job.tree().hints(image).node_fixed_px_inline());
+        assert_eq!(job.tree().deps(root).available_block, 0);
+        while job.rollback_txn(&mut crate::Budget::new(1)).is_none() {}
+        assert_eq!(job.state_text(), before);
+        assert!(!job.tree().hints(image).node_fixed_px_inline());
+    }
+}
+
+#[test]
 fn box_children_restarts_a_text_scan_after_replacement() {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, BoxStyle::default());

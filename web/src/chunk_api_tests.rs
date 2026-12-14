@@ -121,7 +121,14 @@ fn a_policy_names_every_inline_script_of_the_finished_document_and_nothing_else(
     // A script added after the boot is named too: a policy taken before it was would
     // block it.
     let files = BTreeMap::from([("a.html".to_string(), html.as_bytes().to_vec())]);
-    let policy = policies(&["a.html".into()], &files, &Default::default(), false).unwrap();
+    let policy = policies(
+        &["a.html".into()],
+        &files,
+        &Default::default(),
+        false,
+        false,
+    )
+    .unwrap();
     for script in found {
         let digest = inline_digest(script.as_bytes());
         assert!(

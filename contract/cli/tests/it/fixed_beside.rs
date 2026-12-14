@@ -77,3 +77,24 @@ fn a_list_in_a_row_beside_another_box_is_named() {
     let floating = route("row flex=1 min-height=0\n  list flex=1 min-height=0\n    text \"row\"\n  button press=go position=\"absolute\" bottom=8 right=8\n    text \"Up\"");
     assert_eq!(warnings(&floating), []);
 }
+
+#[test]
+fn metadata_neither_stops_a_list_nor_hides_a_real_obstruction() {
+    for body in [
+        format!("{LIST}\nhead title=q"),
+        format!("row flex=1 min-height=0\n  list flex=1 min-height=0\n    text \"Places\"\n  head title=q"),
+        format!("{LIST}\nrow\n  head title=q\n  button press=go\n    text \"Send\""),
+    ] {
+        assert_eq!(warnings(&route(&body)), [], "{body}");
+    }
+    let source = route(&format!("{LIST}\ntext \"Count\"")).replace(
+        "          header",
+        "          head title=q\n          head description=\"Inbox\"\n          header",
+    );
+    assert_eq!(warnings(&source), [(ID.into(), 20)]);
+    let two = source.replace(
+        "            text \"Inbox\"",
+        "            text \"More\" role=\"heading\" aria-level=1\n            text \"Inbox\"",
+    );
+    assert!(warned(&two).contains(&("lower-header-no-bar".into(), 16)));
+}

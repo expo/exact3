@@ -1,6 +1,5 @@
 //! The development envelope retains intent before a compatible binding disappears.
-use super::SourceMap;
-use contract_syntax::Span;
+use super::{selection_sites::LineStarts, SourceMap};
 use serde_json::{json, Value};
 impl SourceMap {
     /// Omitted row records retained by lowering, before envelope construction.
@@ -9,7 +8,7 @@ impl SourceMap {
         self.sites.nodes.iter().map(|site| site.omitted.len()).sum()
     }
 
-    pub(super) fn omitted_sites(&self) -> Result<Value, String> {
+    pub(super) fn omitted_sites(&self, lines: &mut LineStarts) -> Result<Value, String> {
         let mut records = serde_json::Map::new();
         let mut designs = vec![];
         for (source, text) in self.sources.texts.iter().enumerate() {
@@ -60,20 +59,10 @@ impl SourceMap {
                             records.insert(key, json!({"refused":format!("dial-provenance.kind: omitted `{name}` is not a colour; query an omitted colour, or rebuild after length provenance is supported")}));
                             continue;
                         }
-                        let range = |line: u32, col: u32| {
-                            self.selection_range(Span::at(
-                                line,
-                                col,
-                                self.sources.texts[*source]
-                                    .lines()
-                                    .nth(line as usize - 1)
-                                    .ok_or("missing omitted declaration")?
-                                    .len() as u32
-                                    + 1,
-                                *source as u32,
-                            ))
-                        };
-                        json!({"token":name,"applying":self.selection_range(*applying)?,
+                        let applying = self.selection_range(*applying, lines)?;
+                        let mut range =
+                            |line, col| self.declaration_range(*source, line, col, lines);
+                        json!({"token":name,"applying":applying,
                             "alias":range(token.name.line,token.name.col)?,"dial":dial.name.value,
                             "declaration":range(dial.name.line,dial.name.col)?,"kind":dial.kind.name(),"value":"inherit"})
                     } else {

@@ -3,24 +3,46 @@
 //! runner.
 use exact_data_seam::Value;
 use exact_engine_api::Reply;
-use exact_engine_carrier::{built, Answered, Asked, Carrier, Heard};
-use std::path::{Path, PathBuf};
+use exact_engine_carrier::{built, built_drawing_in, Answered, Asked, Carrier, Heard};
+use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-fn app() -> PathBuf {
-    let dir = PathBuf::from(format!("/tmp/exact-carrier-built-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain/data");
-    std::os::unix::fs::symlink(data.canonicalize().unwrap(), dir.join("data")).unwrap();
-    dir
+fn caltrain_app(app: &Path) {
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let data = app.join("data");
+    fs::create_dir_all(data.join("src")).unwrap();
+    let fixture = tree.join("apps/caltrain/data/src");
+    for entry in fs::read_dir(fixture).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), data.join("src").join(entry.file_name())).unwrap();
+    }
+    let seam = toml::Value::try_from(tree.join("data/seam")).unwrap();
+    fs::write(
+        data.join("Cargo.toml"),
+        format!(
+            r#"[package]
+name = "caltrain-data"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+exact-data-seam = {{ path = {seam} }}
+"#
+        ),
+    )
+    .unwrap();
 }
 
 #[test]
 #[ignore = "hourly: a cold build of the runner"]
 fn caltrains_carrier_builds_once_and_answers() {
-    let app = app();
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("Caltrain app");
+    caltrain_app(&app);
     let cold = Instant::now();
     let exe = built(&app).unwrap();
     let cold = cold.elapsed();
@@ -45,17 +67,37 @@ fn caltrains_carrier_builds_once_and_answers() {
     let heard = heard.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(heard, Heard::Answered(answered));
     drop(carrier);
-    let _ = std::fs::remove_dir_all(&app);
+}
+
+#[test]
+#[ignore = "hourly: a cold build of the drawing worker"]
+fn a_private_worker_reads_caltrain_drawers_and_reuses_its_executable() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("Caltrain source");
+    let target = dir.path().join("Private build");
+    caltrain_app(&app);
+    let worker = built_drawing_in(&app, &target).unwrap();
+    assert!(worker.starts_with(&target));
+    let output = Command::new(&worker).arg("--drawers").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let drawers: Vec<(String, usize)> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(drawers, [("map".into(), 5)]);
+    assert_eq!(built_drawing_in(&app, &target).unwrap(), worker);
+    assert!(!app.join(".exact").exists());
 }
 
 #[test]
 fn an_app_without_a_data_crate_is_refused_with_the_fix() {
-    let dir = PathBuf::from(format!("/tmp/exact-carrier-none-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let refused = built(&dir).unwrap_err();
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = tempfile::tempdir().unwrap();
+    let refused = built(dir.path()).unwrap_err();
     assert!(
-        refused.contains("data/Cargo.toml") && refused.contains("impl DataSource for"),
+        refused.contains(
+            &dir.path()
+                .join("data")
+                .join("Cargo.toml")
+                .display()
+                .to_string()
+        ) && refused.contains("impl DataSource for"),
         "{refused}"
     );
 }

@@ -143,6 +143,14 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
     }
     let two = route("  text \"A\" role=\"heading\" aria-level=1\n  text \"B\" role=\"heading\" aria-level=2\n  image \"symbol:heart\"");
     assert_eq!(warned(&two), [(NO_BAR.to_string(), 11)]);
+    let conditional = two.replace(
+        "image \"symbol:heart\"",
+        "if q != \"\"\n              head title=q",
+    );
+    assert_ne!(conditional, two);
+    assert_eq!(warned(&conditional), [(NO_BAR.to_string(), 11)]);
+    let mixed = conditional.replace("head title=q", "text q");
+    assert_eq!(warned(&mixed), []);
     let (_, warnings) = contract::compile_warned(&two);
     assert!(
         warnings[0].message.contains("holds 2 headings")
@@ -234,6 +242,7 @@ fn a_back_control_the_bar_stands_for_or_a_route_with_no_bar_is_not_warned() {
         // In the route's first `header`, which is the bar: UIKit's Back
         // button stands for it, and it is not drawn.
         (NAMED, "", in_header.clone()),
+        (NAMED, "", format!("head title=\"History\"\n{in_header}")),
         // The route says it has no bar: its own Back is the only one.
         (NAMED, "navigationBar=\"none\"", BACK.to_string()),
         // A sheet is the first route of its own stack: no system Back.
@@ -780,6 +789,30 @@ fn a_symbol_by_another_spelling_than_its_role_is_named_with_the_role() {
 const LEVEL: &str = "lower-level-without-heading";
 
 #[test]
+fn a_heading_edit_keeps_the_level_in_both_attribute_spellings() {
+    for element in [
+        r#"text "Café (aria-level)" aria-level=2"#,
+        r#"text("Title", aria-level=2)"#,
+        "text(\"Title\", // heading level\n      aria-level=2)",
+        "text(\"Title // literal\", // note\n      // more\n      aria-level=2)",
+    ] {
+        let mut src = format!("component App:\n  view:\n    {element}\n");
+        let (_, warnings) = contract::compile_warned(&src);
+        let level = warnings.iter().find(|w| w.id == LEVEL).unwrap();
+        let fixes = contract::edits::fixes_for_error(level, "app.contract", &src);
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(
+            fixes[0].applicability,
+            contract::edits::FixApplicability::PossiblyWrong
+        );
+        let edit = &fixes[0].files[0].replacements[0];
+        assert!(src[edit.start..].starts_with("aria-level="));
+        src.replace_range(edit.start..edit.end, &edit.text);
+        assert!(warned(&src).is_empty(), "{src}");
+    }
+}
+
+#[test]
 fn a_level_with_no_heading_role_is_named_with_its_repair() {
     // LLP 1115.000 D12.5: `aria-level` alone is not a heading. No host tells
     // a screen reader it is one, it gets no heading style, and the iOS bar
@@ -1287,6 +1320,8 @@ fn a_header_a_box_below_its_route_is_named_with_the_repair() {
     };
     let nested = src("column flex=1", "");
     assert_eq!(warned(&nested), [(NESTED.to_string(), 12)]);
+    let with_head = src("column flex=1\n      head title=\"Home\"", "");
+    assert_eq!(warned(&with_head), [(NESTED.to_string(), 13)]);
     let (_, warnings) = contract::compile_warned(&nested);
     assert!(
         warnings[0].message.contains("inside the `column` that is")

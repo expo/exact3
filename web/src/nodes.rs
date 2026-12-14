@@ -66,7 +66,7 @@ pub(crate) const fn disposition(kind: NodeType) -> Disposition {
         Head => Element("template", HTML),
         NativeView => Behaviour("a native module needs its own web implementation"),
         Canvas => Behaviour("a drawing surface needs its renderer and lifecycle"),
-        WebView => NotYet("an embedded document needs its navigation and message policy"),
+        WebView => Element("iframe", HTML),
         Video => Element("video", HTML),
     }
 }
@@ -112,7 +112,11 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
     }
 }
 
-pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), String> {
+pub(crate) fn element<'a>(
+    plan: &exact_plan::Plan,
+    kind: NodeType,
+    props: &'a PropList,
+) -> Result<(&'a str, &'static str), String> {
     super::props::editor_scope(kind == NodeType::Control, props.contains(PropId::Editable))?;
     let Disposition::Element(tag, ns) = disposition(kind) else {
         let why = match disposition(kind) {
@@ -121,13 +125,12 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), 
         };
         return Err(format!("{kind:?} projection: {why}"));
     };
-    if kind == NodeType::Image
-        && props
-            .str(PropId::ImageSource)
-            .is_some_and(|s| s.starts_with("symbol:"))
-    {
-        super::props::symbol(props.str(PropId::ImageSource).unwrap())?;
-        return Ok(("svg", SVG));
+    if kind == NodeType::Image {
+        let source = props.str(PropId::ImageSource).unwrap_or_default();
+        if source.starts_with("symbol:") {
+            super::props::symbol(plan, source)?;
+            return Ok(("svg", SVG));
+        }
     }
     if kind == NodeType::Control {
         let control =
@@ -288,6 +291,23 @@ pub(crate) fn turns(plan: &crate::plan::Plan) -> bool {
         || !plan.timers.is_empty()
         || !plan.mutations.is_empty()
         || (crate::routes::enabled(plan) && crate::routes::stateful(plan))
+}
+
+pub(crate) fn input_attributes(
+    plan: &crate::plan::Plan,
+    id: exact_plan::NodesId,
+    tag: &str,
+    mut emit: impl FnMut(&str, &str),
+) {
+    if tag == "iframe" {
+        emit("referrerpolicy", "no-referrer");
+    } else if tag == "exact-preview" && plan.node(id).node_type == NodeType::WebView as u8 {
+        emit("data-exact-preview", "");
+    }
+    crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
+    if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
+        emit(name, "");
+    }
 }
 
 /// A text field that writes: a reader receives its edits, or a turn can change
@@ -512,6 +532,14 @@ pub(crate) fn plan_element(
     plan: &crate::plan::Plan,
     node: &exact_plan::NodesRow,
 ) -> Result<(String, &'static str), String> {
+    plan_element_in(plan, node, None)
+}
+
+pub(crate) fn plan_element_in(
+    plan: &crate::plan::Plan,
+    node: &exact_plan::NodesRow,
+    scope: Option<&crate::expr::Scope>,
+) -> Result<(String, &'static str), String> {
     super::props::editor_scope(
         node.node_type == NodeType::Control as u8,
         node.bindings.iter().any(|id| {
@@ -531,14 +559,31 @@ pub(crate) fn plan_element(
             props.set(id, "".into());
         }
         if id == PropId::ImageSource {
+            let mut symbol = None;
             if let Ok(crate::lowering::Body {
                 value: crate::lowering::Expr::Text(value),
                 ..
             }) = crate::lowering::lower(plan, b.expr)
             {
-                if value.starts_with("symbol:") {
-                    props.set(id, value.into());
+                symbol = value.starts_with("symbol:").then_some(value);
+            } else if let Some(scope) = scope {
+                let mut other_source = false;
+                let choices = crate::expr::finite(plan, b.expr, scope, &mut |value| {
+                    if let Some(name) = value.as_str().filter(|s| s.starts_with("symbol:")) {
+                        symbol.get_or_insert_with(|| name.to_owned());
+                    } else {
+                        other_source = true;
+                    }
+                    Ok(String::new())
+                });
+                if symbol.is_some() && (choices.is_err() || other_source) {
+                    return Err(
+                        "Use separate image nodes for symbol and browser URL sources".into(),
+                    );
                 }
+            }
+            if let Some(source) = symbol {
+                props.set(id, source.into());
             }
         }
         if matches!(id, PropId::Type | PropId::SemanticTag) {
@@ -572,6 +617,9 @@ pub(crate) fn plan_element(
     {
         return Err(super::props::RASTER_TINT.into());
     }
+    if crate::preview::managed(plan, node) {
+        return Ok(("exact-preview".into(), HTML));
+    }
     if let Some(custom_tag) = plan.facts.modules.view_tag(plan, node) {
         return Ok((custom_tag.into(), HTML));
     }
@@ -580,7 +628,7 @@ pub(crate) fn plan_element(
     } else {
         kind
     };
-    let (tag, ns) = element(kind, &props)?;
+    let (tag, ns) = element(plan, kind, &props)?;
     Ok((tag.into(), if ns == SVG { SVG } else { HTML }))
 }
 

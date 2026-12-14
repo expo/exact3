@@ -1,0 +1,69 @@
+use super::*;
+
+#[test]
+fn repeated_names_follow_the_count_before_collapse() {
+    let mut style = source(vec![length(10.), length(10.)], vec![]);
+    style.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+        at: 1,
+        tracks: vec![length(10.), length(20.)],
+        fit: true,
+    });
+    style.gap[0] = LengthValue::Px(5.);
+    let template = "10px [a] repeat(auto-fit, [a] 10px [b c] 20px [a]) repeat(1, [a] 10px [tail])";
+    for (width, copies) in [(0, 1), (104, 1), (105, 2), (145, 3)] {
+        let kind = QuestionKind::Layout(ConstraintSpace {
+            fixed: [Some((px(width), Definite(true))), None],
+            ..Default::default()
+        });
+        let count = auto_repeat_count(&style, 0, &kind, &CalcTable::default()).unwrap();
+        assert_eq!(count, copies);
+        let (sizes, names) = GridLineNames::split_repeated_template(template, count).unwrap();
+        assert_eq!(sizes, "10px repeat(auto-fit, 10px 20px) repeat(1, 10px)");
+        let last = 2 * copies as i32 + 2;
+        assert_eq!(names.resolve("tail"), Ok(GridLine::Line(last + 1)));
+        assert_eq!(
+            names.resolve_nth("c", -1, 0, false),
+            Ok(GridLine::Line(last - 1))
+        );
+        assert_eq!(
+            names.resolve_nth("a", copies as i32 + 1, 0, false),
+            Ok(GridLine::Line(last))
+        );
+        assert_eq!(
+            names.resolve_nth("a", copies as i32 + 2, 0, true),
+            Ok(GridLine::Line(last + 2))
+        );
+        assert_eq!(
+            names.resolve_pair(["-2", "span b"], 0, true),
+            Ok([GridLine::Line(-2), GridLine::Span(2)])
+        );
+    }
+}
+
+#[test]
+fn repeat_names_reject_unbounded_or_nested_groups() {
+    for template in [
+        "repeat(0, [x] 1px)",
+        "repeat(4096, [x] 1px) 1px",
+        "repeat(auto-fit, [x] 1px) repeat(auto-fill, 1px)",
+        "repeat(auto-fill, [x])",
+        "repeat(2, repeat(2, [x] 1px))",
+        "repeat(auto-fit, [span] 1px)",
+        "repeat(2, [SpAn] 1px)",
+        "repeat(2, [-] 1px)",
+        "repeat(2, [-1] 1px)",
+        "repeat(2, [default] 1px)",
+        "repeat(2, [x] [y] 1px)",
+        "repeat(2, minmax(1px, [x] 2px))",
+    ] {
+        assert_eq!(
+            GridLineNames::split_repeated_template(template, 2).unwrap_err(),
+            "grid-line",
+            "{template}"
+        );
+    }
+    let auto = "repeat(auto-fit, 1px [x])";
+    for copies in [0, MAX_GRID_TRACKS + 1, usize::MAX] {
+        assert!(GridLineNames::split_repeated_template(auto, copies).is_err());
+    }
+}

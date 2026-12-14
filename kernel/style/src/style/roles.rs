@@ -41,12 +41,12 @@ fn role_flat(text: &str) -> Option<u8> {
         .position(|r| match exact {
             // A CSS colour the browser draws in the accent is written under
             // its own name, `var(--exact-linktext, …)`, and only so.
-            Some(name) if is_css_system(r) => {
-                var.is_some() && web_accent(r) && r.name.eq_ignore_ascii_case(name)
+            Some(name) => {
+                r.name.eq_ignore_ascii_case(name)
+                    && (!is_css_system(r) || (var.is_some() && web_accent(r)))
             }
-            Some(name) => r.name.eq_ignore_ascii_case(name),
             None => {
-                (is_css_system(r) && r.name.eq_ignore_ascii_case(text))
+                (r.name.eq_ignore_ascii_case(text) && is_css_system(r))
                     || (!r.alias.is_empty() && r.alias.eq_ignore_ascii_case(text))
             }
         })

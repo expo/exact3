@@ -1,0 +1,28 @@
+{
+  "Version": 1.0,
+  "Pattern": [
+    {
+      "Event": {
+        "Time": 0,
+        "EventType": "HapticTransient",
+        "EventParameters": [
+          { "ParameterID": "HapticIntensity", "ParameterValue": 0.85 },
+          { "ParameterID": "HapticSharpness", "ParameterValue": 0.9 }
+        ]
+      }
+    },
+    {
+      "Event": {
+        "Time": 0.018,
+        "EventType": "HapticContinuous",
+        "EventDuration": 0.05,
+        "EventParameters": [
+          { "ParameterID": "HapticIntensity", "ParameterValue": 0.28 },
+          { "ParameterID": "HapticSharpness", "ParameterValue": 0.2 },
+          { "ParameterID": "Sustained", "ParameterValue": 0 },
+          { "ParameterID": "DecayTime", "ParameterValue": 0.04 }
+        ]
+      }
+    }
+  ]
+}

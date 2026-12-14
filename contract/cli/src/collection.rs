@@ -64,8 +64,26 @@ pub(crate) fn ported_in(
     capture: CaptureSites,
     target: Option<&str>,
 ) -> Result<PortCompiled, Vec<CompileError>> {
-    let (lowered, map) =
-        lowered::compile_publication_in(cx, path, None, capture, true, target, None, None)?;
+    compile_in(cx, path, capture, true, target)
+}
+
+pub(crate) fn compile_in(
+    cx: &mut crate::cx::CompileCx<'_>,
+    path: &Path,
+    capture: CaptureSites,
+    collection_port: bool,
+    target: Option<&str>,
+) -> Result<PortCompiled, Vec<CompileError>> {
+    let (lowered, map) = lowered::compile_publication_in(
+        cx,
+        path,
+        None,
+        capture,
+        collection_port,
+        target,
+        None,
+        None,
+    )?;
     let map = map.expect("a mapped compile has a map");
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),

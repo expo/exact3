@@ -57,8 +57,10 @@ pub struct SourceLinks {
     pub(crate) viewport: Option<exact_core_data::viewport::Project>,
     pub(crate) terminal_surface: Option<exact_core_data::terminal_surface::Project>,
     pub(crate) host_facts: Option<exact_core_data::host_facts::Project>,
+    page: bool,
     pub(crate) accounts: bool,
     pub(crate) members: bool,
+    pub(crate) paginated: bool,
     pub(crate) lower: exact_core_data::DataLink,
     pub(crate) sends: bool,
     pub(crate) calls: bool,
@@ -87,9 +89,33 @@ impl SourceLinks {
     /// `exactActivities`, `exactSurface`) and activity mutations.
     pub const fn with_host_facts(&self) -> Self {
         Self {
-            host_facts: Some(exact_core_data::host_facts::project),
+            host_facts: Some(if self.page {
+                exact_core_data::host_facts::project_with_page
+            } else {
+                exact_core_data::host_facts::project
+            }),
             ..*self
         }
+    }
+
+    /// Link the page projector independently of time, delivery, activities and surfaces.
+    pub const fn with_page(&self) -> Self {
+        if self.page {
+            return *self;
+        }
+        Self {
+            page: true,
+            host_facts: Some(if self.host_facts.is_some() {
+                exact_core_data::host_facts::project_with_page
+            } else {
+                exact_core_data::host_facts::project_page
+            }),
+            ..*self
+        }
+    }
+
+    pub const fn reads_page(&self) -> bool {
+        self.page
     }
 
     /// Select account partition sources (`exactAccount`, `exactSignIn`, `exactSignOut`)
@@ -106,6 +132,7 @@ impl SourceLinks {
         Self {
             members: true,
             lower: match (self.sends, self.calls) {
+                _ if self.paginated => exact_core_data::paginated(self.sends, self.calls, true),
                 (false, _) => exact_core_data::MEMBER_READS,
                 (true, true) => exact_core_data::MEMBER_SOURCES,
                 (true, false) => exact_core_data::MEMBER_HTTP_SENDS,
@@ -113,6 +140,15 @@ impl SourceLinks {
             ..*self
         }
     }
+    /// Link cursor requests only when the plan selects the pagination table.
+    pub const fn with_pages(&self) -> Self {
+        Self {
+            paginated: true,
+            lower: exact_core_data::paginated(self.sends, self.calls, self.members),
+            ..*self
+        }
+    }
+
     pub const fn has_schedule(&self) -> bool {
         self.schedule
     }
@@ -122,8 +158,10 @@ pub const READS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
     host_facts: None,
+    page: false,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
@@ -133,8 +171,10 @@ pub const CALL_SENDS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
     host_facts: None,
+    page: false,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::SOURCES,
     sends: true,
     calls: true,
@@ -144,8 +184,10 @@ pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
     host_facts: None,
+    page: false,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
     calls: false,
@@ -231,15 +273,26 @@ impl RouteLinks {
     }
 }
 
-/// The scroll view's clip lowering: the kernel's overflow names and its rule for two
-/// axes. A product whose plan has neither a scroll view nor an overflow names none.
+/// Scroll ports and overflow declarations select the kernel's two-axis clip rule.
+/// Only a bound horizontal axis also selects the port check.
 #[derive(Clone, Copy)]
 pub struct ClipUnit {
+    pub horizontal_ports: Option<fn(&Plan, &[usize]) -> Vec<bool>>,
     pub axes: fn(&Plan, &exact_plan::NodesRow) -> [bool; 2],
 }
-pub const CLIPS: ClipUnit = ClipUnit {
+pub const CLIPS: &ClipUnit = &ClipUnit {
     axes: sites::clip_axes,
+    horizontal_ports: None,
 };
+
+pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
+    const {
+        &ClipUnit {
+            horizontal_ports: Some(sites::horizontal_ports::<LISTS>),
+            ..*CLIPS
+        }
+    }
+}
 
 pub type BodyLink = fn(&[u8]) -> Result<Vec<exact_core_eval::Step>, String>;
 /// The evaluator entry; a product whose plan needs no session names none.
@@ -248,11 +301,8 @@ pub type RunLink = fn(
     &Plan,
     &mut dyn exact_core_eval::Scope,
 ) -> Result<exact_plan::Value, exact_core_eval::Trap>;
-pub type RegionShape = fn(
-    &Plan,
-    Option<&'static StyleUnit>,
-    Option<&'static crate::ColumnLink>,
-) -> Result<(), &'static str>;
+pub type RegionShape =
+    fn(&Plan, Option<&StyleUnit>, Option<&'static crate::ColumnLink>) -> Result<(), &'static str>;
 
 /// The entries that keep a keyed region's rows one occurrence at a time.
 #[derive(Clone, Copy)]
@@ -317,29 +367,34 @@ pub(crate) fn held(a: &exact_plan::Value, b: &exact_plan::Value) -> bool {
     a == b || exact_core_eval::equivalent(a, b)
 }
 
+pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS;
+
 pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
-    attach: exact_core::keyed::tree::attach,
-    reconcile: |turn, parent, rows, old, live, publish| {
-        exact_core::keyed::tree::reconcile(
-            turn,
-            parent,
-            rows,
-            old,
-            live,
-            exact_plan::Value::text,
-            held,
-            publish,
-        )
+    tree: &regions::RegionTree {
+        attach: exact_core::keyed::tree::attach,
+        reconcile: |turn, parent, rows, old, live, publish| {
+            exact_core::keyed::tree::reconcile(
+                turn,
+                parent,
+                rows,
+                old,
+                live,
+                exact_plan::Value::text,
+                held,
+                publish,
+            )
+        },
     },
-    shape: regions::check::<false, { crate::UNREAD_ROWS | crate::GUARD_CALLS }>,
+    shape: regions::check::<false, REGION_ROWS>,
     interval: exact_core_regions::template::interval,
-    lower: regions::lower::<{ crate::UNREAD_ROWS | crate::GUARD_CALLS }>,
+    lower: regions::lower::<REGION_ROWS>,
     render: |program, p, scope, live, locals, hook| {
         let forest: &exact_core_regions::template::Forest = program
             .downcast_ref()
             .ok_or(exact_core_eval::Trap::Malformed { pc: 0 })?;
         forest.render(p, scope, live, locals, hook)
     },
+    descriptions: None,
     kept: None,
 };
 /// The region link with kept rows, for a plan with a keyed region.
@@ -369,14 +424,12 @@ pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
     }),
     ..REGIONS
 };
-/// [`REGIONS`] for a plan that declares the rows with no unit `ROWS` names and no other
-/// ([`crate::unread_rows`]): an arm that holds one is shaped, and publishes nothing of it.
-/// [`REGIONS`] itself, [`KEYED_REGIONS`] and [`crate::TAB_REGIONS`] shape an arm with any row of
-/// the table; the product generator names these, with the rows of its plan.
+/// [`REGIONS`] with the plan's [`crate::unread_rows`] and the bits for
+/// guard calls, images and component calls that its arms can use.
 pub const fn regions_with<const ROWS: u32>() -> regions::RegionLinks {
     REGIONS.with_rows::<ROWS>()
 }
-/// [`KEYED_REGIONS`] for a plan that declares the rows with no unit `ROWS` names.
+/// [`KEYED_REGIONS`] with the same selection as [`regions_with`].
 pub const fn keyed_regions_with<const ROWS: u32>() -> regions::RegionLinks {
     KEYED_REGIONS.with_rows::<ROWS>()
 }
@@ -398,19 +451,35 @@ pub const WINDOWS: u32 = 1 << 16;
 pub const IMAGES: u32 = 1 << 17;
 /// A product whose plan declares interval timers.
 pub const TIMERS: u32 = 1 << 18;
+/// A product with cursor resources and tail status readers (LLP 1262).
+pub const PAGINATED: u32 = 1 << 19;
 /// A product whose plan decodes Format-7 optional component/typed-route tables
 /// (`COMPONENT_MASK | FRAMES_MASK`). Decoupled from [`COMPONENTS`] so typed-route
 /// plans with zero component defs decode cleanly without linking component execution
 /// (`LLP 1243.002` D2, `LLP 1248` D4).
-pub const DECODE_COMPONENTS: u32 = 1 << 19;
+/// This position in `Links::property_mask` controls decoding only. The executable
+/// selection obtains it from the scheduler link.
+pub const DECODE_COMPONENTS: u32 = 2;
+/// The product links a module writer for committed clipboard calls. The
+/// run link independently selects STATEFUL at this position in the engine mask.
+pub const CLIPBOARD_WRITER: u32 = 4;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
 pub const CONTROLS: u32 = 1 << 21;
 /// Opt-in host command draining (`setScheme`, `focus`, `blur`) so `apps/hello` pays `+0 B` (`LLP 1258.001` D3).
 pub const HOST_COMMANDS: u32 = 1 << 22;
-/// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
-pub const LITERAL_COLOURS: u32 = 1 << 23;
+/// A session that can override the host's root font size.
+pub const ROOT_FONT: u32 = 1 << 30;
+/// Send a changed native scroll position to an authored action.
+pub const SCROLL_ACTIONS: u32 = 1 << 31;
+/// Admission-only bit in `Links::property_mask` for a literal-colour target (LLP 1252 D2.2).
+/// The product's selection obtains this position from its column link.
+pub const LITERAL_COLOURS: u32 = 1;
+/// A native button inherits a direction and its only caption declares centre alignment.
+pub const CENTERED_CAPTION: u32 = 1 << 28;
+/// Measure hidden labels and project their frames as inert boxes.
+pub const HIDDEN_TEXT: u32 = 1 << 23;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -420,6 +489,10 @@ pub const UNREAD_ROWS: u32 = support::UNREAD_ROWS;
 /// its plan has such a guard ([`crate::guard_calls`]), and the dynamic loader's hold it; an entry
 /// compiled without it refuses the guard and holds nothing that reads one.
 pub const GUARD_CALLS: u32 = 1 << 15;
+/// A display slot takes its values from a conditional store in an action.
+pub const DISPLAY_TOGGLE: u32 = 1 << 24;
+/// A display binding matches an optional slot to choose between literal keywords.
+pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.
 pub const NATIVE_BAR: u32 = 1 << 14;
@@ -428,41 +501,48 @@ pub const NATIVE_BAR: u32 = 1 << 14;
 pub const TABS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
-const _: () = assert!(
-    (UNREAD_ROWS
-        | GUARD_CALLS
-        | NATIVE_BAR
-        | TABS
-        | PAINT_ORDER
-        | WINDOWS
-        | IMAGES
-        | TIMERS
-        | DECODE_COMPONENTS
-        | COMPONENTS
-        | CONTROLS
-        | HOST_COMMANDS
-        | LITERAL_COLOURS)
-        & (CARRIED
-            | SCHEDULED
-            | STATEFUL
-            | STYLED
-            | BOUND_STYLE
-            | MOUNTED_STYLE
-            | BORDERS
-            | PROPERTY_WORDS
-            | LISTS)
-        == 0
-        && (UNREAD_ROWS | crate::DELIVERED)
-            & (GUARD_CALLS
-                | NATIVE_BAR
-                | TABS
-                | PAINT_ORDER
-                | WINDOWS
-                | IMAGES
-                | TIMERS
-                | DECODE_COMPONENTS
-                | COMPONENTS
-                | CONTROLS
-                | HOST_COMMANDS)
+/// Absolute children of a full viewport root with zero minimum dimensions.
+pub const VIEWPORT_MINIMA: u32 = 1 << 29;
+
+/// Bits copied from the plan's property mask into its executable selection.
+/// Other selection bits are derived from the linked units in `Links::selection`.
+pub(crate) const PROPERTY_SELECTION: u32 = {
+    let properties = [
+        PROPERTY_WORDS,
+        LISTS,
+        UNREAD_ROWS,
+        crate::DELIVERED,
+        PAINT_ORDER,
+        TABS,
+        NATIVE_BAR,
+        GUARD_CALLS,
+        WINDOWS,
+        IMAGES,
+        TIMERS,
+        PAGINATED,
+        COMPONENTS,
+        CONTROLS,
+        HOST_COMMANDS,
+        HIDDEN_TEXT,
+        DISPLAY_TOGGLE,
+        OPTIONAL_DISPLAY,
+        CENTERED_CAPTION,
+        VIEWPORT_MINIMA,
+        ROOT_FONT,
+        SCROLL_ACTIONS,
+    ];
+    let mut mask = 0;
+    let mut i = 0;
+    while i < properties.len() {
+        assert!(mask & properties[i] == 0);
+        mask |= properties[i];
+        i += 1;
+    }
+    assert!(LITERAL_COLOURS & DECODE_COMPONENTS == 0);
+    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS) == 0);
+    assert!(
+        mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
             == 0
-);
+    );
+    mask
+};

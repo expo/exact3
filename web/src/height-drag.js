@@ -1,4 +1,17 @@
-let heightContact;
+const heightContacts = new WeakMap();
+
+function heightTransitionFrom(target, from, authored) {
+  // Start from the displayed box, including the browser's size constraints.
+  target.style.setProperty('height', from + 'px', 'important');
+  heightShown(target);
+  target.removeAttribute('data-exact-hold-height');
+  target.style.height = authored;
+}
+
+function heightTarget(handle) {
+  const id = handle.dataset.exactHeightFor;
+  return id === undefined ? null : handle.parentElement?.closest('[data-exact-height-target="' + CSS.escape(id) + '"]');
+}
 
 function heightShown(target) {
   return Number.parseFloat(getComputedStyle(target).height);
@@ -10,34 +23,6 @@ function heightAttached(node) {
 
 function heightVisible(node, style) {
   return style.visibility === 'visible' && node.getClientRects().length !== 0;
-}
-
-function heightSample(samples, time, shown) {
-  const last = samples.at(-1);
-  if (last?.[0] === time) last[1] = shown;
-  else if (!last || last[0] < time) {
-    if (samples.length === 16) samples.shift();
-    samples.push([time, shown]);
-  }
-}
-
-function heightVelocity(samples, now) {
-  let weights = 0, times = 0, heights = 0;
-  for (const [time, height] of samples) {
-    const weight = Math.max(0, 1 - (now - time) / 100);
-    weights += weight;
-    times += weight * (time - now);
-    heights += weight * height;
-  }
-  const meanTime = times / weights, meanHeight = heights / weights;
-  let covariance = 0, variance = 0;
-  for (const [time, height] of samples) {
-    const weight = Math.max(0, 1 - (now - time) / 100);
-    const offset = time - now - meanTime;
-    covariance += weight * offset * (height - meanHeight);
-    variance += weight * offset * offset;
-  }
-  return variance > 0 ? 1000 * covariance / variance : 0;
 }
 
 function attachHeightDrag(handle, deliver) {
@@ -53,10 +38,11 @@ function attachHeightDrag(handle, deliver) {
   }, true);
   handle.addEventListener('pointerdown', event => {
     if (event.isTrusted && event.isPrimary) suppressClick = undefined;
-    if (heightContact || !event.isTrusted || !event.isPrimary || event.button !== 0 ||
+    if (!event.isTrusted || !event.isPrimary || event.button !== 0 ||
         event.target.closest('button,a,input,textarea,select,[contenteditable]')) return;
-    const target = handle.parentElement?.closest('[data-exact-height-target]');
-    if (!target || !r.contains(target)) return;
+    if (event.target.closest('[data-exact-height-handle]') !== handle) return;
+    const target = heightTarget(handle);
+    if (!target || !r.contains(target) || heightContacts.has(target)) return;
     function eligibleHeight() {
       if (!heightAttached(handle) || !heightAttached(target)) return NaN;
       const style = getComputedStyle(target);
@@ -70,12 +56,12 @@ function attachHeightDrag(handle, deliver) {
     const samples = [];
     const {clientX: startX, clientY: startY} = event;
     let origin, base, held, shown, authored = target.style.height;
-    const live = () => r.isConnected && r.contains(handle) && target.contains(handle);
+    const live = () => r.isConnected && r.contains(handle) && heightTarget(handle) === target;
     const requested = y => Math.max(0, Math.min(3.4028234663852886e38, base - (y - origin)));
 
     function close() {
-      if (heightContact !== close) return false;
-      heightContact = undefined;
+      if (heightContacts.get(target) !== close) return false;
+      heightContacts.delete(target);
       if (origin !== undefined) suppressClick = pointer;
       listeners.abort();
       observer.disconnect();
@@ -84,18 +70,15 @@ function attachHeightDrag(handle, deliver) {
     }
     function settle(from, velocity) {
       if (target.style.getPropertyPriority('height') !== 'important') authored = target.style.height;
+      const spring = typeof heightSpring === 'function' && heightSpringConfig(target);
       if (!r.contains(target)) {
         target.style.height = authored;
         target.removeAttribute('data-exact-hold-height');
-      } else if (typeof heightSpring === 'function') {
+      } else if (spring) {
         target.style.height = authored;
-        heightSpring(target, from, velocity);
+        heightSpring(target, from, velocity, spring);
       } else {
-        // Start from the displayed box, including the browser's size constraints.
-        target.style.setProperty('height', from + 'px', 'important');
-        heightShown(target);
-        target.removeAttribute('data-exact-hold-height');
-        target.style.height = authored;
+        heightTransitionFrom(target, from, authored);
       }
     }
     function cancel() {
@@ -110,7 +93,7 @@ function attachHeightDrag(handle, deliver) {
     function sample(event) {
       shown = eligibleHeight();
       if (!Number.isFinite(shown)) return false;
-      heightSample(samples, event.timeStamp, shown);
+      dragSample(samples, event.timeStamp, shown);
       return true;
     }
     function move(next) {
@@ -136,7 +119,7 @@ function attachHeightDrag(handle, deliver) {
       if (end.type !== 'pointerup' || origin === undefined || !live()) return cancel();
       if (requested(end.clientY) !== held) follow(end);
       if (!sample(end)) return cancel();
-      const velocity = heightVelocity(samples, end.timeStamp);
+      const velocity = dragVelocity(samples, end.timeStamp);
       if (!close()) return;
       try {
         deliver({height: shown, velocity, stopPropagation() {}});
@@ -154,7 +137,7 @@ function attachHeightDrag(handle, deliver) {
       }
     });
     handle.setPointerCapture(pointer);
-    heightContact = close;
+    heightContacts.set(target, close);
     handle.addEventListener('pointermove', move, options);
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       handle.addEventListener(type, finish, options);

@@ -204,6 +204,28 @@ fn single_row_scroll_and_full_window_swap_pair_one_to_one_without_spacers() {
 }
 
 #[test]
+fn moving_a_held_node_into_a_list_does_not_recycle_a_departing_row_over_it() {
+    let build = |row| {
+        list_scene(1, |items, sides| {
+            mark_listitem(sides, row);
+            items.push(node_item(row, 1, Kind::Box, 0, &[]));
+            vec![row]
+        })
+    };
+    let mut old = build(100);
+    old.roots.push(200);
+    old.items.push(node_item(200, 1, Kind::Box, 0, &[]));
+    let (held, rev) = make_delta(old, build(200));
+    assert!(rev.nodes.iter().any(|n| n.node == 200));
+    assert!(rev.roles.iter().any(|r| r.node == 200));
+    let positions = [(1, 0), (100, 1), (200, 2)];
+    assert!(collect_from_revision(&held, &rev, &[1], None).is_empty());
+    assert!(collect_from_revision(&held, &rev, &[1], Some(&positions)).is_empty());
+    let index = |id| held.items.iter().position(|i| i.node.node == id);
+    assert!(crate::row_pairs::collect_indexed(&held, &rev, &[1], &index).is_empty());
+}
+
+#[test]
 fn generation_only_in_place_replacement_without_parent_record_still_pairs() {
     // Row 100 keeps its numeric ID and bumps generation 1 -> 2; list parent 1 keeps child
     // list `[100]` unchanged, so `rev.nodes` does NOT contain node 1.
@@ -216,6 +238,8 @@ fn generation_only_in_place_replacement_without_parent_record_still_pairs() {
     );
     let pairs = collect_from_revision(&held, &rev, &[1], None);
     assert_eq!(pairs, vec![Replace::new(100, 100)]);
+    let index = |id| held.items.iter().position(|i| i.node.node == id);
+    assert_eq!(crate::row_pairs::collect_indexed(&held, &rev, &[1], &index), pairs);
 }
 
 #[test]
@@ -378,7 +402,7 @@ fn untouched_sibling_windows_incur_constant_held_visits_with_indexed_positions()
         let (a, list_parents) = build(extra_windows, false);
         let (b, _) = build(extra_windows, true);
         let (held, rev) = make_delta(a, b);
-        // Build sorted `(node_id, index)` map as `CoreEngine` builds from `PublishedRows`.
+        // A sorted position slice and a live index must visit the same window.
         let mut held_pos: Vec<(u32, usize)> = held
             .items
             .iter()
@@ -403,6 +427,13 @@ fn untouched_sibling_windows_incur_constant_held_visits_with_indexed_positions()
             Some(&visits),
         );
         assert_eq!(pairs, vec![Replace::new(200, 100)]);
+        let lookups = Cell::new(0usize);
+        let indexed = crate::row_pairs::collect_indexed(&held, &rev, &list_parents, &|id| {
+            lookups.set(lookups.get() + 1);
+            held_pos.binary_search_by_key(&id, |&(n, _)| n).ok().map(|i| held_pos[i].1)
+        });
+        assert_eq!(indexed, pairs);
+        assert_eq!(lookups.get(), 3, "only the list and the two row roots");
         visits.get()
     };
 

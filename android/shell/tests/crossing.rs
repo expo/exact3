@@ -802,3 +802,42 @@ fn holder_can_report_surface_destroyed_after_activity_destroy() {
         assert_eq!(dropped.try_recv().unwrap(), 1);
     });
 }
+
+#[test]
+fn only_controllers_with_admitted_samples_can_spend_a_removal_slot() {
+    let (main, mut frame) = ShellCrossing::<()>::new().split();
+    focus(&main);
+    frame.drain();
+    let axis = Input::PadAxis(PadAxisSample {
+        device: 7,
+        axis: 0,
+        value: 0.75,
+        at_ns: 3,
+    });
+    let removed = |device| Input::PadRemoved { device, at_ns: 4 };
+    let button = |device| {
+        Input::PadButton(PadButtonSample {
+            device,
+            button: 0,
+            down: true,
+            at_ns: 3,
+        })
+    };
+    assert!(!main.input(removed(7)));
+    assert!(!main.input(button(-1)));
+    assert!(main.input(button(0)));
+    assert!(main.input(axis));
+    frame.drain();
+    for _ in 0..INPUT_CAPACITY - 4 {
+        assert!(main.input(axis));
+    }
+    assert!(!main.input(axis));
+    assert!(!main.input(removed(9)));
+    assert!(main.input(removed(7)));
+    assert!(!main.input(removed(7)));
+    assert!(main.input(removed(0)));
+    let mut batch = frame.drain().inputs;
+    assert_eq!(batch.len(), INPUT_CAPACITY - 2);
+    assert_eq!(batch.pop_back(), Some(removed(0)));
+    assert_eq!(batch.pop_back(), Some(removed(7)));
+}

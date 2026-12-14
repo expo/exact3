@@ -1,7 +1,7 @@
 //! Authored action spelling hints walked only on refusal (`LLP 1089`, `LLP 1035.005.000`).
 
 use crate::{CompileError, RelatedLocation};
-use contract_syntax::{Component, Expr, File, Node, Span, TypeExpr};
+use contract_syntax::{scope::STATUS_CALLS, Component, Expr, File, Node, Span, TypeExpr};
 
 // Expansion lifts child declarations into the root. Only the original tree
 // can say which action spellings the author can use at a failing handler.
@@ -64,10 +64,9 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
         for candidate in names {
             if shadowed.contains(&candidate)
                 || (call
-                    && (matches!(
-                        candidate,
-                        "pending" | "failed" | "failure" | "current" | "path"
-                    ) || file.fns.iter().any(|f| f.name == candidate)))
+                    && (STATUS_CALLS.contains(&candidate)
+                        || candidate == "path"
+                        || file.fns.iter().any(|f| f.name == candidate)))
                 || !contract_syntax::one_spelling_edit(name.as_bytes(), candidate.as_bytes())
             {
                 continue;

@@ -212,17 +212,6 @@ pub(crate) fn infer_fields(
     };
     let fields = &shapes.map[shape];
     let base = base(args);
-    if let Some(b) = base {
-        if matches!(mode, Fields::Record) {
-            return err(
-                "type-legacy-record-copy",
-                format!(
-                    "`{shape}(base, …)` was retired in Contract Slate (LLP 1249): write `base with {{ field: value, … }}` (or `base` directly when updating no fields)"
-                ),
-                b.span(),
-            );
-        }
-    }
     if let Some(stray) = args
         .iter()
         .skip(usize::from(base.is_some()))
@@ -232,6 +221,24 @@ pub(crate) fn infer_fields(
             "type-record-base",
             format!("`{shape}(…)` takes only `field=value` arguments"),
             stray.span(),
+        );
+    }
+    if let (Fields::Record, Some(base)) = (mode, base) {
+        let ty = infer(base, scope, shapes)?;
+        if !matches!(&ty, Ty::Record(name) if name == shape) {
+            return err(
+                "type-record-base",
+                format!("copying `{shape}` requires a base of type `{shape}`, given `{ty}`"),
+                base.span(),
+            );
+        }
+        check_named_fields(shape, &args[1..], scope, shapes, Fields::Update)?;
+        return err(
+            "type-legacy-record-copy",
+            format!(
+                "`{shape}(base, …)` was retired in Contract Slate (LLP 1249): write `base with {{ field: value, … }}` (or `base` directly when updating no fields)"
+            ),
+            span,
         );
     }
     let given = check_named_fields(shape, args, scope, shapes, mode)?;

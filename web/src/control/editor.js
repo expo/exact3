@@ -15,6 +15,5 @@ function controlEditor(n){
   }
   n.addEventListener('compositionend',finish);
   n.addEventListener('focusout',()=>{if(!document.hidden)finish({type:'compositionend',stopPropagation(){}});});
-  /*control.hold-events*/
   /*control.blur*/
 }

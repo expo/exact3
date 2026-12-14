@@ -207,8 +207,7 @@ impl<const ENABLED: bool> Sockets<ENABLED> {
         let error = error.or_else(|| found.is_none().then_some("A-socket-host"));
         let error = error.or_else(|| {
             p.refused
-                .binary_search(key)
-                .is_ok()
+                .contains_key(key)
                 .then_some("A-socket-capacity-increase-instances")
         });
         let error = error.or_else(|| {
@@ -400,6 +399,21 @@ impl<const ENABLED: bool> Motion for Sockets<ENABLED> {
     fn text(&self, text: &mut String) {
         self.palettes.borrow().text(text);
         drawing::text::<ENABLED>(text);
+    }
+    fn defer(
+        &mut self,
+        slot: u32,
+        scope: Option<ViewId>,
+        owner: &Owner,
+        look: &crate::ModelLook,
+        payload: exact_game_render_core::PayloadId,
+    ) {
+        self.palettes
+            .borrow_mut()
+            .defer(slot, scope, owner, look, payload);
+    }
+    fn retry(&mut self) -> Option<Waiting> {
+        self.palettes.borrow_mut().retry()
     }
     fn row(&mut self, scope: Option<ViewId>, owner: &Owner, model: Option<u64>) -> Option<u32> {
         let key = (scope, owner.clone());
@@ -600,7 +614,9 @@ impl<const ENABLED: bool> Motion for Sockets<ENABLED> {
         drawing::report(self, handle, part, posed, at, view)
     }
     fn refusals(&mut self, out: &mut Reported<'_>) {
-        self.palettes.borrow_mut().refusals(out);
+        self.palettes
+            .borrow()
+            .report_refusals(out, |key| self.find(key).is_ok());
         let scope = out.view();
         let tick = out.frame_time().0;
         out.each(|posed| {

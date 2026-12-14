@@ -15,7 +15,7 @@ use crate::handoff::{HandoffError, MAX_BATCH_BYTES, MAX_HANDOFF_BATCHES};
 use crate::{Count, Player};
 use exact_game_audio::Audio;
 use exact_game_host::{AudioPull, Refusal, MAX_AUDIO_SAMPLE_RATE, MIN_AUDIO_SAMPLE_RATE};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Maximum frames rendered per inner [`Player::render`] call so pre-reserved
@@ -247,6 +247,36 @@ struct MixerSlot {
     generation: u32,
 }
 
+/// One session's latest level. A stopped device may never call back during
+/// suspension, so the level and whether it starts immediately travel together.
+pub struct OutputVolume(AtomicU16);
+
+const STOPPED: u16 = 1 << 15;
+
+impl Default for OutputVolume {
+    fn default() -> Self {
+        Self(AtomicU16::new(1000))
+    }
+}
+
+impl OutputVolume {
+    /// Publish a level in thousandths, even between device openings.
+    pub fn set(&self, level: u16, stopped: bool) -> Result<(), &'static str> {
+        crate::validate_volume(level)?;
+        self.0.store(
+            if stopped { level | STOPPED } else { level },
+            Ordering::Release,
+        );
+        Ok(())
+    }
+
+    /// Read once per callback, independently of command batches.
+    pub fn apply(&self, player: &mut Player) {
+        let value = self.0.load(Ordering::Acquire);
+        player.set_volume(value & !STOPPED, value & STOPPED != 0);
+    }
+}
+
 /// Session-owned, real-time-safe audio render node (`LLP 1227 D1`, `P12`).
 pub struct AudioRenderNode {
     bank_bytes: Vec<u8>,
@@ -257,6 +287,7 @@ pub struct AudioRenderNode {
     mixer: Mutex<MixerSlot>,
     stream_state: Arc<AtomicU64>,
     pause_bits: AtomicU32,
+    volume: OutputVolume,
     realtime_skips: AtomicU64,
     rendered_frames: AtomicU64,
 }
@@ -290,9 +321,15 @@ impl AudioRenderNode {
             }),
             stream_state: Arc::new(AtomicU64::new(0)),
             pause_bits: AtomicU32::new(0),
+            volume: OutputVolume::default(),
             realtime_skips: AtomicU64::new(0),
             rendered_frames: AtomicU64::new(0),
         }))
+    }
+
+    /// Set this session's output level, from mute (0) to unity (1000).
+    pub fn set_master_volume(&self, level: u16) -> Result<(), &'static str> {
+        self.volume.set(level, self.pause_bits() != 0)
     }
 
     /// Returns a cloneable frame-thread sender bound to this render node.
@@ -358,6 +395,7 @@ impl AudioRenderNode {
         }
         player.paused = self.pause_bits.load(Ordering::Acquire);
 
+        self.volume.apply(player);
         let mut offset = 0usize;
         while offset < total_frames {
             let chunk = (total_frames - offset).min(MAX_REALTIME_CHUNK);

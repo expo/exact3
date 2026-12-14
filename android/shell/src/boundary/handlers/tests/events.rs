@@ -1159,7 +1159,7 @@ fn world_surface_decodes_gamepad_buttons_and_joystick_axes_while_ui_filter_stays
     assert!(frame.drain().inputs.is_empty());
 
     // Mounted world surface decodes controller key into Input::PadButton(South, down=true).
-    assert!(decode_world_key!(pad_a, claims_test_key, post));
+    assert!(decode_world_key!(pad_a, true, claims_test_key, post));
     assert_eq!(
         frame.drain().inputs,
         [Input::PadButton(crate::PadButtonSample {
@@ -1171,11 +1171,12 @@ fn world_surface_decodes_gamepad_buttons_and_joystick_axes_while_ui_filter_stays
     );
 
     // Joystick motion axes decode to canonical PadAxis samples; non-joystick sources are ignored.
-    assert!(!decode_pad_axes(0x1002, 19, 10, |_| 1.0, post));
+    assert!(!decode_pad_axes(0x1002, true, 19, 10, |_| 1.0, post));
     assert!(frame.drain().inputs.is_empty());
 
     assert!(decode_pad_axes(
         JOYSTICK_SOURCE_BITS | 0x10,
+        true,
         19,
         12,
         |axis| match axis {
@@ -1205,6 +1206,48 @@ fn world_surface_decodes_gamepad_buttons_and_joystick_axes_while_ui_filter_stays
             at_ns: 12,
         })
     );
+}
+
+fn buffered_controller_samples(stale_device_present: bool) -> Vec<Input> {
+    let (surface, mut frame) = focused();
+    let post = |input| surface.main.input(input);
+    let key = Key {
+        source: 0x0401,
+        key_code: 96,
+        ..key_event()
+    };
+    let motion = |present| decode_pad_axes(JOYSTICK_SOURCE_BITS, present, 19, 9, |_| 1.0, post);
+    assert!(motion(true));
+    let removed = Input::PadRemoved {
+        device: 19,
+        at_ns: 10,
+    };
+    assert!(post(removed));
+    frame.drain();
+
+    // The dispatcher can deliver buffered samples after the removal callback.
+    motion(stale_device_present);
+    decode_world_key!(key, stale_device_present, claims_test_key, post);
+    let stale = frame.drain().inputs;
+    assert!(decode_world_key!(key, true, claims_test_key, post));
+    assert!(motion(true));
+    let fresh = frame.drain().inputs;
+    assert_eq!(fresh.len(), 7);
+    assert!(matches!(fresh[0], Input::PadButton(s) if s.device == 19 && s.at_ns == 10));
+    assert!(matches!(fresh[1], Input::PadAxis(s) if s.device == 19 && s.at_ns == 10));
+    stale.into_iter().collect()
+}
+
+#[test]
+fn buffered_samples_cannot_rejoin_a_controller_until_android_sees_it_again() {
+    assert!(buffered_controller_samples(false).is_empty());
+}
+
+#[test]
+fn seeded_trusting_disconnected_events_rearms_both_buttons_and_axes() {
+    let stale = buffered_controller_samples(true);
+    assert!(matches!(stale.first(), Some(Input::PadAxis(_))));
+    assert!(matches!(stale.last(), Some(Input::PadButton(_))));
 }
 
 #[test]

@@ -89,6 +89,18 @@ impl IbexAppCarrier {
         })
     }
 
+    /// Verify bytecode structure, plan source shapes, and that `ibc_bytes` exports every
+    /// callable app-source symbol required by `plan`.
+    pub fn verify_plan_exports(plan: &Plan, ibc_bytes: &[u8]) -> Result<(), String> {
+        let mut carrier =
+            Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
+        let names: Vec<String> = carrier.sources.keys().cloned().collect();
+        carrier
+            .engine
+            .verify_callable_exports(&carrier.bytecode, &names)
+            .map_err(|e| e.to_string())
+    }
+
     /// Number of times a retired runtime was replaced before an invocation.
     pub fn retire_replacements(&self) -> usize {
         self.retire_replacements

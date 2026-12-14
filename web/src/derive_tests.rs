@@ -205,3 +205,42 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         }
     }
 }
+
+#[test]
+fn page_dependencies_and_lengths_leave_the_prefix_lazy() {
+    let compiled = contract::compile(
+        r#"type Page = { items: string[3], token: string? }
+component App:
+  resource feed = read(cursor) pages cursor: string next page => page.token limit 3 as shape Page
+  derive rows = feed.map(page => page.items).flat()
+  derive count = feed.length + rows.length
+  view:
+    text count.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let scope = Scope::default();
+    let code = plan.derives[1].body;
+    let deps = inputs(&plan, code, &scope).unwrap();
+    let body = crate::expr::lower(&plan, code, &scope).unwrap();
+    let script = format!(
+        r#"
+const row={{version:{{}},get value(){{throw Error('eager pages')}}}},resources=[row];
+const pageView=(r,field)=>({{length:field===-1?2:5,get value(){{throw Error('eager rows')}}}});
+const versions=[{}];
+if(versions.length!==1||versions[0]!==row.version||({body})!==7)throw Error('page dependencies');
+"#,
+        deps.join(",")
+    );
+    let result = std::process::Command::new("bun")
+        .args(["-e", &script])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}

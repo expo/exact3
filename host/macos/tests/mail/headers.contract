@@ -1,0 +1,41 @@
+component App:
+  state pinned = true
+  state big = false
+  action resize:
+    big = !big
+  state hovering = false
+  state rows = range(80)
+  action toggle:
+    pinned = !pinned
+  action hoverChanged(inside: bool):
+    hovering = inside
+  view:
+    column width="100%" height="100%":
+      button press=toggle testId="switch":
+        text (pinned ? "Release" : "Pin")
+      button "Resize" press=resize testId="resize"
+      list listStyle="inset-grouped" width=300 height=150 flex-shrink=0 background-color="#e4ecf8" testId="groups":
+        section:
+          header position=(pinned ? "sticky" : "static") top=0:
+            text "Peaks" testId="first"
+          button press=toggle min-height=240 testId="covered":
+            text "Peak"
+        section:
+          header position="sticky" top=0 hover=hoverChanged background-color="#ffeedd":
+            text "Valleys" testId="second"
+          button press=toggle min-height=130:
+            text "Valley"
+        section:
+          header position="sticky" top=0:
+            text "Lakes" testId="third"
+          row min-height=(big ? 350 : 250):
+            text (hovering ? "Lake" : "Water")
+        section:
+          header position="sticky":
+            text "Rivers" testId="auto"
+          row min-height=240:
+            text "River"
+      list virtualized=true listStyle="none" width=320 height=100 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text i

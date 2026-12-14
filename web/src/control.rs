@@ -381,6 +381,7 @@ pub(crate) struct Hooks {
     unread: bool,
     range: bool,
     range_reader: bool,
+    slider_fill: bool,
     range_cancel: bool,
     select: bool,
     text: bool,
@@ -458,6 +459,13 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 }
 
 impl Hooks {
+    fn range_paint(&self) -> &'static str {
+        if self.slider_fill {
+            "if(n.type==='range'){n._painted=n.value;r._rangePaint?.(n);}"
+        } else {
+            pick(self.range, "if(n.type==='range')n._painted=n.value;")
+        }
+    }
     fn write_value(&self) -> &'static str {
         match (self.text_writer, self.range) {
             (false, _) => "n.value=n.model;",
@@ -515,7 +523,14 @@ impl Hooks {
             hooks.textarea |= textarea;
             let kind = row_kind(plan, site, &node);
             hooks.managed_textarea |= textarea && kind == 2;
-            hooks.text_writer |= kind == 2 && bound_value(plan, &node);
+            if kind == 2 && bound_value(plan, &node) {
+                // A dynamic input type can become selectable after activation.
+                hooks.text_writer |= textarea
+                    || !matches!(
+                        props::literal(plan, site, PropId::Type).as_deref(),
+                        Some("email" | "number")
+                    );
+            }
             if kind == 0 {
                 continue;
             }
@@ -559,6 +574,20 @@ impl Hooks {
                 Some("checkbox" | "switch") => hooks.checked = true,
                 Some("range") => {
                     hooks.range = true;
+                    hooks.slider_fill |= node
+                        .bindings
+                        .iter()
+                        .map(|id| plan.binding(id))
+                        .filter(props::dataset)
+                        .any(|b| {
+                            exact_plan::bytecode::instructions(plan.code(b.expr))
+                                .flatten()
+                                .any(|op| {
+                                    op.op == exact_plan::Opcode::Str
+                                        && plan.str(exact_plan::StrId(op.args[0] as u32))
+                                            == "exact-slider-fill"
+                                })
+                        });
                     hooks.range_reader |= reads;
                     hooks.range_cancel |= change;
                 }
@@ -659,6 +688,19 @@ impl Hooks {
         self.shared_activation(adopting)
     }
 
+    fn editor_input(&self, before: &str, observed: &str) -> String {
+        if !self.text {
+            return String::new();
+        }
+        let reader = pick(self.editable, "if(!n._input&&!n._change)return;");
+        format!(
+            "{before}n.oninput=e=>{{{reader}{observed}\
+             if(n.composing&&!e.isComposing)return finish(e);\
+             if(typeof n._ending==='string'){{const end=n._ending;n._ending=false;if(n.value===end)return}}\
+             return controlRun(n,e,n._input);}};"
+        )
+    }
+
     fn shared_activation(&self, adopting: bool) -> Result<String, String> {
         let values = self.text_rows || self.range;
         #[rustfmt::skip]
@@ -682,7 +724,7 @@ impl Hooks {
             pick(self.text || self.editable, "if(n.composing)return;")
         };
         let click = pick(self.click, "if(n._click)return;");
-        let range = pick(self.range, "if(n.type==='range')n._painted=n.value;");
+        let range = self.range_paint();
         let record = pick(self.range, "n._painted=value;");
         let clear_owed = pick(
             !input_writes && (hold || text_offer || self.editable),
@@ -800,13 +842,8 @@ impl Hooks {
                 ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
-        let reader = pick(self.editable, "if(!n._input&&!n._change)return;");
         let observed = pick(self.routed && self.presses, OBSERVED_INPUT);
-        let editor_input = if self.text {
-            format!("n.oninput=e=>{{{reader}{observed}if(n.composing&&!e.isComposing)return finish(e);if(typeof n._ending==='string'){{const end=n._ending;n._ending=false;if(n.value===end)return}}return controlRun(n,e,n._input);}};")
-        } else {
-            String::new()
-        };
+        let editor_input = self.editor_input("", observed);
         let prior = pick(
             self.change_only_text,
             "n._before=n.value;n._prior=n._offer;",
@@ -920,7 +957,6 @@ impl Hooks {
             ("debt", &debt),
             ("settle", &settle),
             ("end-mark", end_mark),
-            ("hold-events", ""),
             ("blur", &if text_offer {
                 format!("n.addEventListener('focus',controlNextEdit);n.addEventListener('blur',()=>{{if(n._offer{})controlEnd(n);}});", pick(self.removable, "&&!n._retired&&r.contains(n)"))
             } else {

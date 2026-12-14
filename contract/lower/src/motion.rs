@@ -277,6 +277,26 @@ fn rewrite(e: &mut Expr, tokens: &[(String, String)], sites: &mut Named) {
     }
 }
 
+/// Lower a literal in a helper's result using the same boundaries and quoting
+/// as a literal written directly into the motion row.
+pub(crate) fn helper_literal(e: &Expr, tokens: &[(String, String)]) -> Option<Expr> {
+    if tokens.is_empty() {
+        return None;
+    }
+    match e {
+        Expr::Str(s, span) if s.contains('.') => {
+            text(s, tokens, (false, false), &mut None).map(|(value, _)| Expr::Str(value, *span))
+        }
+        Expr::Template(..) => {
+            let mut value = e.clone();
+            let mut sites = Vec::new();
+            rewrite(&mut value, tokens, &mut sites);
+            (!sites.is_empty()).then_some(value)
+        }
+        _ => None,
+    }
+}
+
 /// An attribute with its motion tokens written in, and the literals that
 /// named them; `None` when it is no motion row or names none.
 fn attr(a: &Attr, tokens: &[(String, String)]) -> Option<(Attr, Named)> {

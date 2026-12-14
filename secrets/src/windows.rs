@@ -2,8 +2,6 @@
 //! replacing unencrypted file storage on Windows (LLP 1198 D2; LLP 1172.009 E5).
 
 use crate::{check_name, SecretError, TypedBackend};
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 
 const CRED_TYPE_GENERIC: u32 = 1;
 const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
@@ -19,7 +17,7 @@ struct CredentialW {
     comment: *mut u16,
     last_written: u64,
     credential_blob_size: u32,
-    credential_blob: *mut u8,
+    credential_blob: *const u8,
     persist: u32,
     attribute_count: u32,
     attributes: *mut std::ffi::c_void,
@@ -35,7 +33,7 @@ extern "system" {
         flags: u32,
         credential: *mut *mut CredentialW,
     ) -> i32;
-    fn CredWriteW(credential: *mut CredentialW, flags: u32) -> i32;
+    fn CredWriteW(credential: *const CredentialW, flags: u32) -> i32;
     fn CredDeleteW(target_name: *const u16, cred_type: u32, flags: u32) -> i32;
     fn CredFree(buffer: *mut std::ffi::c_void);
 }
@@ -59,10 +57,7 @@ impl WindowsCredentialBackend {
     fn target_wide(&self, name: &str) -> Result<Vec<u16>, SecretError> {
         check_name(name)?;
         let full = format!("{}:{name}", self.service);
-        Ok(OsStr::new(&full)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect())
+        Ok(full.encode_utf16().chain([0]).collect())
     }
 }
 
@@ -106,38 +101,42 @@ impl TypedBackend for WindowsCredentialBackend {
             }
             return Ok(());
         };
-        let mut blob = value.as_bytes().to_vec();
-        if blob.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE {
+        if value.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE {
             return Err(SecretError::InvalidData(format!(
                 "credential `{name}` exceeds Windows Credential Manager maximum size ({CRED_MAX_CREDENTIAL_BLOB_SIZE} bytes)"
             )));
         }
-        let credential_blob_size = u32::try_from(blob.len()).map_err(|_| {
-            SecretError::InvalidData(format!("credential `{name}` size overflows u32"))
-        })?;
-        let mut user: Vec<u16> = OsStr::new(name)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let mut cred = CredentialW {
+        let mut user: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let cred = CredentialW {
             flags: 0,
             cred_type: CRED_TYPE_GENERIC,
             target_name: target.as_mut_ptr(),
             comment: std::ptr::null_mut(),
             last_written: 0,
-            credential_blob_size,
-            credential_blob: blob.as_mut_ptr(),
+            credential_blob_size: value.len() as u32,
+            credential_blob: value.as_ptr(),
             persist: CRED_PERSIST_LOCAL_MACHINE,
             attribute_count: 0,
             attributes: std::ptr::null_mut(),
             target_alias: std::ptr::null_mut(),
             user_name: user.as_mut_ptr(),
         };
-        let ok = unsafe { CredWriteW(&mut cred, 0) };
+        // CredWriteW borrows this input record and its blob for the call.
+        let ok = unsafe { CredWriteW(&cred, 0) };
         if ok == 0 {
             let err = unsafe { GetLastError() };
             return Err(SecretError::Io(format!("CredWriteW failed: Win32 {err}")));
         }
         Ok(())
     }
+}
+
+#[test]
+fn credential_limit_counts_bytes() {
+    let store = WindowsCredentialBackend::new("exact.test");
+    let value = "é".repeat(CRED_MAX_CREDENTIAL_BLOB_SIZE / 2 + 1);
+    assert!(matches!(
+        store.write_typed("test", Some(&value)),
+        Err(SecretError::InvalidData(_))
+    ));
 }

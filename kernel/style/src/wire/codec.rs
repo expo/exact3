@@ -735,7 +735,7 @@ mod tests {
         // schema. The literal makes an accidental removal of that coupling a
         // test failure whenever the byte snapshot above is intentionally moved.
         // Recomputed when the schema changes; the digest test prints the value.
-        assert_eq!(SCHEMA_DIGEST, 0xe3b75ebaa6100882);
+        assert_eq!(SCHEMA_DIGEST, 0x85a20619e79080d4);
     }
 
     #[test]
@@ -796,6 +796,35 @@ mod tests {
             r.dimension(StyleId::Width, true),
             Err(DecodeError::UnknownDimensionKind(26))
         );
+    }
+
+    #[test]
+    fn container_units_keep_their_css_spelling_and_sign_policy() {
+        for unit in ["cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"] {
+            let parse = |text: String| {
+                crate::StyleValue::Text(text.into()).dimension(StyleId::Width, false)
+            };
+            assert!(parse(format!("-10{unit}")).is_err());
+            for text in [
+                format!("10{unit}"),
+                format!("calc(50% - 10{unit} + 3vh)"),
+                format!("calc(-10{unit})"),
+            ] {
+                let d = parse(text).unwrap();
+                let Dimension::Compare(c) = &d else {
+                    panic!("container unit must wait for layout")
+                };
+                let mut css = String::new();
+                c.css(&mut css);
+                assert!(css.contains(unit), "{css}");
+                let mut w = Writer::new();
+                w.dimension(d.clone());
+                assert_eq!(
+                    Reader::new(&w.into_vec()).dimension(StyleId::Width, false),
+                    Ok(d)
+                );
+            }
+        }
     }
 
     #[test]

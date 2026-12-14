@@ -1,14 +1,14 @@
 use alloc::format;
 use alloc::string::String;
 
-/// The Apple system symbol a `symbol:` role draws: an `sf/<name>`'s own
-/// name, an icon token's SF Symbol (LLP 1121 D10), or a portable role's
+/// The Apple image key a `symbol:` role draws: an `sf/<name>`'s own
+/// name, a token's SF Symbol or baked template key (LLP 1121 D10), or a portable role's
 /// Apple name; "" for a role with none, which draws no glyph. A role is read
 /// by any of its spellings, as the compiler reads a literal source: a
 /// computed `symbol:house` or `symbol:gear` draws what the literal would.
 pub fn apple_symbol_name(role: &str) -> &str {
     if let Some(icon) = Icon::parse(role) {
-        return icon.sf;
+        return icon.apple_template().unwrap_or(icon.sf);
     }
     role.strip_prefix("sf/")
         .or_else(|| crate::symbol(portable_role(role)).map(|s| s.0))
@@ -73,6 +73,12 @@ impl<'a> Icon<'a> {
             svg,
             even_odd,
         })
+    }
+
+    /// A monochrome template without an SF Symbol is keyed by its asset name.
+    /// The host looks up that key in the baked catalogue, never on disk.
+    pub fn apple_template(&self) -> Option<&'a str> {
+        (self.sf.is_empty() && !self.path.is_empty() && !self.svg.is_empty()).then_some(self.svg)
     }
 
     /// The file the Apple build rasterizes, when neither an SF Symbol nor

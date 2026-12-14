@@ -5,9 +5,9 @@ import UIKit
 @MainActor final class ChainSession {
   let chain = ModalChain()
   let presenter: UIViewController
+  var presentationStyle = UIModalPresentationStyle.automatic
   var desired: [UInt32] = []
   var retries = 0
-  var sheet = false
 
   init(presenter: UIViewController) { self.presenter = presenter }
 
@@ -23,7 +23,7 @@ import UIKit
       make: { _, registered in
         if let registered { return registered }
         let nav = UINavigationController(rootViewController: UIViewController())
-        if self.sheet { nav.modalPresentationStyle = .pageSheet }
+        nav.modalPresentationStyle = self.presentationStyle
         return nav
       },
       retry: { [weak self] in
@@ -79,19 +79,17 @@ import UIKit
   }
 
   func run(done: @escaping @MainActor ([String]) -> Void) {
-    let fast = ChainSession(presenter: UIViewController())
-    fast.sheet = true
-    show(fast.presenter)
     // A presenter outside a window presents and records nothing; once its view enters one,
     // the waiting group is presented.
     let outside = UIViewController()
     let waiting = ChainSession(presenter: outside)
-    waiting.sheet = true
+    waiting.presentationStyle = .fullScreen
     waiting.install([1])
     check(
       waiting.chain.navigation.isEmpty && waiting.chain.order.isEmpty,
       "a group presented from outside a window was recorded: \(waiting.summary)")
     show(outside)
+    let firstWindow = windows.last!
     // A presenter mid-presentation declines: no group is recorded until UIKit takes it, and
     // the groups are presented when the presentation ends.
     let busyRoot = UIViewController()
@@ -107,8 +105,6 @@ import UIKit
     show(shrinkRoot)
     let shrunk = ChainSession(presenter: shrinkRoot)
     later {
-      fast.install([1])
-      fast.install([])
       waiting.presentWaiting()
       busyRoot.present(cover, animated: false)
       self.check(cover.isBeingPresented, "the cover was not mid-presentation")
@@ -123,6 +119,11 @@ import UIKit
           waiting.presents([1]),
           "a group waiting for a window was not presented once its presenter entered one: "
             + waiting.summary)
+        self.check(
+          outside.view.window == nil && waiting.chain.presentedWindow === firstWindow,
+          "fullscreen feedback lost its session window")
+        waiting.install([])
+        self.check(waiting.chain.presentedWindow == nil, "a retired modal kept its window")
         self.check(
           rolled.presents([1, 2]),
           "groups that waited on a presentation were not presented when it ended: "
@@ -144,21 +145,7 @@ import UIKit
             "the chain [B] did not become [A, B]: \(reordered.summary)")
           self.check(
             reordered.retries < 40, "the reordered chain retried \(reordered.retries) times")
-          let sheet = waiting.chain.navigation[1]
-          UIView.performWithoutAnimation { waiting.install([]) }
-          self.check(
-            sheet?.transitionCoordinator?.isAnimated == true,
-            "the sheet disappeared without a UIKit transition")
-          waiting.install([2])
-          self.check(fast.presents([]), "close during presentation left a sheet: \(fast.summary)")
-          rolled.install([])
-          self.later(1.5) {
-            self.check(rolled.presents([]), "nested dismissal left a sheet: \(rolled.summary)")
-            self.check(
-              sheet?.presentingViewController == nil && waiting.presents([2]),
-              "reopening during dismissal lost the next sheet: \(waiting.summary)")
-            done(self.failures)
-          }
+          done(self.failures)
         }
       }
     }

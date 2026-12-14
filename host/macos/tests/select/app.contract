@@ -1,0 +1,21 @@
+component Pickup:
+  state destination = "east"
+  state closed = true
+  state locked = false
+  action lock:
+    locked = !locked
+  action changeHours:
+    closed = !closed
+  view:
+    column width="24rem":
+      select bind=destination disabled=locked aria-label="Pickup" width="16rem" height="3rem" testId="pickup":
+        option value="west" "Library"
+        option value="east" "Library"
+        option (closed ? "Park closed" : "Park open") value="park" disabled=closed
+        option value="" "No pickup"
+        option "Museum" disabled=closed
+      button press=changeHours aria-label="Hours" width="12rem" height="3rem" testId="hours":
+        text "Hours"
+      button press=lock aria-label="Lock" width="12rem" height="3rem" testId="lock":
+        text "Lock"
+      text ("Destination " + destination)

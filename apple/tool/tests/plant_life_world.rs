@@ -54,6 +54,15 @@ fn plant_life_builds_embedded_hud_with_metal_world_and_hello_links_zero_world() 
         "Plant Life must link Metal.framework: {plant_libs}"
     );
 
+    assert!(plant_libs.contains("CoreHaptics.framework"), "{plant_libs}");
+    for name in ["plant.ahap", "harvest.ahap"] {
+        let file = format!("haptics/{name}");
+        assert_eq!(
+            std::fs::read(plant.bundle.join(&file)).unwrap(),
+            std::fs::read(exact_apple_tool::root().join("apps/plant-life").join(file)).unwrap()
+        );
+    }
+
     let plant_symbols = std::fs::read_to_string(plant.bundle.parent().unwrap().join("symbols.txt"))
         .expect("read Plant Life symbols.txt");
     assert!(
@@ -78,6 +87,12 @@ fn plant_life_builds_embedded_hud_with_metal_world_and_hello_links_zero_world() 
         !hello_libs.contains("Metal.framework"),
         "P9: apps/hello must not link Metal.framework: {hello_libs}"
     );
+    assert!(
+        !hello_libs.contains("CoreHaptics.framework"),
+        "{hello_libs}"
+    );
+    assert!(!hello_symbols.contains("take_haptics"));
+    assert!(!hello.bundle.join("haptics").exists());
     let hello_bytes = std::fs::read(&hello_bin).expect("read hello binary");
     assert_eq!(
         hello_bytes

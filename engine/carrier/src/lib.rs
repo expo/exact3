@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-pub use build::{built, built_drawing, drawing_module, patches};
+pub use build::{built, built_drawing, built_drawing_in, drawing_module, patches};
 pub use process::{Carrier, Heard};
 
 #[cfg(exact_canvas_draw)]

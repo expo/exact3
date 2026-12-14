@@ -64,3 +64,49 @@ fn seeded_turn_left_uncounted_is_refused() {
         assert!(refused.unwrap_err().starts_with("mirrored"));
     }
 }
+
+#[test]
+fn the_room_shares_one_compact_list_for_both_shapes_and_windings() {
+    use crate::room;
+    use exact_gpu_device::IndexFormat;
+    let (sim, view, mut renderer) = room::prepare(room::Args::default(), room::solids());
+    let frame = room::draw(&sim, &view, &mut renderer, 1., true);
+    let buffer = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::SetIndexBuffer(h, IndexFormat::Uint16, 0, _) => Some(h),
+            _ => None,
+        })
+        .expect("the room's compact index binding");
+    let bytes = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::WriteBuffer {
+                buffer: h,
+                offset: 0,
+                bytes,
+            } if h == buffer => {
+                let start = bytes.offset as usize;
+                Some(&frame.bytes[start..start + bytes.length as usize])
+            }
+            _ => None,
+        })
+        .expect("the registered triangle lists");
+    let mut forward = vec![0u16, 1, 2, 0, 2, 3];
+    let cube = exact_game_3d::Shape::cuboid(Vec3::splat(0.4));
+    forward.extend(cube.indices.into_iter().map(|i| u16::try_from(i).unwrap()));
+    let reversed = forward
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|&[a, b, c]| [a, c, b]);
+    let expected: Vec<_> = forward
+        .iter()
+        .copied()
+        .chain(reversed)
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(bytes, expected);
+}

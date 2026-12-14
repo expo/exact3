@@ -1,0 +1,42 @@
+static ExactOwnerSample g_owner;
+static int g_owner_calls;
+static int g_second_calls;
+int probe_second_calls(void) { return g_second_calls; }
+static float g_owner_keyboard = -1;
+float probe_owner_keyboard(void) { return g_owner_keyboard; }
+static bool g_cover = true;
+void probe_contain(void) { g_cover = false; }
+void probe_cover(void) { g_cover = true; }
+int probe_owner_calls(void) { return g_owner_calls; }
+ExactOwnerSample probe_owner(void) { return g_owner; }
+int32_t exact_session_update_owner(void *s, ExactContentOwnerId id, const ExactOwnerSample *sample) {
+    if (!sample || id.generation != 2) return -1;
+    if (id.node == 8 && sample->width == 220) {
+        g_second_calls++;
+        return 1;
+    }
+    if (id.node != 7) return -1;
+    g_owner = *sample;
+    g_owner_calls++;
+    return sample->cover ? 0 : 1;
+}
+int32_t exact_session_update_owner_with_keyboard(void *s, ExactContentOwnerId id, const ExactOwnerSample *sample, float keyboard) {
+    g_owner_keyboard = keyboard;
+    return exact_session_update_owner(s, id, sample);
+}
+static float g_min_left = -1, g_min_right = -1;
+float probe_min_left(void) { return g_min_left; }
+float probe_min_right(void) { return g_min_right; }
+int32_t exact_session_update_controller(void *s, ExactContentOwnerId id, const ExactOwnerSample *sample, float left, float right, const float *keyboard) {
+    g_min_left = left;
+    g_min_right = right;
+    g_owner_keyboard = keyboard ? *keyboard : -1;
+    return exact_session_update_owner(s, id, sample);
+}
+static ExactLayoutRegions g_regions;
+ExactLayoutRegions probe_regions(void) { return g_regions; }
+int32_t exact_session_update_controller_regions(void *s, ExactContentOwnerId id, const ExactOwnerSample *sample, float left, float right, const float *keyboard, const ExactLayoutRegions *regions) {
+    if (!regions) return -1;
+    g_regions = *regions;
+    return exact_session_update_controller(s, id, sample, left, right, keyboard);
+}

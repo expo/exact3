@@ -1,7 +1,86 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {seedChunk} from '../../route-loading/literal-browser.mjs';
 import {once} from '../../support/differential.mjs';
+
+// After the first link the continuation owns navigation. A failed import
+// reloads the committed destination. Read the departing pane at pagehide
+// because the document that receives the load has its own scroll state.
+export async function deferredRefusal(observe, {dir, regions}, seed, earlyReset) {
+  assert.ok(regions?.templates.other, 'the publication emits the deferred destination');
+  const handler = "async handler(){traversing='link';try{";
+  const chunk = seed && seedChunk(dir, regions.continuation, source => seed === 'failure'
+    ? once(source, '}finally{traversing=false;}routeScrollRestore(false);',
+      '}finally{traversing=false;routeScrollRestore(false);}')
+    : once(source, handler, handler + earlyReset));
+  return observe('deferred-refusal', '/', async page => {
+    const reply = Promise.withResolvers(), placed = Promise.withResolvers();
+    await page.exposeFunction('releaseFallback', () => placed.resolve());
+    await page.route('**/other/two', async route => {
+      await placed.promise;
+      return route.continue();
+    });
+    const other = '**' + regions.templates.other;
+    await page.route(other, async route => {
+      await reply.promise;
+      return route.fulfill({status:404});
+    });
+    try {
+      await page.evaluate(() => scrollProbe.click('open'));
+      await page.getByTestId('item').waitFor({timeout:5000});
+      const transfer = page.waitForRequest(other, {timeout:5000});
+      const before = await page.evaluate(async () => {
+        const {click, node, set, hold, release, settle} = scrollProbe;
+        await settle();
+        set(600);
+        node('pane').scrollTop = 320;
+        const keys = navigation.entries().map(entry => entry.key);
+        navigation.addEventListener('navigateerror', async () => {
+          release();
+          await settle();
+          await window.releaseFallback();
+        }, {once:true});
+        addEventListener('pagehide', () => {
+          sessionStorage.departure = JSON.stringify({
+            view:node('item')?.textContent, offsets:[scrollY, node('pane').scrollTop],
+          });
+        }, {once:true});
+        hold();
+        click('deferred');
+        return keys;
+      });
+      await transfer;
+      const pending = await page.evaluate(() => {
+        const pane = scrollProbe.node('pane');
+        const offsets = [scrollY, pane.scrollTop];
+        pane.dispatchEvent(new WheelEvent('wheel', {bubbles:true}));
+        return {offsets, key:navigation.currentEntry.key};
+      });
+      const failure = page.waitForResponse(other, {timeout:5000});
+      const loaded = page.waitForEvent('load', {timeout:5000});
+      reply.resolve();
+      assert.equal((await failure).status(), 404);
+      await loaded;
+      const result = await page.evaluate(() => {
+        const entries = navigation.entries();
+        return {
+          departure:JSON.parse(sessionStorage.departure), path:location.pathname,
+          type:performance.getEntriesByType('navigation')[0].type,
+          keys:entries.map(entry => entry.key), saved:entries.at(-2).getState().scroll,
+        };
+      });
+      assert.equal(result.departure.view, 'Item', 'the departing pane stays visible until fallback');
+      assert.deepEqual([result.type,result.path], ['reload','/other/two']);
+      assert.deepEqual(result.keys, [...before,pending.key], 'the reload keeps the committed entry');
+      assert.deepEqual([result.saved.window[1],result.saved.nodes[0][2]], [600,320]);
+      return {task:pending.offsets, settled:result.departure.offsets};
+    } finally {
+      reply.resolve();
+      placed.resolve();
+    }
+  }, 'chromium', 'release', false, chunk);
+}
 
 export async function coldLinkPlacement(page, {dir, regions}) {
   assert.ok(regions?.templates.item, 'the first link needs a deferred template and continuation');
@@ -58,17 +137,6 @@ function publishUnsplit(root, fixture) {
   return name;
 }
 
-async function serveRegions(page, publication, seed) {
-  if (!publication) return;
-  await page.route('**/regions/*.js', route => {
-    const path = new URL(route.request().url()).pathname;
-    const file = join(publication.dir, path);
-    if (!seed || path !== publication.regions.continuation)
-      return route.fulfill({path:file, contentType:'text/javascript'});
-    return route.fulfill({body:seed(readFileSync(file, 'utf8')), contentType:'text/javascript'});
-  });
-}
-
 function firstLink(page, link = 'open') {
   return page.evaluate(link => {
     const {key} = navigation.currentEntry;
@@ -84,8 +152,7 @@ function firstLink(page, link = 'open') {
   }, link);
 }
 
-async function fragmentHandoff(page, publication, seed) {
-  await serveRegions(page, publication, seed);
+async function fragmentHandoff(page) {
   await page.evaluate(() => navigation.navigate('#stay').finished.then(() => {}));
   const step = await firstLink(page);
   if (step.refusal) return {refusal:step.refusal};
@@ -107,8 +174,7 @@ async function fragmentHandoff(page, publication, seed) {
   return {addresses, screens, recordTop, sameKey:returned === step.key};
 }
 
-async function coldEntryJourney(page, publication, seed, {fragments, offset, moves}) {
-  await serveRegions(page, publication, seed);
+async function coldEntryJourney(page, {fragments, offset, moves}) {
   await page.evaluate(offset => { scrollProbe.node('pane').scrollTop = offset; }, offset);
   const keys = [], arrivals = [];
   async function read() {
@@ -178,8 +244,7 @@ function historyWrites(page) {
   });
 }
 
-async function departingOffset(page, publication, link, seed) {
-  await serveRegions(page, publication, seed);
+async function departingOffset(page, link) {
   await historyWrites(page);
   await page.evaluate(() => {
     const {node} = scrollProbe;
@@ -200,6 +265,7 @@ async function departingOffset(page, publication, link, seed) {
     const state = entry.getState(), top = state?.router?.stack.at(-1);
     return {
       address:entry.url.slice(location.origin.length),
+      router:state?.router,
       url:top?.[2],
       row:state?.scroll?.nodes[0]?.slice(1, 3),
       sameVisit:!!top && state.scroll?.visit === top[0],
@@ -215,8 +281,7 @@ async function departingOffset(page, publication, link, seed) {
     departing, destination, forward};
 }
 
-async function canonicalWrites(page, publication) {
-  await serveRegions(page, publication);
+async function canonicalWrites(page) {
   await historyWrites(page);
   const {refusal} = await firstLink(page);
   assert.equal(refusal, undefined, 'the first link is accepted');
@@ -224,8 +289,7 @@ async function canonicalWrites(page, publication) {
   return page.evaluate(() => scrollProbe.historyWrites);
 }
 
-async function secondReturn(page, publication, link) {
-  await serveRegions(page, publication);
+async function secondReturn(page, link) {
   const {key, refusal} = await firstLink(page, link);
   assert.equal(refusal, undefined, 'the first link is accepted');
   await page.goBack({timeout:5000});
@@ -242,8 +306,7 @@ async function secondReturn(page, publication, link) {
     second:[secondKey === key,returned,recorded,offset,focus]};
 }
 
-async function waitingLoad(page, publication, seed) {
-  await serveRegions(page, publication, seed);
+async function waitingLoad(page) {
   const first = await page.evaluate(async () => {
     scrollProbe.node('pane').scrollTop = 320;
     await navigation.navigate('#first').finished;
@@ -295,17 +358,21 @@ export function coldEntryTests({test, label, observe, prepare}) {
     full ??= publishUnsplit(root, fixture);
     return {full, publication};
   }
-  const release = (name, entry, journey) => observe(name, entry, journey, 'chromium', 'release');
+  function release(name, entry, journey, build, seed) {
+    const chunk = seed && seedChunk(build.dir, seed.press ? build.regions.press : build.regions.continuation,
+      seed.press ?? seed);
+    return observe(name, entry, journey, 'chromium', 'release', false, chunk);
+  }
   const named = (name, check) => test(label(name, 'chromium', 'release'), check, 60_000);
-  const startWithFragment = source => once(source, 'regionState.entry||location.pathname+location.search,true)',
-    'regionState.entry||location.pathname+location.search+location.hash,true)');
-  const omitStamp = source => once(source, 'published=nav;routeCapture();patch(r,source);stamp();',
-    'published=nav;routeCapture();patch(r,source);');
-  const authored = source => once(source, 'arrival?undefined:routeURL(raw,true)', 'undefined');
+  const stamp = 'navigation.updateCurrentEntry({state:record});';
+  const omitStamp = {press: source => once(source, stamp, '')};
+  const startWithFragment = {press: source => once(source, stamp,
+    'record.router.stack.at(-1)[5]=location.hash.slice(1);'+stamp)};
+  const authored = source => once(source, 'arrival?.stack?.at(-1)?.[2]===raw?undefined:routeURL(raw,true)', 'undefined');
   const home = (address, pane, key) => ['Open item',address,pane,key];
   async function refuses(run, seed, reason, actual, expected) {
     await assert.rejects(() => run(seed), error => {
-      assert.equal(error.code, 'ERR_ASSERTION');
+      if (error.code !== 'ERR_ASSERTION') throw error;
       assert.equal(error.message.split('\n', 1)[0], reason);
       assert.deepEqual(error.actual, actual);
       assert.deepEqual(error.expected, expected);
@@ -316,7 +383,7 @@ export function coldEntryTests({test, label, observe, prepare}) {
 
   named('cold-link-fragment', async () => {
     const {full, publication} = paths();
-    const journey = (name, build, seed) => release(name, '/', page => fragmentHandoff(page, build, seed));
+    const journey = (name, build, seed) => release(name, '/', fragmentHandoff, build, seed);
     const unsplit = await journey(full);
     const reason = 'the handoff records the departing visit and returns to its key';
     const expected = [['/',''],true];
@@ -330,14 +397,14 @@ export function coldEntryTests({test, label, observe, prepare}) {
     }
     await check();
     await refuses(check, omitStamp, reason, [null,true], expected);
-    assert.deepEqual(await journey(fixture, publication, startWithFragment), {refusal:['Syntax','fragment']});
+    await refuses(check, startWithFragment, reason, [['/','stay'],true], expected);
   });
 
   named('cold-entry-query', async () => {
     const {full, publication} = paths();
     const dropFragment = source => once(source, "(traversing===true?location.hash:'')", "''");
     const keepRaw = source => once(source, 'routeAddress()!==url)&&url',
-      'routeAddress()!==url&&!(traversing===true&&!current().router))&&url');
+      'routeAddress()!==url&&traversing!==true)&&url');
     const cases = [
       {fragments:[], moves:['back','forward'], hash:'', key:0},
       {fragments:['#stay'], moves:['back','forward'], hash:'#stay', key:1},
@@ -346,7 +413,7 @@ export function coldEntryTests({test, label, observe, prepare}) {
     for (const {fragments, moves, hash, key} of cases) {
       const scenario = {fragments, offset:0, moves};
       const journey = (name, build, seed) => release(name, query,
-        page => coldEntryJourney(page, build, seed, scenario));
+        page => coldEntryJourney(page, scenario), build, seed);
       const unsplit = await journey(full);
       const expected = [...home('/'+hash,0,key), '/'];
       const reason = 'Back stamps the canonical arrival at the same browser key';
@@ -358,24 +425,26 @@ export function coldEntryTests({test, label, observe, prepare}) {
       assert.deepEqual(unsplit[0], expected);
       await check();
       if (!hash)
-        await refuses(check, keepRaw, reason, [...home(query,0,key), null], expected);
+        await refuses(check, keepRaw, reason, [...home(query,0,key), '/'], expected);
       if (hash === '#stay')
         await refuses(check, dropFragment, reason, [...home('/',0,key), '/'], expected);
-      if (hash === '#first')
+      if (hash === '#first') {
+        await refuses(check, keepRaw, reason, [...home(query+hash,0,key), null], expected);
         await refuses(check, authored, reason, ['Item',query+hash,0,key,null], expected);
+      }
     }
   });
 
   named('cold-entry-second-return', async () => {
-    const {full, publication} = paths();
+    const {full} = paths();
     for (const [entry, canonical, link, destination] of [
       [query, '/', 'open', '/items/one'],
       ['/items/%6Fne', '/items/one', 'deferred', '/other/two'],
     ]) {
       const expected = {first:[true,canonical,canonical], forward:destination,
         second:[true,canonical,canonical,320,'increment']};
-      assert.deepEqual(await release(full, entry, page => secondReturn(page, null, link)), expected);
-      assert.deepEqual(await release(fixture, entry, page => secondReturn(page, publication, link)), expected);
+      assert.deepEqual(await release(full, entry, page => secondReturn(page, link)), expected);
+      assert.deepEqual(await release(fixture, entry, page => secondReturn(page, link)), expected);
     }
   });
 
@@ -385,16 +454,17 @@ export function coldEntryTests({test, label, observe, prepare}) {
     ['/items/%6Fne', '/items/one', '/items/one', 'deferred', 'Item', '/other/two'],
   ];
   named('cold-entry-query-departing-offset', async () => {
-    const {full, publication} = paths();
+    const {full} = paths();
     const observed = [];
     for (const [entry, address, visit, link, screen, destination] of departures) {
       const expected = {offset:320, focus:'increment', address, visit, screen, sameKey:true,
         departing:{address:entry, url:visit, row:[0,320], sameVisit:true}, destination, forward:destination};
-      const unsplit = await release(full, entry, page => departingOffset(page, null, link));
+      const unsplit = await release(full, entry, page => departingOffset(page, link));
+      expected.departing.router = unsplit.departing.router;
       assert.deepEqual(unsplit, {...expected, before:[address,visit,320,'increment'], writes:[0,0,2],
         departing:{...expected.departing,address}});
       const {before, writes, ...result} = await release(fixture, entry,
-        page => departingOffset(page, publication, link));
+        page => departingOffset(page, link));
       assert.deepEqual(before, [entry,null,320,'increment'], 'the cold document keeps its arriving address');
       assert.deepEqual([result.destination,result.forward], [destination,destination]);
       observed.push({writes, result, expected});
@@ -408,9 +478,7 @@ export function coldEntryTests({test, label, observe, prepare}) {
 
   for (const mode of ['development','release']) {
     test(label('cold-entry-canonical-writes', 'chromium', mode), async () => {
-      const {publication} = paths();
-      const build = mode === 'release' ? publication : null;
-      const writes = await observe(fixture, '/', page => canonicalWrites(page, build), 'chromium', mode);
+      const writes = await observe(fixture, '/', canonicalWrites, 'chromium', mode);
       assert.deepEqual(writes, [0,0,mode === 'release' ? 3 : 2], 'canonical history writes stay at the baseline');
       console.info('Canonical first link writes:', mode, writes);
     }, 60_000);
@@ -418,7 +486,7 @@ export function coldEntryTests({test, label, observe, prepare}) {
 
   named('cold-entry-scroll', async () => {
     const {full, publication} = paths();
-    const run = (name, build, seed) => release(name, '/', page => waitingLoad(page, build, seed));
+    const run = (name, build, seed) => release(name, '/', waitingLoad, build, seed);
     const older = {saved:320, clamped:140};
     const expected = {older, waiting:1, address:'/#first', late:250, frames:0, saved:false};
     const requeued = {...expected, late:0, frames:2};

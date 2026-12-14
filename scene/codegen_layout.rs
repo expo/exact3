@@ -7,6 +7,7 @@ pub(super) struct Field<'a> {
     pub ty: &'a str,
     pub offset: usize,
     pub width: usize,
+    pub count: usize,
 }
 
 pub(super) struct Layout<'a> {
@@ -27,7 +28,7 @@ impl<'a> Layout<'a> {
         let (mut end, mut align) = (0_usize, 1);
         let mut padding = Vec::new();
         let mut placed = Vec::new();
-        for (field, ty) in fields {
+        for (field, ty, count) in fields {
             let (size, alignment) = match ty {
                 "u32" | "f32" | "ColourRole" => (4, 4),
                 "u64" | "i64" => (8, 8),
@@ -38,13 +39,14 @@ impl<'a> Layout<'a> {
                     (child.size, child.align)
                 }
             };
+            let size = size * count;
             let offset = end.next_multiple_of(alignment);
             if offset != end {
                 padding.push((format!("before_{field}"), end, offset - end));
             }
             end = offset + size;
             align = align.max(alignment);
-            placed.push(Field { name: field, ty, offset, width: size });
+            placed.push(Field { name: field, ty, offset, width: size, count });
         }
         let size = end.next_multiple_of(align);
         if size != end {
@@ -75,12 +77,14 @@ impl<'a> Layout<'a> {
         }
         if *name == "Header" {
             let last = fields.last().expect("Header has declared fields");
-            let (field, ty) = (&last.name, last.ty);
+            let (field, ty) = (&last.name, super::rust_type(last.ty, last.count));
             w!(rust, "assert!(core::mem::offset_of!({name}, {field}) + core::mem::size_of::<{ty}>() == {name}::LENT_EXTENT);\n");
         }
         let widths = fields
             .iter()
-            .map(|field| format!(" + core::mem::size_of::<{}>()", field.ty))
+            .map(|field| {
+                format!(" + core::mem::size_of::<{}>()", super::rust_type(field.ty, field.count))
+            })
             .collect::<String>();
         w!(rust, "let mut covered = 0 {widths};\nlet mut index = 0;\nwhile index < {name}::LAYOUT_PADDING.len() {{\ncovered += {name}::LAYOUT_PADDING[index].2;\nindex += 1;\n}}\nassert!(covered == {name}::LAYOUT_SIZE);\n}};\n");
     }
@@ -112,7 +116,8 @@ pub(super) fn rust_catalogue<'a>(
         w!(rust, "{module}::RecordLayout {{ name: {name:?}, stride: core::mem::size_of::<{name}>(), align: core::mem::align_of::<{name}>(), padding: {name}::LAYOUT_PADDING, fields: &[\n");
         let extra = row["native_fields"].as_array().filter(|_| native);
         let fields = list(&row["fields"]).iter().chain(extra.into_iter().flatten());
-        for (field, ty) in fields.flat_map(stored) {
+        for (field, ty, count) in fields.flat_map(stored) {
+            let ty = super::rust_type(ty, count);
             w!(rust, "{module}::FieldLayout {{ name: {field:?}, offset: core::mem::offset_of!({name}, {field}), width: core::mem::size_of::<{ty}>() }},\n");
         }
         w!(rust, "] }},\n");

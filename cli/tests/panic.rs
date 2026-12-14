@@ -37,6 +37,10 @@ fn a_location_outside_the_workspace_keeps_only_its_crate_path() {
             "core/src/slice/index.rs",
         ),
         ("/somewhere/generated.rs", "generated.rs"),
+        #[cfg(windows)]
+        (r"C:\build\cli\src\parse.rs", "cli/src/parse.rs"),
+        #[cfg(windows)]
+        (r"\\builder\share\generated.rs", "generated.rs"),
     ];
     for (file, shown) in cases {
         assert_eq!(exact_cli::public_location(file), shown);

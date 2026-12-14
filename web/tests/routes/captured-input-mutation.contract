@@ -1,0 +1,35 @@
+routes nav:
+  tab home "/":
+    product "/products/:id"
+  tab search "/search"
+
+type Product = {
+  id: string,
+  title: string,
+}
+
+source update(id: string, title: string) -> Product:
+  url "https://tabs.example/products/{id}"
+  method "PATCH"
+  body json
+
+component App:
+  mutation saved as shape Product queue
+  state last = ""
+  action openA:
+    nav = push(nav, "/products/a")
+  action openB:
+    nav = push(nav, "/products/b")
+  action save(id: string, title: string):
+    last = id + ":" + title
+    send saved = update(id, title)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button "Product A" press=openA
+      button "Product B" press=openB
+      text last testId="last"
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "product":
+              input aria-label="Rename" input=save(e.params.id)

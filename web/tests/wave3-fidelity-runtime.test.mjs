@@ -11,7 +11,8 @@ const motionRs = readFileSync(resolve(root, 'web/src/motion.rs'), 'utf8');
 const motionRuntimeJs = readFileSync(resolve(root, 'web/src/motion-runtime.js'), 'utf8');
 const routesRs = readFileSync(resolve(root, 'web/src/routes.rs'), 'utf8');
 const routeFocusJs = readFileSync(resolve(root, 'web/src/route-focus.js'), 'utf8');
-const routeSessionJs = readFileSync(resolve(root, 'web/src/route-session.js'), 'utf8');
+const routeSessionJs = readFileSync(resolve(root, 'web/src/route-session.js'), 'utf8')
+  .replace('/*route.ancestor*/', readFileSync(resolve(root, 'web/src/route-ancestor.js'), 'utf8'));
 const routeUrlInputJs = readFileSync(resolve(root, 'web/src/route-url-input.js'), 'utf8');
 const routeUrlEncodeJs = readFileSync(resolve(root, 'web/src/route-url-encode.js'), 'utf8');
 
@@ -265,7 +266,7 @@ test('embedded routeArrive detects host top-layer dialog:modal blocking backgrou
       .replaceAll('/*native-pop{*/entry/*}else{*/const entry/*}native-pop*/', 'const entry')
       .replaceAll('/*native-pop{*/entry/*}else{*/entry/*}native-pop*/', 'entry')
       .replaceAll('/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/', 'r.getRootNode()')
-      .replaceAll('/*split-top{*/,[data-route-top=false]:not([data-route-list]),[data-route-top=false]:not([data-route-list]) */*}else{*//*}split-top*/', '')
+      .replace('/*arrival.cover*/', '')
       .replace('/*arrival.overlay*/', embedModalGuard)
       .replace('/*arrival.pane*/', 'targetPane');
     const routeArrive = new Function(

@@ -154,6 +154,22 @@ impl Parser<'_> {
         })
     }
 
+    fn braced_match_pattern(&mut self) -> R<(Span, MatchPattern)> {
+        if self.at_ident("else") {
+            let span = self.next().span;
+            self.retired.push(SyntaxError {
+                id: "syntax-match-default",
+                message: "write `case _ =>` for the default match arm".into(),
+                span,
+            });
+            self.edits
+                .push(crate::migrate::Edit::new(span, span, "case _"));
+            return Ok((span, MatchPattern::Wildcard));
+        }
+        let span = self.expect_word("case")?;
+        Ok((span, self.parse_match_pattern(span)?))
+    }
+
     /// Parse `{ case <pattern> => expr, … }` after `{` has been consumed.
     pub(super) fn enum_match_expr(
         &mut self,
@@ -176,8 +192,7 @@ impl Parser<'_> {
                 let sm = self.mark();
                 self.next();
                 let _ = self.discarding(|p| {
-                    let sp = p.expect_word("case")?;
-                    let _ = p.parse_match_pattern(sp)?;
+                    p.braced_match_pattern()?;
                     p.expect_punct("=>")?;
                     p.skip_newlines();
                     let _ = p.expr()?;
@@ -188,8 +203,7 @@ impl Parser<'_> {
                 self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 continue;
             }
-            let arm_span = self.expect_word("case")?;
-            let pattern = self.parse_match_pattern(arm_span)?;
+            let (arm_span, pattern) = self.braced_match_pattern()?;
             self.expect_punct("=>")?;
             self.skip_newlines();
             let body = self.expr()?;
@@ -207,7 +221,7 @@ impl Parser<'_> {
             ) {
                 self.next();
             }
-            if !comma && !self.at_punct("}") && !self.at_ident("case") {
+            if !comma && !self.at_punct("}") && !self.at_ident("case") && !self.at_ident("else") {
                 return self.err(
                     "syntax-expected",
                     format!(

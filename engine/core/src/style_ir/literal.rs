@@ -7,6 +7,11 @@ pub enum Literal<'a> {
 }
 use super::{Align, Direction, Display, FlexDirection, StylePropId as P, StyleValue as V};
 
+/// Clear spellings a mounted row recognizes without the product's declaration table.
+pub fn clears(text: &str) -> bool {
+    matches!(text.trim(), "" | "inherit" | "unset" | "initial")
+}
+
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
     fn get(&self, property: P, written: bool, value: Literal<'_>) -> Option<V>;
@@ -16,9 +21,23 @@ pub trait Baked {
     fn paint(&self, declaration: u32, ordinal: u16, value: Literal<'_>) -> Option<u32>;
 }
 
-fn fixed(n: f64, scale: f64) -> Option<i32> {
-    let v = n * scale;
-    (v == f64::from(v as i32) && v >= 0. && v <= i32::MAX as f64).then_some(v as i32)
+/// Preserve the point value for a property whose layout operand supports it.
+pub fn fractional_points(property: P, points: f32) -> Option<V> {
+    let value = V::Points(points.to_bits());
+    property.accepts(value).then_some(value)
+}
+
+fn length(property: P, n: f64, signed: bool) -> Option<V> {
+    let units = n * 64.;
+    if (!signed && n < 0.) || !units.is_finite() || units.abs() > f64::from(i32::MAX) {
+        return None;
+    }
+    let raw = units as i32;
+    if units == f64::from(raw) {
+        Some(V::Length(raw))
+    } else {
+        fractional_points(property, n as f32)
+    }
 }
 
 fn hex_colour(s: &str) -> Option<u32> {
@@ -78,6 +97,13 @@ pub fn value_in(
     value: Literal<'_>,
     names: Option<super::named::NamedStyles>,
 ) -> Option<V> {
+    let property = if property.scroll_margin() {
+        P::MARGIN_TOP
+    } else if property.scroll_spacing() {
+        P::PAD_TOP
+    } else {
+        property
+    };
     if property.border_style_side().is_some() {
         let Literal::Str(s) = value else {
             return None;
@@ -123,8 +149,7 @@ pub fn value_in(
             Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             Literal::Bool(_) => return None,
         };
-        let magnitude = fixed(n.abs(), 64.)?;
-        return Some(V::Length(if n < 0. { -magnitude } else { magnitude }));
+        return length(property, n, true);
     }
     match (property, value) {
         (P::SHORTHAND, Literal::Bool(value)) => Some(V::Keyword(u16::from(value))),
@@ -186,7 +211,7 @@ pub fn value_in(
             | P::GAP
             | P::BORDER,
             Literal::Number(n),
-        ) => fixed(n, 64.).map(V::Length),
+        ) => length(property, n, false),
         (
             P::WIDTH
             | P::HEIGHT
@@ -244,7 +269,8 @@ pub fn value_in(
             | P::ROW_GAP
             | P::COLUMN_GAP
             | P::GAP
-            | P::BORDER,
+            | P::BORDER
+            | P::LINE_HEIGHT,
             Literal::Str(s),
         ) if s.ends_with("rem") => {
             let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
@@ -269,7 +295,7 @@ pub fn value_in(
             | P::GAP
             | P::BORDER,
             Literal::Str(s),
-        ) => fixed(s.strip_suffix("px")?.parse().ok()?, 64.).map(V::Length),
+        ) => length(property, s.strip_suffix("px")?.parse().ok()?, false),
         (P::COLOR, Literal::Str(s)) => {
             if let Some(c) = hex_colour(s) {
                 return Some(V::Color(c));
@@ -315,7 +341,7 @@ pub fn value_in(
         .iter()
         .position(|&word| word == s)
         .map(|i| V::Keyword(i as u16)),
-        (P::ALIGN_SELF, Literal::Str(s)) => [
+        (P::ALIGN_SELF | P::JUSTIFY_ITEMS, Literal::Str(s)) => [
             "auto",
             "normal",
             "start",
@@ -328,6 +354,7 @@ pub fn value_in(
         ]
         .iter()
         .position(|&v| v == s)
+        .filter(|&i| property == P::ALIGN_SELF || i != 0)
         .map(|v| V::Keyword(v as u16)),
         (P::OVERFLOW_X | P::OVERFLOW_Y, Literal::Str(s)) => {
             ["visible", "hidden", "scroll", "auto", "clip"]
@@ -371,10 +398,11 @@ pub fn value_in(
             let n = s.parse::<f32>().ok()?;
             (n.is_finite() && (0.0..=1.0).contains(&n)).then_some(V::Factor(n.to_bits()))
         }
+        (P::SCROLLBAR_WIDTH, Literal::Str(s)) => scrollbar_width(s).map(V::Keyword),
         (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),
         (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => scroll_snap_align(s).map(V::Keyword),
         (P::ASPECT_RATIO, Literal::Number(n)) if n.is_finite() && n >= 0. => {
-            Some(V::Ratio([(n as f32).to_bits(), 1.0f32.to_bits()]))
+            Some(V::Ratio(ratio_bits(n, 1.)))
         }
         (P::ASPECT_RATIO, Literal::Str(s)) => aspect_ratio(s),
         (P::OVERFLOW_WRAP, Literal::Str(s)) => ["normal", "break-word", "anywhere"]
@@ -404,6 +432,16 @@ pub fn value_in(
             "ui-rounded" => Some(V::Keyword(7)),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// CSS Scrollbars 1 width in schema order.
+pub fn scrollbar_width(word: &str) -> Option<u16> {
+    match word {
+        "auto" => Some(0),
+        "thin" => Some(1),
+        "none" => Some(2),
         _ => None,
     }
 }
@@ -480,6 +518,31 @@ pub fn scroll_snap_align(s: &str) -> Option<u16> {
     })
 }
 
+// Keep a decimal ratio such as 1.4 as 14 / 10 when both scaled
+// components fit exactly. Rounding it down to f32 before the layout
+// quotient can lose a layout unit on every card in a row.
+fn ratio_bits(w: f64, h: f64) -> [u32; 2] {
+    let original = [w as f32, h as f32];
+    if f64::from(original[0]) != w || f64::from(original[1]) != h {
+        let mut scale = 10.;
+        while w.max(h) * scale <= f64::from(f32::MAX) {
+            let pair = [(w * scale) as f32, (h * scale) as f32];
+            // Large finite floats are already integral. Dividing back
+            // rejects rounded integers as well as overflow.
+            if pair
+                .into_iter()
+                .all(|n| n >= 16_777_216. || n == (n as u32) as f32)
+                && f64::from(pair[0]) / scale == w
+                && f64::from(pair[1]) / scale == h
+            {
+                return pair.map(f32::to_bits);
+            }
+            scale *= 10.;
+        }
+    }
+    original.map(f32::to_bits)
+}
+
 /// CSS Box Sizing 4 `aspect-ratio`: `auto || <ratio>`.
 fn aspect_ratio(css: &str) -> Option<super::StyleValue> {
     let mut tokens = css.split_ascii_whitespace().peekable();
@@ -528,20 +591,20 @@ fn aspect_ratio(css: &str) -> Option<super::StyleValue> {
             return None;
         }
         let w = token
-            .parse::<f32>()
+            .parse::<f64>()
             .ok()
-            .filter(|n| n.is_finite() && *n >= 0.0)?;
+            .filter(|n| (*n as f32).is_finite() && *n >= 0.0)?;
         let h = if i < len && parts[i] == Some("/") {
             i += 1;
             let next = parts.get(i).copied().flatten()?;
             i += 1;
-            next.parse::<f32>()
+            next.parse::<f64>()
                 .ok()
-                .filter(|n| n.is_finite() && *n >= 0.0)?
+                .filter(|n| (*n as f32).is_finite() && *n >= 0.0)?
         } else {
             1.0
         };
-        ratio = Some([w.to_bits(), h.to_bits()]);
+        ratio = Some(ratio_bits(w, h));
     }
     match (auto, ratio) {
         (true, None) => Some(super::StyleValue::Auto),

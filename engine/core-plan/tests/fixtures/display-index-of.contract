@@ -1,0 +1,11 @@
+component App:
+  state title = "🌱workwork"
+  state tags: string[4] = ["news", "home", "shop", "shop"]
+  state name = "work"
+  action toggle:
+    name = (name == "work" ? "shop" : "work")
+  view:
+    column:
+      view height=24 display=(title.indexOf(name) == 2 ? "flex" : "none")
+      view height=36 display=(tags.indexOf(name) == 2 ? "flex" : "none")
+      button "Toggle" press=toggle testId="apply"

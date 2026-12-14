@@ -1,0 +1,17 @@
+component App:
+  state right = false
+  derive tracks = right ? "40px 120px" : "100px 60px"
+  action move:
+    right = !right
+  view:
+    view:
+      view display="grid" grid-template-columns=(right ? "100px 60px" : "40px 120px") width=160:
+        view height=20
+        view height=20
+      view display="grid" grid-template-columns=tracks width=160:
+        view height=20
+        view height=20
+      view display="grid" grid-template-columns="40px 120px" width=160:
+        view height=20
+        view height=20
+      button "Move" press=move testId="apply"

@@ -278,9 +278,9 @@ fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() 
 #[cfg(not(feature = "startup-probe"))]
 #[test]
 fn a_product_without_the_wake_refuses_a_timer_plan_before_the_lease() {
-    let view = "  view\n";
+    let view = "  view:\n";
     assert_eq!(CLOCK_FIXTURE.matches(view).count(), 1);
-    let timer = "  state fired = false\n  action tick\n    fired = true\n  task wait when not fired key=fired\n    after(250, tick)\n  view\n";
+    let timer = "  state fired = false\n  action tick\n    fired = true\n  task wait when !fired key=fired\n    after(250, tick)\n  view:\n";
     let app = clock_fixture(&CLOCK_FIXTURE.replace(view, timer));
     let ordinary = ClockEntries {
         wake: false,
@@ -329,7 +329,7 @@ fn a_product_without_the_wake_refuses_a_timer_plan_before_the_lease() {
 fn an_unclassifying_request_link_refuses_a_credentialed_plan_before_leasing() {
     let notebook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook");
     let source = std::fs::read_to_string(notebook.join("app.contract")).unwrap();
-    let anchor = "component Notebook\n  state draft = \"\"\n";
+    let anchor = "component Notebook:\n  state draft = \"\"\n";
     assert_eq!(source.matches(anchor).count(), 1);
     let profile = "type Profile = {\n  subject: string,\n}\n\nsource whoAmI() -> Profile:\n  url \"https://example.test/me\"\n  header \"Authorization\" \"Bearer test\"\n\n";
     let resource = "  resource profile = whoAmI() as shape Profile else empty(subject=\"\")\n";
@@ -474,8 +474,8 @@ fn apple_admits_account_envelopes_with_the_generated_reader_and_order_links() {
 #[cfg(not(feature = "startup-probe"))]
 #[test]
 fn a_product_whose_wake_differs_from_its_archive_refuses_before_the_lease() {
-    let view = "  view\n";
-    let timer = "  state fired = false\n  action tick\n    fired = true\n  task wait when not fired key=fired\n    after(250, tick)\n  view\n";
+    let view = "  view:\n";
+    let timer = "  state fired = false\n  action tick\n    fired = true\n  task wait when !fired key=fired\n    after(250, tick)\n  view:\n";
     let base = if cfg!(feature = "notebook-write-stamps") {
         CLOCK_FIXTURE.to_owned()
     } else if cfg!(feature = "projected-order") {

@@ -1,5 +1,5 @@
 use super::*;
-use exact_engine_api::{Answered, DrawSession, Platform, Question};
+use exact_engine_api::{Answered, DrawSession, Event, Platform, Question, ShownInputs};
 use exact_scene::{Metrics, Snapshot, Target};
 
 struct Fixed;
@@ -15,24 +15,25 @@ impl Platform for Fixed {
 
 #[test]
 fn canvas_runs_queued_text_before_return_and_keeps_press_input() {
-    assert_eq!(canvas_text_then_return(false), (true, "B:101".into(), 4));
+    for drawn in [false, true] {
+        assert_eq!(
+            canvas_text_then_return(false, drawn),
+            (true, "B:101".into(), 4)
+        );
+    }
 }
 
 #[test]
 fn canvas_return_survives_a_taken_text_publication() {
-    let awaited: toml::Value = toml::from_str(include_str!("../awaited.toml")).unwrap();
-    let expected = if awaited["native_readers"]
-        .get("canvas_return_survives_a_taken_text_publication")
-        .is_some()
-    {
-        (false, "B:1".into(), 3)
-    } else {
-        (true, "B:101".into(), 4)
-    };
-    assert_eq!(canvas_text_then_return(true), expected);
+    for drawn in [false, true] {
+        assert_eq!(
+            canvas_text_then_return(true, drawn),
+            (true, "B:101".into(), 4)
+        );
+    }
 }
 
-fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
+fn canvas_text_then_return(take_between_runs: bool, drawn: bool) -> (bool, String, u64) {
     let plan = contract::compile(
         r#"component App
   state value = "A"
@@ -48,6 +49,7 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
   view
     column
       canvas surface=tile width=40 height=40
+      canvas surface=other width=40 height=40
       input input=edit keydown=key submit=submit value=value testId="field" aria-label="Editor"
       button "Tap" press=press testId="button"
       text `${value}:${taps}` testId="read"
@@ -66,7 +68,8 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
         },
     )
     .unwrap();
-    let mut engine = CoreDrawing::new(core, DrawSession::new(7).advance(), &["tile"], 1.).unwrap();
+    let mut engine =
+        CoreDrawing::new(core, DrawSession::new(7).advance(), &["tile", "other"], 1.).unwrap();
     engine.install_field_policy();
     engine.install_field_submit();
     engine.install_key_receiver();
@@ -81,7 +84,31 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
             .acknowledge_canvas(&publication.acknowledgement),
         Verdict::Accepted
     );
-    let h = publication.scene.header;
+    // A drawing-only frame advances the displayed revision without a core turn.
+    if drawn {
+        let canvas = &mut engine.engine;
+        let draws = canvas.take_draws().unwrap();
+        assert_eq!(draws.len(), 2);
+        for draw in draws {
+            let list = exact_engine_api::DrawList {
+                lists: Vec::new(),
+                wants_frame: false,
+            };
+            assert_eq!(
+                canvas.deliver(&draw.capability, Reply::Drawn(Ok(list))),
+                Verdict::Accepted
+            );
+            let frame = canvas.take_canvas_revision().unwrap().unwrap();
+            assert!(canvas.drawing_only());
+            snapshot.apply(&frame.scene).unwrap();
+            assert_eq!(
+                canvas.acknowledge_canvas(&frame.acknowledgement),
+                Verdict::Accepted
+            );
+        }
+    }
+    let h = snapshot.header;
+    let first = engine.engine.next_turn_index();
     let target = |engine: &mut Interim, id: &str| {
         let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
         else {
@@ -97,6 +124,23 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
     assert!(snapshot.field_accepts_submit(field.node));
     let button = target(&mut engine.engine, "button");
     let read = target(&mut engine.engine, "read").node;
+    if drawn {
+        let canvas = &mut engine.engine;
+        let shown = canvas.shown_identity();
+        let original = publication.scene.header.revision;
+        for (outer, target_revision, generation) in [
+            (h.revision, original, field.generation),
+            (original, original, field.generation),
+            (h.revision, h.revision, field.generation + 1),
+        ] {
+            let target = Target::new(target_revision, field.node, generation);
+            assert_eq!(
+                canvas.post_shown(shown, outer, generation, Event::Submit { target }),
+                Verdict::Queued
+            );
+            assert_eq!(canvas.run(), Verdict::Dropped);
+        }
+    }
     let raw = (&mut session as *mut Session).cast::<c_void>();
     let returned;
     unsafe {
@@ -123,7 +167,7 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
         let mut ran = false;
         let text_ran = shown_native::exact_canvas_run_native(raw, &mut ran);
         assert!(ran);
-        assert!(exact_canvas_field_edit_queued(
+        assert!(!exact_canvas_field_edit_queued(
             raw,
             field.node,
             field.generation
@@ -172,6 +216,6 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
     (
         returned,
         text.into_iter().next().unwrap(),
-        engine.engine.next_turn_index(),
+        engine.engine.next_turn_index() - first + 1,
     )
 }

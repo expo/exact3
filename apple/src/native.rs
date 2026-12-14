@@ -154,3 +154,40 @@ macro_rules! native_entries {
         }
     };
 }
+
+/// A one-based document id authorizes the shown frame's initial local load. Zero cancels.
+/// # Safety
+/// Session is exclusive and target points to a readable scene target.
+#[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_webview_policy(
+    raw: *mut c_void,
+    session: u64,
+    target: *const Target,
+) -> u32 {
+    let s = &*raw.cast::<Session>();
+    s.engine
+        .as_ref()
+        .and_then(|loaded| loaded.engine.webview_policy(session, *target))
+        .unwrap_or(0)
+}
+
+/// # Safety
+/// Session is exclusive and target points to a readable scene target.
+#[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_webview_sizes(
+    raw: *mut c_void,
+    session: u64,
+    target: *const Target,
+    document: u32,
+    width: f32,
+    height: f32,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    s.engine().is_ok_and(|loaded| {
+        loaded
+            .engine
+            .webview_size(session, *target, document, width, height)
+    })
+}

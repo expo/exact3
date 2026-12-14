@@ -312,7 +312,7 @@ impl<D: DataSource> TestRunner<D> {
             behind: Vec::new(),
             stalled_queues: BTreeMap::new(),
         };
-        runner.pump_data();
+        runner.refresh();
         Ok(runner)
     }
 
@@ -654,6 +654,12 @@ impl<D: DataSource> TestRunner<D> {
                 Err(e) => Err(e),
             },
             TestEvent::Change(v) => match self.control_payload(view, v) {
+                Ok(val @ Value::Bool(_))
+                    if self.handler_extra_arity(view, EventKind::Change) == 1 =>
+                {
+                    self.engine
+                        .dispatch_node_event_args(node, EventKind::Change, &[val])
+                }
                 Ok(val) => self
                     .engine
                     .dispatch_node_event(node, EventKind::Change, Some(val)),

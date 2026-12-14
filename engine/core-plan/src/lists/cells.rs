@@ -12,6 +12,12 @@ use exact_core::scene_delta::Field;
 use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue};
 use exact_core_eval::Trap;
 
+pub(crate) fn pads_rows(p: &Plan, parent: NodesId) -> bool {
+    bindings(p, parent).any(|b| {
+        option(&b, PropId::ListRows) && crate::literal_value(p, &b) == Some(Value::Bool(true))
+    })
+}
+
 fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
     let n = p.node(id);
     let Some(parent) = exact_core_regions::template::layout_parent(p, &n) else {
@@ -28,9 +34,7 @@ fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
         out.push((P::SHRINK, Value::Number(0.0)));
     }
     if column == StyleColumn::Terminal
-        || !bindings(p, parent).any(|b| {
-            option(&b, PropId::ListRows) && crate::literal_value(p, &b) == Some(Value::Bool(true))
-        })
+        || !pads_rows(p, parent)
         || n.node_type == NodeType::TextInput as u8
         || n.node_type == NodeType::Control as u8 && !crate::sites::button(p, &n)
     {

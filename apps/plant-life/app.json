@@ -5,5 +5,11 @@
   },
   "worlds": {
     "world": "exact-game-plant-life"
+  },
+  "apple": {
+    "haptics": {
+      "impact-medium": "haptics/plant.ahap",
+      "success": "haptics/harvest.ahap"
+    }
   }
 }

@@ -40,6 +40,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         || file.styles.iter().any(style_needs_normalization)
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
+        crate::inline::routes::normalize_stack_splits(file);
         return Ok(());
     }
 
@@ -127,6 +128,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         )?;
     }
 
+    crate::inline::routes::normalize_stack_splits(file);
     Ok(())
 }
 
@@ -219,6 +221,10 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
         }
         for r in &mut c.resources {
             rewrite(&mut r.shape);
+            if let Some(pages) = &mut r.pages {
+                rewrite(&mut pages.cursor_ty);
+                rewrite_expr_vocabs(&mut pages.next, vocabs);
+            }
         }
         for m in &mut c.mutations {
             rewrite(&mut m.shape);
@@ -325,7 +331,7 @@ fn rewrite_stmts_vocabs(
                     rewrite_stmts_vocabs(&mut arm.body, vocabs);
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
 }
@@ -700,6 +706,7 @@ fn ensure_reduced_motion_resource(file: &mut File) -> Option<String> {
             shape: TypeExpr::Named(EXACT_RM_SHAPE.into(), span),
             placeholder: None,
             each: None,
+            pages: None,
             transient: true,
             keep: false,
             gate: None,
@@ -1276,7 +1283,7 @@ fn desugar_binds_in_nodes(
                             match attrs.iter().find(|a| a.name == "type") {
                                 None => ("value", "input", "string"),
                                 Some(t) => match &t.value {
-                                    Expr::Str(s, _) => match s.as_str() {
+                                    Expr::Str(s, _) => match s.to_ascii_lowercase().as_str() {
                                         "checkbox" => ("checked", "change", "bool"),
                                         "range" => ("value", "input", "number"),
                                         "date" | "time" | "datetime-local" => {
@@ -1284,11 +1291,11 @@ fn desugar_binds_in_nodes(
                                         }
                                         "text" | "search" | "email" | "url" | "tel"
                                         | "password" => ("value", "input", "string"),
-                                        other => {
+                                        _ => {
                                             return Err(SyntaxError {
                                             id: "syntax-expected",
                                             message: format!(
-                                                "`bind=` does not support `input type=\"{other}\"`; bind `value`/`checked` and an explicit action instead"
+                                                "`bind=` does not support `input type=\"{s}\"`; bind `value`/`checked` and an explicit action instead"
                                             ),
                                             span: bind_attr.span,
                                         });

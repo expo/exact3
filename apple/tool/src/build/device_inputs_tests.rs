@@ -900,6 +900,57 @@ fn artifact(messages: &str) -> (Vec<u8>, bool) {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn mac_archive_survives_a_change_of_launcher_but_tracks_include_paths() {
+    let probe = Probe::new("mac-launcher");
+    fs::write(
+        &probe.source,
+        r#"#[no_mangle]
+pub extern "C" fn sdk() -> *const u8 { option_env!("SDKROOT").unwrap_or("no-sdk").as_ptr() }
+#[no_mangle]
+pub extern "C" fn path() -> *const u8 { option_env!("CPATH").unwrap_or("no-includes").as_ptr() }
+"#,
+    )
+    .unwrap();
+    let version = run("rustc", &strings(&["-vV"])).unwrap();
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap();
+    let build = |outer: bool, includes: Option<&str>| {
+        let mut args = rust_archive_in(host, probe.target.to_str().unwrap(), "probe");
+        args.extend(strings(&["--offline", "--message-format=json"]));
+        let cargo = catalogue::archive_command(&mut args, &probe.wrapper, "mac").unwrap();
+        let mut command = if outer {
+            let mut parent = std::process::Command::new("xcrun");
+            parent
+                .arg("/usr/bin/env")
+                .arg(cargo.get_program())
+                .args(cargo.get_args());
+            for (key, value) in cargo.get_envs() {
+                parent.env(key, value.unwrap());
+            }
+            parent
+        } else {
+            cargo
+        };
+        command.env_remove("SDKROOT").env_remove("CPATH");
+        if let Some(includes) = includes {
+            command.env("CPATH", includes);
+        }
+        artifact(&catalogue::run_recipe_command(&probe.root.0, command, "cargo", &args).unwrap())
+    };
+    assert!(!build(false, None).1);
+    assert!(build(true, None).1, "launcher changed the archive inputs");
+    assert!(build(false, None).1);
+    let custom = "/chosen/include";
+    let (new, fresh) = build(false, Some(custom));
+    assert!(!fresh && holds(&new, custom));
+    assert!(build(true, Some(custom)).1);
+    assert!(!build(false, None).1);
+}
+
+#[test]
 fn a_changed_device_wrapper_rebuilds_through_the_snapshot_launcher() {
     use std::{os::unix::fs::PermissionsExt, process::Command};
 
@@ -1014,7 +1065,9 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
         development: false,
         reference: false,
     };
-    let command = core_product::command(&out.work, options, ("rust", "session"), &None).unwrap();
+    let core_product = core_product::Selected::of(&BuildAction::LinkOwn(core_product::Own::Core));
+    let command =
+        core_product::command(&out.work, options, ("rust", "session"), &core_product).unwrap();
     let core = out.work.join("rust-core");
     snapshot_launched(&command, &super::root(), &core, &core);
 

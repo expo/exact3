@@ -108,10 +108,14 @@ pub(crate) fn android_gamepad_button(code: i32) -> Option<u8> {
 /// (`GAMEPAD | DPAD | JOYSTICK`) into `Input::PadButton` while delegating all
 /// non-controller keyboard keys to `decode_key!`.
 macro_rules! decode_world_key {
-    ($event:expr, $claims_key:expr, $input:expr) => {{
+    ($event:expr, $connected:expr, $claims_key:expr, $input:expr) => {{
         let event = $event;
         let source: i32 = event.source().into();
-        if source & $crate::events::CONTROLLER_SOURCE_BITS != 0 {
+        if source & $crate::events::CONTROLLER_SOURCE_BITS == 0 {
+            decode_key!(event, $claims_key, $input)
+        } else if !$connected {
+            false
+        } else {
             let action: i32 = event.action().into();
             let down = match action {
                 0 => Some(true),
@@ -132,8 +136,6 @@ macro_rules! decode_world_key {
                 }
                 _ => false,
             }
-        } else {
-            decode_key!(event, $claims_key, $input)
         }
     }};
 }
@@ -151,12 +153,13 @@ pub(crate) const ANDROID_PAD_AXES: [(i32, u8); 6] = [
 /// Decodes joystick generic motion axes into `Input::PadAxis` samples (`LLP 1226.002 D3`).
 pub(crate) fn decode_pad_axes(
     source: i32,
+    connected: bool,
     device: i32,
     at_ns: u64,
     mut axis_value: impl FnMut(i32) -> f32,
     mut input: impl FnMut(crate::Input) -> bool,
 ) -> bool {
-    if source & JOYSTICK_SOURCE_BITS == 0 {
+    if !connected || source & JOYSTICK_SOURCE_BITS == 0 {
         return false;
     }
     let mut accepted = false;
@@ -188,7 +191,7 @@ mod java {
     use jni::errors::{Error, Result};
     use jni::objects::JObject;
     use jni::sys::jboolean;
-    use jni::Env;
+    use jni::{jni_sig, jni_str, Env};
     use ndk::event::{KeyEvent, MotionEvent};
     use ndk_sys::*;
     use std::ptr::NonNull;
@@ -232,6 +235,18 @@ mod java {
         Ok(decode_key!(key, claims_key, input) as jboolean)
     }
 
+    // InputEvent.getDevice() consults Android's current device list. A
+    // buffered event can outlive the device that produced it.
+    fn connected(env: &mut Env<'_>, java: &JObject<'_>) -> Result<bool> {
+        let device = env.call_method(
+            java,
+            jni_str!("getDevice"),
+            jni_sig!("()Landroid/view/InputDevice;"),
+            &[],
+        )?;
+        Ok(!device.l()?.is_null())
+    }
+
     pub(crate) fn world_key(
         env: &mut Env<'_>,
         java: &JObject<'_>,
@@ -241,7 +256,7 @@ mod java {
         let raw = unsafe { AKeyEvent_fromJava(env.get_raw().cast(), java.as_raw().cast()) };
         let event = Event::new(raw, "AKeyEvent_fromJava")?;
         let key = unsafe { KeyEvent::from_ptr(event.0) };
-        Ok(decode_world_key!(key, claims_key, input) as jboolean)
+        Ok(decode_world_key!(key, connected(env, java)?, claims_key, input) as jboolean)
     }
 
     pub(crate) fn world_generic_motion(
@@ -256,6 +271,7 @@ mod java {
         let at_ns = unsafe { AMotionEvent_getEventTime(event.0.as_ptr()) } as u64;
         let accepted = super::decode_pad_axes(
             source,
+            connected(env, java)?,
             device,
             at_ns,
             |axis| unsafe { AMotionEvent_getAxisValue(event.0.as_ptr(), axis, 0) },

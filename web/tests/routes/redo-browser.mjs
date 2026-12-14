@@ -79,18 +79,20 @@ async function knownCost(page) {
   await control(page, 'linkA').click();
   await page.waitForFunction(() => navigation.currentEntry.index === 2 && location.pathname === '/a');
   await press(page, 'replaceOther');
+  const replaced = stack([0, 4], ['/', '/other']);
+  assert.deepEqual((await read(page)).stack, replaced, 'replacing A with a different route mints a visit');
   await press(page, 'pushDraft');
   await traverse(page, -3, 0);
   const jump = await traverse(page, 1, 1);
   assert.deepEqual([jump.address, jump.view, jump.tab, jump.stack],
-    ['/other', 'other', 'home', stack([0, 2], ['/', '/other'])]);
+    ['/other', 'other', 'home', replaced]);
   await traverse(page, -1, 0);
   await press(page, 'back');
   await page.waitForFunction(() => location.pathname === '/other');
   await settled(page);
   const back = await read(page);
   assert.deepEqual([back.address, back.view, back.tab, back.stack, back.index],
-    ['/other', 'other', 'home', stack([0, 2], ['/', '/other']), 0]);
+    ['/other', 'other', 'home', replaced, 0]);
   return {redone, jump, back};
 }
 
@@ -159,12 +161,12 @@ const draftMount = '            Draft()';
 const withAutocomplete = expression => draftSource +
   `    input autocomplete=${expression} aria-label="Another field" testId="autocomplete-field"\n`;
 const loopSource = once(once(draftSource,
-  '  action bump\n', '  action stepBack\n    nav = back(nav)\n  action bump\n'),
-  '      h1 "Route"\n', '      button press=stepBack testId="back"\n        text "Back"\n      h1 "Route"\n');
+  '  action bump:\n', '  action stepBack:\n    nav = back(nav)\n  action bump:\n'),
+  '      h1 "Route"\n', '      button press=stepBack testId="back":\n        text "Back"\n      h1 "Route"\n');
 const inAutocompleteLoop = (items, expression) => once(loopSource,
   '    input value=draft input=edit aria-label="Draft" testId="draft"\n',
-  '    column\n      input value=draft input=edit aria-label="Draft" testId="draft"\n' +
-  `      for token in ${items} key=token\n        input autocomplete=${expression} aria-label="Another field" testId="autocomplete-field"\n`);
+  '    column:\n      input value=draft input=edit aria-label="Draft" testId="draft"\n' +
+  `      for token in ${items} key=token:\n        input autocomplete=${expression} aria-label="Another field" testId="autocomplete-field"\n`);
 const autocompleteLoops = [
   ['choice', '["email", "name"]', '(token == "email" ? "email" : "name")'],
   ['item', '["email", "name"]', 'token'],
@@ -177,11 +179,16 @@ const autocompleteCases = [
 ];
 const selectCases = ['off', 'name'];
 const withSelect = token => draftSource +
-  `    select autocomplete="${token}" aria-label="Choice" testId="autocomplete-select"\n      option "Option"\n`;
+  `    select autocomplete="${token}" aria-label="Choice" testId="autocomplete-select":\n      option "Option"\n`;
 const fieldSelection = (id, before, after, keeps) => async page => {
   const field = control(page, id).last();
   assert.equal(await field.getAttribute('autocomplete'), before, 'the browser shows the declared field');
-  const source = await page.evaluate(() => fetch(location.href).then(response => response.text()));
+  const source = await page.evaluate(async () => {
+    const scripts = performance.getEntriesByType('resource').map(entry => new URL(entry.name))
+      .filter(url => url.origin === location.origin && url.pathname.startsWith('/regions/'));
+    const bodies = await Promise.all([location.href, ...scripts].map(url => fetch(url).then(reply => reply.text())));
+    return bodies.join('\n');
+  });
   for (const helper of ['function keptCopy()', 'function keptLoad('])
     assert.equal(source.includes(helper), keeps, 'the publication selects ' + helper);
   await shownDraft(page).fill('edited draft');
@@ -194,16 +201,16 @@ const fieldSelection = (id, before, after, keeps) => async page => {
   return {keeps, before, after};
 };
 const visitMount = [
-  '      for t in nav.tabs key=t.name',
-  '        for e in t.stack key=e.id',
-  '          column navigationKey=`${e.id}`',
+  '      for t in nav.tabs key=t.name:',
+  '        for e in t.stack key=e.id:',
+  '          column navigationKey=`${e.id}`:',
   '            text e.name',
   draftMount,
 ].join('\n');
 const sensitiveTabs = contract(TABS, 'expanded', passwordDraft);
 const sensitiveSelectedTab = once(sensitiveTabs, visitMount, [
-  '      for e in stack(nav) key=e.id',
-  '        column navigationKey=`${e.id}`',
+  '      for e in stack(nav) key=e.id:',
+  '        column navigationKey=`${e.id}`:',
   '          text e.name',
   '          Draft()',
 ].join('\n'));
@@ -291,11 +298,11 @@ const republishAutocomplete = fixture => async (page, outside, publication) => {
 
 const discardOldRow = html => once(html, 'const state=historyEntry().getState();',
   'const state=historyEntry().getState();if(state?.kept)void state.kept[state.router.stack.at(-1)[0]]?.[0];');
-const dirtyFirstStamp = html => once(html, 'try{navigation.updateCurrentEntry({state});',
+const dirtyFirstStamp = source => once(source, /try\{((?:\$c\.)?navigation)\.updateCurrentEntry\(\{state\}\);/,
   `try{if(fields.router&&state.kept===undefined&&historyEntry().getState()?.kept){
-    navigation.addEventListener('currententrychange',()=>navigation.updateCurrentEntry({state}),{once:true});
-    navigation.updateCurrentEntry({state:{...state,visitState:['first write fixture']}});
-  }else navigation.updateCurrentEntry({state});`);
+    $1.addEventListener('currententrychange',()=>$1.updateCurrentEntry({state}),{once:true});
+    $1.updateCurrentEntry({state:{...state,visitState:['first write fixture']}});
+  }else $1.updateCurrentEntry({state});`);
 
 async function publishPassword(page, _, publication) {
   const entries = () => page.evaluate(() => navigation.entries().map(entry => ({key:entry.key,state:entry.getState()})));
@@ -409,8 +416,10 @@ async function visitReload(page) {
 
 const countKeptReads = html => once(html, 'function keptLoad(id,from=id){',
   'window.keptReadCount=0;function keptLoad(id,from=id){window.keptReadCount++;');
-const exposeKeptRows = html => once(html, 'const keptRows=Object.create(null);',
-  'const keptRows=Object.create(null);window.keptProbeRows=keptRows;');
+const exposeKeptRows = source => {
+  const rows = source.includes('$c.keptRows') ? '$c.keptRows' : 'keptRows';
+  return once(source, 'function keptBegin(){', `function keptBegin(){window.keptProbeRows=${rows};`);
+};
 const keptReads = page => page.evaluate(() => window.keptReadCount);
 
 async function confirmKeptRead(page) {
@@ -512,9 +521,9 @@ async function visitAcrossDocument(page, outside, evicted, requiresCache) {
 }
 
 const positional = once(once(contract(SHOP, 'expanded', redoDraft), '  state draft = ""',
-  '  state draft = ""\n  state annotation = ""\n  action annotate(value: string)\n    annotation = value'),
+  '  state draft = ""\n  state annotation = ""\n  action annotate(value: string):\n    annotation = value'),
   '    input value=draft input=edit aria-label="Draft" testId="draft"',
-  '    column\n      input value=draft input=edit aria-label="Draft" testId="draft"\n      input value=annotation input=annotate aria-label="Annotation" testId="annotation"');
+  '    column:\n      input value=draft input=edit aria-label="Draft" testId="draft"\n      input value=annotation input=annotate aria-label="Annotation" testId="annotation"');
 
 async function positionalSlots(page) {
   await press(page, 'pushA');
@@ -572,7 +581,7 @@ async function assertValueFree(page, values, departure = true) {
 }
 
 const ancestorCases = [
-  ['key', true, 'x'], ['key', false, 'y'], ['keyup', false, 'z'], ['keycapture', false, 'w'],
+  ['keydown', true, 'x'], ['keydown', false, 'y'], ['keyup', false, 'z'], ['keycapture', false, 'w'],
   ['input', false, 'nested-input'], ['change', false, 'nested-change'],
   ['composition', false, 'nested-composition'],
   ['input', false, 'multi-input', true], ['composition', false, 'multi-composition', true],
@@ -913,12 +922,12 @@ export function redoBrowserTests({test, afterAll}) {
       'https://turn.example/products', data.url.origin + '/products');
     const cost = once(once(once(tabs,
       '    b "/b"\n', '    b "/b"\n    a "/a"\n'),
-      '  action pushDraft\n', '  action replaceOther\n    nav = replace(nav, "/other")\n  action pushDraft\n'),
-      '      for tab in nav.tabs key=tab.name', `      button press=replaceOther testId="replaceOther"
+      '  action pushDraft:\n', '  action replaceOther:\n    nav = replace(nav, "/other")\n  action pushDraft:\n'),
+      '      for tab in nav.tabs key=tab.name:', `      button press=replaceOther testId="replaceOther":
         text "Replace"
-      link href="/a" testId="linkA"
+      link href="/a" testId="linkA":
         text "Open A"
-      for tab in nav.tabs key=tab.name`);
+      for tab in nav.tabs key=tab.name:`);
     await runner(root, [
       {id:'shop', source:shop, entries:['/', '/other', '/products/0']},
       {id:'known-cost', source:cost, entries:['/', '/a', '/other', '/draft']},
@@ -950,7 +959,7 @@ export function redoBrowserTests({test, afterAll}) {
       ...ancestorCases.map(([event, handler, , multiple]) =>
         ({id:ancestorId(event, handler, multiple), source:ancestorPassword(event, handler, 'visit', multiple), entries:['/']})),
       {id:'sensitive-ancestor-eligible-seed',
-        source:once(ancestorPassword('key', false), 'type="password"', 'type="text"'), entries:['/']},
+        source:once(ancestorPassword('keydown', false), 'type="password"', 'type="text"'), entries:['/']},
     ]);
     host = site(root);
   }
@@ -979,9 +988,9 @@ export function redoBrowserTests({test, afterAll}) {
       ['visit-edit', '/', counts(16), 'visit-work-seed', seedOtherRead,
         'stamp copies only the current entry’s eligible own slots'],
       ['visit-edit', '/', counts(16), 'visit-copy-seed', html => once(html, 'function keptBegin(){',
-        'function keptBegin(){structuredClone(keptRows);'), 'idle does no kept work'],
+        'function keptBegin(){structuredClone(window.keptProbeRows);'), 'idle does no kept work'],
       ['visit-edit', '/', counts(16), 'visit-row-copy-seed', html => once(html, 'function keptBegin(){',
-        'function keptBegin(){structuredClone(Object.values(keptRows)[0]);'), 'idle does no kept work'],
+        'function keptBegin(){structuredClone(Object.values(window.keptProbeRows)[0]);'), 'idle does no kept work'],
       ['visit-edit', '/', page => visitEdit(page), 'visit-capture-kept-seed', html => once(html,
         'writing=true;', 'if(!fields.router)state.kept=keptCopy();writing=true;'),
         'departure capture preserves the current kept rows'],
@@ -994,18 +1003,17 @@ export function redoBrowserTests({test, afterAll}) {
         undefined, 'an unrelated region keeps the stack and the draft'],
       ['visit-edit', '/', visitRefusal, 'visit-refusal-seed', html => once(html,
         'for(let i=undo.length;i--;)undo[i]();', ''), 'a refused write restores the live own value'],
-      ['sensitive-ancestor-eligible-seed', '/', ancestorJourney('key', 's'), 'sensitive-ancestor-eligible-seed',
+      ['sensitive-ancestor-eligible-seed', '/', ancestorJourney('keydown', 's'), 'sensitive-ancestor-eligible-seed',
         eligibleSeed, 'entry keeps only routing and presentation'],
-      [ancestorId('key', false), '/', ancestorJourney('key', 'y'), 'sensitive-ancestor-refused-push',
+      [ancestorId('keydown', false), '/', ancestorJourney('keydown', 'y'), 'sensitive-ancestor-refused-push',
         html => once(html, 'routeCapture();const out=',
           'routeCapture();if(raw==="/a")throw Error("refused push fixture");const out='),
         'the push reaches a distinct destination entry'],
       ['autocomplete-select-name', '/', fieldSelection('autocomplete-select', 'off', 'off', false),
-        'autocomplete-skipped-select-seed', html => once(once(html,
-          'autocomplete="name"', 'autocomplete="off"'), 'autocomplete:"name"', 'autocomplete:"off"'),
-        'the publication selects function keptCopy()'],
+        'autocomplete-skipped-select-seed', source => once(source, 'autocomplete:"name"', 'autocomplete:"off"'),
+        'the publication selects function keptCopy()', html => once(html, 'autocomplete="name"', 'autocomplete="off"')],
     ] : [];
-    for (const [fixture, entry, journey, label = fixture, mutate, refusal] of [['shop', '/', shopTrip], ['known-cost', '/a', knownCost],
+    for (const [fixture, entry, journey, label = fixture, mutate, refusal, editDocument] of [['shop', '/', shopTrip], ['known-cost', '/a', knownCost],
       ['scalar-edit', '/', scalarEdit], ['visit-edit', '/', page => visitEdit(page)],
       ['visit-marker', '/', page => visitEdit(page, 'typed/*owner-kept{*/')],
       ['scalar-edit', '/', eviction, 'eviction'],
@@ -1043,9 +1051,11 @@ export function redoBrowserTests({test, afterAll}) {
       ['visit-edit', '/', (page, outside) => visitAcrossDocument(page, outside, false, engine === 'chromium'), 'visit-cache'], ...work]) {
       test(`route redo ${engine}/${mode}/${label}`, async () => {
         await (ready ??= publish());
-        if (!engines.has(engine)) engines.set(engine, suiteBrowser(engine, engine === 'chromium'
+        const cache = engine === 'chromium' && label === 'visit-cache';
+        const carrier = cache ? 'chromium-cache' : engine;
+        if (!engines.has(carrier)) engines.set(carrier, suiteBrowser(engine, cache
           ? {needs:['bfcache'], ignoreDefaultArgs:['--disable-back-forward-cache']} : {}));
-        const browser = await engines.get(engine), page = await browser.newPage();
+        const browser = await engines.get(carrier), page = await browser.newPage();
         const copies = {'visit-copy-seed':16, 'visit-row-copy-seed':1}[label];
         const observeCopies = label.includes('-work-') || copies;
         const observeReads = observeCopies || label.startsWith('visit-jump-') ||
@@ -1054,7 +1064,8 @@ export function redoBrowserTests({test, afterAll}) {
           const counted = countKeptReads(mutate ? mutate(html) : html);
           return observeCopies ? exposeKeptRows(counted) : counted;
         } : mutate;
-        const job = host.open({fixture, mode, entry, mutate:probe, fault:probe && label}), errors = [];
+        const job = host.open({fixture, mode, entry, mutate:probe, editDocument, fault:probe && label});
+        const errors = [], firstFailure = host.failures.length;
         page.on('pageerror', error => errors.push(error.message));
         try {
           let outside = data.url.origin + '/__outside';
@@ -1062,13 +1073,14 @@ export function redoBrowserTests({test, afterAll}) {
             outside = new URL('/__outside', job.url).href;
             await page.route(outside, route => route.fulfill({contentType:'text/html', body:'<p>Outside</p>'}));
           }
-          await page.goto(job.url);
+          const response = await page.goto(job.url);
+          assert.ok(response.ok(), host.failures.at(-1) ?? 'the route fixture loads');
           await page.waitForFunction(() => !!navigation.currentEntry.getState()?.router);
           if (refusal) {
             await assert.rejects(() => journey(page, outside, job), error =>
               error.code === 'ERR_ASSERTION' && error.message.split('\n',1)[0] === refusal &&
               (!copies || error.actual[5] === copies));
-            assert.deepEqual([...errors, ...host.failures], []);
+            assert.deepEqual([...errors, ...host.failures.slice(firstFailure)], []);
             console.info('ROUTE_KEPT_SEED', JSON.stringify({mode, label, refusal, copies}));
             return;
           }
@@ -1089,7 +1101,7 @@ export function redoBrowserTests({test, afterAll}) {
               }
             } finally { await cold.close(); }
           }
-          assert.deepEqual([...errors, ...host.failures], []);
+          assert.deepEqual([...errors, ...host.failures.slice(firstFailure)], []);
           if (observed.reason) {
             if (JSON.stringify(observed.actual) !== JSON.stringify(observed.decided))
               assert.deepEqual(observed.actual, observed.current, 'the pending D1 witness has its recorded loss');

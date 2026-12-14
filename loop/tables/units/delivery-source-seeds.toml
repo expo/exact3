@@ -1,0 +1,12 @@
+check = "cargo test -p exact-delivery --test seeds -- --ignored --exact seeded_delivery_behavior"
+builds = "Compile each delivery mutation in a temporary workspace."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "linux"
+package = "exact-delivery"
+
+paths = ["delivery", "trust"]
+
+reason = "Verify each source mutation against the delivery behavior that should refuse it, including the Linux filesystem cases."

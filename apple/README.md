@@ -43,6 +43,127 @@ recognizer is disabled in this pass. Entry content uses its outlet's visible saf
 area. UIKit's pushed controllers extend beneath the bar by default; the applier
 places content in their safe area and resizes the engine to that content rectangle.
 
+## Styles and handles shared with web
+
+In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
+measurement and drawing. A single `corner-shape="squircle"` or
+`corner-shape="-exact-continuous"` uses UIKit’s continuous corner curve with
+the authored radius. Use `round` for circular arcs. The continuous curve
+approximates a CSS squircle.
+
+Use numeric `scale` for a uniform transform around the center. The compositor
+applies translation independently. A literal transition can name `scale`,
+`opacity`, `translate` or `height`. Give the properties the same duration
+and easing. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out` without
+a delay. Initial presentation and Reduce Motion apply the target immediately.
+For example, `transition="scale 150ms ease, opacity 150ms ease"` fades and
+scales a card. Height animates the layer while layout uses the new height.
+
+On a handle, `touch-action` controls which pans the enclosing scroll view
+can take. Choose `auto`, `none`, `pan-x` or `pan-y`. For a sheet, put
+`heightDragFor="sheet" heightrelease=release` inside an ancestor with
+`id="sheet" height=sheetPx box-sizing="border-box"`. An upward drag grows it.
+The action receives the height and its velocity in points per second. Set
+`sheetPx` to the chosen height in that action. To start a downward resize from
+a list, put the handle on the list or around it. Each vertical list under the
+touch keeps upward pans. A downward pan resizes the sheet once all enclosing
+lists inside the handle start at their adjusted top. Cancelling restores the
+starting height. For a sheet with fixed snap points, `detents(..., scroll=handoff)`
+can transfer the same contact between the list and the sheet.
+
+For a photo, place the moving box inside a clipping box. Give the moving
+box a literal id and put a handle with `transformDragFor` naming that id
+inside it. Bind both actions on the handle. `transformgeometry` receives
+clip width, clip height, photo width and photo height on mount and resize.
+`transformrelease` receives x, y, scale and the three corresponding velocities.
+The handle looks up its own ancestors, so another visit with the same id
+cannot receive the drag. For release alone, use `gesture="photo-transform()"`
+on the moving element.
+
+Declare `type Page = { platform: string }` and
+`resource page = exactPage() as shape Page` to read `page.platform`.
+iOS returns `"ios"`, macOS returns `"macos"`, Android returns `"android"`
+and the browser returns `"web"`. The web declaration currently supports
+this field alone on an unconditional resource.
+
+## Core Haptics patterns on iOS
+
+Bind a cue to an [Apple Haptic and Audio Pattern (AHAP)](https://developer.apple.com/documentation/corehaptics/representing-haptic-patterns-in-ahap-files)
+to control its timing, intensity, sharpness and audio. For example, copy
+[harvest.ahap](../apps/plant-life/haptics/harvest.ahap) to `haptics/harvest.ahap` beside your
+`app.contract` and add this binding to `app.json`.
+
+```json
+{
+  "app": { "name": "Harvest", "id": "org.exact.harvest" },
+  "apple": {
+    "haptics": { "success": "haptics/harvest.ahap" }
+  }
+}
+```
+
+Call the cue in a Contract action. The two pulses play once the action commits, even if
+the action leaves the screen unchanged.
+
+```contract
+component App:
+  action play:
+    haptic("success")
+  view:
+    button "Play harvest" press=play
+```
+
+The keys are `selection`, `impact-light`, `impact-medium`, `impact-heavy`, `impact-soft`,
+`impact-rigid`, `success`, `warning` and `error`. The alias `impact` means `impact-medium`.
+Bind either spelling once. The same bindings apply to gesture and game cues. See the
+[rigid snap](../apps/apple-gestures/haptics/snap.ahap) and Plant Life’s
+[continuous pulse with an intensity curve](../apps/plant-life/haptics/plant.ahap).
+A bound pattern supplies its own intensity and sharpness. If UIKit plays the impact
+instead, it uses the game’s intensity.
+
+Use AHAP version 1. Events may overlap. Each `HapticContinuous` event lasts more than zero
+and at most 30 seconds. Combine it with `HapticTransient`, `AudioContinuous` or `AudioCustom`
+events. Set envelopes in `EventParameters`, schedule changes with `Parameter` and interpolate
+between time-ordered points with `ParameterCurve`. Curve times are relative to the curve start.
+Core Haptics applies device defaults and clamps values at playback.
+
+Keep patterns and custom audio under `haptics/` without symlinks. An `AudioCustom` event’s
+`EventWaveformPath` starts at the bundle root, for example `haptics/audio/chime.caf`.
+Only the bound files and their referenced waveforms enter the app. Run `exact check ios`
+from the app directory to check the bindings, pattern structure and paths. Test decoding,
+timing and feel on a supported iPhone.
+
+Bindings require a per-app native build whose embedded plan has a haptic action, gesture
+or game world. A compatible delivered plan can reuse those bindings. If the embedded app
+has no cue source, omit the bindings. An update that adds a haptic action uses UIKit
+when the installed host accepts the plan. A statically linked Core build may need a new
+binary if the action uses code the embedded plan did not link.
+
+From the repository root, build Plant Life with
+`cargo run -p exact-apple-tool -- build device core --app plant-life`. Use `simulator` in
+place of `device` to inspect the bundle on a Mac. Simulator has no haptic hardware.
+The shared Simulator host supports haptic actions. Gestures and drag to reorder require
+a standalone build such as `cargo run -p exact-apple-tool -- build simulator core --app apple-gestures`.
+Unbound cues, unsupported hardware and playback failures use the corresponding UIKit
+feedback generator, which can be silent. The host stops patterns when the scene deactivates.
+Apple’s [file playback guide](https://developer.apple.com/documentation/corehaptics/playing-a-custom-haptic-pattern-from-a-file)
+includes more examples.
+
+## Two-finger game input
+
+To steer with one thumb and jump with the other in the same UIKit view, list the world
+surface in `app.json`. For a surface named `arena`, set
+`"apple": { "twoFingerWorlds": ["arena"] }`. Each entry must also appear in `worlds`.
+
+In the game tick, iterate over `input.player(player).contacts()` to read
+`(ContactSlot, &Pointer)` pairs. Choose a control by position on `Down` and keep that
+assignment until the same slot reports `Up` or `Cancel`. Focus loss cancels each held
+slot. Other surfaces keep their primary pointer, available through `pointers()`.
+
+The publisher includes the contact codec in the selected world archive. To read
+these fixed-tick recordings in a hostless build, pass
+`RUSTFLAGS=--cfg=exact_game_two_contacts` to Cargo.
+
 ## Build and checks
 
 ```sh

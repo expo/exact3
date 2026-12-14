@@ -140,6 +140,7 @@ roster! {
     Ceil => ceil,
     StartsWith => starts_with,
     ReplaceAll => replace_all,
+    EscapeHtml => escape_html,
     SortBy => sort_by,
     Split => split,
     EncodeURIComponent => encode_uri_component,
@@ -495,6 +496,14 @@ impl Args<'_> {
     }
     fn starts_with(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(self.text(0)?.starts_with(self.text(1)?)))
+    }
+    fn escape_html(&mut self) -> Result<Value, Trap> {
+        let escaped = strings::escape_html(self.text(0)?, MAX_STRING)
+            .map_err(|_| Trap::StringTooLong { pc: self.pc })?;
+        Ok(match escaped {
+            Some(text) => Value::from(text),
+            None => self.values[0].clone(),
+        })
     }
     fn replace_all(&mut self) -> Result<Value, Trap> {
         let result = strings::replace_all(self.text(0)?, self.text(1)?, self.text(2)?, MAX_STRING)

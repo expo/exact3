@@ -50,12 +50,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
   private func activityLocation(_ activity: NSUserActivity) -> String? {
     if let raw = activity.userInfo?["exactUrl"] as? String, !raw.isEmpty { return raw }
-    if let web = activity.webpageURL {
-      let path = web.path.isEmpty ? "/" : web.path
-      if let query = web.query, !query.isEmpty { return "\(path)?\(query)" }
-      return path
-    }
-    return nil
+    guard let web = activity.webpageURL,
+      let parts = URLComponents(url: web, resolvingAgainstBaseURL: true)
+    else { return nil }
+    var path = parts.percentEncodedPath
+    if path.isEmpty { path = "/" }
+    if let query = parts.percentEncodedQuery, !query.isEmpty { path += "?\(query)" }
+    if let fragment = parts.percentEncodedFragment, !fragment.isEmpty { path += "#\(fragment)" }
+    return path
   }
 
   // A launch by URL carries it here, never to scene(_:openURLContexts:).
@@ -106,8 +108,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
   func sceneWillEnterForeground(_ scene: UIScene) {
     guard let screen = window?.rootViewController as? ScreenController else { return }
-    observeLaunchForeground(screen)
     screen.sessions.forEach { $0.syncWindowAuthFence() }
+    observeLaunchForeground(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -156,20 +158,31 @@ func argument(_ name: String) -> String? {
   else { return nil }
   return CommandLine.arguments[index + 1]
 }
-/// Return the keyboard guide's `minY` in `host`'s coordinates only when the software
-/// keyboard (or input bar) is actually open above the bottom safe-area inset (`P11`).
-/// When dismissed on iOS 15+, `keyboardLayoutGuide.layoutFrame` sits flush with
-/// `safeAreaInsets.bottom` (34pt on home-indicator devices) rather than height 0.
+/// A reported docked rectangle can be smaller than the bottom safe area.
+/// Only the unobserved guide needs its resting safe-area band filtered out.
 @MainActor
-func openKeyboardMinY(in host: UIView) -> CGFloat? {
+func dockedKeyboardFrame(in host: UIView) -> CGRect? {
   guard #available(iOS 15.0, *) else { return nil }
+  if let observed = observedKeyboardOverlap(host) {
+    return observed.isEmpty ? nil : observed
+  }
   let kb = host.keyboardLayoutGuide.layoutFrame
   let safeBottom = max(0, host.safeAreaInsets.bottom)
-  let safeMaxY = host.safeAreaLayoutGuide.layoutFrame.maxY
-  guard kb.height.isFinite, kb.minY.isFinite, safeMaxY.isFinite,
+  // During rotation UIKit can move the resting portrait guide to the new
+  // bottom before updating its size. Only a docked guide occludes the window.
+  let safe = host.safeAreaLayoutGuide.layoutFrame
+  let safeMaxY = safe.maxY
+  guard !safe.isEmpty, kb.height.isFinite, kb.minY.isFinite, safeMaxY.isFinite,
+    kb.minX.isFinite, kb.maxX.isFinite, kb.minX <= safe.minX + 1, kb.maxX >= safe.maxX - 1,
+    kb.maxY >= host.bounds.maxY - 1,
     kb.height > safeBottom + 0.5, kb.minY < safeMaxY - 0.5
   else { return nil }
-  return kb.minY
+  return kb
+}
+
+@MainActor
+func openKeyboardMinY(in host: UIView) -> CGFloat? {
+  dockedKeyboardFrame(in: host)?.minY
 }
 
 @MainActor private func usesVisualViewport<T: UIView>(_ session: T) -> Bool { false }
@@ -216,13 +229,16 @@ final class ScreenController: LaunchScreen {
     }
   }
   private func keyboardAdjustedArea(_ base: CGRect) -> CGRect {
-    if let kbMinY = openKeyboardMinY(in: view), kbMinY < base.maxY, kbMinY > base.minY {
+    let kbMinY = openKeyboardMinY(in: view)
+    recordKeyboardLayout(self, base, kbMinY)
+    if let kbMinY, kbMinY < base.maxY, kbMinY > base.minY {
       return CGRect(x: base.minX, y: base.minY, width: base.width, height: kbMinY - base.minY)
     }
     return base
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    prepareKeyboardHost(self)
     let area = keyboardAdjustedArea(view.safeAreaLayoutGuide.layoutFrame)
     guard area.width > 0 && area.height > 0 else { return }
     // Every later layout carries the platform's size, safe area and text size to the sessions.
@@ -313,8 +329,9 @@ final class ScreenController: LaunchScreen {
       }
     #endif
     func fitViewport(_ session: SessionView, cover: Bool) {
-      let raw = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
-      let area = keyboardAdjustedArea(raw)
+      let raw =
+        cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
+      let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
       let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
       #if NAV_CHROME && SCROLL
         if usesVisualViewport(session) {
@@ -382,9 +399,55 @@ final class ScreenController: LaunchScreen {
     private func rootAccessibilityCore(_ content: () -> [Any]) -> [Any] {
       #if NAVIGATION
         if !navigation.isEmpty, let snapshot {
-          let bars =
-            mountOrder(snapshot.all).compactMap { navigation[$0]?.navigationBar }
-            + splitColumnNavs().map(\.navigationBar)
+          let controllers =
+            mountOrder(snapshot.all).compactMap { navigation[$0] } + splitColumnNavs()
+          // UIKit can place controls next to the page, including on the
+          // enclosing split. The session publishes the page itself.
+          var bars: [Any] = []
+          func visible(_ view: UIView) -> Bool {
+            !view.isHidden && !view.accessibilityElementsHidden && view.alpha > 0.01
+          }
+          func mounted(_ view: UIView) -> Bool {
+            var current: UIView? = view
+            while let ancestor = current {
+              if ancestor === self { return true }
+              if !visible(ancestor) { return false }
+              current = ancestor.superview
+            }
+            return false
+          }
+          for controller in controllers {
+            guard let root = controller.viewIfLoaded, mounted(root) else { continue }
+            guard let page = controller.topViewController?.viewIfLoaded,
+              page.isDescendant(of: root)
+            else {
+              if visible(controller.navigationBar) { bars.append(controller.navigationBar) }
+              continue
+            }
+            let editor = floatingSearchEditor(controller)
+            for child in root.subviews where visible(child) {
+              if page.isDescendant(of: child) {
+                if let editor, editor.isDescendant(of: child) { bars.append(editor) }
+              } else {
+                bars.append(child)
+              }
+            }
+            // A split can own the detail's buttons. Follow its column up to
+            // the split root, leaving sibling columns to their own publishers.
+            guard let split = controller.parent as? UISplitViewController,
+              let container = split.viewIfLoaded, root.isDescendant(of: container)
+            else { continue }
+            let columns = split.children.compactMap(\.viewIfLoaded)
+            var branch = root
+            while branch !== container, let parent = branch.superview {
+              for sibling in parent.subviews where sibling !== branch && visible(sibling) {
+                if !columns.contains(where: { $0.isDescendant(of: sibling) }) {
+                  bars.append(sibling)
+                }
+              }
+              branch = parent
+            }
+          }
           return bars + content()
         }
       #endif
@@ -394,18 +457,26 @@ final class ScreenController: LaunchScreen {
       @inline(__always)
       func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] {
         guard let snapshot else { return [] }
-        return snapshot.order.compactMap { id -> Any? in
+        // Viewless identifiers must not intercept their controls in the flat list either.
+        var markers = [UIAccessibilityElement]()
+        let content = snapshot.order.compactMap { id -> Any? in
           if let root {
             var at = Int64(id)
             while at >= 0 && at != Int64(root) { at = snapshot.parent(at) }
             if at < 0 { return nil }
           }
+          if spokenByParagraph(self, id, forAutomation) { return nil }
           if snapshot.role(id) == .none {
-            #if TEST_IDENTIFIERS
-              return identifiedContainer(id, forAutomation: forAutomation, children: { [] })?.first
-            #else
+            if let view = views[id], isNativeViewHook(self, view) {
+              return view
+            }
+            let entry = identifiedContainer(id, forAutomation: forAutomation, children: { [] })?
+              .first
+            if let marker = entry as? UIAccessibilityElement {
+              markers.append(marker)
               return nil
-            #endif
+            }
+            return entry
           }
           if let view = views[id] { return view }
           guard let (parent, frame) = placement(id) else {
@@ -416,11 +487,7 @@ final class ScreenController: LaunchScreen {
           #else
             let element = UIAccessibilityElement(accessibilityContainer: parent)
           #endif
-          #if TEST_IDENTIFIERS
-            element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
-          #else
-            element.accessibilityIdentifier = String(id)
-          #endif
+          element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
           element.accessibilityLabel = snapshot.name(id)
           element.accessibilityTraits = snapshot.role(id).traits
           element.accessibilityFrameInContainerSpace =
@@ -428,13 +495,19 @@ final class ScreenController: LaunchScreen {
               && frame.size.height.isFinite ? frame : .zero
           return element
         }
+        if !markers.isEmpty { return content + markers }
+        return content
       }
     #endif
   }
 #endif
 #if NAVIGATION || ALERTS
   final class SceneContent: UIView {
-    weak var host: SessionView?
+    weak var host: SessionView? {
+      didSet {
+        if let host { bindLinkDestination(host, self) }
+      }
+    }
     #if APPEARANCE
       override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         sceneHit(self, point, event)
@@ -443,6 +516,10 @@ final class ScreenController: LaunchScreen {
     #if NAVIGATION
       override func layoutSubviews() {
         super.layoutSubviews()
+        if let host { sceneContentDidLayoutHook(host, self) }
+      }
+      override func layoutMarginsDidChange() {
+        super.layoutMarginsDidChange()
         if let host { sceneContentDidLayoutHook(host, self) }
       }
       override func safeAreaInsetsDidChange() {
@@ -470,7 +547,9 @@ final class ScreenController: LaunchScreen {
               return []
             }
           #endif
-          return host.map { automationList($0.accessibleContent(UInt32(tag), forAutomation: true)) }
+          return host.map {
+            containerAutomationList(self, $0.accessibleContent(UInt32(tag), forAutomation: true))
+          }
         }
         set { super.automationElements = newValue }
       }
@@ -487,8 +566,23 @@ private func ensureSharedExactApp<T: UIResponder>(
 @inline(__always)
 private func destroySharedExactApp<T: UIResponder>(_: T, _ slot: inout UnsafeMutableRawPointer?) {}
 @inline(__always)
+private func floatingSearchEditor<T: UIViewController>(_: T) -> UIView? { nil }
+@inline(__always)
 private func appendTabBarAccessibility<T: UIView>(_: T, _ base: [Any]) -> [Any] { base }
 @inline(__always)
 private func sceneContentDidLayoutHook<T: UIView>(_: T, _: UIView) {}
+@inline(__always) private func keepsViewportHeight<T: UIView>(_: T) -> Bool { false }
 @inline(__always)
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
+@inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }
+@inline(__always)
+private func prepareKeyboardHost<S: UIViewController>(_: S) {}
+@inline(__always)
+private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}
+@inline(__always)
+private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
+
+@inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always) private func spokenByParagraph<T: UIView>(_: T, _: UInt32, _: Bool) -> Bool {
+  false
+}

@@ -31,11 +31,3 @@ impl Role {
         }
     }
 }
-
-pub(crate) trait Sink {
-    #[allow(dead_code)]
-    const TABLES: u64;
-    fn roots(&mut self, roots: Vec<u32>) -> Refusal;
-    fn item(&mut self, item: Item) -> Refusal;
-    fn row<R: Side>(&mut self, row: R, text: String) -> Refusal;
-}

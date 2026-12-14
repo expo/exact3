@@ -1,0 +1,17 @@
+component App:
+  state query = "a"
+  action toggle:
+    query = (query.length == 0 ? "a" : "")
+  view:
+    column:
+      for name, i in [query] key=i:
+        Wrapper():
+          view height=24 display=(name.length > 0 ? "flex" : "none")
+        Wrapper():
+          view height=8
+      button "Toggle" press=toggle testId="apply"
+component Wrapper:
+  slot
+  view:
+    view:
+      children

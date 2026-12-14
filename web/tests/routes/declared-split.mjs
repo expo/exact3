@@ -54,6 +54,17 @@ export function declaredSplitTests({ test, afterAll }) {
     }));
   }
 
+  async function withPage(engine, width, check) {
+    await fixtures();
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({ viewport: { width, height: 760 } });
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await check(page, errors);
+    } finally { await browser.close(); }
+  }
+
   const regressions = new Map();
   function regression(name) {
     if (!regressions.has(name)) regressions.set(name, (async () => {
@@ -67,218 +78,159 @@ export function declaredSplitTests({ test, afterAll }) {
     return regressions.get(name);
   }
 
-  for (const profile of profiles) {
-    test(`declared split activates a viewport document/${profile}`, async () => {
-      await regression('viewport');
-      const server = serve('viewport' + profile, join(root, 'viewport', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      try {
-        const response = await page.goto(new URL('/first', server.url).href);
-        assert.equal(response.status(), 200, 'the publication serves the document');
-        await frames(page);
-        assert.deepEqual(errors, [], 'the split script runs without throwing');
-        assert.equal(await page.locator('#panel-home').getAttribute('data-route-top'), 'true');
-        assert.equal(await page.locator('#panel-other').getAttribute('data-route-top'), 'false');
-      } finally { await browser.close(); }
-    }, 45_000);
+  function regressionTest(variant, width, title, check) {
+    for (const profile of profiles) {
+      test(`declared split ${title}/${profile}`, async () => {
+        await regression(variant);
+        const {url} = serve(variant + profile, join(root, variant, profile));
+        await withPage('chromium', width, (page, errors) => check(page, url, errors));
+      }, 45_000);
+    }
   }
 
-  for (const profile of profiles) {
-    test(`declared split activates the shown list's sole press handler/${profile}`, async () => {
-      await regression('list-press');
-      const server = serve('list-press' + profile, join(root, 'list-press', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-      try {
-        await page.goto(new URL('/detail', server.url).href);
-        await page.getByTestId('next').click();
-        assert.equal(new URL(page.url()).pathname, '/next', 'the cold list button navigates');
-        assert.equal(await page.locator('[data-route-top=true][data-testid=detail]').textContent(), 'next');
-      } finally { await browser.close(); }
-    }, 45_000);
-  }
+  regressionTest('viewport', 900, `activates a viewport document`, async (page, url, errors) => {
+    const response = await page.goto(new URL('/first', url).href);
+    assert.equal(response.status(), 200, 'the publication serves the document');
+    await frames(page);
+    assert.deepEqual(errors, [], 'the split script runs without throwing');
+    assert.equal(await page.locator('#panel-home').getAttribute('data-route-top'), 'true');
+    assert.equal(await page.locator('#panel-other').getAttribute('data-route-top'), 'false');
+  });
 
-  for (const profile of profiles) {
-    test(`declared split resets the arriving root on a fresh replacement/${profile}`, async () => {
-      await regression('root-replace');
-      const server = serve('root-replace' + profile, join(root, 'root-replace', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 899, height: 760 } });
-      try {
-        await page.goto(server.url.href);
-        const list = page.getByTestId('list-scroll');
-        assert.equal(await list.evaluate(node => (node.scrollTop = 127, node.scrollTop)), 127);
-        await page.getByTestId('replace-root').click();
-        await frames(page);
-        assert.equal(new URL(page.url()).search, '?q=new', 'the real root replacement committed');
-        assert.equal(await page.getByTestId('root-query').textContent(), 'new');
-        assert.equal(await list.evaluate(node => node.scrollTop), 0, 'the arriving root resets its own position');
-      } finally { await browser.close(); }
-    }, 45_000);
-  }
+  regressionTest('list-press', 900, `activates the shown list's sole press handler`, async (page, url) => {
+    await page.goto(new URL('/detail', url).href);
+    await page.getByTestId('next').click();
+    assert.equal(new URL(page.url()).pathname, '/next', 'the cold list button navigates');
+    assert.equal(await page.locator('[data-route-top=true][data-testid=detail]').textContent(), 'next');
+  });
 
-  for (const profile of profiles) {
-    test(`declared split ignores modals in another stack/${profile}`, async () => {
-      await regression('modal-tabs');
-      const server = serve('modal-tabs' + profile, join(root, 'modal-tabs', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-      const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));
-      try {
-        await page.goto(server.url.href);
-        await page.getByTestId('open-sheet').evaluate(node => node.click());
-        assert.equal(new URL(page.url()).pathname, '/sheet');
-        await page.getByTestId('tab-other').click();
-        await page.getByTestId('open-detail').evaluate(node => node.click());
-        assert.equal(new URL(page.url()).pathname, '/detail');
-        const live = await listInteractive();
-        await page.goto(new URL('/detail?cold', server.url).href);
-        assert.deepEqual([live, await listInteractive()], [true, true],
-          'a modal in another stack leaves the live and cold lists interactive');
-      } finally { await browser.close(); }
-    }, 45_000);
-  }
+  regressionTest('root-replace', 899, `resets the arriving root on a fresh replacement`, async (page, url) => {
+    await page.goto(url.href);
+    const list = page.getByTestId('list-scroll');
+    assert.equal(await list.evaluate(node => (node.scrollTop = 127, node.scrollTop)), 127);
+    await page.getByTestId('replace-root').click();
+    await frames(page);
+    assert.equal(new URL(page.url()).search, '?q=new', 'the real root replacement committed');
+    assert.equal(await page.getByTestId('root-query').textContent(), 'new');
+    assert.equal(await list.evaluate(node => node.scrollTop), 0, 'the arriving root resets its own position');
+  });
 
-  for (const profile of profiles) {
-    test(`declared split settles a pending restore when its list is covered/${profile}`, async () => {
-      await regression('list-wait');
-      const server = serve('list-wait' + profile, join(root, 'list-wait', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-      try {
-        await page.goto(server.url.href);
-        await page.getByTestId('first-link').click();
-        await page.getByTestId('grow-list').click();
-        const list = page.getByTestId('list-scroll');
-        const detail = page.getByTestId('pane-first').getByTestId('detail-scroll');
-        assert.equal(await list.evaluate(node => (node.scrollTop = 320, node.scrollTop)), 320);
-        assert.equal(await detail.evaluate(node => (node.scrollTop = 48, node.scrollTop)), 48);
-        await page.getByTestId('more').click();
-        await page.goBack();
-        await frames(page);
-        assert.equal(new URL(page.url()).pathname, '/first');
-        await page.reload();
-        await frames(page);
-        const offsets = () => page.evaluate(() => navigation.currentEntry.getState().scroll?.nodes.map(([, , y]) => y));
-        assert.deepEqual(await offsets(), [320, 48], 'the reloaded entry still holds its saved list and detail');
-        assert.ok(await list.evaluate(node => node.scrollTop < 320), 'the short list leaves its saved offset waiting');
-        assert.equal(await detail.evaluate(node => node.scrollTop), 48);
-        await page.setViewportSize({ width: 899, height: 760 });
-        await frames(page);
-        await detail.focus();
-        await page.keyboard.press('End');
-        await detail.evaluate(node => new Promise(resolve => {
-          function read() {
-            if (node.scrollTop === node.scrollHeight - node.clientHeight) resolve();
-            else requestAnimationFrame(read);
-          }
-          requestAnimationFrame(read);
-        }));
-        const end = await detail.evaluate(node => node.scrollTop);
-        assert.ok(end > 48, 'keyboard scrolling reaches a new detail position');
-        await page.getByTestId('more').click();
-        assert.equal(new URL(page.url()).pathname, '/second');
-        assert.deepEqual(await page.evaluate(() => navigation.entries().at(-2).getState().scroll.nodes.map(([, , y]) => y)),
-          [end], 'departure captures the detail after the hidden list finishes');
-      } finally { await browser.close(); }
-    }, 45_000);
-  }
+  regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
+    const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));
+    await page.goto(url.href);
+    await page.getByTestId('open-sheet').evaluate(node => node.click());
+    assert.equal(new URL(page.url()).pathname, '/sheet');
+    await page.getByTestId('tab-other').click();
+    await page.getByTestId('open-detail').evaluate(node => node.click());
+    assert.equal(new URL(page.url()).pathname, '/detail');
+    const live = await listInteractive();
+    await page.goto(new URL('/detail?cold', url).href);
+    assert.deepEqual([live, await listInteractive()], [true, true],
+      'a modal in another stack leaves the live and cold lists interactive');
+  });
 
-  for (const profile of profiles) {
-    test(`declared split retains the returning tab's detail scroller/${profile}`, async () => {
-      await regression('retained-tab-8');
-      const server = serve('retained-tab-8' + profile, join(root, 'retained-tab-8', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-      try {
-        await page.goto(server.url.href);
-        await page.getByTestId('first-link').click();
-        const detail = page.getByTestId('pane-first').getByTestId('detail-scroll');
-        await frames(page);
-        assert.equal(await detail.evaluate(node => (node.scrollTop = 230, node.scrollTop)), 230);
-        await page.getByTestId('tab-other').evaluate(node => node.click());
-        assert.equal(new URL(page.url()).pathname, '/other');
-        await page.getByTestId('tab-home').evaluate(node => node.click());
-        assert.equal(new URL(page.url()).pathname, '/first');
-        await frames(page);
-        assert.equal(await detail.evaluate(node => node.scrollTop), 230, 'the returning detail keeps its live position');
-      } finally { await browser.close(); }
-    }, 45_000);
-  }
+  regressionTest('list-wait', 900, `settles a pending restore when its list is covered`, async (page, url) => {
+    await page.goto(url.href);
+    await page.getByTestId('first-link').click();
+    await page.getByTestId('grow-list').click();
+    const list = page.getByTestId('list-scroll');
+    const detail = page.getByTestId('pane-first').getByTestId('detail-scroll');
+    assert.equal(await list.evaluate(node => (node.scrollTop = 320, node.scrollTop)), 320);
+    assert.equal(await detail.evaluate(node => (node.scrollTop = 48, node.scrollTop)), 48);
+    await page.getByTestId('more').click();
+    await page.goBack();
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    await page.reload();
+    await frames(page);
+    const offsets = () => page.evaluate(() => navigation.currentEntry.getState().scroll?.nodes.map(([, , y]) => y));
+    assert.deepEqual(await offsets(), [320, 48], 'the reloaded entry still holds its saved list and detail');
+    assert.ok(await list.evaluate(node => node.scrollTop < 320), 'the short list leaves its saved offset waiting');
+    assert.equal(await detail.evaluate(node => node.scrollTop), 48);
+    await page.setViewportSize({ width: 899, height: 760 });
+    await frames(page);
+    await detail.focus();
+    await page.keyboard.press('End');
+    await detail.evaluate(node => new Promise(resolve => {
+      function read() {
+        if (node.scrollTop === node.scrollHeight - node.clientHeight) resolve();
+        else requestAnimationFrame(read);
+      }
+      requestAnimationFrame(read);
+    }));
+    const end = await detail.evaluate(node => node.scrollTop);
+    assert.ok(end > 48, 'keyboard scrolling reaches a new detail position');
+    await page.getByTestId('more').click();
+    assert.equal(new URL(page.url()).pathname, '/second');
+    assert.deepEqual(await page.evaluate(() => navigation.entries().at(-2).getState().scroll.nodes.map(([, , y]) => y)),
+      [end], 'departure captures the detail after the hidden list finishes');
+  });
 
-  for (const profile of profiles) {
-    test(`declared split puts the virtual list in its cold column/${profile}`, async () => {
-      await regression('virtual-root');
-      const server = serve('virtual-root' + profile, join(root, 'virtual-root', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-      try {
-        const geometry = async () => {
-          const pane = page.locator('[data-route-list="280"][data-route-top=false]');
-          assert.equal(await pane.count(), 1, 'the virtual list mount carries its pane facts');
-          const [list, detail] = await Promise.all([pane.boundingBox(), page.getByTestId('detail').boundingBox()]);
-          return [list.x, list.width, detail.x, detail.width];
-        };
-        await page.goto(new URL('/detail?cold', server.url).href);
-        const cold = await geometry();
-        assert.deepEqual(cold, [0, 280, 280, 620], 'the virtual cold mount reserves the list column');
-        await page.goto(new URL('/detail', server.url).href);
-        await frames(page);
-        assert.deepEqual(await geometry(), cold, 'activation preserves both column widths');
-      } finally { await browser.close(); }
-    }, 45_000);
+  regressionTest('retained-tab-8', 900, `retains the returning tab's detail scroller`, async (page, url) => {
+    await page.goto(url.href);
+    await page.getByTestId('first-link').click();
+    const detail = page.getByTestId('pane-first').getByTestId('detail-scroll');
+    await frames(page);
+    assert.equal(await detail.evaluate(node => (node.scrollTop = 230, node.scrollTop)), 230);
+    await page.getByTestId('tab-other').evaluate(node => node.click());
+    assert.equal(new URL(page.url()).pathname, '/other');
+    await page.getByTestId('tab-home').evaluate(node => node.click());
+    assert.equal(new URL(page.url()).pathname, '/first');
+    await frames(page);
+    assert.equal(await detail.evaluate(node => node.scrollTop), 230, 'the returning detail keeps its live position');
+  });
 
-    test(`declared split covers a list descendant with authored visibility/${profile}`, async () => {
-      await regression('visible-child');
-      const server = serve('visible-child' + profile, join(root, 'visible-child', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 899, height: 760 } });
-      const readLink = () => page.evaluate(() => {
-        const node = document.querySelector('[data-testid=visible-link]');
-        if (!node) return null;
-        node.focus();
-        const box = node.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-        return [getComputedStyle(node).visibility, document.activeElement === node, node.contains(hit)];
-      });
-      try {
-        await page.goto(new URL('/first?cold', server.url).href);
-        const cold = await readLink();
-        await page.goto(new URL('/first', server.url).href);
-        await frames(page);
-        assert.deepEqual(cold, ['hidden', false, false],
-          'the narrow cold list subtree has no paint, focus or pointer target');
-        assert.deepEqual(await readLink() ?? ['hidden', false, false], ['hidden', false, false],
-          'activation keeps the narrow subtree out of paint and input');
-        assert.equal(await page.getByTestId('list').evaluate(node => node.inert), true);
-        await page.setViewportSize({ width: 900, height: 760 });
-        await frames(page);
-        assert.deepEqual(await readLink(), ['visible', true, true], 'the wide list link can paint and receive input');
-      } finally { await browser.close(); }
-    }, 45_000);
-  }
-
-  async function paneReaders(profile, seed) {
-    await fixtures();
-    const server = serve('readers-' + profile + (seed ?? ''), join(root, profile), seed === 'focus'
-      ? html => once(html, /node=(?:routeHeading\(r\)|routeHeading\(\)\|\|routeHeading\(r,true\));/,
-        "node=r.querySelector('[data-route-list] [data-testid=list-heading]');if(!routeVisible(node))throw Error('seed requires the shown list heading');")
-      : seed === 'head' ? html => once(html, "n.closest('[data-route-top=false],[inert]:not([data-route-top])')",
-        "n.closest('[inert]')") : undefined);
-    const browser = await suiteBrowser('chromium');
-    const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    const model = run(world({ routes, split: ['home'], width: 900 }), [['cold', '/']]);
-    const checkHead = async () => {
-      const name = topOf(model.s.nav).route;
-      assert.equal(await page.title(), name, 'the live head reader uses the top visit’s title');
-      assert.equal(await page.locator('meta[name=description]').getAttribute('content'), name + ' description');
+  regressionTest('virtual-root', 900, `puts the virtual list in its cold column`, async (page, url) => {
+    const geometry = async () => {
+      const pane = page.locator('[data-route-list="280"][data-route-top=false]');
+      assert.equal(await pane.count(), 1, 'the virtual list mount carries its pane facts');
+      const [list, detail] = await Promise.all([pane.boundingBox(), page.getByTestId('detail').boundingBox()]);
+      return [list.x, list.width, detail.x, detail.width];
     };
-    try {
+    await page.goto(new URL('/detail?cold', url).href);
+    const cold = await geometry();
+    assert.deepEqual(cold, [0, 280, 280, 620], 'the virtual cold mount reserves the list column');
+    await page.goto(new URL('/detail', url).href);
+    await frames(page);
+    assert.deepEqual(await geometry(), cold, 'activation preserves both column widths');
+  });
+
+  regressionTest('visible-child', 899, `covers a list descendant with authored visibility`, async (page, url) => {
+    const readLink = () => page.evaluate(() => {
+      const node = document.querySelector('[data-testid=visible-link]');
+      if (!node) return null;
+      node.focus();
+      const box = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return [getComputedStyle(node).visibility, document.activeElement === node, node.contains(hit)];
+    });
+    await page.goto(new URL('/first?cold', url).href);
+    const cold = await readLink();
+    await page.goto(new URL('/first', url).href);
+    await frames(page);
+    assert.deepEqual(cold, ['hidden', false, false],
+      'the narrow cold list subtree has no paint, focus or pointer target');
+    assert.deepEqual(await readLink() ?? ['hidden', false, false], ['hidden', false, false],
+      'activation keeps the narrow subtree out of paint and input');
+    assert.equal(await page.getByTestId('list').evaluate(node => node.inert), true);
+    await page.setViewportSize({ width: 900, height: 760 });
+    await frames(page);
+    assert.deepEqual(await readLink(), ['visible', true, true], 'the wide list link can paint and receive input');
+  });
+
+  function paneReaders(profile, seed) {
+    return withPage('chromium', 900, async (page, errors) => {
+      const server = serve('readers-' + profile + (seed ?? ''), join(root, profile), seed === 'focus'
+        ? html => once(html, /node=(?:routeHeading\(r\)|routeHeading\(\)\|\|routeHeading\(r,true\));/,
+          "node=r.querySelector('[data-route-list] [data-testid=list-heading]');if(!routeVisible(node))throw Error('seed requires the shown list heading');")
+        : seed === 'head' ? html => once(html, "n.closest('[data-route-top=false],[inert]:not([data-route-top])')",
+          "n.closest('[inert]')") : undefined);
+      const model = run(world({ routes, split: ['home'], width: 900 }), [['cold', '/']]);
+      const checkHead = async () => {
+        const name = topOf(model.s.nav).route;
+        assert.equal(await page.title(), name, 'the live head reader uses the top visit’s title');
+        assert.equal(await page.locator('meta[name=description]').getAttribute('content'), name + ' description');
+      };
       await page.goto(server.url.href);
       await page.getByTestId('first-link').click();
       apply(model, ['push', '/first']);
@@ -318,7 +270,7 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.deepEqual([...new Set([...visits, active])], [heading],
         'the real fallback focuses the top pane’s heading');
       await checkHead();
-    } finally { await browser.close(); }
+    });
   }
 
   for (const profile of profiles) test(`declared split reads the live title and fallback focus/${profile}`,
@@ -409,40 +361,34 @@ export function declaredSplitTests({ test, afterAll }) {
     } finally { await browser.close(); }
   }, 60_000);
 
-  for (const profile of profiles) for (const cover of ['hidden', 'inert']) {
-    test(`declared split retries a saved scroller inside a ${cover} panel/${profile}`, async () => {
-      await regression('panel-scroll');
-      const server = serve('panel-scroll' + profile, join(root, 'panel-scroll', profile));
-      const browser = await suiteBrowser('chromium');
-      const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
-      try {
-        await page.goto(server.url.href);
-        await page.getByTestId('first-link').click();
-        await frames(page);
-        const pane = page.getByTestId('pane-first');
-        const scroller = pane.getByTestId('detail-scroll');
-        const panel = pane.getByTestId('disclosure');
-        assert.equal(await scroller.evaluate(node => (node.scrollTop = 240, node.scrollTop)), 240);
-        await pane.getByTestId('more').click();
-        assert.equal(new URL(page.url()).pathname, '/second');
-        const saved = await page.evaluate(() => {
-          const entry = navigation.entries().at(-2);
-          return [entry.key, entry.getState().scroll.nodes.map(([, , y]) => y)];
-        });
-        assert.ok(saved[1].includes(240), 'the previous entry saved the disclosure scroll');
-        await scroller.evaluate(node => { node.scrollTop = 0; });
-        await panel.evaluate((node, name) => { node[name] = true; }, cover);
-        await page.goBack();
-        await frames(page);
-        assert.equal(await page.evaluate(() => navigation.currentEntry.key), saved[0]);
-        assert.equal(await panel.evaluate((node, name) => node[name], cover), true);
-        assert.equal(await scroller.evaluate(node => node.scrollTop), 0);
-        await panel.evaluate((node, name) => { node[name] = false; }, cover);
-        await frames(page);
-        assert.equal(await scroller.evaluate(node => node.scrollTop), 240,
-          'revealing the panel completes its saved restore in the current entry');
-      } finally { await browser.close(); }
-    }, 45_000);
+  for (const cover of ['hidden', 'inert']) {
+    regressionTest('panel-scroll', 900, `retries a saved scroller inside a ${cover} panel`, async (page, url) => {
+      await page.goto(url.href);
+      await page.getByTestId('first-link').click();
+      await frames(page);
+      const pane = page.getByTestId('pane-first');
+      const scroller = pane.getByTestId('detail-scroll');
+      const panel = pane.getByTestId('disclosure');
+      assert.equal(await scroller.evaluate(node => (node.scrollTop = 240, node.scrollTop)), 240);
+      await pane.getByTestId('more').click();
+      assert.equal(new URL(page.url()).pathname, '/second');
+      const saved = await page.evaluate(() => {
+        const entry = navigation.entries().at(-2);
+        return [entry.key, entry.getState().scroll.nodes.map(([, , y]) => y)];
+      });
+      assert.ok(saved[1].includes(240), 'the previous entry saved the disclosure scroll');
+      await scroller.evaluate(node => { node.scrollTop = 0; });
+      await panel.evaluate((node, name) => { node[name] = true; }, cover);
+      await page.goBack();
+      await frames(page);
+      assert.equal(await page.evaluate(() => navigation.currentEntry.key), saved[0]);
+      assert.equal(await panel.evaluate((node, name) => node[name], cover), true);
+      assert.equal(await scroller.evaluate(node => node.scrollTop), 0);
+      await panel.evaluate((node, name) => { node[name] = false; }, cover);
+      await frames(page);
+      assert.equal(await scroller.evaluate(node => node.scrollTop), 240,
+        'revealing the panel completes its saved restore in the current entry');
+    });
   }
 
   async function widthWork(browser, rows, scroll, tabs, profile, seed = false) {
@@ -530,12 +476,9 @@ export function declaredSplitTests({ test, afterAll }) {
     } finally { await browser.close(); }
   }, 90_000);
 
-  async function waitingScroll(engine, profile, seed = false) {
-    await fixtures();
-    const server = serve('waiting-' + profile, join(root, 'waiting', profile));
-    const browser = await suiteBrowser(engine);
-    const page = await browser.newPage({ viewport: { width: 899, height: 760 } });
-    try {
+  function waitingScroll(engine, profile, seed = false) {
+    return withPage(engine, 899, async page => {
+      const server = serve('waiting-' + profile, join(root, 'waiting', profile));
       await page.addInitScript(seed => {
         if (seed) MutationObserver.prototype.takeRecords = () => [];
         window.detailScrollWrites = 0;
@@ -571,7 +514,7 @@ export function declaredSplitTests({ test, afterAll }) {
       await frames(page);
       assert.equal(await detail.evaluate(node => node.scrollTop), 320,
         'real detail content wakes its saved scroll restore');
-    } finally { await page.close(); await browser.close(); }
+    });
   }
 
   test('declared split rejects a resize that wakes detail restoration', async () => {
@@ -583,13 +526,8 @@ export function declaredSplitTests({ test, afterAll }) {
     test(`declared split width leaves pending detail scroll alone/${engine}/${profile}`,
       () => waitingScroll(engine, profile), 45_000);
 
-    test(`declared split follows the narrow model/${engine}/${profile}`, async () => {
-      await fixtures();
-      const browser = await suiteBrowser(engine);
-      const page = await browser.newPage({ viewport: { width: 899, height: 760 } });
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      try {
+    test(`declared split follows the narrow model/${engine}/${profile}`, () =>
+      withPage(engine, 899, async (page, errors) => {
         await page.goto(servers.get(profile).url.href);
         await page.getByTestId('first-link').click();
         await frames(page);
@@ -616,17 +554,11 @@ export function declaredSplitTests({ test, afterAll }) {
         assert.equal(await page.locator('meta[name=description]').getAttribute('content'), 'first description');
         assert.equal(await page.getByTestId('authored-marker').textContent(), '/*split-top{*/');
         assert.deepEqual(errors, []);
-      } finally { await browser.close(); }
-    }, 45_000);
+      }), 45_000);
 
-    test(`declared split widens only the selected list/${engine}/${profile}`, async () => {
-      await fixtures();
-      const browser = await suiteBrowser(engine);
-      const page = await browser.newPage({ viewport: { width: 899, height: 760 } });
-      page.setDefaultTimeout(3500);
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      try {
+    test(`declared split widens only the selected list/${engine}/${profile}`, () =>
+      withPage(engine, 899, async (page, errors) => {
+        page.setDefaultTimeout(3500);
         const first = new URL('/first', servers.get(profile).url);
         await page.goto(first.href);
         await page.getByTestId('rename').click();
@@ -700,23 +632,17 @@ export function declaredSplitTests({ test, afterAll }) {
         const paints = await page.evaluate(() => window.listPaints);
         assert.ok(paints.length >= 2 && paints.every(shown => shown === 'visible'), 'the list paints through activation without being covered');
         assert.deepEqual(errors, []);
-      } finally { await browser.close(); }
-    }, 45_000);
+      }), 45_000);
 
-    for (const width of [899, 900]) test(`declared split settles focus and scroll/${engine}/${profile}/${width}`, async () => {
-      await fixtures();
-      const browser = await suiteBrowser(engine);
-      const page = await browser.newPage({ viewport: { width, height: 760 } });
-      page.setDefaultTimeout(3500);
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      const focus = () => page.evaluate(() => document.activeElement.dataset.testid);
-      const scroll = (id, value) => (id === 'detail-scroll'
-        ? page.locator('[data-route-top=true]').getByTestId(id) : page.getByTestId(id)).evaluate((node, value) => {
-        if (value !== undefined) node.scrollTop = value;
-        return node.scrollTop;
-      }, value);
-      try {
+    for (const width of [899, 900]) test(`declared split settles focus and scroll/${engine}/${profile}/${width}`, () =>
+      withPage(engine, width, async (page, errors) => {
+        page.setDefaultTimeout(3500);
+        const focus = () => page.evaluate(() => document.activeElement.dataset.testid);
+        const scroll = (id, value) => (id === 'detail-scroll'
+          ? page.locator('[data-route-top=true]').getByTestId(id) : page.getByTestId(id)).evaluate((node, value) => {
+          if (value !== undefined) node.scrollTop = value;
+          return node.scrollTop;
+        }, value);
         await page.goto(servers.get(profile).url.href);
         await page.getByTestId('first-link').focus();
         await page.keyboard.press('Enter');
@@ -752,7 +678,6 @@ export function declaredSplitTests({ test, afterAll }) {
         assert.equal(await focus(), 'first-link', 'Back restores the list control');
         if (width === 900) assert.equal(await scroll('list-scroll'), 134, 'the returning list keeps its still-shown scroller');
         assert.deepEqual(errors, []);
-      } finally { await browser.close(); }
-    }, 45_000);
+      }), 45_000);
   }
 }

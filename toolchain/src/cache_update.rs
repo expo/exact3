@@ -101,7 +101,7 @@ impl CacheUpdate {
     pub(crate) fn stage(&mut self, archive: VerifiedArchive) -> Result<()> {
         let size = archive.bytes.len() as u64;
         let tree = self.stage.path().join(&archive.hash);
-        cache::private_dir().create(&tree).map_err(io)?;
+        cache::create_private_dir(&tree).map_err(io)?;
         cache::write_tree(&tree, &archive.hash, size, archive.files)?;
         let blob = self.stage.path().join(blob_path(&archive.hash));
         cache::write_private(&blob, &archive.bytes)?;

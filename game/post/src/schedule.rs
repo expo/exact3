@@ -134,7 +134,7 @@ impl Producer for Post {
     }
 }
 
-fn hud_pass() -> ScheduledPass {
+pub(super) fn hud_pass() -> ScheduledPass {
     ScheduledPass::color()
         .named("post.hud")
         .screen()
@@ -152,6 +152,7 @@ pub(super) fn post_schedule<const LIT: bool>(
     linear: bool,
     depth: bool,
     has_hud: bool,
+    coverage: bool,
 ) -> Vec<ScheduledPass> {
     const READS: [&[&str]; 3] = [
         &["post.scene", "post.depth"],
@@ -178,7 +179,11 @@ pub(super) fn post_schedule<const LIT: bool>(
     } else {
         PassTarget::Color("post.scene", pixels)
     };
-    passes.push(ScheduledPass::color().named("post.scene").target(scene));
+    let mut colour = ScheduledPass::color().named("post.scene").target(scene);
+    if LIT && linear && coverage {
+        colour.clear_color = Some([0.; 4]);
+    }
+    passes.push(colour);
     for n in 0..count as usize {
         // Effect n reads what effect n - 1 wrote, and writes `post.a` or `post.b`
         // in turn; the last writes the view.
@@ -220,42 +225,12 @@ pub(super) fn post_schedule<const LIT: bool>(
 }
 
 pub(super) struct LitHooks {
-    #[cfg(not(exact_baked_shaders))]
-    pub(super) register: fn(&mut [Entry], &mut Registrar<'_>, &mut String, bool),
-    #[cfg(exact_baked_shaders)]
-    pub(super) register: fn(&mut [Entry], &mut Registrar<'_>),
     pub(super) scene: fn(&mut Post, exact_game_core::ViewId, bool),
     pub(super) sync: fn(&mut ViewState, &[Entry], &mut Records<'_>),
     pub(super) schedule: fn(&ViewState, &[Entry], bool, bool) -> Vec<ScheduledPass>,
 }
 
 pub(super) const LIT: LitHooks = LitHooks {
-    #[cfg(not(exact_baked_shaders))]
-    register: |entries, r, source, copied| {
-        let count = entries.len();
-        for (number, entry) in entries
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, e)| e.has_colour_only_entry())
-        {
-            let function = numbered("post_", number, "_effect");
-            let variant = count + number;
-            source.push_str(&shader_stage::<false>(variant, &function, copied));
-            entry.scene_pipelines = Some(effect_pipelines(r, variant, false));
-        }
-    },
-    #[cfg(exact_baked_shaders)]
-    register: |entries, r| {
-        let count = entries.len();
-        for (number, entry) in entries
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, e)| e.has_colour_only_entry())
-        {
-            let variant = count + number;
-            entry.scene_pipelines = Some(effect_pipelines(r, variant, false));
-        }
-    },
     scene: |post, view, linear| {
         let state = post.state(view);
         if state.linear != linear {
@@ -304,6 +279,7 @@ pub(super) const LIT: LitHooks = LitHooks {
             !(state.linear || producer_depth)
                 || state.active.iter().any(|a| entries[a.entry].depth),
             has_hud,
+            state.active.iter().any(|a| entries[a.entry].coverage),
         )
     },
 };

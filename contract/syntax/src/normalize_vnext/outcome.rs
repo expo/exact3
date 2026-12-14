@@ -37,6 +37,7 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
     let res_shape_fields: BTreeMap<String, (bool, bool)> = c
         .resources
         .iter()
+        .filter(|r| r.pages.is_none())
         .filter_map(|r| {
             let TypeExpr::Named(shape_name, _) = &r.shape else {
                 return None;
@@ -69,9 +70,17 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
         rewrite_outcome_expr(&mut d.expr, &mut ctx);
     }
     for r in &mut c.resources {
+        if let Some(pages) = &mut r.pages {
+            ctx.shadowed.insert(pages.page.clone());
+            ctx.shadowed.extend(pages.prev.iter().cloned());
+            rewrite_outcome_expr(&mut pages.next, &mut ctx);
+            ctx.shadowed.clear();
+            ctx.shadowed.insert(pages.cursor.clone());
+        }
         for a in &mut r.args {
             rewrite_outcome_expr(a, &mut ctx);
         }
+        ctx.shadowed.clear();
         if let Some(g) = &mut r.gate {
             rewrite_outcome_expr(g, &mut ctx);
         }
@@ -488,7 +497,7 @@ fn rewrite_outcome_stmts(stmts: &mut [Stmt], ctx: &mut OutcomeCtx) {
                 }
                 rewrite_outcome_stmts(body, ctx);
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
     for n in block_added {

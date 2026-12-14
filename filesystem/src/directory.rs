@@ -1,10 +1,10 @@
 // @ref LLP 1030.002 D1 — every name is opened relative to an owned directory.
 use crate::Kind;
 use std::ffi::{CStr, CString};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path};
 
 pub fn refuse(message: impl Into<String>) -> io::Error {
@@ -63,26 +63,40 @@ impl Directory {
                 }
             }
         }
-        if !Path::new(&path).is_absolute() {
+        let mut parts = Path::new(&path).components().peekable();
+        if parts.next() != Some(Component::RootDir) {
             return Err(refuse("root must be absolute"));
         }
-        let mut dir = Self(File::open("/")?);
-        for part in Path::new(&path).components() {
-            match part {
-                Component::RootDir => {}
-                Component::Normal(part) => {
-                    dir = dir.child(
-                        part.to_str().ok_or_else(|| refuse("non-UTF8 path"))?,
-                        create,
-                    )?
-                }
-                _ => return Err(refuse("invalid root component")),
-            }
+        // Linux can traverse a named child without permission to list its ancestors.
+        #[cfg(target_os = "linux")]
+        const ANCESTOR: i32 = libc::O_PATH;
+        #[cfg(not(target_os = "linux"))]
+        const ANCESTOR: i32 = libc::O_RDONLY;
+        let access = |ancestor| if ancestor { ANCESTOR } else { libc::O_RDONLY };
+        let mut dir = Self(
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(access(parts.peek().is_some()) | libc::O_DIRECTORY)
+                .open("/")?,
+        );
+        while let Some(part) = parts.next() {
+            let Component::Normal(part) = part else {
+                return Err(refuse("invalid root component"));
+            };
+            dir = dir.open_child(
+                part.to_str().ok_or_else(|| refuse("non-UTF8 path"))?,
+                create,
+                access(parts.peek().is_some()),
+            )?;
         }
         Ok(dir)
     }
     pub fn child(&self, leaf: &str, create: bool) -> io::Result<Self> {
-        let result = open(&self.0, leaf, libc::O_RDONLY | libc::O_DIRECTORY);
+        self.open_child(leaf, create, libc::O_RDONLY)
+    }
+    fn open_child(&self, leaf: &str, create: bool, access: i32) -> io::Result<Self> {
+        let flags = access | libc::O_DIRECTORY;
+        let result = open(&self.0, leaf, flags);
         if !create || result.as_ref().err().and_then(io::Error::raw_os_error) != Some(libc::ENOENT)
         {
             return result.map(Self);
@@ -93,7 +107,7 @@ impl Directory {
         if made < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST) {
             checked(made)?;
         }
-        open(&self.0, leaf, libc::O_RDONLY | libc::O_DIRECTORY).map(Self)
+        open(&self.0, leaf, flags).map(Self)
     }
     pub fn parent(&self, relative: &str, create: bool) -> io::Result<(Self, String)> {
         let parts: Vec<_> = relative.split('/').collect();

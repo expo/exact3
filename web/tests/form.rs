@@ -112,8 +112,8 @@ fn form_uses_the_runner_answers_in_chromium() {
 #[path = "support/core_engine.rs"]
 mod core_engine;
 use core_engine::{TestEvent as Event, TestRunner as Runner};
-use exact_kernel_style::PropId;
 use exact_core_engine::SsrViewId as ViewId;
+use exact_kernel_style::PropId;
 use serde_json::{json, Value};
 
 fn node(runner: &Runner<()>, id: &str) -> ViewId {
@@ -561,4 +561,29 @@ fn the_small_emitter_names_every_refused_operation_on_the_same_node() {
         "{reasons:?}"
     );
     assert!(!out.exists());
+}
+
+#[test]
+fn transfer_html_escapes_live_scalar_state_and_skips_unrelated_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"component App:
+  state name = "North & South"
+  action change:
+    name = escapeHtml(name)
+  view:
+    button press=change:
+      text escapeHtml(name)
+"#;
+    for (id, call) in [("escaped", "escapeHtml(name)"), ("plain", "name.trim()")] {
+        let app = derived_fixture(root.path(), id, &source.replace("escapeHtml(name)", call));
+        let html = published(&app, &app.join("web"), false);
+        let script = inline_script(&html);
+        if id == "escaped" {
+            assert!(html.contains("North &amp;amp; South"), "{html}");
+            assert_eq!(script.matches("const $escapeHtml=").count(), 1);
+            assert!(script.matches("$escapeHtml(").count() >= 2, "{script}");
+        } else {
+            assert!(!script.contains("$escapeHtml"));
+        }
+    }
 }

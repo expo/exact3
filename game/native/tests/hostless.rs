@@ -104,6 +104,199 @@ fn one_the_fixture_is_the_same_world_and_frames_as_a_hostless_renderer() {
     same_world(None).unwrap();
 }
 
+#[test]
+fn a_report_counts_only_the_successful_final_draw() {
+    use exact_game_render_core::{
+        Changes, Pass, Producer, Records, Registrar, Reported, Role, ViewMath,
+    };
+    use std::sync::atomic::Ordering;
+
+    // The scripted draw and the missed presentation have only meshes. The retry adds sprites.
+    struct Retry(exact_game_2d::Sprites, Count);
+    impl Producer for Retry {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            self.0.register(r);
+        }
+        fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
+            self.0.sync(changes, out);
+        }
+        fn draw(&self, role: Role, pass: &mut Pass<'_>) {
+            match self.1.frames() {
+                1 => self.1.missed.store(1, Ordering::SeqCst),
+                2 => self.0.draw(role, pass),
+                _ => {}
+            }
+        }
+        fn report(&self, view: &ViewMath, out: &mut Reported<'_>) {
+            self.0.report(view, out);
+            if out.view().is_none() {
+                out.capacity("A-animate-capacity", 2, 3, 3, 1);
+                out.capacity("other", 1, 1, 4, 0);
+                for index in 0..2 {
+                    out.reject(
+                        &exact_game_core::Owner::Entity(exact_game_core::Entity {
+                            index,
+                            generation: 0,
+                        }),
+                        "example",
+                    );
+                }
+            }
+        }
+    }
+
+    let count = Count::default();
+    let display = count.clone();
+    let mut options = drift(DriftArgs::default());
+    options.start = options.start.producers(move |r| {
+        r.add(Retry(exact_game_drift::sprites(), display.clone()));
+        r.add(exact_game_drift::meshes());
+    });
+    let script = scratch("earlier.script");
+    std::fs::write(&script, "1 draw 0.25\n").unwrap();
+    let command = exact_game_native::Command {
+        input: Some(script),
+        report: Some(scratch("shot.json")),
+        ..held(2)
+    };
+    let (_send, events) = mpsc::channel();
+    let mut time = Simulated::new(Duration::from_secs(1), vec![]);
+    let window = Some((
+        Box::new(count.clone()) as Box<dyn exact_game_native::Display>,
+        &events,
+    ));
+    let (_, drawn) = held::run_on(&options, &command, window, &mut time).unwrap();
+    assert_eq!((count.frames(), count.presented()), (3, 2));
+    let json = held::json(&drawn);
+    assert!(
+        json.contains(r#""code":"A-animate-capacity","used":2,"peak":3,"capacity":3,"refused":1"#)
+    );
+    assert!(json.contains(r#""code":"other","used":1"#));
+    assert!(json.contains(r#""code":"example","count":2"#));
+    let work = drawn.render_workload.unwrap();
+    assert_eq!(work.render_passes, 1);
+    assert_eq!(work.direct_indices, 3 * 3 * 6);
+    assert!(work.direct_vertices > 0);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn grouped_inspect_draws_each_target_once_after_its_events() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let script = scratch("turn.script");
+    std::fs::write(&script, "0 size 320x180 2\n0 key KeyD down\n0 draw 0.25\n").unwrap();
+    let run = |options: &_, command: &_, display: Count| {
+        let (_send, events) = mpsc::channel();
+        held::run_on(
+            options,
+            command,
+            Some((Box::new(display), &events)),
+            &mut std::time::Instant::now(),
+        )
+    };
+    for shots in [2, 16] {
+        let starts = Arc::new(AtomicUsize::new(0));
+        let registrations = starts.clone();
+        let mut options = drift(DriftArgs::default());
+        options.start = options.start.producers(move |r| {
+            registrations.fetch_add(1, Ordering::Relaxed);
+            drift_producers(r);
+        });
+        let report = scratch("shot.json");
+        let command = exact_game_native::Command {
+            input: Some(script.clone()),
+            report: Some(report.clone()),
+            capture_at: (0..shots - 1).map(|i| i * 3).chain([60]).collect(),
+            ..held(60)
+        };
+        let count = Count::default();
+        let (_, last) = run(&options, &command, count.clone()).unwrap();
+        assert_eq!(starts.load(Ordering::Relaxed), 1);
+        assert_eq!(count.frames(), shots + 1);
+        assert_eq!(last.frames.len(), 2);
+        assert_eq!(last.frames[0].1, 0.25);
+        assert_eq!(last.frames[1].0, 60);
+        let fresh = |tick| {
+            let mut single = held(tick);
+            single.input = Some(script.clone());
+            single.report = Some(report.clone());
+            run(&drift(DriftArgs::default()), &single, Count::default())
+                .unwrap()
+                .1
+        };
+        assert_eq!(last.hash, fresh(60).hash);
+        for &tick in &command.capture_at[..shots as usize - 1] {
+            let json =
+                std::fs::read_to_string(report.with_added_extension(tick.to_string())).unwrap();
+            let expected = fresh(tick);
+            assert_eq!(expected.report.pixels, [640, 360]);
+            assert!(json.contains(&format!(r#""hash":"{:016x}""#, expected.hash)));
+            assert_eq!(json.matches("\"digest\"").count(), 2);
+            if tick == 0 {
+                assert_eq!(json, held::json(&expected));
+            }
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn grouped_inspect_refuses_ambiguous_targets_and_input_past_the_first_capture() {
+    let parse = |targets: &str| {
+        exact_game_native::Command::parse(
+            format!("--held --hash --screenshot out.png --capture-at {targets}")
+                .split_whitespace()
+                .map(String::from),
+        )
+    };
+    for bad in [
+        "",
+        "3,",
+        "4,4",
+        "4,2",
+        "1 --ticks 0",
+        "1 --ticks 1",
+        "-1",
+        "abc",
+        "1 --window",
+        "1 --reload-stdio",
+        "1 --load s",
+        "1 --save s",
+        "1 --frames f",
+        "1 --capture-at 5",
+    ] {
+        assert!(parse(bad).unwrap_err().contains("--capture-at"));
+    }
+    let mut command = parse("1,5,9").unwrap();
+    assert_eq!(command.ticks, 9);
+    assert_eq!(command.capture_at, [1, 5, 9]);
+    let (_send, events) = mpsc::channel();
+    let run = |options: &_, command: &_| {
+        held::run_on(
+            options,
+            command,
+            Some((Box::new(()), &events)),
+            &mut std::time::Instant::now(),
+        )
+        .map(drop)
+    };
+    let mut kept = drift(DriftArgs::default());
+    let store = scratch("store");
+    kept.start = kept.start.store(&store);
+    refused(run(&kept, &parse("0").unwrap()), "persistent");
+    refused(run(&kept, &command), "persistent");
+    assert!(!store.exists());
+    let script = scratch("later.script");
+    std::fs::write(&script, "1 key KeyD down\n2 key KeyD up\n").unwrap();
+    command.input = Some(script);
+    refused(
+        run(&drift(DriftArgs::default()), &command),
+        "script tick 2 is past the run's end at 1",
+    );
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn seeded_one_a_phase_from_the_wall_clock_is_refused() {

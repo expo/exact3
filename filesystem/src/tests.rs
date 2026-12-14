@@ -37,6 +37,25 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn app_root_opens_through_search_only_ancestors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let ancestor = fixture.path("ancestor");
+    let app = ancestor.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("notes"), b"hello").unwrap();
+    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o111)).unwrap();
+    let root = Directory::root(app.to_str().unwrap(), false);
+    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let root = root.unwrap();
+    assert_eq!(root.names().unwrap(), ["notes"]);
+    root.0.sync_all().unwrap();
+}
+
 #[test]
 fn static_trees_omit_finder_metadata_and_keep_other_dotfiles() {
     let fixture = Fixture::new();

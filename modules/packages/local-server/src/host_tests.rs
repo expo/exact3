@@ -110,38 +110,28 @@ fn a_queued_bind_runs_only_when_the_holder_releases_its_lease() {
     fresh_call_completes(&mut host, &mut door, &mut coords).unwrap();
 }
 
-/// Seed: the earlier host completed a queued call at once. The door then grants the
-/// stranded waiter a lease nobody releases, and the next call waits for ever.
 #[test]
-fn seeded_early_completion_of_a_queued_call_strands_the_next_call() {
+fn seeded_early_close_reply_leaves_the_listener_queue_runnable() {
     let (mut door, mut coords) = real_door(13);
     let mut host = LocalServerNativeHost::new_real();
     let holder = hold_listeners(&mut door, &mut coords);
-    let (ctx, admission) = door
-        .admit_call(
-            &mut coords,
-            PACKAGE_ID,
-            "closeListener",
-            &BTreeMap::from([("listenerId".into(), json!(5))]),
-            1,
-            CallOrigin::App,
-            false,
-            true,
-            false,
-            None,
-            None,
-        )
-        .unwrap();
-    assert!(matches!(admission, Admission::Queued(_)));
-    door.deliver_reply(&mut coords, ctx.request_id, &Ok(json!(false)))
-        .unwrap();
+    let HostReply::Pending { request_id } =
+        host.close_listener(&mut door, &mut coords, 1, 5).unwrap()
+    else {
+        panic!("the close must wait for the listener lease");
+    };
+    assert_eq!(
+        door.deliver_reply(&mut coords, request_id, &Ok(json!(false))),
+        Err(DoorError::LeasePending { request_id })
+    );
     let woken = door
         .deliver_reply(&mut coords, holder, &Ok(json!(false)))
         .unwrap();
-    assert_eq!(woken.len(), 1, "the stranded waiter takes the lease");
-    let refused = fresh_call_completes(&mut host, &mut door, &mut coords).unwrap_err();
-    println!("refused: {refused}");
-    assert!(refused.contains("Pending"), "{refused}");
+    assert_eq!(
+        host.resume(&mut door, &mut coords, woken),
+        [(request_id, Ok(json!(false)))]
+    );
+    fresh_call_completes(&mut host, &mut door, &mut coords).unwrap();
 }
 
 #[test]

@@ -941,6 +941,7 @@ pub(super) fn compile_file(
             shape,
             placeholder: None,
             each: None,
+            pages: None,
             transient: false,
             keep: false,
             gate: None,

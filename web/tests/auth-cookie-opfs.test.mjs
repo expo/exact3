@@ -14,6 +14,7 @@ import {join, resolve} from 'node:path';
 import {policyOf} from './route-loading/publication-host.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const fixture = join(root, 'web/tests/auth-cookie');
@@ -164,10 +165,11 @@ function publish(name, source, manifest, development = false) {
   writeFileSync(join(app, 'app.contract'), source.replaceAll('http://127.0.0.1:8787', server.url.origin));
   writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
   const out = join(work, name);
-  const run = Bun.spawnSync([publisher, 'account_publication', '--ignored', '--exact', '--nocapture'], {
-    cwd: root, env: {...process.env, EXACT_ACCOUNT_BUILD: JSON.stringify([app, out, development])},
-  });
+  const args = [publisher, '--static-web', 'build', app, '--out', out, '--json'];
+  if (development) args.push('--dev');
+  const run = Bun.spawnSync(args, {cwd: root});
   assert.equal(run.exitCode, 0, run.stdout.toString() + run.stderr.toString());
+  writeFileSync(out + '.json', run.stdout);
   return out;
 }
 
@@ -176,12 +178,7 @@ const served = async out => (await staticPublication(out)('/')).found.body.toStr
 
 const published = {};
 beforeAll(async () => {
-  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'account_admission', '--no-run', '--message-format=json'], {
-    cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
-  });
-  const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(await build.exited, 0);
-  publisher = messages.find(m => m.target?.name === 'account_admission' && m.executable)?.executable;
+  publisher = webPublisher(process.env.EXACT_BIN);
   work = realpathSync(mkdtempSync(join(root, 'target/auth-cookie-')));
   server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: serve});
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');

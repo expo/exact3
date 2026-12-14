@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
-import { NIGHTLY, refusalSources, selectGame, selectToolchain } from '../build.mjs';
+import { NIGHTLY, countsTowardRuntimeBudget, refusalSources, selectGame, selectToolchain } from '../build.mjs';
 import { appended } from '../../dev/place.mjs';
 import { deviceSeams } from '../device-seams.mjs';
 import { BUILDS as IDENTITY_BUILDS, differences, main as identityMain } from './identity.mjs';
@@ -17,6 +17,15 @@ export function gamesNamed(source) {
 }
 
 describe('the build reads every game from its description', () => {
+  test('an app packaging its HUD outside the repository root sees the same workspace pages', () => {
+    const pages = JSON.stringify(join(import.meta.dir, '../pages.mjs'));
+    const result = Bun.spawnSync([process.execPath, '-e',
+      `import { games } from ${pages}; console.log(JSON.stringify(Object.keys(games)))`,
+    ], { cwd: tmpdir() });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    assert.deepEqual(JSON.parse(result.stdout), Object.keys(games));
+  });
+
   test('build.mjs names no game, and a seeded branch for one is refused', async () => {
     const source = await readFile('game/web/build.mjs', 'utf8');
     assert.deepEqual(gamesNamed(source), []);
@@ -31,6 +40,15 @@ describe('the build reads every game from its description', () => {
       const lines = (await readFile(`${game.dir}/page.mjs`, 'utf8')).trimEnd().split('\n').length;
       assert(lines <= 60, `${game.dir}/page.mjs is ${lines} lines`);
       assert.equal((await readPage(game.dir)).name, game.name);
+    }
+  });
+
+  test('standalone examples own their source and shared runtime additions count by default', () => {
+    for (const file of ['examples/canvas2d/src/main.rs', 'examples/another/host.mjs', 'examples/canvas2d/offline.test.mjs']) {
+      assert.equal(countsTowardRuntimeBudget(file), false, file);
+    }
+    for (const file of ['src/devices.rs', 'device-seams.mjs', 'new-runtime/reader.mjs', 'src/examples/parser.rs']) {
+      assert.equal(countsTowardRuntimeBudget(file), true, file);
     }
   });
 });
@@ -56,6 +74,11 @@ describe('a description is refused before anything compiles', () => {
     try {
       const seeds = [
         ['good', good, null],
+        ['frame rate', good.replace('  keys:', '  frameRate: true, keys:'), null],
+        ['rate disabled', good.replace('  keys:', '  frameRate: false, keys:'), null],
+        ['rate as text', good.replace('  keys:', "  frameRate: 'false', keys:"), /frameRate.*boolean/],
+        ['read-only embed', good.replace('  keys:', "  embed: { html: 'web/embed.html' },\n  keys:"), null],
+        ['non-string command', good.replace('  keys:', "  embed: { html: 'web/embed.html', command: 3 },\n  keys:"), /embed is invalid/],
         ['no tier', good.replace(" tier: 'simple',", ''), /page\.mjs has no tier; fix: add tier: simple \| sound \| capabilities \| whole/],
         ['no start', good.replace(/ {2}start: .*\n/, ''), /page\.mjs has no start; fix: add start: options => \(\{ \.\.\.its arguments \}\)/],
         ['tier', good.replace("tier: 'simple'", "tier: 'huge'"), /names the tier "huge"; fix: name one of simple, sound, capabilities, whole/],
@@ -136,12 +159,12 @@ describe('a description is refused before anything compiles', () => {
 
   test('a page\'s seams are written once, as its description writes them; a missing or doubled seam is refused', async () => {
     const drift = await selectGame(['--game', 'drift', '--check', '--store']);
-    const sources = { './host.mjs': 'PAGE_KEYS_SETUP\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_DEVICES_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ /* PAGE_AWAY */ null PAGE_START' };
+    const sources = { './host.mjs': 'PAGE_KEYS_SETUP\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_DEVICES_GAMEPAD */ /* PAGE_STORE_API */ /* PAGE_DEVICES_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ /* PAGE_AWAY */ null PAGE_START' };
     pageSeams(sources, drift);
     assert.match(sources['./host.mjs'], /import\('\.\/store\.mjs'\).*worker\.terminate.*reject.*keeper\.controls.*keeper\.close/s);
     assert.match(sources['./worker.mjs'], /import\('\.\/store\.mjs'\).*options\.stored.*bodies: options\.bodies/);
     assert.throws(() => pageSeams({ './host.mjs': 'const keys = {};\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_DEVICES_API */', './worker.mjs': '/* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ PAGE_START' }, drift), /host\.mjs holds no single PAGE_KEYS_SETUP/);
-    assert.throws(() => pageSeams({ './host.mjs': 'PAGE_KEYS_SETUP\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_DEVICES_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ PAGE_START PAGE_START' }, drift), /worker\.mjs holds no single PAGE_START/);
+    assert.throws(() => pageSeams({ './host.mjs': 'PAGE_KEYS_SETUP\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_DEVICES_GAMEPAD */ /* PAGE_STORE_API */ /* PAGE_DEVICES_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ PAGE_START PAGE_START' }, drift), /worker\.mjs holds no single PAGE_START/);
     for (const file of ['host.mjs', 'worker.mjs']) assert.doesNotMatch(await readFile(`game/web/${file}`, 'utf8'), /'(?:right|gust|ring)'|bodies:/, `${file} holds a game's keys or arguments`);
   });
 
@@ -150,7 +173,7 @@ describe('a description is refused before anything compiles', () => {
     const fill = (into, seams) => { for (const [id, seam, text] of seams) into[id] = into[id].replace(seam, () => text); };
     const sources = await read(), seeded = await read(), seams = deviceSeams(sources, { devices: false });
     const without = Object.fromEntries(Object.entries(await read()).map(([id, text]) => [id, text.replace(/^ *\/\* PAGE_(?:KEYS|KEYS_END|DEVICES_\w+) \*\/\n/gm, '')]));
-    assert.equal(seams.length, 5);
+    assert.equal(seams.length, 6);
     fill(sources, seams);
     assert.deepEqual(sources, without);
     // The seed: seams that are their marks alone, which leave each line's indentation where it stood.
@@ -323,6 +346,10 @@ describe('the byte-identity command compares something, or is refused before it 
 test('a browser check builds each profile with its seed, the development profile too', () => {
   for (const profile of ['development', 'nightly', 'stable']) {
     const args = pageBuild('belfry', profile, 'key-does-nothing');
+    if (profile !== 'development') {
+      const other = profile === 'nightly' ? 'stable' : NIGHTLY;
+      assert.equal(selectToolchain(args, { EXACT_GAME_WEB_TOOLCHAIN: other }).name, profile === 'nightly' ? NIGHTLY : 'stable');
+    }
     assert.deepEqual(args.slice(-3), ['--check', '--seed', 'key-does-nothing'], profile);
     assert(!pageBuild('belfry', profile, '').includes('--seed'), profile);
   }

@@ -73,6 +73,23 @@ pub const DROP_BODY_TAGS: &[&str] = &[
 ];
 
 const VOID_TAGS: &[&str] = &["br", "hr"];
+const BLOCK_TAGS: &[&str] = &[
+    "blockquote",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "li",
+    "ol",
+    "p",
+    "pre",
+    "table",
+    "tr",
+    "ul",
+];
 const ALLOWED_SCHEMES: &[&str] = &["http://", "https://", "mailto:"];
 
 /// Deepest nesting of emitted elements.
@@ -215,8 +232,13 @@ fn escape_into(out: &mut String, text: &str) {
 /// Decodes numeric character references (`&#106;`, `&#x6a;`, the `;` optional)
 /// and `&amp;` `&lt;` `&gt;` `&quot;` `&apos;`; any other `&` stays literal.
 fn decode_entities(raw: &str) -> String {
-    let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
+    decode_entities_into(&mut out, raw);
+    out
+}
+
+fn decode_entities_into(out: &mut String, raw: &str) {
+    let bytes = raw.as_bytes();
     let mut i = 0;
     let mut run = 0;
     while i < bytes.len() {
@@ -234,7 +256,6 @@ fn decode_entities(raw: &str) -> String {
         run = i;
     }
     out.push_str(&raw[run..]);
-    out
 }
 
 fn entity_at(rest: &[u8]) -> Option<(char, usize)> {
@@ -385,6 +406,37 @@ fn skip_body(input: &str, from: usize, name: &str) -> Option<usize> {
         p = at;
     }
     None
+}
+
+/// Projects the sanitizer's markup to its plain-text alternative. Encoded brackets
+/// stay text. A block separates adjacent runs, while an explicit break is always kept.
+pub(crate) fn plain_text(clean: &str) -> String {
+    let mut plain = String::new();
+    let mut separate = false;
+    for part in clean.split('<') {
+        let (tag, run) = part.split_once('>').unwrap_or(("", part));
+        let name = tag
+            .trim_start_matches('/')
+            .split_ascii_whitespace()
+            .next()
+            .unwrap_or("");
+        let line_break = VOID_TAGS.contains(&name);
+        if BLOCK_TAGS.contains(&name) {
+            separate = !plain.is_empty() && !plain.ends_with('\n');
+        }
+        if run.is_empty() && !line_break {
+            continue;
+        }
+        if separate {
+            plain.push('\n');
+            separate = false;
+        }
+        if line_break {
+            plain.push('\n');
+        }
+        decode_entities_into(&mut plain, run);
+    }
+    plain
 }
 
 /// Rebuilds clipboard HTML from the allowlist in the module comment.

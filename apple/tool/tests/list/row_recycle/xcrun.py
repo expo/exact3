@@ -146,13 +146,13 @@ edit(
     "ApplierTake.swift",
     [
         (
-            "      #else\n        try apply(revision)",
+            "      #else\n        autofocus = try apply(revision)",
             "      #else\n"
             "        if rowRecycleChecks?.interceptRevision(self, revision) == true {\n"
             "          take()\n"
             "          return\n"
             "        }\n"
-            "        try apply(revision)",
+            "        autofocus = try apply(revision)",
         )
     ],
 )

@@ -496,12 +496,12 @@ pub(super) fn opt_u64(
 }
 
 pub(super) fn hex_decode(s: &str) -> Result<Vec<u8>, PlaytestError> {
-    if !s.len().is_multiple_of(2) {
+    let (pairs, tail) = s.as_bytes().as_chunks::<2>();
+    if !tail.is_empty() {
         return Err(PlaytestError::InvalidJson("odd hex payload length".into()));
     }
-    let mut out = Vec::with_capacity(s.len() / 2);
-    let b = s.as_bytes();
-    for chunk in b.chunks_exact(2) {
+    let mut out = Vec::with_capacity(pairs.len());
+    for chunk in pairs {
         let pair = std::str::from_utf8(chunk)
             .map_err(|_| PlaytestError::InvalidJson("invalid hex UTF-8".into()))?;
         let val = u8::from_str_radix(pair, 16)

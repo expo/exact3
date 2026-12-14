@@ -5,7 +5,8 @@
 //! supplies content is refused by the plain `make`, naming the form with one.
 use exact_game_core::data::{encode, Hasher};
 use exact_game_core::{
-    components, Component, Data, Game, Identity, Input, Registration, Sim, World,
+    components, Component, Data, Game, Identity, Input, InputEvent, InputKind, Player,
+    Registration, Sim, Tick, World,
 };
 use exact_game_web::{Renderer, Session, WebGame};
 
@@ -84,6 +85,26 @@ fn content_passed_to_make_starts_the_world_and_a_load_resolves_it() {
     let save = s.output.clone();
     assert_eq!(Sim::inspect(&save).unwrap().content, [(Blob::ID, digest)]);
     assert!(!save.windows(blob.len()).any(|w| w == blob));
+
+    let queue_press = |s: &mut Session| {
+        let press = InputEvent {
+            at: Tick(s.next_tick()),
+            player: Player(0),
+            kind: InputKind::Pressed("jump".into()),
+        };
+        given(s, &encode(&press));
+        s.stamp(1.0);
+        assert_eq!(s.input(), 0);
+    };
+    queue_press(&mut s);
+    given(&mut s, &[]);
+    assert_eq!(s.load_supplied(), 1);
+    assert_eq!(s.advance(1), 0);
+    assert_eq!(s.world().unwrap().holding().len(), 1);
+
+    queue_press(&mut s);
     given(&mut s, &save);
     assert_eq!(s.load_supplied(), 0, "{}", s.message);
+    assert_eq!(s.advance(1), 0);
+    assert!(s.world().unwrap().holding().is_empty());
 }

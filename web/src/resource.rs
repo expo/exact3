@@ -22,8 +22,8 @@ pub(crate) fn link_color(plan: &Plan, b: &exact_plan::BindingsRow, tag: &str) ->
 }
 pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
     !snapshot
-        && (crate::window_mode::enabled(plan)
-            || independent_live(plan)
+        && (independent_live(plan)
+            || crate::window_mode::enabled(plan)
             || extended_events(plan) && !active::form(plan))
 }
 fn extended_events(plan: &Plan) -> bool {
@@ -33,32 +33,34 @@ fn extended_events(plan: &Plan) -> bool {
     )
 }
 fn independent_turns(plan: &Plan) -> bool {
-    crate::list_window::enabled(plan)
+    !plan.component_defs.is_empty()
+        || !plan.mutations.is_empty()
+        || plan.facts.replies.enabled()
+        || !plan.resource_pages.is_empty()
+        || crate::list_window::enabled(plan)
         || crate::web_persist::has_persisted_slots(plan)
         || crate::app_data::esm::enabled(plan)
-        || !plan.component_defs.is_empty()
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
         || crate::projection::nodes::discrete_control(plan)
         || crate::projection::nodes::controlled(plan)
             && (!plan.resources.is_empty()
-                || (!plan.handlers.is_empty()
-                    || !plan.timers.is_empty()
-                    || !plan.mutations.is_empty())
+                || (!plan.handlers.is_empty() || !plan.timers.is_empty())
                     && !crate::active::admits_text_plan(plan))
         || crate::commands::enabled(plan)
+        || plan
+            .view_handlers()
+            .any(|h| crate::events::key_record(plan, &h))
         || crate::drawing::Drawings::any_surface(plan)
         || crate::active::events::hover(plan)
         || crate::admission::clock::enabled(plan)
-        || !plan.mutations.is_empty()
+        || crate::admission::clock::action_clock(plan)
         || !plan.list_maxima.is_empty()
             && crate::active::writable(plan)
                 .iter()
                 .any(|&id| crate::list_maximum::contains(plan, plan.slots[id as usize].ty))
-}
-fn turns(plan: &Plan) -> bool {
-    independent_turns(plan) || extended_events(plan)
+        || active::changing_regions(plan)
 }
 pub(crate) fn ordinary_live(plan: &Plan) -> bool {
     independent_live(plan) || extended_events(plan)
@@ -80,18 +82,18 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
 pub(crate) fn shadow_binding(b: &exact_plan::BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == exact_kernel_style::StyleId::BoxShadow as u16
 }
-pub(crate) fn live_shadow_binding(plan: &Plan, b: &exact_plan::BindingsRow) -> bool {
-    shadow_binding(b) && crate::active::reads_state(plan, b.expr)
-}
 pub(crate) fn has_live_style(plan: &Plan) -> bool {
-    plan.view_bindings()
-        .any(|b| live_shadow_binding(plan, &b) || crate::bindings::live_length(plan, &b))
+    plan.view_bindings().any(|b| {
+        crate::bindings::styles::live_choice(plan, &b) || crate::bindings::live_length(plan, &b)
+    })
 }
 fn transactional_fact(plan: &Plan) -> bool {
-    crate::height_drag::releases(plan)
+    // Components, mutations and page requests need turns without scanning command roots.
+    independent_turns(plan)
+        || crate::height_drag::releases(plan)
         || plan.facts.local_style_turn()
         || crate::window_mode::enabled(plan)
-        || turns(plan)
+        || extended_events(plan)
         || (crate::projection::nodes::controlled(plan) && !crate::control::admission::outside(plan))
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
@@ -133,7 +135,10 @@ pub(crate) fn children(
     view(plan, parent, arm, census, false)
 }
 
-pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool) -> bool {
+pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
+    if session_selection && !plan.component_uses.is_empty() {
+        return true;
+    }
     let joined = crate::routes::joined(plan);
     if joined && !crate::expr::indexed(plan) {
         instances
@@ -159,7 +164,7 @@ pub(crate) fn view(
     scope.guarded_resource = !scope.turns && crate::expr::dataset::guarded_dataset_resources(plan);
     scope.flat = plan.facts.flat_view.get();
     scope.instances = scope.flat && instances;
-    scope.qualified_keys = repeat_keys_qualified(plan, instances);
+    scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
     let split = crate::routes::split::active(plan, census);
     nested(plan, parent, arm, census, &scope, split)
 }
@@ -221,7 +226,7 @@ fn nested(
             crate::active::events::reach::admit(plan, id),
             (),
         );
-        let element_result = crate::projection::nodes::plan_element(plan, &node);
+        let element_result = crate::projection::nodes::plan_element_in(plan, &node, Some(scope));
         let invalid_element = element_result.is_err();
         let (element, namespace) = census.take(
             format!("node:{id}"),
@@ -262,9 +267,9 @@ fn nested(
         census.editable_button_layout |= editable_button;
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
-        if crate::height_drag::target(plan, node_id) {
-            attrs.push("'data-exact-height-target':''".into());
-        }
+        crate::projection::nodes::input_attributes(plan, node_id, tag, |name, value| {
+            attrs.push(format!("'{name}':'{value}'"));
+        });
         let mut style_parts = crate::bindings::styles::Parts::default();
         let mut split_key = None;
         let mut always_shown = false;
@@ -395,7 +400,7 @@ fn nested(
                     }
                 };
                 if b.kind == BindingKind::Style {
-                    style_site.binding(plan, id, &b, census, &mut style_parts)?;
+                    style_site.binding(plan, id, &b, census, &mut style_parts, &mut attrs)?;
                 } else if b.kind == BindingKind::Prop {
                     let prop = PropId::from_wire(b.id).ok_or("unknown property")?;
                     crate::routes::split::push_placeholder_attr(
@@ -405,7 +410,8 @@ fn nested(
                         && census
                             .unreachable_destructive
                             .contains(&NodesId(node_site as u32)))
-                        || (split && crate::routes::split::owns_property(plan, node_site, prop))
+                        || split && crate::routes::split::owns_property(plan, node_site, prop)
+                        || crate::routes::split::default_binding(plan, prop, b.expr)
                     {
                         return Ok(());
                     }
@@ -469,7 +475,7 @@ fn nested(
                         for why in errors {
                             census.refuse(&site, why);
                         }
-                        if !census.refusals.keys().any(|(owner, _)| owner == &site) {
+                        if !census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                             attrs.push(format!("...{}", keep(census, value)?));
                         }
                         return Ok(());
@@ -482,7 +488,7 @@ fn nested(
                         _ if inert_prop => String::new(),
                         _ => read(census),
                     };
-                    if census.refusals.keys().any(|(owner, _)| owner == &site) {
+                    if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                         return Ok(());
                     }
                     if let Some(field) = head {
@@ -545,7 +551,7 @@ fn nested(
                 Ok(())
             })();
             census.take(&site, emitted, ());
-            if census.refusals.keys().any(|(owner, _)| owner == &site) {
+            if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                 continue;
             }
             let key = format!("binding {}", id.0);
@@ -567,6 +573,9 @@ fn nested(
         } = style_parts;
         live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
         let live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        if census.control_paint.contains_key(&id) {
+            attrs.push(format!("'data-exact-control':'{id}'"));
+        }
         let layout = census
             .layout_defaults
             .mark(tag, heading.is_some(), pressable, declared);
@@ -785,8 +794,13 @@ fn nested(
                     if control_result {
                         crate::control::admission::writer();
                     }
+                    let stop = if crate::commands::handles_key(plan, &h) {
+                        ""
+                    } else {
+                        "e.stopPropagation();"
+                    };
                     format!(
-                        "e=>{{e.stopPropagation();{}{turn}}}",
+                        "e=>{{{stop}{}{turn}}}",
                         if control_result
                             || matches!(
                                 h.event,
@@ -832,7 +846,7 @@ fn nested(
         } else if let Some(markup) = crate::static_pages::live_node_markup(plan, id, census)? {
             format!("children:{}", markup.rows(id))
         } else if let Some(t) = text {
-            format!("text:{t}")
+            crate::live_replies::content(plan, id, t)
         } else {
             let children = {
                 let children = nested(
@@ -1056,8 +1070,14 @@ fn nested(
 
         let baked_row = crate::markup::row::subject(census, id as u32);
         let reader = baked_row.is_some();
+        let page = lazy_window
+            .filter(|window| !reader && window.item_only_key)
+            .and_then(|_| crate::derive::page_view(plan, region.subject));
         let subject = if let Some(subject) = baked_row {
             subject
+        } else if let Some(ref view) = page {
+            census.list_windows.page_items_indexed = Some(crate::expr::indexed(plan));
+            view.clone()
         } else {
             match plan.baked_arms().get(&exact_plan::RegionsId(id as u32)) {
                 Some(&branch) => {
@@ -1073,7 +1093,7 @@ fn nested(
             }
         };
         // Each arm is one frame; a row binds its item (and its index, where the plan reads one), a match's first arm its value.
-        let joined = crate::routes::joined(plan) && scope.component_def.is_none();
+        let joined = scope.uses_route_frames(plan);
         let v = scope.next(joined);
         let indexed = joined && crate::expr::indexed(plan);
         let index = crate::expr::indexed(plan);
@@ -1086,7 +1106,7 @@ fn nested(
             }
         };
         let (subject, row) = match &index {
-            Some(x) if region.kind == RegionKind::Each => {
+            Some(x) if region.kind == RegionKind::Each && page.is_none() => {
                 (format!("{subject}.map((v,i)=>[v,i])"), format!("[{v},{x}]"))
             }
             _ => (subject, v.clone()),
@@ -1308,20 +1328,7 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
     Ok(each)
 }
 
-pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
-    let requests = !plan.mutations.is_empty()
-        || plan.resources.iter().any(|row| {
-            !sources::platform(plan, row)
-                && !crate::world::resource(plan, row)
-                && !crate::app_data::esm::resource(plan, row)
-        });
-    let admission = if requests {
-        "if(!r.isConnected)return 'OwnerGone';"
-    } else {
-        ""
-    };
-    crate::active::events::replace_once(template, "/*resource.mount*/", admission)
-}
+pub(crate) use sources::request_mount;
 
 pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Checked<()> {
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {
@@ -1427,7 +1434,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
     js.push_str(&view_fns);
-    let template = request_mount(RUNTIME, plan)?;
+    let template =
+        crate::routes::select_template(RUNTIME, "reask", turned || sources::can_reask(plan));
+    let template = request_mount(&template, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;
     let template = crate::head::simple_patch(plan, &runtime, census)?;
     let mut runtime =

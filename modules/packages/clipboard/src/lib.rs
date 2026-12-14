@@ -2,6 +2,10 @@
 //! sanitizer link unit, and TTL temp-file cleanup (LLP 1172.008.000 §3.7, LLP 1172.008 E3).
 #![deny(unsafe_code)]
 
+#[cfg(any(target_os = "ios", test))]
+mod apple_writer;
+#[cfg(test)]
+mod apple_writer_tests;
 pub mod ffi;
 pub mod native;
 mod sanitize;
@@ -248,13 +252,36 @@ pub fn schema() -> ModuleSchema {
     }
 }
 
+/// Text representations of the current item, also stored in the test double's session.
+#[derive(Default, serde::Serialize)]
+struct ClipboardItem {
+    text: Option<String>,
+    html: Option<String>,
+}
+
+impl ClipboardItem {
+    fn text(value: &str) -> Self {
+        Self {
+            text: Some(value.to_owned()),
+            html: None,
+        }
+    }
+
+    fn html(clean: &str) -> Self {
+        Self {
+            text: Some(sanitize::plain_text(clean)),
+            html: Some(clean.to_owned()),
+        }
+    }
+}
+
 /// Pure package-owned L1 reducer for `@exact/clipboard` (`Binding::Double`, E12).
 pub struct ClipboardReducer;
 
 impl L1Reducer for ClipboardReducer {
     fn initial_state(&self) -> ReducerState {
         ReducerState {
-            session: json!({"text": null, "html": null}),
+            session: json!(ClipboardItem::default()),
             durable: json!({}),
         }
     }
@@ -266,69 +293,61 @@ impl L1Reducer for ClipboardReducer {
         _env: &StepEnv,
     ) -> (ReducerState, Vec<ReducerEffect>) {
         let mut next = state.clone();
-        let mut effects = Vec::new();
-        if let ReducerInput::Call {
+        let ReducerInput::Call {
             request_id,
             operation,
             args,
         } = input
-        {
-            match operation.as_str() {
-                "writeText" => {
-                    let t = args.get("text").and_then(Json::as_str).unwrap_or("");
-                    next.session["text"] = json!(t);
-                    effects.push(ReducerEffect::Reply {
-                        request_id: *request_id,
-                        result: Ok(Json::Null),
-                    });
+        else {
+            return (next, Vec::new());
+        };
+        let result = match operation.as_str() {
+            "writeText" => {
+                let text = args.get("text").and_then(Json::as_str).unwrap_or("");
+                if text.len() > MAX_CLIPBOARD_BYTES {
+                    Err("PAYLOAD_TOO_LARGE".into())
+                } else {
+                    next.session = json!(ClipboardItem::text(text));
+                    Ok(Json::Null)
                 }
-                "readText" => {
-                    let val = next.session["text"].clone();
-                    effects.push(ReducerEffect::Reply {
-                        request_id: *request_id,
-                        result: Ok(json!({ "text": val })),
-                    });
-                }
-                "writeHtml" => {
-                    let raw = args.get("html").and_then(Json::as_str).unwrap_or("");
-                    match sanitize_html(raw) {
-                        Ok(clean) => {
-                            next.session["html"] = json!(clean.clone());
-                            effects.push(ReducerEffect::Reply {
-                                request_id: *request_id,
-                                result: Ok(json!(clean)),
-                            });
-                        }
-                        Err(_) => {
-                            effects.push(ReducerEffect::Reply {
-                                request_id: *request_id,
-                                result: Err("PAYLOAD_TOO_LARGE".into()),
-                            });
-                        }
-                    }
-                }
-                "writePng" => {
-                    let bytes: Option<Vec<u8>> =
-                        args.get("png").and_then(Json::as_array).and_then(|a| {
-                            a.iter()
-                                .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
-                                .collect()
-                        });
-                    let result = match bytes.as_deref().map(sanitize_png) {
-                        Some(Ok(_)) => Ok(Json::Null),
-                        Some(Err(SanitizeError::PayloadTooLarge { .. })) => {
-                            Err("PAYLOAD_TOO_LARGE".into())
-                        }
-                        _ => Err("INVALID_PNG".into()),
-                    };
-                    effects.push(ReducerEffect::Reply {
-                        request_id: *request_id,
-                        result,
-                    });
-                }
-                _ => {}
             }
-        }
-        (next, effects)
+            "readText" => Ok(json!({ "text": next.session["text"] })),
+            "writeHtml" => {
+                let raw = args.get("html").and_then(Json::as_str).unwrap_or("");
+                sanitize_html(raw)
+                    .map(|clean| {
+                        next.session = json!(ClipboardItem::html(&clean));
+                        Json::String(clean)
+                    })
+                    .map_err(|error| error.code().to_owned())
+            }
+            "writePng" => {
+                let bytes: Option<Vec<u8>> =
+                    args.get("png").and_then(Json::as_array).and_then(|values| {
+                        values
+                            .iter()
+                            .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                            .collect()
+                    });
+                match bytes.as_deref().map(sanitize_png) {
+                    Some(Ok(_)) => {
+                        next.session = json!(ClipboardItem::default());
+                        Ok(Json::Null)
+                    }
+                    Some(Err(SanitizeError::PayloadTooLarge { .. })) => {
+                        Err("PAYLOAD_TOO_LARGE".into())
+                    }
+                    _ => Err("INVALID_PNG".into()),
+                }
+            }
+            _ => return (next, Vec::new()),
+        };
+        (
+            next,
+            vec![ReducerEffect::Reply {
+                request_id: *request_id,
+                result,
+            }],
+        )
     }
 }

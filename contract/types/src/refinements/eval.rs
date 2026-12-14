@@ -308,7 +308,9 @@ impl<'a> Checker<'a, '_> {
                 num: Interval::top(),
                 seq: self.eval_fact(a, env, scope).seq,
             },
-            ("trim" | "filter" | "slice" | "replaceAll" | "split", _) => VarFact::default(),
+            ("trim" | "filter" | "slice" | "replaceAll" | "escapeHtml" | "split", _) => {
+                VarFact::default()
+            }
             ("toFixed", _) => VarFact {
                 num: Interval::top(),
                 seq: SeqFact::NonEmpty,

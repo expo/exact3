@@ -11,13 +11,24 @@ pub fn sides(
     basis: Option<U>,
     calc: &CalcTable,
 ) -> Result<LayoutSides, UnitDiagnostic> {
-    let [top, right, bottom, left] = resolve_signed_edges(&values, basis, calc)?;
-    Ok(LayoutSides {
+    resolve_signed_edges(&values, basis, calc).map(physical_sides)
+}
+#[inline]
+pub(crate) fn block_margins(
+    style: &BoxStyle,
+    basis: Option<U>,
+    calc: &CalcTable,
+) -> Result<LayoutSides, UnitDiagnostic> {
+    resolve_margins(style, basis, calc).map(physical_sides)
+}
+#[inline]
+fn physical_sides([top, right, bottom, left]: [U; 4]) -> LayoutSides {
+    LayoutSides {
         top,
         right,
         bottom,
         left,
-    })
+    }
 }
 pub(crate) fn join(a: MarginStrut, b: MarginStrut) -> MarginStrut {
     MarginStrut {
@@ -159,7 +170,8 @@ impl Metrics {
             let to_width = (to == 0) ^ s.writing.mode.is_vertical();
             r.transfer(value - e[1 - to], to_width) + e[to]
         };
-        let content_min = |a: usize| s.min_size[a] == LengthValue::Auto && !s.is_scroll_container();
+        let content_min =
+            |a: usize| s.min_size[a] == LengthValue::Auto && !s.overflow[a].is_scrollable();
         if let (None, Some(h), false) = (size[0], size[1], sp.ignore_own_size[0]) {
             size[0] = Some(raw(h, 0).min(max[0]).max(min[0]));
             definite[0] = definite[1];

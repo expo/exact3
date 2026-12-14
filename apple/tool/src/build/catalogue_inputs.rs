@@ -224,31 +224,65 @@ struct FileState {
     modified: (i64, i64),
     size: u64,
     link: (u64, u64, i64, i64),
+    #[cfg(target_os = "linux")]
+    digest: Option<Hash>,
 }
 
-fn file_state(path: &Path) -> io::Result<Option<FileState>> {
-    let link = match fs::symlink_metadata(path) {
-        Ok(meta) => (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+// Linux can stamp two writes with the same ctime tick. Only inputs still
+// inside the timestamp window at watch time need a content comparison.
+// Keep that choice through verification even if the build takes minutes.
+#[cfg(target_os = "linux")]
+fn recent_digest(
+    path: &Path,
+    meta: &fs::Metadata,
+    before: Option<&FileState>,
+) -> io::Result<Option<Hash>> {
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let compare = before.map_or_else(
+        || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            meta.ctime() >= now.as_secs() as i64 - 1
+        },
+        |state| state.digest.is_some(),
+    );
+    if !compare {
+        return Ok(None);
+    }
+    let mut hash = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    Ok(Some(hash.finalize().into()))
+}
+
+fn file_state(path: &Path, _before: Option<&FileState>) -> io::Result<Option<FileState>> {
+    let metadata = fs::symlink_metadata(path).and_then(|entry| {
+        let target = entry.is_symlink().then(|| fs::metadata(path)).transpose()?;
+        Ok((entry, target))
+    });
+    let (entry, target) = match metadata {
+        Ok(pair) => pair,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    match fs::metadata(path) {
-        Ok(meta) => Ok(Some(FileState {
-            identity: (meta.dev(), meta.ino()),
-            changed: (meta.ctime(), meta.ctime_nsec()),
-            modified: (meta.mtime(), meta.mtime_nsec()),
-            size: meta.len(),
-            link,
-        })),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
+    let meta = target.as_ref().unwrap_or(&entry);
+    Ok(Some(FileState {
+        identity: (meta.dev(), meta.ino()),
+        changed: (meta.ctime(), meta.ctime_nsec()),
+        modified: (meta.mtime(), meta.mtime_nsec()),
+        size: meta.len(),
+        link: (entry.dev(), entry.ino(), entry.ctime(), entry.ctime_nsec()),
+        #[cfg(target_os = "linux")]
+        digest: recent_digest(path, meta, _before)?,
+    }))
 }
 
 impl Snapshot {
     pub(super) fn watch(&mut self, path: &Path) -> io::Result<()> {
         if !self.files.contains_key(path) {
-            self.files.insert(path.to_owned(), file_state(path)?);
+            self.files.insert(path.to_owned(), file_state(path, None)?);
         }
         Ok(())
     }
@@ -303,14 +337,13 @@ impl Snapshot {
         }
     }
 
-    /// The first file whose identity, change or modification time or size moved since its
-    /// watch. A write moves the change time even when it restores the bytes and the mtime.
+    /// Find the first changed input, including same-size rewrites with restored modification times.
     fn changed<'a>(
         &self,
         files: impl IntoIterator<Item = &'a PathBuf>,
     ) -> Result<Option<&'a PathBuf>> {
         for file in files {
-            let after = file_state(file)
+            let after = file_state(file, self.files[file].as_ref())
                 .map_err(|error| format!("check archive input {}: {error}", file.display()))?;
             if after != self.files[file] {
                 return Ok(Some(file));
@@ -1298,17 +1331,6 @@ fn config_bypass(bytes: &[u8], tool_roots: [&Path; 2], release: bool) -> Option<
         }
     }
     None
-}
-
-pub(super) fn declared_build_environment(name: &str) -> bool {
-    // The build-script output records for the catalogue's Cargo units.
-    matches!(
-        name,
-        "ICU4X_DATA_DIR"
-            | "LIBC_BUILD_VERBOSE"
-            | "RUSTC_BOOTSTRAP"
-            | "RUST_LIBC_UNSTABLE_FREEBSD_VERSION"
-    )
 }
 
 fn cargo_home(workspace: &Path) -> Option<PathBuf> {

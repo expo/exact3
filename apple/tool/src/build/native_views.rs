@@ -4,6 +4,108 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Generated `Links.swift` hooks bridging `SessionView` call sites to `NativeViewHost.swift`.
+pub const NATIVE_VIEW_HOOKS: &str = "\
+@MainActor func appLocation(_ scene: SceneDelegate, _ url: URL) -> String { exactModule.location(for: url) }\n\
+@MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
+@MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) { view.syncNativeViewFace(id, moduleType: exactModule) }\n\
+@MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
+@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\
+@MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeViewChild(child) }\n\
+@MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
+@MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeViewChild(child) }\n";
+
+/// Link static framework slices supplied alongside app-owned Swift views.
+pub(super) fn link_frameworks(
+    app_dir: &Path,
+    sdk: &str,
+    bundle: &Path,
+    args: &mut Vec<String>,
+) -> Result<(), String> {
+    let module_dir = app_dir
+        .join("modules/apple")
+        .canonicalize()
+        .map_err(|err| err.to_string())?;
+    let sdk_dir = module_dir.join("Frameworks").join(sdk);
+    if !sdk_dir.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let sdk_dir = sdk_dir.canonicalize().map_err(|err| err.to_string())?;
+    if !sdk_dir.starts_with(&module_dir) {
+        return Err("native framework directory escapes modules/apple".into());
+    }
+    let mut frameworks = Vec::new();
+    let mut bundles = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(&sdk_dir).map_err(|err| err.to_string())? {
+        let path = entry.map_err(|err| err.to_string())?.path();
+        if path
+            .extension()
+            .is_none_or(|extension| extension != "framework")
+        {
+            continue;
+        }
+        if !path
+            .canonicalize()
+            .map_err(|err| err.to_string())?
+            .starts_with(&sdk_dir)
+        {
+            return Err(format!(
+                "{} escapes the native framework directory",
+                path.display()
+            ));
+        }
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("native framework name must be UTF-8")?;
+        // A static framework has no runtime framework directory. Its resource
+        // bundles must be discoverable in the main app before code signing.
+        for resource in fs::read_dir(&path).map_err(|e| e.to_string())? {
+            let resource = resource.map_err(|e| e.to_string())?;
+            if resource
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "bundle")
+                && resource.file_type().map_err(|e| e.to_string())?.is_dir()
+            {
+                if bundles
+                    .insert(resource.file_name(), resource.path())
+                    .is_some()
+                {
+                    return Err(format!(
+                        "duplicate resource bundle {}",
+                        resource.path().display()
+                    ));
+                }
+            }
+        }
+        frameworks.push(name.to_owned());
+    }
+    for (name, source) in bundles {
+        let destination = bundle.join(name);
+        if destination.is_symlink() {
+            return Err("resource bundle destination is a symlink".into());
+        }
+        if destination.is_dir() {
+            fs::remove_dir_all(&destination).map_err(|e| e.to_string())?;
+        }
+        super::resident::copy_dir(&source, &destination, false)?;
+    }
+    if !frameworks.is_empty() {
+        args.extend([
+            "-F".into(),
+            sdk_dir.display().to_string(),
+            "-Xlinker".into(),
+            "-ObjC".into(),
+        ]);
+        frameworks.sort();
+        for name in frameworks {
+            args.extend(["-framework".into(), name]);
+        }
+    }
+    Ok(())
+}
+
 /// Return sorted canonical paths to `modules/apple/*.swift` confined inside `app_dir/modules/apple`.
 pub(crate) fn discover_swift_sources(app_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mod_dir = app_dir.join("modules/apple");
@@ -48,7 +150,7 @@ fn walk_swift(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Str
                 path.display()
             ));
         }
-        if canon.is_dir() {
+        if canon.is_dir() && !(dir == base && name == "Frameworks") {
             walk_swift(base, &canon, out)?;
         } else if canon.is_file() && canon.extension().is_some_and(|e| e == "swift") {
             out.push(canon);
@@ -83,4 +185,33 @@ pub(crate) fn select(
         return Err("app places a native view tag on iOS, but no `modules/apple/*.swift` implementation was found (define `ExactModule` and `let exactModule: ExactModule.Type = ...`)".into());
     }
     Ok((true, swift_files))
+}
+
+#[cfg(test)]
+mod framework_tests {
+    use super::*;
+
+    #[test]
+    fn only_link_the_selected_sdk_and_copy_its_resources() {
+        let app = tempfile::tempdir().unwrap();
+        let bundle = tempfile::tempdir().unwrap();
+        let base = app.path().join("modules/apple/Frameworks");
+        for sdk in ["iphoneos", "iphonesimulator"] {
+            let dir = base.join(sdk).join("Tiles.framework");
+            fs::create_dir_all(dir.join("Tiles.bundle")).unwrap();
+            fs::write(dir.join("Tiles.bundle/icon"), sdk).unwrap();
+            fs::write(dir.join("internal.swift"), "").unwrap();
+        }
+        assert!(discover_swift_sources(app.path()).unwrap().is_empty());
+        let mut args = vec![];
+        link_frameworks(app.path(), "iphonesimulator", bundle.path(), &mut args).unwrap();
+        assert!(args.ends_with(&["-framework".into(), "Tiles".into()]));
+        assert_eq!(
+            fs::read_to_string(bundle.path().join("Tiles.bundle/icon")).unwrap(),
+            "iphonesimulator"
+        );
+        let duplicate = base.join("iphonesimulator/Other.framework/Tiles.bundle");
+        fs::create_dir_all(duplicate).unwrap();
+        assert!(link_frameworks(app.path(), "iphonesimulator", bundle.path(), &mut args).is_err());
+    }
 }

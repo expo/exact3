@@ -318,6 +318,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     }
     let classified = [
         // Admission and delivery.
+        ("resource_pages", "resource cursor_ty query_key_expr next_expr max_pages"),
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
         ("mutations", "name slot ty refreshes then mode"),
         ("sources", "name params ty"),
@@ -341,6 +342,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ),
         ("route_splits", "route width min_width min_pane max_pane"),
         ("route_windows", "route policy"),
+        ("route_inspectors", "route"),
         ("query_params", "name"),
         // Hosts or authored state.
         ("header", "app_id router locale format snapshot_entry surface snapshot_refresh"),

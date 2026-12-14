@@ -10,12 +10,84 @@
    "reason": "a drawing surface needs its renderer and lifecycle"
   },
   {
-   "kind": "WebView",
-   "reason": "an embedded document needs its navigation and message policy"
-  },
-  {
    "kind": "SvgFe",
    "reason": "filter primitives need their fe tag and lighting child cases"
+  },
+  {
+   "property": "safeAreaExtend",
+   "reason": "the browser paints the image within its authored box"
+  },
+  {
+   "property": "smartQuotes",
+   "reason": "the browser controls text substitutions in its editor"
+  },
+  {
+   "property": "smartDashes",
+   "reason": "the browser controls text substitutions in its editor"
+  },
+  {
+   "property": "textReplacement",
+   "reason": "the browser controls text substitutions in its editor"
+  },
+  {
+   "property": "searchResultsPlacement",
+   "reason": "the browser lays out the results in the authored tree and exposes aria-controls"
+  },
+  {
+   "property": "springload",
+   "reason": "the browser owns drag navigation for ordinary links"
+  },
+  {
+   "property": "draggable",
+   "reason": "link transfers require browser drag delivery"
+  },
+  {
+   "property": "transferText",
+   "reason": "link transfers require browser drag delivery"
+  },
+  {
+   "property": "transferHtml",
+   "reason": "link transfers require browser drag delivery"
+  },
+  {
+   "property": "transferType",
+   "reason": "link transfers require browser drag delivery"
+  },
+  {
+   "property": "transferData",
+   "reason": "link transfers require browser drag delivery"
+  },
+  {
+   "property": "dropAccept",
+   "reason": "local drops require browser drag delivery"
+  },
+  {
+   "property": "dropReject",
+   "reason": "local drops require browser drag delivery"
+  },
+  {
+   "property": "liftInset",
+   "reason": "link lifts require browser drag delivery"
+  },
+  {
+   "property": "liftRadius",
+   "reason": "link lifts require browser drag delivery"
+  },
+  {
+   "property": "liftBackground",
+   "reason": "link lifts require browser drag delivery"
+  },
+  {
+   "property": "transferPictures",
+   "reason": "link transfers require browser drag delivery"
+  },
+  {
+   "property": "transferFiles",
+   "reason": "link transfers require browser drag delivery"
+  },
+  {
+   "property": "transferNames",
+   "reason": "link transfers require browser drag delivery"
   },
   {
    "property": "text",
@@ -647,7 +719,7 @@
   },
   {
    "property": "defaultSurface",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the browser paints its default popover surface"
   },
   {
    "property": "groupedAction",
@@ -804,6 +876,12 @@
   "reference": "<div id=\"target\"><button type=\"button\" title=\"sample\"></button></div>",
   "same": true
  },
+ "WebView": {
+  "generated": "<div id=\"target\"><iframe referrerpolicy=\"no-referrer\" src=\"https://preview.invalid/\" sandbox=\"\" title=\"sample\"></iframe></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'iframe',key:'n1'+k,attrs:{'referrerpolicy':'no-referrer',title:\"sample\",src:\"https://preview.invalid/\",sandbox:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><iframe src=\"https://preview.invalid/\" sandbox=\"\" referrerpolicy=\"no-referrer\" title=\"sample\"></iframe></div>",
+  "same": true
+ },
  "Video": {
   "generated": "<div id=\"target\"><video title=\"sample\"></video></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'video',key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
@@ -946,6 +1024,24 @@
   "generated": "<svg id=\"target\"><filter title=\"sample\"></filter></svg>",
   "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><filter title=\"sample\"></filter></svg>",
+  "same": true
+ },
+ "decoding=\"sync\"": {
+  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"sync\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"sync\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"sync\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "same": true
+ },
+ "decoding=\"async\"": {
+  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"async\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"async\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "same": true
+ },
+ "decoding=\"auto\"": {
+  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"auto\" src=\"/image.svg\" loading=\"lazy\"></div>",
   "same": true
  },
  "loading=\"lazy\"": {
@@ -1428,16 +1524,16 @@
   "reference": "<div id=\"target\"><div aria-orientation=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
- "transformDragFor=\"sample\"": {
-  "generated": "<div id=\"target\"><div data-transformdragfor=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-transformdragfor':\"sample\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><div data-transformdragfor=\"sample\"></div></div>",
+ "transformDragFor=\"target\"": {
+  "generated": "<div id=\"target\"><div data-transformdragfor=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-transformdragfor':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-transformdragfor=\"target\"></div></div>",
   "same": true
  },
- "transformDragFor=\"a & < b\"": {
-  "generated": "<div id=\"target\"><div data-transformdragfor=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-transformdragfor':\"a & \\u003c b\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><div data-transformdragfor=\"a &amp; &lt; b\"></div></div>",
+ "transformDragFor=\"\"": {
+  "generated": "<div id=\"target\"><div data-transformdragfor=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-transformdragfor':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-transformdragfor=\"\"></div></div>",
   "same": true
  },
  "reorderFor=\"sample\"": {

@@ -1,25 +1,28 @@
-//! CSS `clip-path`: `none`, `path([<fill-rule>,]? <string>)` in CSS pixels
+//! CSS `clip-path`: a basic shape, `none`, `path([<fill-rule>,]? <string>)` in CSS pixels
 //! from the border box, or (on an SVG element) a `clipPath` by reference,
 //! `url(#id)` (LLP 1055.000 D10). The string is SVG path data in full, read
 //! by the SVG path parser (LLP 1055.000 addendum A); the parsed commands
 //! (absolute `M L C Z`) cross the Apple batch, so presenters parse no CSS.
 
 use crate::generated::FillRule;
+use crate::shape::{BasicShape, CssShape};
 use crate::svg::{parse_d_whole, Paint, PaintFallback, Seg};
 
 /// A validated clipping path. The initial value has no clipping.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ClipPath {
-    commands: Vec<(char, Vec<f32>)>,
-    rule: FillRule,
-    url: Option<Box<str>>,
+pub struct ClipPath(Clip);
+
+#[derive(Debug, Clone, PartialEq, Default)]
+enum Clip {
+    #[default]
+    None,
+    Url(Box<str>),
+    Path(FillRule, Vec<(char, Vec<f32>)>),
+    Shape(Box<CssShape>),
 }
 
 impl ClipPath {
-    /// `none`, `url(#id)`, or CSS's `path()`: an optional fill rule, then
-    /// SVG path data in a quoted string. Data with any error is refused
-    /// whole, as CSS refuses the declaration; so is data that draws nothing.
-    /// On the web, once linked ([`crate::style::link_effects`]).
+    /// Parse a CSS clip with the linked effects grammar.
     pub fn parse(css: &str) -> Option<Self> {
         crate::style::effects::parse(css, |e| e.clip_path)
     }
@@ -31,12 +34,15 @@ impl ClipPath {
             return Some(Self::default());
         }
         if let Some(Paint::Url(id, PaintFallback::Default)) = Paint::parse(css) {
-            return Some(Self {
-                url: Some(id),
-                ..Self::default()
-            });
+            return Some(Self(Clip::Url(id)));
         }
-        let inner = css.strip_prefix("path(")?.strip_suffix(')')?.trim();
+        let Some(inner) = css.strip_prefix("path(") else {
+            return CssShape::parse(css).map(|shape| match shape.geometry {
+                BasicShape::None => Self::default(),
+                _ => Self(Clip::Shape(Box::new(shape))),
+            });
+        };
+        let inner = inner.strip_suffix(')')?.trim();
         let (rule, inner) = match inner.split_once(',') {
             Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => {
                 (FillRule::from_name(rule.trim())?, rest.trim())
@@ -61,44 +67,55 @@ impl ClipPath {
                 Seg::Close => ('Z', Vec::new()),
             })
             .collect();
-        Some(Self {
-            commands,
-            rule,
-            url: None,
-        })
+        Some(Self(Clip::Path(rule, commands)))
     }
 
-    /// Which points are inside: CSS's `nonzero` unless the value said
-    /// `evenodd`.
+    /// The fill rule of the path or polygon.
     pub fn rule(&self) -> FillRule {
-        self.rule
+        match &self.0 {
+            Clip::Path(rule, _) => *rule,
+            Clip::Shape(shape)
+                if matches!(shape.geometry, BasicShape::Polygon { evenodd: true, .. }) =>
+            {
+                FillRule::Evenodd
+            }
+            _ => FillRule::Nonzero,
+        }
     }
 
-    /// The `clipPath` a `url(#id)` names, if this is one.
+    /// The local SVG definition used by a reference clip.
     pub fn url(&self) -> Option<&str> {
-        self.url.as_deref()
+        if let Clip::Url(id) = &self.0 {
+            Some(id)
+        } else {
+            None
+        }
     }
 
-    /// Empty for `none`; otherwise drawing commands in border-box coordinates.
+    /// Absolute drawing commands for a CSS `path()`.
     pub fn commands(&self) -> &[(char, Vec<f32>)] {
-        &self.commands
+        if let Clip::Path(_, commands) = &self.0 {
+            commands
+        } else {
+            &[]
+        }
     }
 
-    /// Canonical, validated CSS (also the wire representation).
+    /// Canonical CSS, also used on the wire.
     pub fn css(&self) -> String {
-        if let Some(id) = &self.url {
-            return format!("url(#{id})");
-        }
-        if self.commands.is_empty() {
-            return "none".into();
-        }
+        let (rule, commands) = match &self.0 {
+            Clip::None => return "none".into(),
+            Clip::Url(id) => return format!("url(#{id})"),
+            Clip::Shape(shape) => return shape.css(),
+            Clip::Path(rule, commands) => (rule, commands),
+        };
         use std::fmt::Write as _;
         let mut text = String::from("path(");
-        if self.rule == FillRule::Evenodd {
+        if *rule == FillRule::Evenodd {
             text.push_str("evenodd, ");
         }
         text.push('"');
-        for (i, (command, values)) in self.commands.iter().enumerate() {
+        for (i, (command, values)) in commands.iter().enumerate() {
             if i > 0 {
                 text.push(' ');
             }
@@ -121,20 +138,30 @@ mod tests {
     };
 
     #[test]
-    fn generated_patch_codec_preserves_curves_and_refuses_bad_wire_data() {
-        let mut style = StyleProps::default();
-        style
-            .set_dynamic(
-                StyleId::ClipPath,
-                &StyleValue::Text("path('M 0 0 C 1 2 3 4 5 6 Z')".into()),
-            )
-            .unwrap();
-        let mut bytes = Writer::new();
-        style.encode_patch(&mut bytes);
-        assert_eq!(
-            StyleProps::decode_patch(&mut Reader::new(bytes.as_slice())).unwrap(),
+    fn clip_patch_round_trips_box_shapes_curves_and_local_references() {
+        for css in [
+            "inset(50%)",
+            "inset(2px 5% 10px round 3px)",
+            "circle(8px)",
+            "ellipse(45% 30% at 50% 50%)",
+            "polygon(evenodd, 0 0, 100% 0, 0 100%)",
+            "path('M 0 0 C 1 2 3 4 5 6 Z')",
+            "url(#crop)",
+            "none",
+        ] {
+            let clip = ClipPath::parse(css).unwrap();
+            assert_eq!(ClipPath::parse(&clip.css()), Some(clip));
+            let mut style = StyleProps::default();
             style
-        );
+                .set_dynamic(StyleId::ClipPath, &StyleValue::Text(css.into()))
+                .unwrap();
+            let mut bytes = Writer::new();
+            style.encode_patch(&mut bytes);
+            assert_eq!(
+                StyleProps::decode_patch(&mut Reader::new(bytes.as_slice())).unwrap(),
+                style
+            );
+        }
         assert!(!StyleId::ClipPath.affects_layout());
         let mut bad = Writer::new();
         bad.style_mask(StyleMask::of(StyleId::ClipPath));
@@ -173,6 +200,8 @@ mod tests {
             assert_eq!(ClipPath::parse(&path.css()), Some(path));
         }
         for bad in [
+            "inset(50% round -1px)",
+            "inset(10px 20px 30px 40px 50px)",
             "path('')",
             "path('M0 0 Z 1')",
             "path('M0 0 z 1')",

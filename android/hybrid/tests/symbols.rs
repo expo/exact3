@@ -3,11 +3,16 @@
 
 #![cfg(all(exact_native, exact_typography, exact_canvas_images))]
 
+#[cfg(exact_dynamic_colours)]
 use exact_android::{FixedMeasure, Session};
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
-use exact_engine_api::{Engine, Measurement, Metrics, SafeAreaInsets, StyledPlatform, Viewport};
-use exact_scene::{ImageSource, Kind, Snapshot};
+#[cfg(exact_dynamic_colours)]
+use exact_engine_api::SafeAreaInsets;
+use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
+#[cfg(exact_dynamic_colours)]
+use exact_scene::Kind;
+use exact_scene::{ImageSource, Snapshot};
 use std::path::Path;
 
 struct FixedStyled;
@@ -21,11 +26,13 @@ impl StyledPlatform for FixedStyled {
     }
 }
 
+#[cfg(exact_dynamic_colours)]
 struct DecodedImage {
     url: String,
     tint_argb: u32,
 }
 
+#[cfg(exact_dynamic_colours)]
 fn decode_images_from_delta(buf: &[u8]) -> Vec<DecodedImage> {
     let mut off = 0usize;
     let read_u8 = |off: &mut usize| -> u8 {
@@ -155,6 +162,7 @@ fn decode_images_from_delta(buf: &[u8]) -> Vec<DecodedImage> {
     images
 }
 
+#[cfg(exact_dynamic_colours)]
 #[test]
 fn plant_life_symbols_and_forma_icons_encode_to_tinted_android_vectors() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))

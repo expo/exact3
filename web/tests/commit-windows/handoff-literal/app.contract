@@ -1,0 +1,25 @@
+routes nav:
+  home "/" render=build:
+    detail "/detail" render=build
+
+component App:
+  state draft = ""
+  state count = 0
+  action edit(value: string):
+    draft = value
+  action advance:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        text `${count}` testId="count"
+        button press=advance testId="advance":
+          text "Advance"
+        column testId="pane":
+          input value=draft input=edit testId="draft" aria-label="Draft"
+        link href=path("detail") testId="link":
+          text "Detail"
+      if top(nav).name == "detail":
+        text "Detail" testId="detail"

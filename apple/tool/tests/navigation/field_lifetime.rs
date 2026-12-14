@@ -1142,9 +1142,11 @@ pub(super) fn marked_edit_walks(device: &mut Simulator) -> Result<()> {
             &source,
         )?;
         for edits in [25, 200] {
-            let mut steps: Vec<_> = (1..=edits)
-                .map(|edit| json!({"compose-undelivered": format!("Candidate {edit}"), "deliver-marked": "yes"}))
-                .collect();
+            // Becoming first responder can resize the viewport before any text is posted.
+            let mut steps = vec![json!({"focus": "Edit"})];
+            steps.extend((1..=edits).map(|edit| {
+                json!({"compose-undelivered": format!("Candidate {edit}"), "deliver-marked": "yes"})
+            }));
             steps.extend([json!({"press": "Assign"}), json!({"unmark": "yes"})]);
             let seed = "field-extra-work";
             let variants: &[&str] = if development && edits == 200 {
@@ -1154,7 +1156,8 @@ pub(super) fn marked_edit_walks(device: &mut Simulator) -> Result<()> {
             };
             for &variant in variants {
                 let record = walk_capturing(device, &product, "/", &steps, variant, |_| false)?;
-                let states = record["walk"].as_array().unwrap();
+                let states = &record["walk"].as_array().unwrap()[1..];
+                assert_eq!(states[0]["edit"]["focused"], true);
                 for (step, state) in states[1..=edits].iter().enumerate() {
                     assert_eq!(state["edit"]["text"], format!("Candidate {}", step + 1));
                     assert_eq!(state["edit"]["marked"], true, "edit {}", step + 1);

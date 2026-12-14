@@ -1,0 +1,62 @@
+use Expect, ExpectNear, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, frameHeight, frameWidth, band, plus, allocationHeight, said from "./readouts.contract"
+
+// `sheet-fitted` (LLP 1123 C24, D7, D16): a sheet whose content decides its height using `navigationSizing="fitted"`.
+// The content's height, the detent and the native allocation settle in one transaction: the sheet is its content root's
+// detent and the native allocation settle in one transaction: the sheet is its content root's
+// height with its bands around it, the fitted value rounded up to whole points and capped by the platform's maximum.
+// Its content root supplies `cqw`, while `cqh` continues to the enclosing container, here the viewport's small height.
+// Nothing is left in `exactSafeAreaUnsettled()`.
+shape FittedViewport
+  height: number
+shape Unsettled
+  available: bool
+  count: number
+
+component SheetFittedScreen
+  props
+    routeKey: string
+    step: string
+    open: action
+    back: action
+  state rows = 2
+  resource viewport = exactViewport() as shape FittedViewport
+  resource unsettled = exactSafeAreaUnsettled() as shape Unsettled
+  resource root = exactGeometry("sheet-fitted-sheet") as shape BoxGeometry
+  resource chain = exactNativeChain("sheet-fitted-sheet") as shape OwnerChain
+  resource wide = exactGeometry("sheet-fitted-cqw") as shape BoxGeometry
+  resource tall = exactGeometry("sheet-fitted-cqh") as shape BoxGeometry
+  action more
+    rows = rows + 2
+  action fewer
+    rows = max(0, rows - 2)
+  view
+    if step == "sheet"
+      column navigationKey=routeKey navigationPresentation="modal" navigationSizing="fitted" id="sheet-fitted-sheet" display="flex" flex-direction="column" testId="sheet-fitted-sheet"
+        column padding=16 gap=8
+          text "The sheet is as tall as this content with its bands around it. Add rows and take them away: the sheet follows."
+          row gap=8 flex-wrap="wrap"
+            button press=more buttonStyle="tinted" testId="sheet-fitted-more"
+              text "More rows"
+            button press=fewer buttonStyle="tinted" testId="sheet-fitted-fewer"
+              text "Fewer rows"
+            button press=back buttonStyle="bordered" testId="sheet-fitted-done"
+              text "Done"
+          for n in range(rows) key=n
+            text `Row ${n + 1}` font-variant-numeric="tabular-nums"
+          column id="sheet-fitted-cqw" width="100cqw" height=1 testId="sheet-fitted-cqw"
+          column id="sheet-fitted-cqh" width=1 height="10cqh" testId="sheet-fitted-cqh"
+          ExpectNear(id="sheet-fitted-allocation", says="The sheet's allocation is its content root's height with its top and bottom bands, rounded up", got=allocationHeight(chain), want=plus(plus(frameHeight(root), band(chain, "top")), band(chain, "bottom")), within=1)
+          Expect(id="sheet-fitted-cqw-read", says="100cqw is the content root's width", got=frameWidth(wide), want=frameWidth(root))
+          Expect(id="sheet-fitted-cqh-read", says="10cqh is a tenth of the viewport's height, the container beyond the sheet", got=frameHeight(tall), want=some(viewport.height / 10))
+          Expect(id="sheet-fitted-settled", says="No box is left unsettled", got=(unsettled.available ? some(unsettled.count) : none), want=some(0))
+          ContentRoot(id="sheet-fitted-sheet", name="sheet-fitted-sheet")
+    else
+      column navigationKey=routeKey id="sheet-fitted-root" class=Route testId="sheet-fitted-root"
+        header testId="sheet-fitted-header"
+          text "Fitted sheet" role="heading" aria-level=2
+        scroll flex=1 min-height=0 testId="sheet-fitted-scroll"
+          column padding=16 gap=8
+            text "Open a sheet as tall as its content."
+            button press=open("/safe-areas/sheet-fitted/sheet") buttonStyle="tinted" align-self="flex-start" testId="sheet-fitted-open"
+              text "Open the fitted sheet"
+            ContentRoot(id="sheet-fitted-root", name="sheet-fitted")

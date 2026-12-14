@@ -892,3 +892,35 @@ fn select_before_launch_is_refused() {
         (Router::default(), "unknown tab home".into())
     );
 }
+
+#[test]
+fn back_skips_a_parent_whose_url_names_another_screen() {
+    let row = |name: &str, pattern: &str, parent| Route {
+        name: name.into(),
+        pattern: pattern.into(),
+        parent,
+        tab: false,
+        notfound: false,
+        allowed_values: None,
+    };
+    let table = Table {
+        routes: vec![
+            row("home", "/", None),
+            row("new", "/item/new", Some(0)),
+            row("item", "/item/:id", Some(0)),
+            row("edit", "/item/:id/edit", Some(2)),
+        ],
+    };
+    for indexed in [false, true] {
+        let checked = CheckedTable::new(table.clone(), indexed).unwrap();
+        for (url, parent) in [("/item/new/edit?draft=1", "/"), ("/item/7/edit", "/item/7")] {
+            let (router, refusal) = checked.launch(url, false);
+            assert_eq!(refusal, None);
+            assert_eq!(top(&router).unwrap().url, url);
+            validate_restored(&table, &router).unwrap();
+            let (previous, refusal) = back(&table, router);
+            assert_eq!(refusal, None);
+            assert_eq!(top(&previous).unwrap().url, parent);
+        }
+    }
+}

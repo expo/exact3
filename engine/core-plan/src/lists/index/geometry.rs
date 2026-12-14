@@ -167,6 +167,10 @@ pub struct SizeIndex {
 pub(crate) const END_SLACK: f64 = 1.0;
 
 impl SizeIndex {
+    pub(crate) fn follows_end(anchor: &Anchor) -> bool {
+        anchor.follows_end
+    }
+
     /// Zero estimates are legal, but cannot bootstrap a visible row by geometry.
     /// Choose a positive estimate for unmeasured content; measured zeroes are fine.
     pub fn new(estimated_height: f64) -> Result<Self, IndexError> {

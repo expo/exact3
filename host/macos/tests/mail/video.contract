@@ -1,0 +1,22 @@
+component App:
+  state rows = range(80)
+  state playing = false
+  state mounted = true
+  action toggle:
+    playing = !playing
+  action remove:
+    playing = false
+    mounted = !mounted
+  view:
+    column width=320 height=320:
+      button press=toggle testId="toggle":
+        text (playing ? "Pause" : "Play")
+      button press=remove testId="mount":
+        text (mounted ? "Hide" : "Show")
+      if mounted:
+        list id="clips" virtualized=true listStyle="none" width=320 height=160 estimated-item-height=80 testId="rows":
+          for i in rows key=`r${i}`:
+            row height=80:
+              if i == 0 || i == 30:
+                video src="assets/clip.mp4" paused=(!playing || i != 0) muted=true object-fit="cover" width=96 height=64 aria-label=`Clip ${i}` testId=`clip-${i}`
+              text `Message ${i}` testId=`message-${i}`

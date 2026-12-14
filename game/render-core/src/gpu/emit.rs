@@ -88,8 +88,7 @@ impl Emit<'_> {
         if geometry != u32::MAX && self.bound.2 != Some(geometry) {
             let ((vertices, size), indices) = self.made.geometry[geometry as usize];
             self.w.push(Command::SetVertexBuffer(0, vertices, 0, size));
-            if let Some((indices, size)) = indices {
-                let format = IndexFormat::Uint32;
+            if let Some((indices, format, size)) = indices {
                 self.w
                     .push(Command::SetIndexBuffer(indices, format, 0, size));
             }

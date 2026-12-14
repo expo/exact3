@@ -49,6 +49,8 @@ pub enum Op {
     /// The committed values of these root state paths, in the persisted text form.
     State(exact_session_host::StateRead),
     Screen,
+    /// Read the requested test IDs and dimensions from one settled hostless scene.
+    Layout(Vec<(String, String)>),
     Show(Option<String>),
     /// Deliver a completion through the capability it answers, as the work named it.
     Answer {
@@ -225,6 +227,7 @@ pub enum Answer {
     PublishedSite(Result<(String, exact_engine_api::Site, String), String>),
     State(Result<Vec<String>, String>),
     Screen(Result<Vec<String>, String>),
+    Layout(Result<Vec<f64>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),
     Handles(Vec<WorkHandle>),

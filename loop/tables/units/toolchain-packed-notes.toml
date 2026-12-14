@@ -9,6 +9,6 @@ platform = "linux"
 
 paths = ["toolchain", "cli", "session", "web", "tools/browser", "apps/hello", "apps/notes", "Cargo.lock"]
 
-requires = ["test $(uname -sm | tr ' ' '-') = Linux-x86_64", "test -f \"$EXACT_TOOLCHAIN_PACK_ORIGIN/pack.json\"", "command -v strace", "test -x \"$CHROME\""]
+requires = ["test -f \"$EXACT_TOOLCHAIN_PACK_ORIGIN/pack.json\"", "command -v strace", "test -x \"$CHROME\"", "python3 -Bc 'from toolchain.pack import build_targets; build_targets()'"]
 
 reason = "The unchanged routed notes page opens at /missing, shows its not-found title and closes in fifteen cold and warm real-browser runs, beside fifteen hostless hello pairs. This positive control must pass and does not qualify the browser hello bar."

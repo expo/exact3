@@ -31,7 +31,12 @@ fn a_value_bearing_argument_refuses_a_declared_option_as_its_value() {
     }
     let inline = refused(&["type", "title", "--text=--json", "--json"]);
     assert_eq!(
-        inline.0, "session.no-app",
+        inline.0,
+        if cfg!(unix) {
+            "session.no-app"
+        } else {
+            "cli.host-unsupported"
+        },
         "an inline value is the value: {inline:?}"
     );
 }
@@ -61,6 +66,7 @@ fn an_integer_outside_its_range_is_refused_by_name() {
 }
 
 #[test]
+#[cfg(unix)]
 fn exact_holds_the_session_mode() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
         .arg("--session")
@@ -77,7 +83,8 @@ fn installed(args: &[impl AsRef<std::ffi::OsStr>]) -> (i32, Value) {
     let tmp = tempfile::tempdir().unwrap();
     let core = tmp.path().join("core");
     std::fs::create_dir(&core).unwrap();
-    let manifest = serde_json::json!({"version":2,"commit":"a".repeat(40),"target":exact_toolchain::TARGET,"component":"core","files":{"bin/exact":{"sha256":"a".repeat(64),"bytes":1,"executable":true}},"parts":{}});
+    let bin = format!("bin/exact{}", std::env::consts::EXE_SUFFIX);
+    let manifest = serde_json::json!({"version":2,"commit":"a".repeat(40),"target":exact_toolchain::TARGET,"component":"core","files":{bin:{"sha256":"a".repeat(64),"bytes":1,"executable":true}},"parts":{}});
     std::fs::write(core.join("manifest.json"), manifest.to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_exact"))
         .args(args)
@@ -106,7 +113,12 @@ fn an_installed_browser_open_refuses_absence_in_its_envelope_before_fetch() {
     assert_eq!(code, 2);
     let finding = &envelope["findings"][0];
     assert_eq!(finding["id"], "cli.host-unsupported");
-    assert!(finding["message"].as_str().unwrap().contains("CHROME"));
+    let missing = if cfg!(unix) {
+        "CHROME"
+    } else {
+        "Unix app session"
+    };
+    assert!(finding["message"].as_str().unwrap().contains(missing));
 }
 
 #[test]
@@ -119,6 +131,7 @@ fn installed_preflight_refuses_non_utf8_before_selecting_parts() {
 }
 
 #[test]
+#[cfg(unix)]
 fn renamed_executable_starts_and_verifies_sessions_without_an_alias() {
     use std::io::BufRead;
     use std::process::{Child, Stdio};
@@ -171,4 +184,35 @@ fn renamed_executable_starts_and_verifies_sessions_without_an_alias() {
         .unwrap();
     assert_eq!(line.trim(), "ready");
     assert!(!tmp.path().join("exact-session").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn source_web_builds_explain_relative_paths_without_a_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    for file in ["app.contract", "app.json"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../apps/hello")
+            .join(file);
+        std::fs::copy(path, tmp.path().join(file)).unwrap();
+    }
+    for args in [
+        &["build", "web", "--out", r".\site"][..],
+        &["why", r".\site"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .args(args)
+            .arg("--json")
+            .current_dir(tmp.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{args:?} {result}");
+    }
+    for args in [&["why", "some-id"][..], &["verify"]] {
+        let (code, result) = installed(args);
+        assert_eq!(code, 2);
+        assert_eq!(result["findings"][0]["id"], "cli.host-unsupported");
+    }
 }

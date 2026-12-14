@@ -13,29 +13,45 @@ async function traverse(p,n){await p.evaluate(`history.go(${n})`);await settle(p
 async function read(p){return p.evaluate(`({url:location.pathname+location.search,tab:document.querySelector('[aria-selected=true]')?.dataset.testid?.slice(4),heading:[...document.querySelectorAll('[data-testid=heading],[data-testid$=-title]')].filter(n=>!n.closest('[inert]')).at(-1)?.textContent,entries:navigation.entries().length})`)}
 // Every row is an input followed by URL, selected tab, visible heading, entry count.
 export const table=JSON.parse(readFileSync(new URL('history-table.json',import.meta.url)));
-export function historyTests({test,tab}){
+export function historyTests({test,tab,afterAll}){
  let temp,sites;
- async function fixture(){
-  if(sites)return sites;temp=mkdtempSync(join(tmpdir(),'exact-history-'));
+ afterAll(()=>{if(temp)rmSync(temp,{recursive:true,force:true})});
+ async function publish(){
+  temp=mkdtempSync(join(tmpdir(),'exact-history-'));
   const child=Bun.spawn(['cargo','test','-q','-p','exact-web-routes-check','publish_history_fixture','--','--ignored'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_HISTORY_CASES:temp},stdout:'inherit',stderr:'inherit'});
-  assert.equal(await child.exited,0);sites=Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release'].map(mode=>[mode,join(temp,mode)]));return sites;
+  assert.equal(await child.exited,0);
+  return Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release'].map(mode=>[mode,join(temp,mode)]));
  }
- async function run(check,mutate=s=>s,mode='dev',cache=false){
-  const sites=await fixture(),base=publication(sites[mode]);
-  const table=JSON.parse(readFileSync(join(sites[mode],'routes.json')));
+ async function run(check,mutate,mode='dev',cache=false){
+  const directories=await (sites??=publish());
+  const base=publication(directories[mode],documentFor,mutate);
   const posted=[];
   await siteFor((req,res)=>{
-   if(req.url==='/__outside')return base.handler(req,res);
    if(req.url==='/__add'){posted.push(req.method);res.end('{"quantity":1}');return;}
-   const row=documentFor(table,req.url),html=readFileSync(join(sites[mode],row.document),'utf8');
-   res.setHeader('Content-Type','text/html');
-   res.end(mutate(mode.startsWith('unframed-')?once(html,'https://history.example/add','/__add'):html));
+   base.handler(req,res);
   },async origin=>{
-   const p=await tab({cache});try{await p.navigate(origin+'/');await settle(p);await check(p,origin,posted)}finally{await p.close()}
+   const p=await tab({cache});
+   try{
+    if(mode.startsWith('unframed-'))await p.call('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{
+      const send=fetch;
+      self.fetch=(url,options)=>send(url==='https://history.example/add'?'/__add':url,options);
+    })()`});
+    await p.navigate(origin+'/');
+    if(mode==='unframed-release')await fixtureReady(p,'the split route is active','!!navigation.currentEntry.getState()?.router');
+    await settle(p);
+    await check(p,origin,posted);
+   }finally{await p.close()}
   });
  }
  const awaited=JSON.parse(readFileSync(new URL('history-awaited.json',import.meta.url)));
- function acceptance(name,check,mode='dev'){test('routed history '+name,async()=>{try{if(awaited.includes(name)){await assert.rejects(()=>run(check,s=>s,mode),e=>e.code==='ERR_ASSERTION');console.info('HISTORY_AWAITED='+name)}else await run(check,s=>s,mode)}finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}},120000)}
+ function acceptance(name,check,mode='dev'){
+  test('routed history '+name,async()=>{
+   if(awaited.includes(name)){
+    await assert.rejects(()=>run(check,undefined,mode),e=>e.code==='ERR_ASSERTION');
+    console.info('HISTORY_AWAITED='+name);
+   }else await run(check,undefined,mode);
+  },120000);
+ }
  async function histories(p,origin){
   for(const reload of [false,true])for(const [name,steps]of table){
    await p.call('Emulation.setDeviceMetricsOverride',{width:reload?1280:375,height:800,deviceScaleFactor:1,mobile:false});
@@ -162,8 +178,8 @@ export function historyTests({test,tab}){
   async 'new navigation supersedes a queued landing'(p){
    await dom(p,"node('push-product').click();node('replace').click()");
    await settle(p);
-   assert.deepEqual(await p.evaluate('[location.pathname,document.activeElement.dataset.testid,focusOptions.length]'),
-    ['/products/b','replacement-title',1],'only the winning visit lands');
+   assert.deepEqual(await p.evaluate('[location.pathname,document.activeElement.dataset.testid,focusTargets]'),
+    ['/products/b','replacement-title',['replacement-title']],'only the winning visit lands');
   },
   async 'query and fragment keep the current focus'(p){
    await navigate(p);
@@ -198,8 +214,12 @@ export function historyTests({test,tab}){
   }
  };
  const counted=async(p,origin,check,posted)=>{
-  await p.evaluate(`window.focusOptions=[];const native=HTMLElement.prototype.focus;
-   HTMLElement.prototype.focus=function(options){if(this.dataset.testid?.endsWith('-title'))focusOptions.push(options);return native.call(this,options)};`);
+  await p.evaluate(`window.focusOptions=[];window.focusTargets=[];const native=HTMLElement.prototype.focus;
+   HTMLElement.prototype.focus=function(options){
+    focusTargets.push(this.dataset.testid??this.dataset.k??this.tagName);
+    if(this.dataset.testid?.endsWith('-title'))focusOptions.push(options);
+    return native.call(this,options);
+   };`);
   await check(p,origin,posted);
   assert.deepEqual(p.errors(),[]);
  };
@@ -211,7 +231,7 @@ export function historyTests({test,tab}){
  const visitCheck='routeTop()!==visit||historyEntry()!==entry||';
  const seeds=[
   ['typed destination excludes a persistent search','active route header',
-   s=>once(s,'const pane=r.querySelector(`','const pane=r.firstElementChild||r.querySelector(`')],
+   s=>once(s,/const pane=((?:\$c\.)?r)\.querySelector\(`/,'const pane=$1.firstElementChild||$1.querySelector(`')],
   ['destination autofocus wins','browser focuses the inserted field',
    s=>once(s,'function routeArrive(visit){','function routeArrive(visit){const requestAnimationFrame=task=>queueMicrotask(task);')],
   ['browser entry keeps the opener across reload','outgoing browser entry stores the opener',
@@ -222,7 +242,7 @@ export function historyTests({test,tab}){
   ['unattended navigation uses browser focus indication','browser alone selects the focus ring',
    s=>once(s,focusCall,'node.focus({preventScroll:true,focusVisible:true});')],
   ['popped pane releases its DOM','retired pane can be collected',
-   s=>once(s,'const heading=pane?.querySelector','r.heldPane=pane;const heading=pane?.querySelector')],
+   s=>once(s,'const heading=pane?.querySelector','document.body.heldPane=pane;const heading=pane?.querySelector')],
   ['a delivered action selects an existing tab without landing','delivered tab selection leaves focus with the browser',
    s=>once(s,'!tabChanged&&traversing!==true&&now.length>=old.length&&',
     'traversing!==true&&(tabChanged||now.length>=old.length)&&')],
@@ -242,13 +262,11 @@ export function historyTests({test,tab}){
       record.focus=['missing'];let node=routeNode(record.focus`)]
  ];
  for(const mode of ['dev','release'])test('routed history landing seeds '+mode,async()=>{
-  try{
-   for(const [name,message,mutate] of seeds){
-    await assert.rejects(()=>run((p,origin,posted)=>counted(p,origin,cases[name],posted),mutate,selection(name,mode)),
-     e=>e.code==='ERR_ASSERTION'&&e.message.includes(message),'seed refuses '+name);
-    console.info('HISTORY_LANDING_SEED_REFUSED='+name);
-   }
-  }finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  for(const [name,message,mutate] of seeds){
+   await assert.rejects(()=>run((p,origin,posted)=>counted(p,origin,cases[name],posted),mutate,selection(name,mode)),
+    e=>e.code==='ERR_ASSERTION'&&e.message.includes(message),'seed refuses '+name);
+   console.info('HISTORY_LANDING_SEED_REFUSED='+name);
+  }
  },120000);
  const rowLoop='for(const row of rows){let node=old.get(row.key);';
  const arrivalFrame=/(function routeArrive\(visit\)\{[^]*?requestAnimationFrame\(\(\)=>\{)/;
@@ -285,28 +303,29 @@ export function historyTests({test,tab}){
   assert.equal(frames,1,'selecting a retained tab schedules zero landing frames');
  }
  test('routed history ordinary keyed rows do no focus work',async()=>{
-  try{
-   for(const mode of ['dev','window'])for(const n of [8,64])await run(p=>ordinaryWork(p,n),rowProbe,mode);
-   await assert.rejects(()=>run(p=>ordinaryWork(p,64),s=>rowProbe(s,true)),
-    e=>e.code==='ERR_ASSERTION'&&e.message.includes('ordinary keyed updates do no focus work'));
-   console.info('HISTORY_SEED_REFUSED=ordinary row focus work');
-  }finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  for(const mode of ['dev','window'])for(const n of [8,64])await run(p=>ordinaryWork(p,n),rowProbe,mode);
+  await assert.rejects(()=>run(p=>ordinaryWork(p,64),s=>rowProbe(s,true)),
+   e=>e.code==='ERR_ASSERTION'&&e.message.includes('ordinary keyed updates do no focus work'));
+  console.info('HISTORY_SEED_REFUSED=ordinary row focus work');
  },120000);
  test('routed history restores a real back-forward cache entry',async()=>{
-  try{await run(async(p,origin)=>{
+  await run(async(p,origin)=>{
    await click(p,'tab-search');
-  await p.evaluate(`self.historyDocument=crypto.randomUUID();self.restored=false;const native=window.scrollTo.bind(window);
+   await p.evaluate(`self.historyDocument=crypto.randomUUID();self.restored=false;const native=window.scrollTo.bind(window);
     native({top:420,behavior:'instant'});window.cacheWindowWrites=0;window.scrollTo=(...args)=>{cacheWindowWrites++;native(...args)};
     addEventListener('pageshow',e=>{if(e.persisted)self.restored={taskWrites:cacheWindowWrites,offset:scrollY}});`);
-  const token=await p.evaluate('historyDocument');await p.navigate(origin+'/__outside');await traverse(p,-1);
-  assert.equal(await p.evaluate('self.historyDocument'),token,'back-forward cache retains document');
-  assert.deepEqual(await p.evaluate('self.restored'),{taskWrites:0,offset:420},'real persisted pageshow keeps the live window in its task');
+   const token=await p.evaluate('historyDocument');
+   await p.navigate(origin+'/__outside');
+   await traverse(p,-1);
+   assert.equal(await p.evaluate('self.historyDocument'),token,'back-forward cache retains document');
+   assert.deepEqual(await p.evaluate('self.restored'),{taskWrites:0,offset:420},'real persisted pageshow keeps the live window in its task');
    assert.deepEqual(await read(p),{url:'/search',tab:'search',heading:'search',entries:3});
-  },s=>s,'dev',true)}finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  },undefined,'dev',true);
  },120000);
 
  test('routed history rejects a mismatched selected tab',async()=>{
-  try{await assert.rejects(()=>run(histories,s=>once(s,'if(tab)out.tab=tab[0];','if(tab)out.tab=out.tabs[0][0];')),e=>e.code==='ERR_ASSERTION'&&e.actual?.tab!==e.expected?.tab);console.info('HISTORY_SEED_REFUSED=selected tab')}finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  await assert.rejects(()=>run(histories,s=>once(s,'if(tab)out.tab=tab[0];','if(tab)out.tab=out.tabs[0][0];')),e=>e.code==='ERR_ASSERTION'&&e.actual?.tab!==e.expected?.tab);
+  console.info('HISTORY_SEED_REFUSED=selected tab');
  },120000);
  async function focus(p){
   await click(p,'tab-search');await click(p,'push-product');await p.evaluate(`const id='push-collection';(${active}).focus({preventScroll:true})`);await traverse(p,-1);
@@ -330,19 +349,36 @@ export function historyTests({test,tab}){
  }
  acceptance('global-focus',globalFocus);
  acceptance('global-focus release',globalFocus,'release');
+ test('routed history rejects lost cold keys and a dormant restored entry',async()=>{
+  const opener=cases['browser entry keeps the opener across reload'];
+  for(const fault of [
+   "if(row.key.includes('['))node.dataset.k=row.key;",
+   "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
+  ]){
+   await assert.rejects(()=>run(opener,s=>once(s,fault,''),'release'),
+    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('Back after reload restores the opener'));
+  }
+  async function frame(p){
+   await click(p,'push-product');
+   const owner=await p.evaluate('navigation.entries().at(-2).getState().focusFrame');
+   assert.ok(Number.isInteger(owner),'the adopted opener carries its visit frame');
+  }
+  await run(frame,undefined,'release');
+  await assert.rejects(()=>run(frame,s=>once(s,
+   "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",''),'release'),
+   e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
+ },120000);
  test('routed history focus refuses missing restoration and hidden targets',async()=>{
-  try{
-   await assert.rejects(()=>run(focus,s=>once(s,'node?.focus({preventScroll:true});','void node;')),
-    e=>e.code==='ERR_ASSERTION'&&e.message.includes('restore opener by node key'));
-   for(const attribute of ['hidden','inert','aria-hidden'])await run(async p=>{
-    await click(p,'tab-search');await click(p,'push-product');
-    await p.evaluate(`(()=>{const n=[...document.querySelectorAll('[data-testid=heading],[data-testid$=-title]')].find(n=>n.textContent==='search').parentElement.querySelector('[data-testid=push-product]');n.setAttribute('${attribute}','true')})()`);
-    await traverse(p,-1);assert.equal(await p.evaluate('document.activeElement.dataset.testid'),'heading','hidden opener gets heading');
-   });
-   await assert.rejects(()=>run(globalFocus,s=>once(once(s,'frame!==null&&visit!==undefined','visit!==undefined'),'p[0]===frame&&','')),
-    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('a global row key is independent'));
-   await run(focus,s=>s,'release');console.info('HISTORY_SEED_REFUSED=focus restoration');
-  }finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  await assert.rejects(()=>run(focus,s=>once(s,'node?.focus({preventScroll:true});','void node;')),
+   e=>e.code==='ERR_ASSERTION'&&e.message.includes('restore opener by node key'));
+  for(const attribute of ['hidden','inert','aria-hidden'])await run(async p=>{
+   await click(p,'tab-search');await click(p,'push-product');
+   await p.evaluate(`(()=>{const n=[...document.querySelectorAll('[data-testid=heading],[data-testid$=-title]')].find(n=>n.textContent==='search').parentElement.querySelector('[data-testid=push-product]');n.setAttribute('${attribute}','true')})()`);
+   await traverse(p,-1);assert.equal(await p.evaluate('document.activeElement.dataset.testid'),'heading','hidden opener gets heading');
+  });
+  await assert.rejects(()=>run(globalFocus,s=>once(once(s,'frame!==null&&visit!==undefined','visit!==undefined'),'p[0]===frame&&','')),
+   e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('a global row key is independent'));
+  await run(focus,undefined,'release');console.info('HISTORY_SEED_REFUSED=focus restoration');
  },120000);
  async function offsets(p){return p.evaluate(`(()=>{const find=id=>[...document.querySelectorAll('[data-testid='+id+']')].find(n=>!n.closest('[inert]'));return {window:[scrollX,scrollY],own:[find('scroller').scrollLeft,find('scroller').scrollTop],list:find('list-scroller').scrollTop}})()`)}
  async function scroll(p){
@@ -393,7 +429,7 @@ export function historyTests({test,tab}){
  }
  acceptance('window-scroll',windowScroll,'window');
  test('routed history refuses a missing document navigation reset',async()=>{
-  try{await assert.rejects(()=>run(windowScroll,s=>once(s,"if(published&&changed&&!traversing&&!target)scrollTo({left:0,top:0,behavior:'instant'});",''),'window'),e=>e.code==='ERR_ASSERTION')}finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  await assert.rejects(()=>run(windowScroll,s=>once(s,"if(published&&changed&&!traversing&&!target)scrollTo({left:0,top:0,behavior:'instant'});",''),'window'),e=>e.code==='ERR_ASSERTION');
  },120000);
  async function lateScroll(p){
   await p.evaluate(`document.querySelector('[data-testid=scroller]').scrollTop=230`);await click(p,'push-product');await click(p,'shrink');await traverse(p,-1);
@@ -403,33 +439,31 @@ export function historyTests({test,tab}){
  acceptance('late-scroll',lateScroll);
  acceptance('late-scroll-release',lateScroll,'release');
  test('routed history scroll restoration rejects lost offsets and late stale restores',async()=>{
-  try{
-   await assert.rejects(()=>run(lateScroll,s=>once(s,'function routeScrollRestore(restore,task){','function routeScrollRestore(restore,task){return;')),
-    e=>e.code==='ERR_ASSERTION'&&e.message.split('\n',1)[0]==='restore once later content has its extent');
-   await run(scroll,s=>s,'release');
-   async function supersedingTab(p){
-    await dom(p,"scrollTo(0,420);node('scroller').scrollTop=340;self.backEntry=navigation.currentEntry.key");
-    await click(p,'push-product');
-    assert.equal(await p.evaluate('navigation.entries().find(e=>e.key===backEntry).getState().scroll.nodes[0][2]'),340,
-      'the traversed entry has a nonzero pane position');
-    await p.evaluate(`const native=window.scrollTo;window.resetWrites=[];window.scrollTo=options=>{resetWrites.push([options.left,options.top]);native.call(window,options);};
-      const after=e=>{if(e.navigationType==='traverse'){navigation.removeEventListener('currententrychange',after);document.querySelector('[data-testid=tab-cart]').click()}};
-      navigation.addEventListener('currententrychange',after);history.back();`);
-    await settle(p);
-    const {url,tab,heading}=await read(p);
-    assert.deepEqual([url,tab,heading],['/cart','cart','cart'],'Cart is shown after it supersedes the traversal');
-    assert.equal(await p.evaluate('scrollY'),0,'the superseding tab settles at the top');
-    assert.deepEqual(await p.evaluate('[location.pathname,resetWrites]'),['/cart',[[0,0],[0,0]]],
-      'the tab writes in the task and corrects Chromium’s later restoration in the frame');
-    assert.equal((await offsets(p)).own[1],0,'Cart’s visible pane settles at its own origin');
-   }
-   for(const mode of ['dev','release']){
-    await run(supersedingTab,s=>s,mode);
-    await assert.rejects(()=>run(supersedingTab,s=>once(s,"if(!traversing&&place)routeScrollRestore(!published&&!foreign)","if(!traversing&&place&&!published)routeScrollRestore(!foreign)"),mode),
-     e=>e.code==='ERR_ASSERTION'&&e.message.split('\n',1)[0]==='the superseding tab settles at the top');
-   }
-   console.info('HISTORY_SEED_REFUSED=scroll restoration and superseding tab');
-  }finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  await assert.rejects(()=>run(lateScroll,s=>once(s,'function routeScrollRestore(restore,task){','function routeScrollRestore(restore,task){return;')),
+   e=>e.code==='ERR_ASSERTION'&&e.message.split('\n',1)[0]==='restore once later content has its extent');
+  await run(scroll,undefined,'release');
+  async function supersedingTab(p){
+   await dom(p,"scrollTo(0,420);node('scroller').scrollTop=340;self.backEntry=navigation.currentEntry.key");
+   await click(p,'push-product');
+   assert.equal(await p.evaluate('navigation.entries().find(e=>e.key===backEntry).getState().scroll.nodes[0][2]'),340,
+     'the traversed entry has a nonzero pane position');
+   await p.evaluate(`const native=window.scrollTo;window.resetWrites=[];window.scrollTo=options=>{resetWrites.push([options.left,options.top]);native.call(window,options);};
+     const after=e=>{if(e.navigationType==='traverse'){navigation.removeEventListener('currententrychange',after);document.querySelector('[data-testid=tab-cart]').click()}};
+     navigation.addEventListener('currententrychange',after);history.back();`);
+   await settle(p);
+   const {url,tab,heading}=await read(p);
+   assert.deepEqual([url,tab,heading],['/cart','cart','cart'],'Cart is shown after it supersedes the traversal');
+   assert.equal(await p.evaluate('scrollY'),0,'the superseding tab settles at the top');
+   assert.deepEqual(await p.evaluate('[location.pathname,resetWrites]'),['/cart',[[0,0],[0,0]]],
+     'the tab writes in the task and corrects Chromium’s later restoration in the frame');
+   assert.equal((await offsets(p)).own[1],0,'Cart’s visible pane settles at its own origin');
+  }
+  for(const mode of ['dev','release']){
+   await run(supersedingTab,undefined,mode);
+   await assert.rejects(()=>run(supersedingTab,s=>once(s,"if(!traversing&&place)routeScrollRestore(!published&&!foreign)","if(!traversing&&place&&!published)routeScrollRestore(!foreign)"),mode),
+    e=>e.code==='ERR_ASSERTION'&&e.message.split('\n',1)[0]==='the superseding tab settles at the top');
+  }
+  console.info('HISTORY_SEED_REFUSED=scroll restoration and superseding tab');
  },120000);
  // R is retained rows on another tab. One traversal has one turn, at most 64 binding
  // visits, 64 DOM writes and 256 active-tree visits, independent of R (0 or 1,024).
@@ -467,17 +501,15 @@ export function historyTests({test,tab}){
   return {...await p.evaluate(`({turns:document.body.turnWork.turns,bindings:document.body.turnWork.bindings,writes:historyDOM,visits:document.body.historyVisits})`),rows:n,ms:performance.now()-start};
  }
  test('routed history traversal work is independent of rows on other tabs',async()=>{
-  try{
-   const results=[];for(const n of [0,1024])await run(async p=>results.push(await traversalWork(p,n)));
-   console.info('HISTORY_WORK='+JSON.stringify(results));assert.deepEqual(results.filter(failures),[]);
-   const excess=[];for(const n of [0,1024])await run(async p=>excess.push(await traversalWork(p,n,true)));
-   assert.equal(excess.filter(failures).length,1,'the same law refuses visiting retained rows');
-   const repeated=[];await run(async p=>repeated.push(await traversalWork(p,0)),s=>once(s,
-    "traversing=true;try{turn(()=>{","traversing=true;try{turn(()=>{});turn(()=>{"));
-   assert.equal(repeated.filter(failures).length,1,'the same law refuses a second turn');
-   await assert.rejects(()=>run(async p=>traversalWork(p,1024),s=>once(s,'function turn(body){','function turn(body){routeCapture();')),e=>e.code==='ERR_ASSERTION','capturing on an unrelated action is refused');
-   console.info('HISTORY_WORK_SEEDS='+JSON.stringify({excess,repeated}));
-  }finally{if(temp){rmSync(temp,{recursive:true,force:true});temp=sites=null}}
+  const results=[];for(const n of [0,1024])await run(async p=>results.push(await traversalWork(p,n)));
+  console.info('HISTORY_WORK='+JSON.stringify(results));assert.deepEqual(results.filter(failures),[]);
+  const excess=[];for(const n of [0,1024])await run(async p=>excess.push(await traversalWork(p,n,true)));
+  assert.equal(excess.filter(failures).length,1,'the same law refuses visiting retained rows');
+  const repeated=[];await run(async p=>repeated.push(await traversalWork(p,0)),s=>once(s,
+   "traversing=true;try{turn(()=>{","traversing=true;try{turn(()=>{});turn(()=>{"));
+  assert.equal(repeated.filter(failures).length,1,'the same law refuses a second turn');
+  await assert.rejects(()=>run(async p=>traversalWork(p,1024),s=>once(s,'function turn(body){','function turn(body){routeCapture();')),e=>e.code==='ERR_ASSERTION','capturing on an unrelated action is refused');
+  console.info('HISTORY_WORK_SEEDS='+JSON.stringify({excess,repeated}));
  },120000);
 
 }

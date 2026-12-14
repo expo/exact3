@@ -181,6 +181,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         removed_on_commit,
         calculations: _,
         initial_slots: _,
+        recycled,
         retired,
         retiring: _, // Walked or dropped before the turn ends.
         removing: _, // Complete before any other call.
@@ -191,11 +192,12 @@ fn txn_text(txn: &TxnState, out: &mut String) {
     } = txn;
     let _ = writeln!(
         out,
-        "turn active {active} begun {turn_begun} dirty {} {} undo {} suspended repair {} saved {} {} {} {legacy_saved} removed {removed_on_commit:?} retired {retired:?} scratch {} {} {}",
+        "turn active {active} begun {turn_begun} dirty {} {} undo {} suspended repair {} recycled {} saved {} {} {} {legacy_saved} removed {removed_on_commit:?} retired {retired:?} scratch {} {} {}",
         dirty.len(),
         dirty_set.len(),
         undo.len(),
         ancestor_undo.is_some(),
+        recycled.len(),
         observed_saved.len(),
         roots_saved.len(),
         patched_saved.len(),

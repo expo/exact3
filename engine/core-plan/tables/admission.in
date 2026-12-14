@@ -1,3 +1,6 @@
+// The scene projects this style after measuring the label.
+const HIDDEN_TEXT_STYLE: StyleId = StyleId::Visibility;
+
 // Each format-6 property has one disposition. A property with a row here is lowered as
 // the row says or refused; every other property of the kernel schema is carried as a
 // column of the schema's kind for it. `native_tables` are refused where a native scene
@@ -40,7 +43,7 @@ admission! {
         NavigationHistory,
     }
     native_readers {
-        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode]),
+        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
         (2, [ViewportFit]),
         (8, [DisabledStyled]),
         (16, [Closedby]),
@@ -132,6 +135,7 @@ admission! {
         ("table.args", Metadata),
         ("table.hatches", Metadata),
         ("table.icons", Metadata),
+        ("table.keyframes", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Container)),
         ("table.params", Metadata),
@@ -204,9 +208,19 @@ admission! {
         ("style.direction", Style(P::DIRECTION)),
         ("style.display", Style(P::DISPLAY)),
         ("style.pointer_events", Style(P::POINTER_EVENTS)),
+        ("style.scrollbar_width", Style(P::SCROLLBAR_WIDTH)),
+        ("style.scroll_padding_top", Style(P::SCROLL_PADDING[0])),
+        ("style.scroll_padding_right", Style(P::SCROLL_PADDING[1])),
+        ("style.scroll_padding_bottom", Style(P::SCROLL_PADDING[2])),
+        ("style.scroll_padding_left", Style(P::SCROLL_PADDING[3])),
+        ("style.scroll_margin_top", Style(P::SCROLL_MARGIN[0])),
+        ("style.scroll_margin_right", Style(P::SCROLL_MARGIN[1])),
+        ("style.scroll_margin_bottom", Style(P::SCROLL_MARGIN[2])),
+        ("style.scroll_margin_left", Style(P::SCROLL_MARGIN[3])),
         ("style.scroll_snap_type", Style(P::SCROLL_SNAP_TYPE)),
         ("style.scroll_snap_align", Style(P::SCROLL_SNAP_ALIGN)),
         ("style.aspect_ratio", Style(P::ASPECT_RATIO)),
+        ("style.safe_area", Style(P::SAFE_AREA)),
         ("style.stroke_width", Metadata),
         ("style.stroke_linecap", Metadata),
         ("style.stroke_linejoin", Metadata),
@@ -236,7 +250,6 @@ admission! {
         ("style.corner_shape", Metadata),
         ("style.position_area", Metadata),
         ("style.touch_action", Metadata),
-        ("style.transition", Metadata),
         ("style.grid_template_columns", Style(P::GRID_COLUMNS)),
         ("style.grid_column", Style(P::GRID_COLUMN)),
         ("style.grid_row", Style(P::GRID_ROW)),
@@ -245,6 +258,7 @@ admission! {
         ("style.align_content", Style(P::ALIGN_CONTENT)),
         ("style.flex_wrap", Style(P::WRAP)),
         ("style.align_self", Style(P::ALIGN_SELF)),
+        ("style.justify_items", Style(P::JUSTIFY_ITEMS)),
         ("style.align_items", Style(P::ALIGN)),
         ("style.padding_top", Style(P::PAD_TOP)),
         ("style.padding_right", Style(P::PAD_RIGHT)),
@@ -283,6 +297,7 @@ admission! {
         ("table.route_guards", Metadata),
         ("table.route_splits", Metadata),
         ("table.route_windows", Metadata),
+        ("table.route_inspectors", Metadata),
         ("command.openWindow", Metadata),
         ("route_params.kind.text", Metadata),
         ("route_params.kind.safe-uint", Metadata),
@@ -311,8 +326,16 @@ admission! {
         ("handlers.event.keycapture", Metadata),
         ("handlers.event.keyup", Metadata),
         ("handlers.event.scroll", Metadata),
+        ("handlers.event.scrollend", Metadata),
+        ("handlers.event.refresh", Metadata),
         ("handlers.event.hover", Metadata),
         ("handlers.event.contextmenu", Metadata),
+        ("handlers.event.dragstart", Metadata),
+        ("handlers.event.dragend", Metadata),
+        ("handlers.event.dragenter", Metadata),
+        ("handlers.event.dragover", Metadata),
+        ("handlers.event.dragleave", Metadata),
+        ("handlers.event.drop", Metadata),
         ("handlers.event.load", Metadata),
         ("handlers.event.message", Metadata),
         ("handlers.event.heightrelease", Metadata),
@@ -320,8 +343,10 @@ admission! {
         ("handlers.event.swipeleft", Metadata),
         ("handlers.event.swiperight", Metadata),
         ("handlers.event.transformrelease", Metadata),
+        ("handlers.event.transformgeometry", Metadata),
         ("handlers.event.dblclick", Metadata),
         ("handlers.event.longpress", Metadata),
+        ("handlers.event.keyboardgeometrychange", Metadata),
         ("handlers.event.panrelease", Metadata),
         ("command.showModal", Metadata),
         ("command.close", Metadata),
@@ -342,6 +367,12 @@ admission! {
         ContentVisibility,
         ContainIntrinsicHeight,
     }
+    // Literal none leaves a plain label unchanged. Literal user-select text
+    // selects a native paragraph or a group of passive labels on UIKit.
+    plain_text_none {
+        UserSelect,
+        OutlineStyle,
+    }
     // A call the guard of a style binding of two closed values may make: the style, and
     // the standard function. A panel shown by its route's top entry is such a binding
     // (`display=(e.id == top(nav).id ? "flex" : "none")`). The function reads nothing its
@@ -349,11 +380,27 @@ admission! {
     // A product holds the row only where its plan has such a guard, and the dynamic
     // loader holds it.
     guards {
+        (Display, Includes),
+        (Display, ToString),
+        (Animation, Includes),
+        (ExitAnimation, Includes),
+        (Display, IndexOf),
+        (Display, StartsWith),
+        (Display, EndsWith),
+        (Display, Trim),
+        (Display, IsEmpty),
         (Display, Top),
+        (Display, First),
+        (Display, Length),
         (TextColor, First),
         (TextColor, Includes),
+        (TextColor, Top),
         (BackgroundColor, First),
         (BackgroundColor, Includes),
+        (BackgroundColor, StartsWith),
+        (SymbolRendering, Includes),
+        (SymbolPalette, Includes),
+        (FontSize, Top),
         (FontWeight, First),
         (BorderWidthTop, First),
         (BorderWidthRight, First),
@@ -385,3 +432,6 @@ admission! {
     field_events {
     }
 }
+
+// This command changes layout in the action's own turn.
+const ROOT_FONT_COMMAND: &str = "setRootFontSize";

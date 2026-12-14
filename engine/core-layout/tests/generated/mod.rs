@@ -193,6 +193,12 @@ impl Probe {
 }
 
 impl LayoutDriver for Probe {
+    fn set_root_font(
+        &mut self,
+        body: exact_core::style_ir::BodyFont,
+    ) -> Result<bool, exact_core::CoreFault> {
+        self.inner.set_root_font(body)
+    }
     fn set_text_source(&mut self, source: &TextSource) {
         self.inner.set_text_source(source);
     }
@@ -306,7 +312,7 @@ impl LayoutDriver for Probe {
                     }
                     if let Some(last) = seen.borrow().frames.get(&delta.id) {
                         if stale && last.rect == delta.rect {
-                            delta.scroll = last.scroll;
+                            delta.interior = last.interior;
                         }
                     }
                     seen.borrow_mut().frames.insert(delta.id, delta);
@@ -691,7 +697,7 @@ pub fn published(
         let parent = parent.and_then(|p| ids.iter().position(|&id| id == Some(p)));
         // A box no frame was emitted for is as its row began: not laid out.
         let frame = seen.frames.get(&id).map_or_else(Default::default, |f| {
-            (f.rect, f.baseline, f.first_line, f.participates, f.scroll)
+            (f.rect, f.baseline, f.first_line, f.participates, f.interior)
         });
         let port = s.scroll_port(id).map(|p| {
             (

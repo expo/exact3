@@ -2,7 +2,7 @@
 //! signed release catalog (`LLP 1242` D5).
 use super::*;
 use crate::release::{signed_message, ReleaseHead};
-use crate::trust_publish;
+use crate::{trust_bridge, trust_publish};
 use exact_trust::FreshnessPolicy;
 use ring::rand::SystemRandom;
 use ring::signature::Ed25519KeyPair;
@@ -604,6 +604,16 @@ fn seeded_ordinary_update_check_ignores_catalog_and_enrolled_dir_lists_readonly(
     fs::write(&root_file, &root_bytes).unwrap();
     let by_file = list_releases_at(&origin, &root_file, true, true, now).unwrap();
     assert_eq!(by_file.releases, verified.releases);
+
+    let saved = canonical_app.join(".exact/trust-state.json");
+    let mut ahead: serde_json::Value = serde_json::from_slice(&trust_before).unwrap();
+    ahead["targets_seq_floor"] = 2.into();
+    let bytes = serde_json::to_vec(&ahead).unwrap();
+    fs::write(&saved, &bytes).unwrap();
+    let stale = list_releases_at(&origin, &canonical_app, false, true, now).unwrap_err();
+    assert_eq!(stale.code, "toolchain.trust-refused");
+    assert!(stale.reason.contains("TargetsRollback"), "{}", stale.reason);
+    assert_eq!(fs::read(saved).unwrap(), bytes);
 }
 
 #[test]

@@ -37,12 +37,20 @@ component Notes:
   mutation saved as shape Note refreshes list
   provide:
     list = list
+    listFailed = failed(list)
+    retryList = retryList
     title = title
+    detailFailed = failed(detail)
+    retryDetail = retryDetail
     saveFailed = failed(saved)
     open = open
     home = home
     edit = edit
     save = save
+  action retryList:
+    refresh list
+  action retryDetail:
+    refresh detail
   action home:
     nav = go(nav, path("notes"))
   action open(id: Id<Note, number>):
@@ -58,12 +66,22 @@ component Notes:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       outlet
 
+component ListReadError:
+  inject:
+    listFailed: bool
+    retryList: action
+  view:
+    if listFailed:
+      button press=retryList testId="retry-list":
+        text "Couldn’t load the notes list. Retry"
+
 component NotesList:
   inject:
     list: Note[]
     open: action
   view:
     column position="absolute" inset=0 testId="list":
+      ListReadError()
       for n in list key=n.id:
         button press=open(n.id) appearance="none" testId=`row-${formatId(n.id)}`:
           text n.title color="note.ink" testId=`title-${formatId(n.id)}`
@@ -71,11 +89,17 @@ component NotesList:
 component NoteDetail:
   inject:
     title: string
+    detailFailed: bool
+    retryDetail: action
     saveFailed: bool
     edit: action
     save: action
   view:
     column position="absolute" inset=0 gap=8:
+      ListReadError()
+      if detailFailed:
+        button press=retryDetail testId="retry-detail":
+          text "Couldn’t load this note. Retry"
       input value=title input=edit aria-label="Title" testId="title"
       button press=save testId="save":
         text "Save"
@@ -89,6 +113,7 @@ component NotFound:
     home: action
   view:
     column position="absolute" inset=0 gap=8 testId="not-found":
+      ListReadError()
       h1 "Page not found" testId = "not-found-title"
       text `There is no page at ${url}.` testId="not-found-message"
       button press=home testId="not-found-home":

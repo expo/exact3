@@ -143,8 +143,21 @@ fn leaves(
         let path = format!("{prefix}{}", field.name);
         let offset = format!("{prior}Scene{}.OFFSET_{}", layout.name, constant(&field.name));
         if let Some(nested) = layouts.iter().find(|r| r.name == field.ty) {
-            leaves(layouts, nested, &format!("{path}."), &format!("{offset} + "), visit);
+            if field.count == 1 {
+                leaves(layouts, nested, &format!("{path}."), &format!("{offset} + "), visit);
+            } else {
+                for i in 0..field.count {
+                    leaves(
+                        layouts,
+                        nested,
+                        &format!("{path}_{i}."),
+                        &format!("{offset} + {} + ", i * nested.size),
+                        visit,
+                    );
+                }
+            }
         } else {
+            assert_eq!(field.count, 1, "repeat requires a nested record");
             let method = kotlin_field(&path.replace('.', "_"));
             visit(&path, &method, field.ty, &offset);
         }

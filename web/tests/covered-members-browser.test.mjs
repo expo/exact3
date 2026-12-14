@@ -22,8 +22,8 @@ function instrument(source, eager, detail, perVisit) {
     const check = 'if(shapeSameInputs(inputs,old.memberInputs.slice(old.memberInputs.length-inputs.length))){cacheMembership(old,inputs);return old;}';
     source = once(source, check, '');
   }
-  const visit = flat ? 'const id=JSON.stringify(key(v,site)),ordinal=' : 'const id=JSON.stringify(key(v)),ordinal=';
-  source = once(source, visit, 'if(covered)coveredVisits++;' + visit);
+  const visit = flat ? 'JSON.stringify(key(v,site))' : 'JSON.stringify(key(v))';
+  source = once(source, visit, '(covered&&coveredVisits++,' + visit + ')');
   if (detail) {
     const emit = "return emit(v,id+':'+ordinal";
     source = once(source, emit, "if(covered&&id==='-1')coveredDetail++;" + emit);
@@ -54,7 +54,7 @@ function excessVisits(readings) {
 }
 
 describe('covered collection membership', () => {
-  let temp, browser, server, served, rows, requests, delayed, requestSite;
+  let temp, browser, server, served, rows, requests, delayed, requestSite, chunks;
   beforeAll(async () => {
     if (!process.env.EXACT_TURN_CASES) {
       temp = mkdtempSync(join(tmpdir(), 'exact-covered-'));
@@ -66,12 +66,9 @@ describe('covered collection membership', () => {
     }
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const path = new URL(req.url).pathname;
+      if (chunks.has(path)) return new Response(chunks.get(path), { headers: { 'content-type': 'text/javascript' } });
       if (requestSite) {
-        const { root, seed, probe } = requestSite;
-        if (path.startsWith('/regions/')) {
-          const js = await Bun.file(join(root, path)).text();
-          return new Response(js.startsWith('(function(r,regionState,') ? probe(js) : seed ? seed(js) : js);
-        }
+        const { root, probe } = requestSite;
         const table = await Bun.file(join(root, 'routes.json')).json();
         return new Response(probe(await Bun.file(join(root, documentFor(table, path).document)).text()),
           { headers: { 'content-type': 'text/html' } });
@@ -103,12 +100,31 @@ describe('covered collection membership', () => {
     const withChunks = fixture.startsWith('member-request');
     const replacing = fixture === 'member-replace';
     const hasResource = fixture === 'member-selector-array' || !selector && !owned && !withChunks && !replacing && !fixture.startsWith('member-gates');
-    requestSite = withChunks ? { root: join(temp ?? process.env.EXACT_TURN_CASES, name), seed: requestSeed, probe: source => kernelSeed(counted && source.includes('function scopeCovered(') ? instrument(source, eager, false, perVisit) : source) } : null;
-    served = readFileSync(join(temp ?? process.env.EXACT_TURN_CASES, name + '.html'), 'utf8');
+    const root = join(temp ?? process.env.EXACT_TURN_CASES, name);
+    served = readFileSync(root + '.html', 'utf8');
     if (hasResource) served = once(served, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
     const shared = /^member-(?:draft-)?(shared|routed|deep-|leaf)/.test(fixture);
-    if (counted && !withChunks) served = instrument(served, eager, shared, perVisit);
-    served = mutate(served);
+    const probe = source => mutate(counted ? instrument(source, eager, shared, perVisit) : source);
+    const map = served.match(/<script type="importmap">(.*?)<\/script>/s);
+    const entries = map ? Object.entries(JSON.parse(map[1]).integrity) : [];
+    const sri = source => 'sha256-' + Bun.CryptoHasher.hash('sha256', source, 'base64url');
+    const originals = entries.map(([path, digest]) => {
+      const source = readFileSync(join(root, path), 'utf8');
+      expect(sri(source)).toBe(digest);
+      return source;
+    });
+    // Selectors can put the reader and its name table in separate modules.
+    const changed = withChunks ? originals.map(js => js.includes('function scopeCovered(')
+      ? kernelSeed(probe(js)) : requestSeed ? requestSeed(js) : js)
+      : entries.length ? probe(originals.join('\0')).split('\0') : [];
+    chunks = new Map(entries.map(([path], i) => [path, changed[i]]));
+    const documentProbe = html => {
+      if (!map) return kernelSeed(probe(html));
+      for (const [path, digest] of entries) html = html.replace(digest, sri(chunks.get(path)));
+      return html;
+    };
+    requestSite = withChunks ? { root, probe: documentProbe } : null;
+    if (!withChunks) served = documentProbe(served);
     const { targetId, sessionId } = await browser.page();
     const send = (method, params = {}) => browser.cdp.send(method, params, sessionId);
     const started = new Map(), aborted = [];
@@ -146,7 +162,8 @@ describe('covered collection membership', () => {
       const loaded = hasResource ? `get('loaded')?.textContent==='${size}'` : 'true';
       const ready = replacing ? "get('open')?.onclick" : withChunks ? "get('detail')" : selector ? "get('increment')?.onclick" : owned ? "get('first')?.onclick"
         : shared ? "get('collection')?.onclick" : `get('row-${first}')?.onclick`;
-      await fixtureReady({ evaluate }, name, `${loaded} && !!(${ready})`);
+      await fixtureReady({ evaluate }, name, `document.readyState==='complete' && ${loaded} && !!(${ready})`);
+      if (withChunks && map) await evaluate('import(regionPress).then(()=>{})');
       if (shared) {
         const selector = '[data-testid="home-list"]';
         const coldHome = await evaluate(`new DOMParser().parseFromString(${JSON.stringify(served)},'text/html')
@@ -155,7 +172,7 @@ describe('covered collection membership', () => {
       }
       expect(requests).toBe(hasResource ? 1 : 0);
       const result = await run(evaluate, send, aborted);
-      expect(await evaluate('errors')).toEqual(requestSeed ? ['Uncaught ReferenceError: routeMemberTable0 is not defined'] : []);
+      expect(await evaluate('errors')).toEqual([]);
       return result;
     } finally {
       delayed?.reply.resolve();
@@ -401,23 +418,25 @@ describe('covered collection membership', () => {
   test('release request chunks refuse a kernel that stays in early mode', async () => {
     let seeded = 0;
     // The probe also passes each document; only the kernel carries the anchor.
-    const seed = js => js.startsWith('(function(r,regionState,')
+    const seed = js => js.includes('function scopeCovered(')
       ? (seeded++, once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);')) : js;
     await expect(gateFlip('release', 'member-request', seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
     expect(seeded).toBeGreaterThan(0);
   }, 30000);
 
-  test('release request chunks refuse a missing local name table seed', async () => {
+  test('release request chunks fall back to cold Home without the local name table', async () => {
     const declaration = 'const routeMemberTable0={__proto__:null,["detail"]:0,["home"]:0};';
     let removed = 0;
     await page('release', 0, async evaluate => {
-      await evaluate("click('home')");
-      await fixtureReady({ evaluate }, 'missing local name table', "errors.length>0 || location.pathname==='/home'");
-      expect(await evaluate('location.pathname')).toBe('/');
+      await evaluate("globalThis.initialPage=true;click('increment');click('home')");
+      await fixtureReady({ evaluate }, 'cold Home fallback', "!globalThis.initialPage && location.pathname==='/home' && get('route')?.textContent==='home'");
+      expect(await evaluate('sessionStorage.coldReason')).toBe('ReferenceError: routeMemberTable0 is not defined');
+      expect(await evaluate("get('count').textContent")).toBe('0');
     }, {
       fixture: 'member-request-group',
       requestSeed: js => {
-        if (!js.includes(declaration)) return js;
+        if (!js.includes(declaration)) return js.replace('if(loaded)regionFallback(e,error);',
+          'sessionStorage.coldReason=String(error);if(loaded)regionFallback(e,error);');
         removed++;
         return once(js, declaration, '');
       },
@@ -426,21 +445,22 @@ describe('covered collection membership', () => {
   }, 30000);
 
   for (const mode of modes) {
-    test(mode + ' member vectors replace a visible visit in place', async () => {
+    test(mode + ' member vectors replace a different entity with a fresh visit in place', async () => {
       await page(mode, 0, async evaluate => {
         await evaluate("click('open')");
-        const id = await evaluate("get('current').textContent");
+        const [id, entry] = await evaluate("[get('current').textContent,navigation.currentEntry.key]");
         expect(id).not.toBe('0');
         expect(await evaluate("[location.pathname,!!get('first-row'),!!get('second-row')]"))
           .toEqual(['/first', true, false]);
         await evaluate("click('swap')");
+        expect(await evaluate('navigation.currentEntry.key')).toBe(entry);
         const replaced = await evaluate("[location.pathname,get('current').textContent,!!get('first-row'),!!get('second-row')]");
         await evaluate("click('cover')");
         expect(await evaluate("location.pathname")).toBe('/away');
         await evaluate("click('uncover')");
         const uncovered = await evaluate("[location.pathname,get('current').textContent,!!get('first-row'),!!get('second-row')]");
         console.info('REPLACE_VECTORS=' + JSON.stringify({ mode, replaced, uncovered }));
-        expect(replaced).toEqual(['/second', id, false, true]);
+        expect(replaced).toEqual(['/second', String(Number(id) + 1), false, true]);
         expect(uncovered).toEqual(replaced);
       }, { fixture: 'member-replace' });
     });
@@ -729,7 +749,8 @@ describe('covered collection membership', () => {
 
   test('retaining a pruned viewport cache restores the stale draft', async () => {
     const readings = await retirementReadings((source, kind) => kind === 'window'
-      ? once(source, 'if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}', '')
+      ? once(source, "next.entries.delete('b|'+id);if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}",
+        "if(!viewportRegions.has(id))next.entries.delete('b|'+id);")
       : source);
     console.info('COVERED_VIEWPORT_CACHE_SEED=' + JSON.stringify(readings));
     expect(readings.map(({ drafts }) => drafts)).toEqual(modes.flatMap(() => [['edited0', 'edited7'], ['edited0', '']]));
@@ -923,7 +944,7 @@ describe('covered collection membership', () => {
   function countNameTests(source, seed) {
     const calling = 'const inputs=version(site,key,true);if(';
     source = once(source, calling, 'const inputs=compareNames(()=>version(site,key,true));if(');
-    const grouped = [...source.matchAll(/(items\[\d+\]\[1\]) in (j\d+)(?=\?m\?)/g)];
+    const grouped = [...source.matchAll(/(items\[\d+\]\[1\]) in (?:\$c\.)?(j\d+)(?=\?m\?)/g)];
     if (grouped.length) {
       expect(grouped).toHaveLength(1);
       const [[guard, entry, table]] = grouped;

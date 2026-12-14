@@ -50,6 +50,47 @@ pub enum UnsentKind {
     Invalid,
 }
 
+/// A contact reserves its terminal transition when its opening sample is accepted.
+#[cfg(exact_game_two_contacts)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactEdge {
+    Begin,
+    Sample,
+    End,
+}
+
+#[cfg(exact_game_two_contacts)]
+#[derive(Clone, Copy, Default)]
+struct ContactSlots {
+    held: u8,
+    hidden: bool,
+    suspended: bool,
+}
+
+#[cfg(exact_game_two_contacts)]
+impl ContactSlots {
+    fn available(self) -> bool {
+        !self.hidden && !self.suspended
+    }
+
+    fn release_slots(self) -> usize {
+        self.held.count_ones() as usize
+    }
+
+    fn after<E>(mut self, notice: &Notice<E>) -> Self {
+        match notice {
+            Notice::Visibility(shown, _) => self.hidden = !shown,
+            Notice::Active(active, _) => self.suspended = !active,
+            Notice::Input(Posted::Focus { focused: false, .. }) => self.held = 0,
+            _ => return self,
+        }
+        if !self.available() {
+            self.held = 0;
+        }
+        self
+    }
+}
+
 /// The caller still owns a value whose post was refused.
 #[derive(Debug)]
 pub struct Unsent<T> {
@@ -104,6 +145,8 @@ pub struct Handle<E, W> {
     windows: Arc<Mutex<Windows<W>>>,
     // A window callback remembers how many ordinary notices preceded it.
     published: u64,
+    #[cfg(exact_game_two_contacts)]
+    contacts: ContactSlots,
     focused: bool,
     front: usize,
 }
@@ -141,6 +184,8 @@ fn endpoints<E, W>(shared: Shared) -> (Handle<E, W>, Notices<E, W>) {
             size: None,
             windows: windows.clone(),
             published: 0,
+            #[cfg(exact_game_two_contacts)]
+            contacts: ContactSlots::default(),
             focused: true,
             front: 1,
         },
@@ -201,7 +246,14 @@ impl<E, W> Handle<E, W> {
                 "mount ended; open another mount",
             ));
         };
-        if !reserved && self.shared.pending.load(SeqCst) >= NORMAL {
+        let limit = NORMAL;
+        #[cfg(exact_game_two_contacts)]
+        let contacts = self.contacts.after(&n);
+        // Hiding or interrupting the world ends its contacts. That notice can
+        // use the space reserved for their ends, even when the mailbox is full.
+        #[cfg(exact_game_two_contacts)]
+        let limit = limit - contacts.release_slots();
+        if !reserved && self.shared.pending.load(SeqCst) >= limit {
             return Err(refused(
                 n,
                 UnsentKind::Capacity,
@@ -211,6 +263,10 @@ impl<E, W> Handle<E, W> {
         self.shared.pending.fetch_add(1, SeqCst);
         match tx.try_send(n) {
             Ok(()) => {
+                #[cfg(exact_game_two_contacts)]
+                {
+                    self.contacts = contacts;
+                }
                 self.published += 1;
                 self.shared.wake.signal();
                 Ok(())
@@ -230,6 +286,49 @@ impl<E, W> Handle<E, W> {
             }
         }
     }
+    /// Reserve a terminal event at down, across device samples and other producers.
+    /// The caller retains ownership of any transition that fails to enter the queue.
+    #[cfg(exact_game_two_contacts)]
+    pub fn contact_input(
+        &mut self,
+        at: HostTime,
+        event: E,
+        slot: u8,
+        edge: ContactEdge,
+    ) -> Result<(), Unsent<Posted<E>>> {
+        let value = Posted::Device { at, event };
+        if slot > 1 || !self.focused || !self.contacts.available() {
+            return Err(Unsent {
+                value,
+                kind: UnsentKind::Invalid,
+                why: Refusal(
+                    "send a contact in slot 0 or 1 while the world is visible, active and focused"
+                        .into(),
+                ),
+            });
+        }
+        let bit = 1u8 << slot;
+        let held = self.contacts.held & bit != 0;
+        if held == (edge == ContactEdge::Begin) {
+            return Err(Unsent {
+                value,
+                kind: UnsentKind::Invalid,
+                why: Refusal("a held input starts once and ends in its own slot".into()),
+            });
+        }
+        let before = self.contacts.held;
+        match edge {
+            ContactEdge::Begin => self.contacts.held |= bit,
+            ContactEdge::End => self.contacts.held &= !bit,
+            ContactEdge::Sample => {}
+        }
+        let result = self.input(value);
+        if result.is_err() {
+            self.contacts.held = before;
+        }
+        result
+    }
+
     /// Reserve world occupancy and marked text bytes. Focus loss also has a crossing slot.
     pub fn input(&mut self, value: Posted<E>) -> Result<(), Unsent<Posted<E>>> {
         let (_, bytes) = value.charge();
@@ -239,6 +338,9 @@ impl<E, W> Handle<E, W> {
             return Ok(());
         }
         let stage = s.stage.load(SeqCst);
+        let limit = MAX_INPUTS;
+        #[cfg(exact_game_two_contacts)]
+        let limit = limit - self.contacts.release_slots();
         let why = if s.ended() || self.tx.is_none() {
             Some((UnsentKind::Closed, "mount ended; open another mount"))
         } else if stage != READY {
@@ -246,7 +348,7 @@ impl<E, W> Handle<E, W> {
                 UnsentKind::NotReady,
                 "wait for a ready mount before posting input",
             ))
-        } else if s.entries.load(SeqCst) >= MAX_INPUTS + usize::from(loss) {
+        } else if s.entries.load(SeqCst) >= if loss { MAX_INPUTS + 1 } else { limit } {
             Some((UnsentKind::Capacity, "input queue full; retry after a tick"))
         } else if bytes > MAX_POST_BYTES.saturating_sub(s.bytes.load(SeqCst)) {
             Some((

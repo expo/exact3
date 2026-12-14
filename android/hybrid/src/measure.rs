@@ -1,6 +1,6 @@
 //! Android Tier-1 styled text measurement trait, session-local cache, and fallback double (`P12`).
 use exact_engine_api::{Measurement, Metrics, StyledPlatform};
-use exact_scene::text::AxisOffer;
+use exact_scene::text::{AxisOffer, ResolvedStyle};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -39,6 +39,26 @@ pub trait AndroidMeasure: 'static {
             font_weight,
             line_height,
             tabular_nums,
+            max_width,
+        )
+    }
+
+    /// The on-device measurer uses every run. Hostless adapters keep their single-style fallback.
+    fn measure_paragraph(
+        &self,
+        text: &str,
+        style: ResolvedStyle,
+        _runs: &[u8],
+        max_width: f32,
+    ) -> Metrics {
+        self.measure_styled(
+            text,
+            style.font_size,
+            style.font_weight,
+            style.font_family,
+            style.font_style as u8 != 0,
+            style.line_height.unwrap_or(0.0),
+            style.font_variant_numeric & 1 != 0,
             max_width,
         )
     }
@@ -87,6 +107,8 @@ impl AndroidMeasure for FixedMeasure {
 #[derive(Hash, PartialEq, Eq)]
 struct MeasureKey {
     text: String,
+    #[cfg(any(feature = "inline-text", not(exact_native)))]
+    runs: Vec<u8>,
     size_bits: u32,
     weight: u16,
     family: u16,
@@ -112,17 +134,31 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        let mut combined = String::new();
-        for run in r.runs {
-            combined.push_str(&run.text);
-        }
-        let style = r.runs.first().map_or(r.paragraph.strut, |run| run.style);
-        let font_size = style.font_size;
-        let font_weight = style.font_weight;
-        let font_family = style.font_family;
-        let italic = style.font_style as u8 != 0;
-        let line_height = style.line_height.unwrap_or(0.0);
-        let tabular = u32::from(style.font_variant_numeric) & 1 != 0;
+        let mut runs = Vec::new();
+        let (combined, style) =
+            if cfg!(any(feature = "inline-text", not(exact_native))) && r.runs.len() > 1 {
+                let mut combined = String::new();
+                let mut end = 0u32;
+                for run in r.runs {
+                    combined.push_str(&run.text);
+                    // Android spans index UTF-16 code units. The same bytes key the cache
+                    // and reach TextMeasurer, so changing a later run invalidates the measure.
+                    end += run.text.encode_utf16().count() as u32;
+                    let style = run.style;
+                    runs.extend_from_slice(&end.to_le_bytes());
+                    runs.extend_from_slice(&style.font_size.to_le_bytes());
+                    runs.extend_from_slice(&style.font_weight.to_le_bytes());
+                    runs.extend_from_slice(&style.font_family.to_le_bytes());
+                    runs.push(style.font_style as u8);
+                    runs.push(style.font_variant_numeric & 1);
+                }
+                (combined, r.paragraph.strut)
+            } else {
+                r.runs.first().map_or_else(
+                    || (String::new(), r.paragraph.strut),
+                    |run| (run.text.to_string(), run.style),
+                )
+            };
         let max_width = match r.width {
             AxisOffer::Definite(w) => w,
             AxisOffer::MinContent => 0.0,
@@ -130,27 +166,26 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
         };
         let key = MeasureKey {
             text: combined,
-            size_bits: font_size.to_bits(),
-            weight: font_weight,
-            family: font_family,
-            italic,
-            line_bits: line_height.to_bits(),
-            tabular,
+            #[cfg(any(feature = "inline-text", not(exact_native)))]
+            runs,
+            size_bits: style.font_size.to_bits(),
+            weight: style.font_weight,
+            family: style.font_family,
+            italic: style.font_style as u8 != 0,
+            line_bits: style.line_height.unwrap_or(0.0).to_bits(),
+            tabular: style.font_variant_numeric & 1 != 0,
             width_bits: max_width.to_bits(),
         };
         if let Some(&cached) = self.cache.borrow().get(&key) {
             return cached;
         }
-        let metrics = self.inner.measure_styled(
-            &key.text,
-            font_size,
-            font_weight,
-            font_family,
-            italic,
-            line_height,
-            tabular,
-            max_width,
-        );
+        #[cfg(any(feature = "inline-text", not(exact_native)))]
+        let runs = key.runs.as_slice();
+        #[cfg(all(not(feature = "inline-text"), exact_native))]
+        let runs = runs.as_slice();
+        let metrics = self
+            .inner
+            .measure_paragraph(&key.text, style, runs, max_width);
         let mut map = self.cache.borrow_mut();
         if map.len() >= MEASURE_CACHE_CAP {
             map.clear();

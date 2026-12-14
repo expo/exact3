@@ -31,41 +31,16 @@ impl Gpu {
             slot.key,
         );
         let mut entries = vec![storage(0, Stages::VertexFragment)];
-        let mut textures = Vec::new();
-        for (binding, size, rgba) in &registered.textures {
-            let (texture, view) = self.make_texture(
-                w,
-                *size,
-                Format::Rgba8Unorm,
-                TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
-            );
-            let region = Rect {
-                x: 0,
-                y: 0,
-                width: size[0],
-                height: size[1],
-            };
-            let bytes = w.arena(rgba);
-            w.written += rgba.len() as u64;
-            w.push(Command::WriteTexture(
-                texture,
-                region,
-                bytes,
-                size[0] * 4,
-                0,
-            ));
-            entries.push(BindingLayout {
-                binding: *binding,
-                visibility: Stages::Fragment,
-                kind: BindingKind::Texture,
-            });
-            textures.push((*binding, texture, view));
+        let mut textures = Vec::with_capacity(registered.textures.len() + registered.arrays.len());
+        for image in &registered.textures {
+            let (texture, view) = (image.make)(self, w, image);
+            bind_fragment(&mut entries, image.binding, BindingKind::Texture);
+            textures.push((image.binding, texture, view));
         }
-        let arrays = match registered.layers {
-            Some(hooks) => (hooks.make)(self, w, registered, &mut entries, &mut textures),
-            None => Vec::new(),
-        };
-        let mut samplers = Vec::new();
+        if let Some(hooks) = registered.layers {
+            (hooks.make)(self, w, registered, &mut entries, &mut textures);
+        }
+        let mut samplers = Vec::with_capacity(registered.samplers.len());
         for (binding, desc, anisotropy) in &registered.samplers {
             let binding = *binding;
             let sampler = self.handle();
@@ -78,37 +53,33 @@ impl Gpu {
             } else {
                 w.push(Command::CreateSampler(sampler, desc.clone()));
             }
-            entries.push(BindingLayout {
-                binding,
-                visibility: Stages::Fragment,
-                kind: match desc.compare {
-                    Some(_) => BindingKind::ComparisonSampler,
-                    None => BindingKind::Sampler,
-                },
-            });
+            let kind = match desc.compare {
+                Some(_) => BindingKind::ComparisonSampler,
+                None => BindingKind::Sampler,
+            };
+            bind_fragment(&mut entries, binding, kind);
             samplers.push((binding, sampler));
         }
         if let Some(pixel) = pixel {
             pixel.make_uniform(self, w, i, &mut entries);
         }
-        let mut geometry = Vec::new();
+        let mut geometry = Vec::with_capacity(registered.geometry.len());
         for registered in &mut registered.geometry {
-            // A buffer made again is written whole.
-            if let Some(arrival) = &registered.arrival {
-                arrival.replay(&mut registered.vertices, registered.indices.as_mut());
-            } else {
-                registered.vertices.mark_all();
-                if let Some(indices) = &mut registered.indices {
-                    indices.mark_all();
-                }
-            }
-            let mut buffer = |mirror: &mut Mirror, usage| {
-                let size = mirror.len() as u64 * mirror.stride() as u64;
+            let mut buffer = |mirror: &mut Mirror, usage, which: usize| {
+                mirror.replay(registered.arrival.as_ref().map(|a| &a[which]));
+                let size = mirror.byte_len();
                 (self.buffer(w, size, usage), size)
             };
-            let vertices = buffer(&mut registered.vertices, BufferUsage::VERTEX);
-            let indices = registered.indices.as_mut();
-            geometry.push((vertices, indices.map(|i| buffer(i, BufferUsage::INDEX))));
+            let vertices = buffer(&mut registered.vertices, BufferUsage::VERTEX, 0);
+            let indices = registered.indices.as_mut().map(|m| {
+                let (handle, _) = buffer(m, BufferUsage::INDEX, 1);
+                let elements = u64::from(registered.elements);
+                match m.stride() {
+                    2 => (handle, IndexFormat::Uint16, elements * 2),
+                    _ => (handle, IndexFormat::Uint32, elements * 4),
+                }
+            });
+            geometry.push((vertices, indices));
         }
         let extra = registered
             .buffers
@@ -130,14 +101,11 @@ impl Gpu {
                 let (inputs, sampling) = (self.handle(), self.handle());
                 let mut sample_entries = Vec::with_capacity(pipeline.samples.len());
                 for &(binding, _, kind) in &pipeline.samples {
-                    sample_entries.push(BindingLayout {
-                        binding,
-                        visibility: Stages::Fragment,
-                        kind: match kind {
-                            Sampled::Color => BindingKind::Texture,
-                            Sampled::Depth => BindingKind::DepthTexture,
-                        },
-                    });
+                    let kind = match kind {
+                        Sampled::Color => BindingKind::Texture,
+                        Sampled::Depth => BindingKind::DepthTexture,
+                    };
+                    bind_fragment(&mut sample_entries, binding, kind);
                 }
                 if MULTI {
                     if let Some(binding) = step.filter_binding {
@@ -155,11 +123,7 @@ impl Gpu {
                             ));
                             sampler
                         });
-                        sample_entries.push(BindingLayout {
-                            binding,
-                            visibility: Stages::Fragment,
-                            kind: BindingKind::Sampler,
-                        });
+                        bind_fragment(&mut sample_entries, binding, BindingKind::Sampler);
                     }
                 }
                 w.push(Command::CreateBindGroupLayout(inputs, sample_entries));
@@ -193,7 +157,6 @@ impl Gpu {
             layout,
             pipelines,
             textures,
-            arrays,
             samplers,
             input_sampler,
             geometry,
@@ -207,7 +170,7 @@ impl Gpu {
     fn pipeline_samples(&self, registered: &Registered, pipeline: &Pipeline) -> SampleCount {
         if pipeline.role == Role::DepthOnly
             || registered.name == "post"
-            || (self.has_lit_post && !pipeline.linear)
+            || (!Self::NO_POST && self.has_lit_post && !pipeline.linear)
         {
             SampleCount::One
         } else {
@@ -308,35 +271,28 @@ impl Gpu {
         color_only: bool,
         samples: SampleCount,
     ) -> PipelineDesc {
-        let over = BlendComponent {
-            src: BlendFactor::SrcAlpha,
-            dst: BlendFactor::OneMinusSrcAlpha,
+        use BlendFactor::{One, OneMinusSrcAlpha, SrcAlpha, Zero};
+        let add = |src, dst| BlendComponent {
+            src,
+            dst,
             operation: BlendOp::Add,
         };
-        let alpha = BlendComponent {
-            src: BlendFactor::One,
-            ..over.clone()
-        };
         let blend = match pipeline.blend {
-            Blend::Alpha if !self.fault(RenderFault::BlendIgnored) => {
-                Some(BlendState { color: over, alpha })
-            }
-            Blend::Add if !self.fault(RenderFault::BlendIgnored) => Some(BlendState {
-                color: BlendComponent {
-                    src: BlendFactor::SrcAlpha,
-                    dst: BlendFactor::One,
-                    operation: BlendOp::Add,
-                },
-                alpha: BlendComponent {
-                    src: if self.fault(RenderFault::AddAlphaChanges) {
-                        BlendFactor::One
-                    } else {
-                        BlendFactor::Zero
-                    },
-                    dst: BlendFactor::One,
-                    operation: BlendOp::Add,
-                },
+            Blend::Alpha if !self.fault(RenderFault::BlendIgnored) => Some(BlendState {
+                color: add(SrcAlpha, OneMinusSrcAlpha),
+                alpha: add(One, OneMinusSrcAlpha),
             }),
+            Blend::Add if !self.fault(RenderFault::BlendIgnored) => {
+                let src = if self.fault(RenderFault::AddAlphaChanges) {
+                    One
+                } else {
+                    Zero
+                };
+                Some(BlendState {
+                    color: add(SrcAlpha, One),
+                    alpha: add(src, One),
+                })
+            }
             _ => None,
         };
         let targets = match pipeline.role {
@@ -395,11 +351,7 @@ impl Gpu {
             topology: Topology::TriangleList,
             strip_index: None,
             samples,
-            cull: if pipeline.cull_back {
-                Cull::Back
-            } else {
-                Cull::None
-            },
+            cull: pipeline.cull_mode(),
             front: FrontFace::Ccw,
         }
     }
@@ -421,13 +373,25 @@ impl Gpu {
             let row = self.lazy.get_mut(i);
             row.and_then(|row| row.get_mut(p as usize)?.take())
         };
-        let Some((layout, shader, color_only)) = pending else {
+        let Some(pending) = pending else {
             return;
         };
         self.lazy_left -= 1;
+        self.write_pipeline(w, i, p as usize, slot, pending);
+    }
+
+    fn write_pipeline(
+        &self,
+        w: &mut Writer,
+        i: usize,
+        p: usize,
+        slot: &Slot,
+        (layout, shader, color_only): PendingPipeline,
+    ) {
+        let pipeline = &slot.registered.pipelines[p];
         let samples = self.pipeline_samples(&slot.registered, pipeline);
         let desc = self.describe(w, pipeline, layout, shader, color_only, samples);
-        let handle = self.made[i].pipelines[p as usize].handle;
+        let handle = self.made[i].pipelines[p].handle;
         w.push(Command::CreateRenderPipeline(handle, desc));
     }
 
@@ -448,6 +412,34 @@ impl Gpu {
             }
         }
         None
+    }
+}
+
+impl crate::Renderer {
+    /// Describes pending default pipelines for one producer after its resources
+    /// have been made. The preferred vertex entry comes first. These commands
+    /// are hints only. Never submit them as a frame or publish their handles.
+    pub fn pipeline_hints(&self, producer: &str, first: &str) -> Frame {
+        let mut w = Writer::default();
+        for (i, row) in self.gpu.lazy.iter().enumerate() {
+            let slot = &self.slots[i];
+            if slot.registered.name != producer {
+                continue;
+            }
+            for priority in [true, false] {
+                for (p, pending) in row.iter().enumerate() {
+                    if let Some(pending) = pending {
+                        if (slot.registered.pipelines[p].vertex == first) == priority {
+                            self.gpu.write_pipeline(&mut w, i, p, slot, *pending);
+                        }
+                    }
+                }
+            }
+        }
+        Frame {
+            commands: w.commands,
+            bytes: w.bytes,
+        }
     }
 }
 

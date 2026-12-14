@@ -266,11 +266,10 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       }
       if scheme == "https" { return true }
       if allowArbitraryLoads { return true }
-      // Foundation can retain the brackets around an IPv6 literal
-      if host == "[::1]" { return true }
+      if authority.hasPrefix("[") { return host == "[::1]" || host == "::1" }
       var normalized = host.lowercased()
       while normalized.last == "." { normalized.removeLast() }
-      return normalized == "localhost" || normalized == "127.0.0.1" || normalized == "::1"
+      return normalized == "localhost" || normalized == "127.0.0.1"
     }
     private static func decodeExls(
       _ data: Data, planData: Data? = nil

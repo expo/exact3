@@ -1,0 +1,19 @@
+check = "cargo test -p exact-android --test defect_pointer_occlusion -- --include-ignored --nocapture"
+hourly_seconds = 25.0
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+platform = "macos"
+
+package = "exact-android"
+builds = "Compile the Android canvas and its three hit-test mutations for the JVM."
+requires = [
+    "command -v java",
+    'test -f "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/platforms/android-36/android.jar"',
+    'command -v "${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}" || command -v kotlinc',
+]
+
+paths = ["android/hybrid"]
+
+reason = "Replay session updates in the Android canvas. Refuse hits through an opaque cover, beyond a viewport or on a covered route."

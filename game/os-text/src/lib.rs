@@ -13,12 +13,10 @@
 #![deny(unsafe_code)]
 
 #[cfg(target_vendor = "apple")]
-#[allow(unsafe_code)]
 mod apple_ffi;
 pub mod decode;
 pub mod fallback;
-#[cfg(target_arch = "wasm32")]
-#[allow(unsafe_code)]
+#[cfg(any(test, target_arch = "wasm32"))]
 pub mod wasm_ffi;
 
 use decode::{decode_rasterized_glyph, decode_shaped_line, GLYPH_FLAG_COLOR};

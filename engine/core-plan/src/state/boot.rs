@@ -66,8 +66,10 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         let admission = crate::inspect_selected::<DATA, SELECT>(
             &plan,
             links.lookup::<SELECT>(),
+            crate::AdmissionHost::CURRENT,
             &mut Default::default(),
             links,
+            |_, _| {},
         )?;
         crate::require_supported::<SELECT>(&admission)?;
         Ok(Self {
@@ -154,7 +156,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         host_facts: Option<exact_core_data::host_facts::HostFacts>,
         kept_seed: Option<&exact_core_data::kept::KeptImage>,
     ) -> Result<Session<DATA, SELECT>, String> {
-        mount::boot_admitted(
+        mount::boot_admitted::<DATA, SELECT, false>(
             &self.plan,
             self.links,
             &self.used,
@@ -166,6 +168,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             split_geom,
             host_facts,
             kept_seed,
+            None,
         )
     }
 }

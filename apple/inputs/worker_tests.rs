@@ -26,6 +26,25 @@ unsafe extern "C" fn measure_fixed(
     };
 }
 
+#[test]
+fn quiet_key_completion_only_wakes_a_registered_waiter() {
+    let mut keys = mac::KeyCompletion::default();
+    assert!(!keys.finish(1));
+    assert!(!keys.needs_wake(1));
+
+    assert!(keys.needs_wake(2));
+    assert!(keys.finish(2));
+    // A third key cannot pass the pending AppKit callback.
+    assert!(keys.needs_wake(2));
+
+    // A canceled request may complete while a new window turn has a waiter.
+    assert!(keys.needs_wake(3));
+    assert!(!keys.finish(2));
+    assert!(keys.finish(3));
+    assert!(!keys.finish(4));
+    assert!(!keys.needs_wake(4));
+}
+
 struct WakeFlag {
     count: Mutex<usize>,
     cv: Condvar,
@@ -75,26 +94,89 @@ unsafe fn attach_wake(session: *mut c_void) -> Arc<WakeFlag> {
     flag
 }
 
-unsafe fn wait_revision(session: *mut c_void, wake: &WakeFlag) -> Box<Revision> {
+unsafe fn take_unsettled(session: *mut c_void, wake: &WakeFlag) -> Box<Revision> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let prev = *wake.count.lock().unwrap();
         let raw = exact_worker_take(session);
         if !raw.is_null() {
-            let rev = Box::from_raw(raw.cast::<Revision>());
-            let ack = Acknowledgement {
-                session: rev.header.session,
-                revision: rev.header.revision,
-                generation: rev.header.generation,
-            };
-            assert!(exact_worker_acknowledge(session, &ack));
-            return rev;
+            return Box::from_raw(raw.cast::<Revision>());
         }
         assert!(
             Instant::now() < deadline,
             "timed out waiting for worker revision"
         );
         wake.wait_for_increment(prev, Duration::from_millis(50));
+    }
+}
+
+fn receipt(rev: &Revision) -> Acknowledgement {
+    let h = &rev.header;
+    Acknowledgement::new(h.session, h.revision, h.generation)
+}
+
+unsafe fn wait_revision(session: *mut c_void, wake: &WakeFlag) -> Box<Revision> {
+    let rev = take_unsettled(session, wake);
+    assert!(exact_worker_acknowledge(session, &receipt(&rev)));
+    rev
+}
+
+#[test]
+fn refusing_a_whole_frame_waits_for_new_input_and_recovers() {
+    let bytes = contract::compile("component App:\n  view:\n    text \"Hello\" width=\"100%\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let s = exact_worker_create_inputs(
+            bytes.as_ptr(),
+            bytes.len(),
+            10,
+            390.,
+            700.,
+            16.,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        let wake = attach_wake(s);
+        let rev = take_unsettled(s, &wake);
+        assert_ne!(rev.header.whole, 0);
+        assert!(exact_worker_refuse(s, &receipt(&rev)));
+        // Wait for the refusal and its publication without relying on a timer.
+        let barrier = || {
+            (&*s.cast::<WorkerSession>())
+                .worker
+                .as_ref()
+                .unwrap()
+                .turns(0)
+                .unwrap();
+        };
+        barrier();
+        barrier();
+        assert!(
+            exact_worker_take(s).is_null(),
+            "reissued a rejected whole frame"
+        );
+        let resize = |width| {
+            (&*s.cast::<WorkerSession>())
+                .worker
+                .as_ref()
+                .unwrap()
+                .resize(Viewport {
+                    width,
+                    height: 700.,
+                    font: 16.,
+                })
+                .unwrap();
+        };
+        resize(410.);
+        let repaired = wait_revision(s, &wake);
+        assert_ne!(repaired.header.whole, 0);
+        resize(440.);
+        let delta = take_unsettled(s, &wake);
+        assert_eq!(delta.header.whole, 0);
+        assert!(exact_worker_refuse(s, &receipt(&delta)));
+        assert_ne!(wait_revision(s, &wake).header.whole, 0);
+        exact_worker_free(s);
     }
 }
 
@@ -109,6 +191,91 @@ fn revision_texts(rev: &Revision) -> Vec<String> {
                 .to_owned()
         })
         .collect()
+}
+
+#[test]
+fn worker_wakes_for_committed_haptics_without_a_revision() {
+    check_haptic_wake(false);
+}
+
+#[test]
+fn worker_wakes_once_for_a_revision_with_haptics() {
+    check_haptic_wake(true);
+}
+
+fn check_haptic_wake(redraw: bool) {
+    extern "C" fn record(context: *mut c_void, code: u8) {
+        unsafe { (*context.cast::<Vec<u8>>()).push(code) }
+    }
+    let change = if redraw { "    count = count + 1" } else { "" };
+    let plan = contract::compile(&format!(
+        r#"component App:
+  state count = 0
+  action confirm:
+    haptic("selection")
+    haptic("success")
+{change}
+  view:
+    column:
+      button "Tap" press=confirm
+      text count
+"#
+    ))
+    .unwrap()
+    .encode();
+    unsafe {
+        let session = exact_worker_create_inputs(
+            plan.as_ptr(),
+            plan.len(),
+            104,
+            390.0,
+            700.0,
+            17.0,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        let wake = attach_wake(session);
+        let first = wait_revision(session, &wake);
+        let button = first
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        // Fence the initial acknowledgement and each press before counting callbacks.
+        let fence = || {
+            let session = &*session.cast::<WorkerSession>();
+            session.worker.as_ref().unwrap().turns(0).unwrap();
+        };
+        fence();
+        let seen = *wake.count.lock().unwrap();
+        let mut cues = Vec::<u8>::new();
+        let context = ptr::from_mut(&mut cues).cast();
+        let mut queued = false;
+        assert!(exact_worker_press(
+            session,
+            &target,
+            ptr::null(),
+            &mut queued
+        ));
+        assert!(queued);
+        assert!(wake.wait_for_increment(seen, Duration::from_secs(5)) > seen);
+        fence();
+        assert_eq!(*wake.count.lock().unwrap(), seen + 1);
+        let revision = exact_worker_take(session);
+        assert_eq!(!revision.is_null(), redraw);
+        if redraw {
+            drop(Box::from_raw(revision.cast::<Revision>()));
+        }
+        exact_worker_take_haptics(session, context, Some(record));
+        exact_worker_take_haptics(session, context, Some(record));
+        let kinds: Vec<_> = cues
+            .into_iter()
+            .map(|i| exact_plan::HAPTIC_KINDS[i as usize])
+            .collect();
+        assert_eq!(kinds, ["selection", "success"]);
+        exact_worker_free(session);
+    }
 }
 
 #[test]
@@ -194,7 +361,23 @@ fn worker_delivers_press_and_text_inputs_with_shown_identity() {
             &mut text_queued,
         ));
         assert!(text_queued);
+        assert!(!exact_worker_draft_ready(session));
+        assert!(!exact_worker_field_settled(
+            session,
+            field.node,
+            field.generation
+        ));
+        assert!(exact_worker_field_settled(
+            session,
+            field.node,
+            field.generation + 1
+        ));
         let rev3 = wait_revision(session, &wake);
+        assert!(exact_worker_field_settled(
+            session,
+            field.node,
+            field.generation
+        ));
         assert!(
             revision_texts(&rev3).iter().any(|t| t == "q:hello"),
             "text edit must update state, got {:?}",
@@ -293,6 +476,35 @@ component App:
         }
         assert_eq!(poll.started.len(), 1, "worker must emit HTTP fetch work");
         let req = poll.started.pop().unwrap();
+        // Both publications can reach the main loop before it polls the carrier.
+        let mut cancelled = (&*req.cast::<Work<WorkerCapability>>()).clone();
+        cancelled.capability.ticket += 1;
+        let ticket = cancelled.capability.ticket;
+        let state = &mut *session.cast::<WorkerSession>();
+        let mut answered = cancelled.capability.clone();
+        answered.ticket = ticket + 2;
+        state.pending_replies.push_back((
+            answered,
+            Reply::Response {
+                status: 200,
+                headers: vec![],
+                body: vec![],
+            },
+        ));
+        state.work_queue.push_back(cancelled);
+        state.receive_requests(vec![], vec![ticket, ticket + 1, ticket + 2]);
+        assert!(state.pending_replies.is_empty());
+        exact_worker_carrier_poll(
+            session,
+            (&mut poll as *mut PollState).cast(),
+            on_start,
+            on_abort,
+        );
+        assert!(
+            poll.started.is_empty(),
+            "cancelled work must never reach the wire"
+        );
+        assert_eq!(poll.aborted, [ticket + 1]);
         let mut url_len = 0;
         let url_ptr = exact_worker_carrier_url(req, &mut url_len);
         let url = std::str::from_utf8(slice::from_raw_parts(url_ptr, url_len)).unwrap();
@@ -355,6 +567,17 @@ component App:
         );
         exact_worker_free(session2);
     }
+}
+
+#[test]
+fn refused_worker_signal_leaves_no_payload_for_the_next_turn() {
+    let mut pending = VecDeque::from([1]);
+    assert_eq!(
+        admit_signal(&mut pending, 2, || Err(Verdict::QueueFull)),
+        Err(Verdict::QueueFull)
+    );
+    assert!(admit_signal(&mut pending, 3, || Ok(7)).is_ok());
+    assert_eq!(pending, [1, 3]);
 }
 
 #[test]
@@ -454,7 +677,7 @@ fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
         );
 
         // Queue a tap BEFORE firing the wake so an unrelated event runs ahead of the wake;
-        // pending_wakes must not be stolen by the tap event.
+        // pending_signals must not be stolen by the tap event.
         let tap_target = Target {
             revision: rev1.header.revision,
             node: tap_btn.node,
@@ -469,25 +692,39 @@ fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
 
         let wake_at = (when + 20.0).ceil();
         HOST_MS.store(wake_at as usize, Ordering::Relaxed);
-        let mut ran = false;
-        assert!(exact_worker_wake(session, arm_ptr, wake_at, &mut ran));
-        assert!(ran);
-        crate::captured::exact_armed_deadline_release(arm_ptr);
+        let fire = |arm| {
+            let mut queued = false;
+            assert!(exact_worker_wake(session, arm, wake_at, &mut queued));
+            assert!(queued);
+        };
+        fire(arm_ptr);
 
-        // Drain revisions until both tap and timer tick are observed, with no worker error.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut saw_both = false;
-        while Instant::now() < deadline {
-            let rev = wait_revision(session, &wake);
-            if revision_texts(&rev).iter().any(|t| t == "ticks:1 taps:1") {
-                saw_both = true;
-                break;
-            }
+        let rev = wait_revision(session, &wake);
+        let texts = revision_texts(&rev);
+        if texts.iter().any(|text| text == "ticks:0 taps:1") {
+            // A tap committed before the clock advanced retires the old arm even
+            // when the deadline stays put. Rearm on that revision as the host does.
+            let mut next = ptr::null_mut();
+            let mut at = 0.0;
+            assert!(exact_worker_deadline(
+                session,
+                wake_at,
+                &mut at,
+                &mut leeway,
+                &mut next,
+            ));
+            assert_eq!(at, when);
+            assert!(!crate::captured::exact_armed_deadline_same(arm_ptr, next));
+            fire(next);
+            crate::captured::exact_armed_deadline_release(next);
         }
-        assert!(
-            saw_both,
-            "expected both tap and timer tick to commit cleanly"
-        );
+        crate::captured::exact_armed_deadline_release(arm_ptr);
+        if !texts.iter().any(|text| text == "ticks:1 taps:1") {
+            let next = wait_revision(session, &wake);
+            assert!(revision_texts(&next)
+                .iter()
+                .any(|text| text == "ticks:1 taps:1"));
+        }
         let mut err_len = 0;
         let err_ptr = exact_worker_error(session, &mut err_len);
         let err = std::str::from_utf8(slice::from_raw_parts(err_ptr, err_len)).unwrap();
@@ -495,6 +732,74 @@ fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
 
         crate::captured::exact_shown_identity_release(id_ptr);
         exact_worker_free(session);
+    }
+}
+
+#[test]
+fn mac_fonts_release_on_rejection_and_after_worker_measurement() {
+    use std::sync::mpsc::{channel, Sender};
+    use std::thread::{current, ThreadId};
+
+    type Events = Sender<(&'static str, ThreadId)>;
+    unsafe extern "C" fn release(ctx: *mut c_void) {
+        let sender = Box::from_raw(ctx.cast::<Events>());
+        let _ = sender.send(("drop", current().id()));
+    }
+    unsafe extern "C" fn measure(
+        ctx: *mut c_void,
+        _: *const exact_scene::MeasureRun,
+        _: usize,
+        _: *const exact_scene::MeasureParagraph,
+        _: *const u8,
+        _: usize,
+        _: f32,
+        out: *mut Metrics,
+    ) {
+        let _ = (*ctx.cast::<Events>()).send(("measure", current().id()));
+        *out = Metrics {
+            width: 80.,
+            height: 20.,
+            baseline: 16.,
+        };
+    }
+    let bytes = contract::compile("component App:\n  view:\n    text \"Hello\"\n")
+        .unwrap()
+        .encode();
+    for plan in [&[][..], &bytes[..]] {
+        let (tx, rx) = channel::<(&'static str, ThreadId)>();
+        let session = unsafe {
+            exact_worker_create_mac_fonts(
+                plan.as_ptr(),
+                plan.len(),
+                1,
+                320.,
+                480.,
+                13.,
+                Box::into_raw(Box::new(tx)).cast(),
+                release,
+                measure,
+                ptr::null_mut(),
+            )
+        };
+        let (first, owner) = rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        unsafe { exact_worker_free(session) };
+        if plan.is_empty() {
+            assert_eq!((first, owner), ("drop", current().id()));
+        } else {
+            assert_eq!(first, "measure");
+            assert_ne!(owner, current().id());
+            loop {
+                let (event, thread) = rx.recv_timeout(Duration::from_secs(4)).unwrap();
+                assert_eq!(thread, owner);
+                if event == "drop" {
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 }
 
@@ -671,5 +976,304 @@ component Search:
         let resolved = std::str::from_utf8(slice::from_raw_parts(ptr, len)).unwrap();
         assert_eq!(resolved, "/search");
         exact_clock_shown_free(session);
+    }
+}
+
+#[test]
+fn published_identifiers_come_from_the_taken_worker_revision() {
+    extern "C" fn receive(ctx: *mut c_void, _slot: u32, id: u32, bytes: *const u8, len: usize) {
+        if !bytes.is_null() {
+            let output = unsafe { &mut *ctx.cast::<Vec<(u32, String)>>() };
+            let text = unsafe { slice::from_raw_parts(bytes, len) };
+            output.push((id, String::from_utf8_lossy(text).into_owned()));
+        }
+    }
+    let bytes = contract::compile("component App:\n  view:\n    text \"Hello\" testId=\"ready\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let s = exact_worker_create_inputs(
+            bytes.as_ptr(),
+            bytes.len(),
+            10,
+            390.,
+            700.,
+            16.,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        let wake = attach_wake(s);
+        let rev = wait_revision(s, &wake);
+        {
+            let session = &*s.cast::<WorkerSession>();
+            let mut meta = session.meta.0.lock().unwrap();
+            let frame = meta.appkit.visible.as_ref().unwrap();
+            assert!(frame.shown.is_some());
+            assert!(frame.quiet.is_empty(), "static text has no scroll interval");
+            // A newer, empty frame must not leak into the current projection.
+            meta.appkit.pending = Some(Arc::new(mac::Frame::default()));
+        }
+        let mut names = Vec::<(u32, String)>::new();
+        let ctx = ptr::from_mut(&mut names).cast();
+        let cursor = exact_worker_identifiers(s, ptr::null_mut(), ctx, receive);
+        let initial = std::mem::take(&mut names);
+        let cursor = exact_worker_identifiers(s, cursor, ctx, receive);
+        exact_apple_session::identifiers::exact_identifier_cursor_free(cursor.cast());
+        exact_worker_free(s);
+        assert!(initial
+            .iter()
+            .any(|(id, name)| name == "ready" && rev.nodes.iter().any(|n| n.node == *id)));
+        assert!(names.is_empty(), "repeated an unchanged projection");
+    }
+}
+
+#[test]
+fn published_identifiers_follow_names_across_display_updates() {
+    extern "C" fn receive(ctx: *mut c_void, _: u32, _: u32, bytes: *const u8, len: usize) {
+        let output = unsafe { &mut *ctx.cast::<Vec<String>>() };
+        output.push(if bytes.is_null() {
+            String::new()
+        } else {
+            String::from_utf8_lossy(unsafe { slice::from_raw_parts(bytes, len) }).into_owned()
+        });
+    }
+    let plan = contract::compile(
+        r#"component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    column:
+      button "Next" press=inc testId=(count == 4 ? "" : "next")
+      text(count, testId=(count < 2 ? "café" : count == 2 ? "茶" : ""))
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let s = exact_worker_create_inputs(
+            plan.as_ptr(),
+            plan.len(),
+            10,
+            390.,
+            700.,
+            16.,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        let wake = attach_wake(s);
+        let session = &*s.cast::<WorkerSession>();
+        let mut revision = wait_revision(s, &wake);
+        let button = revision
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        let (id, generation) = (button.node, button.generation);
+        let visible = || {
+            let meta = session.meta.0.lock().unwrap();
+            meta.appkit.visible.clone().unwrap()
+        };
+        let first = visible();
+        let mut cursor = ptr::null_mut();
+        for (i, expected) in [
+            vec!["next", "café"],
+            vec![],
+            vec!["茶"],
+            vec![""],
+            vec![""],
+            vec!["next"],
+        ]
+        .iter()
+        .enumerate()
+        {
+            if i != 0 {
+                session.worker.as_ref().unwrap().turns(0).unwrap();
+                let target = Target::new(revision.header.revision, id, generation);
+                let mut queued = false;
+                assert!(exact_worker_press(s, &target, ptr::null(), &mut queued));
+                revision = wait_revision(s, &wake);
+            }
+            let mut names = Vec::<String>::new();
+            let ctx = ptr::from_mut(&mut names).cast();
+            cursor = exact_worker_identifiers(s, cursor, ctx, receive);
+            assert_eq!(&names, expected);
+            if i == 1 {
+                let fresh = exact_worker_identifiers(
+                    s,
+                    ptr::null_mut(),
+                    ptr::from_mut(&mut names).cast(),
+                    receive,
+                );
+                exact_apple_session::identifiers::exact_identifier_cursor_free(fresh.cast());
+                assert_eq!(names, ["next", "café"]);
+                assert!(visible().shares_identifiers(&first));
+            }
+        }
+        exact_apple_session::identifiers::exact_identifier_cursor_free(cursor.cast());
+        exact_worker_free(s);
+    }
+}
+
+#[test]
+fn worker_scroll_nodes_follow_replacements_and_flag_changes() {
+    use exact_scene::{flag::SCROLLS, Item, Kind, Node, Producer, Tables};
+
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut live = Default::default();
+    let mut publish = |items: &[(u32, u32, u32)], whole: bool, expected: &[u32]| {
+        if whole {
+            producer.refused();
+        }
+        let tables = Tables {
+            roots: items.iter().map(|row| row.0).collect(),
+            items: items
+                .iter()
+                .map(|&(id, generation, flags)| Item {
+                    node: Node::new(id, generation, Kind::Box as u32, flags, 0., 0., 100., 100.),
+                    children: Vec::new(),
+                })
+                .collect(),
+            ..Tables::default()
+        };
+        let rev = producer.walked(tables).unwrap().unwrap();
+        assert_eq!(rev.header.whole != 0, whole);
+        WorkerCore::record_scroll_nodes_from(&mut live, &rev);
+        producer.acknowledge(&receipt(&rev)).unwrap();
+        assert_eq!(live.iter().copied().collect::<Vec<_>>(), expected);
+    };
+
+    let other = (2, 1, SCROLLS);
+    publish(&[(1, 1, SCROLLS), other], true, &[1, 2]);
+    publish(&[(1, 2, SCROLLS), other], false, &[1, 2]);
+    publish(&[(1, 2, 0), other], false, &[2]);
+    publish(&[(1, 2, SCROLLS), other], false, &[1, 2]);
+    publish(&[other], false, &[2]);
+    publish(&[(3, 1, SCROLLS)], true, &[3]);
+}
+
+#[test]
+fn malformed_range_cannot_replace_pending_worker_scroll() {
+    held_scroll(false);
+}
+
+#[test]
+fn a_full_scroll_queue_is_not_a_session_error() {
+    held_scroll(true);
+}
+
+fn held_scroll(fill_queue: bool) {
+    let bytes = contract::compile(
+        r#"component App
+  state reading = ""
+  action moved(x: number, y: number, e: ScrollEvent)
+    reading = `${y}/${e.scrollHeight - e.clientHeight}`
+  view
+    column width="100%"
+      scroll width="100%" height=100 scroll=moved
+        column height=180 flex-shrink=0
+      text reading
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let raw = exact_worker_create_inputs(
+            bytes.as_ptr(),
+            bytes.len(),
+            7,
+            390.,
+            700.,
+            16.,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        let wake = attach_wake(raw);
+        let first = wait_revision(raw, &wake);
+        let node = first
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::SCROLLS != 0)
+            .unwrap();
+        let session = &mut *raw.cast::<WorkerSession>();
+        session.worker.as_ref().unwrap().turns(0).unwrap();
+
+        // Hold the worker inside the resize wake, after it published the revision.
+        // The next two reports must still be adjacent in its queue.
+        let hold = wake.count.lock().unwrap();
+        session
+            .worker
+            .as_ref()
+            .unwrap()
+            .resize(Viewport {
+                width: 410.,
+                height: 700.,
+                font: 16.,
+            })
+            .unwrap();
+        let resized = session.take_waiting_ms(5000).expect("resize");
+        let h = resized.header;
+        let target = Target::new(h.revision, node.node, node.generation);
+        assert!(exact_worker_acknowledge(raw, &receipt(&resized)));
+        let report = |offset, maximum| {
+            exact_worker_scrolled(
+                raw,
+                h.session,
+                h.generation,
+                &target,
+                offset,
+                maximum,
+                false,
+            )
+        };
+        if fill_queue {
+            let w = (*raw.cast::<WorkerSession>()).worker.as_ref().unwrap();
+            // The acknowledgement occupies one slot, and settlement needs another.
+            for _ in 2..WORKER_QUEUE_CAPACITY {
+                w.resize(Viewport {
+                    width: 410.,
+                    height: 700.,
+                    font: 16.,
+                })
+                .unwrap();
+            }
+            let before = *hold;
+            let admitted = report(45., 90.);
+            let error = (*raw.cast::<WorkerSession>()).error.clone();
+            drop(hold);
+            let s = &mut *raw.cast::<WorkerSession>();
+            s.worker.as_ref().unwrap().turns(0).unwrap();
+            let wakes = *wake.count.lock().unwrap() - before;
+            s.drain_mailbox();
+            assert_eq!(admitted, !cfg!(exact_host_appkit));
+            assert!(
+                error.is_empty(),
+                "transient pressure refused the window: {error}"
+            );
+            if cfg!(exact_host_appkit) {
+                assert!(wakes >= 2, "missing wake after the held resize");
+                assert!(report(60., 90.));
+                let seen = wait_revision(raw, &wake);
+                assert!(revision_texts(&seen).iter().any(|t| t == "60/90"));
+            }
+            exact_worker_free(raw);
+            return;
+        }
+        let accepted = report(60., 90.);
+        let invalid = [
+            report(70., -1.),
+            report(f64::NAN, 90.),
+            report(70., f64::INFINITY),
+        ];
+        drop(hold);
+        let session = &mut *raw.cast::<WorkerSession>();
+        session.worker.as_ref().unwrap().turns(0).unwrap();
+        let shown = session.drain_mailbox().map(|r| revision_texts(&r));
+        let last = session.last_scroll_offset.get(&node.node).copied();
+        exact_worker_free(raw);
+        assert!(accepted);
+        assert_eq!(invalid, [false; 3]);
+        assert_eq!(last, (!cfg!(exact_host_appkit)).then_some(60.));
+        assert!(shown.unwrap().iter().any(|s| s == "60/90"));
     }
 }

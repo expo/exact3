@@ -1,0 +1,77 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, frameHeight, said from "./readouts.contract"
+
+// `sheet-detents` (LLP 1123 C18, C20, C24a, C26): a custom-detent sheet (300 points and large) and a separate
+// medium-detent sheet (`medium` and `large`), since a point height and `medium` cross on some screen and lowering
+// takes one kind per sheet. Each owner republishes on every step of a drag between its detents and its content follows
+// (D2); an authored point detent excludes the bottom safe area, so at 300 the content root is 300 tall (D3, D7). In
+// compact height (the phone on its side) `medium` is inactive and an edge-attached sheet keeps its own side and bottom
+// bands. At 300 the custom sheet dims nothing and the screen behind stays live (`navigationUndimmedDetent`). A field
+// in either sheet raises the keyboard: UIKit grows the sheet, and only the overlap left after that is accommodated.
+component SheetDetentsScreen
+  props
+    routeKey: string
+    step: string
+    open: action
+    back: action
+  state selected = "300"
+  state mediumSelected = "medium"
+  state taps = 0
+  state note = ""
+  resource root = exactGeometry("sheet-detents-sheet") as shape BoxGeometry
+  resource mediumRoot = exactGeometry("sheet-detents-medium-sheet") as shape BoxGeometry
+  action choose(detent: string)
+    selected = detent
+  action chooseMedium(detent: string)
+    mediumSelected = detent
+  action tap
+    taps = taps + 1
+  action write(value: string)
+    note = value
+  view
+    if step == "sheet"
+      column navigationKey=routeKey navigationPresentation="modal" navigationDetent="300 large" navigationSelectedDetent=selected navigationUndimmedDetent="300" navigationEdgeAttachedInCompactHeight="true" navigationGrabber="visible" id="sheet-detents-sheet" class=Route testId="sheet-detents-sheet"
+        scroll flex=1 min-height=0 testId="sheet-detents-sheet-scroll"
+          column padding=16 gap=8
+            row gap=8 flex-wrap="wrap"
+              button press=choose("300") buttonStyle=(selected == "300" ? "filled" : "bordered") aria-pressed=(selected == "300") testId="sheet-detents-300"
+                text "300"
+              button press=choose("large") buttonStyle=(selected == "large" ? "filled" : "bordered") aria-pressed=(selected == "large") testId="sheet-detents-large"
+                text "Large"
+              button press=back buttonStyle="bordered" testId="sheet-detents-done"
+                text "Done"
+            Reading(id="sheet-detents-selected", label="Chosen detent", value=selected)
+            Reading(id="sheet-detents-height", label="Content root height", value=said(frameHeight(root)))
+            if selected == "300"
+              Expect(id="sheet-detents-300-tall", says="At the 300-point detent the content root is 300 tall: the detent excludes the bottom safe area", got=frameHeight(root), want=some(300))
+            input value=note input=write placeholder="Type to raise the keyboard" aria-label="Note" testId="sheet-detents-field"
+            ContentRoot(id="sheet-detents-sheet", name="sheet-detents-sheet")
+    if step == "medium"
+      column navigationKey=routeKey navigationPresentation="modal" navigationDetent="medium large" navigationSelectedDetent=mediumSelected navigationEdgeAttachedInCompactHeight="true" navigationGrabber="visible" id="sheet-detents-medium-sheet" class=Route testId="sheet-detents-medium-sheet"
+        scroll flex=1 min-height=0 testId="sheet-detents-medium-scroll"
+          column padding=16 gap=8
+            row gap=8 flex-wrap="wrap"
+              button press=chooseMedium("medium") buttonStyle=(mediumSelected == "medium" ? "filled" : "bordered") aria-pressed=(mediumSelected == "medium") testId="sheet-detents-medium"
+                text "Medium"
+              button press=chooseMedium("large") buttonStyle=(mediumSelected == "large" ? "filled" : "bordered") aria-pressed=(mediumSelected == "large") testId="sheet-detents-medium-large"
+                text "Large"
+              button press=back buttonStyle="bordered" testId="sheet-detents-medium-done"
+                text "Done"
+            Reading(id="sheet-detents-medium-selected", label="Chosen detent", value=mediumSelected)
+            Reading(id="sheet-detents-medium-height", label="Content root height", value=said(frameHeight(mediumRoot)))
+            input value=note input=write placeholder="Type to raise the keyboard over medium" aria-label="Medium note" testId="sheet-detents-medium-field"
+            ContentRoot(id="sheet-detents-medium-sheet", name="sheet-detents-medium")
+    if step != "sheet" and step != "medium"
+      column navigationKey=routeKey id="sheet-detents-root" class=Route testId="sheet-detents-root"
+        header testId="sheet-detents-header"
+          text "Detents" role="heading" aria-level=2
+        scroll flex=1 min-height=0 testId="sheet-detents-scroll"
+          column padding=16 gap=8
+            text "Open the custom sheet (300 and large) or the separate medium sheet (medium and large). At 300 the custom sheet dims nothing, so this screen stays live: the button below counts its presses with the sheet up."
+            button press=open("/safe-areas/sheet-detents/sheet") buttonStyle="tinted" align-self="flex-start" testId="sheet-detents-open"
+              text "Open the 300 / large sheet"
+            button press=open("/safe-areas/sheet-detents/medium") buttonStyle="tinted" align-self="flex-start" testId="sheet-detents-open-medium"
+              text "Open the medium / large sheet"
+            button press=tap buttonStyle="bordered" align-self="flex-start" testId="sheet-detents-behind"
+              text "Press behind the sheet"
+            Reading(id="sheet-detents-taps", label="Presses behind", value=`${taps}`)
+            ContentRoot(id="sheet-detents-root", name="sheet-detents")

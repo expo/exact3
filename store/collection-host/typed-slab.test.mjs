@@ -86,6 +86,11 @@ test('IBSL aliases and typed readers share the unified validation', () => {
   expect(view.getBool(0, 5)).toBe(true);
   expect(view.getString(0, 6)).toBeNull();
   expect(view.getString(1, 6)).toBe('m1');
+  for (const column of ['length', 'map', '0', -1, 0.5, schema.fields.length]) {
+    expect(() => view.getField(0, column)).toThrow(RangeError);
+    expect(() => view.isNull(0, column)).toThrow(RangeError);
+    expect(() => view.getString(0, column)).toThrow(RangeError);
+  }
   expect(() => view.getNumber(0, 6)).toThrow(TypeError);
   expect(() => view.getBool(0, 4)).toThrow(TypeError);
   expect(() => view.getString(0, 3)).toThrow(TypeError);

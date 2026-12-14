@@ -103,7 +103,7 @@ impl Program<'_> {
             ),
         };
         let mut source = format!(
-            "fn twice(x: string): string = x + x\ncomponent App\n{}{}  state mark = 0\n  action run{params}\n    mark = mark + 1\n{}",
+            "fn twice(x: string) -> string = x + x\ncomponent App\n{}{}  state mark = 0\n  action run{params}\n    mark = mark + 1\n{}",
             self.initial, self.derive, self.action,
         );
         if self.button {
@@ -664,7 +664,7 @@ component App
             },
         );
         if retained > 0 {
-            record["deriveWork"] = json!({"retained":retained,"counts":[1,0]});
+            record["deriveWork"] = json!({"retained":retained,"counts":[0,1]});
         }
         records.push(record);
     }
@@ -720,22 +720,22 @@ fn standalone_action_reader_refusal_order() {
     for (name, anchor, replacement, refusal) in [
         (
             "unread-derive-order-with-checked-action",
-            "derived(0,k,[s0],",
-            "derived(0,k,[d1('')],",
-            r#"turn ["refusals",[{"name":"first","reason":"RangeCount"}],[{"name":"second","reason":"IterationLimit"}]]"#,
+            "d1('');d0('');",
+            "d0('');d1('');",
+            r#"turn ["refusals",[{"name":"second","reason":"IterationLimit"}],[{"name":"first","reason":"RangeCount"}]]"#,
         ),
         // A reader that is deaf while composing misses the marked text and what the cancel
         // left, so the timer's postponed write lands instead.
         (
             "timer-composition-cancellation",
-            "if(n.composing)n._heard=p.value;",
-            "if(n.composing)return;",
+            "n._heard=p.value;",
+            "return;",
             r#"turn ["out","A","B"]"#,
         ),
         (
             "timer-selection-cancellation",
-            "if(n.composing)n._heard=p.value;",
-            "if(n.composing)return;",
+            "n._heard=p.value;",
+            "return;",
             r#"turn ["out","AD","B"]"#,
         ),
     ] {
@@ -761,7 +761,7 @@ fn standalone_action_reader_refusal_order() {
         }
         if name.starts_with("unread") {
             assert!(
-                reason.contains(r#"derive-work counts ["counts",[1,0],[0,1]]"#),
+                reason.contains(r#"derive-work counts ["counts",[0,1],[1,0]]"#),
                 "{reason}"
             );
         }

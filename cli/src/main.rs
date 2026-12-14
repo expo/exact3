@@ -2,6 +2,7 @@
 //! `tables/operations.toml`.
 
 mod dev_preflight;
+#[cfg(unix)]
 mod session;
 mod static_web;
 mod tui;
@@ -15,6 +16,7 @@ fn main() {
         .as_deref()
         .and_then(|s| s.to_str())
     {
+        #[cfg(unix)]
         Some("--session") => return session::main(),
         Some("--static-web") => return static_web::main(),
         Some("dev-preflight") => return dev_preflight::main(),
@@ -26,7 +28,7 @@ fn main() {
 
 // This is executable composition; operation handlers retain their existing inputs.
 fn parts() -> exact_toolchain::Result<()> {
-    use exact_toolchain::{Fetch, Use, TARGET};
+    use exact_toolchain::Use;
     let args = match std::env::args_os()
         .skip(1)
         .map(|s| s.into_string())
@@ -36,10 +38,10 @@ fn parts() -> exact_toolchain::Result<()> {
         Err(_) => return Ok(()),
     };
     if !args.first().is_some_and(|s| s == "--static-web")
-        && !args
-            .iter()
-            .find(|s| !s.starts_with('-'))
-            .is_some_and(|s| ["open", "studio", "verify", "dev", "build"].contains(&s.as_str()))
+        && !args.iter().find(|s| !s.starts_with('-')).is_some_and(|s| {
+            matches!(s.as_str(), "dev" | "build")
+                || (cfg!(unix) && matches!(s.as_str(), "open" | "studio" | "verify"))
+        })
     {
         return Ok(());
     }
@@ -72,6 +74,7 @@ fn parts() -> exact_toolchain::Result<()> {
     } else {
         Use::Hostless
     };
+    #[cfg(unix)]
     if usage == Use::Browser {
         let unset = "set CHROME to an installed Chrome or Chromium executable";
         let missing = |why: &str| exact_toolchain::Refusal::new("toolchain.browser-missing", why);
@@ -92,18 +95,7 @@ fn parts() -> exact_toolchain::Result<()> {
             return Err(missing(none));
         }
     }
-    let f = Fetch {
-        hash: root
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
-        cache: root.parent().unwrap().into(),
-        origin: std::env::var("EXACT_TOOLCHAIN_ORIGIN").unwrap_or_default(),
-        target: TARGET.into(),
-    };
-    let parts = exact_toolchain::parts_for(usage);
-    exact_toolchain::install_parts(&f, &core, usage, parts, &own.unwrap_or_default())?;
+    exact_toolchain::install_core_parts(&root, &core, usage, &own.unwrap_or_default())?;
     Ok(())
 }
 

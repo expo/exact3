@@ -248,28 +248,35 @@ fn register(solids: impl Producer) -> (Selection, String) {
     )
 }
 
-fn check_effects_pair(effects: impl FnOnce() -> (Selection, String)) {
+fn check_shader_pair(feature: &str, enabled: impl FnOnce() -> (Selection, String)) {
     let mut plain = Solids::new();
     plain.shape(Shape::plane(1., 1.));
     let (plain_selection, plain_text) = register(plain);
-    let (effects_selection, effects_text) = effects();
+    let (selection, text) = enabled();
     assert_ne!(
-        plain_selection, effects_selection,
-        "effects must select their shader"
+        plain_selection, selection,
+        "{feature} must select their shader"
     );
-    assert!(
-        plain_text != effects_text,
-        "effects must change shader text"
-    );
+    assert!(plain_text != text, "{feature} must change shader text");
 }
 
 #[test]
 fn effects_change_both_the_selection_and_shader_text() {
     let mut with_effects = Solids::new();
     with_effects.shape(Shape::plane(1., 1.));
-    check_effects_pair(|| {
+    check_shader_pair("effects", || {
         with_effects.effects();
         register(with_effects)
+    });
+}
+
+#[test]
+fn diffuse_bounce_changes_both_the_selection_and_shader_text() {
+    check_shader_pair("diffuse bounce", || {
+        let mut solids = Solids::new();
+        solids.shape(Shape::plane(1., 1.));
+        solids.diffuse_bounce();
+        register(solids)
     });
 }
 
@@ -295,7 +302,7 @@ fn seeded_refused_effects_registration_fails_the_pair() {
         }
     }
 
-    check_effects_pair(|| {
+    check_shader_pair("effects", || {
         let mut solids = Solids::new();
         solids.shape(Shape::plane(1., 1.));
         register(LateEffects(solids))
@@ -304,8 +311,8 @@ fn seeded_refused_effects_registration_fails_the_pair() {
 
 /// The axes: cascades, lamps, panes, models (with or without a catalogue),
 /// animation (none, palettes, or palettes with sockets), the shadows' side, the
-/// fault, the lamp seed, glows, and effects.
-fn axes() -> [usize; 10] {
+/// fault, the lamp seed, glows, effects, and diffuse bounce.
+fn axes() -> [usize; 11] {
     [
         5,
         2,
@@ -315,6 +322,7 @@ fn axes() -> [usize; 10] {
         2,
         1 + FAULTS.len(),
         1 + LAMP_SEED_COUNT,
+        2,
         2,
         2,
     ]
@@ -344,6 +352,9 @@ pub fn family(groups: &mut Groups) {
             }
             if p[9] == 1 {
                 s.effects();
+            }
+            if p[10] == 1 {
+                s.diffuse_bounce();
             }
             #[cfg(debug_assertions)]
             if p[6] > 0 {

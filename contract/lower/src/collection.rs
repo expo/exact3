@@ -138,7 +138,7 @@ pub fn check_collection_port(file: &contract_syntax::File) -> Result<(), LowerEr
     let name = &decl.name;
     Err(LowerError {
         id: "lower-collection-port",
-        message: format!("no target carries the collection port yet for `{name}`"),
+        message: format!("this target cannot open the origin collection `{name}`"),
         span: decl.span,
     })
 }

@@ -24,6 +24,26 @@ export const rules = {
       'core/src/pose.rs: #[allow(unsafe_code)] pub(crate) fn bind_fallback(store: &mut exact_game_store::Store)',
       'core/src/sim.rs: #[doc(hidden)] #[cfg(debug_assertions)] #[allow(unsafe_code)] pub unsafe fn inject_unsound(&self, fault: Fault)',
     ],
+    'exact-game-os-text': [
+      'os-text/src/apple_ffi.rs: #[allow(unsafe_code)] fn retain(ptr: CFTypeRef) -> Option<Self>',
+      'os-text/src/apple_ffi.rs: #[allow(unsafe_code)] fn drop(&mut self)',
+      'os-text/src/apple_ffi.rs: #[allow(unsafe_code)] pub fn new() -> Self',
+      'os-text/src/apple_ffi.rs: #[allow(unsafe_code)] pub fn shape_line(&mut self, text: &str, size_px: f32, bold: bool, color_rgba: u32, decorations: u8,) -> ExglLine',
+      'os-text/src/apple_ffi.rs: #[allow(unsafe_code)] pub fn rasterize(&mut self, face_index: u32, gid: u16, size_bits: u32) -> Option<GlyphBitmap>',
+      'os-text/src/apple_ffi.rs: #[allow(unsafe_code)] fn intern_font(&mut self, font_ptr: CFTypeRef, fallback_size: f32) -> (u32, bool, f32)',
+      'os-text/src/apple_ffi.rs: #[allow(unsafe_code)] fn postscript_name(font_ptr: CFTypeRef) -> String',
+      'os-text/src/wasm_ffi.rs: #[allow(unsafe_code)] fn shape_line(&self, text: &str, size_px: f32, bold: bool) -> Option<Vec<u8>>',
+      'os-text/src/wasm_ffi.rs: #[allow(unsafe_code)] fn rasterize_glyph(&self, face_index: u32, gid: u16, size_px: f32) -> Option<Vec<u8>>',
+    ],
+    'exact-game-vector-swarm-contract-web': [
+      'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn session_new(generation: u32, identity: u64) -> *mut SwarmSession',
+      'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub unsafe extern "C" fn session_free(s: *mut SwarmSession)',
+      'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn live(s: &mut SwarmSession, now: f64) -> u32',
+      'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn frame(s: &mut SwarmSession, id: u32, phase: f32) -> u32',
+      'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn rebuild(s: &mut SwarmSession, generation: u32) -> u32',
+      'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn replies(s: &mut SwarmSession) -> u32',
+      'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn bridge_new(s: &mut SwarmSession, publications: bool) -> *mut ContractTold',
+    ],
     'exact-game-web': [
       'web/src/panic.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn panic_message() -> *const u8',
       'web/src/panic.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn panic_len() -> u32',
@@ -40,6 +60,14 @@ export const rules = {
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub fn android_window(owner: &Owner) -> AndroidWindow',
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub fn api_level() -> u32',
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub unsafe fn jni_on_load<L: Library>(vm: *mut RawJavaVm) -> i32',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] unsafe extern "C" fn data_callback(_stream: *mut AAudioStream, user_data: *mut c_void, audio_data: *mut c_void, num_frames: i32,) -> AAudioDataCallbackResult',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] unsafe extern "C" fn error_callback(_stream: *mut AAudioStream, user_data: *mut c_void, _error: AAudioResult,)',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] unsafe impl Send for AAudioOutputStream',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] fn request_start(&mut self) -> Result<(), Refusal>',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] fn request_pause(&mut self) -> Result<(), Refusal>',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] fn request_stop(&mut self) -> Result<(), Refusal>',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] fn drop(&mut self)',
+      'android/surface-ffi/src/aaudio.rs: #[allow(unsafe_code)] pub fn open_aaudio_stream(pull: Arc<dyn AudioPull>, wake: Arc<dyn Fn() + Send + Sync>,) -> Result<Box<dyn MobileAudioStream>, Refusal>',
     ],
     'exact-game-audio-web': [
       'audio/web/src/exports.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn $name($($arg: $ty),*) -> $out',
@@ -190,13 +218,13 @@ export function checkUnsafe(root, given = rules) {
     if (!names.has(name)) errors.push(`${name}: listed in scripts/unsafe.mjs but not a workspace member; remove it from the list`);
   }
   const packageDirs = new Set(meta.packages.map((p) => dirname(p.manifest_path)));
-  const allowed = new Set(Object.values(given.deny).flat());
+  const remaining = new Map(Object.entries(given.deny).map(([pkg, items]) => [pkg, new Set(items)]));
   const macros = new Set(given.macros);
-  const seenAllowed = new Set(), seenMacros = new Set();
+  const seenMacros = new Set();
   for (const pkg of meta.packages) {
     if (given.exempt.includes(pkg.name)) continue;
-    const deny = Object.hasOwn(given.deny, pkg.name);
-    const want = deny ? '#![deny(unsafe_code)]' : '#![forbid(unsafe_code)]';
+    const allowed = remaining.get(pkg.name);
+    const want = allowed ? '#![deny(unsafe_code)]' : '#![forbid(unsafe_code)]';
     const roots = new Set(), modules = given.modules?.[pkg.name];
     const loaded = pkg.targets.filter((t) => t.kind.includes('example') && t.crate_types.includes('cdylib'));
     for (const name of modules ?? []) {
@@ -221,7 +249,7 @@ export function checkUnsafe(root, given = rules) {
         const attribute = squash(code.slice(m.index, close(code, m.index + m[0].length - 1)));
         if (!/\bunsafe_code\b/.test(attribute) || /^#!?\[(forbid|deny)\(unsafe_code\)\]$/.test(attribute)) continue;
         const item = `${rel(file)}: ${itemAt(code, m.index, kept)}`;
-        if (deny && attribute === '#[allow(unsafe_code)]' && allowed.has(item)) { seenAllowed.add(item); continue; }
+        if (attribute === '#[allow(unsafe_code)]' && allowed?.delete(item)) continue;
         errors.push(`${rel(file)}:${lineOf(code, m.index)}: ${attribute} is not a listed allowance of ${pkg.name}: ${item}`);
       }
       for (const m of code.matchAll(/\bmacro_rules\s*!\s*((?:r#)?[_\p{XID_Start}][_\p{XID_Continue}]*)\s*[({[]/gu)) {
@@ -237,7 +265,9 @@ export function checkUnsafe(root, given = rules) {
       }
     }
   }
-  for (const item of allowed) if (!seenAllowed.has(item)) errors.push(`${item.split(': ')[0]}: the listed allowance is gone: ${item}; restore it or remove it from the list`);
+  for (const [pkg, items] of remaining) {
+    for (const item of items) errors.push(`${item.split(': ')[0]}: the listed allowance is gone from ${pkg}: ${item}; restore it or remove it from the list`);
+  }
   for (const name of macros) if (!seenMacros.has(name)) errors.push(`${name.split(': ')[0]}: the listed macro \`${name.split(': ')[1]}\` holds no unsafe code; remove it from the list`);
   return errors;
 }

@@ -1,0 +1,10 @@
+# closes: Windows requests use the published trust object names.
+# test: cargo:confined_and_http:seeded_live_http_updater_refuses_500_on_root_and_persists_root_when_timestamp_fails
+# expect: "toolchain.origin-invalid"
+--- a/toolchain/src/fetch.rs
++++ b/toolchain/src/fetch.rs
+@@ -84,3 +84,3 @@
+     pub(crate) fn optional_trust(&self, relative: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+-        self.optional_metadata(format!("trust/{relative}"), limit, "trust")
++        self.optional_metadata(format!(r"trust\{relative}"), limit, "trust")
+     }

@@ -1,0 +1,80 @@
+// LLP 1264.002. The history belongs to this root. It advances only on demand.
+type Run = { text: string, strong: bool, code: bool }
+type Entry = { seq: number, subject: string, runs: Run[] }
+type Batch = {
+  feed: string,
+  after: number,
+  snapshot: bool,
+  current: string,
+  expired: bool,
+  more: bool,
+  entries: Entry[],
+}
+
+source history(feed: string, after: number, snapshot: bool) -> Batch:
+  url "https://history.example/page"
+  method "POST"
+  body json
+
+fn validEntry(e: Entry) -> bool =
+  e.subject.length > 0 && e.subject.length <= 128 && e.runs.length > 0 && e.runs.length <= 32 && e.runs.map(r => r.text).join("").length <= 2048
+
+fn validWindow(rows: Entry[], start: number) -> bool =
+  rows.length <= 8 && start > 0 && start == floor(start) && start + rows.length - 1 <= 2147483647 && rows.filter((e, i) => e.seq != start + i || !validEntry(e)).length == 0
+
+component App:
+  state feed = "first"
+  state cursor = 0
+  state entries: Entry[] = []
+  state replacement = false
+  state more = false
+  state discontinuity = false
+  state status = "Ready"
+  mutation page as shape Batch then received
+  action fetchPage(reset: bool):
+    if !pending(page):
+      replacement = reset
+      send page = history(feed, cursor, reset)
+  action received:
+    match page:
+      some(p):
+        let matches = p.feed == feed && p.after == cursor && p.snapshot == replacement
+        let n = p.entries.length
+        let start = first(p.entries)?.seq ?? 1
+        let end = start + n - 1
+        let validId = p.current.length > 0 && p.current.length <= 128
+        let canReplace = validId && !p.more && (p.current != feed || end >= cursor)
+        let canAppend = p.current == feed && (n == 0 ? !p.more : start == cursor + 1)
+        if matches && p.expired && n == 0 && !p.more:
+          status = "History expired"
+        else:
+          if matches && !p.expired && validWindow(p.entries, start) && (replacement ? canReplace : canAppend):
+            let combined = entries.concat(p.entries)
+            entries = replacement ? p.entries : combined.slice(max(0, combined.length - 8))
+            cursor = n == 0 && !replacement ? cursor : end
+            feed = p.current
+            more = p.more
+            discontinuity = replacement || discontinuity
+            status = n == 0 ? "Up to date" : "Loaded"
+          else:
+            status = "Invalid page"
+      none:
+        status = "Read failed"
+  view:
+    column:
+      text (pending(page) ? "Loading" : failed(page) ? "Read failed" : status)
+      text `Feed ${feed} at ${cursor}`
+      if discontinuity:
+        text "History replaced"
+      if !pending(page):
+        if more:
+          button "More" press=fetchPage(false)
+        else:
+          button "Refresh" press=fetchPage(false)
+        button "Snapshot" press=fetchPage(true)
+      for e in entries key=e.seq:
+        column testId=`entry-${e.seq}`:
+          text e.subject
+          row:
+            for run, i in e.runs key=i:
+              text run.text font-weight=(run.strong ? 700 : 400) font-family=(run.code ? "monospace" : "sans-serif") white-space="pre-wrap"

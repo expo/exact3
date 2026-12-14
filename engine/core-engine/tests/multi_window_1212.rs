@@ -67,6 +67,91 @@ fn take_and_ack(engine: &mut CoreEngine) -> exact_scene::Revision {
     rev
 }
 
+#[test]
+fn window_focus_samples_only_its_own_subscribed_page() {
+    const SOURCE: &str = r#"
+type Page = { hasFocus: bool, onLine: bool }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text(page.hasFocus ? "Key" : "Inactive", testId="state")
+"#;
+    fn app(source: &str) -> Arc<ExactApp> {
+        ExactApp::new(Plan::decode(&contract::compile(source).unwrap().encode()).unwrap())
+    }
+    fn text(window: &mut CoreEngine) -> String {
+        let node = find_node(window, "state");
+        let Answered::Texts(values) = window.sync(Question::Text { node }).unwrap() else {
+            panic!("missing window state");
+        };
+        values.join("")
+    }
+    let shared = app(SOURCE);
+    let mut first = CoreEngine::new(shared.plan(), 1, host(600.0)).unwrap();
+    let mut second = CoreEngine::new(shared.plan(), 2, host(600.0)).unwrap();
+    first.attach_app(shared.clone(), true, || {});
+    second.attach_app(shared.clone(), false, || {});
+    assert_eq!(second.set_window_focus(false), Verdict::Accepted);
+    for window in [&mut first, &mut second] {
+        window.open("/").unwrap();
+        take_and_ack(window);
+    }
+    assert_eq!(text(&mut first), "Key");
+    assert_eq!(text(&mut second), "Inactive");
+    for focused in [false, true, false] {
+        assert_eq!(first.set_window_focus(focused), Verdict::Accepted);
+        let revision = take_and_ack(&mut first);
+        assert_eq!(revision.header.whole, 0);
+        assert_eq!(text(&mut first), if focused { "Key" } else { "Inactive" });
+        assert_eq!(first.set_window_focus(focused), Verdict::Accepted);
+        assert!(first.take_revision().unwrap().is_none());
+        assert!(second.take_revision().unwrap().is_none());
+    }
+    assert_eq!(second.set_window_focus(true), Verdict::Accepted);
+    take_and_ack(&mut second);
+    assert_eq!(text(&mut first), "Inactive");
+    assert_eq!(text(&mut second), "Key");
+
+    // A page without the field never subscribes, even with a live exactPage row.
+    let unread = app(&SOURCE
+        .replace("hasFocus: bool, ", "")
+        .replace("page.hasFocus", "page.onLine"));
+    let mut idle = CoreEngine::new(unread.plan(), 3, host(600.0)).unwrap();
+    idle.open("/").unwrap();
+    take_and_ack(&mut idle);
+    assert_eq!(idle.set_window_focus(false), Verdict::Accepted);
+    assert_eq!(idle.set_window_page(false, true, 2), Verdict::Accepted);
+    assert!(idle.take_revision().unwrap().is_none());
+    assert_eq!(text(&mut idle), "Key");
+
+    // A kept page cannot be key. A new count can be the first update after
+    // a full queue. Replaying that sample must not count a second restore.
+    let observed = app(r#"
+type Page = { visibilityState: string, persisted: bool, restores: number, hasFocus: bool }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text(`${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}`, testId="state")
+"#);
+    let mut window = CoreEngine::new(observed.plan(), 4, host(600.0)).unwrap();
+    assert_eq!(window.set_window_page(true, true, 0), Verdict::Accepted);
+    window.open("/").unwrap();
+    take_and_ack(&mut window);
+    assert_eq!(text(&mut window), "hidden kept 0 idle");
+    for (kept, count, expected) in [
+        (false, 1, "visible live 1 key"),
+        (false, 4, "visible live 4 key"),
+        (true, u16::MAX, "hidden kept 65535 idle"),
+        (false, 0, "visible live 0 key"),
+    ] {
+        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        take_and_ack(&mut window);
+        assert_eq!(text(&mut window), expected);
+        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        assert!(window.take_revision().unwrap().is_none());
+    }
+}
+
 const SPLIT_AND_WINDOW_APP: &str = r#"
 routes nav
   folders "/" split FoldersList width=240 minWidth=600 empty=NoFolder

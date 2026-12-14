@@ -6,78 +6,82 @@ impl ReorderSession {
         engine: &mut Engine,
         now_s: f64,
         out: &mut Vec<GestureProgramEvent>,
-    ) {
-        let Some(drag) = self.active.as_ref() else {
-            return;
+    ) -> bool {
+        let Some(changed) = self.resolve_target(out) else {
+            return false;
         };
+        if changed {
+            self.apply_preview_displacements(engine, now_s, None);
+        }
+        self.active.as_ref().is_some_and(|drag| drag.gap_resolved)
+    }
+
+    // A missing gap cannot authorize a drop, even if a previous gap was valid.
+    pub(super) fn resolve_target(&mut self, out: &mut Vec<GestureProgramEvent>) -> Option<bool> {
+        let drag = self.active.as_ref()?;
         let center_x = drag.origin_rect[0] + drag.dx + drag.origin_rect[2] * 0.5;
         let center_y = drag.origin_rect[1] + drag.dy + drag.origin_rect[3] * 0.5;
 
         // 1. Target list selection.
-        let mut target_list_node = drag.target_list_node;
-        if let Some(group) = &drag.group {
-            for &lid in &self.list_order {
-                let Some(l) = self.lists.get(&lid) else {
-                    continue;
-                };
-                if l.group.as_deref() != Some(group.as_str()) {
-                    continue;
-                }
-                if lid != drag.origin_list_node && l.slots.iter().any(|s| s.key == drag.origin_key)
-                {
-                    continue;
-                }
-                if point_in_rect(center_x, center_y, l.viewport_origin, l.viewport_size) {
-                    target_list_node = lid;
-                    break;
-                }
-            }
+        let target = if drag.group.is_some() {
+            self.list_order
+                .iter()
+                .filter_map(|id| self.lists.get(id))
+                .find(|list| {
+                    point_in_rect(center_x, center_y, list.viewport_origin, list.viewport_size)
+                        && drag.accepts(list)
+                })
+                // Between lists, keep the last destination only while it remains eligible.
+                .or_else(|| {
+                    self.lists
+                        .get(&drag.target_list_node)
+                        .filter(|list| drag.accepts(list))
+                })?
         } else {
-            target_list_node = drag.origin_list_node;
-        }
+            self.lists.get(&drag.origin_list_node)?
+        };
+        let target_list_node = target.list_node;
 
         // 2. Gap resolution in target list with hysteresis and partial-window guard.
-        let Some(target) = self.lists.get(&target_list_node) else {
-            return;
-        };
-        let content_y = (center_y - target.viewport_origin[1]) + target.scroll_y;
+        let content_y = center_y - target.document_y();
         let same_list = target_list_node == drag.origin_list_node;
         let cur_before = if target_list_node == drag.target_list_node {
             drag.target_before_key.as_deref()
         } else {
             None
         };
-        let Some(new_before) = resolve_gap(
+        let gap = resolve_gap(
             target,
             content_y,
             same_list.then_some(drag.origin_key.as_str()),
             cur_before,
-        ) else {
-            return;
-        };
-
+        );
+        let resolved = gap.is_some();
+        let new_before = gap.flatten();
         let changed = {
             let drag = self.active.as_mut().unwrap();
-            let c =
-                drag.target_list_node != target_list_node || drag.target_before_key != new_before;
+            let c = drag.gap_resolved != resolved
+                || drag.target_list_node != target_list_node
+                || drag.target_before_key != new_before;
+            drag.gap_resolved = resolved;
             drag.target_list_node = target_list_node;
             drag.target_before_key = new_before;
             c
         };
-        if changed {
+        if changed && resolved {
             out.push(GestureProgramEvent::Haptic(HapticCue {
                 node: target_list_node,
                 kind: HapticKind::Selection,
             }));
-            self.apply_preview_displacements(engine, now_s, false);
         }
+        Some(changed)
     }
 
     pub(super) fn apply_preview_displacements(
         &mut self,
         engine: &mut Engine,
         now_s: f64,
-        newly_mounted_settled: bool,
+        newly_mounted: Option<&BTreeSet<u64>>,
     ) {
         let Some(drag) = self.active.as_ref() else {
             return;
@@ -115,7 +119,7 @@ impl ReorderSession {
             let newly_seen = self.seeded_siblings.insert(row);
             set_sibling_spring(engine, key);
             if newly_seen
-                && !newly_mounted_settled
+                && !newly_mounted.is_some_and(|rows| rows.contains(&row))
                 && engine.value(key, Property::Translate).is_none()
             {
                 // Seed at 0 first so the first observation springs smoothly 0 -> ±h.
@@ -149,9 +153,13 @@ impl ReorderSession {
         };
         let target_list_node = drag.target_list_node;
         let same_list = target_list_node == drag.origin_list_node;
+        // A list may have changed above an unmounted source since its index was recorded.
         let is_noop = same_list
-            && (drag.target_before_key.as_deref() == Some(drag.origin_key.as_str())
-                || drag.target_before_key == drag.next_key);
+            && match (&drag.before_drop[1], &drag.target_before_key) {
+                (Neighbor::Edge, None) => true,
+                (Neighbor::Key(next), Some(key)) => next == key,
+                _ => false,
+            };
         let to_list_id = self
             .lists
             .get(&target_list_node)
@@ -160,17 +168,7 @@ impl ReorderSession {
         let release_vel = measure_velocity(&drag.samples);
 
         if is_noop || to_list_id.is_empty() {
-            // No-op drop: emit zero commit, spring back cleanly to origin.
-            self.spring_all_siblings_zero(engine, now_s);
-            if let Some(d) = self.active.as_mut() {
-                d.hold_deadline_s = None;
-                d.settling = true;
-                start_overlay_settle(engine, d, [0.0, 0.0], 1.0, now_s, release_vel);
-            }
-            if engine.is_still() {
-                self.finish_to_idle(engine);
-            }
-            return out;
+            return self.return_to_source(now_s, engine, release_vel);
         }
 
         let commit = GestureCommit {
@@ -188,6 +186,9 @@ impl ReorderSession {
 
         let dest_delta = compute_destination_delta(&self.lists, drag);
         if let Some(d) = self.active.as_mut() {
+            if let Some(source) = self.lists.get(&d.origin_list_node) {
+                d.before_drop = source.neighbors(&d.origin_key);
+            }
             d.hold_deadline_s = Some(now_s + REORDER_HOLD_TIMEOUT_S);
             d.settling = true;
             start_overlay_settle(engine, d, dest_delta, 1.0, now_s, release_vel);
@@ -205,25 +206,20 @@ impl ReorderSession {
         let target = self.lists.get(&drag.target_list_node)?;
         // 1. Check if item is mounted in target list and either at target_before_key
         //    or moved to different neighbors than pre-drop (handles app normalization).
-        if let Some(pos) = target.slots.iter().position(|s| s.key == drag.origin_key) {
-            let cur_prev = pos
-                .checked_sub(1)
-                .and_then(|i| target.slots.get(i))
-                .map(|s| s.key.as_str());
-            let cur_next = target.slots.get(pos + 1).map(|s| s.key.as_str());
-            let at_target = cur_next == drag.target_before_key.as_deref();
-            let neighbors_changed = target.list_node != drag.origin_list_node
-                || cur_prev != drag.prev_key.as_deref()
-                || cur_next != drag.next_key.as_deref();
-            if at_target || neighbors_changed {
-                let s = &target.slots[pos];
-                let rect = [
-                    target.viewport_origin[0],
-                    target.viewport_origin[1] + s.y - target.scroll_y,
-                    target.viewport_size[0],
-                    s.height,
-                ];
-                return Some(HoldOutcome::Landed(Some(rect)));
+        if target.slots.iter().any(|s| s.key == drag.origin_key) {
+            let current = target.neighbors(&drag.origin_key);
+            let at_target = match &current[1] {
+                Neighbor::Unmounted => false,
+                Neighbor::Edge => drag.target_before_key.is_none(),
+                Neighbor::Key(k) => drag.target_before_key.as_ref() == Some(k),
+            };
+            let changed = drag
+                .before_drop
+                .iter()
+                .zip(&current)
+                .any(|(a, b)| *a != Neighbor::Unmounted && *b != Neighbor::Unmounted && a != b);
+            if target.list_node != drag.origin_list_node || at_target || changed {
+                return Some(HoldOutcome::Landed(find_row_root_rect(&self.lists, drag)));
             }
         }
         // 2. Check if item was removed within the mounted span of origin_list
@@ -315,14 +311,16 @@ pub(super) fn find_mounted_row_node(
 
 pub(super) fn find_row_root_rect(
     lists: &BTreeMap<u64, ReorderListDesc>,
-    list_node: u64,
-    key: &str,
+    drag: &ActiveDrag,
 ) -> Option<[f64; 4]> {
-    let list = lists.get(&list_node)?;
-    let slot = list.slots.iter().find(|s| s.key == key)?;
+    let list = lists.get(&drag.target_list_node)?;
+    if list.viewport_size.contains(&0.) {
+        return None;
+    }
+    let slot = list.slots.iter().find(|s| s.key == drag.origin_key)?;
     Some([
-        list.viewport_origin[0],
-        list.viewport_origin[1] + slot.y - list.scroll_y,
+        drag.landing_x(list),
+        list.document_y() + slot.y,
         list.viewport_size[0],
         slot.height,
     ])
@@ -349,13 +347,10 @@ pub(super) fn resolve_gap(
         .filter(|s| exclude_key != Some(s.key.as_str()))
         .collect();
     if others.is_empty() {
-        return Some(None);
+        return (target.total_count == 1).then_some(None);
     }
 
-    let end_mounted = target
-        .slots
-        .last()
-        .is_some_and(|s| s.logical_index + 1 == target.total_count);
+    let end_mounted = target.end_mounted();
     let cur_pos = match current_before {
         Some(k) => others.iter().position(|s| s.key == k),
         None => Some(others.len()),
@@ -399,6 +394,9 @@ pub(super) fn compute_sibling_offsets(
     drag: &ActiveDrag,
 ) -> BTreeMap<u64, f64> {
     let mut out = BTreeMap::new();
+    if !drag.gap_resolved {
+        return out;
+    }
     let h = drag.origin_height;
     if drag.target_list_node == drag.origin_list_node {
         let Some(list) = lists.get(&drag.origin_list_node) else {
@@ -464,9 +462,9 @@ pub(super) fn compute_destination_delta(
     let Some(target) = lists.get(&drag.target_list_node) else {
         return [0.0, 0.0];
     };
-    let dest_x = target.viewport_origin[0];
+    let dest_x = drag.landing_x(target);
     let dest_y = if target.slots.is_empty() {
-        target.viewport_origin[1]
+        target.document_y() + target.first_y
     } else if let Some(before_k) = &drag.target_before_key {
         if let Some(slot) = target.slots.iter().find(|s| s.key == *before_k) {
             let adjust = if drag.target_list_node == drag.origin_list_node
@@ -476,9 +474,9 @@ pub(super) fn compute_destination_delta(
             } else {
                 0.0
             };
-            target.viewport_origin[1] + slot.y + adjust - target.scroll_y
+            target.document_y() + slot.y + adjust
         } else {
-            target.viewport_origin[1]
+            target.document_y()
         }
     } else {
         let last = target.slots.last().unwrap();
@@ -487,7 +485,7 @@ pub(super) fn compute_destination_delta(
         } else {
             0.0
         };
-        target.viewport_origin[1] + last.y + last.height + adjust - target.scroll_y
+        target.document_y() + last.y + last.height + adjust
     };
     [dest_x - drag.origin_rect[0], dest_y - drag.origin_rect[1]]
 }

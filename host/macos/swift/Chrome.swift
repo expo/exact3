@@ -1,25 +1,71 @@
 import AppKit
 import Foundation
 
-/// Native macOS window chrome, `NSToolbar` projection (`#303`, `#3903`), `NSSplitViewController`
-/// multi-column layout (`#3642`, `Trap 29`), `window-controls-overlay` drag regions (`Trap 28`),
+/// Native macOS window chrome, toolbar projection, workspace installation, drag regions,
 /// and translucent/Liquid Glass material surfaces (`Trap 24`) (`LLP 1115.002`, `LLP 1252` Slice 2).
 
 /// Native macOS toolbar delegate minting fresh `NSToolbarItem` instances per toolbar so multi-window
 /// apps never collide on shared toolbar items (`Exact2 Trap 29`).
-final class MacToolbarHost: NSObject, NSToolbarDelegate {
+final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
   struct ItemSpec: Equatable {
     let identifier: String
     let title: String
+    let toolTip: String?
     let symbolName: String?
     let nodeId: UInt32
     let enabled: Bool
   }
 
+  struct Action: Equatable {
+    let route: UInt32
+    let ordinal: UInt32
+    let trailing: Bool
+    let item: ItemSpec
+  }
+
+  var primaryScrolls: [UInt32: UInt32] = [:]
+  var actions = MacProjectionIndex<Action>()
   weak var host: SessionView?
   private(set) var toolbar: NSToolbar
   private var items: [ItemSpec] = []
   private var showBackButton = false
+  var confirmingField: (id: UInt32, generation: UInt32)?
+  var back: (id: UInt32, enabled: Bool)? {
+    didSet {
+      if oldValue?.enabled != back?.enabled, let item = toolbar.items.first,
+        item.itemIdentifier == Self.backId
+      {
+        item.isEnabled = validateToolbarItem(item)
+      }
+    }
+  }
+
+  // The native header covers the authored button. Only its own cover
+  // is expected. Keep the disabled and inert checks on the route to it.
+  func bindBack(_ chrome: ExactSceneChrome, in snapshot: Snapshot, dialogOpen: Bool) {
+    let id = chrome.back
+    var at = Int64(id)
+    var enabled = !dialogOpen
+    while let key = UInt32(exactly: at), let node = snapshot.node(key) {
+      if node.flags & SceneFlag.authoredInert != 0 { enabled = false }
+      if key == id {
+        let flags = SceneFlag.pressable | SceneFlag.disabled
+        enabled = enabled && node.flags & flags == SceneFlag.pressable
+      }
+      if key == chrome.header {
+        let parent = UInt32(exactly: snapshot.parent(key))
+        back = (id, enabled && parent.map { !snapshot.inert($0) } == true)
+        return
+      }
+      if key == chrome.node { break }
+      at = snapshot.parent(key)
+    }
+    back = nil
+  }
+
+  func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+    item.itemIdentifier == Self.backId ? (back?.enabled ?? true) : item.isEnabled
+  }
 
   init(identifier: String, host: SessionView) {
     self.host = host
@@ -36,11 +82,12 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
     guard newItems != items || showBack != showBackButton else { return }
     items = newItems
     showBackButton = showBack
-    while !toolbar.items.isEmpty {
-      toolbar.removeItem(at: 0)
+    let keepBack = showBack && toolbar.items.first?.itemIdentifier == Self.backId
+    var insertAt = keepBack ? 1 : 0
+    while toolbar.items.count > insertAt {
+      toolbar.removeItem(at: insertAt)
     }
-    var insertAt = 0
-    if showBack {
+    if showBack && !keepBack {
       toolbar.insertItem(withItemIdentifier: Self.backId, at: insertAt)
       insertAt += 1
     }
@@ -71,6 +118,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
       item.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")
       item.target = self
       item.action = #selector(handleBack(_:))
+      item.isEnabled = validateToolbarItem(item)
       return item
     }
     guard let spec = items.first(where: { $0.identifier == itemIdentifier.rawValue }) else {
@@ -79,7 +127,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
     item.label = spec.title
-    item.toolTip = spec.title
+    item.toolTip = spec.toolTip ?? spec.title
     item.isEnabled = spec.enabled
     item.tag = Int(spec.nodeId)
     if let sym = spec.symbolName,
@@ -91,6 +139,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
       btn.bezelStyle = .texturedRounded
       btn.tag = Int(spec.nodeId)
       btn.isEnabled = spec.enabled
+      btn.toolTip = item.toolTip
       item.view = btn
     }
     item.target = self
@@ -121,30 +170,41 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
 /// across all live windows.
 final class MacWindowRegistry: NSObject, NSWindowDelegate {
   private var windows: [UInt64: ExactWindow] = [:]
-  private var sessionWindows: [UInt64: ExactWindow] = [:]
-  private var targetWindows: [String: ExactWindow] = [:]
+  // A link can request reuse even when the route has no window policy.
+  private var requests: [UInt64: (target: String?, url: String, epoch: UInt64)] = [:]
   private var nextId: UInt64 = 1
   var appHandle: UnsafeMutableRawPointer?
 
-  func register(_ window: ExactWindow, sessionId: UInt64 = 0, targetId: String? = nil) -> UInt64 {
+  func register(_ window: ExactWindow, sessionId: UInt64 = 0) -> UInt64 {
     let id = sessionId != 0 ? sessionId : nextId
     nextId = max(nextId, id + 1)
     window.isReleasedWhenClosed = false
     window.delegate = self
     windows[id] = window
-    if sessionId != 0 {
-      sessionWindows[sessionId] = window
-    }
-    if let targetId, !targetId.isEmpty {
-      targetWindows[targetId] = window
-    }
     return id
   }
 
   func findWindow(sessionId: UInt64, targetId: String?) -> ExactWindow? {
-    if sessionId != 0, let w = sessionWindows[sessionId] { return w }
-    if let targetId, !targetId.isEmpty, let w = targetWindows[targetId] { return w }
+    if let window = windows[sessionId] { return window }
+    guard let targetId else { return nil }
+    for (id, request) in requests where request.target == targetId {
+      guard let win = windows[id], let host = win.sessionView else { continue }
+      if host.snapshot == nil { return win }
+      if let session = host.session, stringBytes({ exact_session_url(session, $0) }) == request.url
+      {
+        return win
+      }
+    }
     return nil
+  }
+
+  func checkOpening(_ host: SessionView, epoch: UInt64) -> Bool {
+    guard host.firstFrameTime == nil, let request = requests[host.sessionId] else { return true }
+    if request.epoch != epoch {
+      host.window?.close()
+      return false
+    }
+    return true
   }
 
   func applyAppSchemeToAllWindows(_ scheme: UInt8) {
@@ -161,7 +221,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
 
   func openAuxiliaryWindow(
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
-    reuse: Bool = false
+    reuse: Bool, epoch: UInt64
   ) -> ExactWindow {
     if reuse, let targetId, !targetId.isEmpty {
       let existingSid = findAppWindowByTarget(appHandle, targetId)
@@ -180,7 +240,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       contentRect: rect,
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered,
-      defer: false)
+      defer: ProcessInfo.processInfo.arguments.contains("--exact-background"))
     win.title = title
     win.isRestorable = false
     win.isReleasedWhenClosed = false
@@ -197,83 +257,36 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     win.contentView = view
     win.sessionView = view
     win.initialFirstResponder = view
-    _ = register(win, sessionId: sessionId, targetId: targetId)
+    _ = register(win, sessionId: sessionId)
+    requests[sessionId] = (targetId, url, epoch)
+    MainActor.assumeIsolated { installMacWorkspace(win, view) }
     view.bootIfNeeded()
-    if !ProcessInfo.processInfo.arguments.contains("--exact-background") {
+    if windows[sessionId] != nil
+      && !ProcessInfo.processInfo.arguments.contains("--exact-background")
+    {
       win.makeKeyAndOrderFront(nil)
     }
     return win
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard let window = sender as? ExactWindow else { return true }
+    return !hideMacWindowIfKept(window) && canCloseMacWorkspace(window)
   }
 
   func windowWillClose(_ notification: Notification) {
     guard let win = notification.object as? ExactWindow else { return }
     if let sv = win.sessionView {
       deactivateAppWindowMenus(sv)
+      sv.retireWindow()
+      (NSApp.delegate as? ExactMacAppDelegate)?.releasePrimaryWindow(win)
     }
     // Re-resolve key safely without retaining a stale array index (`Exact2 Trap 27`).
     if let pair = windows.first(where: { $0.value === win }) {
       windows.removeValue(forKey: pair.key)
-      sessionWindows.removeValue(forKey: pair.key)
-    }
-    for (k, v) in targetWindows where v === win {
-      targetWindows.removeValue(forKey: k)
+      requests.removeValue(forKey: pair.key)
     }
   }
 
   var liveCount: Int { windows.count }
-}
-
-/// Translucent AppKit material / macOS 26 Liquid Glass container (`Trap 24`).
-/// Never pins `.appearance` on native controls; uses `NSGlassEffectView` on macOS 26+ when
-/// glass material is authored, falling back cleanly to `NSVisualEffectView`.
-final class MacMaterialView: NSView {
-  private let effectView: NSVisualEffectView
-
-  override init(frame: NSRect) {
-    self.effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
-    super.init(frame: frame)
-    wantsLayer = true
-    effectView.blendingMode = .withinWindow
-    effectView.state = .followsWindowActiveState
-    effectView.material = .hudWindow
-    effectView.autoresizingMask = [.width, .height]
-    addSubview(effectView)
-  }
-
-  required init?(coder: NSCoder) {
-    preconditionFailure("create MacMaterialView programmatically")
-  }
-
-  override var isFlipped: Bool { true }
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    // Backdrop material views never intercept pointer hits meant for sibling/parent controls.
-    nil
-  }
-
-  func syncAppearance(_ ap: NSAppearance?) {
-    appearance = ap
-    effectView.appearance = ap
-    effectView.needsDisplay = true
-    needsDisplay = true
-  }
-
-  func applyMaterial(_ ordinal: UInt32, cornerRadius: CGFloat) {
-    switch ordinal {
-    case 1, 6, 11, 22:
-      effectView.material = .underWindowBackground
-    case 2, 7, 12, 21:
-      effectView.material = .popover
-    case 4, 9, 14:
-      effectView.material = .sidebar
-    case 5, 10, 15:
-      effectView.material = .titlebar
-    default:
-      effectView.material = .hudWindow
-    }
-    effectView.wantsLayer = true
-    effectView.layer?.cornerRadius = cornerRadius
-    effectView.layer?.cornerCurve = .continuous
-    effectView.layer?.masksToBounds = cornerRadius > 0
-  }
 }

@@ -119,6 +119,7 @@ component App:
         text (r.tags.map(t => r.ns.filter(x => x > t.n).map(x => (x + t.n).toString()).join("+"))).join("|") testId=`c94-${r.id}`
         text (match first(r.tags.filter(t => t.n > 0 && t.name != r.id)) { case some(x) => x.name, case none => "none" }) testId=`c95-${r.id}`
         text (match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => "-" }) testId=`c96-${r.id}`
+        text escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`) testId=`c97-${r.id}`
         for t in r.tags key=t.name:
           text `${t.name}:${r.id}:${t.n > r.n}` testId=`inner-${r.id}-${t.name}`
           for x, i in r.ns key=i:

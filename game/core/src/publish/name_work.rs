@@ -1,22 +1,15 @@
-#[cfg(debug_assertions)]
 use std::cell::Cell;
 
 type Entry = (&'static str, usize);
 
-#[cfg(debug_assertions)]
 #[derive(Clone, Default)]
 pub(super) struct Work {
     counts: Cell<[u64; 2]>,
     fault: Cell<u8>,
 }
 
-#[cfg(not(debug_assertions))]
-#[derive(Clone, Default)]
-pub(super) struct Work;
-
 #[inline(always)]
 pub(super) fn find(work: &Work, values: &[Entry], name: &str) -> Result<usize, usize> {
-    #[cfg(debug_assertions)]
     if work.fault.get() == 1 {
         return values
             .iter()
@@ -42,7 +35,6 @@ pub(super) fn insert(work: &Work, values: &mut Vec<Entry>, at: usize, value: Ent
 pub(super) fn remove(work: &Work, values: &mut Vec<Entry>, at: usize) -> usize {
     work.shift(values.len() - at - 1);
     let removed = values.remove(at).1;
-    #[cfg(debug_assertions)]
     if work.fault.get() == 2 {
         let rebuilt = values.clone();
         work.shift(rebuilt.len());
@@ -54,25 +46,18 @@ pub(super) fn remove(work: &Work, values: &mut Vec<Entry>, at: usize) -> usize {
 impl Work {
     #[inline(always)]
     fn comparison(&self) {
-        #[cfg(debug_assertions)]
-        {
-            let [comparisons, shifted] = self.counts.get();
-            self.counts.set([comparisons + 1, shifted]);
-        }
+        let [comparisons, shifted] = self.counts.get();
+        self.counts.set([comparisons + 1, shifted]);
     }
 
     #[inline(always)]
-    fn shift(&self, _entries: usize) {
-        #[cfg(debug_assertions)]
-        {
-            let [comparisons, shifted] = self.counts.get();
-            let entries = u64::try_from(_entries).expect("publication name count exceeds u64");
-            self.counts.set([comparisons, shifted + entries]);
-        }
+    fn shift(&self, entries: usize) {
+        let [comparisons, shifted] = self.counts.get();
+        let entries = u64::try_from(entries).expect("publication name count exceeds u64");
+        self.counts.set([comparisons, shifted + entries]);
     }
 }
 
-#[cfg(debug_assertions)]
 impl super::Names {
     pub fn get(&self, name: &str) -> Option<usize> {
         self.find(name).ok().map(|i| self.0[i].1)
@@ -117,7 +102,6 @@ impl super::Names {
     }
 }
 
-#[cfg(debug_assertions)]
 impl crate::Looks {
     /// The projection table's string comparisons and shifted entries.
     pub fn publication_name_work(&self) -> [u64; 2] {

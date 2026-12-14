@@ -7,7 +7,6 @@ use std::{
     collections::BTreeMap,
     fs,
     io::{self, BufWriter, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -41,7 +40,7 @@ pub(crate) struct Receipt {
     started: Option<Instant>,
 }
 
-type Directory = (u64, u64, i64, i64);
+type Directory = crate::assets::FileKey;
 
 fn sidecar(out: &Path, (device, inode, seconds, nanos): Directory) -> PathBuf {
     out.with_file_name(format!(
@@ -50,11 +49,11 @@ fn sidecar(out: &Path, (device, inode, seconds, nanos): Directory) -> PathBuf {
 }
 
 fn directory(path: &Path) -> io::Result<Directory> {
-    let meta = path.metadata()?;
-    if !meta.is_dir() {
+    let stamp = crate::assets::Stamp::read(path, true)?;
+    if !stamp.is_dir {
         return Err(io::ErrorKind::NotADirectory.into());
     }
-    Ok((meta.dev(), meta.ino(), meta.mtime(), meta.mtime_nsec()))
+    Ok(stamp.key)
 }
 
 pub fn refusal(message: impl Into<String>) -> Diagnostic {

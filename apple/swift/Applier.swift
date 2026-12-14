@@ -13,19 +13,20 @@ func clampBaseline(_ baseline: CGFloat, height: Float) -> Float {
   guard b.isFinite, height.isFinite, height > 0 else { return 0 }
   return min(max(0, b), height)
 }
+@inline(__always)
 func measureSingleLineCoreText(
   _ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont, _ width: Float
 ) -> ExactSceneMetrics? {
-  guard !raw.isEmpty, width > 0, !raw.contains(where: { $0 == 0x0A || $0 == 0x0D || $0 == 0x09 })
+  guard !raw.isEmpty, width > 0, !raw.contains(where: { $0 < 0x20 })
   else { return nil }
   let line = CTLineCreateWithAttributedString(
     NSAttributedString(string: String(decoding: raw, as: UTF8.self), attributes: [.font: font]))
-  let w = CTLineGetTypographicBounds(line, nil, nil, nil)
-  let h = Float(ceil(font.lineHeight))
-  return !width.isFinite || ceil(w) + 1 <= CGFloat(width)
-    ? ExactSceneMetrics(
-      width: Float(ceil(w)), height: h, baseline: clampBaseline(font.ascender, height: h))
-    : nil
+  let w = ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
+  guard w + 1 <= CGFloat(width) else { return nil }
+  let scale = max(1, UITraitCollection.current.displayScale)
+  let h = Float(ceil(font.lineHeight * scale) / scale)
+  return ExactSceneMetrics(
+    width: Float(w), height: h, baseline: clampBaseline(font.ascender, height: h))
 }
 func measureText(
   _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
@@ -42,12 +43,57 @@ func measureText(
   }
   let label = UILabel()
   (label.font, label.numberOfLines, label.text) = (font, 0, String(decoding: raw, as: UTF8.self))
-  let proposed = textLayoutWidth(width, label.attributedText)
-  let m = label.sizeThatFits(CGSize(width: CGFloat(proposed), height: .greatestFiniteMagnitude))
-  let h = Float(ceil(m.height))
+  let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
+  let h = Float(m.height)
   output.pointee = ExactSceneMetrics(
     width: Float(ceil(m.width)), height: h, baseline: clampBaseline(font.ascender, height: h))
 }
+#if NAVIGATION || ALERTS
+  /// How long a presentation or dismissal blocked by a transition with no coordinator waits before
+  /// it is tried again, so the wait does not spin the main queue.
+  let modalRetryDelay: TimeInterval = 0.05
+  /// Maximum deferred retry attempts before forcing dismissal cleanup.
+  let modalRetryLimit = 40
+  @MainActor func withAnimationsEnabled(_ enabled: Bool = true, _ body: () -> Void) {
+    guard enabled else { return body() }
+    let prior = UIView.areAnimationsEnabled
+    UIView.setAnimationsEnabled(true)
+    defer { UIView.setAnimationsEnabled(prior) }
+    body()
+  }
+  @MainActor func shouldAnimateTransition(
+    _ requested: Bool, in view: UIView?, wholeOrInitial: Bool = false
+  ) -> Bool {
+    requested && !wholeOrInitial && !UIAccessibility.isReduceMotionEnabled
+      && view?.window != nil && view?.isHidden == false
+  }
+  @MainActor func waitForTransitionRetry(
+    coordinator: UIViewControllerTransitionCoordinator?,
+    attemptsLeft: Int,
+    exhaustedMessage: @autoclosure () -> String,
+    onExhausted: @MainActor () -> Void,
+    retry: @escaping @MainActor (Bool) -> Void
+  ) {
+    guard attemptsLeft > 0 else {
+      #if DEVELOPMENT
+        NSLog("Exact refused: %@", exhaustedMessage())
+      #endif
+      onExhausted()
+      return
+    }
+    if let coordinator,
+      coordinator.animate(
+        alongsideTransition: nil,
+        completion: { context in
+          let cancelled = context.isCancelled
+          DispatchQueue.main.async { retry(cancelled) }
+        })
+    {
+      return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { retry(true) }
+  }
+#endif
 final class SessionView: UIView {
   let identity: UInt64
   var session: UnsafeMutableRawPointer?
@@ -62,6 +108,7 @@ final class SessionView: UIView {
   #endif
   #if COLOUR_SCOPES
     var installedColourScopes = Set<UInt32>()
+    private var needsAppearanceRefresh = false
   #endif
   var failure: UILabel?
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
@@ -81,7 +128,13 @@ final class SessionView: UIView {
     var windowHost: AnyObject?
     var splitHost: AnyObject?
     var installing = false
-    var departingLayers: Set<CALayer> = [], pendingPops: [UInt32: UIViewController] = [:]
+    var pendingPops: [UInt32: UIViewController] = [:],
+      pendingModalPops: Set<UInt32> = [], pendingBarHidden: [UInt32: Bool] = [:],
+      pendingModalBarHidden: [UInt32: Bool] = [:],
+      interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:],
+      interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:],
+      interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:],
+      interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
     #if ROUTED_PAINT
       var navigationAncestors: [UInt32: Set<UInt32>] = [:]
     #endif
@@ -101,6 +154,7 @@ final class SessionView: UIView {
     var authoredInert: Bool?
   #endif
   #if FIELD
+    var applyingFieldRevision = false
     var fieldValues: [UInt32: String] = [:], dirtyFields: [UInt32: String?] = [:]
     #if DEVELOPMENT
       var privateFieldCaptures: Set<UInt32> = []
@@ -133,6 +187,52 @@ final class SessionView: UIView {
   var mountedRoots: [UInt32] = [], entryByNode: [UInt32: ExactSceneEntry] = [:],
     paintOrderNodes = Set<UInt32>()
   var accessCustom = Set<UInt32>(), containerAccess = Set<ObjectIdentifier>()
+  #if NAVIGATION || ALERTS
+    var departingLayers = Set<CALayer>()
+    func clearDepartingLayers() {
+      if !departingLayers.isEmpty { departingLayers.removeAll() }
+    }
+    func retireNavigationView(_ view: UIView) -> Bool {
+      let departing = keepsDepartingAttachment(view.layer)
+      #if IMAGES
+        (view as? SceneImageView)?.retireImage(keepingDisplay: departing)
+      #endif
+      return departing
+    }
+
+    // Called once for each attachment removed from the session's dictionaries.
+    func keepsDepartingAttachment(_ layer: CALayer) -> Bool {
+      #if DEVELOPMENT
+        if !departingLayers.isEmpty { worked("back-pop-removed-attachment", 0) }
+      #endif
+      return leavesWithPop(layer)
+    }
+
+    // UIKit releases the outgoing hierarchy after the pop or dismissal.
+    private func leavesWithPop(_ layer: CALayer) -> Bool {
+      guard !departingLayers.isEmpty else { return false }
+      #if DEVELOPMENT
+        let started = CACurrentMediaTime()
+        worked("back-pop-attachment", 0)
+        defer {
+          worked(
+            "back-pop-retire-ns",
+            UInt32(clamping: Int((CACurrentMediaTime() - started) * 1_000_000_000)))
+        }
+      #endif
+      func containsDeparture() -> Bool {
+        sequence(first: layer, next: \.superlayer).contains { ancestor in
+          #if DEVELOPMENT
+            worked("back-pop-layer-read", 0)
+          #endif
+          return departingLayers.contains(ancestor)
+        }
+      }
+      return containsDeparture()
+    }
+  #else
+    @inline(__always) func clearDepartingLayers() {}
+  #endif
   #if VIEWPORT
     var viewportScale: CGFloat = 0
     var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
@@ -166,6 +266,16 @@ final class SessionView: UIView {
   #if VECTORS
     var vectorCatalogue: VectorCatalogue?
   #endif
+  func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
+    #if VECTORS && IMAGES
+      if let image = vectorCatalogue?.templateImage(
+        key, points: points, scale: max(1, traitCollection.displayScale))
+      {
+        return image
+      }
+    #endif
+    return key.isEmpty ? nil : UIImage(systemName: key, compatibleWith: traitCollection)
+  }
   #if IMAGES
     let imageLoader = ImageLoader()
     var pendingImageSizes: [UInt32: (ExactSceneNaturalImageSize, String)] = [:],
@@ -225,6 +335,7 @@ final class SessionView: UIView {
     super.init(frame: frame)
     installFrameHealth(self)
     (backgroundColor, viewport) = (.systemBackground, frame.size)
+    bindLinkDestination(self, self)
     #if !CANVAS
       if defersAppSession(SessionView.self) { return }
       do {
@@ -313,6 +424,7 @@ final class SessionView: UIView {
   #if NAVIGATION || DOCUMENT_HEAD || CANVAS
     override func didMoveToWindow() {
       super.didMoveToWindow()
+      updateHapticWindow(self)
       #if CANVAS
         if window != nil, session == nil, failure == nil {
           do {
@@ -359,7 +471,7 @@ final class SessionView: UIView {
   deinit { dispose() }
   var contentRect: CGRect {
     #if VIEWPORT
-      if viewportCover { return bounds }
+      if viewportCover || usesOwnerViewport(self) { return bounds }
     #endif
     #if NAV_CHROME
       if let rect = nativeContentRect { return rect }
@@ -389,12 +501,16 @@ final class SessionView: UIView {
       controlFace(id)
     }
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
-    // Resolve layer colors after descendants inherit their new traits
-    if colourChanged {
-      DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }
-    } else {
-      refreshAppearance()
-    }
+    #if COLOUR_SCOPES
+      // UIKit updates descendants after this callback. Resolve their layer colours at layout.
+      needsAppearanceRefresh = true
+    #else
+      if colourChanged {
+        DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }
+      } else {
+        refreshAppearance()
+      }
+    #endif
     setNeedsLayout()
     #if CANVAS
       if colourChanged, let session,
@@ -410,10 +526,22 @@ final class SessionView: UIView {
       }
     #endif
     refreshImages()
+    #if NAV_CHROME
+      if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+        refreshChromeTitles(nil)
+      }
+      refreshChromeBadges(self, nil, nil)
+    #endif
     refreshRowRasterTraits(self)
   }
   override func layoutSubviews() {
     super.layoutSubviews()
+    #if COLOUR_SCOPES
+      if needsAppearanceRefresh {
+        needsAppearanceRefresh = false
+        refreshAppearance()
+      }
+    #endif
     _ = resize(frame)
   }
   #if VIEWPORT
@@ -455,6 +583,9 @@ final class SessionView: UIView {
       else {
         return changed
       }
+      #if FIELD && DEVELOPMENT
+        if size.height != viewport.height { worked("field-viewport-resize", 0) }
+      #endif
       (viewport, self.font) = (size, font)
       if exact_session_resize(session, Float(size.width), Float(size.height), font) {
         take()
@@ -476,6 +607,9 @@ final class SessionView: UIView {
       revisionWork[kind, default: []].append(id)
       if argument("--navigation-walk") != nil {
         operationWork[kind, default: 0] += 1
+        if kind == "field-completion", acknowledgement == nil, let snapshot {
+          operationWork["field-acknowledged-revision"] = Int(clamping: snapshot.header.revision)
+        }
         if kind == "navigation-insert" { operationWork["navigation-insert-\(id)", default: 0] += 1 }
       }
     #endif
@@ -487,7 +621,14 @@ final class SessionView: UIView {
   #if TEST_IDENTIFIERS
     @available(iOS 17.0, *)
     override var automationElements: [Any]? {
-      get { rootAutomationList(rootAccessibility { accessibleContent(nil, forAutomation: true) }) }
+      get {
+        rootAutomationList(
+          rootAccessibility {
+            inspectorAutomation(
+              self, accessibleContent(nil, forAutomation: true),
+              container: accessibilityContainerView)
+          })
+      }
       set { super.automationElements = newValue }
     }
   #endif
@@ -579,14 +720,21 @@ final class SessionView: UIView {
     closeDeliveryHost(self)
     closeRowRasterHost(self)
     closeWorkerHost(self)
+    closeHapticCommands(self)
+    closeClipboardWriter(self)
     closeFoldHost(self)
     disposeVideoViews(self)
     disposeNativeViews(self)
     closeMaterialHost(self)
     closeBoxShadowHost(self)
     closeTransformHost(self)
+    closeScrollEdgeHost(self)
+    closeRefreshHost(self)
+    closeMotionHost(self)
     closeTabBarHost(self)
     closeCustomFontsHook(self)
+    closeIbexCarrierHost(self)
+    closeImageLoadHost(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -609,11 +757,13 @@ final class SessionView: UIView {
       [], [:], [], [], []
     )
     (orderIndex, orderKeeps) = (nil, [:])
+    clearDepartingLayers()
     #if SCROLL && VIEWPORT
       scrollInsets = ViewportScrollInsets()
     #endif
     #if COLOUR_SCOPES
       installedColourScopes.removeAll()
+      needsAppearanceRefresh = false
     #endif
     #if APPEARANCE
       layers.values.forEach { $0.removeFromSuperlayer() }
@@ -621,7 +771,7 @@ final class SessionView: UIView {
     #endif
     #if NAVIGATION
       disposeSplitHost()
-      modals.retire(keeping: [], animated: false)
+      modals.dispose()
       routeDetents.removeAll()
       windowHost = nil
       navigation.values.forEach {
@@ -630,7 +780,10 @@ final class SessionView: UIView {
         $0.view.removeFromSuperview()
         $0.removeFromParent()
       }
-      (navigation, controllers) = ([:], [:])
+      (navigation, controllers, pendingPops, pendingModalPops) = ([:], [:], [:], [])
+      (pendingBarHidden, pendingModalBarHidden) = ([:], [:])
+      (interactiveReconcileOutlets, interactiveReconcileModals) = ([:], [:])
+      (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
     #endif
   }
 }
@@ -658,6 +811,8 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func refreshRowRasterTraits<T: UIView>(_: T) {}
 @inline(__always) private func attachWorkerHost<T: UIView>(_: T, _: UnsafeMutableRawPointer) {}
 @inline(__always) private func closeWorkerHost<T: UIView>(_: T) {}
+@inline(__always) private func closeHapticCommands<T: UIView>(_: T) {}
+@inline(__always) private func updateHapticWindow<T: UIView>(_: T) {}
 @inline(__always) private func closeFoldHost<T: UIView>(_: T) {}
 @inline(__always) private func disposeAccess<T: UIView>(_: T) {}
 @inline(__always) private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
@@ -666,12 +821,23 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeMaterialHost<T: UIView>(_: T) {}
 @inline(__always) private func closeBoxShadowHost<T: UIView>(_: T) {}
 @inline(__always) private func closeTransformHost<T: UIView>(_: T) {}
+@inline(__always) private func inspectorAutomation<T: UIView>(
+  _: T, _ content: [Any], container _: @MainActor (NSObject) -> UIView?
+) -> [Any] {
+  content
+}
+@inline(__always) private func closeScrollEdgeHost<T: UIView>(_: T) {}
+@inline(__always) private func closeRefreshHost<T: UIView>(_: T) {}
+@inline(__always) private func closeMotionHost<T: UIView>(_: T) {}
 @inline(__always) private func closeTabBarHost<T: UIView>(_: T) {}
 @inline(__always) private func attachTabBarControllerHook<T: UIView>(_: T, _: UIViewController) {}
 @inline(__always) private func prepareCustomFontsHook<T: UIView>(_: T) {}
 @inline(__always) private func closeCustomFontsHook<T: UIView>(_: T) {}
 @inline(__always) private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func closeIbexCarrierHost<T: UIView>(_: T) {}
-
 @inline(__always) private func installFrameHealth<T: UIView>(_: T) {}
 @inline(__always) private func disposeFrameHealth<T: UIView>(_: T) {}
+@inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }
+@inline(__always) private func closeImageLoadHost<T: UIView>(_: T) {}
+
+@inline(__always) private func closeClipboardWriter<T: UIView>(_: T) {}

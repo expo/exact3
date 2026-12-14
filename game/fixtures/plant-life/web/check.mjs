@@ -10,37 +10,21 @@ const { assertPresented, checkPage, pageBuild } = await import('../../../web/tes
 const { make } = await import('../art/pin.mjs');
 const { hidden, starting } = await import('./hidden.mjs');
 const { migrate } = await import('./migrate.mjs');
+const { checkStyle } = await import('../tests/style.mjs');
 const { cargoArtifact } = await import('../../../scripts/artifact.mjs');
 
 /**
- * Plant Life's browser check. It plays the hostless scenario's session through the page's
- * HUD, by its buttons and by keys, saves to the durable store and reloads in the middle, and
- * ends at the world hash the scenario pins (`tests/support/played.rs`). The reloaded page shows
- * the HUD of the kept garden before any tick. The opening garden's and the grown garden's frames
- * are pinned by digest, each is held to the canvas, and neither draws a caption. The page's first
- * frame and its opening one are the frames a native session draws when it is driven as this held
- * page drives its own (`examples/frame.rs`): made from the assets served, attached at the size the
- * page attached its view at, arrived, drawn, resized to where the page's layout settled, and drawn.
+ * Play the native scenario through the HUD, alternating keys and buttons. A reload
+ * halfway through must restore both the tick and the HUD before play continues.
+ * Check the resulting world, market orders and notes against the scenario.
  *
- * Then a garden restored from a save is told the time from that save's wall time, kept in the
- * save's own write: a paused garden saved three times; a reload between a telling and the next
- * save, whose garden is the one a single telling of the span makes; a save before the time told
- * is ticked; two keeps in flight whose second write is refused; a record over the keeper's
- * limit; and a clock set back and then corrected. On a new garden: the sold-out hint counts
- * down with the clock; the overview and smooth growth chosen in one task both hold; several
- * notes in one task are each their own entry of the log; a walking pad button walks while
- * Enter is held on it and stops on blur; the backpack's page a sale leaves is the one the page
- * then asks for; and over ripe fruit the prompt is on the page, at a desktop's width and a
- * phone's, saying what the world prompts.
+ * The held page and examples/frame.rs use the same assets, opening resize and
+ * sequence of draws. Compare the encoded frames, including the first uploads
+ * on a change of light. Also sample the visible canvas and check that neither
+ * the opening garden nor the planted carrot needs a placeholder.
  *
- * The art (`art/art.mjs`, written and held to its pin before the build, as `build.mjs` does) arrives before the first frame: the opening
- * garden draws no placeholder, and the carrot the session plants, whose models are a group of
- * their own, draws its models and not its stand-in. Built with `--seed crop-late`, whose carrots'
- * models never arrive, the planted carrot draws its stand-in, its stage's sprout, and still no
- * placeholder.
- *
- * Built with `--seed unlit-post`, whose garden asks for its lit view with no lit post, the check
- * is that the page shows the session's refusal of it (E0179), and nothing panics.
+ * A crop-late build draws the carrot's sprout until its models arrive.
+ * An unlit-post build shows E0179 without a panic.
  */
 const PINNED = '0xc2647201266aabb3';
 make('game/fixtures/plant-life/assets/art');
@@ -60,12 +44,21 @@ function native(directory, attached, settled) {
   if (SEED === 'native-grown-opening') writeFileSync(out[4], readFileSync(out[1]));
   return out.map(file => createHash('sha256').update(readFileSync(file)).digest('hex'));
 }
-/** The SHA-256 of each encoded frame: opening, night, storm, grown, twilight, rain, snow and overview, the same on every build, and with `--seed crop-late`. */
-const PINS = { overview: 'c0a4aac890bebf5fd15835c7b1759bc3ada2fd5c8e39355efb216186264ecad6', opening: '2a90d741c55ba190e83f50c0c691b7c974552b306768fe062a3b14e3beea3362', night: '96d8c6ecaed182a081a053fc3ad88cfbd6e5f4dee9267ab7a2610f8d94aabd89', storm: 'd170facabb7ce18bbcc9991bcb00e032790328cca1714f437288eb11c8734a7a', grown: '685cec30ea9e3758bf0bb0593a7957d0da4573d95dd8d31173a539d91b9469af', twilight: 'ad8a167547295316b963c3fb0682a0b9c4d5a1a70fb278bb88450b14c296c15e', rain: 'c5cbffa133ea0c0cf864951c5aad603b2450a43ee0bbbf089a65067fd23cff5c', snow: 'ec7517db5397d92d95d6a4066964619c04a0c6204148ef501ef163dca7263d75' };
-// The first dark frame carries the material uploads. Each host has its own preceding draws.
+// SHA-256 of each encoded frame, including builds with a late carrot.
+const PINS = {
+  overview: 'd1326036eb1a171a1a8be367e485b06f890849e49f657ace4e154b35bb34c800',
+  opening: '471365c349f84b0a4727a6dee8d5d33123d42f0595e27195f176d6d13a23f1de',
+  night: '9fcec7177d57e3337f263255c63496231dfa4597debd5d0877673074fcac0ec5',
+  storm: '14d5123178e057dfc6a621076527d0a5ffaef73381a976486967d24c79377d7e',
+  grown: '142add18e7f01870bcf19bb95ed874083f80767c30e03464ef42af39666abf71',
+  twilight: 'c0f3d776a8e4f2ec164dda7cf08304e18ea8bad06bcc35895da7b3a1027ece18',
+  rain: 'b7b76199b57f5381112405ab4ff6313918b4d4f90e63109386c76742fc43ed96',
+  snow: '00fe24d28fac6ab49a7c149a8723edc01c28add40f6205e795725353c07110d7',
+};
+// Both hosts upload the materials on the first dark frame.
 const DARK_PINS = {
-  twilight: { window: '5b03b0c57ad3436c75dff3c3bb370427ff45967337af5dd4b19f090aedf4dec5', page: 'ae288e8b53d0608d9a679a87b0db1fd89e24f4fd0b5fa928cab7e357f184802d' },
-  storm: { window: '1e7535ee8676bff35f1e286e763909cc50bd6de9a83aaa7e0bf64ae7cba76e8a', page: 'e849077908d7fa92a35ef6e6c07bd0186245b8217243ff9740754a79b8d8aff2' },
+  twilight: '101d3573b830a9c9c1781e708893fd426fcf11268f14b713a8f1bfafc36e1442',
+  storm: '1465649d508e48e5c2f5c47e7a370662c427cfb996efcdfe5aa5e95794b69b08',
 };
 // The native replay keeps its renderer; the page reloads halfway through play.
 const NATIVE_GROWN = readFileSync(new URL('../tests/fixtures/native-grown.sha256', import.meta.url), 'utf8').trim();
@@ -97,6 +90,7 @@ const SEEDS = {
   'prompt-hidden': html(['<p class="chip" id="prompt"', '<p class="visually-hidden" id="prompt"']),
   'refusal-unshown': html(["$('#error').textContent = error.message; throw error;", 'throw error;']),
   'choices-as-records': html(['<button id="overview" data-action="overview"', '<button id="overview" onclick="window.game.then(g => g.send(\'plant-life.page\', { first: 0, overview: true, smooth: true }))"']),
+  'look-drops-closeup': html(['closeup: Boolean(state.style?.closeup)', 'closeup: false']),
   'hint-frozen': html(['    if (state.plot) render.plot(state.plot);\n', "    if (state.plot) $('#prompt').textContent = prompt(state.plot.prompt);\n"]),
   'page-unfollowed': html(["if (key === 'backpack' || key === 'shown') queueMicrotask(follow);", '']),
   'notes-overwritten': html(['log.append(note); while', 'log.replaceChildren(note); while']),
@@ -228,6 +222,7 @@ async function play(browser, origin, profile, directory, owner) {
     await page.goto(`${origin}/index.html?held`);
     await page.evaluate(() => window.game.then(g => g.forget()));
     await open();
+    await checkStyle(page, settle, advance);
     let resetWarning = null;
     const cleanDialog = async dialog => { resetWarning = dialog.message(); await dialog.accept(); };
     page.on('dialog', cleanDialog);
@@ -247,9 +242,19 @@ async function play(browser, origin, profile, directory, owner) {
     assert.equal(resetWarning, 'Starting a new garden permanently discards any save that could not be kept. Continue?', `${profile}: accepting names the held save's loss`);
     await page.evaluate(() => window.game);
     assert(await page.evaluate(() => window.game.then(g => g.keep().then(() => true, () => false))), `${profile}: accepting discards the held save and enables keeping`);
-    await page.evaluate(() => window.game.then(async g => { await g.forgetRefused(); await g.forget(); }));
-    await open();
-    const opening = await call(page, 'draw', 1);
+    await call(page, 'forgetRefused');
+    // Use the native fixture's canvas sizes regardless of the sidebar and scrollbars.
+    const panel = await page.evaluate(() => innerWidth - document.querySelector('canvas').getBoundingClientRect().width);
+    const openPinned = async ({ restore = false } = {}) => {
+      if (!restore) await page.evaluate(() => window.game.then(g => g.forget()));
+      await page.setViewportSize({ width: 928 + panel, height: 800 });
+      await open();
+      await page.setViewportSize({ width: 913 + panel, height: 800 });
+      // Let the host read the settled box before drawing, even if its observer hasn't fired.
+      await call(page, 'renderScale', { renderScale: 1 });
+      return call(page, 'draw', 1);
+    };
+    const opening = await openPinned();
     assert.equal(typeof opening?.digest, 'string', `${profile}: the opening garden returns a drawn frame`);
     const found = { opening: await shot('opening', opening) };
     assert.equal(found.opening, PINS.opening, `${profile}: the opening garden's frame`);
@@ -257,32 +262,30 @@ async function play(browser, origin, profile, directory, owner) {
     captionless(opening, 'opening');
     found.placeholders = { opening: await placeholders(page) };
     assert.equal(found.placeholders.opening, 0, `${profile}: the opening garden draws no placeholder`);
-    // The same frames on both hosts: a native session driven as this held page drives its own, attached where the page
-    // attached its view, the first frame drawn, resized to where the page's layout settled, and the next drawn.
     const [attached, settled, firstShown] = await page.evaluate(() => { const c = document.querySelector('canvas'), b = c.getBoundingClientRect(); return [window.attachedAt, [b.width, b.height, devicePixelRatio], c.dataset.first]; });
     found.native = native(directory, attached, settled);
-    assert.deepEqual(found.native.splice(9), [DARK_PINS.twilight.window, DARK_PINS.storm.window]);
+    assert.deepEqual(found.native.splice(9), [DARK_PINS.twilight, DARK_PINS.storm]);
     found.sizes = { attached, settled };
     assert.equal(found.native[4], NATIVE_GROWN, `${profile}: the native grown garden retains its literal-frame pin`);
     await command({ name: 'Away', 0: 500n * 30n });
     found.night = await shot('night', await call(page, 'draw', 1));
-    await page.evaluate(() => window.game.then(g => g.forget())); await open();
+    await openPinned();
     const stormChange = await command({ name: 'Away', 0: 5416n * 30n });
     found.storm = await shot('storm', await call(page, 'draw', 1));
-    assert.equal(stormChange.digest, DARK_PINS.storm.page);
+    assert.equal(stormChange.digest, DARK_PINS.storm);
     for (const [name, ticks] of [['twilight', 7210], ['rain', 19000], ['snow', 40050]]) {
-      await page.evaluate(() => window.game.then(g => g.forget())); await open();
+      await openPinned();
       const changed = await command({ name: 'Away', 0: BigInt(ticks) });
-      if (name === 'twilight') assert.equal(changed.digest, DARK_PINS.twilight.page);
+      if (name === 'twilight') assert.equal(changed.digest, DARK_PINS.twilight);
       found[name] = await shot(name, await call(page, 'draw', 1));
     }
-    await page.evaluate(() => window.game.then(g => g.forget())); await open();
+    await openPinned();
     await page.click('#overview'); await settle(); await advance(1);
     found.overview = await shot('overview', await call(page, 'draw', 1));
     assert.equal(found.overview, PINS.overview, `${profile}: the overview frame ${found.overview} at ${JSON.stringify(found.sizes)}`);
     const sameHosts = [firstShown, found.opening, found.night, found.storm, found.twilight, found.rain, found.snow, found.overview];
     assert.deepEqual([...found.native.slice(0, 4), ...found.native.slice(5)], sameHosts, `${profile}: native ${JSON.stringify(found.native)}, page ${JSON.stringify(sameHosts)}`);
-    await page.evaluate(() => window.game.then(g => g.forget())); await open();
+    await openPinned();
     let first = null, middle = false;
     for (const s of SESSION) {
       // The scenario's middle, before the walk to the barrel: keep the garden, reload it, and
@@ -291,7 +294,7 @@ async function play(browser, origin, profile, directory, owner) {
         middle = true;
         const before = await hud(), tick = String((await call(page, 'state')).tick);
         await page.click('#save'); await settle();
-        await open();
+        await openPinned({ restore: true });
         assert.deepEqual(await hud(), before, `${profile}: the reloaded page shows the kept garden's HUD before any tick`);
         assert.equal(String((await call(page, 'state')).tick), tick, `${profile}: the kept garden's tick`);
         await call(page, 'advance', 20);

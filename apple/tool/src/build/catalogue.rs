@@ -1,4 +1,5 @@
 use super::*;
+use crate::tool_command;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, process::Command};
 
@@ -12,16 +13,12 @@ mod inputs;
 #[path = "catalogue_recipe_runner.rs"]
 mod recipe_runner;
 
-pub(super) fn declared_build_environment(name: &str) -> bool {
-    inputs::declared_build_environment(name)
-}
+include!("catalogue_recipe.rs");
 
 #[path = "catalogue_store.rs"]
 mod store;
 
 const SKELIOS: &str = "target/skelios";
-pub(super) const RELEASE_CONFIG: &str = "toolchain/device/release.toml";
-pub(super) const REMAP_WRAPPER: &str = "toolchain/device/remap-rustc";
 const PRIVATE_STAMP: &str = "private";
 
 pub(super) fn root_manifest_input(bytes: &[u8]) -> Result<String> {
@@ -49,14 +46,6 @@ fn fixture_directory(name: &str) -> PathBuf {
     root()
         .join(target)
         .join(format!("{name}-{}", std::process::id()))
-}
-
-pub(super) fn target(simulator: bool) -> &'static str {
-    if simulator {
-        "aarch64-apple-ios-sim"
-    } else {
-        "aarch64-apple-ios"
-    }
 }
 
 fn names(simulator: bool) -> (&'static str, &'static str, &'static str) {
@@ -230,7 +219,7 @@ pub(super) fn read(simulator: bool) -> Result<PathBuf> {
     Catalogue::load(simulator)?.read(simulator)
 }
 
-pub(super) fn prepare(simulator: bool) -> Result<PathBuf> {
+pub(crate) fn prepare(simulator: bool) -> Result<PathBuf> {
     let (_, _, resource) = names(simulator);
     let publishes = std::env::var("EXACT_HOURLY_PUBLISHES").ok();
     if declared(resource) || publishes.as_deref().is_some_and(|name| name != resource) {
@@ -514,43 +503,6 @@ fn run_catalogue_command(
         );
     }
     run_recipe_command(workspace, command, program, args)
-}
-
-pub(super) fn run_recipe_command(
-    workspace: &Path,
-    command: std::process::Command,
-    program: &str,
-    args: &[String],
-) -> Result<String> {
-    let output = run_recipe_output(workspace, command, program, args)?;
-    Ok(String::from_utf8_lossy(&output.stdout).trim().into())
-}
-
-fn run_recipe_output(
-    workspace: &Path,
-    mut command: std::process::Command,
-    program: &str,
-    args: &[String],
-) -> Result<std::process::Output> {
-    let output = command
-        .current_dir(workspace)
-        .args(args)
-        .output()
-        .map_err(|error| {
-            Failure::environment(format!(
-                "cannot start {program}: {error}; check the pinned toolchain"
-            ))
-        })?;
-    if !output.status.success() {
-        return Err(Failure::Internal(format!(
-            "{program} {} refused ({}):\n{}\n{}",
-            args.join(" "),
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-    Ok(output)
 }
 
 /// The configuration files Cargo reports it discovered, from its `cargo::context` (Cargo 1.100+)
@@ -1294,15 +1246,7 @@ pub(super) fn host_recipes() -> Result<Vec<(Command, Vec<String>)>> {
     host_commands(&root(), target)
 }
 
-/// What `input-check` reads, where Cargo's records of the host recipes put it.
-#[derive(Debug, PartialEq)]
-pub struct HostInputs {
-    pub check: PathBuf,
-    pub session: PathBuf,
-    pub development: PathBuf,
-}
-
-pub(super) fn prepare_host() -> Result<HostInputs> {
+pub fn prepare_host() -> Result<HostInputs> {
     let mut outputs = Vec::new();
     for (cargo, mut args) in host_recipes()? {
         args.insert(cargo_options_end(&args), "--message-format=json".into());
@@ -1342,7 +1286,18 @@ pub(super) fn archive_command(
     // Cargo can reuse a source with a restored timestamp, or ignore a wrapper's contents.
     let build_directory = format!("{directory}/inputs-{key}");
     force_build_directory(args, &build_directory);
-    let mut cargo = tool_command("cargo");
+    // Cargo tracks the SDK and include paths read by native dependencies.
+    // Enter the same SDK environment as a caller launched by xcrun, while
+    // keeping Cargo selected by PATH and the workspace toolchain.
+    let mut cargo = if cfg!(target_os = "macos")
+        && flag(args, "--target").is_some_and(|target| target.ends_with("-apple-darwin"))
+    {
+        let mut command = tool_command("xcrun");
+        command.args(["/usr/bin/env", "cargo"]);
+        command
+    } else {
+        tool_command("cargo")
+    };
     wrapper.configure(&mut cargo, args)?;
     Ok(cargo)
 }

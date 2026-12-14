@@ -1,0 +1,17 @@
+// `nav-toolbar`'s readouts (LLP 1123 C11b): the bottom toolbar is bar chrome, which the content root ends above.
+
+test "nav-toolbar states its expectations"
+  at "/safe-areas/nav-toolbar"
+  clock settle
+  expect tree has "nav-toolbar-content-root"
+
+test "nav-toolbar: the content root ends above the toolbar" on ios
+  at "/safe-areas/nav-toolbar"
+  clock settle
+  expect text "nav-toolbar-root-top-verdict" == "holds"
+  expect text "nav-toolbar-root-left-verdict" == "holds"
+  expect text "nav-toolbar-root-right-verdict" == "holds"
+  expect text "nav-toolbar-root-bottom-verdict" == "holds"
+  expect layout "nav-toolbar-press" top >= layout "nav-toolbar-root" bottom
+  tap "nav-toolbar-press"
+  expect text "nav-toolbar-taps" == "1"

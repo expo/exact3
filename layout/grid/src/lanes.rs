@@ -617,16 +617,7 @@ impl LanesFrame {
         } else {
             &s.grid.rows
         };
-        let rep = s.grid_container.auto_repeat[a].as_ref().unwrap();
-        let done = self.repeat.step(
-            fixed,
-            rep,
-            geom.basis[a],
-            geom.limits[a],
-            s.gap[a],
-            ctx.tree.calc_table(),
-        )?;
-        if done {
+        if self.repeat.step(s, a, geom, ctx.tree.calc_table())? {
             self.track_count = self.repeat.count(fixed.len()).max(1);
             self.phase = LanesPhase::CollectChildren;
         }

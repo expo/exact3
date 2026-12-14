@@ -1,17 +1,34 @@
 use crate::{io, refuse, Result};
+#[cfg(unix)]
+pub use rustix::{fd::AsFd as Parent, fs::CWD};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(windows)]
+#[path = "local_windows.rs"]
+mod windows;
+#[cfg(unix)]
 use rustix::{
-    fd::AsFd,
-    fs::{openat, statat, AtFlags, FileType, Mode, OFlags, CWD},
+    fs::{openat, statat, AtFlags, FileType, Mode, OFlags},
     io::Errno,
 };
 use std::{
     fs::{self, File, Metadata},
     io::{ErrorKind::NotFound, Read, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
+pub use windows::{directory, Parent, CWD};
+#[cfg(windows)]
+use windows::{entered, identity, open_optional};
+#[cfg(windows)]
+pub(crate) use windows::{regular, root};
 
-pub fn directory(parent: impl AsFd, name: &Path) -> Result<File> {
+pub(crate) fn open_app_dir(path: &Path) -> Result<File> {
+    directory(CWD, path).map_err(|error| refuse("toolchain.app-invalid", error.reason))
+}
+
+#[cfg(unix)]
+pub fn directory(parent: impl Parent, name: &Path) -> Result<File> {
     openat(
         parent,
         name,
@@ -27,119 +44,28 @@ pub fn directory(parent: impl AsFd, name: &Path) -> Result<File> {
     })
 }
 
+#[cfg(unix)]
 pub(crate) fn regular(
-    parent: impl AsFd,
+    parent: impl Parent,
     name: &Path,
     unavailable: &'static str,
     invalid: &'static str,
 ) -> Result<(File, Metadata)> {
-    let wrong_type = || {
-        refuse(
-            invalid,
-            format!("use a regular file for {}", name.display()),
-        )
-    };
-    let seen =
-        statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|e| refuse(unavailable, e))?;
-    if FileType::from_raw_mode(seen.st_mode) != FileType::RegularFile {
-        return Err(wrong_type());
-    }
-    let file = openat(
-        parent,
-        name,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map(File::from)
-    .map_err(|e| {
-        refuse(
-            if e == Errno::LOOP {
-                invalid
-            } else {
-                unavailable
-            },
-            e,
-        )
-    })?;
-    let metadata = file.metadata().map_err(|e| refuse(unavailable, e))?;
-    if !metadata.is_file() {
-        return Err(wrong_type());
-    }
-    Ok((file, metadata))
+    optional_regular(parent, name, unavailable, invalid)?
+        .ok_or_else(|| refuse(unavailable, Errno::NOENT))
 }
 
-/// Opens a regular file confined beneath `root` by traversing component by component,
-/// opening every intermediate directory with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and
-/// the final leaf with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `fstat` regular check
-/// (LLP 1193 D2.2).
 pub(crate) fn open_confined(
-    root: impl AsFd,
+    root: impl Parent,
     relative: &Path,
     unavailable: &'static str,
     invalid: &'static str,
 ) -> Result<(File, Metadata)> {
-    use std::path::Component;
-    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
-    for component in relative.components() {
-        match component {
-            Component::Normal(part) if !part.is_empty() => parts.push(part),
-            _ => {
-                return Err(refuse(
-                    invalid,
-                    format!(
-                        "confined path must use normal segments only: {}",
-                        relative.display()
-                    ),
-                ));
-            }
-        }
-    }
-    let Some((leaf, parents)) = parts.split_last() else {
-        return Err(refuse(invalid, "confined path must not be empty"));
-    };
-    let mut current: Option<File> = None;
-    for dir_name in parents {
-        let opened = match &current {
-            Some(dir) => openat(
-                dir,
-                *dir_name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ),
-            None => openat(
-                &root,
-                *dir_name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ),
-        }
-        .map(File::from)
-        .map_err(|e| {
-            refuse(
-                if matches!(e, Errno::LOOP | Errno::NOTDIR) {
-                    invalid
-                } else {
-                    unavailable
-                },
-                format!(
-                    "use a real directory for {}: {e}",
-                    Path::new(dir_name).display()
-                ),
-            )
-        })?;
-        current = Some(opened);
-    }
-    match &current {
-        Some(dir) => regular(dir, Path::new(leaf), unavailable, invalid),
-        None => regular(root, Path::new(leaf), unavailable, invalid),
-    }
+    open_optional(root, relative, unavailable, invalid)?
+        .ok_or_else(|| refuse(unavailable, format!("missing {}", relative.display())))
 }
 
-/// Reads an optional regular file confined beneath `root` by traversing component
-/// by component with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and final leaf
-/// `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`. Returns `Ok(None)` ONLY on genuine
-/// `ENOENT`; permission errors, I/O errors, symlinks, non-regular files, and
-/// oversized files ALWAYS return `Err(...)` (LLP 1193 D1/D2.2).
+/// Only absence is optional. A refused component or a failed read is an error (LLP 1193 D2).
 pub fn read_confined_optional(
     root: &File,
     relative: &Path,
@@ -156,6 +82,18 @@ pub(crate) fn read_confined_held(
     limit: u64,
     invalid: &'static str,
 ) -> Result<Option<(Vec<u8>, Metadata)>> {
+    open_optional(root, relative, "toolchain.io", invalid)?
+        .map(|(file, metadata)| bounded(file, metadata, limit, invalid))
+        .transpose()
+}
+
+#[cfg(unix)]
+fn open_optional(
+    root: impl Parent,
+    relative: &Path,
+    unavailable: &'static str,
+    invalid: &'static str,
+) -> Result<Option<(File, Metadata)>> {
     use std::path::Component;
     let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
     for component in relative.components() {
@@ -177,40 +115,42 @@ pub(crate) fn read_confined_held(
     };
     let mut current: Option<File> = None;
     for dir_name in parents {
-        let opened = match &current {
-            Some(dir) => openat(
-                dir,
-                *dir_name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ),
-            None => openat(
-                root,
-                *dir_name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ),
-        };
+        let parent = current.as_ref().map(Parent::as_fd).unwrap_or(root.as_fd());
+        let opened = openat(
+            parent,
+            *dir_name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        );
         match opened {
             Ok(fd) => current = Some(File::from(fd)),
             Err(Errno::NOENT) => return Ok(None),
             Err(e) if matches!(e, Errno::LOOP | Errno::NOTDIR) => {
                 return Err(refuse(invalid, e));
             }
-            Err(e) => return Err(refuse("toolchain.io", e)),
+            Err(e) => return Err(refuse(unavailable, e)),
         }
     }
-    let leaf_path = Path::new(leaf);
-    let parent_fd = current.as_ref().unwrap_or(root);
-    let seen = match statat(parent_fd, leaf_path, AtFlags::SYMLINK_NOFOLLOW) {
+    let parent = current.as_ref().map(Parent::as_fd).unwrap_or(root.as_fd());
+    optional_regular(parent, Path::new(leaf), unavailable, invalid)
+}
+
+#[cfg(unix)]
+fn optional_regular(
+    parent_fd: impl Parent,
+    leaf_path: &Path,
+    unavailable: &'static str,
+    invalid: &'static str,
+) -> Result<Option<(File, Metadata)>> {
+    let seen = match statat(&parent_fd, leaf_path, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(st) => st,
         Err(Errno::NOENT) => return Ok(None),
-        Err(e) => return Err(refuse("toolchain.io", e)),
+        Err(e) => return Err(refuse(unavailable, e)),
     };
     if FileType::from_raw_mode(seen.st_mode) != FileType::RegularFile {
         return Err(refuse(
             invalid,
-            format!("use a regular file for {}", relative.display()),
+            format!("use a regular file for {}", leaf_path.display()),
         ));
     }
     let file = match openat(
@@ -222,15 +162,24 @@ pub(crate) fn read_confined_held(
         Ok(fd) => File::from(fd),
         Err(Errno::NOENT) => return Ok(None),
         Err(Errno::LOOP) => return Err(refuse(invalid, Errno::LOOP)),
-        Err(e) => return Err(refuse("toolchain.io", e)),
+        Err(e) => return Err(refuse(unavailable, e)),
     };
-    let metadata = file.metadata().map_err(io)?;
+    let metadata = file.metadata().map_err(|e| refuse(unavailable, e))?;
     if !metadata.is_file() {
         return Err(refuse(
             invalid,
-            format!("use a regular file for {}", relative.display()),
+            format!("use a regular file for {}", leaf_path.display()),
         ));
     }
+    Ok(Some((file, metadata)))
+}
+
+fn bounded(
+    file: File,
+    metadata: Metadata,
+    limit: u64,
+    invalid: &'static str,
+) -> Result<(Vec<u8>, Metadata)> {
     if metadata.len() > limit {
         return Err(refuse(invalid, format!("file exceeds {limit} byte cap")));
     }
@@ -241,13 +190,10 @@ pub(crate) fn read_confined_held(
     if bytes.len() as u64 > limit {
         return Err(refuse(invalid, format!("file grew past {limit} byte cap")));
     }
-    Ok(Some((bytes, metadata)))
+    Ok((bytes, metadata))
 }
 
-/// Reads a regular file confined beneath `root` by traversing component by component,
-/// opening every intermediate directory with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and
-/// the final leaf with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `fstat` regular check
-/// + streaming byte cap `limit` (LLP 1193 D2.2).
+/// Read through the same handle that supplied the size, including a check for growth.
 pub fn read_confined(
     root: &File,
     relative: &Path,
@@ -256,17 +202,7 @@ pub fn read_confined(
     invalid: &'static str,
 ) -> Result<Vec<u8>> {
     let (file, metadata) = open_confined(root, relative, unavailable, invalid)?;
-    if metadata.len() > limit {
-        return Err(refuse(invalid, format!("file exceeds {limit} byte cap")));
-    }
-    let mut bytes = Vec::with_capacity((metadata.len().min(limit)) as usize);
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    if bytes.len() as u64 > limit {
-        return Err(refuse(invalid, format!("file grew past {limit} byte cap")));
-    }
-    Ok(bytes)
+    bounded(file, metadata, limit, invalid).map(|(bytes, _)| bytes)
 }
 
 pub(crate) const ENROLLMENT_APP_LIMIT: u64 = 1024 * 1024;
@@ -275,7 +211,7 @@ pub(crate) fn read_app(path: &Path) -> Result<(Vec<u8>, Metadata)> {
     read_app_at(CWD, path)
 }
 
-pub(crate) fn read_app_at(parent: impl AsFd, path: &Path) -> Result<(Vec<u8>, Metadata)> {
+pub(crate) fn read_app_at(parent: impl Parent, path: &Path) -> Result<(Vec<u8>, Metadata)> {
     let invalid = || {
         refuse(
             "toolchain.app-invalid",
@@ -301,30 +237,9 @@ pub(crate) fn read_app_at(parent: impl AsFd, path: &Path) -> Result<(Vec<u8>, Me
     Ok((bytes, metadata))
 }
 
+#[cfg(unix)]
 pub(crate) fn read_enrollment_app(parent: &File, path: &Path) -> Result<(Vec<u8>, Metadata)> {
-    let invalid = || {
-        refuse(
-            "toolchain.app-invalid",
-            format!("app.json must be within {ENROLLMENT_APP_LIMIT} bytes"),
-        )
-    };
-    let (file, metadata) = regular(
-        parent,
-        path,
-        "toolchain.app-invalid",
-        "toolchain.app-invalid",
-    )?;
-    if metadata.len() > ENROLLMENT_APP_LIMIT {
-        return Err(invalid());
-    }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(ENROLLMENT_APP_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    if bytes.len() as u64 > ENROLLMENT_APP_LIMIT {
-        return Err(invalid());
-    }
-    Ok((bytes, metadata))
+    read_app_at(parent, path)
 }
 
 pub(crate) fn resolve_cache(path: &Path) -> Result<(PathBuf, PathBuf)> {
@@ -384,6 +299,9 @@ impl Places {
     /// Refuses unless `held`, opened through the path at `index`, is the directory that was
     /// checked there. Run before the first read or write through it.
     pub fn holds(&self, index: usize, held: &File) -> Result<()> {
+        #[cfg(windows)]
+        let seen = exact_filesystem::identity(held).ok();
+        #[cfg(unix)]
         let seen = held.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
         if seen.is_none() || seen != self.0[index].1 {
             return Err(refuse("toolchain.directory-changed", CHANGED));
@@ -394,12 +312,14 @@ impl Places {
 
 pub(crate) const CHANGED: &str = "retry with directories no other writer can move: one this command checked was replaced while it ran";
 
+#[cfg(unix)]
 /// The device and inode at a path, none where nothing is there; a failed read is an error.
 fn identity(path: &Path) -> Result<Option<(u64, u64)>> {
     let read = fs::metadata(path).map(|meta| Some((meta.dev(), meta.ino())));
     read.or_else(|e| (e.kind() == NotFound).then_some(None).ok_or_else(|| io(e)))
 }
 
+#[cfg(unix)]
 /// Every directory a spelling looks a name up in on its way, a link followed one component
 /// at a time, and last the directory it names (or its deepest existing ancestor). A step to
 /// `..` is no lookup the directory's writer decides, so it is not counted. A link met past
@@ -422,6 +342,7 @@ fn entered(spelt: &Path) -> Result<Vec<(u64, u64)>> {
 
 const OVERLAP: &str = "use separate directories: no two of the origin, pack, signer, qualification, cache and app directories may be the same or nested, except a cache under its app";
 const UNSEEN: &str = "run `exact update` with the origin reachable, or name a cache outside the origin: this app has no record that this cache was checked against this origin, and the origin does not resolve";
+#[cfg(unix)]
 const UNWALKED: &str = "spell the directory through fewer links: its spelling passes 4096 lookups";
 const LOCATION: &str = "use a directory, not a location with a scheme";
 const RECORD: &str = ".exact/toolchain-checked.json";
@@ -570,6 +491,86 @@ pub fn separate(directories: &[&Path], nested: Option<(usize, usize)>) -> Result
 #[cfg(test)]
 mod bounded_read_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn seeded_windows_working_paths_are_distinct_from_confined_names() {
+        let tmp = tempfile::tempdir_in(".").unwrap();
+        let leaf = tmp.path().file_name().unwrap();
+        let app = Path::new(".").join(leaf);
+        let absolute = std::path::absolute(&app).unwrap();
+        fs::write(app.join("app.json"), b"{}").unwrap();
+        fs::create_dir(app.join("sub")).unwrap();
+        for path in [app.clone(), app.join("sub/.."), absolute.join("sub/..")] {
+            let held = directory(CWD, &path).unwrap();
+            assert_eq!(read_app(&path.join("app.json")).unwrap().0, b"{}");
+            assert!(
+                read_confined_optional(&held, Path::new("sub/../app.json"), 2, "invalid").is_err()
+            );
+        }
+        for bad in ["", "C:relative", r"\rooted"] {
+            assert!(directory(CWD, Path::new(bad)).is_err(), "{bad}");
+        }
+        let mut mixed = fs::canonicalize(&app).unwrap().into_os_string();
+        mixed.push(r"\sub/app.json");
+        let mixed = PathBuf::from(mixed);
+        assert_eq!(
+            regular(CWD, &mixed, "unavailable", "invalid")
+                .unwrap_err()
+                .code,
+            "invalid"
+        );
+        for name in ["app.json/child", "app.json/", "app.json/."] {
+            let err = regular(CWD, &absolute.join(name), "unavailable", "invalid").unwrap_err();
+            assert_eq!(err.code, "invalid", "{name}");
+        }
+    }
+
+    #[test]
+    fn seeded_confined_reads_distinguish_absence_from_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("trust")).unwrap();
+        fs::write(dir.path().join("trust/root"), b"root").unwrap();
+        let root = directory(CWD, dir.path()).unwrap();
+        let optional =
+            |name: &str, limit| read_confined_optional(&root, Path::new(name), limit, "invalid");
+        assert_eq!(optional("trust/root", 4).unwrap().unwrap(), b"root");
+        assert_eq!(optional("trust/missing", 4).unwrap(), None);
+        assert_eq!(optional("missing/root", 4).unwrap(), None);
+        for name in ["trust", "trust/root", "missing/../root", "../trust/root"] {
+            assert_eq!(optional(name, 3).unwrap_err().code, "invalid", "{name}");
+        }
+        let required =
+            |name: &str| read_confined(&root, Path::new(name), 3, "unavailable", "invalid");
+        assert_eq!(required("missing/root").unwrap_err().code, "unavailable");
+        assert_eq!(required("trust/root").unwrap_err().code, "invalid");
+    }
+
+    #[test]
+    fn seeded_separation_detects_replaced_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = dir.path().join("origin");
+        let cache = origin.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        assert!(
+            matches!(separate(&[&origin, &cache], None), Err(e) if e.code == "toolchain.directory-overlap")
+        );
+        let places = separate(&[&origin], None).unwrap();
+        let held = directory(CWD, &origin).unwrap();
+        places.holds(0, &held).unwrap();
+        places.confirm().unwrap();
+        fs::rename(&origin, dir.path().join("old")).unwrap();
+        fs::create_dir(&origin).unwrap();
+        let replacement = directory(CWD, &origin).unwrap();
+        assert_eq!(
+            places.holds(0, &replacement).unwrap_err().code,
+            "toolchain.directory-changed"
+        );
+        assert_eq!(
+            places.confirm().unwrap_err().code,
+            "toolchain.directory-changed"
+        );
+    }
 
     #[test]
     fn read_app_at_enforces_enrollment_app_limit() {

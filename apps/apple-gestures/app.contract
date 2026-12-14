@@ -73,9 +73,12 @@ component App:
 
   action onPhotoRelease(x: number, y: number, s: number, vx: number, vy: number, vs: number):
     photoCount = photoCount + 1
-    photoX = x
-    photoY = y
-    photoScale = s
+    if s == 1 && x * x + y * y < 3600:
+      resetPhoto()
+    else:
+      photoX = x
+      photoY = y
+      photoScale = s
 
   action resetPhoto:
     photoX = 0

@@ -1,5 +1,80 @@
 use exact_core::{order_tree::CountedOrderTree, SlotId};
 
+#[cfg(debug_assertions)]
+#[test]
+fn order_walk_stops_at_the_logical_and_rendered_limits() {
+    use exact_core::CoreFault;
+    let mut tree = CountedOrderTree::default();
+    for n in [0, 1, 32, 33, 528] {
+        for i in tree.len()..n {
+            tree.insert_at(i, SlotId::initial(i), i % 3).unwrap();
+        }
+        let before = tree.counters().tree_steps;
+        assert_eq!(tree.select_logical(n), Err(CoreFault::OutOfBounds));
+        assert_eq!(
+            tree.select_rendered(tree.rendered_len()),
+            Err(CoreFault::OutOfBounds)
+        );
+        assert_eq!(tree.counters().tree_steps, before, "length {n}");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn order_walk_selects_the_row_from_the_leaf_it_reached() {
+    let mut tree = CountedOrderTree::default();
+    for n in [6, 33, 528] {
+        for i in tree.len()..n {
+            tree.insert_at(i, SlotId::initial(i), i % 3).unwrap();
+        }
+        let id = SlotId::initial(5);
+        let start = tree.counters().tree_steps;
+        let index = tree.rank_rendered(id).unwrap();
+        let depth = tree.counters().tree_steps - start;
+        let before = tree.counters().tree_steps;
+        assert_eq!(tree.select_rendered(index + 1), Ok((id, 1)));
+        assert_eq!(tree.select_logical(5), Ok(id));
+        assert_eq!(tree.counters().tree_steps - before, 2 * depth);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn order_walk_inserts_directly_in_a_single_leaf() {
+    let mut tree = CountedOrderTree::default();
+    let mut widths = Vec::new();
+    for i in 0..32 {
+        let at = (i * 11) % (i + 1);
+        let expected = widths[..at as usize].iter().sum();
+        let before = tree.counters().tree_steps;
+        assert_eq!(tree.insert_at(at, SlotId::initial(i), i % 4), Ok(expected));
+        assert_eq!(tree.counters().tree_steps, before, "length {i}");
+        widths.insert(at as usize, i % 4);
+    }
+}
+
+#[test]
+fn order_walk_checks_the_slot_and_width_before_editing_a_leaf() {
+    use exact_core::CoreFault::{IntegerOverflow, OutOfBounds, StaleBase};
+    let mut tree = CountedOrderTree::default();
+    let id = SlotId::initial(5);
+    let stale = SlotId {
+        generation: 1,
+        ..id
+    };
+    let marker = SlotId::initial(7);
+    assert_eq!(tree.insert_at(0, id, u32::MAX), Ok(0));
+    assert_eq!(tree.insert_at(2, stale, 1), Err(StaleBase));
+    assert_eq!(tree.insert_at(2, marker, 1), Err(IntegerOverflow));
+    assert_eq!(tree.insert_at(2, marker, 0), Err(OutOfBounds));
+    assert_eq!(tree.remove(stale), Err(StaleBase));
+    assert_eq!(tree.insert_at(0, marker, 0), Ok(0));
+    assert_eq!(tree.select_rendered(u32::MAX - 1), Ok((id, u32::MAX - 1)));
+    assert_eq!(tree.remove(id), Ok((0, u32::MAX)));
+    assert_eq!(tree.rendered_len(), 0);
+    assert_eq!(tree.select_logical(0), Ok(marker));
+}
+
 #[test]
 fn rendered_rank_counts_contributions() {
     let mut tree = CountedOrderTree::default();
@@ -78,6 +153,36 @@ fn duplicate_handles_and_transactional_refusal() {
     assert_eq!(c.base(), old);
     assert_eq!(c.order().select_logical(48).unwrap(), ids[1]);
     assert_eq!(c.row(ids[1]).unwrap().local_count, 81);
+}
+
+#[test]
+fn deletion_runs_stop_at_a_move_and_leave_later_positions_current() {
+    let (mut s, p) = mount(true);
+    apply(&mut s, p, (0..8).map(|i| insert(i, i)).collect());
+    settle(&mut s);
+    let ids: Vec<_> = s.collection(p).unwrap().iter().collect();
+    let mut edits: Vec<_> = [4, 5, 2, 0].map(|i| KeyedEdit::Delete(ids[i])).into();
+    edits.extend([
+        KeyedEdit::Move {
+            id: ids[7],
+            dest_after_removal: 1,
+        },
+        insert(1, 8),
+        KeyedEdit::Delete(ids[3]),
+    ]);
+    apply(&mut s, p, edits);
+    let order = s.reader().child_order(p);
+    let rows: Vec<_> = s.collection(p).unwrap().iter().collect();
+    assert_eq!(rows, [ids[1], order.get(1).unwrap(), ids[7], ids[6]]);
+    assert_eq!(order.len(), 4);
+    for (at, key) in [1, 8, 7, 6].into_iter().enumerate() {
+        let id = rows[at];
+        assert_eq!(order.get(at as u32), Some(id));
+        assert_eq!(
+            s.reader().get(id).unwrap().text,
+            format!("Note {key} at {at} (0)").as_str()
+        );
+    }
 }
 
 #[test]

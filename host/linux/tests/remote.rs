@@ -71,17 +71,28 @@ fn across_the_row_its_own_node_beats_a_nearer_one_below_it() {
     assert_eq!(arrow(&mut host, Direction::Left), "a");
 }
 
-/// exact2 skips `minus` for its negative `tabindex`. No `tabindex` reaches this host
-/// (LLP 1231, section 3), and a box with no handler is no stop either way, so the case
-/// holds here for the hidden node and the search alone.
 #[test]
-fn down_skips_a_box_that_is_no_control_and_a_hidden_node() {
+fn down_skips_a_negative_tab_index_and_a_hidden_node() {
     let mut host = boot(PLACED);
     focus(&mut host, "a");
     // `minus` is straight below `a` and as near as `y`: as a stop it would win. Skipped,
     // the near diagonal `y` beats `z`, straight down but far (up and down, the search
     // weighs the distance).
     assert_eq!(arrow(&mut host, Direction::Down), "y");
+}
+
+#[test]
+fn a_bound_tab_index_rejoins_the_stops_after_it_becomes_zero() {
+    let page = PLACED
+        .replace("state log", "state index = -1\n  state log")
+        .replace("action pressA", "action pressA\n    index = 0")
+        .replace("box tabindex=-1", "button \"Middle\" tabindex=index");
+    let mut host = boot(&page);
+    focus(&mut host, "a");
+    assert_eq!(arrow(&mut host, Direction::Down), "y");
+    focus(&mut host, "a");
+    key(&mut host, Key::Ok);
+    assert_eq!(arrow(&mut host, Direction::Down), "minus");
 }
 
 /// A button with a key of the keypad's own, as each soft key's label is, is reached by

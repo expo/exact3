@@ -9,11 +9,41 @@ pub fn parts_for(usage: Use) -> &'static [&'static str] {
     match usage {
         Use::Hostless => &[],
         Use::WebBuild => &[],
+        Use::WebMotion => &["web-motion"],
+        Use::WebBake => &["managed-rust", "web-bake"],
         Use::Browser => &["javascript", "browser"],
         Use::IosDeviceStamp => &["ios-dev-host"],
         Use::IosSimStamp => &["ios-sim-host"],
     }
 }
+/// Install the parts selected by a command launched from a packed core.
+pub fn install_core_parts(
+    root: &Path,
+    core: &Manifest,
+    usage: Use,
+    app: &Path,
+) -> Result<BTreeMap<String, Installed>> {
+    let fetch = Fetch {
+        hash: root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        cache: root
+            .parent()
+            .ok_or_else(|| {
+                refuse(
+                    "toolchain.cache-invalid",
+                    "the installed core must be inside its cache",
+                )
+            })?
+            .into(),
+        origin: std::env::var("EXACT_TOOLCHAIN_ORIGIN").unwrap_or_default(),
+        target: TARGET.into(),
+    };
+    install_parts(&fetch, core, usage, parts_for(usage), app)
+}
+
 pub fn install_parts(
     f: &Fetch,
     core: &Manifest,
@@ -109,6 +139,7 @@ pub fn install_parts(
 pub fn part_directories(f: &Fetch, core: &Manifest) -> BTreeMap<String, PathBuf> {
     core.parts
         .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "web-motion" | "web-bake"))
         .filter(|(_, p)| {
             let directory = f.cache.join(&p.sha256);
             let absent = std::fs::symlink_metadata(&directory).is_err_and(|e| e.kind() == NotFound);

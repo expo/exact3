@@ -392,6 +392,18 @@ pub(crate) fn read_static_data_bytes(
     Ok(bytes)
 }
 
+/// Read manifest or localization bytes under the caller's workspace policy.
+pub(crate) fn read_app_bytes(
+    policy: Option<&mut ActivePolicy>,
+    root: &Path,
+    path: &Path,
+) -> io::Result<Vec<u8>> {
+    match policy {
+        Some(active) => read_bounded_under(Some(active), root, path, false).map(String::into_bytes),
+        None => std::fs::read(path),
+    }
+}
+
 /// Failure modes for bounded static-data reads under optional [`WorkspacePolicy`].
 pub(crate) enum StaticDataReadError {
     OutsidePolicyRoot,

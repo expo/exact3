@@ -316,6 +316,52 @@ fn launches_web() {
 }
 
 #[test]
+fn defects_census_requires_the_selected_test_to_run_the_fixture_suite() {
+    let fixture = Fixture::new();
+    let source = r#"
+#[test]
+#[ignore = "publishes the fixture first"]
+fn browser() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vectors = publish(tmp.path());
+    let out = Command::new("bun")
+        .args(["test", "web/tests/fixture.test.mjs"])
+        .current_dir(root_dir())
+        .env("FIXTURE", &vectors)
+        .output();
+    assert!(out.unwrap().status.success());
+}
+"#;
+    let test = "shipping/tests/browser.rs";
+    let unit = "loop/tables/units/browser.toml";
+    fixture.write("web/tests/fixture.test.mjs", "// Needs the publisher's output.\n");
+    fixture.write(test, source);
+    let command = "cargo test -p shipping --test browser -- --ignored --exact browser";
+    fixture.write(unit, &format!("check = '{command}'\n"));
+    fixture.refuses(&[]);
+    fixture.write(test, &source.replace("let vectors =", "let (vectors, stop, handle) ="));
+    fixture.refuses(&[]);
+
+    let missing = ["web/tests/fixture.test.mjs: web test has no invoking unit or test import; wire it to a unit"];
+    for mutation in [
+        source.replace(".output()", ".get_args()"),
+        source.replace("let out =", "return; let out ="),
+        source.replace("let out =", "if false { let out =") + "}",
+        source.replace("let out =", "// let out ="),
+        source.replace(r#".args(["test","#, r#".args(["test", "--list","#),
+    ] {
+        fixture.write(test, &mutation);
+        fixture.refuses(&missing);
+    }
+    fixture.write(test, source);
+    fixture.write(unit, &format!("check = '{command} --skip browser'\n"));
+    fixture.refuses(&[
+        "shipping/tests/browser.rs#browser: ignored Rust test has no scheduled unit; name a unit that runs it",
+        missing[0],
+    ]);
+}
+
+#[test]
 fn defects_census_ignores_imports_in_strings_comments_and_blocks() {
     let fixture = Fixture::new();
     fixture.write("web/tests/orphan.test.mjs", "// No invoking code.\n");

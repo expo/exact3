@@ -47,9 +47,6 @@ use locations::{declared_rows, location_table};
 pub(crate) use locations::{location_params, location_rows, CheckedLocations, LocationLookup};
 
 pub(crate) fn address(plan: &Plan, raw: &str) -> Result<String, String> {
-    if let Some(override_result) = crate::static_pages::closed_domain_address_override(plan, raw) {
-        return override_result;
-    }
     if plan.route_params.is_empty()
         && plan.redirects.is_empty()
         && !plan.routes.iter().any(|r| r.tab)
@@ -312,9 +309,9 @@ fn navigation_helpers(
                 "}catch(error){regionFallback(event,error);",
             ));
         }
-        js.push_str("}finally{traversing=false;");
+        js.push_str("}finally{traversing=false;}");
         js.push_str(reset);
-        js.push_str("}}});\n");
+        js.push_str("}});\n");
     } else if plan.facts.tx_split {
         js.push_str(crate::tx_opt::TX_NAV_HANDLER);
         js.push_str(reset);
@@ -705,7 +702,8 @@ pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
         || crate::url_inputs::needed(plan)
 }
 pub(crate) fn stateful(plan: &Plan) -> bool {
-    (input(plan) && enabled(plan) || crate::resource::sources::platforms(plan))
+    !plan.resource_pages.is_empty()
+        || (input(plan) && enabled(plan) || crate::resource::sources::platforms(plan))
         || scalar_session(plan)
         || crate::static_pages::is_scalar_session(plan)
         || crate::admission::clock::enabled(plan)
@@ -729,7 +727,8 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
             }))
 }
 pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
-    if scalar_session(plan)
+    if plan.resource_pages.is_empty()
+        && scalar_session(plan)
         && plan.handlers.iter().any(|h| {
             exact_plan::bytecode::instructions(plan.code(plan.action(h.action).body))
                 .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::Refresh))
@@ -739,20 +738,6 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
             STATIC,
             "Unsupported pair: resource refresh + scalar routes. Scalar routed refresh needs transactional action lowering",
             "Use a mutation refresh or add transactional scalar route actions",
-        )
-        .into());
-    }
-    if expanded(plan)
-        && !plan.mutations.is_empty()
-        && plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Input && h.args.len > 0)
-    {
-        return Err(refusal(
-            STATIC,
-            "Routed inputs with captured arguments and mutations need parameter-frame lowering",
-            "Move the mutation or the captured input argument outside the child component",
         )
         .into());
     }
@@ -912,7 +897,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     } else {
         "function patch("
     };
-    let runtime = crate::resource::RUNTIME
+    let template = select_template(crate::resource::RUNTIME, "reask", true);
+    let runtime = template
         .split_once(helper)
         .unwrap()
         .1
@@ -1028,20 +1014,20 @@ fn multiple_roots(plan: &Plan) -> bool {
     let mut roots = routes.filter(|r| !r.notfound && r.parent.is_none());
     roots.nth(1).is_some()
 }
-pub(crate) fn select_template(source: &str, choice: &str, selected: bool) -> String {
+pub(crate) fn select_template(mut rest: &str, choice: &str, selected: bool) -> String {
     let start = format!("/*{choice}{{*/");
     let end = format!("/*}}{choice}*/");
-    let mut out = String::new();
-    let mut rest = source;
-    while let Some((head, tail)) = rest.split_once(&start) {
+    let mut out = String::with_capacity(rest.len());
+    // contains can rule out the long suffix after the last marker with a vectorized search.
+    while rest.contains(&start) {
+        let (head, tail) = rest.split_once(&start).unwrap();
         out.push_str(head);
         let (yes, tail) = tail.split_once("/*}else{*/").expect("route alternative");
         let (no, tail) = tail.split_once(&end).expect("route alternative end");
         out.push_str(if selected { yes } else { no });
         rest = tail;
     }
-    out.push_str(rest);
-    out
+    out + rest
 }
 
 // These hooks apply to the fixed focus template before authored code enters.
@@ -1054,6 +1040,32 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
     ),
     ("routeHeading()||routeHeading(r,true)", "routeHeading(r)"),
 ];
+
+fn record_key(plan: &Plan) -> serde_json::Value {
+    use exact_plan::RoutesRow;
+    let text = |id| plan.str(id);
+    let parent = |r: &RoutesRow| r.parent.map(|p| p.0);
+    let row = |r: &RoutesRow| (text(r.name), text(r.pattern), parent(r), r.tab, r.notfound);
+    let routes: Vec<_> = plan.routes.iter().map(row).collect();
+    let query: Vec<_> = plan.query_params.iter().map(|q| text(q.name)).collect();
+    // When the capture rule changes, advance its version so older entries of every
+    // sensitive publication become foreign.
+    const SAVED_PATH_RULE_VERSION: u32 = 1;
+    let version = private_paths(plan).then_some(SAVED_PATH_RULE_VERSION);
+    json!([routes, query, expanded(plan), version])
+}
+
+pub(crate) use kept::scope_key;
+
+pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
+    plan.router.is_some() && (development || enabled(plan)) && plan.facts.cold_region.is_none()
+}
+
+pub(crate) fn repeat_page_gates(plan: &Plan) -> bool {
+    !plan.resource_pages.is_empty()
+        && !crate::resource::sources::keyed(plan)
+        && crate::mutation::can_cycle_gates(plan)
+}
 
 pub(crate) fn session(
     plan: &Plan,
@@ -1184,7 +1196,10 @@ pub(crate) fn session(
     let source = select_template(&source, "continuation", has_continuation);
     let source = select_template(&source, "startup", startup);
     let viewport = crate::resource::sources::platforms(plan);
+    let source = select_template(&source, "gate-sweep", repeat_page_gates(plan));
     let source = select_template(&source, "platform-gates", viewport);
+    let source = select_template(&source, "page-gates", !plan.resource_pages.is_empty());
+    let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
     let source = select_template(
         &source,
         "route-gates",
@@ -1237,17 +1252,7 @@ pub(crate) fn session(
         source
     };
     let slots = crate::resource::slots(plan);
-    let text = |id| plan.str(id);
-    let parent = |r: &RoutesRow| r.parent.map(|p| p.0);
-    let row = |r: &RoutesRow| (text(r.name), text(r.pattern), parent(r), r.tab, r.notfound);
-    let routes: Vec<_> = plan.routes.iter().map(row).collect();
-    let query: Vec<_> = plan.query_params.iter().map(|q| text(q.name)).collect();
-    // When the capture rule changes, advance its version so older entries of every
-    // sensitive publication become foreign.
-    const SAVED_PATH_RULE_VERSION: u32 = 1;
-    let version = private.then_some(SAVED_PATH_RULE_VERSION);
-    let key = json!([routes, query, expanded, version]);
-    let source = kept::session(plan, &source, key, plan.facts.development)?;
+    let source = kept::session(plan, &source, plan.facts.development)?;
     let source = select_template(&source, "split-push", !plan.route_splits.is_empty());
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && saved_router);
@@ -1277,9 +1282,19 @@ pub(crate) fn session(
             .unwrap_or(""),
     ]
     .concat();
+    // A navigationSplit push moves focus into the detail. Adaptive columns
+    // keep focus in an interactive list while its selected detail changes.
+    let covered = if !plan.route_splits.is_empty() {
+        ",[data-route-top=false]:not([data-route-list]),[data-route-top=false]:not([data-route-list]) *"
+    } else if split::selected(plan) {
+        ",[data-route-top=false],[data-route-top=false] *"
+    } else {
+        ""
+    };
     checked_route_hooks(
         source,
         &[
+            ("/*arrival.cover*/", covered),
             ("/*arrival.pane*/", &pane),
             ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),
@@ -1323,6 +1338,18 @@ pub(crate) fn commit_call(routed: bool, _visit: bool) -> &'static str {
 pub(crate) fn visit_runtime(_: &[usize], _: usize, _: bool, _: &str) -> String {
     String::new()
 }
+pub(crate) fn session_template() -> Result<String, String> {
+    let hooks = [
+        ("/*route.path*/", include_str!("route-path.js").trim()),
+        ("/*route.valid*/", include_str!("route-valid.js").trim()),
+        (
+            "/*route.ancestor*/",
+            include_str!("route-ancestor.js").trim(),
+        ),
+    ];
+    checked_route_hooks(include_str!("route-session.js").into(), &hooks)
+}
+
 fn checked_route_hooks(script: String, hooks: &[(&str, &str)]) -> Result<String, String> {
     hooks
         .iter()

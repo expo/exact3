@@ -18,3 +18,10 @@ type. Argument and reply encodings are bounded at 16 MiB. A development
 evaluator with `EXACT_WEB_BAKE_TRACE=1` records work counts, timings and tuple
 sizes on standard error. The publisher treats standard output as the
 operation's result.
+
+A release installs the `web-bake` and `managed-rust` parts when the app
+selects a Rust source for publication. The evaluator calls their compiler
+and links their prebuilt `wasm32-unknown-unknown` plan libraries. The app’s
+Cargo manifests must resolve its own package metadata. The generated crate
+has no registry dependencies. Cargo reuses it under `.exact/web-bake` in
+the app or the caller’s `CARGO_TARGET_DIR`.

@@ -21,26 +21,17 @@ pub fn select(
 pub fn archive(out: &Path, sdk: &str, triple: &str, development: bool) -> Result<PathBuf> {
     archive_with(out, sdk, triple, development, None)
 }
-fn archive_with(
-    out: &Path,
-    sdk: &str,
-    triple: &str,
-    development: bool,
-    selected: Option<&str>,
-) -> Result<PathBuf> {
-    let source = root().join("apple/transport/Carrier.swift");
-    let header = source.with_extension("h");
-    let header = if let Some(prefix) = selected {
-        let out_header = out.join("Carrier.h");
-        let contents = fs::read_to_string(header).map_err(|e| e.to_string())?;
-        let mut declarations = format!(
+/// Bind session calls and request accessors to the same engine owner.
+/// A worker request carries a ticket in place of the loader exchange.
+pub fn carrier_bindings(prefix: &str) -> (String, String) {
+    let mut declarations = format!(
             "void {prefix}carrier_poll(void *, void *, void (*)(void *, void *), void (*)(void *, uint64_t));\n\
              const uint8_t *{prefix}carrier_deliver(void *, const void *, void *, size_t *);\n\
              bool {prefix}carrier_open_kept(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
              const uint8_t *{prefix}carrier_take_kept(void *, size_t *);\n"
         );
-        if prefix == "exact_worker_" {
-            declarations.push_str(
+    if prefix == "exact_worker_" {
+        declarations.push_str(
                 "void exact_worker_carrier_release(void *);\n\
                  uint64_t exact_worker_carrier_ticket(const void *);\n\
                  const uint8_t *exact_worker_carrier_url(const void *, size_t *);\n\
@@ -51,8 +42,42 @@ fn archive_with(
                  const uint8_t *exact_worker_carrier_header_value(const void *, size_t, size_t *);\n\
                  const uint8_t *exact_worker_carrier_request_debug(const void *, size_t *);\n",
             );
-        }
-        fs::write(&out_header, contents + &declarations).map_err(|e| e.to_string())?;
+    }
+    let mut body = format!(
+        "let exact_carrier_poll = {prefix}carrier_poll\n\
+             let exact_carrier_deliver = {prefix}carrier_deliver\n\
+             let exact_carrier_open_kept = {prefix}carrier_open_kept\n\
+             let exact_carrier_take_kept = {prefix}carrier_take_kept\n"
+    );
+    if prefix == "exact_worker_" {
+        body.push_str(
+            "let exact_carrier_release = exact_worker_carrier_release\n\
+                 let exact_carrier_ticket = exact_worker_carrier_ticket\n\
+                 let exact_carrier_url = exact_worker_carrier_url\n\
+                 let exact_carrier_method = exact_worker_carrier_method\n\
+                 let exact_carrier_request_body = exact_worker_carrier_request_body\n\
+                 let exact_carrier_header_count = exact_worker_carrier_header_count\n\
+                 let exact_carrier_header_name = exact_worker_carrier_header_name\n\
+                 let exact_carrier_header_value = exact_worker_carrier_header_value\n\
+                 let exact_carrier_request_debug = exact_worker_carrier_request_debug\n",
+        );
+    }
+    (declarations, body)
+}
+fn archive_with(
+    out: &Path,
+    sdk: &str,
+    triple: &str,
+    development: bool,
+    selected: Option<&str>,
+) -> Result<PathBuf> {
+    let source = root().join("apple/transport/Carrier.swift");
+    let header = source.with_extension("h");
+    let bindings = selected.map(carrier_bindings);
+    let header = if let Some((declarations, _)) = &bindings {
+        let out_header = out.join("Carrier.h");
+        let contents = fs::read_to_string(header).map_err(|e| e.to_string())?;
+        fs::write(&out_header, contents + declarations).map_err(|e| e.to_string())?;
         out_header
     } else {
         fs::copy(&header, out.join("Carrier.h")).map_err(|e| e.to_string())?;
@@ -88,27 +113,8 @@ fn archive_with(
     if development {
         args.extend(strings(&["-D", "DEVELOPMENT"]));
     }
-    if let Some(prefix) = selected {
+    if let Some((_, body)) = bindings {
         let aliases = out.join("CarrierSelection.swift");
-        let mut body = format!(
-            "let exact_carrier_poll = {prefix}carrier_poll\n\
-             let exact_carrier_deliver = {prefix}carrier_deliver\n\
-             let exact_carrier_open_kept = {prefix}carrier_open_kept\n\
-             let exact_carrier_take_kept = {prefix}carrier_take_kept\n"
-        );
-        if prefix == "exact_worker_" {
-            body.push_str(
-                "let exact_carrier_release = exact_worker_carrier_release\n\
-                 let exact_carrier_ticket = exact_worker_carrier_ticket\n\
-                 let exact_carrier_url = exact_worker_carrier_url\n\
-                 let exact_carrier_method = exact_worker_carrier_method\n\
-                 let exact_carrier_request_body = exact_worker_carrier_request_body\n\
-                 let exact_carrier_header_count = exact_worker_carrier_header_count\n\
-                 let exact_carrier_header_name = exact_worker_carrier_header_name\n\
-                 let exact_carrier_header_value = exact_worker_carrier_header_value\n\
-                 let exact_carrier_request_debug = exact_worker_carrier_request_debug\n",
-            );
-        }
         fs::write(&aliases, body).map_err(|e| e.to_string())?;
         args.push(aliases.display().to_string());
     }

@@ -1,0 +1,10 @@
+component App:
+  state filter = "friends"
+  state tags: string[2] = ["friend", "work"]
+  action toggle:
+    filter = (filter == "friends" ? "work" : "friends")
+  view:
+    column:
+      view height=24 display=(filter.includes("friend") ? "flex" : "none")
+      view height=36 display=(tags.includes(filter) ? "flex" : "none")
+      button "Toggle" press=toggle testId="apply"

@@ -205,8 +205,10 @@ impl Positioned {
             new_formatting_context: true,
             ..Default::default()
         };
-        for (grid_axis, a) in axes.iter().copied().enumerate() {
-            let child_axis = grid_axis ^ usize::from(orthogonal);
+        // Resolve the child's inline stretch before a normal block size can use its ratio.
+        for child_axis in 0..2 {
+            let grid_axis = child_axis ^ usize::from(orthogonal);
+            let a = axes[grid_axis];
             space.percent_basis[child_axis] = Some(a.bounds);
             let mut room = a.room().max(ZERO);
             if let Some(entry) = inherited.filter(|_| a.inset == [None; 2]) {
@@ -227,11 +229,18 @@ impl Positioned {
                     .max(ZERO);
             }
             space.available[child_axis] = Available::Definite(room);
-            if style.size[child_axis] == LengthValue::Auto
-                && a.inset.iter().all(Option::is_some)
-                && matches!(a.align, AlignSelf::Normal | AlignSelf::Stretch)
-                && !style.leaf_sizing.is_replaced()
-            {
+            if style.size[child_axis] != LengthValue::Auto || a.inset.contains(&None) {
+                continue;
+            }
+            let explicit = abspos_self_alignment(style, grid_axis)
+                == GridAlignment::Standard(AlignSelf::Stretch);
+            if !explicit {
+                if style.leaf_sizing.is_replaced()
+                    || !matches!(a.align, AlignSelf::Normal | AlignSelf::Stretch)
+                    || (style.aspect_ratio.is_some() && space.fixed[0].is_some())
+                {
+                    continue;
+                }
                 if child_axis == 0 {
                     if let Some(ratio) = AspectRatio::preferred(style.aspect_ratio)? {
                         if style.size[1] == LengthValue::Auto
@@ -248,21 +257,19 @@ impl Positioned {
                             }
                         }
                     }
-                } else {
-                    let inline_basis = bounds[usize::from(orthogonal)];
-                    space.fixed[child_axis] = Some((
-                        clamp_stretch(
-                            style,
-                            child_axis,
-                            room,
-                            Some(a.bounds),
-                            Some(inline_basis),
-                            calc,
-                        )?,
-                        Definite(true),
-                    ));
+                    continue;
                 }
             }
+            let inline_basis = bounds[usize::from(orthogonal)];
+            let size = clamp_stretch(
+                style,
+                child_axis,
+                room,
+                Some(a.bounds),
+                Some(inline_basis),
+                calc,
+            )?;
+            space.fixed[child_axis] = Some((size, Definite(true)));
         }
         Ok(Self {
             node,

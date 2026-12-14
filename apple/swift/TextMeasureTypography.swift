@@ -44,7 +44,7 @@ final class AsciiGlyphTable {
 final class TextMeasurementResources {
   private struct Style: Hashable {
     let font: MeasurementFont, height: CGFloat?, alignment: UInt32, mode: NSLineBreakMode
-    let spacing: Float, direction: UInt32
+    let spacing: Float, direction: UInt32, useBounds: Bool, hyphenate: Bool
   }
   private var attributes: [Style: [NSAttributedString.Key: Any]] = [:]
   private var ascii: [UIFont: AsciiGlyphTable] = [:]
@@ -62,6 +62,13 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
+    // Keep authored line boxes fractional through layout. Rounding each paragraph
+    // before stacking it would move every following baseline.
+    func fittedHeight(_ value: CGFloat) -> Float {
+      if height != nil { return Float(value) }
+      let scale = max(1, UITraitCollection.current.displayScale)
+      return Float(ceil(value * scale) / scale)
+    }
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
     let rtl = p.direction == SceneKernelDirection.rtl.rawValue
     let white = SceneKernelWhiteSpace(rawValue: p.whitespace)!
@@ -102,28 +109,35 @@ final class TextMeasurementResources {
           (height.map { (s.height / $0).rounded() <= 1 } ?? true)
             && (!offer.isFinite || ceil(s.width) <= CGFloat(offer))
         {
-          let base =
-            font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0)
-          let h = Float(ceil(height ?? s.height))
+          let base = typographyBaseline(font, height)
+          let h = fittedHeight(height ?? s.height)
           return ExactSceneMetrics(
             width: Float(ceil(s.width)), height: h,
             baseline: clampBaseline(base, height: h))
         }
       }
     }
+    let hyphenate = p.hyphens == SceneKernelHyphens.auto.rawValue
+    // Let the same label choose discretionary breaks in measurement and display.
+    let useBounds =
+      !hyphenate && settings.0 == 0 && settings.1 == .byWordWrapping && runs.count == 1
+      && runs[0].style.spacing == 0 && !rtl
     func buildRun(_ run: ExactSceneMeasureRun) -> NSAttributedString {
       let font = resolveFont(run.style)
-      baseline = max(
-        baseline, font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0))
+      baseline = max(baseline, typographyBaseline(font, height))
       let style = Style(
         font: MeasurementFont(run.style, bytes), height: height, alignment: p.alignment,
-        mode: settings.1, spacing: run.style.spacing, direction: p.direction)
+        mode: settings.1, spacing: run.style.spacing, direction: p.direction, useBounds: useBounds,
+        hyphenate: hyphenate)
       let values =
         attributes[style]
         ?? {
-          let built = lineAttributes(
+          var built = lineAttributes(
             font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
-            rtl ? .rightToLeft : .leftToRight)
+            rtl ? .rightToLeft : .leftToRight, hyphenate: hyphenate)
+          // boundingRect shortens line fragments for a positive offset. The
+          // baseline is measured separately. Keep UILabel's attributes intact.
+          if useBounds, height != nil { built[.baselineOffset] = 0 }
           if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
           attributes[style] = built
           return built
@@ -134,11 +148,12 @@ final class TextMeasurementResources {
       runs.count == 1
       ? buildRun(runs[0])
       : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
-    let final = paragraphText(content, p.whitespace)
-    let width = textLayoutWidth(offer, final)
-    if settings.0 == 0 && settings.1 == .byWordWrapping && runs.count == 1
-      && runs[0].style.spacing == 0 && !rtl
-    {
+    let paragraph = paragraphText(content, p.whitespace)
+    let final =
+      p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
+      ? prewrappedLayout(paragraph) : paragraph
+    let width = fittingWidth(textLayoutWidth(offer, final), final, p.wrap)
+    if useBounds {
       let box = CGSize(
         width: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude,
         height: .greatestFiniteMagnitude)
@@ -148,7 +163,7 @@ final class TextMeasurementResources {
       let h =
         height.flatMap { $0 > 0 && m.height > 0 ? $0 * max(1, (m.height / $0).rounded()) : nil }
         ?? m.height
-      let mh = Float(ceil(h))
+      let mh = fittedHeight(h)
       return ExactSceneMetrics(
         width: Float(ceil(m.width)), height: mh, baseline: clampBaseline(baseline, height: mh))
     }
@@ -161,7 +176,7 @@ final class TextMeasurementResources {
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude), projection: measuring)
     measuring.attributedText = nil
     label.attributedText = nil
-    let mh = Float(ceil(measured.height))
+    let mh = Float(measured.height)
     return ExactSceneMetrics(
       width: Float(ceil(measured.width)), height: mh,
       baseline: clampBaseline(baseline, height: mh))

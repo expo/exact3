@@ -925,7 +925,7 @@ impl<D: StoreDirectory, C: Send + 'static> Serve for Writer<'_, D, C> {
     }
 
     fn step(&mut self) -> Served<Answer<C>> {
-        match self.step() {
+        match self.settled_step() {
             Step::Answered(answer) => Served::Answered(answer),
             Step::Ran => Served::Ran,
             Step::Owed => Served::Owed,

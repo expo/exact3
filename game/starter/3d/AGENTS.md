@@ -16,10 +16,10 @@ Run each from this directory. Each forwards to the engine's tool.
 | `./game ship` | `test`, `prove`, then the delivery pages, held to their tier and to `page-records.json`; prints the directory to publish. |
 | `./game dev` | The loop that reloads a running game. Until it is built, its refusal names the command that builds and serves the page once. |
 | `./game guide` | Prints the engine's guide, as it is at this game's engine. Read it before writing. |
-| `./game engine --at <path>` | Points this game at an engine checkout (the `engine` link, which is never committed). |
+| `./game engine --at <path>` | Links a checkout of the recorded commit. The `engine` link stays uncommitted. |
 | `./game engine <commit>` | Moves the game to another engine commit, and keeps the move only where `test` and `prove` pass. |
 
-`cargo run` opens the window; `./game inspect` renders deterministic offscreen screenshots and objective lighting/contrast diagnostics into `target/inspect/` so you can visually verify composition, exposure, and motion after every visual edit.
+Bare `cargo run` can reuse stale code after an engine switch. On a verified checkout, use `pin=$(git -C engine rev-parse HEAD) && cargo run --locked --target-dir "target/manual-$pin"` to open the window. `./game inspect` renders deterministic offscreen screenshots and objective lighting/contrast diagnostics into `target/inspect/` so you can visually verify composition, exposure, and motion after every visual edit.
 
 ## The engine
 
@@ -31,16 +31,16 @@ Do not edit those to make a build pass: a command that refuses says which one di
 
 ## Lighting and look
 
-`src/lib.rs` uses `exact_game_3d::Lighting` (`golden_hour`, `day`, `overcast`, `twilight`,
-`night`) and `ShadowQuality::High` (12-tap Vogel PCF + RPDB + cascade cross-fading) paired
-with `exact_game_post::LookPreset` (horizon-based GTAO `AmbientOcclusion`, `ContactShadows`,
-`Grade`, `Bloom`, `ToneMap::filmic()`, `Vignette`), plus procedural PBR `SurfacePattern`s
-(`Stone`, `Cobble`, `Stucco`, `Shingles`, `Brick`, `Planks`, `Grass`, animated `Water`),
-sunlit sky clouds, and architectural `Shape` builders (`beveled_cuboid`, `arch`, `gable_roof`,
-`lathe`, `wedge`, `heightfield`, `grass_tuft`). Press `Space` in the window or page to cycle
-lighting moods, and read `game/guide/SPATIAL.md` in the engine checkout for the full lit-3D
-cookbook (shadows, contact shadows, surface patterns, atmosphere/clouds, IBL, lamps, glows,
-and 3D particles).
+For lower-power devices, set `EXACT_3D_QUALITY=low` before the window command above
+or use `EXACT_3D_QUALITY=low ./game dev` for the web. Compare with the default using
+`EXACT_3D_QUALITY=low ./game inspect --out target/low` and `./game inspect`.
+Set the variable when building. Changing it requires a rebuild.
+
+The default (`high`) uses three 1024² sun maps with `ShadowQuality::High`, ambient
+occlusion, contact shadows and bloom. `low` uses two 512² maps with standard filtering
+and skips those three effects. Press `Space` to cycle the same four lighting moods.
+Both builds keep the procedural surfaces, sky, lamps, grade, filmic tone map and
+vignette. See `game/guide/SPATIAL.md` in the engine checkout for the lit-3D recipes.
 
 ## Rules
 

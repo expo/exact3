@@ -30,6 +30,20 @@ pub struct Manifest {
     pub declared: bool,
 }
 
+/// Callbacks and the idle deadline for a declared web event stream (LLP 1016.000 D1).
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventStream {
+    /// Root action to run for each decoded event.
+    pub on_event: String,
+    /// Root action to run when the connection opens.
+    pub on_open: Option<String>,
+    /// Root action to run when the current connection ends.
+    pub on_end: Option<String>,
+    /// Maximum interval between incoming bytes.
+    pub idle_ms: Option<u64>,
+}
+
 /// The selected manifest bytes previously captured by a publication driver.
 #[derive(Clone, Copy)]
 pub struct CapturedManifest<'a> {
@@ -47,6 +61,47 @@ pub(crate) type Inspected = (
 );
 
 impl Manifest {
+    pub(crate) fn event_streams(
+        &self,
+        root: Option<&contract_syntax::Component>,
+    ) -> Result<Vec<(String, EventStream)>, String> {
+        let Some(streams) = self.json.get("event_streams") else {
+            return Ok(Vec::new());
+        };
+        let streams = streams
+            .as_object()
+            .filter(|rows| !rows.is_empty())
+            .ok_or("event_streams must name at least one root resource")?;
+        let root = root.ok_or("event_streams requires a root component")?;
+        streams
+            .iter()
+            .map(|(name, options)| {
+                let stream: EventStream = serde::Deserialize::deserialize(options)
+                    .map_err(|error| format!("event_streams.{name}: {error}"))?;
+                if !root.resources.iter().any(|resource| resource.name == *name) {
+                    return Err(format!(
+                        "event_streams.{name} must select one declared root resource"
+                    ));
+                }
+                for action in [
+                    Some(&stream.on_event),
+                    stream.on_open.as_ref(),
+                    stream.on_end.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if !root.actions.iter().any(|declared| declared.name == *action) {
+                        return Err(format!(
+                            "Missing stream action {action} on the root component"
+                        ));
+                    }
+                }
+                Ok((name.clone(), stream))
+            })
+            .collect()
+    }
+
     /// Resolve the replacement executor baked into a platform/environment.
     /// Matches `scripts/app.mjs::rustPolicy` (LLP 1029.000 §2): global,
     /// environment, platform, then platform environment; true means auto.
@@ -149,7 +204,14 @@ impl Manifest {
     }
 
     pub(crate) fn read_with_source(app_dir: &Path) -> Result<(Self, Vec<u8>), String> {
-        let (manifest, _, errors, bytes) = Self::inspect(app_dir);
+        Self::read_with_source_in(app_dir, None)
+    }
+
+    pub(crate) fn read_with_source_in(
+        app_dir: &Path,
+        policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    ) -> Result<(Self, Vec<u8>), String> {
+        let (manifest, _, errors, bytes) = Self::inspect_in(app_dir, policy);
         if errors.is_empty() {
             Ok((manifest, bytes))
         } else {
@@ -179,17 +241,33 @@ impl Manifest {
     }
 
     pub(crate) fn inspect(app_dir: &Path) -> Inspected {
+        Self::inspect_in(app_dir, None)
+    }
+
+    fn inspect_in(
+        app_dir: &Path,
+        mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    ) -> Inspected {
         let authored = app_dir.join("app.json");
         let generated = app_dir.join(".shells/app.json");
-        let read = |path: &Path| match std::fs::read(path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("Read or repair the manifest: {error}")),
+        let mut read = |path: &Path| {
+            let bytes =
+                crate::workspace_policy::read_app_bytes(policy.as_deref_mut(), app_dir, path);
+            match bytes {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(format!("Read or repair the manifest: {error}")),
+            }
         };
         let mut input = read(&authored);
-        let path = if generated.is_file()
-            && matches!(&input, Ok(bytes) if Self::generated_matches(app_dir, bytes.as_deref()))
-        {
+        let current = generated.is_file()
+            && input.as_ref().is_ok_and(|bytes| {
+                let record = read(&app_dir.join(".shells/app-source.sha256"))
+                    .ok()
+                    .flatten();
+                Self::generated_matches(bytes.as_deref(), record.as_deref())
+            });
+        let path = if current {
             input = read(&generated);
             generated
         } else {
@@ -300,19 +378,22 @@ impl Manifest {
     pub fn generated_stale(app_dir: &Path) -> bool {
         app_dir.join(".shells/app.json").is_file()
             && !Self::generated_matches(
-                app_dir,
                 std::fs::read(app_dir.join("app.json")).ok().as_deref(),
+                std::fs::read(app_dir.join(".shells/app-source.sha256"))
+                    .ok()
+                    .as_deref(),
             )
     }
 
-    fn generated_matches(app_dir: &Path, authored: Option<&[u8]>) -> bool {
+    fn generated_matches(authored: Option<&[u8]>, record: Option<&[u8]>) -> bool {
         use sha2::{Digest, Sha256};
         let digest = authored.map_or_else(
             || "none".into(),
             |bytes| format!("{:x}", Sha256::digest(bytes)),
         );
-        std::fs::read_to_string(app_dir.join(".shells/app-source.sha256"))
-            .is_ok_and(|record| record.trim() == digest)
+        record
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .is_some_and(|record| record.trim() == digest)
     }
 
     /// `host.<platform>` as an object (empty when absent).

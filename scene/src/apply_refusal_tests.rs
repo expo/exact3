@@ -245,7 +245,7 @@ fn every_refusal_after_decoding_leaves_snapshot_untouched() {
             r.texts[0].text_count = 2;
             r
         }),
-        ("E12_duplicate_side_key", "has two rows", {
+        ("E12_duplicate_side_key", "Text 6 has two rows", {
             let mut r = valid_mutating_delta();
             let dup = r.texts[0];
             r.texts.push(dup);
@@ -307,6 +307,10 @@ fn every_refusal_after_decoding_leaves_snapshot_untouched() {
         ("E19b_duplicate_sibling", "node 5 is listed more than once", {
             let root = node_item(1, 1, 0., 0, vec![5, 2, 3, 6, 5]);
             encode_with_text(0, &[&root], Sides::default(), vec![], "sibling-fail")
+        }),
+        ("E19c_duplicate_held_ends", "node 2 is listed more than once", {
+            let root = node_item(1, 1, 0., 0, vec![2, 3, 6, 2, 5, 6]);
+            encode_with_text(0, &[&root], Sides::default(), vec![], "both-ends")
         }),
         ("E20_listed_missing_node", "is listed but has no record", {
             let p2 = node_item(2, 1, 0.0, 0, vec![999]);
@@ -696,20 +700,7 @@ fn random_valid_and_refused_sequence_matches_clone_reference() {
                             .iter_mut()
                             .for_each(|i| i.children.retain(|&c| c != victim));
                         let wiped: Ids = [victim].into_iter().collect();
-                        let mut empty_rows = Sides::default();
-                        let mut commit = Pass {
-                            held: &mut next_tables.sides,
-                            rows: &mut empty_rows,
-                            removals: &[],
-                            removal_mask: 0,
-                            gone: &wiped,
-                            after: &|_| true,
-                            commit: true,
-                            result: Ok(()),
-                            touched: &mut 0,
-                            defer_label: false,
-                        };
-                        each_side(&mut commit);
+                        next_tables.sides.remove_nodes(&wiped);
                         let rebind_to = next_tables.items[0].node.node;
                         let mut to_remove = Vec::new();
                         for (&v, (e, _)) in &mut next_tables.sides.entries {

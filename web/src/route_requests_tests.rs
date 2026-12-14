@@ -17,9 +17,8 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
             assert!(wire_transport(
                 &template.replacen(anchor, &seed, 1),
                 true,
-                None,
+                Transport::default(),
                 true,
-                false,
                 false,
             )
             .is_err());
@@ -294,7 +293,7 @@ fn an_or_gate_holds_its_negated_condition_in_its_other_way() {
 fn cold_transport_selection_agrees_across_publication_modes_at_the_boundary() {
     const SOURCE: &str = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
     let split = SOURCE
-        .find("            if visit.name == \"other\" and marks != 0\n")
+        .find("            if visit.name == \"other\" && marks != 0:\n")
         .unwrap();
     let (shell, panels) = SOURCE.split_at(split);
     let sections: Vec<_> = panels.split_inclusive(" : `Marked ${marks}`)\n").collect();
@@ -315,9 +314,18 @@ fn cold_transport_selection_agrees_across_publication_modes_at_the_boundary() {
             let result = crate::build(&request);
             assert_eq!(result.exit_code, 0, "{development}: {:?}", result.findings);
             ["index.html", "routes/1.html", "other/index.html"].map(|file| {
-                std::fs::read_to_string(request.out.join(file))
-                    .unwrap()
-                    .contains("function startupBoundary(activate)")
+                const STARTUP: &str = "function startupBoundary(activate)";
+                let html = std::fs::read_to_string(request.out.join(file)).unwrap();
+                let mut count = html.matches(STARTUP).count();
+                for tag in html.split("<script defer src=\"/").skip(1) {
+                    let (path, attributes) = tag.split_once('"').unwrap();
+                    let script = std::fs::read_to_string(request.out.join(path)).unwrap();
+                    let digest = crate::chunk_api::inline_digest(script.as_bytes());
+                    assert!(attributes.starts_with(&format!(" integrity=\"sha256-{digest}\"")));
+                    count += script.matches(STARTUP).count();
+                }
+                assert!(count <= 1, "{file} installs {count} startup boundaries");
+                count == 1
             })
         });
         eprintln!("{count} panels, {size} rows: {selected:?}");
@@ -420,11 +428,26 @@ component App:
         "keyed source plan must still launch root resource: {}",
         launched_keyed.html
     );
-    let wired = wire_transport(include_str!("mutation.js"), true, None, true, true, false).unwrap();
-    assert!(
-        wired.contains("resources[e.resource]?.family??e.resource"),
-        "keyed transport must promote via declared family index"
-    );
+    for mutations in [false, true] {
+        let wired = wire_transport(
+            include_str!("mutation.js"),
+            true,
+            Transport {
+                keyed: true,
+                mutations,
+                ..Default::default()
+            },
+            true,
+            false,
+        )
+        .unwrap();
+        assert!(
+            wired.contains("resources[e.resource]?.family??e.resource"),
+            "keyed transport must promote via declared family index"
+        );
+        assert_eq!(wired.contains("sourceNames[entry.source]"), mutations);
+        assert_eq!(wired.contains("origins[entry.source]"), mutations);
+    }
 
     // 3. Typed `SafeUint`/`SafeInt`/`Number` and `Bool` source parameters emit launch scripts
     //    with type-matching coercions (`Number(...)` / `(...)==='true'`).

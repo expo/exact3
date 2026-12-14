@@ -340,7 +340,7 @@ impl CoreLayoutDriver {
             meta.participates = true;
             meta.size = geometry.size;
             meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
-            meta.scroll = scroll_bounds(geometry.scroll.as_deref().copied()).map(Box::new);
+            meta.interior = box_interior(geometry, meta.kind).map(Box::new);
             meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
         }
         if let Some(geometry) = geometry {
@@ -353,13 +353,38 @@ impl CoreLayoutDriver {
     }
 }
 
-pub(crate) fn scroll_bounds(scroll: Option<ScrollGeometry>) -> Option<ScrollBounds> {
+fn box_interior(geometry: &Geometry, _kind: LayoutKind) -> Option<LayoutInterior> {
+    #[cfg(exact_native)]
+    if matches!(
+        _kind,
+        LayoutKind::Text | LayoutKind::Field | LayoutKind::TextArea
+    ) {
+        let p = geometry.padding;
+        let b = geometry.border;
+        let edges = [
+            p.top + b.top,
+            p.right + b.right,
+            p.bottom + b.bottom,
+            p.left + b.left,
+        ]
+        .map(LayoutUnit::raw);
+        return (edges != [0; 4]).then_some(LayoutInterior::FieldInsets(edges));
+    }
+    let p = geometry.padding;
+    let padding = [p.top.raw(), p.right.raw(), p.bottom.raw(), p.left.raw()];
+    scroll_bounds(geometry.scroll.as_deref().copied(), padding).map(LayoutInterior::Scroll)
+}
+
+fn scroll_bounds(scroll: Option<ScrollGeometry>, padding: [i32; 4]) -> Option<ScrollBounds> {
     scroll.map(|s| ScrollBounds {
         left: s.port.x.raw(),
         top: s.port.y.raw(),
         width: s.port.width.raw(),
         height: s.port.height.raw(),
+        overflow_width: s.overflow.width.raw(),
+        overflow_height: s.overflow.height.raw(),
         overflow_bottom: s.overflow.y.raw().saturating_add(s.overflow.height.raw()),
+        padding,
     })
 }
 
@@ -386,4 +411,23 @@ pub(crate) fn refused(refusal: LayoutRefusal) -> CoreFault {
         LayoutRefusal::Leaf(_) => Key::Leaf,
         LayoutRefusal::UnknownNode => Key::Node,
     })
+}
+
+#[test]
+fn reversed_vertical_travel_is_independent_of_horizontal_overflow() {
+    let px = |n| LayoutUnit::from_raw(n * 64);
+    let port = LayoutRect {
+        width: px(200),
+        height: px(100),
+        ..Default::default()
+    };
+    let overflow = LayoutRect {
+        y: px(-80),
+        width: px(300),
+        height: px(180),
+        ..Default::default()
+    };
+    let bounds = scroll_bounds(Some(ScrollGeometry { port, overflow }), [0; 4]).unwrap();
+    assert_eq!(bounds.overflow_bottom, px(100).raw());
+    assert_eq!(bounds.travel(), (100., 80.));
 }

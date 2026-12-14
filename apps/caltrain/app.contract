@@ -553,16 +553,17 @@ component Content:
               border-style="solid"
               border-width=1
               border-color="-exact-separator"
-            if searchFocused:
-              text `searching · last key ${lastKey}` font-size="0.6875em"
-                color="-exact-tertiary-label"
-                testId="search-hint"
-            if query == "":
-              column gap=8:
-                text "Nearest" font-size="0.75em"
+            column gap=8:
+              row align-items="center" gap=8:
+                text (query == "" ? "Nearest" : "Matches") font-size="0.75em"
                   font-weight=700
                   letter-spacing=0.8
                   color="-exact-tertiary-label"
+                if searchFocused:
+                  text `searching · last key ${lastKey}` font-size="0.6875em" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+                    color="-exact-tertiary-label"
+                    testId="search-hint"
+              if query == "":
                 for s in nearby key=s.id:
                   StationRow(
                     station=s,
@@ -581,12 +582,7 @@ component Content:
                     hover=hoverStation,
                     hot=(hoverOn && s.id == hoverId)
                   )
-            else:
-              column gap=8:
-                text "Matches" font-size="0.75em"
-                  font-weight=700
-                  letter-spacing=0.8
-                  color="-exact-tertiary-label"
+              else:
                 for s in matches key=s.id:
                   StationRow(
                     station=s,

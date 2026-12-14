@@ -1,7 +1,7 @@
-//! A scroll of a routed page with nothing pending allocates nothing to learn whether a
-//! navigation entry covers its list, however many visits the router holds.
+//! Allocation bounds for routing scroll input and publishing list rows.
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
+use exact_scene::{Item, Node, Producer, Tables, Text};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -126,4 +126,197 @@ fn a_clean_scroll_allocates_nothing_for_what_was_visited() {
         .map(|at| read[at])
         .collect();
     assert!(taken.iter().all(|n| *n == plain), "{plain}: {read:?}");
+}
+
+fn rows(count: u32) -> Tables {
+    let mut tables = Tables {
+        roots: vec![1],
+        ..Tables::default()
+    };
+    let mut add = |node, children| {
+        tables.items.push(Item {
+            node: Node {
+                node,
+                generation: 1,
+                ..Node::default()
+            },
+            children,
+        })
+    };
+    add(1, (1..=count).map(|i| i * 2).collect());
+    for i in 1..=count {
+        let node = i * 2 + 1;
+        add(node - 1, vec![node]);
+        add(node, vec![]);
+        tables.sides.texts.insert(
+            node.into(),
+            (
+                Text {
+                    node,
+                    ..Text::default()
+                },
+                format!("✉ {i}"),
+            ),
+        );
+    }
+    tables
+}
+
+#[test]
+fn packing_a_window_allocates_for_arenas_instead_of_each_child_list_and_string() {
+    fn pack(count: u32, clone_children: bool, clone_text: bool) -> usize {
+        let tables = rows(count);
+        let before = tables.clone();
+        let mut producer = Producer::new(1, 1).unwrap();
+        ALLOCATIONS.with(|c| c.set(Some(0)));
+        if clone_children {
+            for item in &tables.items {
+                std::hint::black_box(item.children.clone());
+            }
+        }
+        if clone_text {
+            for (_, text) in tables.sides.texts.values() {
+                std::hint::black_box(text.clone());
+            }
+        }
+        let whole = producer.next(tables).unwrap().unwrap();
+        let made = ALLOCATIONS.with(|c| c.replace(None)).unwrap();
+        assert_eq!(Tables::of(&whole).unwrap(), before);
+        made
+    }
+
+    let window = pack(128, false, false);
+    let long = pack(1024, false, false);
+    println!("128 rows: {window}, 1024 rows: {long}");
+    let bounded = |n: usize| n <= window + 8;
+    assert!(bounded(long));
+    assert!(!bounded(pack(1024, true, false)));
+    assert!(!bounded(pack(1024, false, true)));
+}
+
+#[cfg(exact_native)]
+#[test]
+fn packing_a_list_change_adds_only_arena_storage_to_the_cost_of_applying_it() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut consumer = exact_scene::Snapshot::default();
+    let mut base = Box::new(rows(0));
+    let whole = producer.walked((*base).clone()).unwrap().unwrap();
+    consumer.apply(&whole).unwrap();
+    producer
+        .acknowledge(&exact_scene::Acknowledgement {
+            session: 1,
+            generation: 1,
+            revision: 1,
+        })
+        .unwrap();
+    let staged = rows(1024);
+    let children = staged.items[0].children.as_ptr();
+    let expected = staged.clone();
+    ALLOCATIONS.with(|c| c.set(Some(0)));
+    let delta = producer
+        .publish_projected_delta(
+            &mut base,
+            staged,
+            |next| {
+                (
+                    next.items.iter().collect(),
+                    std::mem::take(&mut next.sides),
+                    vec![],
+                )
+            },
+            |_, _| {},
+            |held, mut next, rows, _| {
+                next.sides = rows;
+                **held = next;
+                Ok(())
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let published = ALLOCATIONS.with(|c| c.replace(Some(0))).unwrap();
+    consumer.apply(&delta).unwrap();
+    let applied = ALLOCATIONS.with(|c| c.replace(None)).unwrap();
+    println!("publish {published}, apply {applied}");
+    assert!(published <= applied + 32);
+    assert_eq!(base.items[0].children.as_ptr(), children);
+    assert_eq!(*base, expected);
+    assert_eq!(consumer.tables(), expected);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn editing_a_label_after_a_list_rebind_does_not_copy_host_numbers() {
+    fn measure(count: usize) -> usize {
+        let source = r#"component App
+  state shift = 0
+  state n = 0
+  action swap
+    shift = shift + 2000
+  action bump
+    n = n + 1
+  view
+    column
+      button testId="swap" press=swap
+        text "swap"
+      button testId="bump" press=bump
+        for j in range(1) key=j + shift
+          text n.toString()
+      for i in range(SIZE) key=i + shift
+        text i.toString()
+"#
+        .replace("SIZE", &count.to_string());
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = CoreEngine::new(
+            &plan,
+            7,
+            HostInputs {
+                viewport: Viewport {
+                    width: 320.,
+                    height: 640.,
+                    font: 16.,
+                },
+                platform: Box::new(Fixed),
+                column: exact_kernel_style::style::metrics::Column::Web,
+            },
+        )
+        .unwrap();
+        engine.open("/").unwrap();
+        settle(&mut engine);
+        let mut press = |id: &str| {
+            let node = find(&mut engine, id);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            ALLOCATIONS.with(|c| c.set(Some(0)));
+            let rev = engine.take_revision().unwrap().unwrap();
+            let made = ALLOCATIONS.with(|c| c.replace(None)).unwrap();
+            let h = rev.header;
+            assert_eq!(
+                engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+                Verdict::Accepted
+            );
+            (rev, made)
+        };
+        // Replace enough windows that even the edited label occupies a reused slot.
+        press("swap");
+        press("swap");
+        let (window, _) = press("swap");
+        let reused = window
+            .nodes
+            .iter()
+            .filter(|row| row.node > exact_core::slot::SLOT_LIMIT)
+            .count();
+        assert!(reused >= count, "{reused} reused for {count} rows");
+        let (first, _) = press("bump");
+        let (rev, made) = press("bump");
+        assert_eq!(rev.header.whole, 0);
+        assert_eq!(rev.texts.len(), 1);
+        assert!(rev.texts[0].node > exact_core::slot::SLOT_LIMIT);
+        assert_eq!(rev.texts[0].node, first.texts[0].node);
+        assert_eq!(rev.utf8, b"2");
+        made
+    }
+    let short = measure(32);
+    let long = measure(1024);
+    println!("edit after 32 rows: {short}, 1024 rows: {long}");
+    assert!(long <= short + 8);
 }

@@ -57,3 +57,11 @@ export async function thermalState(): Promise<Thermal> {
 Every native slice enters through the generated registry (`P9`: an unused package
 costs 0 bytes and zero link work). Verify Contract and tests with `exact check` and
 `exact test`, and build Apple targets with `exact build ios` or `exact build macos`.
+
+
+## Copy text on the web
+
+Add `"clipboard.write"` to `grants` in `app.json` and call `copyText(value)`
+in an action. If the app already imports `writeText` from `"@exact/clipboard"`,
+it can call `writeText(text=value)`. Both use the same adapter. It writes the
+text captured at the call after the turn commits, while the page is in the foreground.

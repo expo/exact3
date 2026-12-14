@@ -1,67 +1,84 @@
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 
+fn text_key(fields: &[Scalar], key: usize) -> Option<&str> {
+    match fields.get(key) {
+        Some(Scalar::Utf8(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
 impl Turn<'_> {
     /// Reconcile a complete snapshot of string-keyed rows at one mounted parent.
     pub fn replace_keyed(
         &mut self,
         parent: SlotId,
-        rows: Vec<Vec<Scalar>>,
+        mut rows: Vec<Vec<Scalar>>,
     ) -> Result<(), CoreFault> {
-        let current = self.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        let key = current.schema.key_field;
-        let string_key = |fields: &[Scalar]| match fields.get(key) {
-            Some(Scalar::Utf8(s)) => Ok(s.clone()),
-            _ => Err(CoreFault::TypeMismatch),
+        let compare = |held: &[Scalar], wanted: &Vec<Scalar>, key| {
+            (text_key(held, key)? == text_key(wanted, key)?).then(|| held == wanted.as_slice())
         };
-        // The wanted rows repeat the current keys in their order, as an occurrence's own
-        // children do at each render: the nth wanted row is the nth current one, nothing is
-        // retired or moved, and a row whose fields differ is updated where it is. One pass
-        // reads each current row once, through the collection's counted accessor, and
-        // charges each comparison where it is made: the two keys of a pair, then the fields
-        // of a pair whose keys agree. It stops at the first pair whose keys differ, and what
-        // it read to there is counted before the rows are matched by key below. An empty
-        // parent takes every wanted row as an insertion. Neither indexes a key.
-        fn text_key(fields: &[Scalar], key: usize) -> Option<&str> {
-            match fields.get(key) {
-                Some(Scalar::Utf8(s)) => Some(s.as_str()),
-                _ => None,
-            }
+        if self.update_matching(parent, &mut rows, compare, core::mem::take)? {
+            return Ok(());
         }
-        let text_key = |fields| text_key(fields, key);
+        self.replace_order(parent, rows)
+    }
+
+    /// Compare each pair once. A different key (None) needs order reconciliation.
+    /// Delay taking fields until every key agrees so the fallback sees all rows.
+    pub(super) fn update_matching<T>(
+        &mut self,
+        parent: SlotId,
+        rows: &mut [T],
+        compare: impl Fn(&[Scalar], &T, usize) -> Option<bool>,
+        take: impl Fn(&mut T) -> Vec<Scalar>,
+    ) -> Result<bool, CoreFault> {
+        let current = self.collection(parent).ok_or(CoreFault::InvalidPlan)?;
+        if current.order().len() as usize != rows.len() {
+            return Ok(false);
+        }
         let mut changed = Vec::new();
-        let mut repeats = current.order().len() as usize == rows.len();
-        if repeats {
-            for (index, (id, wanted)) in current.iter().zip(&rows).enumerate() {
-                let held = current.row(id).ok_or(CoreFault::StaleBase)?.fields();
-                self.table_work().count(|c| c.keys_compared += 2);
-                let was = text_key(held);
-                if was.is_none() || was != text_key(wanted) {
-                    repeats = false;
-                    break;
-                }
-                self.table_work().count(|c| c.keys_compared += 1);
-                if held != wanted.as_slice() {
-                    changed.try_reserve(1)?;
-                    changed.push((index, id));
-                }
+        for (index, (id, wanted)) in current.iter().zip(rows.iter()).enumerate() {
+            let held = current.row(id).ok_or(CoreFault::StaleBase)?.fields();
+            // Two keys per pair, then the fields of each matching pair.
+            self.table_work().count(|c| c.keys_compared += 2);
+            let Some(equal) = compare(held, wanted, current.schema.key_field) else {
+                return Ok(false);
+            };
+            self.table_work().count(|c| c.keys_compared += 1);
+            if !equal {
+                changed.try_reserve(1)?;
+                changed.push((index, id));
             }
         }
-        if repeats {
-            if changed.is_empty() {
-                return Ok(());
-            }
-            let mut rows = rows;
+        if !changed.is_empty() {
             let mut edits = Vec::new();
             edits.try_reserve_exact(changed.len())?;
             for (index, id) in changed {
-                let fields = core::mem::take(&mut rows[index]);
+                let fields = take(&mut rows[index]);
                 edits.push(KeyedEdit::Update { id, fields });
             }
             let base = current.base();
-            return self.apply_keyed(KeyedReceipt { base, edits });
+            self.apply_keyed(KeyedReceipt { base, edits })?;
         }
-        if current.order().is_empty() && rows.iter().all(|row| text_key(row).is_some()) {
+        Ok(true)
+    }
+
+    pub(super) fn replace_order(
+        &mut self,
+        parent: SlotId,
+        rows: Vec<Vec<Scalar>>,
+    ) -> Result<(), CoreFault> {
+        let current = self.collection(parent).ok_or(CoreFault::InvalidPlan)?;
+        let string_key = |fields: &[Scalar]| match fields.get(current.schema.key_field) {
+            Some(Scalar::Utf8(s)) => Ok(s.clone()),
+            _ => Err(CoreFault::TypeMismatch),
+        };
+        if current.order().is_empty()
+            && rows
+                .iter()
+                .all(|row| text_key(row, current.schema.key_field).is_some())
+        {
             self.table_work()
                 .count(|c| c.keys_compared += 2 * rows.len() as u64);
             if rows.is_empty() {

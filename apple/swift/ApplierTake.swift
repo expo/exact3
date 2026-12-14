@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func refreshUnpublishedPadding<T: UIView>(_: T) {}
+
 extension SessionView {
   @inline(__always)
   func rearmWakeIfClock() {
@@ -7,6 +9,13 @@ extension SessionView {
       wake.rearm(self)
     #endif
   }
+  @inline(__always)
+  @discardableResult
+  private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
+    false
+  }
+  @inline(__always)
+  private func applyAutofocus<T>(_ ids: T, owner: UnsafeMutableRawPointer) {}
   @inline(__always)
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   @inline(__always)
@@ -26,6 +35,11 @@ extension SessionView {
   #endif
 
   func take() {
+    #if FIELD
+      // A trait change can synchronously resize the keyboard during apply.
+      // The acknowledgement will take that resize after the field value is current.
+      guard !applyingFieldRevision else { return }
+    #endif
     #if VIEWPORT && DEVELOPMENT
       operationWork["viewport-takes", default: 0] += 1
     #endif
@@ -42,6 +56,8 @@ extension SessionView {
       }
     #endif
     guard acknowledgement == nil, let session = session else {
+      drainHapticCommands(self)
+      drainClipboardWrites(self)
       rearmWakeIfClock()
       return
     }
@@ -61,6 +77,8 @@ extension SessionView {
     #if FIELD
       let queuedEdits = fieldEditsQueued(session)
     #endif
+    drainHapticCommands(self)
+    drainClipboardWrites(self)
     guard let raw = taken else {
       let error = sessionError()
       if !error.isEmpty { refuse(error) }
@@ -74,11 +92,16 @@ extension SessionView {
         #endif
         opening?.finish(error.isEmpty ? .presented : .refused(error))
       #endif
-      if error.isEmpty { syncTestIdentifiers(session) }
+      if error.isEmpty {
+        syncTestIdentifiers(session)
+        // Equal padding can change which safe edge it pays for without moving a row.
+        refreshUnpublishedPadding(self)
+      }
       #if FIELD
         settleFields(queuedEdits)
         if error.isEmpty { fieldCompletionInputsDrained(postedRuns) }
       #endif
+      if error.isEmpty { applyFieldCommands(session, nil) }
       return
     }
     #if CANVAS
@@ -91,6 +114,9 @@ extension SessionView {
       var revision = Revision(raw)
     #endif
     seedCanvasRevision(&revision)
+    #if !CANVAS
+      let autofocus: [UInt32]
+    #endif
     do {
       try loadVectorsIfNeeded()
       #if CANVAS
@@ -109,7 +135,7 @@ extension SessionView {
         failure = nil
         notifyCanvasPublished()
       #else
-        try apply(revision)
+        autofocus = try apply(revision)
         #if CAPTURED_SHOWN && !ALERTS && !HREFS && !FIELD_KEYS && !HOVER
           if let raw = exact_session_shown_identity(session) {
             snapshot?.authority = ShownAuthority(raw)
@@ -230,6 +256,11 @@ extension SessionView {
       #else
         if !accepted { self.refuse(self.sessionError()) }
       #endif
+      #if !CANVAS
+        if accepted, !self.applyFieldCommands(session, ack) {
+          self.applyAutofocus(autofocus, owner: session)
+        }
+      #endif
       self.acknowledgement = nil
       self.fieldCompletionAcknowledged(accepted)
       #if DIALOG_COMMANDS
@@ -243,6 +274,10 @@ extension SessionView {
           if accepted { self?.flushCanvasImageSizes() }
         #endif
         self?.take()
+        if let self {
+          resumeImageLoadHost(self)
+          reconcileRefreshHost(self, 0)
+        }
         #if DEVELOPMENT
           if self?.presentationIsSettled == true { self?.afterPresentation?() }
         #endif
@@ -346,15 +381,21 @@ extension SessionView {
     typealias CapturedPress = Never
   #endif
 
-  func runPosted(shown: Bool = false) {
+  func runPosted(shown: Bool = false, completion: ((Bool) -> Void)? = nil) {
     #if FIELD
       postedRuns += 1
     #endif
     #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
       let observeClose = listPostsClose()
     #endif
+    let refreshTurn = beginRefreshPostedTurnHook(self)
     DispatchQueue.main.async { [weak self] in
-      guard let self = self, let session = self.session else { return }
+      guard let self = self, let session = self.session else {
+        completion?(false)
+        return
+      }
+      let ready = self.acknowledgement == nil
+      // A recorded input turn requests a take even when it only changed focus.
       var publish = true
       #if CANVAS_FIELD_EVENTS
         let accepted =
@@ -372,13 +413,20 @@ extension SessionView {
       #endif
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         self.fieldCompletionDidRun(session, reported: accepted && publish)
-        if publish || ibexDelivered { self.take() }
+        if publish || ibexDelivered {
+          self.take()
+        } else {
+          drainHapticCommands(self)
+          drainClipboardWrites(self)
+        }
         if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
         self.take()
       #endif
       self.drainWindowIntents()
       self.drainWorldCommands()
+      reconcileRefreshHost(self, refreshTurn)
+      completion?(ready && accepted && publish && self.session == session)
       #if FIELD
         self.postedRuns -= 1
         #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
@@ -398,3 +446,12 @@ extension SessionView {
 private func markDeliveryFirstPixel<T: UIView>(_: T) {}
 @inline(__always)
 private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
+@inline(__always) private func drainHapticCommands<T: UIView>(_: T) {}
+@MainActor @inline(__always)
+private func resumeImageLoadHost<T: UIView>(_: T) {}
+@MainActor @inline(__always)
+private func beginRefreshPostedTurnHook<T: UIView>(_: T) -> UInt64 { 0 }
+@MainActor @inline(__always)
+private func reconcileRefreshHost<T: UIView>(_: T, _: UInt64) {}
+
+@inline(__always) private func drainClipboardWrites<T: UIView>(_: T) {}

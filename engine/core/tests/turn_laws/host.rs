@@ -52,11 +52,12 @@ pub struct Frame {
     pub paint: Paint,
     pub typography: TypographyRows,
     pub interactive: Option<bool>,
+    pub scrollbar_width: u8,
     /// The scroll bounds, where the record carries them.
-    pub bounds: Option<[i32; 5]>,
+    pub bounds: Option<[i32; 7]>,
     /// The scroll port, left, top, width and height in points as bits, and the furthest
-    /// vertical offset as bits.
-    pub clip: ([u32; 4], u64),
+    /// offsets as bits.
+    pub clip: ([u32; 4], [u64; 2]),
 }
 
 /// What a host is given of one node.
@@ -222,13 +223,21 @@ pub fn read(s: &CoreSession) -> Scene {
                     .as_ref()
                     .map_or_else(Default::default, |s| s.typography()),
                 interactive: style.as_ref().and_then(|s| s.interactive()),
-                bounds: s
-                    .layout_extended(n.id)
-                    .and_then(|e| e.scroll)
-                    .map(|b| [b.left, b.top, b.width, b.height, b.overflow_bottom]),
+                scrollbar_width: s.layout_extended(n.id).map_or(0, |e| e.scrollbar_width),
+                bounds: s.layout_extended(n.id).and_then(|e| e.scroll).map(|b| {
+                    [
+                        b.left,
+                        b.top,
+                        b.width,
+                        b.height,
+                        b.overflow_width,
+                        b.overflow_height,
+                        b.overflow_bottom,
+                    ]
+                }),
                 clip: (
                     [port.left, port.top, port.width, port.height].map(f32::to_bits),
-                    port.maximum.to_bits(),
+                    [port.horizontal_maximum, port.maximum].map(f64::to_bits),
                 ),
             }
         });
@@ -355,9 +364,11 @@ fn frame(r: &mut Bytes<'_>, raw: u8) -> Result<Frame, String> {
     let (mut border, mut bounds) = (None, None);
     let mut typography = TypographyRows::default();
     let mut interactive = None;
+    let mut scrollbar_width = 0;
     if raw & 0x10 != 0 {
         let extended = r.u8("extended")?;
-        if extended == 0 || extended & !15 != 0 {
+        scrollbar_width = extended >> 4;
+        if extended == 0 || scrollbar_width > 2 {
             return Err(format!("an extended byte {extended:#x}"));
         }
         if extended & 1 != 0 {
@@ -372,7 +383,7 @@ fn frame(r: &mut Bytes<'_>, raw: u8) -> Result<Frame, String> {
             });
         }
         if extended & 2 != 0 {
-            bounds = Some(r.words::<5>("bounds")?.map(|v| v as i32));
+            bounds = Some(r.words::<7>("bounds")?.map(|v| v as i32));
         }
         if extended & 4 != 0 {
             [typography.spacing, typography.clamp] = r.words::<2>("spacing and clamp")?;
@@ -412,6 +423,7 @@ fn frame(r: &mut Bytes<'_>, raw: u8) -> Result<Frame, String> {
         paint: painted(border),
         typography,
         interactive,
+        scrollbar_width,
         bounds,
         clip: clip(rect, bounds),
     })
@@ -419,12 +431,14 @@ fn frame(r: &mut Bytes<'_>, raw: u8) -> Result<Frame, String> {
 
 /// The clip a host derives from a frame and the scroll bounds a record carries, as the
 /// session's scroll port is derived from its row.
-fn clip(rect: [i32; 4], bounds: Option<[i32; 5]>) -> ([u32; 4], u64) {
-    let [left, top, width, height, bottom] = bounds.unwrap_or([0, 0, rect[2], rect[3], rect[3]]);
-    let maximum = (f64::from(bottom) / 64. - f64::from(height) / 64.).max(0.);
+fn clip(rect: [i32; 4], bounds: Option<[i32; 7]>) -> ([u32; 4], [u64; 2]) {
+    let [left, top, width, height, overflow_width, overflow_height, _] =
+        bounds.unwrap_or([0, 0, rect[2], rect[3], rect[2], rect[3], rect[3]]);
+    let horizontal = (f64::from(overflow_width) / 64. - f64::from(width) / 64.).max(0.);
+    let maximum = (f64::from(overflow_height) / 64. - f64::from(height) / 64.).max(0.);
     (
         [left, top, width, height].map(|v| points(v).to_bits()),
-        maximum.to_bits(),
+        [horizontal, maximum].map(f64::to_bits),
     )
 }
 

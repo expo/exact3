@@ -565,3 +565,100 @@ fn live_player_resync_at_large_tick_does_not_overflow() {
     assert_eq!(p.counter(Count::Refusals), 0, "{}", p.sentence());
     assert!(p.counter(Count::Resyncs) > 0);
 }
+
+/// One channel carries a long hit, the other a much shorter repeating voice.
+fn playing(rate: u32) -> Player {
+    let pcm = |frame: [i16; 2], n| Source::Samples(Samples::stereo(rate, frame.repeat(n)));
+    let bank = Audio::new()
+        .sound("sine", pcm([16384, 0], rate as usize))
+        .bus("music")
+        .sound("triangle", pcm([0, -8192], 127));
+    let mut p = Player::new(rate, HZ, 0, true);
+    p.input = bank.encode();
+    assert_eq!(p.open(), 0);
+    let mut stream = Stream::begin(1, Tick(0), rate, HZ);
+    let mut hit = play(0, 0);
+    if let AudioKind::Play { play, .. } = &mut hit {
+        play.gain = Gain::new(0.5);
+    }
+    push(
+        &mut p,
+        &stream.batch([AudioCommand::at(Tick(0), hit), drone()]),
+        30,
+    );
+    p
+}
+
+fn buffered_master(rate: u32, stale: bool) {
+    let mut player = playing(rate);
+    let mut reference = playing(rate);
+    let ramp = rate as usize / 200;
+    let mut block = |p: &mut Player, frames, expected: &dyn Fn(usize) -> f32| {
+        reference.paused = p.paused;
+        reference.render(frames);
+        p.render(frames);
+        assert_eq!(
+            p.all(),
+            reference.all(),
+            "output gain changed the mix or its clock"
+        );
+        for (i, (&before, &after)) in reference.output.iter().zip(&p.output).enumerate() {
+            let gain = expected(i % frames);
+            assert!(
+                (before * gain - after).abs() < 1e-6,
+                "sample {i} at {rate} Hz, {before} at {gain} became {after}"
+            );
+        }
+    };
+    block(&mut player, ramp, &|_| 1.0);
+    assert!(player.output[ramp - 1] > 0.0 && player.output[2 * ramp - 1] < 0.0);
+    let tick = player.counter(Count::Ticks);
+    if !stale {
+        player.set_master_volume(0).unwrap();
+    }
+    let split = ramp / 3;
+    block(&mut player, split, &|i| 1.0 - (i + 1) as f32 / ramp as f32);
+    player.set_master_volume(0).unwrap();
+    block(&mut player, ramp - split, &|i| {
+        1.0 - (split + i + 1) as f32 / ramp as f32
+    });
+    assert_eq!(
+        player.counter(Count::Ticks),
+        tick,
+        "changes must reach already rendered samples"
+    );
+    block(&mut player, ramp * 8, &|_| 0.0);
+    assert!(player.output.iter().all(|&v| v == 0.0));
+    assert!(
+        player.counter(Count::Ticks) > tick,
+        "muted playback still advances"
+    );
+    player.set_master_volume(1000).unwrap();
+    block(&mut player, split, &|i| (i + 1) as f32 / ramp as f32);
+    player.set_master_volume(700).unwrap();
+    assert!(player.set_master_volume(1001).is_err());
+    let from = split as f32 / ramp as f32;
+    block(&mut player, ramp, &|i| {
+        from + (0.7 - from) * ((i + 1) as f32 / ramp as f32)
+    });
+    player.paused = 1;
+    block(&mut player, ramp, &|_| 0.7);
+    player.set_master_volume(0).unwrap();
+    player.set_master_volume(350).unwrap();
+    player.paused = 0;
+    block(&mut player, ramp * 2, &|_| 0.35);
+    assert_eq!(player.counter(Count::Starts), 1);
+}
+
+#[test]
+fn master_reaches_buffered_hits_and_loops_without_a_tick_or_a_digest_change() {
+    for rate in [8_000, 44_100, 48_000, 192_000] {
+        buffered_master(rate, false);
+    }
+}
+
+#[test]
+#[should_panic(expected = "sample ")]
+fn seeded_stale_gain_on_buffered_samples_is_refused() {
+    buffered_master(RATE, true);
+}

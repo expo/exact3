@@ -1,0 +1,44 @@
+routes nav:
+  notes "/" NotesList:
+    note "/notes/:id: uint" NoteDetail
+
+type Note = { id: number, title: string }
+
+source oneNote(id: number) -> Note:
+  url "https://notes.example/notes/{id}"
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      outlet
+
+component NotesList:
+  props:
+    visitId: string
+  action openOne:
+    nav = push(nav, path("note", 1))
+  view:
+    column navigationKey=visitId position="absolute" inset=0:
+      button "Open" press=openOne
+
+component NoteDetail:
+  props:
+    id: number
+    visitId: string
+  action openNext:
+    nav = push(nav, path("note", 3 - id))
+  action goBack:
+    nav = back(nav)
+  view:
+    column navigationKey=visitId position="absolute" inset=0:
+      NoteSection(note=id)
+      NoteSection(note=id + 10)
+      button "Next" press=openNext
+      button "Back" press=goBack
+
+component NoteSection:
+  props:
+    note: number
+  resource detail = oneNote(note) as shape Note else empty()
+  view:
+    text detail.title testId=`title-${note}`

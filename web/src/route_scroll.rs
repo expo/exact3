@@ -38,6 +38,12 @@ pub(crate) fn entries(plan: &Plan, id: RegionsId, tabs_only: bool) -> Option<()>
 }
 
 pub(super) fn entry_tabs(plan: &Plan, id: RegionsId) -> Option<Option<RegionsId>> {
+    Some(entry_frame(plan, id)?.map(|(tabs, _)| tabs))
+}
+
+// A direct stack has no tab. For a tab stack, keep the same lexical depth
+// its subject uses, including any intervening loops or conditionals.
+pub(super) fn entry_frame(plan: &Plan, id: RegionsId) -> Option<Option<(RegionsId, u64)>> {
     let stack = plan.region(id);
     if stack.kind != RegionKind::Each || !item_key(plan, stack.key) {
         return None;
@@ -49,7 +55,7 @@ pub(super) fn entry_tabs(plan: &Plan, id: RegionsId) -> Option<Option<RegionsId>
         projection(plan, stack.subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
     let scope = Scope::at_arm(plan, stack.arm?);
     let tabs_id = scope.frame_region(tab.args[0])?;
-    router_tabs(plan, tabs_id).then_some(Some(tabs_id))
+    router_tabs(plan, tabs_id).then_some(Some((tabs_id, tab.args[0])))
 }
 
 pub(crate) fn private_paths(plan: &Plan) -> bool {
@@ -72,6 +78,12 @@ pub(crate) fn path_rules(plan: &Plan) -> Option<String> {
         }
     }
     rows.then(|| router.join("|"))
+}
+
+// Every enclosing region contributes a pair. Row text shaped like a pair can
+// stop a path but cannot hide a real pair.
+pub(crate) fn private_pattern(plan: &Plan) -> Option<String> {
+    path_rules(plan).map(|router| format!(r"/^w:|(?:\[|^[\w-]*r)(?!(?:{router})[,:])\d+[,:]/"))
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -158,7 +170,9 @@ function routeScrollResize(publish){
 }/*}else{*//*}split-top*/
 function routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/){
   /*split-top{*/if(r.inert||r.hidden)return[];
-  const pane=n=>CSS.escape(n.dataset.k),shownPanes=(typeof routeSplitPanes!=='undefined'&&routeSplitPanes.length?routeSplitPanes:routeSplitShown&&routeSplitPane?[routeSplitPane]:[]),blocked='[hidden],[inert]:not([data-route-top=false]),[data-route-top=false]'+shownPanes.map(n=>':not([data-k='+pane(n)+'])').join('')+(skip?.isConnected?', [data-k='+pane(skip)+']':'');
+  const pane=n=>CSS.escape(n.dataset.k),blocked='[hidden],[inert]:not([data-route-top=false]),[data-route-top=false]'+
+    /*split-decl{*/(routeSplitPanes.length?routeSplitPanes:routeSplitShown&&routeSplitPane?[routeSplitPane]:[]).map(n=>':not([data-k='+pane(n)+'])').join('')/*}else{*/(routeSplitShown?':not([data-k='+pane(routeSplitPane)+'])':'')/*}split-decl*/+
+    (skip?.isConnected?', [data-k='+pane(skip)+']':'');
   /*}else{*/if(r.inert||r.hidden)return[];/*}split-top*/
   /*svg-scroll{*/const nodes=/*}else{*/return /*}svg-scroll*/r.querySelectorAll(/*split-top{*/':is('+scrollers+'):not('+blocked+',:scope :is('+blocked+') *)'/*}else{*//*retained-scroll{*/':is('+scrollers+'):not([hidden],[inert],:scope :is([hidden],[inert]) *)'/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*/);
   /*svg-scroll{*/return Array.from(nodes).filter(node=>{for(;node!==r;node=node.parentElement)if(node instanceof SVGElement&&node.inert/*split-top{*/&&node.dataset.routeTop!=='false'/*}else{*//*}split-top*/)return false;return true;});/*}else{*//*}svg-scroll*/
@@ -190,7 +204,7 @@ pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
         .collect()
 }
 
-fn dom_parent(
+pub(super) fn dom_parent(
     plan: &Plan,
     mut parent: Option<NodesId>,
     mut arm: Option<exact_plan::ArmsId>,
@@ -231,7 +245,7 @@ fn shared_paths(plan: &Plan, kinds: &[usize]) -> bool {
     })
 }
 
-fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
+pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
     let mut selectors = Vec::new();
     for &id in kinds {
         if id == 0 || id * 10 >= plan.nodes.len() {
@@ -263,6 +277,7 @@ pub(crate) fn scroll_session(
     use crate::routes::select_template;
     const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*/routeOwner(node)/*}else{*/null/*}frame-record*/}";
     let split = crate::routes::split::selected(plan);
+    let columns = !plan.route_splits.is_empty();
     const SAVE: &str = "/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/";
     const SCROLL: &str = "(fields??={}).scroll={visit:routeTop()[0],window:[scrollX,scrollY],nodes:Array.from(routeScrollers(),n=>/*control.capture-node*/)};";
     const NODE: &str = "[routePath(n),n.scrollLeft,n.scrollTop,/*frame-record{*/routeOwner(n)/*}else{*/null/*}frame-record*/]";
@@ -305,7 +320,7 @@ pub(crate) fn scroll_session(
             },
             "routeScrollRestore(/*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true);",
             if task {
-                if !plan.route_splits.is_empty() {
+                if columns {
                     "if(changed/*native-pop{*/&&!target/*}else{*//*}native-pop*/){/*split-placement{*/routeScrollKeep=traversing!==true&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/&&old[0][0]===now[0][0]&&old[0][2]===now[0][2]&&routeSplitShown&&routeSplitRetained;/*}else{*//*}split-placement*/if(published&&traversing!==true&&r.isConnected/*split-placement{*/&&!routeScrollKeep/*}else{*//*split-top{*/&&!(routeSplitRetained&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/)/*}else{*//*}split-top*//*}split-placement*/){routeScrollRestore(false,true);}if(!traversing/*continuation{*//*}else{*/&&place/*}continuation*/)routeScrollRestore(!published&&!foreign);}"
                 } else {
                     "if(changed/*native-pop{*/&&!target/*}else{*//*}native-pop*/){/*split-placement{*/routeScrollKeep=traversing!==true&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/&&old[0][0]===now[0][0]&&old[0][2]===now[0][2]&&matchMedia(routeSplitMedia.media).matches&&routeSplitRetained;/*}else{*//*}split-placement*/if(published&&traversing!==true&&r.isConnected/*split-placement{*/&&!routeScrollKeep/*}else{*//*split-top{*/&&!(routeSplitRetained&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/)/*}else{*//*}split-top*//*}split-placement*/){routeScrollRestore(false,true);}if(!traversing/*continuation{*//*}else{*/&&place/*}continuation*/)routeScrollRestore(!published&&!foreign);}"
@@ -335,23 +350,23 @@ pub(crate) fn scroll_session(
                 )
             })
     });
+    let runtime = select_template(&runtime, "split-decl", columns);
     let runtime = select_template(&runtime, "split-top", split);
     let runtime = select_template(&runtime, "svg-scroll", svg);
     let mut runtime = select_template(&runtime, "retained-scroll", retained);
     if retained {
         runtime.push_str(include_str!("route-retained-scroll.js"));
     }
-    let paths = private.then(|| path_rules(plan)).flatten().map(|router| {
-        // The emitter writes every region pair. Row text shaped like a pair can stop
-        // a path, but cannot hide a real pair.
-        format!(
-            r"const pathFields=['focus','focusVisit','focusFrame','scroll'],privateKey=/^w:|(?:\[|^[\w-]*r)(?!(?:{router})[,:])\d+[,:]/;{}",
-            include_str!("route-recorded-paths.js")
-        )
-    });
+    let paths = private
+        .then(|| private_pattern(plan))
+        .flatten()
+        .map(|pattern| {
+            let source = include_str!("route-recorded-paths.js");
+            format!("const pathFields=['focus','focusVisit','focusFrame','scroll'],privateKey={pattern};{source}")
+        });
     let source = [
         paths.as_deref().unwrap_or_default(),
-        include_str!("route-session.js"),
+        &crate::routes::session_template()?,
         r#"function routeCapture(/*startup{*/event/*}else{*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*native-pop{*/||pending/*}else{*//*}native-pop*/||routeAddress()!==routeTop()[2])return;
 const node=document.activeElement,focus=routePath(node);"#,
         &capture,
@@ -372,6 +387,7 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     .concat();
     let source = select_template(&source, "private-rows", paths.is_some());
     let source = select_template(&source, "route-scroll", !kinds.is_empty());
+    let source = select_template(&source, "split-decl", columns);
     let source = select_template(&source, "split-scroll-reader", split && !kinds.is_empty());
     let source = select_template(&source, "split-placement", carry);
     let source = select_template(&source, "split-top", split);

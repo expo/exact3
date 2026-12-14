@@ -18,12 +18,12 @@ pub struct SettledResourceArgs {
     pub args: Vec<Value>,
 }
 
-fn as_terminal_data(book: &dyn Book) -> Option<&Data<true, true, true>> {
-    (book as &dyn Any).downcast_ref::<Data<true, true, true>>()
+fn as_terminal_data(book: &dyn Book) -> Option<&Data<true, true, true, true>> {
+    (book as &dyn Any).downcast_ref::<Data<true, true, true, true>>()
 }
 
-fn as_terminal_data_mut(book: &mut dyn Book) -> Option<&mut Data<true, true, true>> {
-    (book as &mut dyn Any).downcast_mut::<Data<true, true, true>>()
+fn as_terminal_data_mut(book: &mut dyn Book) -> Option<&mut Data<true, true, true, true>> {
+    (book as &mut dyn Any).downcast_mut::<Data<true, true, true, true>>()
 }
 
 /// Extract settled non-family, non-sampled resource indices and their canonical asked arguments.

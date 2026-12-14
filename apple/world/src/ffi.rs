@@ -434,6 +434,44 @@ pub unsafe extern "C" fn exact_world_pointer(
     session.pointer(phase, [x, y], timestamp_s);
 }
 
+/// Enqueues a sample from a logical slot held by one UIKit touch.
+/// Returns true only after reserving room for its release or accepting its next sample.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+#[cfg(exact_game_two_contacts)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_contact(
+    handle: *mut ExactWorldHandle,
+    slot: u8,
+    phase: u8,
+    x: f64,
+    y: f64,
+    timestamp_s: f64,
+) -> bool {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return false;
+    };
+    use exact_game_core::ContactSlot;
+    let slot = match slot {
+        0 => ContactSlot::First,
+        1 => ContactSlot::Second,
+        _ => return false,
+    };
+    let phase = match phase {
+        0 => PointerPhase::Down,
+        1 => PointerPhase::Move,
+        2 => PointerPhase::Up,
+        3 => PointerPhase::Cancel,
+        _ => return false,
+    };
+    x.is_finite()
+        && y.is_finite()
+        && timestamp_s.is_finite()
+        && session.contact(slot, phase, [x, y], timestamp_s)
+}
+
 /// Forwards a hardware key press/release by W3C code string to the world thread.
 ///
 /// # Safety
@@ -477,6 +515,45 @@ pub unsafe extern "C" fn exact_world_key_usage(
         return false;
     };
     session.action(code, down, timestamp_s)
+}
+
+/// Publishes the binding decision once the input queue is ready.
+///
+/// # Safety
+/// `handle` must be null or a live handle returned by `exact_world_mount`.
+/// `enabled` must be null or point to a writable bool.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_gamepad_ready(
+    handle: *mut ExactWorldHandle,
+    enabled: *mut bool,
+) -> bool {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return false;
+    };
+    let Some(enabled) = (unsafe { enabled.as_mut() }) else {
+        return false;
+    };
+    if !session.ready() {
+        return false;
+    }
+    *enabled = session.wants_gamepad();
+    true
+}
+
+/// Enqueues one controller's departure, in order with its samples.
+///
+/// # Safety
+/// `handle` must be null or a live handle returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_gamepad_left(
+    handle: *mut ExactWorldHandle,
+    pad: u32,
+    timestamp_s: f64,
+) -> bool {
+    (unsafe { handle.as_ref() })
+        .and_then(ExactWorldHandle::live_session)
+        .is_some_and(|session| session.gamepad_left(pad, timestamp_s))
 }
 
 /// Forwards a gamepad button press/release (`button` in `0..=16`, `LLP 1226.002 D3`).
@@ -703,16 +780,18 @@ pub unsafe extern "C" fn exact_world_set_suspended(handle: *mut ExactWorldHandle
     }
 }
 
-/// Reports window keyboard focus (`didResignKey` / `didBecomeKey`) so held keys
-/// release cleanly without suspending desktop rendering (`LLP 1258.000` D1).
+/// Posts UIKit scene activation or AppKit key-window focus in device input order.
 ///
 /// # Safety
 /// `handle` must be null or a live pointer returned by `exact_world_mount`.
 #[no_mangle]
-pub unsafe extern "C" fn exact_world_set_focus(handle: *mut ExactWorldHandle, focused: bool) {
-    if let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session) {
-        session.set_focus(focused);
-    }
+pub unsafe extern "C" fn exact_world_set_focus(
+    handle: *mut ExactWorldHandle,
+    focused: bool,
+) -> bool {
+    (unsafe { handle.as_ref() })
+        .and_then(ExactWorldHandle::live_session)
+        .is_some_and(|session| session.set_focus(focused))
 }
 
 /// Enables present-time BGRA8 snapshot readback (`LLP 1258.000` D3).
@@ -1144,9 +1223,9 @@ mod tests {
         let bound = Duration::from_secs(3);
         until(bound, || record(handle)).expect("ready");
         unsafe {
-            exact_world_set_focus(std::ptr::null_mut(), false);
-            exact_world_set_focus(handle, false);
-            exact_world_set_focus(handle, true);
+            assert!(!exact_world_set_focus(std::ptr::null_mut(), false));
+            assert!(exact_world_set_focus(handle, false));
+            assert!(exact_world_set_focus(handle, true));
         }
         assert!(!unsafe { exact_world_ended(handle) });
         close_joined(handle);

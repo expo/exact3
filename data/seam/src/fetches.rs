@@ -72,6 +72,12 @@ pub fn request_of(
     args: &[Value],
     read_secret: impl Fn(&str) -> Option<String>,
 ) -> Result<Request, DataError> {
+    if plan.str(row.origin) == Plan::SERVING_ORIGIN {
+        return Err(failed(
+            FailureCode::Refused,
+            format!("{source}: {}", Plan::MISSING_SERVING_ORIGIN),
+        ));
+    }
     let names: Vec<&str> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
     let url = template::expand(plan.str(row.url), |part| match part {
         Part::Param(name) => template::argument(&names, args, name).map(|t| template::encode(&t)),

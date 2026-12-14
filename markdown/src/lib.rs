@@ -30,6 +30,7 @@ mod edit;
 mod inline;
 mod offsets;
 mod pieces;
+mod reply;
 mod segment;
 mod selection;
 mod style;
@@ -39,6 +40,7 @@ pub mod wire;
 pub use atoms::{Atom, AtomFace, AtomForm, AtomKind, AtomRole, Atoms};
 pub use edit::{edit, Command, Edit};
 pub use pieces::{pieces, pieces_with, spoken, AtomPiece, Piece, Role};
+pub use reply::{reply_runs, ReplyRun};
 pub use segment::{
     embed, plain, plain_range, plain_with, segments, segments_with_fences, video, Embed, Provider,
     Segment,

@@ -80,28 +80,6 @@ pub struct Sound(pub u64);
 #[data(name = "exact.asset.model")]
 pub struct Model(pub u64);
 
-impl Model {
-    pub const fn named(path: &str) -> Self {
-        Self(fnv1a(path.as_bytes()))
-    }
-}
-
-impl RollKey for Model {
-    fn words(&self) -> [u64; 2] {
-        path_words(self.0)
-    }
-}
-
-impl Asset for Model {
-    const KIND: Kind = Kind::Model;
-}
-
-impl Picture {
-    pub const fn named(path: &str) -> Picture {
-        Picture(fnv1a(path.as_bytes()))
-    }
-}
-
 /// A picture its producer keeps whole as its own texture (LLP 1183.006 B4): a
 /// tile atlas or a glyph set's image, baked with `tiles` or `glyphs` beside it.
 /// A sprite does not draw it: the bake refuses a [`Picture`] that names such a
@@ -176,29 +154,6 @@ impl Rectangle {
     }
 }
 
-impl Sound {
-    pub const fn named(path: &str) -> Sound {
-        Sound(fnv1a(path.as_bytes()))
-    }
-}
-
-/// The words a path rolls as: a `&str` key's kind and its hash.
-const fn path_words(hash: u64) -> [u64; 2] {
-    [3, hash]
-}
-
-impl RollKey for Picture {
-    fn words(&self) -> [u64; 2] {
-        path_words(self.0)
-    }
-}
-
-impl RollKey for Sound {
-    fn words(&self) -> [u64; 2] {
-        path_words(self.0)
-    }
-}
-
 /// What a handle names: its kind in a declaration, a record and the catalogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -219,13 +174,30 @@ pub trait Asset {
     const KIND: Kind;
 }
 
-impl Asset for Picture {
-    const KIND: Kind = Kind::Picture;
+/// A saved handle rolls exactly as its path does, with the string key's tag.
+macro_rules! path_handle {
+    ($handle:ident) => {
+        impl $handle {
+            pub const fn named(path: &str) -> Self {
+                Self(fnv1a(path.as_bytes()))
+            }
+        }
+
+        impl RollKey for $handle {
+            fn words(&self) -> [u64; 2] {
+                [3, self.0]
+            }
+        }
+
+        impl Asset for $handle {
+            const KIND: Kind = Kind::$handle;
+        }
+    };
 }
 
-impl Asset for Sound {
-    const KIND: Kind = Kind::Sound;
-}
+path_handle!(Picture);
+path_handle!(Sound);
+path_handle!(Model);
 
 impl Asset for Rectangle {
     const KIND: Kind = Kind::Rectangle;

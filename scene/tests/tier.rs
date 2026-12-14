@@ -150,6 +150,30 @@ fn seeded_a_scope_without_the_paint_removal_is_refused() {
 }
 
 #[test]
+fn a_transparent_clip_owner_keeps_its_apple_view_until_the_clip_is_removed() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut snap = Snapshot::default();
+    for clipped in [false, true, false] {
+        let mut scene = tables(Kind::Box, 0, false);
+        if clipped {
+            scene.sides.clips.insert(1, (ClipRect::new(1, 0., 0., 10., 10.), String::new()));
+        }
+        let rev = producer.next(scene).unwrap().unwrap();
+        snap.apply(&rev).unwrap();
+        producer.acknowledge(&Acknowledgement::new(1, rev.header.revision, 1)).unwrap();
+        let tier = if clipped { Tier::View } else { Tier::Nothing };
+        for host in [Host::Uikit, Host::Appkit] {
+            assert_eq!(snap.tier(1, host), Some(tier));
+        }
+        assert_eq!(snap.tier(1, Host::Painted), Some(Tier::Nothing));
+        if rev.header.whole == 0 {
+            assert!(rev.nodes.is_empty());
+            assert_eq!(rev.raising(), [1]);
+        }
+    }
+}
+
+#[test]
 fn a_paint_order_row_raises_transparent_box_to_uikit_view_and_tracks_removal() {
     let make = |row: Option<PaintOrder>| {
         let node = Node {
@@ -207,7 +231,7 @@ fn a_paint_order_row_raises_transparent_box_to_uikit_view_and_tracks_removal() {
         "SceneRevision.raising must include stacking upserts and removals: {raising_decl}"
     );
     assert!(
-        SWIFT.contains("if has(.paintorder) && t.rawValue < SceneTier.view.rawValue"),
+        SWIFT.contains("if t.rawValue < SceneTier.view.rawValue && has(.paintorder)"),
         "generated Swift tier must raise PaintOrder nodes to View"
     );
 }

@@ -55,21 +55,21 @@ for (const live of [false, true]) {
 }
 const handlerNode = find(ht, n => n?.type === 'AssignmentExpression' && n.left?.object?.name === 'worker' && n.left?.property?.name === 'onmessage');
 const handler = host.slice(handlerNode.right.start, handlerNode.right.end);
+const shapeOfRows = { seq: { record: [['kind', 'U8'], ['name', 'Str'], ['payload', { seq: 'U8' }]] } };
 function receiver(options, seed = false) {
   const failure = variable(host, ht, 'failure').replace(seed ? 'acknowledge?.();' : /$^/, '');
   let body = seed === 'withdrawal' ? handler.replace('row.kind === 3])', 'value === null])') : handler;
   if (seed === 'postError') body = body.replace(' && !(EMBED && options.onPacket)', '');
   const pending = new Map(), posted = [];
   const codec = new Function((awaitCodec).replaceAll('export ', '') + '\nreturn { encode, decode };')();
-  const onmessage = new Function('options', 'pending', 'posted', 'decode', `
-    const BRIDGE = true, EMBED = !!options.onPacket, sends = new Map(), publications = options.shapes ?? { count: 'U32' }, messagesOut = {}, bridgeWire = { seq: { record: [['kind', 'U8'], ['name', 'Str'], ['payload', { seq: 'U8' }]] } };
+  const onmessage = new Function('options', 'pending', 'posted', 'decode', 'schema', `
+    const BRIDGE = true, EMBED = !!options.onPacket, sends = new Map(), { publications, messagesOut, bridgeWire } = schema;
     let failed = false;
     const request = type => { posted.push(type); return Promise.resolve(); }, record = (_, data) => data;
     const report = ${variable(host, ht, 'report')}; const failure = ${failure}; return ${body};
-  `)(options, pending, posted, codec.decode);
-  return { pending, posted, reply: data => onmessage({ data }), deliver(name, value, shape = options.shapes?.[name] ?? 'U32', kind = 0) {
+  `)(options, pending, posted, codec.decode, options.schema ?? { publications: { count: 'U32' }, messagesOut: {}, bridgeWire: shapeOfRows });
+  return { pending, posted, reply: data => onmessage({ data }), deliver(name, value, shape = options.schema?.publications[name] ?? 'U32', kind = 0) {
     const rows = [{ kind, name, payload: kind === 3 ? [] : [...codec.encode(value, shape)] }];
-    const shapeOfRows = { seq: { record: [['kind', 'U8'], ['name', 'Str'], ['payload', { seq: 'U8' }]] } };
     onmessage({ data: { type: 'published', bytes: [...codec.encode(rows, shapeOfRows)] } });
   } };
 }
@@ -92,24 +92,29 @@ test('a missing finally acknowledgement is refused', () => assert.throws(() => a
 
 test('the exported publication capacities cross at their defaults and refuse one over', async () => {
   const child = Bun.spawn(['cargo', 'run', '--quiet', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-bridge', '--example', 'schema'], { stdout: 'pipe', stderr: 'inherit' });
-  const schema = await new Response(child.stdout).text();
+  const source = await new Response(child.stdout).text();
   assert.equal(await child.exited, 0);
-  const { publications } = new Function(schema.replaceAll('export ', '') + '\nreturn { publications };')();
+  const schema = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  assert.deepEqual(schema.actions, ['move', 'button-only']);
+  const observed = [];
+  const r = receiver({ schema, onMessage: (name, value) => observed.push([name, value]), onError: reason => assert.fail(reason) });
+  r.deliver('added', { amount: -7 }, schema.messagesIn.add, 1);
+  assert.deepEqual(observed, [['added', { amount: -7 }]]);
   const shape = { record: [['items', { seq: 'U8' }], ['text', 'Str']] };
   for (const value of [{ items: Array(256).fill(7), text: '' }, { items: [], text: 'x'.repeat(4096) }]) {
-    const seen = [], r = receiver({ shapes: publications, onPublish: (name, value) => seen.push([name, value]), onError: e => { throw Error(e); } });
+    const seen = [], r = receiver({ schema, onPublish: (name, value) => seen.push([name, value]), onError: e => { throw Error(e); } });
     r.deliver('payload', value, shape);
     assert.deepEqual(seen, [['payload', value]]);
   }
   for (const value of [{ items: Array(257).fill(7), text: '' }, { items: [], text: 'x'.repeat(4097) }]) {
-    const r = receiver({ shapes: publications, onPublish() {}, onError: e => { throw Error(e); } });
+    const r = receiver({ schema, onPublish() {}, onError: e => { throw Error(e); } });
     assert.throws(() => r.deliver('payload', value, shape), /capacity/);
   }
 }, 60_000);
 
 function withdrawal(seed) {
   const packets = [], shape = { option: 'U32' };
-  const r = receiver({ shapes: { choice: shape }, onPacket(rows, done) { packets.push(rows); done(); } }, seed);
+  const r = receiver({ schema: { publications: { choice: shape }, bridgeWire: shapeOfRows }, onPacket(rows, done) { packets.push(rows); done(); } }, seed);
   r.deliver('choice', null); r.deliver('choice', null, shape, 3);
   assert.deepEqual(packets, [[['choice', null, false]], [['choice', null, true]]], 'wire withdrawal survives decoding');
 }

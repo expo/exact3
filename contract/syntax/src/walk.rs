@@ -341,16 +341,7 @@ impl<'a> Iterator for Walk<'a> {
     }
 }
 
-/// An expression's operands: up to three single ones with their binders, a
-/// list's or a call's items, a template's parts, and enum match arms.
-type Operands<'a> = (
-    [Option<(&'a Expr, Binds<'a>)>; 3],
-    &'a [Expr],
-    &'a [TemplatePart],
-    &'a [EnumMatchArm],
-);
-
-/// [`Operands`], mutably.
+/// Disjoint mutable children and the names bound over them.
 type OperandsMut<'a> = (
     [Option<(&'a mut Expr, Binds<'a>)>; 3],
     &'a mut [Expr],
@@ -366,102 +357,85 @@ impl Expr {
 
     /// [`Expr::operands`], each with the names bound over it.
     pub fn scoped_operands(&self) -> impl Iterator<Item = (&Expr, Binds<'_>)> {
-        fn free(e: &Expr) -> Option<(&Expr, Binds<'static>)> {
-            Some((e, Binds::NONE))
-        }
-        let (fixed, list, parts, arms): Operands<'_> = match self {
+        let mut at = 0;
+        std::iter::from_fn(move || self.next_operand(&mut at))
+    }
+
+    fn next_operand(&self, at: &mut usize) -> Option<(&Expr, Binds<'_>)> {
+        let mut binds = Binds::NONE;
+        let operand: &Expr = match self {
             Expr::Number(..)
             | Expr::Str(..)
             | Expr::Bool(..)
             | Expr::None(_)
             | Expr::Hole(_)
-            | Expr::Ident(..) => ([None, None, None], &[], &[], &[]),
-            Expr::Template(parts, _) => ([None, None, None], &[], parts, &[]),
+            | Expr::Ident(..) => return None,
+            Expr::Template(parts, _) => loop {
+                match parts.get(*at)? {
+                    TemplatePart::Expr(e) => break e,
+                    TemplatePart::Text(_) => *at += 1,
+                }
+            },
             Expr::List(items, _)
             | Expr::Call(_, items, _)
-            | Expr::EnumVariant { args: items, .. } => ([None, None, None], items, &[], &[]),
-            Expr::RecordUpdate { base, fields, .. } => ([free(base), None, None], fields, &[], &[]),
+            | Expr::EnumVariant { args: items, .. } => items.get(*at)?,
+            Expr::RecordUpdate { base, fields, .. } => match *at {
+                0 => base,
+                i => fields.get(i - 1)?,
+            },
             Expr::Some(a, _)
             | Expr::Member(a, _, _)
             | Expr::NamedArg(_, a, _)
             | Expr::Unary(_, a, _)
             | Expr::Typed(a, _, _)
             | Expr::OutcomeIs { subject: a, .. }
-            | Expr::ParseId { expr: a, .. } => ([free(a), None, None], &[], &[], &[]),
-            Expr::Binary(_, a, b, _) => ([free(a), free(b), None], &[], &[], &[]),
-            Expr::Ternary(a, b, c, _) => ([free(a), free(b), free(c)], &[], &[], &[]),
+            | Expr::ParseId { expr: a, .. } => (*at == 0).then_some(a)?,
+            Expr::Binary(_, a, b, _) => *[a, b].get(*at)?,
+            Expr::Ternary(a, b, c, _) => *[a, b, c].get(*at)?,
             Expr::Match {
                 subject,
-                var,
                 some,
                 none,
+                var,
                 ..
-            } => (
-                [free(subject), Some((&**some, Binds::one(var))), free(none)],
-                &[],
-                &[],
-                &[],
-            ),
+            } => {
+                if *at == 1 {
+                    binds = Binds::one(var);
+                }
+                *[subject, some, none].get(*at)?
+            }
             Expr::EnumMatch {
                 subject,
                 outcome,
                 arms,
                 ..
-            } => (
-                [
-                    free(subject),
-                    outcome
-                        .as_ref()
-                        .and_then(|o| o.gate.as_deref())
-                        .and_then(free),
-                    None,
-                ],
-                &[],
-                &[],
-                arms,
-            ),
-            Expr::Arrow { params, body, .. } => (
-                [
-                    Some((
-                        &**body,
-                        Binds {
-                            names: params,
-                            index: None,
-                        },
-                    )),
-                    None,
-                    None,
-                ],
-                &[],
-                &[],
-                &[],
-            ),
+            } => {
+                let gate = outcome.as_ref().and_then(|o| o.gate.as_deref());
+                match (*at, gate) {
+                    (0, _) => subject,
+                    (1, Some(e)) => e,
+                    (i, _) => {
+                        let arm = arms.get(i - 1 - usize::from(gate.is_some()))?;
+                        binds.names = arm.pattern.bindings();
+                        &arm.body
+                    }
+                }
+            }
+            Expr::Arrow { params, body, .. } => {
+                binds.names = params;
+                (*at == 0).then_some(body)?
+            }
             Expr::Let {
                 name, value, body, ..
-            } => (
-                [free(value), Some((&**body, Binds::one(name))), None],
-                &[],
-                &[],
-                &[],
-            ),
+            } => {
+                if *at == 1 {
+                    binds = Binds::one(name);
+                }
+                *[value, body].get(*at)?
+            }
         };
-        fixed
-            .into_iter()
-            .flatten()
-            .chain(list.iter().map(|e| (e, Binds::NONE)))
-            .chain(parts.iter().filter_map(|part| match part {
-                TemplatePart::Expr(e) => Some((e, Binds::NONE)),
-                TemplatePart::Text(_) => None,
-            }))
-            .chain(arms.iter().map(|arm| {
-                (
-                    &arm.body,
-                    Binds {
-                        names: arm.pattern.bindings(),
-                        index: None,
-                    },
-                )
-            }))
+        *at += 1;
+        Some((operand, binds))
     }
 
     /// [`Expr::operands`], mutably.

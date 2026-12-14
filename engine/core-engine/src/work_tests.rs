@@ -31,6 +31,273 @@ fn accept(reads: u64, expected: u64) -> Result<(), String> {
     }
 }
 
+#[cfg(any(exact_host_appkit, target_os = "ios"))]
+#[test]
+fn reveal_spacing_follows_the_new_style_and_stays_with_its_command() {
+    let plan = contract::compile(
+        r#"component App
+  state wide = false
+  action reveal
+    wide = true
+    scrollIntoView("target", block="nearest")
+    scrollIntoView("other", block="end")
+  task loaded mount
+    after(10, reveal)
+  view
+    scroll width=320 height=180 scroll-padding-top="10%"
+      column width=320 height=600
+        scroll width=200 height=100 scroll-padding-left=(wide ? 16 : 8)
+          column id="target" width=400 height=200 scroll-margin-bottom="-4px"
+        column id="other" height=100
+"#,
+    )
+    .unwrap();
+    let mut host = CoreEngine::new(
+        &plan,
+        7,
+        test_host(Viewport {
+            width: 320.,
+            height: 180.,
+            font: 16.,
+        }),
+    )
+    .unwrap();
+    host.open("/").unwrap();
+    let h = host.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+    assert_eq!(host.clock_due(Some(10.)), Some(Verdict::Accepted));
+    let commands = if let Some(frame) = host.take_revision().unwrap() {
+        let h = frame.header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+        host.take_acknowledged_host_commands(ack)
+    } else {
+        host.take_host_commands()
+    };
+    use HostCommand::{Reveal, RevealInsets};
+    let [RevealInsets(target, [0, 0, -256, 0]), RevealInsets(inner, [0, 0, 0, 1024]), RevealInsets(outer, [1152, 0, 0, 0]), Reveal(first, _), RevealInsets(again, [1152, 0, 0, 0]), Reveal(second, _)] =
+        commands.as_slice()
+    else {
+        panic!("wrong reveal spacing: {commands:?}");
+    };
+    assert_eq!(target, first);
+    assert_eq!(outer, again);
+    assert_ne!(inner, outer);
+    assert_ne!(first, second);
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn timed_list_reveal_publishes_its_row_before_the_host_command() {
+    let plan = contract::compile(r#"component App
+  action reveal
+    scrollIntoView("threads", 199, block="center", behavior="instant")
+  task loaded mount
+    after(10, reveal)
+  view
+    list id="threads" testId="rows" listStyle="none" virtualized=true estimated-item-height=36 width=320 height=180 scroll-padding-top=72 scroll-padding-bottom=72
+      for i in range(200) key=i
+        view height=36 testId=`thread-${i}`
+          text `Subject ${i}`
+"#).unwrap();
+    let mut host = CoreEngine::new(
+        &plan,
+        7,
+        test_host(Viewport {
+            width: 320.,
+            height: 180.,
+            font: 16.,
+        }),
+    )
+    .unwrap();
+    host.open("/").unwrap();
+    let h = host.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+    assert!(host
+        .session
+        .as_ref()
+        .unwrap()
+        .target("thread-199")
+        .is_none());
+    let reads = host.view.sites.repeated_reads.get();
+    assert_eq!(host.clock_due(Some(10.)), Some(Verdict::Accepted));
+    let next = host
+        .take_revision()
+        .unwrap()
+        .expect("mount the requested row");
+    assert!(host
+        .session
+        .as_ref()
+        .unwrap()
+        .target("thread-199")
+        .is_some());
+    assert!(host.take_host_commands().is_empty());
+    let h = next.header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+    let commands = host.take_acknowledged_host_commands(ack);
+    let [HostCommand::RevealInsets(list, [4608, 0, 4608, 0]), HostCommand::Reveal(
+        id,
+        RevealPosition::Align {
+            block: 1,
+            inline: 3,
+            smooth: false,
+        },
+    )] = commands.as_slice()
+    else {
+        panic!("missing timed reveal: {commands:?}");
+    };
+    assert_ne!(list, id);
+    assert!(next.nodes.iter().any(|node| node.node == *id));
+    assert!(host.take_host_commands().is_empty());
+    assert_eq!(
+        reads, 2,
+        "read each declaration once across the first window"
+    );
+    assert_eq!(
+        host.view.sites.repeated_reads.get(),
+        reads,
+        "reread declarations after the jump"
+    );
+    // Repeating the projection with a cold cache must read both again.
+    host.view.sites.repeated.get_mut().clear();
+    in_place_equals_rebuild(&mut host);
+    assert_eq!(host.view.sites.repeated_reads.get(), reads + 2);
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn repeated_controls_read_the_role_of_each_mounted_row() {
+    use crate::failure_tests::{Host, Op};
+    use exact_scene::Kind::{Checkbox, Switch};
+    let plan = contract::compile(r#"component App
+  view
+    list listStyle="none" virtualized=true estimated-item-height=36 width=320 height=180
+      for i in range(200) key=i
+        input type="checkbox" checked=false aria-label=`Flag ${i}` role=(i == 0 ? "switch" : "checkbox") testId=`item-${i}` height=36
+"#).unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    for (name, kind) in [("item-0", Switch), ("item-1", Checkbox)] {
+        let id = host.node(name);
+        assert_eq!(host.scene.item(id).unwrap().node.kind, kind as u32);
+    }
+    assert_eq!(host.engine.view.sites.repeated_reads.get(), 1);
+}
+
+#[test]
+fn command_only_drain_waits_while_a_scene_is_in_flight() {
+    let plan = contract::compile("component App\n  view\n    text \"Inbox\"\n").unwrap();
+    let mut host = CoreEngine::new(
+        &plan,
+        7,
+        test_host(Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        }),
+    )
+    .unwrap();
+    host.open("/").unwrap();
+    let h = host.take_revision().unwrap().unwrap().header;
+    // Another turn can finish after main takes a frame but before it acknowledges it.
+    host.window
+        .pending_host_commands
+        .push(state::PendingHostCommand::Blur);
+    assert!(host.take_revision().unwrap().is_none());
+    assert!(host.take_host_commands().is_empty());
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+    assert!(host.take_acknowledged_host_commands(ack).is_empty());
+    assert!(host.take_revision().unwrap().is_none());
+    assert_eq!(host.take_host_commands(), [HostCommand::Blur]);
+    assert!(host.take_host_commands().is_empty());
+}
+
+#[test]
+fn a_batch_of_sender_images_uses_one_layout_turn_and_retires_with_its_rows() {
+    let plan = contract::compile(
+        r#"component Inbox
+  state visible = true
+  action hide
+    visible = false
+  view
+    column
+      button press=hide testId="hide"
+        text "Hide"
+      if visible
+        for i in range(24) key=i
+          image "assets/sender.png" width=24 testId=`sender-${i}`
+"#,
+    )
+    .unwrap();
+    let mut host = CoreEngine::new(
+        &plan,
+        7,
+        test_host(Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        }),
+    )
+    .unwrap();
+    host.open("/").unwrap();
+    let present = |host: &mut CoreEngine| {
+        let h = host.take_revision().unwrap().unwrap().header;
+        assert_eq!(
+            host.acknowledge(Acknowledgement::new(7, h.revision, h.generation)),
+            Verdict::Accepted
+        );
+        h.revision
+    };
+    let revision = present(&mut host);
+    let sizes: Vec<_> = host
+        .image_and_vector_rows()
+        .unwrap()
+        .0
+        .into_iter()
+        .map(|image| exact_image_api::ImageSize {
+            session: 7,
+            revision,
+            node: image.node,
+            generation: host.node_generation(image.node).unwrap(),
+            source: image.source,
+            width: 40.,
+            height: 20.,
+        })
+        .collect();
+    assert_eq!(sizes.len(), 24);
+    let turns = |host: &CoreEngine| {
+        let (_, stamp) = host.session.as_ref().unwrap().core().clocks();
+        stamp.0
+    };
+    let before = turns(&host);
+    assert_eq!(host.image_sizes(&sizes), Verdict::Accepted);
+    assert_eq!(turns(&host) - before, 1);
+    present(&mut host);
+    for size in &sizes {
+        let node = host.view.scene.snapshot().item(size.node).unwrap().node;
+        assert_eq!((node.width, node.height), (24., 12.));
+    }
+    assert_eq!(host.image_sizes(&sizes), Verdict::Idle);
+    let Answered::Node(Some(node)) = host
+        .sync(Question::Find {
+            test_id: "hide".into(),
+        })
+        .unwrap()
+    else {
+        panic!("missing button")
+    };
+    assert_eq!(host.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(host.run(), Verdict::Accepted);
+    present(&mut host);
+    assert!(host.host.image_intrinsics.is_empty());
+    assert_eq!(host.image_sizes(&sizes), Verdict::Dropped);
+}
+
 #[test]
 fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
     for rows in [8, 64] {
@@ -102,6 +369,194 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
             assert!(e.take_revision().unwrap().is_none());
         });
     }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn dialog_commands_follow_action_order_across_closes_and_reopens() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::{
+        DialogAction::{Close, ShowModal},
+        DialogCommands,
+    };
+
+    let plan = contract::compile(
+        r#"component App
+  action cycle
+    close("editor")
+    showModal("editor")
+    showModal("other")
+    close("other")
+    close("other")
+  view
+    column
+      button press=cycle testId="cycle"
+        text "Reopen"
+      dialog id="editor" testId="editor"
+        text "Edit"
+      dialog id="other" testId="other"
+        text "Details"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    assert!(host.engine.select_dialog_commands().unwrap());
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let editor = host.node("editor");
+    let other = host.node("other");
+    for open in [true, false] {
+        host.engine.set_presented_dialogs(if open {
+            std::slice::from_ref(&editor)
+        } else {
+            &[]
+        });
+        host.apply(&Op::Press("cycle"));
+        let revision = host.engine.take_revision().unwrap().unwrap();
+        host.scene.apply(&revision).unwrap();
+        let h = revision.header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        let commands = host.engine.acknowledge_dialogs(ack).unwrap();
+        let expected = [
+            (editor, Close),
+            (editor, ShowModal),
+            (other, ShowModal),
+            (other, Close),
+        ];
+        let actual: Vec<_> = commands.iter().map(|c| (c.target, c.action)).collect();
+        assert_eq!(actual, expected[usize::from(!open)..]);
+    }
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {
+    use crate::failure_tests::{Host, Op};
+    let mut counts = Vec::new();
+    for retained in [8, 160] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state count = 0
+  state extra = false
+  state title = "Commands"
+  state details = false
+  state menu = true
+  action rename
+    title = "Help"
+  action expand
+    details = !details
+  action toggle
+    menu = !menu
+  action advance
+    count = count + 1
+  action swap
+    extra = !extra
+  action aim
+    count = 0
+  view
+    column
+      button press=advance testId="advance"
+        text "Next"
+      button press=swap testId="swap"
+        text "Toggle"
+      button press=rename testId="rename"
+        text "Rename"
+      button press=expand testId="expand"
+        text "Details"
+      button press=toggle testId="toggle"
+        text "Menu"
+      column width=200 height=40 contextmenu=aim contextPopover="menu"
+        if extra
+          row background-color="red"
+            text "Unread" color="white"
+            text "Today" color="yellow"
+      dialog id="help"
+        text title
+        if details
+          text "More commands"
+      if menu
+        column id="menu" popover="auto" role="menu"
+          button press=aim popovertarget="menu" popovertargetaction="hide"
+            text "Reset"
+{}      row contextmenu=aim contextPopover="menu" background-color=(count == 1 ? "red" : "blue")
+        text `Thread ${{count}}`
+      if extra
+        row contextmenu=aim contextPopover="menu"
+          text "Another thread"
+"#,
+            "      text \"retained\"\n".repeat(retained)
+        ))
+        .unwrap();
+        let mut expected = Vec::new();
+        for full in [true, false] {
+            let mut host = Host::new(&plan);
+            host.apply(&Op::Open("/"));
+            assert!(host.apply(&Op::Present).starts_with("taken"));
+            assert!(host.engine.view.sites.dialogs);
+            if full {
+                host.engine.tests.seed = Seed::FullProjection;
+            }
+            let mut work = Vec::new();
+            let steps = [
+                ("advance", 2),
+                ("swap", 3),
+                ("advance", 3),
+                ("swap", 2),
+                ("rename", 2),
+                ("expand", 2),
+                ("toggle", 0),
+                ("swap", 0),
+                ("toggle", 3),
+                ("swap", 2),
+            ];
+            for (index, (op, menus)) in steps.into_iter().enumerate() {
+                host.engine
+                    .view
+                    .last
+                    .as_mut()
+                    .unwrap()
+                    .dialogs
+                    .refuse_rebuild = !full && matches!(op, "advance" | "swap");
+                // A live design edit discards the projection before the next walk.
+                if !full && op == "rename" && retained == 8 {
+                    host.engine.view.last = None;
+                }
+                host.apply(&Op::Press(op));
+                let before = host.engine.table_work().unwrap();
+                let mut revision = host.engine.take_revision().unwrap().unwrap();
+                host.scene.apply(&revision).unwrap();
+                let h = revision.header;
+                let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                assert_eq!(host.engine.acknowledge(ack), Verdict::Accepted);
+                revision.header.generation = 0;
+                if full {
+                    expected.push(revision);
+                } else {
+                    assert_eq!(revision, expected[index]);
+                }
+                assert_eq!(host.scene.tables().sides.context_menus.len(), menus);
+                let after = host.engine.table_work().unwrap();
+                let compared = after.entries_compared - before.entries_compared;
+                println!("{op}, {retained} retained, full {full}: {compared} entries");
+                in_place_equals_rebuild(&mut host.engine);
+                if matches!(op, "advance" | "swap") {
+                    assert_eq!(
+                        host.engine.view.scene.acknowledged_tables().is_some(),
+                        full,
+                        "{op} retained a second copy of the projection"
+                    );
+                    assert!(host.engine.view.scene.based());
+                    work.push(compared);
+                }
+            }
+            counts.push(work);
+        }
+    }
+    assert_ne!(
+        counts[0], counts[2],
+        "full comparisons must expose the extra rows"
+    );
+    assert_eq!(counts[1], counts[3], "unrelated rows entered the delta");
 }
 
 #[test]

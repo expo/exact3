@@ -7,7 +7,6 @@ publish = false
 build = "../images/build.rs"
 [lib]
 path = "../images/src/lib.rs"
-crate-type = ["staticlib", "rlib"]
 [features]
 reports = []
 [dependencies]

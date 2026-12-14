@@ -100,6 +100,7 @@ fn rows(d: &mut Draw) -> Vec<Declared<'static>> {
             },
             tab: false,
             notfound: d.below(5) == 0,
+            pages: None,
         })
         .collect()
 }
@@ -164,6 +165,7 @@ fn an_out_of_range_parent_is_refused_and_a_dot_path_reopens() {
         parent,
         tab: false,
         notfound,
+        pages: None,
     };
     let bad = [row("home", "/", Some(1), false)];
     let refused = catch_unwind(|| canonical(&bad, &[], &[], None));
@@ -191,6 +193,7 @@ fn a_fallback_spelling_that_reopens_to_a_refusal_is_refused() {
         parent: None,
         tab: false,
         notfound,
+        pages: None,
     };
     let rows = [
         row("home", "/", false),
@@ -202,4 +205,37 @@ fn a_fallback_spelling_that_reopens_to_a_refusal_is_refused() {
     assert!(canonical(&rows, &["id"], &[], Some("/item/%2F")).is_err());
     let spelled = canonical(&rows, &["id"], &[], Some("/missing/../item/1"));
     assert_eq!(spelled.as_deref(), Ok("/item/1"));
+}
+
+#[test]
+fn static_membership_applies_to_route_selection_and_output_ownership() {
+    use exact_location::{match_route_names, StaticPages};
+    let row = |name, pattern, pages| Declared {
+        name,
+        pattern,
+        parent: None,
+        tab: false,
+        notfound: false,
+        pages,
+    };
+    let closed = row(
+        "static",
+        "/articles/:slug",
+        Some(StaticPages::new(vec!["intro".into()])),
+    );
+    let catchall = row("rest", "/articles/:slug", None);
+    let rows = [closed.clone(), catchall];
+    for (path, name) in [
+        ("/articles/intro", "static"),
+        ("/articles/caf%C3%A9", "rest"),
+    ] {
+        let names = match_route_names(&rows, &["slug"], &[], &[path.into()].into()).unwrap();
+        assert_eq!(names, [name.into()].into());
+    }
+    let literal = row("intro", "/articles/intro", None);
+    for rows in [[closed.clone(), literal.clone()], [literal, closed]] {
+        let err = canonical(&rows, &["slug"], &[], None).unwrap_err();
+        assert_eq!(err.reason, exact_location::Reason::Table);
+        assert_eq!(err.detail, rows[1].name);
+    }
 }

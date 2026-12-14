@@ -259,8 +259,9 @@ pub(super) fn dialog_role(tag: &str, attrs: &[Attr], span: Span) -> Option<Lower
 /// untitled bar. `treeitem`, `row` and `listitem` take a level of their
 /// own, so any written role is left alone; a computed one is the benefit of
 /// the doubt.
-pub(super) fn level_without_heading(tag: &str, attrs: &[Attr], span: Span) -> Option<LowerError> {
-    if !has(attrs, "aria-level") || has(attrs, "role") {
+pub(super) fn level_without_heading(tag: &str, attrs: &[Attr]) -> Option<LowerError> {
+    let span = attrs.iter().find(|attr| attr.name == "aria-level")?.span;
+    if has(attrs, "role") {
         return None;
     }
     Some(LowerError {

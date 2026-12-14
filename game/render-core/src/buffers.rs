@@ -66,7 +66,7 @@ impl Registrar<'_> {
         self.registered.admit[2] = Some(|r, registered| {
             let d = registered.buffers.as_ref().expect("declared buffers");
             if d.rows.iter().any(|(b, _, _)| {
-                registered.textures.iter().any(|t| t.0 == *b)
+                registered.textures.iter().any(|t| t.binding == *b)
                     || registered.arrays.iter().any(|a| a.binding == *b)
                     || registered.samplers.iter().any(|s| s.0 == *b)
                     || registered.pixel.is_some()
@@ -212,11 +212,10 @@ fn step(r: &mut Renderer, w: Option<&mut Writer>, view: ViewId, phase: f32) -> b
         let fresh = n.is_none();
         let payload = r.gpu.made[i].buffers[2].expect("prepared");
         let n = n.unwrap_or_else(|| {
-            let buffers = held
-                .rows
-                .iter()
-                .map(|r0| r.gpu.buffer(w, r0.1, BufferUsage::STORAGE))
-                .collect();
+            let mut buffers = Vec::with_capacity(held.rows.len());
+            for &(_, bytes, _) in &held.rows {
+                buffers.push(r.gpu.buffer(w, bytes, BufferUsage::STORAGE));
+            }
             held.views.push(ViewBuffers {
                 view: Some(key),
                 buffers,
@@ -230,20 +229,13 @@ fn step(r: &mut Renderer, w: Option<&mut Writer>, view: ViewId, phase: f32) -> b
             if !fresh {
                 w.destroy(Kind::BindGroup, v.group);
             }
-            let bindings: Vec<_> = held
-                .rows
-                .iter()
-                .zip(&v.buffers)
-                .map(|(row, b)| whole(row.0, *b, row.1))
-                .collect();
-            v.group = r.gpu.group(
-                w,
-                i,
-                payload.0,
-                slot.store.payloads.mirror.stride() as u64 * payload.1 as u64,
-                r.pixel.as_deref(),
-                &bindings,
-            );
+            let bytes = slot.store.payloads.mirror.stride() as u64 * payload.1 as u64;
+            let extra = held.rows.len() + usize::from(r.pixel.is_some());
+            let mut entries = r.gpu.made[i].bindings(payload.0, bytes, extra);
+            for (row, &buffer) in held.rows.iter().zip(&v.buffers) {
+                entries.push(whole(row.0, buffer, row.1));
+            }
+            v.group = r.gpu.group(w, i, entries, r.pixel.as_deref());
             v.payload = payload.0;
         }
         let mut out = FrameData {

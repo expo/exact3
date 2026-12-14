@@ -5,7 +5,7 @@
 //! - Valid non-empty URL path segments (`route-pages-invalid-segment`)
 //! - Typed `:param` conformance (`route-pages-param-type`)
 //! - Duplicate detection after canonical encoding and NFD case-folding (`route-pages-duplicate`)
-//! - Literal route path collision detection (`route-pages-collision`)
+//! - Output path collision detection (`route-pages-collision`)
 //! - Per-route (`4_096`) and per-app (`16_384`) static page caps (`route-pages-limit`)
 
 use crate::vnext::PureAssertScope;
@@ -61,7 +61,8 @@ pub(crate) fn eval_route_pages(
     let mut errors: Vec<CompileError> = Vec::new();
     let mut total_pages: usize = 0;
 
-    for item in items {
+    let mut page_owners = BTreeMap::new();
+    for item in &items {
         let steps = match exact_core_eval::lower(plan.code(item.code)) {
             Ok(s) => s,
             Err(err) => {
@@ -129,7 +130,6 @@ pub(crate) fn eval_route_pages(
 
         let row = routes.rows.iter().find(|r| r.name == item.route_name);
         let param_kind = row.and_then(|r| r.path_params.first().map(|p| &p.kind));
-        let mut seen_folded: BTreeSet<String> = BTreeSet::new();
         let mut slugs: Vec<String> = Vec::with_capacity(list.len());
 
         for (idx, elem) in list.iter().enumerate() {
@@ -182,17 +182,6 @@ pub(crate) fn eval_route_pages(
             let concrete_url = substitute_single_param(&item.pattern, &encoded);
             let canon_url = exact_route::canonical(&concrete_url);
             let folded_url = folded(&canon_url);
-            if !seen_folded.insert(folded_url.clone()) {
-                errors.push(pages_err(
-                    "route-pages-duplicate",
-                    format!(
-                        "`pages=` on route `{}` contains duplicate or case-colliding segment {raw:?} (`{canon_url}`)",
-                        item.route_name
-                    ),
-                    item.span,
-                ));
-                continue;
-            }
             if let Some(other_route) = literal_paths.get(&folded_url) {
                 errors.push(pages_err(
                     "route-pages-collision",
@@ -215,12 +204,33 @@ pub(crate) fn eval_route_pages(
                 ));
                 continue;
             }
+            if let Some(owner) = page_owners.get(&folded_url) {
+                let (id, message) = if *owner == item.route_name.as_str() {
+                    ("route-pages-duplicate", format!(
+                        "`pages=` on route `{owner}` contains duplicate or case-colliding segment {raw:?} (`{canon_url}`)"
+                    ))
+                } else {
+                    ("route-pages-collision", format!(
+                        "`pages=` on route `{}` produces `{canon_url}`, which collides with a page of route `{owner}`",
+                        item.route_name
+                    ))
+                };
+                errors.push(pages_err(id, message, item.span));
+                continue;
+            }
+            page_owners.insert(folded_url, item.route_name.as_str());
             slugs.push(raw.to_owned());
         }
-        out.insert(item.route_name, slugs);
+        out.insert(item.route_name.clone(), slugs);
     }
 
     if errors.is_empty() {
+        let mut table = contract_types::routes::table(routes);
+        for route in &mut table.routes {
+            route.allowed_values = out.get(&route.name).cloned();
+        }
+        contract_types::routes::check_table(routes, &table)
+            .map_err(|e| vec![CompileError::from(e)])?;
         Ok(Some(out))
     } else {
         Err(errors)

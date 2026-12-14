@@ -1,0 +1,15 @@
+routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  action cart:
+    nav = select(nav, "cart")
+  action home:
+    nav = select(nav, "home")
+  view:
+    column font-size=12:
+      text (top(nav).name) font-size=(top(nav).name == "home" ? "14px" : "min(-exact-body, 19px)") testId="title"
+      button "Cart" press=cart testId="cart"
+      button "Home" press=home testId="home"

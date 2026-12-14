@@ -298,6 +298,7 @@ fn enum_params_without_fragment_and_canonical_typed_work_end_to_end() {
         parent: None,
         tab: false,
         notfound: false,
+        pages: None,
     }];
     let typed = [
         DeclaredParam {
@@ -367,6 +368,7 @@ fn declared_tab_contexts_and_redirects_resolve_in_one_table() {
             parent: None,
             tab: true,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "product",
@@ -374,6 +376,7 @@ fn declared_tab_contexts_and_redirects_resolve_in_one_table() {
             parent: Some(0),
             tab: false,
             notfound: false,
+            pages: None,
         },
         Declared {
             name: "search",
@@ -381,6 +384,7 @@ fn declared_tab_contexts_and_redirects_resolve_in_one_table() {
             parent: None,
             tab: true,
             notfound: false,
+            pages: None,
         },
     ];
     let typed = [DeclaredParam {

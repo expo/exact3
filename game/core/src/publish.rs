@@ -46,21 +46,42 @@ impl<T: Data> Publication<T> {
 ///     out.look(Publish::new(Publication::<u32>::named("hud"), &1));
 /// }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct Publish {
     name: &'static str,
     bytes: Rc<[u8]>,
+    shape: fn() -> data::Shape,
     refusal: Option<PublicationRefusal>,
     born: u64,
 }
+impl std::fmt::Debug for Publish {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Publish")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes)
+            .field("refusal", &self.refusal)
+            .field("born", &self.born)
+            .finish()
+    }
+}
+impl PartialEq for Publish {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.bytes == other.bytes
+            && self.refusal == other.refusal
+            && self.born == other.born
+            && (std::ptr::fn_addr_eq(self.shape, other.shape) || (self.shape)() == (other.shape)())
+    }
+}
+
 impl Publish {
-    /// Encodes a record of the declaration's type. A scope that does not rerun
-    /// calls none of this; byte equality decides whether a rerun changed it.
+    /// Encodes a record of the declaration's type.
     pub fn new<T: Data>(name: Publication<T>, value: &T) -> Self {
         let bytes = data::encode(value);
         Self {
             name: name.name,
             refusal: publication_limit(&T::shape(), &bytes),
+            shape: T::shape,
             bytes: bytes.into(),
             born: 0,
         }
@@ -88,84 +109,66 @@ impl Publish {
 pub struct PublicationRefusal(pub Rc<str>, pub u32, pub u32, pub u8);
 
 fn publication_limit(shape: &data::Shape, bytes: &[u8]) -> Option<PublicationRefusal> {
+    type Check = Result<(), PublicationRefusal>;
     fn refused(path: &str, actual: u32, limit: u32, unit: u8) -> PublicationRefusal {
         let path = if path.is_empty() { "<value>" } else { path };
         PublicationRefusal(path.into(), actual, limit, unit)
     }
-    fn below(
-        shape: &data::Shape,
-        r: &mut data::Reader,
-        path: &mut String,
-        field: &str,
-    ) -> Result<(), PublicationRefusal> {
+    fn fields(fields: &[data::Field], r: &mut data::Reader, path: &mut String) -> Check {
         let n = path.len();
-        if !path.is_empty() {
-            path.push('.');
+        for field in fields {
+            if n != 0 {
+                path.push('.');
+            }
+            path.push_str(field.name);
+            read(&field.shape, r, path)?;
+            path.truncate(n);
         }
-        path.push_str(field);
-        let done = read(shape, r, path);
-        path.truncate(n);
-        done
+        Ok(())
     }
-    fn read(
-        shape: &data::Shape,
-        r: &mut data::Reader,
-        path: &mut String,
-    ) -> Result<(), PublicationRefusal> {
+    fn read(shape: &data::Shape, r: &mut data::Reader, path: &mut String) -> Check {
         use data::Shape::*;
-        let take =
-            |r: &mut data::Reader, n| r.take(n).map(drop).map_err(|_| refused(path, 0, 0, 2));
+        let malformed = |_| refused(path, 0, 0, 2);
+        let mut length = |cap, default, unit| {
+            let n = r.u32().map_err(malformed)?;
+            let limit = if cap == u32::MAX { default } else { cap };
+            (n <= limit)
+                .then_some(n)
+                .ok_or_else(|| refused(path, n, limit, unit))
+        };
+        let take = |r: &mut data::Reader, n| r.take(n).map(drop).map_err(malformed);
+        let integer = |magnitude: u64| {
+            (magnitude <= 9_007_199_254_740_991)
+                .then_some(())
+                .ok_or_else(|| refused(path, 0, 0, 3))
+        };
         match shape {
-            Bool => r.bool().map(drop).map_err(|_| refused(path, 0, 0, 2)),
+            Bool => r.bool().map(drop).map_err(malformed),
             U8 | I8 => take(r, 1),
             U16 | I16 => take(r, 2),
             U32 | I32 | F32 => take(r, 4),
             F64 => take(r, 8),
-            U64 | I64 => {
-                let value = r.u64().map_err(|_| refused(path, 0, 0, 2))?;
-                let magnitude = if matches!(shape, I64) {
-                    (value as i64).unsigned_abs()
-                } else {
-                    value
-                };
-                (magnitude <= 9_007_199_254_740_991)
-                    .then_some(())
-                    .ok_or_else(|| refused(path, 0, 0, 3))
-            }
+            U64 => integer(r.u64().map_err(malformed)?),
+            I64 => integer(r.i64().map_err(malformed)?.unsigned_abs()),
             Str(cap) => {
-                let n = r.u32().map_err(|_| refused(path, 0, 0, 2))?;
-                let limit = if cap.0 == u32::MAX { 4096 } else { cap.0 };
-                (n <= limit)
-                    .then_some(())
-                    .ok_or_else(|| refused(path, n, limit, 0))?;
+                let n = length(cap.0, 4096, 0)?;
                 take(r, n as usize)
             }
-            Seq(item, cap) => {
-                let n = r.u32().map_err(|_| refused(path, 0, 0, 2))?;
-                let limit = if cap.0 == u32::MAX { 256 } else { cap.0 };
-                (n <= limit)
-                    .then_some(())
-                    .ok_or_else(|| refused(path, n, limit, 1))?;
-                (0..n).try_for_each(|_| read(item, r, path))
-            }
+            Seq(item, cap) => (0..length(cap.0, 256, 1)?).try_for_each(|_| read(item, r, path)),
             Array(item, n) => (0..*n).try_for_each(|_| read(item, r, path)),
-            Option(item) => match r.bool().map_err(|_| refused(path, 0, 0, 2))? {
+            Option(item) => match r.bool().map_err(malformed)? {
                 true => read(item, r, path),
                 false => Ok(()),
             },
-            Record(record) => record
-                .fields
-                .iter()
-                .try_for_each(|field| below(&field.shape, r, path, field.name)),
+            Record(record) => fields(&record.fields, r, path),
             Enum(e) => {
-                let tag = r.u32().map_err(|_| refused(path, 0, 0, 2))?;
-                e.variants
+                let tag = r.u32().map_err(malformed)?;
+                let variant = e
+                    .variants
                     .iter()
                     .find(|variant| variant.tag == tag)
-                    .ok_or_else(|| refused(path, 0, 0, 2))?
-                    .fields
-                    .iter()
-                    .try_for_each(|field| below(&field.shape, r, path, field.name))
+                    .ok_or_else(|| refused(path, 0, 0, 2))?;
+                fields(&variant.fields, r, path)
             }
         }
     }
@@ -200,6 +203,22 @@ impl crate::Looks {
     pub fn has_publication(&self, name: &str) -> bool {
         self.publication(name).is_some()
     }
+    pub fn read_publication<T: Data>(&self, key: Publication<T>) -> Result<Option<T>, String> {
+        let Some(value) = self.publication(key.name) else {
+            return Ok(None);
+        };
+        let (name, requested) = key.shape();
+        let published = (value.shape)();
+        if published != requested {
+            return Err(format!(
+                "publication `{name}` holds {published:?}, requested {requested:?}; fix: use the publisher's Publication declaration"
+            ));
+        }
+        data::decode(value.bytes()).map(Some).map_err(|why| {
+            format!("cannot decode publication `{name}` as {published:?}: {why}; fix: make the Data decoder match the encoder")
+        })
+    }
+
     /// The latest value of a name without walking other publications.
     pub fn publication(&self, name: &str) -> Option<&Publish> {
         let rows = self.publication_rows()?;
@@ -259,12 +278,10 @@ enum Pending {
 /// a type's declared `&'static str`, so a game has few; a sorted list links no
 /// hash table into a page.
 #[derive(Clone, Default)]
-#[cfg(not(debug_assertions))]
-pub struct Names(Vec<(&'static str, usize)>);
-
-#[derive(Clone, Default)]
-#[cfg(debug_assertions)]
-pub struct Names(Vec<(&'static str, usize)>, name_work::Work);
+pub struct Names(
+    Vec<(&'static str, usize)>,
+    #[cfg(debug_assertions)] name_work::Work,
+);
 
 #[cfg(not(debug_assertions))]
 impl Names {
@@ -304,13 +321,11 @@ struct Rows {
 impl Rows {
     pub fn record(&mut self, serial: u64, mut change: PublicationChange) {
         if let Some(value) = &mut change.value {
-            value.born = self
-                .names
-                .get(change.name)
-                .map_or(serial, |at| self.values[at].born);
             if let Some(at) = self.names.get(change.name) {
+                value.born = self.values[at].born;
                 self.values[at] = value.clone();
             } else {
+                value.born = serial;
                 self.names.insert(change.name, self.values.len());
                 self.values.push(value.clone());
             }
@@ -352,14 +367,10 @@ impl crate::looks::Projection for Rows {
     fn publish(&mut self, looks: &crate::Looks, serial: u64) {
         for i in 0..self.pending.len() {
             let change = match self.pending[i] {
-                Pending::Set(slot) => PublicationChange::stated(
-                    looks
-                        .projected_value(slot)
-                        .downcast_ref::<Published>()
-                        .unwrap()
-                        .0
-                        .clone(),
-                ),
+                Pending::Set(slot) => {
+                    let value = looks.projected_value(slot);
+                    PublicationChange::stated(value.downcast_ref::<Published>().unwrap().0.clone())
+                }
                 Pending::Remove(name) => PublicationChange::withdrawn(name),
             };
             self.record(serial, change);
@@ -413,9 +424,17 @@ mod limit_tests {
             let p = Publish::new(Publication::named("wallet"), &Wallet { coins: value });
             assert_eq!(p.refusal().map(|r| (&*r.0, r.3)), Some(("coins", 3)));
         }
-        assert!(Publish::new(Publication::named("unsigned"), &u64::MAX)
-            .refusal()
-            .is_some());
+        let unsigned = Publication::named("unsigned");
+        assert_eq!(
+            Publish::new(unsigned, &9_007_199_254_740_991u64).refusal(),
+            None
+        );
+        for n in [9_007_199_254_740_992, u64::MAX] {
+            assert_eq!(
+                Publish::new(unsigned, &n).refusal(),
+                Some(&PublicationRefusal("<value>".into(), 0, 0, 3))
+            );
+        }
     }
 
     #[test]
@@ -445,6 +464,36 @@ mod limit_tests {
             "text",
             0,
             false,
+        );
+    }
+
+    #[test]
+    fn a_variant_reports_the_failing_field_after_its_siblings() {
+        #[derive(Clone, Data)]
+        enum Panel {
+            Empty,
+            Open { first: Payload, last: Payload },
+        }
+        let row = |n| Payload {
+            items: vec![0; n],
+            text: String::new(),
+        };
+        let panel = |n| Panel::Open {
+            first: row(256),
+            last: row(n),
+        };
+        let name = Publication::named("panel");
+        assert_eq!(Publish::new(name, &Panel::Empty).refusal(), None);
+        assert_eq!(Publish::new(name, &panel(256)).refusal(), None);
+        assert_eq!(
+            Publish::new(name, &panel(257)).refusal(),
+            Some(&PublicationRefusal("last.items".into(), 257, 256, 1))
+        );
+        let mut bytes = data::encode(&panel(0));
+        bytes.pop();
+        assert_eq!(
+            publication_limit(&Panel::shape(), &bytes),
+            Some(PublicationRefusal("last.text".into(), 0, 0, 2))
         );
     }
 

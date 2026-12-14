@@ -201,7 +201,7 @@ pub(super) fn tree(
         }
         observes |= observed;
     }
-    let joined = crate::routes::joined(plan);
+    let joined = scope.uses_route_frames(plan);
     let indexed = crate::expr::indexed(plan);
     let frame = |body: Option<&str>, value: &str, index: &str| {
         let Some(body) = body else { return "[]".into() };

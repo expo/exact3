@@ -6,11 +6,15 @@ use exact_core::scene_delta::StringProperty;
 #[derive(Default)]
 pub(super) struct DialogState {
     pub(super) selected: bool,
-    pub(super) back: bool,
     pending_ids: Vec<(DialogAction, String)>,
     pending: Vec<DialogCommand>,
     in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
-    presented: Vec<Node>,
+    pub(super) presented: Vec<Node>,
+}
+
+enum BackGuard {
+    Disabled,
+    Press(exact_core::SlotId),
 }
 
 impl DialogState {
@@ -42,10 +46,9 @@ where
     pub fn select_dialog_commands(&mut self) -> Result<bool, String> {
         let required = exact_core_plan::dialog_commands_required(&self.plan);
         self.view.dialogs.selected = required;
-        let back = exact_core_plan::back_guards_required(&self.plan);
-        self.view.dialogs.back = back;
-        if back {
-            self.view.sites.back_guards = true;
+        // An attached window has already selected its guards in attach_app.
+        if self.window.app.is_none() {
+            self.select_declared_back_guards();
         }
         if required {
             if let Some(session) = self.session.as_mut() {
@@ -53,6 +56,12 @@ where
             }
         }
         Ok(required)
+    }
+
+    pub(super) fn select_declared_back_guards(&mut self) {
+        if !self.view.sites.back_guards {
+            self.view.sites.back_guards = exact_core_plan::back_guards_required(&self.plan);
+        }
     }
 
     pub(super) fn sync_dialog_open(&mut self) {
@@ -71,27 +80,23 @@ where
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        for args in session.drain_named_commands("showModal") {
+        let commands =
+            session.drain_matching_commands(|name| matches!(name, "showModal" | "close"));
+        for (name, args) in commands {
             if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
-                self.view
-                    .dialogs
-                    .pending_ids
-                    .push((DialogAction::ShowModal, id.to_owned()));
-            }
-        }
-        for args in session.drain_named_commands("close") {
-            if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
-                self.view
-                    .dialogs
-                    .pending_ids
-                    .push((DialogAction::Close, id.to_owned()));
+                let action = if name == "showModal" {
+                    DialogAction::ShowModal
+                } else {
+                    DialogAction::Close
+                };
+                self.view.dialogs.pending_ids.push((action, id.to_owned()));
             }
         }
     }
 
     pub(super) fn resolve_dialog_commands(
         &mut self,
-        numbers: &exact_core::scene_names::NodeNumbers,
+        staged: Option<&exact_core::scene_names::NodeNumbers>,
     ) {
         if !self.view.dialogs.selected {
             return;
@@ -104,6 +109,7 @@ where
         let Some(session) = self.session.as_ref() else {
             return;
         };
+        let numbers = staged.unwrap_or(&self.view.numbers);
         let reader = session.reader();
         let mut by_id = std::collections::BTreeMap::new();
         let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
@@ -122,23 +128,28 @@ where
                 }
             }
         }
+        let dialogs = &mut self.view.dialogs;
         for (action, id) in commands {
             if let Some(&target) = by_id.get(&id) {
-                if action == DialogAction::Close && !self.view.dialogs.presented.contains(&target) {
-                    continue;
-                }
-                self.view
-                    .dialogs
-                    .pending
-                    .push(DialogCommand { target, action });
+                dialogs.pending.push(DialogCommand { target, action });
             }
         }
+        // The host reports its stack after acknowledgement. A close in this
+        // batch already sees the effect of every preceding command.
+        let mut open: std::collections::BTreeSet<_> = dialogs.presented.iter().copied().collect();
+        dialogs.pending.retain(|command| {
+            if command.action == DialogAction::Close {
+                open.remove(&command.target)
+            } else {
+                open.insert(command.target);
+                true
+            }
+        });
     }
 
     /// Resolve and take any queued native dialog commands for a companion publisher.
     pub fn take_companion_dialog_commands(&mut self) -> Vec<DialogCommand> {
-        let numbers = self.view.numbers.clone();
-        self.resolve_dialog_commands(&numbers);
+        self.resolve_dialog_commands(None);
         core::mem::take(&mut self.view.dialogs.pending)
     }
 
@@ -156,15 +167,16 @@ where
     }
 
     pub(super) fn dispatch_dialog_back(&mut self, writes: &mut Vec<Write>) -> Verdict {
-        let guard = self.find_active_back_guard();
-        if let Some(slot) = guard {
-            self.deliver_action(slot, exact_plan::EventKind::Press, None, writes)
-        } else {
-            self.back(writes)
+        match self.find_active_back_guard() {
+            Some(BackGuard::Disabled) => Verdict::Dropped,
+            Some(BackGuard::Press(slot)) => {
+                self.deliver_action(slot, exact_plan::EventKind::Press, None, writes)
+            }
+            None => self.back(writes),
         }
     }
 
-    fn find_active_back_guard(&self) -> Option<exact_core::SlotId> {
+    fn find_active_back_guard(&self) -> Option<BackGuard> {
         let session = self.session.as_ref()?;
         let (routes, value) = session.route()?;
         let router = routes.router(value)?;
@@ -225,9 +237,18 @@ where
                 .and_then(|r| r.layout)
                 .and_then(|l| l.parent)
                 .is_some_and(|p| self.view.slot_inert(&reader, p));
-        let mut roots = Vec::with_capacity(2);
+        // Back removes the attached pair. Give the front pane first refusal,
+        // then the detail whose edits would also be lost.
+        let detail = self.inspected_detail(top).and_then(|visit| {
+            let (entry, _) = self.view.last.as_ref()?.tables.sides.entries.get(&visit)?;
+            self.view.numbers.id(entry.node)
+        });
+        let mut roots = Vec::with_capacity(2 + usize::from(detail.is_some()));
         if !entry_inert {
             roots.push(entry_slot);
+        }
+        if let Some(slot) = detail.filter(|s| !self.view.slot_inert(&reader, *s)) {
+            roots.push(slot);
         }
         if outlet_slot != entry_slot && !self.view.slot_inert(&reader, outlet_slot) {
             roots.push(outlet_slot);
@@ -256,12 +277,15 @@ where
                     .properties
                     .string(StringProperty::Id)
                     .is_some_and(|id| id == back_id.as_str())
-                    && row.properties.flag(disabled) != Some(true)
                     && session
                         .handler(slot, exact_plan::EventKind::Press)
                         .is_some()
                 {
-                    return Some(slot);
+                    return Some(if row.properties.flag(disabled) == Some(true) {
+                        BackGuard::Disabled
+                    } else {
+                        BackGuard::Press(slot)
+                    });
                 }
                 let order = reader.child_order(slot);
                 for i in (0..order.len()).rev() {
@@ -284,6 +308,19 @@ where
             let commands = core::mem::take(&mut self.view.dialogs.pending);
             self.view.dialogs.in_flight = Some((ack, commands));
         }
+    }
+
+    /// True when an imperative `showModal` command is staged or in flight to the host.
+    pub fn has_pending_dialog_show(&self) -> bool {
+        let (d, s) = (&self.view.dialogs, DialogAction::ShowModal);
+        let fl = d.in_flight.as_ref().map_or(&[][..], |(_, c)| c);
+        d.pending_ids.iter().any(|(a, _)| *a == s)
+            || d.pending.iter().chain(fl).any(|c| c.action == s)
+    }
+
+    /// True when `Event::Back` on the live stack top will intercept through an active back guard.
+    pub fn back_top_is_guarded(&self) -> bool {
+        self.view.sites.back_guards && self.find_active_back_guard().is_some()
     }
 
     pub(super) fn clear_dialog_flight(&mut self, shown: Acknowledgement) {

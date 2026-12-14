@@ -46,7 +46,7 @@ final class SceneVideoView: NSView {
   }
 
   deinit {
-    teardown()
+    stopPlayback()
   }
 
   override var isFlipped: Bool { true }
@@ -55,11 +55,10 @@ final class SceneVideoView: NSView {
   func resetForRecycle(newId: UInt32) {
     nodeId = newId
     incarnation &+= 1
-    teardown()
+    stopPlayback()
     source = ""
     resolvedAssetURL = nil
     boxPaint = nil
-    snapshotStillLayer.contents = nil
     layer?.backgroundColor = nil
     layer?.cornerRadius = 0
     layer?.borderWidth = 0
@@ -75,7 +74,7 @@ final class SceneVideoView: NSView {
     appearance = nil
   }
 
-  private func teardown() {
+  func stopPlayback() {
     currentItemObserver?.invalidate()
     currentItemObserver = nil
     sizeObserver?.invalidate()
@@ -86,6 +85,7 @@ final class SceneVideoView: NSView {
     player?.removeAllItems()
     playerLayer.player = nil
     player = nil
+    snapshotStillLayer.contents = nil
   }
 
   func configure(
@@ -217,8 +217,7 @@ final class SceneVideoView: NSView {
   }
 
   private func rebuildPlayer() {
-    teardown()
-    snapshotStillLayer.contents = nil
+    stopPlayback()
     resolvedAssetURL = resolveURL()
     guard let url = resolvedAssetURL else { return }
     let item = AVPlayerItem(url: url)

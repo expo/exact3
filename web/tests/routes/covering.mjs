@@ -284,7 +284,8 @@ ${rowPane}`)});
     const server = Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request) {
       const url = new URL(request.url);
       if (url.pathname === '/favicon.ico') return new Response(null,{status:204});
-      if (url.pathname.startsWith('/regions/')) return new Response(readFileSync(join(dir,url.pathname)));
+      if (url.pathname.startsWith('/regions/')) return new Response(readFileSync(join(dir,url.pathname)),
+        {headers:{'content-type':'text/javascript'}});
       if (url.pathname === '/__activate') {
         assert.ok(inlineScript,'the document supplies its activation script');
         await permit.promise;
@@ -519,6 +520,9 @@ ${rowPane}`)});
     const fixture = 'native-cold';
     await observe(fixture,'release','/',{check:async page=>{
       assert.equal(await page.evaluate(scriptCount),0,'release proves this document native');
+    }});
+    await observe(fixture,'release','/other',{check:async page=>{
+      assert.equal(await page.evaluate(node('back')+'.disabled'),false,'Other keeps its active Back control');
     }});
     const read = mode => observe(fixture,mode,'/',{cold:true,check:readCold});
     const release = await read('release');
@@ -794,8 +798,10 @@ ${rowPane}`)});
       const joined = split && mode==='development';
       const cold = async page => {
         assert.equal(await page.evaluate(rules),0,'cold document has no covering rule');
-        assert.deepEqual(await page.evaluate(flags),[['visit-home',false,false],['visit-detail',false,false]]);
-        assert.deepEqual(await page.evaluate(visible),fixture==='navigate'?['visit-detail']:['visit-home','visit-detail']);
+        const native = fixture === 'literal' && mode === 'release';
+        const mounted = native ? ['visit-detail'] : ['visit-home','visit-detail'];
+        assert.deepEqual(await page.evaluate(flags), mounted.map(name=>[name,false,false]));
+        assert.deepEqual(await page.evaluate(visible),fixture==='navigate'?['visit-detail']:mounted);
       };
       if (recording) {
         await (ready ??= publish());
@@ -855,6 +861,12 @@ ${rowPane}`)});
       await page.evaluate(settle);
       assert.deepEqual([before,await page.evaluate(rules)],mode==='development'?[1,1]:[0,1],
         'one covering rule across activation');
+      if (mode==='release') {
+        const departed = await page.evaluate('navigation.entries().at(-2).getState().router.stack');
+        const stack = [[0,'home','/','home',[],'']];
+        if (link==='home-link') stack.push([2,'detail','/detail','home',[],'']);
+        assert.deepEqual(departed,stack,'the source records its settled visits before the first link');
+      }
     };
     await observe('scalar',mode,'/detail',{check:check('home-link','/')});
     await observe('scalar',mode,'/',{check:check('detail-link','/detail')});

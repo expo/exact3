@@ -5,13 +5,7 @@ const MANIFEST: &str = include_str!("history-app.json");
 
 fn publish(app: &Path, development: bool) -> std::path::PathBuf {
     let out = app.join(if development { "dev" } else { "release" });
-    let result = exact_static_web::build(&exact_static_web::Build {
-        app: app.into(),
-        out: out.clone(),
-        development,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:#?}", result.findings);
+    super::publish(app, &out, development);
     out
 }
 
@@ -52,29 +46,20 @@ fn declared_split_has_separate_top_markup() {
         );
     }
     if requested.is_some() {
-        let waiting = directory.join("waiting");
-        fs::create_dir_all(&waiting).unwrap();
-        fs::write(waiting.join("app.json"), MANIFEST).unwrap();
         let source = CONTRACT.replacen(
-            "component App\n",
-            "component App\n  state room = false\n  action grow\n    room = true\n  action shrink\n    room = false\n",
+            "component App:\n",
+            "component App:\n  state room = false\n  action grow:\n    room = true\n  action shrink:\n    room = false\n",
             1,
         );
         let extent = "              text \"Detail extent\" height=900 min-height=900\n";
         assert_eq!(source.matches(extent).count(), 1);
-        let source = source.replacen(extent, "              if room\n                text \"Detail extent\" height=900 min-height=900\n              else\n                text \"Short detail\" height=210 min-height=210\n            button press=grow testId=\"grow\"\n              text \"Grow detail\"\n            button press=shrink testId=\"shrink\"\n              text \"Shrink detail\"\n", 1);
-        fs::write(waiting.join("app.contract"), source).unwrap();
-        publish(&waiting, true);
-        publish(&waiting, false);
+        let source = source.replacen(extent, "              if room:\n                text \"Detail extent\" height=900 min-height=900\n              else:\n                text \"Short detail\" height=210 min-height=210\n            button press=grow testId=\"grow\":\n              text \"Grow detail\"\n            button press=shrink testId=\"shrink\":\n              text \"Shrink detail\"\n", 1);
+        fixture(directory, "waiting", &source);
         for rows in [8, 64] {
             for scroll in [false, true] {
                 for tabs in [false, true] {
-                    let app = directory.join(format!("law-{rows}-{scroll}-{tabs}"));
-                    fs::create_dir_all(&app).unwrap();
-                    fs::write(app.join("app.json"), MANIFEST).unwrap();
-                    fs::write(app.join("app.contract"), law(rows, scroll, tabs)).unwrap();
-                    publish(&app, true);
-                    publish(&app, false);
+                    let name = format!("law-{rows}-{scroll}-{tabs}");
+                    fixture(directory, &name, &law(rows, scroll, tabs));
                 }
             }
         }
@@ -152,8 +137,8 @@ fn declared_split_regression_publication() {
     let name = std::env::var("EXACT_DECLARED_SPLIT_VARIANT").unwrap();
     let source = match name.as_str() {
         "panel-scroll" => CONTRACT.replacen(
-            "            scroll height=170 overflow=\"auto\" testId=\"detail-scroll\"\n              text \"Detail extent\" height=900 min-height=900",
-            "            column testId=\"disclosure\"\n              scroll height=170 overflow=\"auto\" testId=\"detail-scroll\"\n                text \"Detail extent\" height=900 min-height=900",
+            "            scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n              text \"Detail extent\" height=900 min-height=900",
+            "            column testId=\"disclosure\":\n              scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n                text \"Detail extent\" height=900 min-height=900",
             1,
         ),
         "virtual-root" => LIST_PRESS
@@ -163,30 +148,30 @@ fn declared_split_regression_publication() {
                 1,
             )
             .replacen(
-                "            button press=next testId=\"next\"\n              text \"Open next\"",
-                "            for item in range(8) key=item\n              button press=next height=40\n                text `Open next ${item}`",
+                "            button press=next testId=\"next\":\n              text \"Open next\"",
+                "            for item in range(8) key=item:\n              button press=next height=40:\n                text `Open next ${item}`",
                 1,
             ),
         "visible-child" => CONTRACT.replacen(
             "            text \"/*split-top{*/\"",
-            "            link href=\"/second\" visibility=\"visible\" position=\"absolute\" z-index=2 testId=\"visible-link\"\n              text \"Escaping link\"\n            text \"/*split-top{*/\"",
+            "            link href=\"/second\" visibility=\"visible\" position=\"absolute\" z-index=2 testId=\"visible-link\":\n              text \"Escaping link\"\n            text \"/*split-top{*/\"",
             1,
         ),
         "retained-tab-8" => retained_tab(8),
         "retained-tab-64" => retained_tab(64),
         "list-wait" => CONTRACT
-            .replacen("component App\n", "component App\n  state room = false\n  action growList\n    room = true\n", 1)
-            .replacen("              text \"List extent\" height=900 min-height=900", "              if room\n                text \"Long list\" height=900 min-height=900\n              else\n                text \"Short list\" height=170 min-height=170", 1)
-            .replacen("            button press=second testId=\"more\"", "            button press=growList testId=\"grow-list\"\n              text \"Grow list\"\n            button press=second testId=\"more\"", 1)
+            .replacen("component App:\n", "component App:\n  state room = false\n  action growList:\n    room = true\n", 1)
+            .replacen("              text \"List extent\" height=900 min-height=900", "              if room:\n                text \"Long list\" height=900 min-height=900\n              else:\n                text \"Short list\" height=170 min-height=170", 1)
+            .replacen("            button press=second testId=\"more\":", "            button press=growList testId=\"grow-list\":\n              text \"Grow list\"\n            button press=second testId=\"more\":", 1)
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
         "root-replace" => CONTRACT
-            .replacen("  action rename", "  action replaceRoot\n    nav = replace(nav, \"/?q=new\")\n  action rename", 1)
-            .replacen("            scroll height=170", "            button press=replaceRoot testId=\"replace-root\"\n              text \"Replace root\"\n            text searchParam(top(nav), \"q\") testId=\"root-query\"\n            scroll height=170", 1),
+            .replacen("  action rename:", "  action replaceRoot:\n    nav = replace(nav, \"/?q=new\")\n  action rename:", 1)
+            .replacen("            scroll height=170", "            button press=replaceRoot testId=\"replace-root\":\n              text \"Replace root\"\n            text searchParam(top(nav), \"q\") testId=\"root-query\"\n            scroll height=170", 1),
         "list-press" => LIST_PRESS.to_owned(),
         "viewport" => law(8, false, true).replacen(
-            "component App\n",
-            "type Window = { width: number }\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
+            "component App:\n",
+            "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n",
             1,
         ).replace("text \"Other\"", "text `${viewport.width}`"),
         _ => panic!("unknown split fixture {name}"),
@@ -204,68 +189,68 @@ fn fixture(directory: &Path, name: &str, source: &str) {
     }
 }
 
-const LIST_PRESS: &str = r#"routes nav
-  home "/" render=build
+const LIST_PRESS: &str = r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=build
     next "/next" render=build
   notfound render=build
-component App
-  action next
+component App:
+  action next:
     nav = push(nav, "/next")
-  view
-    main navigationKey=`${top(nav).id}` position="relative" min-height=300
-      for visit in stack(nav) key=visit.id
-        if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list"
-            button press=next testId="next"
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" min-height=300:
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list":
+            button press=next testId="next":
               text "Open next"
-        if visit.name == "detail" || visit.name == "next"
-          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail"
+        if visit.name == "detail" || visit.name == "next":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail":
             text visit.name
-        if visit.name == "notfound"
+        if visit.name == "notfound":
           text "Missing"
 "#;
 
-const MODAL_TABS: &str = r#"routes nav
-  tab home "/" render=build
+const MODAL_TABS: &str = r#"routes nav:
+  tab home "/" render=build:
     sheet "/sheet" render=build
-  tab other "/other" render=build
+  tab other "/other" render=build:
     detail "/detail" render=build
   notfound render=build
-component App
-  action other
+component App:
+  action other:
     nav = select(nav, "other")
-  action detail
+  action detail:
     nav = push(nav, "/detail")
-  action sheet
+  action sheet:
     nav = push(nav, "/sheet")
-  view
-    main navigationKey=`${top(nav).id}` position="relative" min-height=400
-      button press=other position="relative" z-index=2 testId="tab-other"
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" min-height=400:
+      button press=other position="relative" z-index=2 testId="tab-other":
         text "Other tab"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          if visit.name == "home" || visit.name == "sheet"
-            column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0
-              button press=sheet testId="open-sheet"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          if visit.name == "home" || visit.name == "sheet":
+            column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0:
+              button press=sheet testId="open-sheet":
                 text "Open sheet"
-          if visit.name == "other"
-            column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="other-list"
-              button press=detail testId="open-detail"
+          if visit.name == "other":
+            column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="other-list":
+              button press=detail testId="open-detail":
                 text "Open detail"
-          if visit.name == "detail"
-            column navigationKey=`${visit.id}` position="absolute" inset=0 testId="other-detail"
+          if visit.name == "detail":
+            column navigationKey=`${visit.id}` position="absolute" inset=0 testId="other-detail":
               text "Detail"
-      if top(nav).name == "notfound"
+      if top(nav).name == "notfound":
         text "Missing"
 "#;
 
 fn retained_tab(rows: usize) -> String {
     law(rows, true, true)
         .replacen("first \"/first\" render=build", "first \"/first\" render=request", 1)
-        .replacen("  action rename", "  action choose(name: string)\n    nav = select(nav, name)\n  action rename", 1)
-        .replacen("role=\"tab\" aria-controls=\"panel-home\"", "role=\"tab\" aria-controls=\"panel-home\" press=choose(\"home\") testId=\"tab-home\"", 1)
-        .replacen("role=\"tab\" aria-controls=\"panel-other\"", "role=\"tab\" aria-controls=\"panel-other\" press=choose(\"other\") testId=\"tab-other\"", 1)
+        .replacen("  action rename:", "  action choose(name: string):\n    nav = select(nav, name)\n  action rename:", 1)
+        .replacen("role=\"tab\" aria-controls=\"panel-home\":", "role=\"tab\" aria-controls=\"panel-home\" press=choose(\"home\") testId=\"tab-home\":", 1)
+        .replacen("role=\"tab\" aria-controls=\"panel-other\":", "role=\"tab\" aria-controls=\"panel-other\" press=choose(\"other\") testId=\"tab-other\":", 1)
         .replace("scroll height=170 overflow=\"auto\" testId=\"list-scroll\"", "column height=170 testId=\"list-content\"")
         .replace("testId=`retained-${item}`", "height=100 min-height=100 testId=`retained-${item}`")
 }
@@ -275,7 +260,7 @@ fn law(rows: usize, scroll: bool, tabs: bool) -> String {
     assert_eq!(CONTRACT.matches(detail).count(), 1);
     let mut source = CONTRACT.replacen(
         detail,
-        &format!("              for item in range({rows}) key=item\n                text `${{item}}` testId=`retained-${{item}}`\n"),
+        &format!("              for item in range({rows}) key=item:\n                text `${{item}}` testId=`retained-${{item}}`\n"),
         1,
     );
     if !scroll {
@@ -293,17 +278,17 @@ fn law(rows: usize, scroll: bool, tabs: bool) -> String {
             "  tab other \"/other\" render=build\n  notfound render=build\n",
             1,
         );
-        let stack = "      for visit in stack(nav) key=visit.id\n";
+        let stack = "      for visit in stack(nav) key=visit.id:\n";
         assert_eq!(source.matches(stack).count(), 1);
         let (prefix, rows) = source.split_once(stack).unwrap();
         let mut nested = String::from(prefix);
-        nested.push_str("      row role=\"tablist\"\n        button role=\"tab\" aria-controls=\"panel-home\"\n          text \"Home\"\n        button role=\"tab\" aria-controls=\"panel-other\"\n          text \"Other\"\n      for tab in nav.tabs key=tab.name\n        column role=\"tabpanel\" id=`panel-${tab.name}` position=\"absolute\" inset=0\n          for visit in tab.stack key=visit.id\n");
+        nested.push_str("      row role=\"tablist\":\n        button role=\"tab\" aria-controls=\"panel-home\":\n          text \"Home\"\n        button role=\"tab\" aria-controls=\"panel-other\":\n          text \"Other\"\n      for tab in nav.tabs key=tab.name:\n        column role=\"tabpanel\" id=`panel-${tab.name}` position=\"absolute\" inset=0:\n          for visit in tab.stack key=visit.id:\n");
         for row in rows.lines() {
             nested.push_str("    ");
             nested.push_str(row);
             nested.push('\n');
         }
-        nested.push_str("            if visit.name == \"other\"\n              column navigationKey=`${visit.id}` position=\"absolute\" inset=0 testId=\"other\"\n                text \"Other\"\n");
+        nested.push_str("            if visit.name == \"other\":\n              column navigationKey=`${visit.id}` position=\"absolute\" inset=0 testId=\"other\":\n                text \"Other\"\n");
         source = nested;
     }
     source
@@ -358,12 +343,7 @@ fn assert_width_refused(source: &str) {
     fs::write(app.join("app.contract"), source).unwrap();
     for development in [false, true] {
         let out = app.join("invalid");
-        let result = exact_static_web::build(&exact_static_web::Build {
-            app: app.into(),
-            out: out.clone(),
-            development,
-            fragment: None,
-        });
+        let result = exact_static_web::build(&super::publication(app, &out, development));
         assert_ne!(
             result.exit_code, 0,
             "a detail's width cannot select split support"
@@ -469,5 +449,28 @@ fn published_pushing_list_requires_a_declared_split() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn container_units_use_the_open_split_column() {
+    let temp = tempfile::tempdir().unwrap();
+    let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);
+    let directory = requested
+        .as_deref()
+        .unwrap_or_else(|| temp.path())
+        .join("container");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("app.json"), MANIFEST).unwrap();
+    let source=CONTRACT.replace("            scroll height=170", "            column width=\"50cqw\" height=\"calc(10cqh - env(safe-area-inset-top) / 2)\" testId=`photo-${visit.name}`\n            scroll height=170");
+    fs::write(directory.join("app.contract"), source).unwrap();
+    for development in [false, true] {
+        let out = publish(&directory, development);
+        let html = fs::read_to_string(out.join("first/index.html")).unwrap();
+        assert!(html.contains("50cqw") && html.contains("10cqh"));
+        assert!(
+            html.contains("container-type:inline-size"),
+            "use the pane as a query container"
+        );
     }
 }

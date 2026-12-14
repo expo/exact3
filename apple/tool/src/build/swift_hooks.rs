@@ -1,13 +1,11 @@
 use std::fmt::Write;
 #[path = "row_raster.rs"]
 mod row_raster;
-pub use row_raster::emit_row_raster_list_links;
-pub(super) use row_raster::{
-    attach_optional_bridges, worker_engine_enabled, WORKER_ENGINE_C_HEADER,
-};
+pub(super) use row_raster::{attach_optional_bridges, worker_engine_enabled};
+pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 #[path = "window_hooks.rs"]
-mod window_hooks;
-pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts};
+pub(super) mod window_hooks;
+pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts, owner_policy};
 
 /// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
 pub const IBEX_CARRIER_C_HEADER: &str = "\
@@ -80,27 +78,10 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
-pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
-pub(super) use gesture_hooks::{plan_uses_gestures, plan_uses_reorder};
-
-/// Returns `true` when `plan` binds any declarative gesture commit handler (`LLP 1215.003` D1, `LLP 1215.004`).
-pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::EventKind;
-    plan.handlers.iter().any(|h| {
-        matches!(
-            h.event,
-            EventKind::Swiperight
-                | EventKind::Swipeleft
-                | EventKind::Detentrelease
-                | EventKind::Heightrelease
-                | EventKind::Transformrelease
-                | EventKind::Longpress
-                | EventKind::Dblclick
-                | EventKind::Panrelease
-                | EventKind::Reorderdrop
-        )
-    })
-}
+pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
+pub(super) use gesture_hooks::{
+    is_gesture_commit, plan_uses_gesture_commits, GESTURE_BRIDGE_C_HEADER,
+};
 
 /// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
 pub fn scene_catalogue(
@@ -247,13 +228,21 @@ pub(super) struct SwiftHooks {
     pub typography: bool,
     pub button: bool,
     pub field: bool,
+    pub header_search: bool,
+    pub padded_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
     pub textarea: bool,
     pub native_hints: bool,
     pub vectors: bool,
     pub hrefs: bool,
+    pub spring_links: bool,
+    pub drag_links: bool,
+    pub local_drops: bool,
     pub images: bool,
+    pub image_load: bool,
+    pub image_edges: bool,
+    pub symbol_paint: bool,
     pub video: bool,
     pub native_views: bool,
     pub form_controls: bool,
@@ -261,10 +250,14 @@ pub(super) struct SwiftHooks {
     pub material: bool,
     pub box_shadow: bool,
     pub transform: bool,
+    pub scroll_edge: bool,
+    pub refresh: bool,
+    pub motion: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
     pub hover: bool,
     pub visual_effects: bool,
+    pub snap: bool,
     pub document_head: bool,
     pub test_identifiers: bool,
     pub scene_content: bool,
@@ -276,9 +269,13 @@ pub(super) struct SwiftHooks {
     pub worker_engine: bool,
     pub scroll: bool,
     pub scroll_touch: bool,
+    pub pinned_headers: bool,
+    pub chrome_badges: bool,
     pub viewport: bool,
     pub visual_viewport: bool,
     pub fold_env: bool,
+    pub keyboard_geometry: bool,
+    pub owner: window_hooks::OwnerPolicy,
     pub clock: bool,
     pub alerts: bool,
     pub captured_shown: bool,
@@ -286,6 +283,7 @@ pub(super) struct SwiftHooks {
     pub canvas: bool,
     pub worlds: bool,
     pub world_surface: Option<String>,
+    pub contact_surfaces: Vec<String>,
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
@@ -316,6 +314,7 @@ pub(super) struct SwiftHooks {
     pub auth: Option<String>,
     pub gestures: bool,
     pub gesture_commits: bool,
+    pub layout_pan: bool,
     pub window_host: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
@@ -415,6 +414,19 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit(&self, out: &mut String) {
+        let base = if self.scroll_touch {
+            "SceneTapScroll"
+        } else {
+            "UIScrollView"
+        };
+        let _ = writeln!(out, "typealias ReportingScrollBase = {base}");
+        let scroll = if self.row_recycle
+            && (self.owner.scroll_completion || self.development || self.resident)
+        {
+            "CompletionScroll"
+        } else {
+            base
+        };
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
@@ -425,13 +437,7 @@ impl SwiftHooks {
             } else {
                 "UIControl"
             },
-            if self.appearance {
-                "SceneScroll"
-            } else if self.scroll_touch {
-                "SceneTapScroll"
-            } else {
-                "UIScrollView"
-            },
+            if self.appearance { "SceneScroll" } else { scroll },
             if self.appearance {
                 "SceneBox"
             } else {
@@ -445,14 +451,7 @@ impl SwiftHooks {
                 "UILabel"
             }
         );
-        if self.appearance {
-            let base = if self.scroll_touch {
-                "SceneTapScroll"
-            } else {
-                "UIScrollView"
-            };
-            let _ = writeln!(out, "typealias SceneScrollBase = {base}");
-        }
+        self.emit_scroll_base(out, scroll);
         if self.scroll_touch {
             if self.appearance {
                 out.push_str("extension SceneControl: SceneTapTarget {}\n");
@@ -483,7 +482,11 @@ impl SwiftHooks {
             out,
             "  @inline(__always) func controlFace(_ id: UInt32) {{ {} {} }}",
             if self.field { "fieldFace(id);" } else { "" },
-            if self.button { "buttonFace(id)" } else { "" }
+            match (self.button, self.images) {
+                (true, true) => "buttonFace(id, symbolSource: buttonSymbol)",
+                (true, false) => "buttonFace(id)",
+                _ => "",
+            }
         );
         if !self.text_styles {
             out.push_str("  @inline(__always) func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }\n");
@@ -500,18 +503,7 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func refreshAppearance() {}\n");
             out.push_str("  @inline(__always) func mountOrder(_ roots: [UInt32]) -> [UInt32] { snapshot?.subtree(roots) ?? [] }\n");
         }
-        let canvas_type = if self.worlds {
-            "WorldView.self"
-        } else if self.canvas {
-            "SceneCanvas.self"
-        } else {
-            "nil"
-        };
-        let _ = writeln!(
-            out,
-            "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
-        );
-        super::world::emit_swift_hooks(out, self.worlds, self.world_surface.as_deref());
+        super::world::emit_view_hooks(out, self);
         if self.tier2_text {
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
@@ -557,7 +549,7 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "  @MainActor func gestureFace(_ id: UInt32) {{ guard let view = views[id], let s = snapshot else {{ return }}; let row: ExactSceneGesture? = s.row(id, .gesture); let dsl: String? = row.map {{ _ in stringBytes {{ exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) }} }}; ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}{commit_arg}, styleMask: row?.style_mask ?? 0, tx: Double(row?.tx ?? 0), ty: Double(row?.ty ?? 0), scale: Double(row?.scale ?? 1), rotate: Double(row?.rotate ?? 0), opacity: Double(row?.opacity ?? 1), height: Double(row?.height ?? 0)) }}"
+                "  @MainActor func gestureFace(_ id: UInt32) {{ guard let view = views[id], let s = snapshot else {{ return }}; let row: ExactSceneGesture? = s.row(id, .gesture); let dsl: String? = row.map {{ _ in stringBytes {{ exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) }} }}; ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}{commit_arg}, styleMask: row?.style_mask ?? 0, tx: Double(row?.tx ?? 0), ty: Double(row?.ty ?? 0), scale: Double(row?.scale ?? 1), rotate: Double(row?.rotate ?? 0), opacity: Double(row?.opacity ?? 1), height: Double(row?.height ?? 0), targetDepth: row?.target_depth ?? 0) }}"
             );
             let _ = writeln!(
                 out,
@@ -578,20 +570,18 @@ impl SwiftHooks {
                 out.push_str("  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n");
             }
             if self.gesture_commits {
-                out.push_str("  @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ payload: String) {\n");
-                out.push_str("    guard let target = snapshot?.nativeTarget(UInt32(nodeId)), let kind = SceneNativeEvent(rawValue: wire) else {\n");
                 out.push_str(
-                    "      if wire == 17 { ExactGestureBridge.rejectReorderHold(in: self) }\n",
+                    r#"  @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ payload: String) {
+    guard let target = snapshot?.nativeTarget(UInt32(nodeId)), let kind = SceneNativeEvent(rawValue: wire) else {
+      if wire == 17 { ExactGestureBridge.rejectReorderHold(in: self) }
+      return
+    }
+    let ok = nativeInput(target, kind, value: payload, reportError: false)
+    if ok && kind == .transformrelease { GestureSessionHost.forHost(self).reconcilePhoto(nodeId) }
+    if wire == 17 && !ok { ExactGestureBridge.rejectReorderHold(in: self) }
+  }
+"#,
                 );
-                out.push_str("      return\n");
-                out.push_str("    }\n");
-                out.push_str(
-                    "    let ok = nativeInput(target, kind, value: payload, reportError: false)\n",
-                );
-                out.push_str(
-                    "    if wire == 17 && !ok { ExactGestureBridge.rejectReorderHold(in: self) }\n",
-                );
-                out.push_str("  }\n");
             }
             out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { ExactGestureBridge.resetRecycled(view, in: self) }\n");
             let _ = writeln!(
@@ -610,7 +600,7 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func detachGestureBridge(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func detachAllGestureBridges() {}\n");
         }
-        if self.gestures || self.transform {
+        if self.gestures || self.transform || self.motion {
             out.push_str("  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if CATransform3DIsIdentity(v.layer.transform) { if v.frame != f { v.frame = f } } else { (v.bounds.size, v.center) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
             out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if CATransform3DIsIdentity(l.transform) { if l.frame != f { l.frame = f } } else { (l.bounds.size, l.position) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
         } else {
@@ -657,14 +647,7 @@ impl SwiftHooks {
         }
         if !self.document_head {
             out.push_str("  @inline(__always) func presentDocumentTitle() {}\n");
-            out.push_str("  @inline(__always) func updateDocumentTitle(whole: Bool, rootsChanged: Bool, reordered: [UInt32], revision: Revision) {}\n");
-        }
-        if !self.test_identifiers {
-            out.push_str(
-                "  @inline(__always) func testIdentifier(_ id: UInt32) -> String? { nil }\n",
-            );
-            out.push_str("  @inline(__always) func updateTestIdentifier(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func syncTestIdentifiers(_ session: UnsafeMutableRawPointer) {}\n");
+            out.push_str("  @inline(__always) func updateDocumentTitle(contextChanged: Bool, revision: Revision) {}\n");
         }
         if !self.accessibility {
             out.push_str("  @inline(__always) func presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil) {}\n");
@@ -683,11 +666,17 @@ impl SwiftHooks {
         self.emit_row_recycle_hooks(out);
         if !(self.scroll && self.viewport) {
             out.push_str("  @inline(__always) func locateScrollInset(_ id: UInt32, under parent: UIView) {}\n");
+            out.push_str(
+                "  @inline(__always) func rememberFloatingSearch(_ field: UITextField) {}\n",
+            );
         }
         if !(self.scene_admission_acceptance && self.viewport) {
             out.push_str("  @inline(__always) func captureViewportFrame(_ revision: UInt64) {}\n");
         }
         if self.field {
+            if !self.padded_fields {
+                out.push_str("  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n");
+            }
             let listens = self.field_input
                 || self.development
                 || self.navigation_acceptance
@@ -908,29 +897,29 @@ impl SwiftHooks {
 
     fn emit_host_hooks(&self, out: &mut String) {
         if self.test_identifiers {
+            let publisher = if self.scene_content {
+                "view is SceneContent"
+            } else {
+                "false"
+            };
+            let _ = writeln!(
+                out,
+                "@inline(__always) func isSceneContentPublisher(_ view: UIView) -> Bool {{ {publisher} }}"
+            );
             if self.scroll_only_automation_seed {
                 out.push_str(
-                    "@available(iOS 17.0, *) extension SessionView {\n  func rootAutomationList(_ elements: [Any]) -> [Any] { automationList(elements) }\n}\n",
+                    "@available(iOS 17.0, *) extension UIView {\n  func rootAutomationList(_ elements: [Any]) -> [Any] { automationList(elements) }\n}\n@available(iOS 17.0, *) @MainActor @inline(__always) func containerAutomationList(_ view: UIView, _ elements: [Any]) -> [Any] { isSceneContentPublisher(view) ? view.automationList(elements) : elements }\n",
                 );
-            } else {
-                let publisher = if self.scene_content {
-                    "view is SceneContent"
+                out.push_str(if self.scroll {
+                    include_str!("../../../swift/AutomationScroll.swift")
                 } else {
-                    "false"
-                };
-                let _ = writeln!(
-                    out,
-                    "@inline(__always) func isSceneContentPublisher(_ view: UIView) -> Bool {{ {publisher} }}"
-                );
+                    "@available(iOS 17.0, *) extension UIView {\n  @inline(__always) func automationList(_ elements: [Any]) -> [Any] { elements }\n}\n"
+                });
+            } else {
                 out.push_str(include_str!("../../../swift/AutomationList.swift"));
             }
-            if self.scroll {
-                out.push_str(include_str!("../../../swift/AutomationScroll.swift"));
-            } else {
-                out.push_str("@available(iOS 17.0, *) extension UIView {\n");
-                out.push_str("  @inline(__always) func automationList(_ elements: [Any]) -> [Any] { elements }\n");
-                out.push_str("}\n");
-            }
+        } else {
+            out.push_str(include_str!("../../../swift/NoTestIdentifiers.swift"));
         }
         if self.appearance {
             let surface = if self.scroll || self.notes_acceptance {
@@ -942,10 +931,24 @@ impl SwiftHooks {
                 out,
                 "@inline(__always) func isSceneScrollSurface(_ view: UIView) -> Bool {{ {surface} }}"
             );
-            let gesture = if self.gestures {
-                "view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge || $0 is ExactReorderRecognizer }) == true"
+            let mut kinds = vec![];
+            if self.gestures {
+                kinds.extend([
+                    "$0 is ExactGestureBridge",
+                    "$0 is ExactReorderRecognizer",
+                    "$0 is ExactHeightDrag",
+                ]);
+            }
+            if self.transform {
+                kinds.push("$0 is ScrollPolicyPan");
+            }
+            let gesture = if kinds.is_empty() {
+                "false".to_owned()
             } else {
-                "false"
+                format!(
+                    "view.gestureRecognizers?.contains(where: {{ {} }}) == true",
+                    kinds.join(" || ")
+                )
             };
             let _ = writeln!(
                 out,
@@ -1029,16 +1032,7 @@ impl SwiftHooks {
             );
         }
         if self.native_views {
-            out.push_str(
-                "@MainActor func appLocation(_ scene: SceneDelegate, _ url: URL) -> String { exactModule.location(for: url) }\n\
-                 @MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
-                 @MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) { view.syncNativeViewFace(id, moduleType: exactModule) }\n\
-                 @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
-                 @MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\
-                 @MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeChild(child) }\n\
-                 @MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
-                 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetNativeChild(child) }\n",
-            );
+            out.push_str(super::native_views::NATIVE_VIEW_HOOKS);
         }
         if self.material {
             out.push_str(
@@ -1046,7 +1040,7 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func prepareButtonMaterialHook(_ view: SessionView, _ id: UInt32) { view.prepareButtonMaterial(id) }\n\
                  @MainActor @inline(__always) func materialMountTargetHook(_ view: SessionView, _ child: UIView) -> UIView { view.materialMountTarget(for: child) }\n\
                  @MainActor @inline(__always) func clipMaterialCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipMaterialCorners(id, layer) }\n\
-                 @MainActor @inline(__always) func retireMaterial(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.retireMaterialView(id, child) }\n\
+                 @MainActor @inline(__always) func retireMaterial(_ view: SessionView, _ id: UInt32, _ child: UIView, keepingDisplay: Bool) { view.retireMaterialView(id, child, keepingDisplay: keepingDisplay) }\n\
                  @MainActor @inline(__always) func resetRecycledMaterial(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledMaterialView(id, child) }\n\
                  @MainActor @inline(__always) func refreshMaterialAppearanceHook(_ view: SessionView) { view.refreshMaterialAppearance() }\n\
                  @MainActor @inline(__always) func closeMaterialHost(_ view: SessionView) { view.detachMaterialHost() }\n",
@@ -1058,12 +1052,13 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func mountBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }\n\
                  @MainActor @inline(__always) func retireBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.retireBoxShadow(id) }\n\
                  @MainActor @inline(__always) func resetRecycledBoxShadow(_ view: SessionView, _ id: UInt32) { view.retireBoxShadow(id) }\n\
-                 @MainActor @inline(__always) func boxShadowLayerHook(_ view: SessionView, _ id: UInt32) -> CALayer? { view.boxShadowLayer(id) }\n\
+                 @MainActor @inline(__always) func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ transform: CATransform3D) { view.syncBoxShadowTransform(id, transform) }\n\
                  @MainActor @inline(__always) func refreshBoxShadowAppearanceHook(_ view: SessionView) { view.refreshBoxShadowAppearance() }\n\
                  @MainActor @inline(__always) func closeBoxShadowHost(_ view: SessionView) { view.detachBoxShadowHost() }\n",
             );
         }
         if self.transform {
+            gesture_hooks::emit_pan(out, self.layout_pan);
             out.push_str(
                 "@MainActor @inline(__always) func applyTransformOnlyHook(_ view: SessionView, _ revision: SceneRevision, _ tables: UInt64, _ whole: Bool) -> Bool { view.tryApplyTransformOnly(revision, tables: tables, whole: whole) }\n\
                  @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\
@@ -1073,6 +1068,7 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func closeTransformHost(_ view: SessionView) { view.detachTransformHost() }\n",
             );
         }
+        super::motion::emit_effect_hooks(out, self);
         if self.native_tab_bar {
             out.push_str(
                 "@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
@@ -1100,24 +1096,11 @@ impl SwiftHooks {
             }
             if self.worker_engine {
                 out.push_str(
-                    "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) }\n",
+                    "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { family >= 3 ? workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) : nil }\n",
                 );
             }
         }
-        if self.visual_viewport && self.viewport && self.scroll {
-            out.push_str(
-                "@MainActor func usesVisualViewport(_ session: SessionView) -> Bool { true }\n",
-            );
-        }
-        if self.fold_env {
-            out.push_str(
-                "@MainActor func prepareFoldHost(_ view: SessionView) { FoldHost.ensure(on: view) }\n\
-                 @MainActor func foldSampleNeedsReport(_ view: SessionView) -> Bool { FoldHost.ensure(on: view).needsReport(for: view) }\n\
-                 @MainActor func sendViewportSample(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ size: CGSize, _ font: Float, _ insets: ExactSafeAreaInsets) -> Int32 { FoldHost.ensure(on: view).sendSample(session: session, view: view, size: size, font: font, insets: insets) }\n\
-                 @MainActor func engineSplitColumnFrames(_ view: SessionView, activeCols: [UInt32], height: CGFloat) -> [CGRect] { FoldHost.columnFrames(session: view.session, activeCols: activeCols, height: height) }\n\
-                 @MainActor func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }\n",
-            );
-        }
+        self.emit_viewport_hooks(out);
         if self.images && self.row_recycle {
             out.push_str(
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
@@ -1127,6 +1110,16 @@ impl SwiftHooks {
             out.push_str(
                 "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
             );
+        }
+        if self.images && self.symbol_paint {
+            out.push_str(exact_scene_images::SYMBOL_INK_SWIFT);
+            out.push_str(include_str!("../../../image-pipeline/SymbolPaint.swift"));
+        }
+        if self.image_edges {
+            out.push_str(super::images::IMAGE_EDGES);
+        }
+        if self.image_load {
+            out.push_str(super::images::IMAGE_LOAD_HOOKS);
         }
         if self.worker_engine {
             out.push_str(row_raster::WORKER_ENGINE_HOOKS);
@@ -1141,7 +1134,9 @@ impl SwiftHooks {
             );
         }
         // Without delivery the session view's private generic fallbacks compile to nothing.
-        if self.delivery != DeliveryHooks::None {
+        let shared_delivery =
+            self.window_host && self.in_app_abi && self.delivery == DeliveryHooks::View;
+        if self.delivery != DeliveryHooks::None && !shared_delivery {
             out.push_str(DELIVERY_HOOKS);
         }
         match self.delivery {
@@ -1152,12 +1147,10 @@ impl SwiftHooks {
         if let Some(hooks) = &self.auth {
             out.push_str(hooks);
         }
-        if self.window_host && self.modal_sheets {
-            out.push_str(
-                "@MainActor @inline(__always) func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) { if let c = content as? SceneContent { view.sceneContentDidLayout(c) } }\n\
-                 @MainActor @inline(__always) func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n",
-            );
+        if !self.header_search {
+            super::captured_inputs::no_header_search(out);
         }
+        window_hooks::emit_owner_hooks(out, self);
         if self.ibex_carrier {
             out.push_str(
                 "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
@@ -1165,10 +1158,14 @@ impl SwiftHooks {
                  func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
             );
         }
-        window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);
+        if self.window_host && self.in_app_abi {
+            window_hooks::emit_app_hooks(out, shared_delivery, self.ibex_carrier);
+        }
         out.push_str("extension ScreenController {\n");
         if self.ibex_carrier {
-            if self.delivery != DeliveryHooks::None {
+            if shared_delivery {
+                out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current()?.makeCarrier() }\n");
+            } else if self.delivery != DeliveryHooks::None {
                 let plan_name = match self.delivery {
                     DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",
                     DeliveryHooks::View | DeliveryHooks::None => "hello.plan",

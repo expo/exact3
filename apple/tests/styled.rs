@@ -79,3 +79,47 @@ fn every_run_reaches_the_c_callback() {
         }
     );
 }
+
+// Mirror the Swift cache key. A callback that loses the sign of zero cannot
+// tell the narrow probe from the unbounded proposal UIKit gives zero.
+unsafe extern "C" fn offer(
+    _: *const MeasureRun,
+    _: usize,
+    _: *const MeasureParagraph,
+    _: *const u8,
+    _: usize,
+    width: f32,
+    out: *mut Metrics,
+) {
+    (*out).width = width;
+}
+
+#[test]
+fn intrinsic_offers_survive_the_styled_callback() {
+    use exact_schema::WhiteSpace;
+    let base = TextStyle::initial();
+    let runs = [TextRun::new("one two", base)];
+    let mut request = Measurement {
+        runs: &runs,
+        paragraph: Paragraph::initial(base),
+        width: AxisOffer::MinContent,
+        height: AxisOffer::MaxContent,
+        exclusions: &[],
+        atoms: Default::default(),
+    };
+    let mut check = |white, width, expected: f32| {
+        request.paragraph.white_space = white;
+        request.width = width;
+        let actual = PlatformStyledMeasure(offer).measure(&request).width;
+        assert_eq!(actual.to_bits(), expected.to_bits(), "{white:?} {width:?}");
+    };
+    for white in [WhiteSpace::Normal, WhiteSpace::PreLine, WhiteSpace::PreWrap] {
+        check(white, AxisOffer::MinContent, -0.);
+        check(white, AxisOffer::Definite(-0.), 0.);
+        check(white, AxisOffer::Definite(80.), 80.);
+        check(white, AxisOffer::MaxContent, f32::INFINITY);
+    }
+    for white in [WhiteSpace::Nowrap, WhiteSpace::Pre] {
+        check(white, AxisOffer::MinContent, f32::INFINITY);
+    }
+}

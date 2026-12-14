@@ -42,6 +42,14 @@ final class AppearanceChecks {
         guard let host=host else{return}
         if host.snapshot==nil || host.acknowledgement != nil {ticks += 1;if ticks>100{check(false,"did not settle");finish();return};DispatchQueue.main.asyncAfter(deadline:.now()+0.05){self.next()};return}
         ticks=0
+    if CommandLine.arguments.contains("--paint-runs") {
+      readParagraph(host)
+      return
+    }
+    if CommandLine.arguments.contains("--paint-window") {
+      readWindowPaint(host)
+      return
+    }
         if CommandLine.arguments.contains("--paint-dark") {
             readPaintColours(host)
             return
@@ -87,9 +95,16 @@ final class AppearanceChecks {
             }
         }else{check(false,"disabled control missing")}
 #if SNAP
-        if let scroll=host.views.values.compactMap({$0 as? UIScrollView}).first {
+      checkHeaders(host)
+      if let scroll = host.views.values.compactMap({ $0 as? UIScrollView }).first(where: {
+        $0.bounds.height == 100
+      }) {
             check(scroll.delegate === host,"snap delegate attached");check(!scroll.isPagingEnabled,"variable positions use the delegate")
             check(abs(scroll.contentSize.width-900)<0.5,"scroll extent")
+        let dismissal: [UIScrollView.KeyboardDismissMode] = [
+          .onDrag, .interactiveWithAccessory, .none,
+        ]
+        check(scroll.keyboardDismissMode == dismissal[stage], "scroll keyboard dismissal")
             snap.mode=stage
             for x:CGFloat in [0,90,150,240,280,350,450,550,600] {
                 var actual=CGPoint(x:x,y:0),expected=actual
@@ -97,6 +112,23 @@ final class AppearanceChecks {
                 reference.delegate?.scrollViewWillEndDragging?(reference,withVelocity:.zero,targetContentOffset:&expected)
                 check(abs(actual.x-expected.x)<0.000001 && actual.y==expected.y,"snap at \(x): \(actual.x) expected \(expected.x)")
             }
+        let original = scroll.contentInset
+        scroll.contentInset = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 28)
+        scroll.layoutIfNeeded()
+        // The middle card covers offsets 188...328. The last one covers 588...628.
+        // The proximity threshold is one third of the remaining 260 points.
+        let probes: [(CGFloat, CGFloat)] =
+          stage == 0
+          ? [(320, 320), (360, 328), (650, 628)]
+          : stage == 1 ? [(96, 96), (106, 188)] : [(360, 360)]
+        for (x, expected) in probes {
+          var actual = CGPoint(x: x, y: 9)
+          host.scrollViewWillEndDragging(scroll, withVelocity: .zero, targetContentOffset: &actual)
+          check(
+            actual == CGPoint(x: expected, y: 9),
+            "inset snap at \(x): \(actual), expected \(expected)")
+        }
+        scroll.contentInset = original
         }else{check(false,"scroll missing")}
 #endif
         if stage<2 {
@@ -104,7 +136,245 @@ final class AppearanceChecks {
             button("Advance")?.sendActions(for:.touchUpInside)
             stage += 1;DispatchQueue.main.asyncAfter(deadline:.now()+0.15){self.next()}
         }else{finish()}
+  }
+  func checkHeaders(_ host: SessionView) {
+    guard let snapshot = host.snapshot,
+      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
+        $0.text == "Peaks"
+      }),
+      let scroll = sequence(first: label as UIView, next: { $0.superview })
+        .first(where: { $0 is UIScrollView }) as? UIScrollView
+    else {
+      check(false, "section missing")
+      return
     }
+    let headerID = snapshot.parent(label.tag)
+    let sectionID = snapshot.parent(headerID)
+    guard let header = snapshot.node(headerID), let section = snapshot.node(sectionID),
+      let text = snapshot.node(label.tag)
+    else {
+      check(false, "header geometry missing")
+      return
+    }
+    let natural = section.frame.minY + header.frame.minY
+    let bottom = section.frame.maxY - header.frame.height
+    let content = scroll.contentSize
+    func sample(_ edge: CGFloat, _ expected: CGFloat, _ message: String) {
+      scroll.contentOffset.y = edge - scroll.adjustedContentInset.top
+      let y = label.convert(label.bounds, to: scroll).minY - text.frame.minY
+      check(abs(y - expected) < 0.5, "\(message) at \(y), expected \(expected)")
+      scroll.layoutIfNeeded()
+    }
+    let pins = stage != 1
+    sample(0, natural, "natural header")
+    sample(60, pins ? 60 : natural, "scrolled header")
+    let offset = scroll.contentOffset
+    scroll.contentInset.top += 13
+    scroll.layoutIfNeeded()
+    let edge = scroll.bounds.minY + scroll.adjustedContentInset.top
+    let y = label.convert(label.bounds, to: scroll).minY - text.frame.minY
+    check(abs(y - (pins ? edge : natural)) < 0.5, "adjusted edge")
+    scroll.contentInset.top -= 13
+    scroll.contentOffset = offset
+    host.refreshAppearance()
+    let container = host.views[UInt32(headerID)]
+    check(!pins || container?.layer.backgroundColor != nil, "header ground after refresh")
+    if let view = container {
+      let hit = scroll.hitTest(CGPoint(x: scroll.bounds.midX, y: 75), with: nil)
+      check(
+        !pins || hit === view || hit?.isDescendant(of: view) == true, "row under header took hit")
+    } else {
+      check(!pins, "missing header container")
+    }
+    sample(bottom + 15, pins ? bottom : natural, "end of section")
+    check(scroll.contentSize == content, "pinning changed content size")
+    sample(60, pins ? 60 : natural, "return to section")
+    guard
+      let middle = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
+        $0.text == "Valleys"
+      }),
+      let box = middle.superview, let parent = box.superview,
+      let middleSlot = snapshot.node(box.tag)?.frame,
+      let middleSection = snapshot.node(parent.tag)?.frame
+    else {
+      check(false, "missing middle section")
+      return
+    }
+    let start = middleSection.minY + middleSlot.minY
+    let hover = box.gestureRecognizers?.contains { $0 is UIHoverGestureRecognizer && $0.isEnabled }
+    check(hover == true, "native header hover")
+    scroll.contentOffset.y = start + 60 - scroll.adjustedContentInset.top
+    let contact = scroll.hitTest(CGPoint(x: scroll.bounds.midX, y: start + 65), with: nil)
+    check(contact === box || contact?.isDescendant(of: box) == true, "touch through hover header")
+    for refresh in [false, true] {
+      scroll.contentOffset.y = middleSection.maxY + 90 - scroll.adjustedContentInset.top
+      if refresh { host.refreshAppearance() }
+      scroll.contentOffset.y = start - 32 - scroll.adjustedContentInset.top
+      let restored = box.convert(box.bounds, to: scroll).minY
+      check(abs(restored - start) < 0.5, "middle slot after reverse jump refresh=\(refresh)")
+    }
+  }
+  func readParagraph(_ host: SessionView) {
+    func report() {
+      writePaint([
+        "refusal": host.failure?.text ?? "", "comparisons": comparisons, "failures": failures,
+      ])
+    }
+    guard let snapshot = host.snapshot,
+      let pair = host.views.first(where: { $0.value.accessibilityIdentifier == "runs" }),
+      let label = pair.value as? UILabel
+    else {
+      check(false, "missing paragraph")
+      report()
+      return
+    }
+    if paintRevision == snapshot.header.revision {
+      paintTicks += 1
+      if paintTicks >= 100 {
+        check(false, "paragraph update did not settle")
+        report()
+        return
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
+      return
+    }
+    let text = stage == 2 ? "Known peak" : "Known tree 🌲"
+    check(label.text == text, "paragraph text \(label.text ?? "")")
+    check(label.bounds.height > 0, "paragraph has no height")
+    let exposed = host.accessibleContent(pair.key).compactMap { $0 as? UILabel }
+    check(exposed.count == 1 && exposed.first === label, "exposed \(exposed.count) labels")
+    let links = host.accessibleContent(nil).compactMap { $0 as? UIControl }.filter {
+      $0.accessibilityIdentifier == "park"
+    }
+    check(links.count == 1 && links.first?.isAccessibilityElement == true, "missing nested link")
+    #if HREFS
+      let reference = host.views.first { $0.value.accessibilityIdentifier == "reference" }
+      let order = host.accessibleContent(reference?.key).map {
+        ($0 as? UIView)?.accessibilityIdentifier ?? "-"
+      }
+      check(order == ["reference", "park", "map"], "reference order \(order)")
+      let ref = (reference?.value as? UILabel)?.attributedText
+      let expected: [(Int, UIColor)] = [
+        (0, .label), (6, .link), (11, .label), (14, .link),
+        (17, UIColor(red: 170.0 / 255, green: 51.0 / 255, blue: 34.0 / 255, alpha: 1)),
+      ]
+      for (offset, referenceInk) in expected {
+        let ink =
+          ref?.string == "Visit Park or Maps"
+          ? ref?.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? UIColor : nil
+        check(
+          colour(ink, host.traitCollection) == colour(referenceInk, host.traitCollection),
+          "nested link ink at \(offset)")
+      }
+      let guide = host.views.values.first { $0.accessibilityIdentifier == "guide" }
+      let title = (guide as? LinkTextControl)?.label.attributedText
+      let base =
+        title?.string == "Park guide"
+        ? title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor : nil
+      check(
+        colour(base, host.traitCollection) == colour(.link, host.traitCollection),
+        "missing default link colour")
+      let ink =
+        title?.string == "Park guide"
+        ? title?.attribute(.foregroundColor, at: 5, effectiveRange: nil) as? UIColor : nil
+      let rgba = colour(ink, host.traitCollection)?.map { Int(($0 * 255).rounded()) }
+      check(
+        rgba == (stage == 0 ? [170, 51, 34, 255] : [17, 102, 51, 255]),
+        "link title ink \(String(describing: rgba))")
+    #endif
+    // Reproduce the mounted state just after removal of a span's explicit name.
+    if let span = host.views.first(where: { $0.value.accessibilityIdentifier == "span" }) {
+      span.value.accessibilityLabel = "Previous name"
+      host.accessCustom.insert(span.key)
+      host.update(span.key)
+      let elements = host.accessibleContent(nil, forAutomation: true)
+      check(
+        elements.contains { ($0 as? UIView) === span.value }
+          && span.value.accessibilityLabel == "Mount",
+        "obsolete span name \(span.value.accessibilityLabel ?? "")")
+    } else {
+      check(false, "missing span")
+    }
+    for key in ["listOwner", "nestedListOwner"] {
+      let list = host.views.first { $0.value.accessibilityIdentifier == key }
+      let labels = host.accessibleContent(list?.key).compactMap { $0 as? UILabel }.filter {
+        $0 !== list?.value
+      }
+      check(
+        list?.value.isAccessibilityElement == false && labels.count == 2
+          && labels.compactMap { $0.text?.trimmingCharacters(in: .whitespaces) } == [
+            "Park", "guide",
+          ],
+        "missing text inside \(key), found \(labels.count) labels")
+    }
+    let transparent = host.views.first { $0.value.accessibilityIdentifier == "transparent" }
+    let items = host.accessibleContent(transparent?.key)
+    check(
+      items.count == 1 && (items.first as? UIView) === transparent?.value
+        && transparent?.value.accessibilityLabel == "Landmark",
+      "expected one named paragraph through the presentational span, got \(items.count)")
+    let automation = host.accessibleContent(pair.key, forAutomation: true)
+    let words = automation.compactMap { $0 as? UILabel }.filter {
+      $0.accessibilityIdentifier == "word"
+    }
+    check(
+      words.count == 1 && words.first?.text == (stage == 2 ? "peak" : "tree"),
+      "nested word missing from automation")
+    check(label.accessibilityLabel == text, "accessible text \(label.accessibilityLabel ?? "")")
+    for (key, expected) in [
+      ("named", "Mountain"), ("speech", "Park tree"), ("spokenLink", "Park tree"),
+      ("guide", "Park guide"),
+    ] {
+      let view = host.views.values.first { $0.accessibilityIdentifier == key }
+      check(view?.accessibilityLabel == expected, "\(key) label \(view?.accessibilityLabel ?? "")")
+    }
+    if let runs = label.attributedText, runs.string == text {
+      let font = runs.attribute(.font, at: 6, effectiveRange: nil) as? UIFont
+      let expected = UIFont.systemFont(ofSize: 17, weight: stage == 0 ? .semibold : .regular)
+      check(font == expected, "run font \(String(describing: font))")
+      for offset in [0, 6] {
+        let ink = runs.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? UIColor
+        let rgba = colour(ink, host.traitCollection)?.map { Int(($0 * 255).rounded()) }
+        let expected =
+          offset == 0
+          ? [17, 51, 85, 255]
+          : (stage == 0 ? [170, 51, 34, 255] : [17, 102, 51, 255])
+        check(rgba == expected, "run ink \(offset) \(String(describing: rgba))")
+      }
+    } else {
+      check(false, "missing attributed paragraph")
+    }
+    guard stage < 2 else {
+      report()
+      return
+    }
+    paintRevision = snapshot.header.revision
+    stage += 1
+    button("Advance")?.sendActions(for: .touchUpInside)
+    DispatchQueue.main.async { self.next() }
+  }
+  func readWindowPaint(_ host: SessionView) {
+    guard let snapshot = host.snapshot, let window = host.window else {
+      check(false, "window paint did not mount")
+      finish()
+      return
+    }
+    var windowFills: [[String: [Int]]] = []
+    for style in [UIUserInterfaceStyle.light, .dark, .light] {
+      window.overrideUserInterfaceStyle = style
+      if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
+      window.layoutIfNeeded()
+      var fills: [String: [Int]] = [:]
+      for id in snapshot.all {
+        guard let ink = host.layers[id]?.backgroundColor,
+          let rgba = colour(UIColor(cgColor: ink), host.traitCollection)
+        else { continue }
+        fills[snapshot.name(id)] = rgba.map { Int(($0 * 255).rounded()) }
+      }
+      windowFills.append(fills)
+    }
+    writePaint(["fills": windowFills, "refusal": host.failure?.text ?? ""])
+  }
     func readPaintColours(_ host: SessionView) {
         guard let snapshot = host.snapshot else { return }
         let revision = snapshot.header.revision

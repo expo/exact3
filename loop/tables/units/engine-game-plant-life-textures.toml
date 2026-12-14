@@ -1,0 +1,11 @@
+check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-plant-life --test art -- --ignored --exact plant_life_compressed_texture_vram_and_brotli_reading --nocapture"
+builds = "Build the texture reading in the game workspace."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+
+paths = ["game/fixtures/plant-life", "game/asset", "apps/plant-life"]
+
+reason = "Report GPU texture memory and compressed payload sizes for the game's texture profiles."

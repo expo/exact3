@@ -1212,25 +1212,10 @@ fn try_answer_cold_grid_lanes_inner(
     let grid_axis = grid_axis_for(s);
     let stack_axis = 1 - grid_axis;
     let mut repeat = RepeatPlan::default();
-    if let Some(rep) = s.grid_container.auto_repeat[grid_axis].as_ref() {
-        let fixed = if grid_axis == 0 {
-            &s.grid.columns
-        } else {
-            &s.grid.rows
-        };
+    if s.grid_container.auto_repeat[grid_axis].is_some() {
         let mut done = false;
         for _ in 0..8 {
-            if repeat
-                .step(
-                    fixed,
-                    rep,
-                    geom.basis[grid_axis],
-                    geom.limits[grid_axis],
-                    s.gap[grid_axis],
-                    calc,
-                )
-                .ok()?
-            {
+            if repeat.step(s, grid_axis, &geom, calc).ok()? {
                 done = true;
                 break;
             }

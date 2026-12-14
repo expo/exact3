@@ -65,11 +65,6 @@ impl<K: Copy + Ord> Node<K> {
     }
 
     #[inline]
-    fn is_leaf(&self) -> bool {
-        matches!(self.body, Body::Leaf(_))
-    }
-
-    #[inline]
     fn len(&self) -> usize {
         match &self.body {
             Body::Leaf(e) => e.len(),
@@ -341,61 +336,41 @@ impl<K: Copy + Ord> Index<K> {
         self.root.sum(cached, row, &self.work)
     }
 
-    /// Calls `f` with every key of each leaf one directory holds and the
-    /// other does not share: what is shared is skipped as one node. A node is
-    /// shared only with one of its own height, so the taller directory first
-    /// descends alone to the other's height; then both descend together, each
-    /// into the children of the nodes they do not share. Each node read counts
-    /// a visit. Where `unaligned`, a seeded comparison descends both at once.
-    pub fn changes(&self, before: &Self, unaligned: bool, f: &mut dyn FnMut(&K)) {
-        let (mut a, mut b) = (vec![&*self.root], vec![&*before.root]);
-        let (mut ha, mut hb) = (self.depth(), before.depth());
-        self.work.add(Count::PagedSpine, 2);
-        loop {
-            if ha == hb || unaligned {
-                let (x, y) = (a.clone(), b.clone());
-                a.retain(|n| !shared(n, &y));
-                b.retain(|n| !shared(n, &x));
-                if a.iter().chain(&b).all(|n| n.is_leaf()) {
-                    break;
-                }
+    /// Merge both directories in key order. Enter each node at most once
+    /// and skip the rest of a shared subtree as soon as the paths meet.
+    pub fn changes(
+        &self,
+        before: &Self,
+        skip_shared: bool,
+        f: &mut dyn FnMut(Option<K>, Option<K>),
+    ) {
+        if skip_shared && Rc::ptr_eq(&self.root, &before.root) {
+            return;
+        }
+        let (mut a, mut b) = (self.range(None, false), before.range(None, false));
+        let (ha, hb) = (a.depth, b.depth);
+        while let (Some((x, left)), Some((y, right))) = (a.head(), b.head()) {
+            if skip_shared && std::ptr::eq(left, right) {
+                a.pop();
+                b.pop();
+                continue;
             }
-            let (down_a, down_b) = (ha >= hb || unaligned, hb >= ha || unaligned);
-            for (side, height, down) in [(&mut a, &mut ha, down_a), (&mut b, &mut hb, down_b)] {
-                if down {
-                    *side = descend(std::mem::take(side));
-                    *height = height.saturating_sub(1);
-                    self.work.add(Count::PagedSpine, side.len() as u64);
-                }
+            // A branch names its child's least key. On a tie descend the
+            // taller side first so shared nodes meet even after a root split.
+            let order = x.cmp(y).then_with(|| (hb - b.depth).cmp(&(ha - a.depth)));
+            let now = if order.is_gt() { None } else { a.step() };
+            let was = if order.is_lt() { None } else { b.step() };
+            if now.is_some() || was.is_some() {
+                f(now.map(|e| *e.0), was.map(|e| *e.0));
             }
         }
-        for n in a.iter().chain(&b) {
-            if let Body::Leaf(entries) = &n.body {
-                for (key, _) in entries {
-                    f(key);
-                }
-            }
+        for (k, _) in a {
+            f(Some(*k), None);
         }
-    }
-}
-
-/// Whether a node is one of `others`, nodes in key order.
-fn shared<K: Copy + Ord>(n: &Node<K>, others: &[&Node<K>]) -> bool {
-    let first = |n: &Node<K>| n.first_entry_key_opt();
-    let at = others.binary_search_by(|o| first(o).cmp(&first(n)));
-    at.is_ok_and(|i| std::ptr::eq(others[i], n))
-}
-
-/// The nodes one level below each of `nodes`: a leaf's is itself.
-fn descend<K: Copy + Ord>(nodes: Vec<&Node<K>>) -> Vec<&Node<K>> {
-    let mut out = Vec::new();
-    for n in nodes {
-        match &n.body {
-            Body::Leaf(_) => out.push(n),
-            Body::Branch(children) => out.extend(children.iter().map(|(_, c)| &**c)),
+        for (k, _) in b {
+            f(None, Some(*k));
         }
     }
-    out
 }
 
 /// The most nodes on a path from a root to a leaf. A node at a height above
@@ -405,8 +380,8 @@ fn descend<K: Copy + Ord>(nodes: Vec<&Node<K>>) -> Vec<&Node<K>> {
 /// directory 17 deep.
 const DEEPEST: usize = 17;
 
-/// A cursor over a directory's entries in order: the path from the root to
-/// the leaf it reads, each node with the place in it of what it reads next.
+/// The path from the root to the next entry or, between leaves, the next
+/// child. Each parent points at the child below it on the path.
 pub(crate) struct Range<'a, K: Copy + Ord> {
     path: [(&'a Node<K>, usize); DEEPEST],
     /// The nodes on the path; none once every entry is read.
@@ -421,73 +396,82 @@ impl<'a, K: Copy + Ord> Range<'a, K> {
     /// Searches from the root for the least entry at or after `key` (or
     /// strictly after it); with no key, the first.
     fn seek(&mut self, key: Option<&K>, after: bool) {
-        let root = self.path[0].0;
-        self.path[0].1 = root.place(key, after);
-        self.work.add(Count::PagedSpine, 1);
-        self.down(0, key, after);
-        self.settle();
-    }
-
-    /// From the node at `d` on the path, its place set, down to a leaf: each
-    /// node below at the place `key` finds in it, or at its first.
-    fn down(&mut self, mut d: usize, key: Option<&K>, after: bool) {
+        let mut node = self.path[0].0;
+        self.depth = 0;
         loop {
-            let (n, at) = self.path[d];
-            let Body::Branch(children) = &n.body else {
-                break;
-            };
-            let Some((_, c)) = children.get(at) else {
-                break;
-            };
             self.work.add(Count::PagedSpine, 1);
-            d += 1;
-            self.path[d] = (c, c.place(key, after));
-        }
-        self.depth = d + 1;
-    }
-
-    /// Past the end of a leaf, climbs to the nearest node with a child after
-    /// the one below it, and descends to that child's first leaf; or ends.
-    fn settle(&mut self) {
-        let (leaf, at) = self.path[self.depth - 1];
-        if at < leaf.len() {
-            return;
-        }
-        let mut d = self.depth - 1;
-        loop {
-            if d == 0 {
-                self.depth = 0;
+            let at = node.place(key, after);
+            self.path[self.depth] = (node, at);
+            self.depth += 1;
+            if at == node.len() {
+                self.pop();
                 return;
             }
-            d -= 1;
-            let (n, at) = &mut self.path[d];
-            if *at + 1 < n.len() {
-                *at += 1;
-                break;
+            let Body::Branch(children) = &node.body else {
+                return;
+            };
+            node = &children[at].1;
+        }
+    }
+
+    fn head(&self) -> Option<(&'a K, &'a Node<K>)> {
+        let (n, at) = self.path[self.depth.checked_sub(1)?];
+        let key = match &n.body {
+            Body::Leaf(e) => &e[at].0,
+            Body::Branch(c) => &c[at].0,
+        };
+        Some((key, n))
+    }
+
+    fn pop(&mut self) {
+        self.depth -= 1;
+        self.advance();
+    }
+
+    fn advance(&mut self) {
+        while self.depth > 0 {
+            let (n, i) = &mut self.path[self.depth - 1];
+            *i += 1;
+            if *i < n.len() {
+                return;
+            }
+            self.depth -= 1;
+        }
+    }
+
+    /// Enter one child or consume one key. A comparison can skip the child
+    /// before the next step, while an ordinary range continues to the leaf.
+    fn step(&mut self) -> Option<(&'a K, &'a u32)> {
+        let (n, at) = self.path[self.depth - 1];
+        match &n.body {
+            Body::Leaf(e) => {
+                let (key, slot) = &e[at];
+                #[cfg(debug_assertions)]
+                if self.reseek && at + 1 == e.len() {
+                    self.seek(Some(key), true);
+                    return Some((key, slot));
+                }
+                self.advance();
+                Some((key, slot))
+            }
+            Body::Branch(c) => {
+                self.work.add(Count::PagedSpine, 1);
+                self.path[self.depth] = (&c[at].1, 0);
+                self.depth += 1;
+                None
             }
         }
-        self.down(d, None, false);
     }
 }
 
 impl<'a, K: Copy + Ord> Iterator for Range<'a, K> {
     type Item = (&'a K, &'a u32);
     fn next(&mut self) -> Option<Self::Item> {
-        let top = self.depth.checked_sub(1)?;
-        let (leaf, at) = self.path[top];
-        let Body::Leaf(entries) = &leaf.body else {
-            unreachable!("a leaf holds slots")
-        };
-        let (key, slot) = &entries[at];
-        self.path[top].1 = at + 1;
-        #[cfg(debug_assertions)]
-        let reseek = self.reseek;
-        #[cfg(not(debug_assertions))]
-        let reseek = false;
-        match reseek && at + 1 == entries.len() {
-            true => self.seek(Some(key), true),
-            false => self.settle(),
+        while self.depth > 0 {
+            if let Some(entry) = self.step() {
+                return Some(entry);
+            }
         }
-        Some((key, slot))
+        None
     }
 }

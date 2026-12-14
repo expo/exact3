@@ -1,18 +1,11 @@
 import UIKit
 
 extension SessionView {
-  func updateDocumentTitle(
-    whole: Bool,
-    rootsChanged: Bool,
-    reordered: [UInt32],
-    revision: Revision
-  ) {
+  func updateDocumentTitle(contextChanged: Bool, revision: Revision) {
     let metadataChanged = revision.removals.contains { removal in
       [SceneTable.node, .entry, .documenttitle].contains { $0.rawValue == removal.table }
     }
-    if whole || rootsChanged || !reordered.isEmpty || !revision.entries.isEmpty
-      || !revision.titles.isEmpty || metadataChanged
-    {
+    if contextChanged || !revision.entries.isEmpty || !revision.titles.isEmpty || metadataChanged {
       presentDocumentTitle()
     }
   }

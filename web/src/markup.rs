@@ -131,10 +131,23 @@ pub(crate) fn content(plan: &Plan, site: usize) -> Result<Option<Content>, Strin
     let Some(text) = text_binding(plan, NodesId(site as u32))? else {
         return Ok(None);
     };
-    let Expr::Text(source) = crate::lowering::lower(plan, text.expr)?.value else {
+    let Some(source) = fixed_text(plan, text.expr)? else {
         return Err("markup needs constant text; lower its reader pieces before publishing".into());
     };
     parse(&source).map(Some)
+}
+
+fn fixed_text(plan: &Plan, code: exact_plan::Code) -> Result<Option<String>, String> {
+    match crate::lowering::lower(plan, code) {
+        Ok(crate::lowering::Body {
+            value: Expr::Text(text),
+            ..
+        }) => Ok(Some(text)),
+        result => match crate::bindings::fixed_value(plan, code) {
+            Some(value) => Ok(value.as_str().map(str::to_owned)),
+            None => result.map(|_| None),
+        },
+    }
 }
 
 /// Parse settled Markdown text directly on a non-live (`!live`) static document (`LLP 1235` D4).

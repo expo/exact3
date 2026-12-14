@@ -193,9 +193,35 @@ pub struct Routes<'a> {
     index: Arc<RouteIndex<'a>>,
 }
 
+/// The decoded segments admitted by a statically enumerated route (LLP 1235 D2).
+#[derive(Clone, Debug)]
+pub struct StaticPages(Arc<[String]>);
+
+impl StaticPages {
+    pub fn new(mut values: Vec<String>) -> Self {
+        values.sort_unstable();
+        Self(values.into())
+    }
+
+    pub(crate) fn contains(&self, segment: &str) -> bool {
+        self.0.binary_search_by(|s| s.as_str().cmp(segment)).is_ok()
+    }
+
+    fn accepts(&self, pattern: &str, segments: &[&str]) -> bool {
+        parts(pattern)
+            .zip(segments)
+            .all(|(part, value)| !part.starts_with(':') || self.contains(value))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 #[derive(Debug, Default)]
 struct RouteIndex<'a> {
     names: BTreeMap<&'a str, usize>,
+    pages: BTreeMap<&'a str, StaticPages>,
     patterns: Vec<PatternNode<'a>>,
     #[cfg(debug_assertions)]
     validation_visits: usize,
@@ -356,16 +382,35 @@ impl<'a> RouteIndex<'a> {
 
     fn find(&self, rows: &[Route<'a>], parts: &[&str], mut visit: impl FnMut()) -> Option<usize> {
         let mut pending = vec![(0, 0)];
+        let mut matched: Option<usize> = None;
         let mut fallback: Option<usize> = None;
         while let Some((id, depth)) = pending.pop() {
             visit();
             let node = &self.patterns[id];
             let Some(&part) = parts.get(depth) else {
                 for &idx in &node.rows {
-                    if row_path_captures_match(&rows[idx], parts) {
-                        return Some(idx);
+                    let row = &rows[idx];
+                    if let Some(pages) = self.pages.get(row.name) {
+                        if !pages.accepts(row.pattern, parts) {
+                            // A malformed capture still gets its ordinary decoding diagnostic.
+                            if crate::model::parts(row.pattern).zip(parts).any(
+                                |(pattern, value)| {
+                                    pattern.starts_with(':') && !valid_path_text(value)
+                                },
+                            ) {
+                                fallback.get_or_insert(idx);
+                            }
+                            continue;
+                        }
                     }
-                    fallback.get_or_insert(idx);
+                    if row_path_captures_match(row, parts) {
+                        if self.pages.is_empty() {
+                            return Some(idx);
+                        }
+                        matched = Some(matched.map_or(idx, |earlier| earlier.min(idx)));
+                    } else {
+                        fallback.get_or_insert(idx);
+                    }
                 }
                 continue;
             };
@@ -380,8 +425,12 @@ impl<'a> RouteIndex<'a> {
                 }
             }
         }
-        fallback
+        matched.or(fallback)
     }
+}
+
+fn valid_path_text(value: &str) -> bool {
+    !value.is_empty() && value != "." && value != ".." && !value.contains(['/', '\\'])
 }
 
 fn row_path_captures_match(row: &Route<'_>, segments: &[&str]) -> bool {
@@ -393,9 +442,7 @@ fn row_path_captures_match(row: &Route<'_>, segments: &[&str]) -> bool {
             return false;
         };
         match p.kind {
-            Kind::Text => {
-                !seg.is_empty() && *seg != "." && *seg != ".." && !seg.contains(['/', '\\'])
-            }
+            Kind::Text => valid_path_text(seg),
             Kind::Uint => {
                 !seg.is_empty()
                     && seg.bytes().all(|b| b.is_ascii_digit())
@@ -466,7 +513,20 @@ fn literal_matches_kind(lit: &str, kind: Kind<'_>) -> bool {
     }
 }
 
-fn segment_overlaps(a: &Route<'_>, sx: &str, b: &Route<'_>, sy: &str) -> bool {
+/// A route's path and parameter types, independent of its tab and parent.
+#[derive(Clone, Copy)]
+pub struct PathPattern<'a> {
+    pub name: &'a str,
+    pub pattern: &'a str,
+    pub params: &'a [Param<'a>],
+}
+
+/// Check disjointness of declared open URL patterns in source order.
+pub fn check_path_patterns(rows: &[PathPattern<'_>]) -> Result<(), Refusal> {
+    index_patterns(rows, |row| *row, |_| true, |_, _, _| {})
+}
+
+fn segment_overlaps(a: PathPattern<'_>, sx: &str, b: PathPattern<'_>, sy: &str) -> bool {
     match (sx.strip_prefix(':'), sy.strip_prefix(':')) {
         (None, None) => sx == sy,
         (Some(name), None) => a
@@ -489,6 +549,91 @@ fn segment_overlaps(a: &Route<'_>, sx: &str, b: &Route<'_>, sy: &str) -> bool {
     }
 }
 
+fn invalid_table(name: &str) -> Refusal {
+    refuse(
+        Reason::Table,
+        name,
+        "declare unique, disjoint routes with valid typed parents and placements",
+    )
+}
+
+fn check_static_paths(
+    rows: &[Route<'_>],
+    pages: &BTreeMap<&str, StaticPages>,
+) -> Result<(), Refusal> {
+    if pages.is_empty() {
+        return Ok(());
+    }
+    let mut claimed = BTreeSet::new();
+    for row in rows {
+        let mut path: Vec<_> = parts(row.pattern).collect();
+        if let Some(domain) = pages.get(row.name) {
+            let mut captures = path.iter().enumerate().filter(|(_, s)| s.starts_with(':'));
+            let Some((pos, _)) = captures.next() else {
+                return Err(invalid_table(row.name));
+            };
+            if captures.next().is_some() {
+                return Err(invalid_table(row.name));
+            }
+            for slug in domain.0.iter() {
+                path[pos] = slug;
+                if !claimed.insert(path.clone()) {
+                    return Err(invalid_table(row.name));
+                }
+            }
+        } else if !path.iter().any(|s| s.starts_with(':')) && !claimed.insert(path) {
+            return Err(invalid_table(row.name));
+        }
+    }
+    Ok(())
+}
+
+fn index_patterns<'a, T>(
+    rows: &'a [T],
+    pattern_of: impl Fn(&'a T) -> PathPattern<'a>,
+    open: impl Fn(&T) -> bool,
+    mut accepted: impl FnMut(usize, &[&'a str], usize),
+) -> Result<(), Refusal> {
+    let has_typed_params = rows
+        .iter()
+        .any(|r| pattern_of(r).params.iter().any(|p| p.kind != Kind::Text));
+    let mut shapes = Shapes::default();
+    for (i, item) in rows.iter().enumerate() {
+        let row = pattern_of(item);
+        if !row.pattern.starts_with('/') {
+            return Err(invalid_table(row.name));
+        }
+        let pattern = parts(row.pattern).collect::<Vec<_>>();
+        #[allow(unused_mut)]
+        let mut visits = 0;
+        let visit = || {
+            #[cfg(debug_assertions)]
+            {
+                visits += 1;
+            }
+        };
+        if open(item) && overlaps(&mut shapes, &pattern, visit) {
+            let truly_overlaps = !has_typed_params
+                || rows[..i].iter().filter(|b| open(b)).any(|b| {
+                    let b = pattern_of(b);
+                    let y: Vec<_> = parts(b.pattern).collect();
+                    pattern.len() == y.len()
+                        && pattern
+                            .iter()
+                            .zip(&y)
+                            .all(|(sx, sy)| segment_overlaps(row, sx, b, sy))
+                });
+            if truly_overlaps {
+                return Err(invalid_table(row.name));
+            }
+            let shape: Shape = pattern.iter().map(|part| !part.starts_with(':')).collect();
+            let _ = insert(&mut shapes, &pattern, shape, || {});
+        }
+        accepted(i, &pattern, visits);
+    }
+    Ok(())
+}
+
 pub(crate) fn parts(pattern: &str) -> impl Iterator<Item = &str> {
     pattern[1..].split('/').filter(move |_| pattern != "/")
 }
@@ -497,14 +642,42 @@ impl<'a> Routes<'a> {
         Self::checked(rows, RouteIndex::default())
     }
 
+    /// Build a table with finite domains for the named single-capture routes.
+    pub fn with_static_pages(
+        rows: &'a [Route<'a>],
+        pages: impl IntoIterator<Item = (&'a str, StaticPages)>,
+    ) -> Result<Self, Refusal> {
+        Self::checked(
+            rows,
+            RouteIndex {
+                pages: pages.into_iter().collect(),
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(crate) fn static_pages(&self, name: &str) -> Option<&StaticPages> {
+        self.index.pages.get(name)
+    }
+
     /// A table whose path lookups count the index nodes they visit, for development
     /// measurements. Ordinary tables do no counting.
     #[doc(hidden)]
     #[cfg(debug_assertions)]
     pub fn observed(rows: &'a [Route<'a>]) -> Result<Self, Refusal> {
+        Self::observed_with_static_pages(rows, [])
+    }
+
+    #[doc(hidden)]
+    #[cfg(debug_assertions)]
+    pub fn observed_with_static_pages(
+        rows: &'a [Route<'a>],
+        pages: impl IntoIterator<Item = (&'a str, StaticPages)>,
+    ) -> Result<Self, Refusal> {
         Self::checked(
             rows,
             RouteIndex {
+                pages: pages.into_iter().collect(),
                 lookup_visits: Some(Default::default()),
                 ..Default::default()
             },
@@ -519,24 +692,17 @@ impl<'a> Routes<'a> {
             rows,
             index: Arc::new(index),
         };
-        let bad = |s| {
-            refuse(
-                Reason::Table,
-                s,
-                "declare unique, disjoint routes with valid typed parents and placements",
-            )
-        };
         for (i, row) in rows.iter().enumerate() {
             if !contract_identifier(row.name)
                 || table.index.names.get(row.name) != Some(&i)
                 || !row.pattern.starts_with('/')
             {
-                return Err(bad(row.name));
+                return Err(invalid_table(row.name));
             }
             let mut params = BTreeSet::new();
             for p in row.params {
                 if p.name.is_empty() || !params.insert(p.name) {
-                    return Err(bad(row.name));
+                    return Err(invalid_table(row.name));
                 }
             }
             let mut captures = BTreeSet::new();
@@ -550,10 +716,10 @@ impl<'a> Routes<'a> {
                         || !captures.insert(name)
                         || !row.params.iter().any(|p| p.name == name && p.required)
                     {
-                        return Err(bad(row.name));
+                        return Err(invalid_table(row.name));
                     }
                 } else if !identifier(segment) {
-                    return Err(bad(row.name));
+                    return Err(invalid_table(row.name));
                 }
             }
             for p in row.params {
@@ -564,7 +730,7 @@ impl<'a> Routes<'a> {
                             .enumerate()
                             .any(|(i, v)| v.is_empty() || variants[..i].contains(v))
                     {
-                        return Err(bad(row.name));
+                        return Err(invalid_table(row.name));
                     }
                 }
             }
@@ -573,36 +739,36 @@ impl<'a> Routes<'a> {
                 .iter()
                 .any(|p| p.name.starts_with('_') && !captures.contains(p.name))
             {
-                return Err(bad(row.name));
+                return Err(invalid_table(row.name));
             }
             if row.places.is_empty() {
-                return Err(bad(row.name));
+                return Err(invalid_table(row.name));
             }
             for (i, place) in row.places.iter().enumerate() {
                 if row.places[..i].contains(place) {
-                    return Err(bad(row.name));
+                    return Err(invalid_table(row.name));
                 }
                 if let Place::Outlet(name) = place {
                     if !identifier(name) {
-                        return Err(bad(row.name));
+                        return Err(invalid_table(row.name));
                     }
                 }
             }
             for (i, name) in row.outlets.iter().enumerate() {
                 if !identifier(name) || row.outlets[..i].contains(name) {
-                    return Err(bad(row.name));
+                    return Err(invalid_table(row.name));
                 }
             }
             for context in row.contexts {
                 if !table.row(context)?.places.contains(&Place::Context) {
-                    return Err(bad(row.name));
+                    return Err(invalid_table(row.name));
                 }
             }
             if let Some(context) = row.default_context {
                 if !row.contexts.contains(&context)
                     || table.destination(context, BTreeMap::new()).is_err()
                 {
-                    return Err(bad(row.name));
+                    return Err(invalid_table(row.name));
                 }
             }
             let mut ancestor = row;
@@ -610,7 +776,7 @@ impl<'a> Routes<'a> {
             while let Some(parent) = ancestor.parent {
                 ancestor = table.row(parent)?;
                 if !seen.insert(parent) || !ancestor.places.contains(&Place::Main) {
-                    return Err(bad(row.name));
+                    return Err(invalid_table(row.name));
                 }
                 for p in ancestor.params.iter().filter(|p| p.required) {
                     if !row
@@ -618,49 +784,32 @@ impl<'a> Routes<'a> {
                         .iter()
                         .any(|q| q.name == p.name && q.kind == p.kind && q.required)
                     {
-                        return Err(bad(row.name));
+                        return Err(invalid_table(row.name));
                     }
                 }
             }
         }
         let index = Arc::get_mut(&mut table.index).unwrap();
         index.patterns.push(PatternNode::default());
-        let has_typed_params = rows
-            .iter()
-            .any(|r| r.params.iter().any(|p| p.kind != Kind::Text));
-        let mut shapes = Shapes::default();
-        for (i, row) in rows.iter().enumerate() {
-            let pattern = parts(row.pattern).collect::<Vec<_>>();
-            #[cfg(debug_assertions)]
-            let mut visits = 0;
-            let visit = || {
+        let pages = core::mem::take(&mut index.pages);
+        check_static_paths(rows, &pages)?;
+        index_patterns(
+            rows,
+            |row| PathPattern {
+                name: row.name,
+                pattern: row.pattern,
+                params: row.params,
+            },
+            |r| !pages.contains_key(r.name),
+            |i, pattern, _visits| {
                 #[cfg(debug_assertions)]
                 {
-                    visits += 1;
+                    index.validation_visits += _visits;
                 }
-            };
-            if overlaps(&mut shapes, &pattern, visit) {
-                let truly_overlaps = !has_typed_params
-                    || rows[..i].iter().any(|b| {
-                        let y: Vec<_> = parts(b.pattern).collect();
-                        pattern.len() == y.len()
-                            && pattern
-                                .iter()
-                                .zip(&y)
-                                .all(|(sx, sy)| segment_overlaps(row, sx, b, sy))
-                    });
-                if truly_overlaps {
-                    return Err(bad(row.name));
-                }
-                let shape: Shape = pattern.iter().map(|part| !part.starts_with(':')).collect();
-                let _ = insert(&mut shapes, &pattern, shape, || {});
-            }
-            #[cfg(debug_assertions)]
-            {
-                index.validation_visits += visits;
-            }
-            index.insert(&pattern, i);
-        }
+                index.insert(pattern, i);
+            },
+        )?;
+        index.pages = pages;
         Ok(table)
     }
 
@@ -749,7 +898,7 @@ impl<'a> Routes<'a> {
             }
             if let Parameter::Text(s) = value {
                 if parts(row.pattern).any(|s| s.strip_prefix(':') == Some(name))
-                    && (s.is_empty() || s == "." || s == ".." || s.contains(['/', '\\']))
+                    && !valid_path_text(s)
                 {
                     return Err(refuse(
                         Reason::Type,
@@ -766,6 +915,20 @@ impl<'a> Routes<'a> {
                     p.name,
                     "supply the required typed parameter",
                 ));
+            }
+        }
+        if let Some(pages) = self.static_pages(row.name) {
+            for capture in parts(row.pattern).filter_map(|s| s.strip_prefix(':')) {
+                if !params
+                    .get(capture)
+                    .is_some_and(|v| pages.contains(&v.spelling()))
+                {
+                    return Err(refuse(
+                        Reason::UnknownRoute,
+                        row.name,
+                        "use a declared static page",
+                    ));
+                }
             }
         }
         Ok(Destination {

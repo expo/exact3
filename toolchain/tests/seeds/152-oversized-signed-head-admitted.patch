@@ -3,8 +3,12 @@
 # expect: ('toolchain.head-invalid'
 --- a/toolchain/src/fetch.rs
 +++ b/toolchain/src/fetch.rs
-@@ -73,3 +73,3 @@
-                 path,
+@@ -70,7 +70,7 @@
+             }),
+             Self::Url(url) => url.get(
+                 HEAD_FILE,
 -                HEAD_LIMIT,
 +                HEAD_LIMIT + 1,
                  "head",
+                 unavailable,
+                 "toolchain.head-invalid",

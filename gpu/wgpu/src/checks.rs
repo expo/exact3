@@ -152,6 +152,89 @@ fn rollback_acceptance(leak: bool) -> bool {
 fn backend_objects_drop_on_refusal() {
     assert!(rollback_acceptance(false));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn seeded_shader_messages_keep_errors_without_inventing_coordinates() {
+    use wgpu::CompilationMessageType::{Error, Warning};
+    let at = wgpu::SourceLocation {
+        line_number: 1,
+        line_position: 1,
+        offset: 0,
+        length: 2,
+    };
+    let message = |message_type, message: &str, location| wgpu::CompilationMessage {
+        message_type,
+        message: message.to_owned(),
+        location,
+    };
+    let explain = |messages| {
+        execute::diagnostic(4, "é", wgpu::CompilationInfo { messages }, &|_| {
+            Some(("rain", 1))
+        })
+    };
+    let warning = message(Warning, "unused binding", Some(at));
+    assert!(explain(vec![warning.clone(), message(Error, " ", None)]).is_none());
+    for location in [
+        None,
+        Some(wgpu::SourceLocation {
+            offset: 1,
+            length: 0,
+            ..at
+        }),
+        Some(wgpu::SourceLocation { length: 1, ..at }),
+        Some(wgpu::SourceLocation {
+            length: u32::MAX,
+            ..at
+        }),
+        Some(wgpu::SourceLocation {
+            line_number: 0,
+            ..at
+        }),
+        Some(wgpu::SourceLocation {
+            line_position: 2,
+            ..at
+        }),
+    ] {
+        let reason = explain(vec![warning.clone(), message(Error, "bad type", location)]).unwrap();
+        assert!(reason.contains("rain: bad type"), "{reason}");
+        assert!(!reason.contains('é'), "{reason}");
+    }
+    let generated = explain(vec![message(Error, "bad prelude", Some(at))]).unwrap();
+    assert!(
+        generated.contains("module 4:1:1: bad prelude"),
+        "{generated}"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shader_excerpt_keeps_the_error_on_a_long_unicode_line() {
+    let prefix = "水".repeat(200);
+    let source = format!(
+        "generated\r\n{prefix}let cast = true;\t// \x1b{}\r\nnext",
+        "z".repeat(200)
+    );
+    let info = wgpu::CompilationInfo {
+        messages: vec![wgpu::CompilationMessage {
+            message_type: wgpu::CompilationMessageType::Error,
+            message: "reserved name".into(),
+            location: Some(wgpu::SourceLocation {
+                offset: source.find("cast").unwrap() as u32,
+                length: 4,
+                line_number: 2,
+                line_position: prefix.len() as u32 + 5,
+            }),
+        }],
+    };
+    let reason = execute::diagnostic(3, &source, info, &|_| Some(("ink", 1))).unwrap();
+    assert!(reason.contains("ink:1:205: reserved name"), "{reason}");
+    assert!(reason.contains(r"let cast = true;\t// \u{1b}"), "{reason}");
+    assert_eq!(reason.matches('…').count(), 2);
+    assert!(!reason.contains(['\n', '\r', '\x1b']));
+    assert!(!reason.contains("generated") && !reason.contains("next"));
+}
+
 #[test]
 fn seeded_refusal_commits_created_objects() {
     assert!(!rollback_acceptance(true));

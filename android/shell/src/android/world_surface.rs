@@ -1,8 +1,7 @@
 //! JNI bridge for `dev/exact/shell/ExactWorldSurface`, embedding a Vulkan
 //! `SurfaceView` inside an existing Android Activity alongside a Contract HUD
 //! (`LLP 1221.000` D4.3). Reuses the shared surface/lifecycle/input adapters
-//! from `android.rs` and adds only `nativeOpen` (with `onNativeRecord`) and
-//! `nativePostMessage`.
+//! from `android.rs` and registers the world-only callbacks here.
 
 use super::{Activity, Boot, Product};
 use crate::post::{
@@ -280,6 +279,14 @@ unsafe extern "system" fn world_generic_motion<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+entry!(world_pad_removed(_env, activity, device: jint) -> () {
+    activity.surface.main.input(crate::Input::PadRemoved {
+        device,
+        at_ns: crate::monotonic_ns(),
+    });
+    Ok(())
+});
+
 pub(super) unsafe fn register_world_surface<P: Product>(
     vm: &JavaVM,
     shared: &[NativeMethod<'_>],
@@ -307,6 +314,11 @@ pub(super) unsafe fn register_world_surface<P: Product>(
                 jni_str!("nativeKey"),
                 jni_str!("(JLandroid/view/KeyEvent;)Z"),
                 world_key::<P> as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativePadRemoved"),
+                jni_str!("(JI)V"),
+                world_pad_removed as *mut c_void,
             ),
             NativeMethod::from_raw_parts(
                 jni_str!("nativeGenericMotion"),

@@ -89,6 +89,7 @@ members = [
     "host/macos",
     "host/terminal",
     "host/tui-stub",
+    "host/windows",
     "web/motion",
     "js/admit",
     "js/api",

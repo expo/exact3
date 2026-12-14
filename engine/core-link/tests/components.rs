@@ -50,6 +50,17 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
         "0-def typed route must not link component execution"
     );
 
+    let decoder = exact_core_plan::Links {
+        property_mask: mask,
+        data: None,
+        ..exact_core_link::DYNAMIC
+    };
+    assert_eq!(decoder.selection() & exact_core_plan::SCHEDULED, 0);
+    assert_eq!(
+        decoder.admitted_tables_mask(),
+        table_id::BASE_MASK | table_id::COMPONENT_MASK | table_id::FRAMES_MASK
+    );
+
     // 3. Compiled-once component plan: native Core execution matches inline expansion.
     let make_src = |uses: usize| {
         let mut s = String::from(

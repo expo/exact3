@@ -154,7 +154,13 @@ component Home
                 presentation: Presentation::Column,
             })
             .collect();
-        let table = Routes::new(&rows).unwrap();
+        let pages = plan.routes.iter().filter_map(|r| {
+            Some((
+                plan.str(r.name),
+                exact_location::StaticPages::new(plan.route_static_pages(r)?),
+            ))
+        });
+        let table = Routes::with_static_pages(&rows, pages).unwrap();
         let mut interim = engine(&plan);
         let mut interim_turns = interim.turns(0).len() as u64;
         for row in &rows {

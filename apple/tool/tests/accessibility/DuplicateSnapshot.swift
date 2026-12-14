@@ -15,6 +15,10 @@ final class Observe: XCTestCase {
     defer { app.terminate() }
 
     let rows = collect(try app.snapshot())
+    let page = rows.filter { $0.node.identifier == "catalogue-page" }
+    XCTAssertEqual(page.count, 1)
+    let inset = app.descendants(matching: .any)["catalogue-inset"].firstMatch
+    XCTAssertTrue(inset.exists && inset.isHittable)
     let paths = Dictionary(
       uniqueKeysWithValues: (0..<6).map { ("filter-\($0)", "filter-scroll") }
         + (0..<3).flatMap { strip in (0..<4).map { ("card-\(strip)-\($0)", "strip-\(strip)") } })
@@ -23,6 +27,9 @@ final class Observe: XCTestCase {
     let button = nested.buttons["filter-0"].firstMatch
     let textHittable = text.exists && text.isHittable
     let buttonHittable = button.exists && button.isHittable
+    if let frame = page.first?.node.frame, button.exists {
+      XCTAssertTrue(frame.contains(CGPoint(x: button.frame.midX, y: button.frame.midY)))
+    }
     let titleCount = rows.filter {
       $0.node.identifier == "filter-0" && $0.node.elementType == .button
     }.flatMap { $0.node.children }.filter {
@@ -53,6 +60,12 @@ final class Observe: XCTestCase {
         .map(\.scrolls)
       XCTAssertEqual(copies, [[]], "\(id) is published once, outside every scroll view")
     }
+    button.tap()
+    let all = app.descendants(matching: .any)
+    XCTAssertTrue(all["updated-page"].firstMatch.waitForExistence(timeout: 3))
+    XCTAssertFalse(all["catalogue-page"].firstMatch.exists)
+    XCTAssertFalse(inset.exists)
+    XCTAssertTrue(nested.buttons["filter-5"].firstMatch.isHittable)
   }
 
   private struct Entry: Hashable, CustomStringConvertible {
@@ -105,7 +118,7 @@ final class Observe: XCTestCase {
       Entry(.staticText, "filter-heading", "Filters"),
       Entry(.staticText, "", "Limited quantity"),
       Entry(.staticText, "", "Five dollars"),
-      Entry(.other, "4", "Choices"),
+      Entry(.other, "fixture-choices", "Choices"),
     ]
     entries += (1...4).map { Entry(.button, "radio-\($0)", "Item \($0)") }
     entries += (0..<6).map { Entry(.button, "filter-\($0)", "Filter \($0)") }

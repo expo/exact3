@@ -1,0 +1,12 @@
+type Preferences = {
+  prefersReducedMotion: bool,
+}
+style Action:
+  transition="background-color 110ms linear"
+  when env.reducedMotion:
+    transition="none"
+component App:
+  resource preferences = exactViewport() as shape Preferences
+  view:
+    view style=Action testId="action":
+      text (preferences.prefersReducedMotion ? "Still" : "Moving") testId="preference"

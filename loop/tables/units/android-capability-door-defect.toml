@@ -1,0 +1,13 @@
+check = "cargo test -p exact-android --test apps -- capability_door:: --nocapture"
+hourly_seconds = 3.0
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+platform = "linux"
+
+package = "exact-android"
+
+paths = ["android/hybrid", "apps/notes"]
+
+reason = "On the Android Notes session, reject stale publication tickets, retired HTTP replies and refused presses. Check that the scene and outgoing requests stay unchanged."

@@ -1,0 +1,10 @@
+check = "cargo test --release -p exact-core-engine --test row_pairs -- --ignored --exact bench_row_pairs_overhead_scroll_and_swap --nocapture"
+
+gate = false
+daily = true
+platform = "linux"
+
+package = "exact-core-engine"
+paths = ["engine/core-engine", "scene"]
+
+reason = "Measure row replacement overhead on scrolls and full swaps and check that both produce replacement pairs."

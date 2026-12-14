@@ -41,6 +41,188 @@ fn resource_used_by_later_node_names_its_declaration() {
 }
 
 #[test]
+fn refused_commands_point_to_each_authored_call_in_shared_and_inlined_bodies() {
+    let source = r#"component App:
+  action copyPair:
+    copyText("x")
+    copyText("x")
+  action run:
+    copyPair()
+  action first:
+    copyText("x")
+  action second:
+    copyText("x")
+  view:
+    column:
+      button "Pair" press=run
+      button "First" press=first
+      button "Second" press=second
+"#;
+    let (_temp, request) = fixture(source);
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
+    let mut ranges = result
+        .findings
+        .iter()
+        .map(|finding| {
+            assert!(finding.message.contains("copyText"), "{finding:?}");
+            let range = finding.range.as_ref().unwrap();
+            (range.start, &source[range.start..range.end])
+        })
+        .collect::<Vec<_>>();
+    ranges.sort_unstable();
+    assert_eq!(ranges, source.match_indices("copyText").collect::<Vec<_>>());
+}
+
+#[test]
+fn copy_text_uses_the_granted_clipboard_writer_only_when_reachable() {
+    use exact_pkg_clipboard::PACKAGE_ID;
+
+    let source = r#"app App uses [clipboard]
+component App:
+  state title = "Tea"
+  action copy:
+    copyText(title)
+  view:
+    button "Copy" press=copy
+"#;
+    let (_temp, request) = fixture(source);
+    let manifest = request.app.join("app.json");
+    let grant = |name| {
+        serde_json::json!({
+            "app":{"id":"dev.exact.copy","name":"Copy"}, "grants":[name]
+        })
+        .to_string()
+    };
+    std::fs::write(&manifest, grant("clipboard.read")).unwrap();
+    let denial = refused(&request, "copyText");
+    assert!(denial.message.contains("clipboard.write"));
+    assert!(denial.range.is_some());
+
+    std::fs::write(&manifest, grant("clipboard.write")).unwrap();
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    assert!(request
+        .out
+        .join("exact-pkg/clipboard/clipboard.mjs")
+        .is_file());
+    assert!(request.out.join("exact-modules.mjs").is_file());
+
+    let shared_source = format!(
+        "use writeText from \"{PACKAGE_ID}\"\n{}",
+        source
+            .replace("[clipboard]", "[clipboard, writeText]")
+            .replace(
+                "copyText(title)",
+                "copyText(title)\n    writeText(text=title)"
+            )
+    );
+    let (_shared, shared) = fixture(&shared_source);
+    let mut declared: serde_json::Value = serde_json::from_str(&grant("clipboard.write")).unwrap();
+    declared["packages"] = serde_json::json!([PACKAGE_ID]);
+    std::fs::write(shared.app.join("app.json"), declared.to_string()).unwrap();
+    let result = build(&shared);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
+    assert_eq!(
+        html.matches("import(\"./exact-pkg/clipboard/clipboard.mjs\")")
+            .count(),
+        1
+    );
+    assert_eq!(
+        html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
+            .count(),
+        2
+    );
+
+    let (_quiet, quiet) = fixture(&source.replace("button \"Copy\" press=copy", "text title"));
+    std::fs::write(quiet.app.join("app.json"), grant("clipboard.write")).unwrap();
+    let result = build(&quiet);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    assert!(!quiet.out.join("exact-pkg").exists());
+    assert!(!quiet.out.join("exact-modules.mjs").exists());
+}
+
+#[test]
+fn sending_to_an_http_source_named_copy_text_keeps_the_declared_destination() {
+    let (_temp, req) = fixture(
+        r#"source copyText(value: string) -> bool:
+  url "https://publication.example/saved/{value}"
+  method "POST"
+component App:
+  mutation saved as shape bool
+  action copy:
+    copyText("clip")
+  action save:
+    send saved = copyText("outbox")
+  view:
+    column:
+      button "Copy" press=copy
+      button "Save" press=save
+"#,
+    );
+    std::fs::write(
+        req.app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.copy","name":"Copy"},"grants":["clipboard.write"]}"#,
+    )
+    .unwrap();
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    assert!(html.contains(r#"send(0,0,["outbox"])"#));
+    assert!(html.contains(r#""writeText",[{text:"clip"}]"#));
+}
+
+#[test]
+fn refused_web_styles_point_to_each_attribute_across_components() {
+    let entry = r#"use Other from "./other.contract"
+component App:
+  view:
+    column:
+      text "Café" testId="first" -exact-press-opacity=0.5 -exact-layout-transition="500ms ease-in-out"
+      Other()
+"#;
+    let other = r#"component Other:
+  view:
+    text "Imported" -exact-press-opacity=0.5
+"#;
+    let (_temp, mut request) = fixture(entry);
+    std::fs::write(request.app.join("other.contract"), other).unwrap();
+    for development in [false, true] {
+        request.development = development;
+        let result = build(&request);
+        assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
+        let mut actual = Vec::new();
+        for finding in &result.findings {
+            assert_eq!(finding.id, "web.static-required", "{finding:?}");
+            let range = finding.range.as_ref().unwrap();
+            let file = range.file.strip_prefix("app/").unwrap();
+            let source = match file {
+                "app.contract" => entry,
+                "other.contract" => other,
+                _ => panic!("unexpected refusal source {file}"),
+            };
+            let name = &source[range.start..range.end];
+            assert!(
+                finding.actual.as_ref().unwrap().contains(name),
+                "{finding:?}"
+            );
+            actual.push((file, name));
+        }
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [
+                ("app.contract", "-exact-layout-transition"),
+                ("app.contract", "-exact-press-opacity"),
+                ("other.contract", "-exact-press-opacity"),
+            ]
+        );
+        assert!(!request.out.exists());
+    }
+}
+
+#[test]
 fn timer_without_handlers_does_not_borrow_a_text_range() {
     let source = "component App\n  action tick\n    let done = true\n  task clock mount\n    after(1000, tick, wait=frame)\n  view\n    text \"Static\"\n";
     let (_temp, request) = fixture(source);
@@ -136,7 +318,8 @@ fn authored_notfound_with_unsupported_view_is_refused() {
     request.development = false;
     let d = refused(&request, "press_scale");
     assert!(d.message.contains("notfound"), "{d:?}");
-    assert_eq!(d.range.unwrap().line, 8);
+    let range = d.range.unwrap();
+    assert_eq!(&source[range.start..range.end], "scale");
 }
 
 #[test]
@@ -194,6 +377,35 @@ fn repeated_binding_without_a_repeated_handler_is_refused() {
     assert_eq!(result.verdict, Verdict::Findings);
     assert_eq!(result.findings[0].id, "web.repeated-active-site");
     assert_eq!(result.findings[0].range.as_ref().unwrap().line, 10);
+}
+
+#[test]
+fn regions_reading_local_state_choose_their_publication() {
+    let source = r#"component App:
+  state rows = [1, 2]
+  derive entries = rows
+  view:
+    column:
+      for item in entries key=item:
+        text "Entry"
+"#;
+    let (_temp, mut request) = fixture(source);
+    request.development = false;
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert_eq!(html.matches(">Entry</div>").count(), 2);
+    assert!(!html.contains("<script"));
+
+    let source = source
+        .replace("  view:", "  action clear:\n    rows = []\n  view:")
+        .replace(
+            "    column:",
+            "    column:\n      button \"Clear\" press=clear",
+        );
+    let (_temp, request) = fixture(&source);
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
 }
 
 #[test]

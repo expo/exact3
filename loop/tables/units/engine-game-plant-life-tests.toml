@@ -5,7 +5,7 @@ readings_ms = [4810, 4819, 4718, 4740, 4934]
 
 gate = true
 
-paths = ["game/fixtures/plant-life"]
+paths = ["game/fixtures/plant-life", "game/session/tests/alloc/counter.rs"]
 
 reason = "Every rule of the garden's play as the game it was ported from states it, a garden brought forward equal to one played through, commands that refuse without changing anything, and work at rest that follows what changed block changes to the largest game the engine carries."
 

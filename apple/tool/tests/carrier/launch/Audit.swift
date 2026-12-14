@@ -1,7 +1,7 @@
 import ExactTransport
 import UIKit
 
-func readLaunchAudit(_ view: SessionView) {
+@MainActor func readLaunchAudit(_ view: SessionView) {
   guard CommandLine.arguments.contains("--launch-audit"),
     let session = view.session
   else { return }
@@ -24,7 +24,7 @@ private final class DiscardedTransport {
   weak var client: URLSession?
 }
 
-private func auditDiscardedTransport() {
+@MainActor private func auditDiscardedTransport() {
   let screen = ScreenController()
   prepareAppTransport(screen)
   let carrier = screen.launchTransports[0].carrier

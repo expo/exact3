@@ -240,6 +240,16 @@ pub(crate) fn runtime(plan: &Plan, bindings: String) -> Result<String, String> {
     } else {
         helper
     };
+    // Window stubs have no leaf bindings. Only their mounted rows do.
+    let helper = if !plan.resource_pages.is_empty() && crate::list_window::enabled(plan) {
+        crate::active::events::replace_once(
+            &helper,
+            "if(rows)for(let at=",
+            "if(rows&&!rows._page)for(let at=",
+        )?
+    } else {
+        helper
+    };
     let helper = crate::shapes::arguments(plan, helper, crate::shapes::LEAF)?;
     let helper = if plan.facts.flat_view.get() {
         let hook = crate::active::events::replace_once;

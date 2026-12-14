@@ -1,11 +1,16 @@
-//! Bounded parser for declarative `support/style-change.js` scripts and
-//! straight-line `.style.<prop> = "..."` + `checkLayout(...)` mutation sequences.
-//!
-//! No arbitrary JavaScript execution is attempted: any unrecognized statement,
-//! loop, branch, or DOM call fails closed with `"script"`.
+//! Bounded parser for declarative style changes and literal size edits.
+//! Unrecognized statements and DOM calls fail closed.
 
-use crate::css::Selectors;
-use std::collections::BTreeMap;
+use crate::{
+    css::{Rule, Selectors},
+    document::{js_space, skip_comments, Child, Document},
+};
+use regex::Regex;
+use std::{collections::BTreeMap, sync::LazyLock};
+
+mod grid;
+
+const MAX_ACTIONS: usize = 256;
 
 /// Exact SHA-256 of pinned `css/css-grid/alignment/support/style-change.js`.
 pub const STYLE_CHANGE_HELPER_SUFFIX: &str = "support/style-change.js";
@@ -24,6 +29,12 @@ pub enum ScriptAction {
         attr: String,
         value: String,
     },
+    /// Set a physical size expectation from the window and an optional CSSOM width difference.
+    SetViewportSize {
+        target: ElementRef,
+        axis: usize,
+        deduction: Option<(String, u8)>,
+    },
     /// Force a synchronous layout flush (e.g. `document.body.offsetTop;`), which
     /// commits the pending transaction and runs a real incremental relayout step.
     ForceLayout,
@@ -39,32 +50,17 @@ pub enum ScriptAction {
 pub enum ElementRef {
     Body,
     Id(String),
+    FirstClass(String),
+    Index(usize),
 }
 
-/// Parsed straight-line script block.
+/// Actions in execution order, including any expanded size loop.
 pub struct ParsedScript {
     pub actions: Vec<ScriptAction>,
     pub has_done_call: bool,
 }
 
-fn js_space(c: char) -> bool {
-    crate::document::js_space(c)
-}
-
 const LINE_END: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
-
-fn skip_comments(mut source: &str) -> Result<&str, String> {
-    loop {
-        source = source.trim_matches(js_space);
-        if let Some(comment) = source.strip_prefix("//") {
-            source = comment.split_once(LINE_END).map_or("", |(_, rest)| rest);
-        } else if let Some(comment) = source.strip_prefix("/*") {
-            source = comment.split_once("*/").ok_or("script comment")?.1;
-        } else {
-            return Ok(source);
-        }
-    }
-}
 
 /// Convert a camelCase CSSOM `.style` property name to kebab-case CSS property name.
 pub fn camel_to_kebab(name: &str) -> Option<String> {
@@ -123,6 +119,91 @@ fn is_ident(s: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+// Read a single immutable width difference before the expectation assignment.
+// Requiring adjacent statements keeps both reads on the same layout.
+fn viewport_expectation(source: &str) -> Option<(ScriptAction, &str)> {
+    fn binding(s: &str) -> Option<(&str, &str, &str)> {
+        let (lhs, rest) = s.split_once('=')?;
+        let (kind, name) = lhs.split_once(js_space)?;
+        let name = name.trim_matches(js_space);
+        if !matches!(kind, "let" | "const")
+            || !is_ident(name)
+            || matches!(name, "window" | "document" | "checkLayout")
+        {
+            return None;
+        }
+        Some((kind, name, rest.trim_start_matches(js_space)))
+    }
+
+    let (kind, name, value) = binding(source)?;
+    let (alias, lookup, measurement) = if value.starts_with("document.getElementById") {
+        (name, value, None)
+    } else {
+        let (read, rest) = value.split_once(';')?;
+        let (offset, client) = read.split_once('-')?;
+        let id = offset.trim_matches(js_space).strip_suffix(".offsetWidth")?;
+        let other = client.trim_matches(js_space).strip_suffix(".clientWidth")?;
+        let (_, alias, lookup) = binding(rest.trim_start_matches(js_space))?;
+        if kind != "const"
+            || !is_ident(id)
+            || matches!(id, "window" | "document" | "checkLayout")
+            || other != id
+            || id == name
+            || id == alias
+            || name == alias
+        {
+            return None;
+        }
+        (alias, lookup, Some((name, id)))
+    };
+    if !lookup.starts_with("document.getElementById") {
+        return None;
+    }
+    let (target, rest) = parse_target_expr(lookup, &BTreeMap::new())?;
+    let rest = rest.trim_start_matches(js_space).strip_prefix(';')?;
+    let rest = rest
+        .trim_start_matches(js_space)
+        .strip_prefix(alias)?
+        .strip_prefix(".setAttribute(")?;
+    let (attr, rest) = parse_string_lit(rest)?;
+    let expr = rest
+        .trim_start_matches(js_space)
+        .strip_prefix(',')?
+        .trim_start_matches(js_space);
+    let (axis, rest) = match attr {
+        "data-expected-width" => (0, expr.strip_prefix("window.innerWidth")?),
+        "data-expected-height" => (1, expr.strip_prefix("window.innerHeight")?),
+        _ => return None,
+    };
+    let (term, tail) = rest.split_once(')')?;
+    let term = term.trim_matches(js_space);
+    let deduction = match measurement {
+        None if term.is_empty() => None,
+        Some((variable, id)) => {
+            let term = term.strip_prefix('-')?.trim_start_matches(js_space);
+            let factor = match term
+                .split_once('*')
+                .map(|(n, v)| (n.trim_end_matches(js_space), v.trim_start_matches(js_space)))
+            {
+                Some(("2", v)) if v == variable => 2,
+                None if term == variable => 1,
+                _ => return None,
+            };
+            Some((id.to_owned(), factor))
+        }
+        _ => return None,
+    };
+    let tail = tail.trim_start_matches(js_space).strip_prefix(';')?;
+    Some((
+        ScriptAction::SetViewportSize {
+            target,
+            axis,
+            deduction,
+        },
+        tail,
+    ))
 }
 
 /// Parse a target expression: `document.body`, `document.getElementById('x')`, or a known var/id.
@@ -225,12 +306,39 @@ fn parse_multi_object(s: &str) -> Option<(MultiObj, &str)> {
     }
 }
 
+pub fn parse_script(
+    source: &str,
+    entry: Option<&str>,
+    load_recheck: bool,
+    allow_style_change: bool,
+    doc: &Document<'_>,
+) -> Result<ParsedScript, String> {
+    if let Some(name) = entry {
+        if let Some(body) = extract_named_function(source, name)? {
+            return parse_mutation_body(body, allow_style_change, doc).or_else(|error| {
+                if !load_recheck
+                    || allow_style_change
+                    || !source.trim_start().starts_with("function")
+                {
+                    return Err(error);
+                }
+                box_sizing_recheck(body, name, doc).ok_or(error)
+            });
+        }
+    } else if !grid::starts_with_helper(source) {
+        return parse_mutation_body(source, allow_style_change, doc);
+    }
+    // Grid updates change both style and data attributes. The checker and
+    // cascade select on the original DOM throughout the transaction.
+    if allow_style_change || doc.rules.iter().any(Rule::reads_attributes) {
+        return Err("script".into());
+    }
+    grid::parse(source, entry).ok_or_else(|| "script".into())
+}
+
 /// Extract a single parameterless named function definition `function name() { body }`
 /// from `source` if present (used when `<body onload="name()">` or `document.fonts.ready.then(() => { name(); })`).
-pub fn extract_named_function<'a>(
-    source: &'a str,
-    fn_name: &str,
-) -> Result<Option<&'a str>, String> {
+fn extract_named_function<'a>(source: &'a str, fn_name: &str) -> Result<Option<&'a str>, String> {
     let mut rest = skip_comments(source)?;
     for directive in [r#""use strict";"#, "'use strict';"] {
         if let Some(tail) = rest.strip_prefix(directive) {
@@ -261,10 +369,12 @@ pub fn extract_named_function<'a>(
     let Some(tail) = tail.strip_prefix(fn_name) else {
         return Ok(None);
     };
-    let tail = tail.trim_start_matches(js_space);
+    let Some(tail) = tail.trim_start_matches(js_space).strip_prefix('(') else {
+        return Ok(None);
+    };
     let tail = tail
-        .strip_prefix('(')
-        .and_then(|s| s.trim_start_matches(js_space).strip_prefix(')'))
+        .trim_start_matches(js_space)
+        .strip_prefix(')')
         .ok_or("script")?;
     let tail = tail.trim_start_matches(js_space);
     let body = tail.strip_prefix('{').ok_or("script")?;
@@ -319,17 +429,250 @@ pub fn extract_named_function<'a>(
     Ok(Some(&body[..end]))
 }
 
-/// Parse a bounded straight-line sequence of style mutations, forced layouts,
-/// `setAttribute`, `evaluateStyleChange`, `evaluateStyleChangeMultiple`, `checkLayout`, and `done()`.
-pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<ParsedScript, String> {
-    let mut body = skip_comments(source)?;
+// Both mutation forms require a single literal class. Only a named
+// box-sizing handler may use a mutable loop binding.
+fn class_loop<'a>(
+    source: &'a str,
+    doc: &Document<'_>,
+    function: Option<&str>,
+) -> Option<(&'a str, &'a str, &'a str)> {
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?-u:for\s*\(\s*(let|const)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s+of\s+document\.querySelectorAll\s*\()").unwrap()
+    });
+    let header = HEADER.captures(source)?;
+    if function.is_none() && &header[1] != "const" {
+        return None;
+    }
+    let binding = header.get(2)?.as_str();
+    const RESERVED: &str =
+        "document arguments eval await break case catch class const continue debugger \
+        default delete do else enum export extends false finally for function if implements import \
+        in instanceof interface let new null package private protected public return static super \
+        switch this throw true try typeof var void while with yield";
+    if RESERVED
+        .split_ascii_whitespace()
+        .any(|word| word == binding || Some(word) == function)
+    {
+        return None;
+    }
+    let (selector, tail) = parse_string_lit(&source[header[0].len()..])?;
+    let class = selector.strip_prefix('.')?;
+    if !class
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || doc.rules.iter().any(Rule::reads_style)
+    {
+        return None;
+    }
+    Some((binding, selector, tail))
+}
+
+// The pinned harness finishes loading on a later task. Both synchronous
+// checks in a load handler register their tests before that task runs.
+fn box_sizing_recheck(source: &str, function: &str, doc: &Document<'_>) -> Option<ParsedScript> {
+    fn check(source: &str) -> Option<(&str, &str)> {
+        let args = skip_comments(source).ok()?.strip_prefix("checkLayout(")?;
+        let (selector, rest) = parse_string_lit(args)?;
+        Some((
+            selector,
+            rest.trim_start_matches(js_space).strip_prefix(");")?,
+        ))
+    }
+    let (selector, rest) = check(source)?;
+    let (binding, query, rest) = class_loop(skip_comments(rest).ok()?, doc, Some(function))?;
+    let body = rest
+        .trim_start_matches(js_space)
+        .strip_prefix("))")?
+        .trim_start_matches(js_space)
+        .strip_prefix('{')?;
+    let assignment = skip_comments(body)
+        .ok()?
+        .strip_prefix(binding)?
+        .strip_prefix(".style.boxSizing")?
+        .trim_start_matches(js_space)
+        .strip_prefix('=')?;
+    let (value, rest) = parse_string_lit(assignment)?;
+    let end = rest.trim_start_matches(js_space).strip_prefix(';')?;
+    let (again, tail) = check(skip_comments(end).ok()?.strip_prefix('}')?)?;
+    if selector != query
+        || selector != again
+        || !skip_comments(tail).ok()?.is_empty()
+        || !matches!(value, "border-box" | "content-box")
+    {
+        return None;
+    }
+    let selectors = Selectors::parse(selector).ok()?;
+    let targets = doc.select_indices(&selectors);
+    if targets.is_empty() || targets.len() + 2 > MAX_ACTIONS {
+        return None;
+    }
+    let mut actions = vec![ScriptAction::Check {
+        selectors,
+        done: true,
+    }];
+    actions.extend(targets.into_iter().map(|index| ScriptAction::SetStyle {
+        target: ElementRef::Index(index),
+        prop: "box-sizing".into(),
+        value: value.into(),
+    }));
+    actions.push(ScriptAction::Check {
+        selectors: Selectors::parse(again).ok()?,
+        done: true,
+    });
+    Some(ParsedScript {
+        actions,
+        has_done_call: false,
+    })
+}
+
+enum SizeStep<'a> {
+    Read,
+    Write {
+        first_child: bool,
+        prop: &'a str,
+        value: &'a str,
+    },
+}
+
+impl<'a> SizeStep<'a> {
+    fn parse(statement: &'a str) -> Option<Self> {
+        let statement = statement.trim_end_matches(js_space);
+        if matches!(statement, "offsetWidth" | "offsetHeight") {
+            return Some(Self::Read);
+        }
+        let child = statement.strip_prefix("firstElementChild.");
+        let write = child.unwrap_or(statement).strip_prefix("style.")?;
+        let (prop, rhs) = write.split_once('=')?;
+        let prop = prop.trim_end_matches(js_space);
+        let (value, end) = parse_string_lit(rhs)?;
+        if !end.is_empty() || !matches!(prop, "width" | "height") {
+            return None;
+        }
+        if value != "max-content" {
+            let n = value.strip_suffix("px")?;
+            if n.len() > 10 || !n.bytes().all(|b| b.is_ascii_digit()) || n.parse::<u32>().is_err() {
+                return None;
+            }
+        }
+        Some(Self::Write {
+            first_child: child.is_some(),
+            prop,
+            value,
+        })
+    }
+
+    fn action(&self, doc: &Document<'_>, index: usize) -> Option<ScriptAction> {
+        let Self::Write {
+            first_child,
+            prop,
+            value,
+        } = *self
+        else {
+            return Some(ScriptAction::ForceLayout);
+        };
+        let target = if first_child {
+            doc.elements[index]
+                .children
+                .iter()
+                .find_map(|node| match node {
+                    Child::Element(id) => Some(*id),
+                    Child::Text(_) => None,
+                })?
+        } else {
+            index
+        };
+        // Appending an ordinary override cannot replace an inline !important.
+        if doc.elements[target]
+            .attrs
+            .get("style")
+            .is_some_and(|s| s.contains('!'))
+        {
+            return None;
+        }
+        Some(ScriptAction::SetStyle {
+            target: ElementRef::Index(target),
+            prop: prop.into(),
+            value: value.into(),
+        })
+    }
+}
+
+/// A class query has a static result. Size writes cannot change its membership,
+/// so we can expand in document order without executing a script.
+fn size_loop<'a>(
+    source: &'a str,
+    doc: &Document<'_>,
+    actions: &mut Vec<ScriptAction>,
+) -> Option<(&'a str, &'a str)> {
+    let (binding, selector, tail) = class_loop(source, doc, None)?;
+    let indices = doc.select_indices(&Selectors::parse(selector).ok()?);
+    if indices.is_empty() {
+        return None;
+    }
+    let tail = tail.trim_start_matches(js_space).strip_prefix(')')?;
+    let tail = tail.trim_start_matches(js_space).strip_prefix(')')?;
+    let mut body = skip_comments(tail).ok()?;
+    let braced = body.starts_with('{');
+    if braced {
+        body = skip_comments(&body[1..]).ok()?;
+    }
+    // Reserve a slot for the final check before expanding any steps.
+    let limit = MAX_ACTIONS.checked_sub(actions.len() + 1)? / indices.len();
+    let mut steps = Vec::new();
+    loop {
+        if steps.len() >= limit {
+            return None;
+        }
+        let (statement, rest) = body
+            .strip_prefix(binding)?
+            .strip_prefix('.')?
+            .split_once(';')?;
+        steps.push(SizeStep::parse(statement)?);
+        body = skip_comments(rest).ok()?;
+        if !braced {
+            break;
+        }
+        if let Some(rest) = body.strip_prefix('}') {
+            body = skip_comments(rest).ok()?;
+            break;
+        }
+    }
+    for index in indices {
+        for step in &steps {
+            actions.push(step.action(doc, index)?);
+        }
+    }
+    Some((selector, body))
+}
+
+/// Parse a bounded sequence of style mutations, forced layouts and checks.
+fn parse_mutation_body(
+    source: &str,
+    allow_style_change: bool,
+    doc: &Document<'_>,
+) -> Result<ParsedScript, String> {
+    let source = skip_comments(source)?;
+    let mut body = source;
+    if let Some((assignment, tail)) = viewport_expectation(body) {
+        let selectors = crate::document::final_check(tail)?;
+        return Ok(ParsedScript {
+            actions: vec![
+                assignment,
+                ScriptAction::Check {
+                    selectors,
+                    done: true,
+                },
+            ],
+            has_done_call: false,
+        });
+    }
     let mut vars: BTreeMap<String, ElementRef> = BTreeMap::new();
     let mut obj_vars: BTreeMap<String, MultiObj> = BTreeMap::new();
     let mut actions = Vec::new();
     let mut has_done_call = false;
 
     while !body.is_empty() {
-        if actions.len() > 256 {
+        if actions.len() >= MAX_ACTIONS {
             return Err("script".into());
         }
         // `var/let/const x = ...;`
@@ -381,6 +724,20 @@ pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<Par
             }
         }
 
+        let mut loop_class = None;
+        if body.starts_with("for") && body[3..].starts_with(['(', ' ', '\n', '\t', '\r']) {
+            let prefix = skip_comments(source.strip_suffix(body).ok_or("script")?)?;
+            if !matches!(
+                prefix,
+                "" | "document.body.offsetHeight;" | "document.body.offsetWidth;"
+            ) {
+                return Err("script".into());
+            }
+            let (class, rest) = size_loop(body, doc, &mut actions).ok_or("script")?;
+            loop_class = Some(class);
+            body = rest;
+        }
+
         // `[window.]checkLayout('sel'[, true|false]);`
         let check_tail = body
             .strip_prefix("window.")
@@ -410,13 +767,19 @@ pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<Par
                 .trim_start_matches(js_space)
                 .strip_prefix(')')
                 .ok_or("script")?;
+            let tail = skip_comments(tail)?;
+            body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+            if loop_class.is_some_and(|class| class != selector || !done || !body.is_empty()) {
+                return Err("script".into());
+            }
             actions.push(ScriptAction::Check {
                 selectors: Selectors::parse(selector)?,
                 done,
             });
-            let tail = skip_comments(tail)?;
-            body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
             continue;
+        }
+        if loop_class.is_some() {
+            return Err("script".into());
         }
 
         // `evaluateStyleChange(element, phase, expectedProperty, expectedResult);`
@@ -574,7 +937,7 @@ pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<Par
         return Err("script".into());
     }
 
-    if actions.is_empty() {
+    if actions.is_empty() || actions.len() > MAX_ACTIONS {
         return Err("script".into());
     }
     Ok(ParsedScript {
@@ -591,7 +954,9 @@ pub fn parse_onload_fn_call(attr: &str) -> Option<(String, bool)> {
         let rest = rest.trim_start_matches(js_space).strip_prefix('(')?;
         let rest = rest.trim_start_matches(js_space).strip_prefix('(')?;
         let rest = rest.trim_start_matches(js_space).strip_prefix(')')?;
-        let rest = rest.trim_start_matches(js_space).strip_prefix("=>")?;
+        let rest = rest
+            .trim_start_matches(|c| js_space(c) && !LINE_END.contains(&c))
+            .strip_prefix("=>")?;
         let rest = rest.trim_start_matches(js_space);
         let rest = rest
             .strip_suffix(';')

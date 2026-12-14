@@ -11,6 +11,7 @@
 mod bytes;
 pub mod handles;
 pub mod lease;
+mod reply;
 pub mod streams;
 pub mod views;
 
@@ -23,9 +24,8 @@ use exact_engine_api::{DurableCompletion, Recovery};
 use exact_grants::{Origin, PathPrefix};
 use exact_module_schema::support::{DeclaredSupportStatus, HostSupportTable};
 use exact_module_schema::{
-    effective_resources, evaluate_response_predicate, ActivationKind, ExecutionAffinity, GrantSpec,
-    ModuleSchema, OperationDecl, RecoveryKind, ResponsePredicate, Target, TypeRef,
-    ViewReplayPolicy,
+    effective_resources, ActivationKind, ExecutionAffinity, GrantSpec, ModuleSchema, OperationDecl,
+    RecoveryKind, ResponsePredicate, Target, TypeRef, ViewReplayPolicy,
 };
 use handles::{HandleId, HandleTable};
 use lease::{Admission, HostCoordinatorRegistry, LeaseId, LeaseManager};
@@ -158,6 +158,9 @@ pub enum DoorError {
     },
     Busy {
         resource: String,
+    },
+    LeasePending {
+        request_id: u64,
     },
     StaleLease {
         lease_id: u64,
@@ -883,124 +886,6 @@ impl ModuleDoor {
         Ok((context, admission))
     }
 
-    /// Registers optional relational `response_predicates` for `(package_id, operation)` (`LLP 1196` D4).
-    pub fn register_response_predicates(
-        &mut self,
-        package_id: impl Into<String>,
-        predicates: Vec<ResponsePredicate>,
-    ) {
-        let pkg = package_id.into();
-        for pred in predicates {
-            self.response_predicates
-                .entry((pkg.clone(), pred.operation.clone()))
-                .or_default()
-                .push(pred);
-        }
-    }
-
-    /// Delivers a reply through the door, enforcing all `admission` relational `response_predicates`
-    /// fail-closed with `protocol.violation` before committing completion (`LLP 1196` D4).
-    pub fn deliver_reply(
-        &mut self,
-        coordinators: &mut HostCoordinatorRegistry,
-        request_id: u64,
-        reply: &Result<Json, String>,
-    ) -> Result<Vec<(u64, LeaseId)>, DoorError> {
-        let (result, woken) = self.deliver_reply_waking(coordinators, request_id, reply);
-        result.map(|()| woken)
-    }
-
-    /// `deliver_reply`, returning the calls woken by the released lease whether the reply
-    /// was accepted or refused by a response predicate, so a host runs them either way.
-    pub fn deliver_reply_waking(
-        &mut self,
-        coordinators: &mut HostCoordinatorRegistry,
-        request_id: u64,
-        reply: &Result<Json, String>,
-    ) -> (Result<(), DoorError>, Vec<(u64, LeaseId)>) {
-        if let Ok(reply_json) = reply {
-            if let Some(call) = self.pending_calls.get(&request_id) {
-                let schema = &self.schemas[&call.package_id];
-                let op = schema
-                    .operations
-                    .iter()
-                    .find(|op| op.name == call.operation)
-                    .expect("admitted operation");
-                if let Err(err) = validate_json_value(schema, "result", &op.result, reply_json) {
-                    return (Err(err), Vec::new());
-                }
-                let key = (call.package_id.clone(), call.operation.clone());
-                if let Some(preds) = self.response_predicates.get(&key).cloned() {
-                    for pred in preds.iter().filter(|p| p.admission) {
-                        if !evaluate_response_predicate(pred, &call.args, reply_json) {
-                            let pkg = call.package_id.clone();
-                            let op = call.operation.clone();
-                            let reason = format!(
-                                "{PROTOCOL_VIOLATION}: response predicate `{}` failed for `{pkg}.{op}`",
-                                pred.name
-                            );
-                            let mut woken = Vec::new();
-                            if let Some(removed) = self.pending_calls.remove(&request_id) {
-                                self.resolved_calls.insert(request_id);
-                                if let Some(lease) = removed.lease {
-                                    woken = self.release_lease(coordinators, lease, false);
-                                }
-                            }
-                            self.trace.push(DoorTraceEvent::CallRefused {
-                                request_id,
-                                package_id: pkg.clone(),
-                                operation: op.clone(),
-                                error: reason.clone(),
-                            });
-                            let refused = DoorError::ProtocolViolation {
-                                code: PROTOCOL_VIOLATION.into(),
-                                package_id: pkg,
-                                operation: op,
-                                predicate: pred.name.clone(),
-                                reason,
-                            };
-                            return (Err(refused), woken);
-                        }
-                    }
-                }
-            }
-        }
-        match self.complete_call(coordinators, request_id, reply.is_ok()) {
-            Ok(woken) => (Ok(()), woken),
-            Err(err) => (Err(err), Vec::new()),
-        }
-    }
-
-    /// Completes a pending call once, releasing its lease and waking queued contenders (E2, E9, E12).
-    pub fn complete_call(
-        &mut self,
-        coordinators: &mut HostCoordinatorRegistry,
-        request_id: u64,
-        mutated: bool,
-    ) -> Result<Vec<(u64, LeaseId)>, DoorError> {
-        if self.resolved_calls.contains(&request_id) {
-            return Err(DoorError::DuplicateResolution { request_id });
-        }
-        if self.leases.is_cancelled(request_id) {
-            self.pending_calls.remove(&request_id);
-            return Err(DoorError::Cancelled { request_id });
-        }
-        let Some(call) = self.pending_calls.remove(&request_id) else {
-            return Err(DoorError::DuplicateResolution { request_id });
-        };
-        self.resolved_calls.insert(request_id);
-        let woken_requests = match call.lease {
-            Some(lease) => self.release_lease(coordinators, lease, mutated),
-            None => Vec::new(),
-        };
-        self.trace.push(DoorTraceEvent::CallCompleted {
-            request_id,
-            package_id: call.package_id,
-            operation: call.operation,
-        });
-        Ok(woken_requests)
-    }
-
     /// Cancels a call immediately without acquiring any held resource lease (LLP 1172.008 E2, E9).
     /// A queued call leaves the queue. A call that already holds a lease, including one granted
     /// from the queue that its host has not yet run, releases it here: a cancelled call is
@@ -1250,6 +1135,11 @@ impl ModuleDoor {
 
     pub fn pending_call_count(&self) -> usize {
         self.pending_calls.len()
+    }
+
+    /// The admitted call until it completes, is cancelled, or its session is destroyed.
+    pub fn pending_call(&self, request_id: u64) -> Option<&PendingCall> {
+        self.pending_calls.get(&request_id)
     }
 
     /// Whether `request_id` is a live call holding `lease`: a woken waiter its host has

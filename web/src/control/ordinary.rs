@@ -24,7 +24,7 @@ impl Hooks {
             pick(self.text || self.editable, "if(n.composing)return;")
         };
         let click = pick(self.click, "if(n._click)return;");
-        let range = pick(self.range, "if(n.type==='range')n._painted=n.value;");
+        let range = self.range_paint();
         let record = pick(self.range, "n._painted=value;");
         let clear_owed = pick(hold || text_offer || self.editable, "n._owed=false;");
         let invalidate = pick(self.range, "n._painted=undefined;");
@@ -97,12 +97,7 @@ impl Hooks {
                 ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
-        let reader = pick(self.editable, "if(!n._input&&!n._change)return;");
-        let editor_input = if self.text {
-            format!("n.onbeforeinput=()=>{{n._ending=false;}};n.oninput=e=>{{{reader}if(typeof n._ending==='string'){{const end=n._ending;n._ending=false;if(n.value===end)return}}return controlRun(n,e,n._input);}};")
-        } else {
-            String::new()
-        };
+        let editor_input = self.editor_input("n.onbeforeinput=()=>{n._ending=false;};", "");
         let prior = pick(text_offer, "n._before=n.value;n._prior=n._offer;");
         let clear_prior = pick(text_offer, "n._prior=null;");
         let change_payload = pick(
@@ -169,7 +164,8 @@ impl Hooks {
             String::new()
         };
         #[rustfmt::skip]
-        let editor = (self.text || self.editable).then(|| compact_parts(include_str!("ordinary-editor.js"), &[
+        let editor = (self.text || self.editable).then(|| compact_parts(include_str!("editor.js"), &[
+            ("ime", ""),
             ("editor-input", &editor_input),
             ("start-live", pick(self.removable, "if(n._retired||!r.contains(n))return;")),
             ("end-live", &end_live),

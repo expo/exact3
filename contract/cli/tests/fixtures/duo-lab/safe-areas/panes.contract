@@ -1,0 +1,51 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, frameHeight, band, plus, allocationHeight, said from "./readouts.contract"
+
+// `panes` (LLP 1123 C24c, D2, D7): panes a `UIArrangementViewController` vertical split sizes to their content
+// (`.intrinsic` preferred height on the bottom pane, installed by the `intrinsic-arrangement` element hatch on iOS
+// 27.1). On the closed iPhone Duo the bottom pane sits on the arrangement's bottom over a 34-point band with
+// `max-height="265px"` on its content root: holding 200 points of content it answers 234 and rests at 234 with a
+// 200-point content root; grown to 250 it rests at 284 with a 250-point content root; shrunk back to 200 it rests at
+// 234 again, with nothing in `exactSafeAreaUnsettled()`. The top pane is clear of the bottom band.
+shape PanesUnsettled
+  available: bool
+  count: number
+
+component PanesScreen
+  props
+    routeKey: string
+    native: bool
+  state contentHeight = 200
+  resource unsettled = exactSafeAreaUnsettled() as shape PanesUnsettled
+  resource bottomBox = exactGeometry("panes-bottom") as shape BoxGeometry
+  resource bottomChain = exactNativeChain("panes-bottom") as shape OwnerChain
+  resource topChain = exactNativeChain("panes-top") as shape OwnerChain
+  action setHeight(value: number)
+    contentHeight = value
+  view
+    column navigationKey=routeKey id="panes-root" class=Route testId="panes-root"
+      header testId="panes-header"
+        text "Panes" role="heading" aria-level=2
+      column id="panes-arrangement" hatch="intrinsic-arrangement" -exact-safe-area-ignore="container" flex=1 min-height=0 display="flex" flex-direction="column" testId="panes-arrangement"
+        column id="panes-top" width="100%" height="100%" display="flex" flex-direction="column" testId="panes-top"
+          scroll flex=1 min-height=0 testId="panes-top-scroll"
+            column padding=16 gap=8
+              text (native ? "Vertical split arrangement with intrinsic bottom pane over the bottom band (max-height 265px)." : "UIArrangementViewController requires iOS 27.1; showing CSS layout fallback here.")
+              row gap=8 flex-wrap="wrap"
+                button press=setHeight(200) buttonStyle=(contentHeight == 200 ? "filled" : "bordered") aria-pressed=(contentHeight == 200) testId="panes-200"
+                  text "200 pt"
+                button press=setHeight(250) buttonStyle=(contentHeight == 250 ? "filled" : "bordered") aria-pressed=(contentHeight == 250) testId="panes-250"
+                  text "250 pt"
+              Reading(id="panes-target", label="Content height", value=`${contentHeight}`)
+              Reading(id="panes-bottom-allocation", label="Bottom pane allocation", value=said(allocationHeight(bottomChain)))
+              Reading(id="panes-bottom-band-read", label="Bottom pane bottom band", value=said(band(bottomChain, "bottom")))
+              Reading(id="panes-bottom-height-read", label="Bottom pane content root", value=said(frameHeight(bottomBox)))
+              Expect(id="panes-content-root-height", says="The bottom pane's content root matches its content height", got=frameHeight(bottomBox), want=some(contentHeight))
+              if native
+                Expect(id="panes-allocation-height", says="Its allocation is its content height plus its bottom band (234 at 200, 284 at 250 on closed Duo)", got=allocationHeight(bottomChain), want=plus(some(contentHeight), band(bottomChain, "bottom")))
+                Expect(id="panes-top-clear-bottom", says="The top pane is clear of the bottom band", got=band(topChain, "bottom"), want=some(0))
+                ContentRoot(id="panes-bottom", name="panes-bottom")
+              Expect(id="panes-settled", says="No box is left unsettled", got=(unsettled.available ? some(unsettled.count) : none), want=some(0))
+        // exact-accept lower-list-beside-fixed
+        column id="panes-bottom" max-height="265px" background-color="-exact-secondary-background" testId="panes-bottom"
+          column height=contentHeight padding=16 justify-content="center" box-sizing="border-box" testId="panes-bottom-content"
+            text `Bottom pane: ${contentHeight} pt content (max-height 265px)` font-variant-numeric="tabular-nums"

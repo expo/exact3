@@ -168,18 +168,23 @@ fn forma_gen_binds_a_packages_only_apps_tokens() {
     std::fs::remove_file(dir.join("app.forma")).unwrap();
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     std::fs::write(dir.join("app.contract"), "use ReadingCard from \"@acme/reading\"\ncomponent App\n  view\n    column\n      ReadingCard()\n").unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args(["forma", "gen", "ts"])
-        .arg(&dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let ts = std::fs::read_to_string(dir.join(".exact/forma/forma.ts")).unwrap();
+    let generate = |path: &std::path::Path| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["forma", "gen", "ts"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read_to_string(dir.join(".exact/forma/forma.ts")).unwrap()
+    };
+    let ts = generate(&dir);
     assert!(ts.contains("reading.card"), "{ts}");
+    std::fs::remove_file(dir.join(".exact/forma/forma.ts")).unwrap();
+    assert_eq!(generate(&dir.join("app.contract")), ts);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

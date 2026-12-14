@@ -168,7 +168,7 @@ for (const [name, side, before, after, word, law] of [
   ['demand omitted after load', 'worker', "pointerWanted(true);", "", named['a paused load withdraws capture without a tick'], 1],
   ['pending listener retired at teardown', 'host', 'if (!requesting && abort.signal.aborted)', 'if (abort.signal.aborted)', named['a suspended request is returned after close'], 2],
   ['refusal forgets the contact', 'host', 'const refused = () => {', 'const refused = () => { owner = null;', named['a refused grab during a press ends its contact'], 4],
-  ['focus omitted at a new grant', 'worker', "if (event[0]) invoke('devices_focus', 1);", '', named['a fresh grant after showing admits motion'], 3],
+  ['focus omitted at a new grant', 'worker', "if (event[0]) { wasm.stamp?.(pointer, at); invoke('devices_focus', 1); }", '', named['a fresh grant after showing admits motion'], 3],
   ['close leaves the absolute contact down', 'host', "endContact(); settle('end')", "settle('end')", named['close cancels an open contact'], 4],
   ['stop rejected after failure', 'host', "type === 'stop' ? resolve()", "type === 'stop' ? reject(Error('stop'))", named['close completes after worker failure'], 5],
 ]) test('capture model refuses ' + name, async () => {

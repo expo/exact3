@@ -341,6 +341,8 @@ impl StyleValue<'_> {
             || t.eq_ignore_ascii_case("unset")
             || (t.eq_ignore_ascii_case("inherit") && StyleMask::INHERITED.has(style))
             || (t.eq_ignore_ascii_case("currentcolor") && style == StyleId::TextColor)
+            // Only a transform other than none establishes a stacking context.
+            || (t.eq_ignore_ascii_case("none") && matches!(style, StyleId::Rotate | StyleId::RotateAxis))
             // @ref LLP 1034 §8: a bound `normal` follows the surrounding
             // scheme, as leaving the row off does (CSS's own `normal` means
             // the page's schemes, which no host here has).
@@ -523,7 +525,7 @@ impl StyleValue<'_> {
                 .or_else(|| absolute_length(t.trim_matches(['\t', '\n', '\u{c}', '\r', ' '])))
                 .ok_or(StyleValueError::WrongKind {
                     style,
-                    expected: "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp() of these",
+                    expected: "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp() of these",
                 }),
             _ => Err(StyleValueError::WrongKind {
                 style,
@@ -651,7 +653,8 @@ pub fn takes_text(style: StyleId) -> bool {
                         | FontStretch
                 )
         }
-        StyleCodec::U16 | StyleCodec::U32 | StyleCodec::I32 => false,
+        StyleCodec::U16 => style == ScrollEdgeEffect,
+        StyleCodec::U32 | StyleCodec::I32 => false,
         _ => true,
     }
 }

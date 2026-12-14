@@ -5,7 +5,7 @@ component App:
   state count = 0
   action run:
     focus()
-    count = performanceNow()
+    count = sin(count)
   view:
     column:
       image "symbol:sf/flag.checkered"

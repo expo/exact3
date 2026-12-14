@@ -792,6 +792,46 @@ pub const REFUSED: &[&str] = &[
     "a dynamic d, points, geometry, transform or opacity",
 ];
 
+/// The paths of a one-colour icon. Each path fills independently, including
+/// overlapping shapes with an even-odd fill rule. No device parses path text.
+pub fn template(bounds: &str, paths: &str, even_odd: bool) -> Result<Record, String> {
+    let b = view_box(bounds).ok_or("invalid template viewBox")?;
+    let mut nodes = Vec::new();
+    for d in paths.split(';') {
+        let path = svg::parse_d_whole(d).ok_or("invalid template path")?;
+        if path.0.is_empty() || path.0.len() > u16::MAX as usize || nodes.len() == u16::MAX as usize {
+            return Err("empty or oversized template path list".into());
+        }
+        nodes.push(Node {
+            parent: None,
+            transform: None,
+            opacity: 1.0,
+            shape: Some(Shape {
+                geometry: Geometry::Path(path.0.iter().map(seg).collect()),
+                fill: Paint::Current,
+                fill_opacity: 1.0,
+                even_odd,
+                stroke: Paint::None,
+                stroke_opacity: 1.0,
+                width: 1.0,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                miter: 4.0,
+                dashes: vec![],
+                dash_offset: 0.0,
+            }),
+        });
+    }
+    Ok(Record {
+        view_box: Some([b.x, b.y, b.width, b.height]),
+        align: Align::Fit(1, 1),
+        slice: false,
+        label: None,
+        nodes,
+        rows: vec![],
+    })
+}
+
 fn seg(s: &KSeg) -> Seg {
     match *s {
         KSeg::Move(x, y) => Seg::Move(x, y),

@@ -84,7 +84,8 @@ pub fn from_plan_viewport(
                     | exact_core_plan::IMAGES
                     | exact_core_plan::CONTROLS
             },
-        >(),
+        >()
+        .with_descriptions(),
         |program, p, region, scope, kept| {
             exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
                 exact_core_plan::delivered_regions(p)
@@ -1263,8 +1264,8 @@ impl<D: DataSource> Runner<D> {
 
 /// Minimal `agent::{state, tree, node, logs}` JSON readback helpers over [`Runner`].
 pub mod agent {
-    use super::{DataSource, Runner, TestKernel, ViewId};
-    use exact_kernel_style::PropId;
+    use super::{DataSource, Runner, ViewId};
+    use exact_kernel_style::PropValue;
     use serde_json::{json, Map, Value as Json};
 
     pub fn state<D: DataSource>(r: &Runner<D>) -> String {
@@ -1300,44 +1301,52 @@ pub mod agent {
     }
 
     pub fn tree<D: DataSource>(r: &Runner<D>) -> String {
-        fn build(k: &TestKernel, id: ViewId) -> Json {
-            let Some(n) = k.node(id) else {
-                return Json::Null;
-            };
-            let mut obj = Map::new();
-            obj.insert("id".into(), json!(id));
-            obj.insert("type".into(), json!(n.node_type.name()));
-            if let Some(tid) = n.props.str(PropId::TestId) {
-                obj.insert("testId".into(), json!(tid));
-            }
-            if let Some(text) = n.props.str(PropId::Text) {
-                obj.insert("text".into(), json!(text));
-            }
-            let children: Vec<Json> = n.children().into_iter().map(|c| build(k, c)).collect();
-            if !children.is_empty() {
-                obj.insert("children".into(), Json::Array(children));
-            }
-            Json::Object(obj)
+        let roots = r.kernel().roots();
+        let mut pending = roots.iter().rev().copied().collect::<Vec<_>>();
+        let mut nodes = Vec::new();
+        while let Some(id) = pending.pop() {
+            let item = r.kernel().node(id).unwrap();
+            pending.extend(item.children().into_iter().rev());
+            nodes.push(describe(r, id));
         }
-        let k = r.kernel();
-        let roots: Vec<Json> = k.roots().into_iter().map(|id| build(k, id)).collect();
-        Json::Array(roots).to_string()
+        json!({ "roots": roots, "nodes": nodes }).to_string()
     }
 
     pub fn node<D: DataSource>(r: &Runner<D>, id: ViewId) -> String {
+        let mut description = describe(r, id);
+        if let Some(n) = r.kernel().node(id) {
+            for row in n.style.mask.iter() {
+                let mut encoded = String::new();
+                exact_kernel_style::row_json::row_json(row, n.computed(row), &mut encoded);
+                description["style"][row.name()]["value"] = serde_json::from_str(&encoded).unwrap();
+            }
+        }
+        description.to_string()
+    }
+
+    fn describe<D: DataSource>(r: &Runner<D>, id: ViewId) -> Json {
         let Some(n) = r.kernel().node(id) else {
-            return "null".into();
+            return Json::Null;
         };
         let mut props = Map::new();
         for (pid, val) in n.props.iter() {
-            props.insert(pid.name().to_owned(), json!(format!("{val:?}")));
+            let value = match val {
+                PropValue::Str(v) => json!(v.as_str()),
+                PropValue::Bool(v) => json!(v),
+                PropValue::Int(v) => json!(v),
+                PropValue::Float(v) => json!(v),
+            };
+            props.insert(pid.name().to_owned(), value);
         }
+        let handlers: Vec<_> = r
+            .handlers_of(id)
+            .into_iter()
+            .map(|event| event.name())
+            .collect();
         json!({
-            "id": id,
-            "type": n.node_type.name(),
-            "props": props,
+            "id": id, "type": n.node_type.name(), "props": props,
+            "handlers": handlers, "children": n.children(),
         })
-        .to_string()
     }
 
     pub fn logs<D: DataSource>(r: &Runner<D>, since: usize) -> String {

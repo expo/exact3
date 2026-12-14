@@ -3,6 +3,7 @@
 
 use crate::host::{After, CallHandler, Host, HttpHandler, Mode};
 use crate::keys::{Key, MouseEvent, MouseKind};
+use crate::paint::FieldLayout;
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
 use crate::ROW;
 use exact_core_engine::{CoreEngine, DataPath};
@@ -64,24 +65,7 @@ where
 
         // Tab / Shift+Tab traverse focusable controls in modal scope.
         if key == Key::Named("Tab") || key == Key::BackTab {
-            let order = self.focusable_order();
-            if !order.is_empty() {
-                let next = match self.focus.and_then(|f| order.iter().position(|&x| x == f)) {
-                    Some(idx) if key == Key::BackTab => {
-                        if idx == 0 {
-                            order.len() - 1
-                        } else {
-                            idx - 1
-                        }
-                    }
-                    Some(idx) => (idx + 1) % order.len(),
-                    None => 0,
-                };
-                self.focus = Some(order[next]);
-                self.sync_caret_to_end(order[next]);
-                self.scroll_node_into_view(order[next], "nearest");
-                self.generation = self.generation.wrapping_add(1);
-            }
+            self.move_focus(key == Key::BackTab);
             return Ok(After::Continue);
         }
 
@@ -149,17 +133,13 @@ where
         let in_modal = self.has_layer() && self.focusable_order().len() > 1;
         match key {
             Key::Named("ArrowDown") | Key::Char('j') => {
-                if in_modal {
-                    self.move_focus(1);
-                } else if !self.scroll_primary(ROW) {
-                    self.move_focus(1);
+                if in_modal || !self.scroll_primary(ROW) {
+                    self.move_focus(false);
                 }
             }
             Key::Named("ArrowUp") | Key::Char('k') => {
-                if in_modal {
-                    self.move_focus(-1);
-                } else if !self.scroll_primary(-ROW) {
-                    self.move_focus(-1);
+                if in_modal || !self.scroll_primary(-ROW) {
+                    self.move_focus(true);
                 }
             }
             Key::Named("PageDown") => {
@@ -181,13 +161,41 @@ where
         Ok(After::Continue)
     }
 
+    fn edit_field(
+        &mut self,
+        node: u32,
+        range: std::ops::Range<usize>,
+        replacement: &str,
+    ) -> Result<(), String> {
+        let mut value = self.current_field_text(node);
+        let mut boundaries = value.grapheme_indices(true).map(|(i, _)| i);
+        let start = boundaries.nth(range.start).unwrap_or(value.len());
+        let end = if range.is_empty() {
+            start
+        } else {
+            boundaries.nth(range.len() - 1).unwrap_or(value.len())
+        };
+        if start == end && replacement.is_empty() {
+            return Ok(());
+        }
+        value.replace_range(start..end, replacement);
+        // A combining mark or joiner can merge with either neighbour. Place
+        // the caret at the first boundary at or beyond the inserted bytes.
+        let after = start + replacement.len();
+        self.caret = value
+            .grapheme_indices(true)
+            .take_while(|&(byte, _)| byte < after)
+            .count();
+        self.field_text.insert(node, value.clone());
+        self.engine.post(Event::Text { node, text: value });
+        self.generation = self.generation.wrapping_add(1);
+        self.settle()
+    }
+
     fn handle_field_key(&mut self, node: u32, key: &Key) -> Result<Option<After>, String> {
         let multiline = self.is_multiline(node);
-        let mut text = self.current_field_text(node);
-        let mut clusters: Vec<String> = text.graphemes(true).map(str::to_string).collect();
-        let pos = self.caret.min(clusters.len());
+        let pos = self.caret;
         let has_key_handler = self.companion.nodes.get(&node).is_some_and(|m| m.has_key);
-        let is_eol = |g: &String| g == "\n" || g == "\r" || g == "\r\n";
         let insert_newline = multiline
             && match key {
                 Key::Ctrl('j') => true,
@@ -196,118 +204,16 @@ where
                 _ => false,
             };
         if insert_newline {
-            clusters.insert(pos, "\n".to_string());
-            text = clusters.concat();
-            self.caret = pos + 1;
-            self.field_text.insert(node, text.clone());
-            self.engine.post(Event::Text { node, text });
-            self.settle()?;
-            return Ok(Some(After::Continue));
-        }
-        if multiline && *key == Key::Named("Enter") && has_key_handler {
+            self.edit_field(node, pos..pos, "\n")?;
             return Ok(Some(After::Continue));
         }
         match *key {
             Key::Char(c) if !c.is_control() => {
-                clusters.insert(pos, c.to_string());
-                text = clusters.concat();
-                self.caret = pos + 1;
-                self.field_text.insert(node, text.clone());
-                self.engine.post(Event::Text { node, text });
-                self.settle()?;
-                return Ok(Some(After::Continue));
+                self.edit_field(node, pos..pos, c.encode_utf8(&mut [0; 4]))?;
             }
-            Key::Named("Backspace") => {
-                if pos > 0 {
-                    clusters.remove(pos - 1);
-                    text = clusters.concat();
-                    self.caret = pos - 1;
-                    self.field_text.insert(node, text.clone());
-                    self.engine.post(Event::Text { node, text });
-                    self.settle()?;
-                }
-                return Ok(Some(After::Continue));
-            }
-            Key::Named("Delete") => {
-                if pos < clusters.len() {
-                    clusters.remove(pos);
-                    text = clusters.concat();
-                    self.field_text.insert(node, text.clone());
-                    self.engine.post(Event::Text { node, text });
-                    self.settle()?;
-                }
-                return Ok(Some(After::Continue));
-            }
-            Key::Named("ArrowLeft") => {
-                self.caret = pos.saturating_sub(1);
-                self.generation = self.generation.wrapping_add(1);
-                return Ok(Some(After::Continue));
-            }
-            Key::Named("ArrowRight") => {
-                self.caret = (pos + 1).min(clusters.len());
-                self.generation = self.generation.wrapping_add(1);
-                return Ok(Some(After::Continue));
-            }
-            Key::Named("ArrowUp") if multiline => {
-                let line_start = clusters[..pos]
-                    .iter()
-                    .rposition(is_eol)
-                    .map_or(0, |idx| idx + 1);
-                if line_start > 0 {
-                    let col = pos - line_start;
-                    let prev_end = line_start - 1;
-                    let prev_start = clusters[..prev_end]
-                        .iter()
-                        .rposition(is_eol)
-                        .map_or(0, |idx| idx + 1);
-                    let prev_len = prev_end - prev_start;
-                    self.caret = prev_start + col.min(prev_len);
-                    self.generation = self.generation.wrapping_add(1);
-                    return Ok(Some(After::Continue));
-                }
-            }
-            Key::Named("ArrowDown") if multiline => {
-                if let Some(rel_nl) = clusters[pos..].iter().position(is_eol) {
-                    let line_start = clusters[..pos]
-                        .iter()
-                        .rposition(is_eol)
-                        .map_or(0, |idx| idx + 1);
-                    let col = pos - line_start;
-                    let next_start = pos + rel_nl + 1;
-                    let next_end = clusters[next_start..]
-                        .iter()
-                        .position(is_eol)
-                        .map_or(clusters.len(), |r| next_start + r);
-                    let next_len = next_end - next_start;
-                    self.caret = next_start + col.min(next_len);
-                    self.generation = self.generation.wrapping_add(1);
-                    return Ok(Some(After::Continue));
-                }
-            }
-            Key::Named("Home") => {
-                self.caret = if multiline {
-                    clusters[..pos]
-                        .iter()
-                        .rposition(is_eol)
-                        .map_or(0, |idx| idx + 1)
-                } else {
-                    0
-                };
-                self.generation = self.generation.wrapping_add(1);
-                return Ok(Some(After::Continue));
-            }
-            Key::Named("End") => {
-                self.caret = if multiline {
-                    clusters[pos..]
-                        .iter()
-                        .position(is_eol)
-                        .map_or(clusters.len(), |r| pos + r)
-                } else {
-                    clusters.len()
-                };
-                self.generation = self.generation.wrapping_add(1);
-                return Ok(Some(After::Continue));
-            }
+            Key::Named("Backspace") => self.edit_field(node, pos.saturating_sub(1)..pos, "")?,
+            Key::Named("Delete") => self.edit_field(node, pos..pos + 1, "")?,
+            Key::Named("Enter") if multiline => {}
             Key::Named("Enter") => {
                 // Activate the next armed pressable button (including `appearance="none"` buttons
                 // whose scene kind is `Box` with `PRESSABLE` / `has_press`).
@@ -333,25 +239,67 @@ where
                     After::Continue
                 }));
             }
-            _ => {}
+            Key::Named(name) => {
+                let text = self.current_field_text(node);
+                let len = text.graphemes(true).count();
+                let pos = pos.min(len);
+                let is_break = |g: &str| matches!(g, "\n" | "\r" | "\r\n");
+                let next = match name {
+                    "ArrowLeft" => pos.saturating_sub(1),
+                    "ArrowRight" => (pos + 1).min(len),
+                    "ArrowUp" | "ArrowDown" if multiline => {
+                        let Some(field) = self
+                            .presented
+                            .as_ref()
+                            .and_then(|p| p.fields.iter().find(|f| f.node == node))
+                        else {
+                            return Ok(Some(After::Continue));
+                        };
+                        let secure = self.companion.nodes.get(&node).is_some_and(|m| m.secure);
+                        FieldLayout::new(&text, field.width, true, secure)
+                            .vertical(pos, name == "ArrowUp")
+                    }
+                    "Home" if multiline => text
+                        .graphemes(true)
+                        .take(pos)
+                        .enumerate()
+                        .filter_map(|(i, g)| is_break(g).then_some(i + 1))
+                        .last()
+                        .unwrap_or(0),
+                    "End" if multiline => text
+                        .graphemes(true)
+                        .skip(pos)
+                        .position(is_break)
+                        .map_or(len, |i| pos + i),
+                    "Home" => 0,
+                    "End" => len,
+                    _ => return Ok(None),
+                };
+                if self.caret != next {
+                    self.caret = next;
+                    self.generation = self.generation.wrapping_add(1);
+                }
+            }
+            _ => return Ok(None),
         }
-        Ok(None)
+        Ok(Some(After::Continue))
     }
 
-    fn move_focus(&mut self, delta: isize) {
-        let order = self.focusable_order();
-        if order.is_empty() {
-            return;
+    fn move_focus(&mut self, back: bool) {
+        let mut order = self.focusable_order();
+        if back {
+            order.reverse();
         }
-        let cur = self
-            .focus
-            .and_then(|f| order.iter().position(|&x| x == f))
-            .unwrap_or(0) as isize;
-        let next = (cur + delta).rem_euclid(order.len() as isize) as usize;
-        self.focus = Some(order[next]);
-        self.sync_caret_to_end(order[next]);
-        self.scroll_node_into_view(order[next], "nearest");
-        self.generation = self.generation.wrapping_add(1);
+        // Start after the current control even if only an explicit focus can reach it.
+        if let Some(at) = order.iter().position(|&node| Some(node) == self.focus) {
+            order.rotate_left(at + 1);
+        }
+        if let Some(node) = order.into_iter().find(|&node| self.allows_traversal(node)) {
+            self.focus = Some(node);
+            self.sync_caret_to_end(node);
+            self.scroll_node_into_view(node, "nearest");
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     fn match_shortcut(&self, chord: &str) -> Option<u32> {
@@ -418,7 +366,7 @@ where
 
     /// Handle a mouse event against the presented painting.
     pub fn handle_mouse(&mut self, ev: MouseEvent) -> Result<After, String> {
-        let Some(painted) = self.presented.clone() else {
+        let Some(painted) = self.presented.as_ref() else {
             return Ok(After::Continue);
         };
         let row = if self.mode == Mode::Inline {
@@ -430,7 +378,7 @@ where
             return Ok(After::Continue);
         }
         match ev.kind {
-            MouseKind::Down => match hit_test(&painted, ev.col, row) {
+            MouseKind::Down => match hit_test(painted, ev.col, row) {
                 Hit::Run { href, .. } => {
                     if href.starts_with('/') {
                         self.open_url_route(&href)?;
@@ -442,7 +390,11 @@ where
                     self.focus = Some(node);
                     self.generation = self.generation.wrapping_add(1);
                     if self.is_editable(node) {
-                        self.sync_caret_to_end(node);
+                        self.caret = painted
+                            .fields
+                            .iter()
+                            .find(|f| f.node == node)
+                            .map_or(0, |field| field.caret_at(row, ev.col));
                     } else {
                         self.press_node(node)?;
                     }
@@ -450,7 +402,7 @@ where
                 Hit::OutsideLayer | Hit::None => {}
             },
             MouseKind::WheelUp | MouseKind::WheelDown => {
-                if let Some((node, rect, content_h)) = scroller_at(&painted, ev.col, row) {
+                if let Some((node, rect, content_h)) = scroller_at(painted, ev.col, row) {
                     let view_h = rect.h.max(0) as f32 * ROW;
                     let max_off = (content_h - view_h).max(0.0);
                     let cur = self.scroll.get(&node).copied().unwrap_or(0.0);
@@ -473,34 +425,17 @@ where
             .focus
             .filter(|&f| self.is_editable(f) && self.is_armed(f))
         {
-            let mut text = self.current_field_text(node);
-            let mut clusters: Vec<String> = text.graphemes(true).map(str::to_string).collect();
-            let pos = self.caret.min(clusters.len());
-            let clean: String = if self.is_multiline(node) {
-                pasted
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n")
-                    .chars()
-                    .filter(|&c| c == '\n' || !c.is_control())
-                    .collect()
-            } else {
-                pasted
-                    .chars()
-                    .filter_map(|c| match c {
-                        '\r' | '\n' => Some(' '),
-                        c if c.is_control() => None,
-                        c => Some(c),
-                    })
-                    .collect()
-            };
-            let added: Vec<String> = clean.graphemes(true).map(str::to_string).collect();
-            let added_len = added.len();
-            clusters.splice(pos..pos, added);
-            text = clusters.concat();
-            self.caret = pos + added_len;
-            self.field_text.insert(node, text.clone());
-            self.engine.post(Event::Text { node, text });
-            self.settle()?;
+            let multiline = self.is_multiline(node);
+            let clean: String = pasted
+                .replace("\r\n", "\n")
+                .chars()
+                .filter_map(|c| match c {
+                    '\r' | '\n' => Some(if multiline { '\n' } else { ' ' }),
+                    c if c.is_control() => None,
+                    c => Some(c),
+                })
+                .collect();
+            self.edit_field(node, self.caret..self.caret, &clean)?;
         }
         Ok(After::Continue)
     }

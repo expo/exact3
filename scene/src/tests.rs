@@ -162,6 +162,31 @@ fn an_acknowledgement_of_a_replaced_revision_is_refused_by_name() {
 }
 
 #[test]
+fn presentation_reports_the_first_kind_before_roles_even_with_a_drawer() {
+    let mut revision = Revision {
+        nodes: vec![
+            Node { kind: Kind::Canvas as u32, node: 9, ..Node::default() },
+            Node { kind: u32::MAX, node: 7, ..Node::default() },
+        ],
+        roles: vec![Authored::new(9, u32::MAX, 0, 0)],
+        ..Revision::default()
+    };
+    let check = |result: Refusal, name: &str, node: u32| {
+        assert_eq!(
+            result.unwrap_err(),
+            format!("appkit does not present {name} (node {node}); see scene/tables/scene.json")
+        );
+    };
+    let unknown = "a value outside the scene's table";
+    check(revision.presentable(Host::Appkit), "Canvas", 9);
+    check(revision.presentable_with_canvas(Host::Appkit), unknown, 7);
+    revision.nodes.pop();
+    check(revision.presentable_with_canvas(Host::Appkit), unknown, 9);
+    revision.nodes[0].kind = Kind::Text as u32;
+    check(revision.presentable(Host::Appkit), unknown, 9);
+}
+
+#[test]
 fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
     let mut fixture = Revision {
         nodes: vec![Node { kind: Kind::Canvas as u32, node: 4, ..Node::default() }],
@@ -190,11 +215,14 @@ fn apple_hosts_share_switches_and_sliders() {
     assert!(Kind::Switch.presented(Host::Appkit));
     assert!(Kind::Range.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
+    assert!(!Kind::WebView.presented(Host::Uikit));
+    assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
     assert!(Role::Checkbox.presented(Host::Appkit) && !Role::Checkbox.presented(Host::Uikit));
     assert!(Role::Switch.presented(Host::Appkit) && Role::Switch.presented(Host::Uikit));
     assert!(Role::Slider.presented(Host::Appkit) && Role::Slider.presented(Host::Uikit));
-    assert!(Role::Menu.presented(Host::Appkit) && !Role::Menu.presented(Host::Uikit));
-    assert!(Role::Menuitem.presented(Host::Appkit) && !Role::Menuitem.presented(Host::Uikit));
+    assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
+    assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
+    assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
     for kind in [Kind::Box, Kind::Text, Kind::Button, Kind::Checkbox, Kind::Switch, Kind::Range] {
         assert_eq!(kind.tier(Host::Appkit, 0), kind.tier(Host::Uikit, 0));
@@ -309,6 +337,76 @@ fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
     assert!(!check_distinct(&stripped));
 }
 
+fn projected_change(producer: &mut Producer, base: &mut Box<Tables>, value: &str) -> Revision {
+    let before = producer.snapshot().tables();
+    producer
+        .publish_projected_delta(
+            base,
+            (),
+            |_| (vec![], text(value).sides, vec![]),
+            |held, _| assert_eq!(held.as_ref(), &before),
+            |projection, (), rows, removed| {
+                assert!(removed.is_empty());
+                projection.sides = rows;
+                Ok(())
+            },
+        )
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn the_projected_base_survives_an_effect_and_a_return_to_whole_comparison() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut base = Box::new(text("a"));
+    producer.walked(text("a")).unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let bad = Item { node: Node { node: 2, generation: 2, ..Node::default() }, children: vec![] };
+    let refused = producer.publish_projected_delta(
+        &mut base,
+        bad,
+        |bad| (vec![bad], Sides::default(), vec![]),
+        |_, _| {},
+        |_, _, _, _| panic!("installed a refused change"),
+    );
+    assert!(refused.is_err());
+    assert_eq!(producer.snapshot().tables(), text("a"));
+    assert_eq!(projected_change(&mut producer, &mut base, "b").header.base, 1);
+    producer.acknowledge(&ack(2)).unwrap();
+    assert!(producer.acknowledged_tables().is_none());
+    assert_eq!(producer.effect_revision().unwrap().header.base, 2);
+    producer.acknowledge(&ack(3)).unwrap();
+    assert!(producer.walked(text("c")).is_err());
+    assert!(producer.walked_from(Some(&base), text("b")).unwrap().is_none());
+    let next = producer.walked_from(Some(&base), text("c")).unwrap().unwrap();
+    assert_eq!((next.header.base, next.header.revision), (3, 4));
+    assert_eq!(producer.snapshot().tables(), text("c"));
+    producer.acknowledge(&ack(4)).unwrap();
+    *base = text("c");
+    assert_eq!(projected_change(&mut producer, &mut base, "d").header.base, 4);
+    producer.refused();
+    let whole = producer.walked_from(Some(&base), text("d")).unwrap().unwrap();
+    assert_eq!((whole.header.base, whole.header.whole), (0, 1));
+}
+
+#[test]
+fn queued_walks_coalesce_against_the_projected_revision_in_flight() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut consumer = Snapshot::default();
+    let mut base = Box::new(text("a"));
+    consumer.apply(&producer.walked(text("a")).unwrap().unwrap()).unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    consumer.apply(&projected_change(&mut producer, &mut base, "b")).unwrap();
+    assert!(producer.next(text("c")).unwrap().is_none());
+    assert!(producer.next(text("d")).unwrap().is_none());
+    producer.acknowledge(&ack(2)).unwrap();
+    let change = producer.take().unwrap();
+    assert_eq!((change.header.base, change.header.revision), (2, 3));
+    consumer.apply(&change).unwrap();
+    assert_eq!(consumer.tables(), text("d"));
+    assert!(producer.take().is_none());
+}
+
 #[test]
 fn publish_delta_with_does_not_run_install_callback_when_walked_apply_refuses() {
     let mut producer = Producer::new(1, 1).unwrap();
@@ -336,4 +434,266 @@ fn publish_delta_with_does_not_run_install_callback_when_walked_apply_refuses() 
     );
     // Producer remains clean and based for a subsequent valid delta.
     assert!(producer.based());
+}
+
+#[test]
+fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
+    use crate::motion::{
+        decode_base64_wire, decode_wire, encode_base64_wire, encode_wire, WireAnim, WireEasing,
+        WireStop,
+    };
+    let sample_stop = |offset: f32| WireStop {
+        offset,
+        easing: None,
+        opacity: Some(offset),
+        translate: Some([0.0, 12.0, 0.0, 0.0]),
+        scale: Some(0.95),
+        rotate: Some(-4.0),
+        background: Some([0x1122_33ff, 0x4455_66ff]),
+    };
+    let valid_enter = vec![WireAnim {
+        name: "onboardingIn".into(),
+        duration_ms: 400.0,
+        delay_ms: -50.0,
+        iterations: 1.5,
+        infinite: false,
+        paused: false,
+        direction: 2,
+        fill_mode: 3,
+        easing: WireEasing::CubicBezier { x1: 0.2, y1: 0.0, x2: 0.0, y2: 1.0 },
+        stops: vec![sample_stop(0.0), sample_stop(1.0)],
+    }];
+    let valid_exit = vec![WireAnim {
+        name: "fadeOut".into(),
+        duration_ms: 180.0,
+        delay_ms: 0.0,
+        iterations: 1.0,
+        infinite: false,
+        paused: false,
+        direction: 0,
+        fill_mode: 1,
+        easing: WireEasing::EaseIn,
+        stops: vec![
+            WireStop {
+                offset: 0.0,
+                easing: None,
+                opacity: Some(1.0),
+                translate: None,
+                scale: None,
+                rotate: None,
+                background: None,
+            },
+            WireStop {
+                offset: 1.0,
+                easing: None,
+                opacity: Some(0.0),
+                translate: None,
+                scale: None,
+                rotate: None,
+                background: None,
+            },
+        ],
+    }];
+    let b64 = encode_base64_wire(&valid_enter, &valid_exit).expect("encode EXKA");
+    let (dec_enter, dec_exit) = decode_base64_wire(&b64).expect("decode EXKA");
+    assert_eq!(dec_enter, valid_enter);
+    assert_eq!(dec_exit, valid_exit);
+
+    // Encoder rejects every invalid field fail-closed:
+    let mut bad = valid_enter[0].clone();
+    bad.duration_ms = -1.0;
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.duration_ms = f32::NAN;
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.duration_ms = 100.0;
+    bad.delay_ms = f32::INFINITY;
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.delay_ms = 0.0;
+    bad.iterations = -0.5;
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.iterations = f32::INFINITY;
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.iterations = 1.0;
+    bad.direction = 4;
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.direction = 0;
+    bad.fill_mode = 4;
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.fill_mode = 0;
+    bad.easing = WireEasing::CubicBezier { x1: f32::NAN, y1: 0.0, x2: 0.5, y2: 1.0 };
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.easing = WireEasing::CubicBezier { x1: 1.5, y1: 0.0, x2: 0.5, y2: 1.0 };
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    bad.easing = WireEasing::Linear;
+    // Unsorted / non-monotonic stop offsets:
+    bad.stops = vec![sample_stop(0.8), sample_stop(0.2)];
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    // Out-of-range offset:
+    bad.stops = vec![sample_stop(1.1)];
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    // Too many stops (>32):
+    bad.stops = (0..33).map(|i| sample_stop(i as f32 / 33.0)).collect();
+    assert!(encode_wire(&[bad.clone()], &[]).is_err());
+    // Too many animations (>8):
+    assert!(encode_wire(&vec![valid_enter[0].clone(); 9], &[]).is_err());
+
+    // Decoder rejects corrupted raw bytes fail-closed:
+    let raw = encode_wire(&valid_enter, &[]).unwrap();
+    let mut bad_magic = raw.clone();
+    bad_magic[0] = b'Z';
+    assert!(decode_wire(&bad_magic).is_err());
+    let mut bad_ver = raw.clone();
+    bad_ver[4] = 2;
+    assert!(decode_wire(&bad_ver).is_err());
+    let mut trailing = raw.clone();
+    trailing.push(0);
+    assert!(decode_wire(&trailing).is_err());
+    // Unknown entry flags (bit 2 = 0x04):
+    // Header(7) + name_len(2) + "onboardingIn"(12) + dur(4) + delay(4) + iters(4) + dir(1) + fill(1) = offset 35
+    let mut bad_entry_flags = raw.clone();
+    bad_entry_flags[35] |= 0x04;
+    assert!(decode_wire(&bad_entry_flags).is_err());
+    // Unknown direction (>3): offset 33
+    let mut bad_dir = raw.clone();
+    bad_dir[33] = 4;
+    assert!(decode_wire(&bad_dir).is_err());
+    // Unknown fillMode (>3): offset 34
+    let mut bad_fill = raw.clone();
+    bad_fill[34] = 4;
+    assert!(decode_wire(&bad_fill).is_err());
+    // Unknown property mask bit (0x20) on stop 0:
+    // After entry_flags(35): easing kind=5 (1) + 4*f32(16) + stop_count(1) + offset(4) + has_easing(1) = offset 58
+    let mut bad_mask = raw.clone();
+    bad_mask[58] |= 0x20;
+    assert!(decode_wire(&bad_mask).is_err());
+    // Base64 empty / invalid:
+    assert!(decode_base64_wire("").is_err());
+    assert!(decode_base64_wire("not-valid-base64!").is_err());
+}
+
+#[cfg(exact_native)]
+#[test]
+fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
+    use crate::motion::{anim_flag, encode_base64_wire, WireAnim, WireEasing};
+    let make_rev = |sides: &Sides| {
+        let items =
+            [Item { node: Node { node: 1, generation: 1, ..Node::default() }, children: vec![] }];
+        let refs = [&items[0]];
+        let header = Header {
+            schema: SCHEMA,
+            session: 1,
+            generation: 1,
+            revision: 1,
+            base: 0,
+            whole: 1,
+            ..Header::default()
+        };
+        encode(header, &[1], &refs, sides, vec![]).unwrap()
+    };
+    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>15)
+    for pf in [
+        PressFeedback::new(1, f32::NAN, 1.0, 0, 0, 1),
+        PressFeedback::new(1, 1.5, 1.0, 0, 0, 1),
+        PressFeedback::new(1, 0.8, -0.5, 0, 0, 4),
+        PressFeedback::new(1, 0.8, f32::INFINITY, 0, 0, 4),
+        PressFeedback::new(1, 0.8, 0.95, 0, 0, 16),
+    ] {
+        let mut sides = Sides::default();
+        sides.press_feedback.insert(1, (pf, String::new()));
+        let mut snap = Snapshot::default();
+        assert!(snap.apply(&make_rev(&sides)).is_err(), "expected refusal for {pf:?}");
+    }
+    // Invalid KeyframeAnim: flags > 3, corrupt EXKA wire, flags/wire mismatch
+    let mut bad_flags = Sides::default();
+    bad_flags
+        .keyframe_anims
+        .insert(1, (KeyframeAnim::new(1, 4), encode_base64_wire(&[], &[]).unwrap()));
+    assert!(Snapshot::default().apply(&make_rev(&bad_flags)).is_err());
+
+    let mut bad_wire = Sides::default();
+    bad_wire.keyframe_anims.insert(1, (KeyframeAnim::new(1, anim_flag::HAS_ENTER), "AAAA".into()));
+    assert!(Snapshot::default().apply(&make_rev(&bad_wire)).is_err());
+
+    let mut mismatch = Sides::default();
+    mismatch.keyframe_anims.insert(
+        1,
+        (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&[], &[]).unwrap()),
+    );
+    assert!(Snapshot::default().apply(&make_rev(&mismatch)).is_err());
+
+    // Valid KeyframeAnim passes Snapshot::apply
+    let enter = vec![WireAnim {
+        name: "ok".into(),
+        duration_ms: 200.0,
+        delay_ms: 0.0,
+        iterations: 1.0,
+        infinite: false,
+        paused: false,
+        direction: 0,
+        fill_mode: 1,
+        easing: WireEasing::Linear,
+        stops: vec![],
+    }];
+    let mut ok = Sides::default();
+    ok.keyframe_anims.insert(
+        1,
+        (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&enter, &[]).unwrap()),
+    );
+    assert!(Snapshot::default().apply(&make_rev(&ok)).is_ok());
+}
+
+#[test]
+fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_catalogues() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../tables/scene.json")).expect("parse scene.json");
+    let tables = table["tables"].as_array().expect("tables array");
+    let pos = |name: &str| {
+        tables
+            .iter()
+            .position(|row| row["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("missing table {name}"))
+    };
+    // Exact base discriminants for admission / vectors / tier2_text tables must remain unchanged.
+    assert_eq!(pos("ContextMenu"), 41);
+    assert_eq!(pos("DocumentTitle"), 42);
+    assert_eq!(pos("ColourScope"), 43);
+    assert_eq!(pos("VectorPaint"), 44);
+    assert_eq!(pos("ScrollExtent"), 45);
+    assert_eq!(pos("GlyphLines"), 46);
+    assert_eq!(pos("FieldInsets"), 47);
+    assert_eq!(pos("WebViewSource"), 48);
+    assert_eq!(pos("AdvisoryTitle"), 49);
+    assert_eq!(pos("PointerTarget"), 50);
+    assert_eq!(pos("DragOffer"), 51);
+    assert_eq!(pos("DropTarget"), 52);
+    assert_eq!(pos("PressCue"), 53);
+    assert_eq!(pos("ForegroundBlur"), 54);
+    assert_eq!(pos("ScrollEdge"), 55);
+    assert_eq!(pos("Refresh"), 56);
+    assert_eq!(pos("PressFeedback"), 57);
+    assert_eq!(pos("KeyframeAnim"), 58);
+    assert_eq!(pos("LinearGradient"), 59);
+    assert_eq!(pos("TextSelection"), 60);
+    assert_eq!(pos("ColourRoles"), 61);
+    assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
+
+    // The runtime catalogue includes the selected tables. The vectors header always
+    // includes VectorPaint and omits GlyphLines.
+    let admission = include_str!(concat!(env!("OUT_DIR"), "/Scene-images-admission.swift"));
+    let vectors = include_str!(concat!(env!("OUT_DIR"), "/Scene-images-vectors-admission.swift"));
+    for (swift, paint, glyphs) in
+        [(admission, cfg!(exact_vectors), cfg!(exact_tier2_text)), (vectors, true, false)]
+    {
+        let mut number = 42;
+        for row in &tables[42..=pos("TextSelection")] {
+            let name = row["name"].as_str().unwrap().to_ascii_lowercase();
+            let prefix = format!("case `{name}` = ");
+            if (name == "vectorpaint" && !paint) || (name == "glyphlines" && !glyphs) {
+                assert!(!swift.contains(&prefix), "{name}");
+                continue;
+            }
+            assert!(swift.contains(&format!("{prefix}{number}\n")), "{name} at {number}");
+            number += 1;
+        }
+    }
 }

@@ -386,6 +386,56 @@ fn range_and_route_row_remedies_clear_their_findings() {
 }
 
 #[test]
+fn outlet_names_the_retained_visits_that_multiply_nested_rows() {
+    let source = r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    column:
+      for item, i in [4, 7] key=i:
+        text item.toString()
+"#;
+    let warnings = render_findings("outlet-stack", source);
+    for line in [6, 10] {
+        let finding = warnings
+            .iter()
+            .find(|w| w.span.line == line)
+            .unwrap_or_else(|| panic!("line {line}: {warnings:?}"));
+        assert!(
+            finding.message.contains("retained navigation visits"),
+            "{finding:?}"
+        );
+        assert!(!finding.message.contains("items.slice"));
+    }
+
+    let capped = r#"routes nav:
+  home "/"
+component App:
+  view:
+    column:
+      for visit in stack(nav).slice(0, 1) key=visit.id:
+        for part, i in visit.url.split("/") key=i:
+          text part
+"#;
+    let warnings = render_findings("capped-visits", capped);
+    let rows: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "unbounded-render-rows")
+        .collect();
+    let [url] = rows.as_slice() else {
+        panic!("{warnings:?}")
+    };
+    assert_eq!(url.span.line, 7);
+    assert!(url.message.contains("URL or navigation state"), "{url:?}");
+    let bounded_url = capped.replace("visit.url.split", "visit.url.slice(0, 8).split");
+    assert!(render_findings("capped-visits-and-urls", &bounded_url).is_empty());
+}
+
+#[test]
 fn length_guard_covers_only_its_true_arm() {
     let source = "component App\n  state items: number[] = [1]\n  view\n    column\n      if items.length <= 8\n        for item, i in items key=i\n          text item.toString()\n      else\n        for item, j in items key=j\n          text item.toString()\n";
     let warnings = render_findings("guard", source);

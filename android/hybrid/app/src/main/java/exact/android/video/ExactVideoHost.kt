@@ -950,14 +950,10 @@ internal class ExactVideoHost(
                 val cgt = transformFor(child.id)
                 if (cgt != null && cgt.opacity <= 0f) continue
                 val colEntry = scene.columnOf(child.id)
-                val cxPx = (child.x + (colEntry?.colX ?: 0f)) * density
-                val cyPx = child.y * density
+                val cxPx = (child.x + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
+                val cyPx = (child.y + scene.transforms.dy(child)) * density
                 val cwPx = child.width * density
-                val cEffH = if (cgt != null && !cgt.heightOverride.isNaN() && cgt.heightOverride > 0f) {
-                    cgt.heightOverride
-                } else {
-                    child.height
-                }
+                val cEffH = cgt.heightOr(child.height)
                 val chPx = cEffH * density
                 val cSave = canvas.save()
                 if (cgt != null && cgt.hasNonIdentity()) {
@@ -1066,15 +1062,12 @@ internal class ExactVideoHost(
             node: SceneNode,
             transformFor: (Int) -> GestureController.TransformState? = { null },
         ): VideoProjection? {
-            if (node.kind != KIND_VIDEO || node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) {
+            if (node.kind != KIND_VIDEO || node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.width <= 0f) {
                 return null
             }
             val gtSelf = transformFor(node.id)
-            val effH = if (gtSelf != null && !gtSelf.heightOverride.isNaN() && gtSelf.heightOverride > 0f) {
-                gtSelf.heightOverride
-            } else {
-                node.height
-            }
+            val effH = gtSelf.heightOr(node.height)
+            if (effH <= 0f) return null
             var effAlpha = node.opacity * (gtSelf?.opacity ?: 1f)
             if (effAlpha <= 0f) return null
 
@@ -1104,12 +1097,8 @@ internal class ExactVideoHost(
                 val p = scene.nodes[aid] ?: return null
                 val pgt = transformFor(aid)
                 val col = scene.columnOf(aid)
-                val pH = if (pgt != null && !pgt.heightOverride.isNaN() && pgt.heightOverride > 0f) {
-                    pgt.heightOverride
-                } else {
-                    p.height
-                }
-                m.preTranslate(p.x + (col?.colX ?: 0f) + (pgt?.tx ?: 0f), p.y + (pgt?.ty ?: 0f))
+                val pH = pgt.heightOr(p.height)
+                m.preTranslate(p.x + scene.transforms.dx(p) + (col?.colX ?: 0f) + (pgt?.tx ?: 0f), p.y + scene.transforms.dy(p) + (pgt?.ty ?: 0f))
                 if (pgt != null && pgt.hasNonIdentity()) {
                     if (pgt.rotateDeg != 0f) {
                         m.preRotate(pgt.rotateDeg, p.width * 0.5f, pH * 0.5f)
@@ -1142,7 +1131,7 @@ internal class ExactVideoHost(
 
             // Apply the video node's own placement, column offset, and gesture transform.
             val selfCol = scene.columnOf(node.id)
-            m.preTranslate(node.x + (selfCol?.colX ?: 0f) + (gtSelf?.tx ?: 0f), node.y + (gtSelf?.ty ?: 0f))
+            m.preTranslate(node.x + scene.transforms.dx(node) + (selfCol?.colX ?: 0f) + (gtSelf?.tx ?: 0f), node.y + scene.transforms.dy(node) + (gtSelf?.ty ?: 0f))
             if (gtSelf != null && gtSelf.hasNonIdentity()) {
                 if (gtSelf.rotateDeg != 0f) {
                     m.preRotate(gtSelf.rotateDeg, node.width * 0.5f, effH * 0.5f)

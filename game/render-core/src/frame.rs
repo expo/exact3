@@ -20,6 +20,7 @@ use exact_gpu_device::{
 pub(crate) use plan::Plan;
 use plan::{check_colour_reads, depth_ops, has_draws};
 pub use report::{EffectReport, LookReport, ParameterReport, Totals};
+use std::borrow::Cow;
 
 /// A frame being written.
 #[derive(Default)]
@@ -62,10 +63,10 @@ impl Writer {
     /// element is the buffer's element `base`.
     pub(crate) fn upload(&mut self, buffer: Handle<Buffer>, base: u32, mirror: &mut Mirror) {
         let stride = mirror.stride() as u64;
-        for (start, end) in mirror.take() {
+        mirror.drain(|start, bytes| {
             let offset = (base + start) as u64 * stride;
-            self.write(buffer, offset, mirror.bytes(start, end));
-        }
+            self.write(buffer, offset, bytes);
+        });
     }
 
     pub(crate) fn destroy<K>(&mut self, kind: Kind, handle: Handle<K>) {
@@ -130,17 +131,13 @@ pub(crate) struct Facts {
 
 impl Renderer {
     /// The scopes a view draws: the world's records, then its own overlay's.
-    #[inline(never)]
-    fn scopes(&self, id: ViewId) -> Vec<Scope> {
-        let mut out = vec![None];
+    fn scopes<'a>(&self, current: &'a [Scope]) -> Cow<'a, [Scope]> {
         if self.fault(RenderFault::OverlayOfEveryView) {
-            for seat in self.seats.keys() {
-                out.push(Some(seat.0));
-            }
-        } else {
-            out.push(Some(id));
+            return std::iter::once(None)
+                .chain(self.seats.keys().map(|key| Some(key.0)))
+                .collect();
         }
-        out
+        Cow::Borrowed(current)
     }
 
     /// What was read of a view, refusing a simulation or a view the renderer has
@@ -303,8 +300,9 @@ impl Renderer {
         }
         let encoded = self.gpu.target_format;
         let configured_samples = self.gpu.samples();
-        let scopes = self.scopes(id);
-        let mut planned = self.plan::<LIT, MULTI, FIXED>(passes, &scopes, facts.pixels, lit);
+        let current = [None, Some(id)];
+        let scopes = self.scopes(&current);
+        let mut planned = self.plan::<LIT, MULTI, FIXED>(passes, &scopes, (id, facts.pixels), lit);
         let integer_grid = facts.pixel.filter(|pixel| pixel.integer_scale);
         if let Some((pixel, grid)) = self.pixel.as_ref().zip(integer_grid) {
             pixel.check_viewports(grid, passes, facts.pixels, math.matrix());
@@ -847,7 +845,7 @@ fn single_sample_pipelines_keep_only_the_binding_handles() {
     let (pipeline, producer) = gpu::pipeline_sizes();
     assert_eq!(pipeline, 20);
     if cfg!(target_pointer_width = "64") {
-        assert_eq!(producer, 232);
+        assert_eq!(producer, 208);
     }
     eprintln!("MadePipeline {pipeline} B, Made {producer} B");
 }

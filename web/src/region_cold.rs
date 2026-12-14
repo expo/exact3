@@ -147,6 +147,145 @@ impl ColdScript {
     }
 }
 
+// Static documents already have the selected stack. A pattern shell must bind
+// the ancestors to the parameters of the actual request.
+pub(super) fn attach_stack(
+    plan: &Plan,
+    index: usize,
+    runner: Option<&DevStyleSnapshot>,
+    script: &mut ColdScript,
+    dynamic: bool,
+    literal: bool,
+) -> Result<(), String> {
+    let code = &mut script.code;
+    if !dynamic {
+        let stack = runner
+            .and_then(|runner| crate::routes::split::selected_stack(plan, runner))
+            .filter(|stack| !stack.is_empty())
+            .ok_or("Missing cold route settlement")?;
+        let mut visits = String::new();
+        exact_data_seam::encoding::value_json(&exact_plan::Value::List(stack.clone()), &mut visits);
+        let visits = crate::sanitize::escape_inline_script(&visits);
+        code.push_str(&format!("regionState.stack={visits};"));
+        if literal {
+            code.push_str("regionState.stack.at(-1)[2]=coldAddress.url;");
+        }
+        return Ok(());
+    }
+
+    code.push_str("regionState.stack=[routeTop()];");
+    let parents = ancestors(plan, index);
+    let contexts = tab_contexts(plan);
+    if contexts {
+        code.push_str("if(d.ctx)regionState.stack.unshift([0,d.ctx.row.name,d.ctx.url,'',regionState.stack[0][4].map(()=>''),'']);else{");
+    }
+    if !parents.is_empty() {
+        let bound = parents.iter().any(|&i| captured(plan, i));
+        code.push_str("{const stack=regionState.stack,leaf=stack[0];");
+        if bound {
+            code.extend(include_str!("route-ancestor.js").lines().map(str::trim));
+            code.push_str(
+                "const params=Object.fromEntries(paramNames.map((n,i)=>[n,leaf[4][i]]));",
+            );
+            code.push_str(&format!("for(const i of {parents:?}){{"));
+            code.push_str("const a=routeAncestor(routeRows[i],params);if(a)stack.unshift([0,a.row.name,a.url,'',paramNames.map(n=>a.params[n]||''),'']);}");
+        } else {
+            for i in parents {
+                let parent = &plan.routes[i];
+                let name = resource::quote(plan.str(parent.name));
+                let url = exact_location::url::canonical(plan.str(parent.pattern));
+                let url = resource::quote(&url);
+                code.push_str(&format!(
+                    "stack.unshift([0,{name},{url},'',leaf[4].map(()=>''),'']);"
+                ));
+            }
+        }
+        code.push('}');
+    }
+    if contexts {
+        code.push('}');
+    }
+    Ok(())
+}
+
+fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
+    let row = &plan.routes[index];
+    let mut next = if row.notfound {
+        plan.routes
+            .iter()
+            .position(|r| !r.notfound && r.parent.is_none())
+    } else {
+        row.parent.map(|id| id.0 as usize)
+    };
+    let mut chain = Vec::new();
+    while let Some(i) = next {
+        chain.push(i);
+        next = plan.routes[i].parent.map(|id| id.0 as usize);
+    }
+    chain
+}
+
+fn captured(plan: &Plan, index: usize) -> bool {
+    plan.str(plan.routes[index].pattern)
+        .split('/')
+        .any(|p| p.starts_with(':'))
+}
+
+fn tab_contexts(plan: &Plan) -> bool {
+    plan.routes
+        .iter()
+        .filter(|r| !r.notfound && r.tab)
+        .nth(1)
+        .is_some()
+}
+
+pub(super) fn capture(plan: &Plan) -> Result<String, String> {
+    use crate::route_scroll::{private_paths, private_pattern, scroll_kinds, scroll_selector};
+    use crate::routes::{expanded, scope_key, select_template};
+    let (key, _) = scope_key(plan)?;
+    let mut script = format!("const scopeKey={};", resource::quote(&key));
+    let tabs = expanded(plan);
+    if tabs {
+        let roots: Vec<_> = plan
+            .routes
+            .iter()
+            .filter(|r| !r.notfound && r.parent.is_none())
+            .map(|r| {
+                (
+                    plan.str(r.name),
+                    exact_location::url::canonical(plan.str(r.pattern)),
+                )
+            })
+            .collect();
+        let rows = crate::sanitize::escape_inline_script(&serde_json::json!(roots).to_string());
+        script.push_str(&format!("const regionRoots={rows};"));
+    }
+    let kinds = scroll_kinds(plan);
+    if !kinds.is_empty() {
+        let selector = resource::quote(&scroll_selector(plan, &kinds, true));
+        script.push_str(&format!("const regionScrollers={selector};"));
+    }
+    let private = private_paths(plan).then(|| private_pattern(plan)).flatten();
+    if let Some(pattern) = &private {
+        script.push_str(&format!("const privateKey={pattern};"));
+    }
+    let capture = select_template(
+        include_str!("region-capture.js"),
+        "scroll",
+        !kinds.is_empty(),
+    );
+    let capture = select_template(&capture, "private", private.is_some());
+    let capture = crate::events::replace_once(
+        &capture,
+        "/*route.valid*/",
+        include_str!("route-valid.js").trim(),
+    )?;
+    let capture = select_template(&capture, "tabs", tabs);
+    script.push_str(include_str!("route-path.js").trim());
+    script.extend(capture.lines().map(str::trim));
+    Ok(script)
+}
+
 pub(super) fn cold_entry(press: bool) -> &'static str {
     if press {
         ""
@@ -274,7 +413,12 @@ fn emit(
     // A literal region reads its address from its own opening, as its entry.
     let reads_url = dynamic_url || has_url && !census.literal_regions;
     let module_url = shared_route.is_some() && reads_url && timers.is_empty();
-    let local_url = shared_route.filter(|_| local && !module_url);
+    let local_url = shared_route.filter(|&i| {
+        local
+            && !module_url
+            && !tab_contexts(plan)
+            && !ancestors(plan, i).iter().any(|&a| captured(plan, a))
+    });
     #[cfg(test)]
     let local_url = local_url.filter(|_| !plan.facts.publication_work.inline_timer_tables);
     let mut prelude = if reads_url {
@@ -368,7 +512,9 @@ fn emit(
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
         bridge.push_str(&crate::admission::clock::handoff(timers));
-        retire.push_str("c.clear(h);");
+        retire.push_str(crate::admission::clock::retire(
+            timers.iter().any(|&i| plan.timers[i].frame),
+        ));
     }
     if let Some(hooks) = &page.control_hooks {
         retire.push_str(hooks.retire());

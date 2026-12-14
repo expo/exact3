@@ -392,3 +392,24 @@ component App
         assert_eq!(errs[0].id, "lower-button-context", "{body}: {errs:#?}");
     }
 }
+
+#[test]
+fn measurement_declarations_explain_where_the_inset_is_read() {
+    let source = r#"component App
+  view
+    main --window-top="var(--exact-safe-area-inset-top, 0px)"
+      column
+        --map-top="var(--exact-safe-area-inset-top, 0px)"
+        --map-left="var(--exact-safe-area-inset-left, 0px)"
+        --map-bottom="max(var(--exact-safe-area-inset-bottom), var(--exact-keyboard-inset-bottom))"
+        --map-right="var(--exact-safe-area-inset-right, 0px)"
+        --other="12px"
+"#;
+    let errors = lower_all_with_design(source, None).err().unwrap();
+    assert_eq!(errors.len(), 6, "{errors:#?}");
+    for line in [3, 5, 6, 7, 8, 9] {
+        let error = errors.iter().find(|e| e.span.line == line).unwrap();
+        assert_eq!(error.id, "lower-unknown-attr");
+        assert_eq!(error.message.contains("stationary overlay"), line != 9);
+    }
+}

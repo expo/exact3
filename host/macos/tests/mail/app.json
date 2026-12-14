@@ -1,0 +1,4 @@
+{
+  "app": {"name":"MailBench","id":"test.exact.mailbench"},
+  "host": {"macos": {"store":true,"minimumOS":"14.0","window":{"width":1250,"height":800,"minWidth":900,"minHeight":520}}}
+}

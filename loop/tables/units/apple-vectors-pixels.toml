@@ -1,5 +1,11 @@
 prepare = "bun install --frozen-lockfile && bun test apple/tool/tests/vectors/runtime.test.mjs && cargo run -p exact-apple-tool -- prebuild simulator && cargo test -p exact-apple-tool --test vectors vector_fixture_builds_without_apple_findings -- --ignored"
-check = "bun apple/tool/tests/vectors/pixels.mjs"
+check = '''
+set -e
+export EXACT_VECTOR_SITES="${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}/apple-vector-sites.log"
+mkdir -p "$EXACT_HOURLY_PRODUCTS"
+EXACT_VECTOR_APP="$PWD/apps/apple-vectors" cargo test --locked -p exact-vector --test lowering -- --ignored --exact dump_app_vector_sites --nocapture > "$EXACT_VECTOR_SITES"
+bun apple/tool/tests/vectors/pixels.mjs
+'''
 
 builds = "The shell and its fixture hooks retain Cargo build ownership."
 

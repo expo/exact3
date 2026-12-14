@@ -9,7 +9,11 @@ use alloc::{
 use exact_core_engine::HostInputs;
 use exact_core_plan::StyleColumn as Column;
 use exact_engine_api::{Metrics, Platform, Viewport};
-use exact_scene::text::{Measurement, StyledPlatform};
+use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
+
+#[cfg(all(not(exact_core_no_std), any(exact_host_appkit, test)))]
+#[path = "mac_text.rs"]
+mod mac_text;
 
 /// The links the tool generated for this product's plan, or dynamic core links
 /// when building the stampable `dev-device` host (LLP 1242 D2.2) or world/non-product builds.
@@ -30,7 +34,7 @@ const LINKS: exact_core_plan::Links = exact_core_link::dynamic(COLUMN);
 ))]
 const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN);
 #[cfg(any(not(exact_core_product), exact_apple_world))]
-const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN);
+pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN);
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
 #[cfg(all(exact_core_product, not(exact_apple_world)))]
@@ -58,7 +62,11 @@ impl StyledPlatform for Plain {
             .iter()
             .map(|run| AsRef::<str>::as_ref(&run.text))
             .collect();
-        let width = crate::measurement_width(request.width);
+        let width = match request.width {
+            AxisOffer::Definite(width) => width,
+            AxisOffer::MinContent => 0.,
+            AxisOffer::MaxContent => f32::INFINITY,
+        };
         self.0
             .measure(&text, request.runs[0].style.font_size, width)
     }
@@ -147,6 +155,9 @@ pub(super) fn engine_styled_in_app(
 ) -> Result<Interim, String> {
     let host = HostInputs {
         viewport,
+        #[cfg(exact_host_appkit)]
+        platform: mac_text::for_plan(platform, app.plan()),
+        #[cfg(not(exact_host_appkit))]
         platform,
         column,
     };
@@ -171,6 +182,9 @@ pub(super) fn engine_styled(
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
     let host = HostInputs {
         viewport,
+        #[cfg(exact_host_appkit)]
+        platform: mac_text::for_plan(platform, &plan),
+        #[cfg(not(exact_host_appkit))]
         platform,
         column,
     };
@@ -188,14 +202,33 @@ pub(super) fn engine_styled(
     Ok(engine)
 }
 
+#[cfg(exact_host_appkit)]
+pub const PAGE_LINKED: bool = match LINKS.data {
+    Some(data) => data.reads_page(),
+    None => false,
+};
+
+#[cfg(exact_host_appkit)]
+fn prepare_appkit(engine: &mut Interim) {
+    engine.set_native_button_sizing(true);
+    // A newly constructed window is not key yet. Seed before the first open, including
+    // secondary windows that run their launch actions inside the constructor.
+    if PAGE_LINKED {
+        engine.set_window_focus(false);
+    }
+}
+
 fn apple_product(
     plan: impl exact_core_plan::IntoPlan,
     id: u64,
     host: HostInputs,
 ) -> Result<Interim, String> {
     let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(exact_host_appkit)]
+    prepare_appkit(&mut engine);
     #[cfg(all(feature = "ibex-carrier", unix))]
     supply_launch_time(&mut engine)?;
+    #[cfg(not(exact_host_appkit))]
     engine.set_native_button_sizing(true);
     Ok(engine)
 }
@@ -208,7 +241,7 @@ fn supply_launch_time(engine: &mut Interim) -> Result<(), String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "The system clock predates 1970. Correct the date and reopen the app.")?;
     let seconds = libc::time_t::try_from(epoch.as_secs()).map_err(|_| {
-        "The system date is outside the supported range. Correct it and reopen the app."
+        "The system date is outside the supported range. Correct the date and reopen the app."
     })?;
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
     // localtime_r initializes the supplied record on success

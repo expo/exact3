@@ -102,6 +102,9 @@ pub(crate) fn project_node_markup(
     live: bool,
     row_markup: Option<&crate::markup::row::Bake>,
 ) -> Result<Option<crate::markup::Content>, Box<Diagnostic>> {
+    if plan.facts.replies.sites.contains(&site) {
+        return Ok(None);
+    }
     if !live || plan.facts.development {
         crate::markup::settled_content(plan, site, settled_text)
             .map_err(|e| crate::projection::unsupported(e).into())
@@ -120,6 +123,9 @@ pub(crate) fn live_node_markup(
     id: usize,
     census: &mut crate::census::Census,
 ) -> Result<Option<crate::markup::Content>, String> {
+    if plan.facts.replies.sites.contains(&id) {
+        return Ok(None);
+    }
     match crate::markup::content(plan, id) {
         Ok(m) => Ok(m),
         Err(why) => {
@@ -318,60 +324,4 @@ fn matches_declared_redirect(plan: &Plan, canonical_url: &str) -> bool {
 /// Refuse any unresolved external `pages=source(...)` route on `--static-web`.
 pub(crate) fn refuse_external_pages(pattern: &str, message: &str, fix: &str) -> Box<Diagnostic> {
     refusal(STATIC, format!("Route {pattern} {message}"), fix).into()
-}
-
-/// Resolve a literal redirect matching `canonical_url` directly against `plan.redirects`
-/// (returning the target route's canonical URL when matched). Used when a literal redirect
-/// reclaims a retired slug from a closed-domain `pages="@static"` route (`LLP 1235` D2).
-pub(crate) fn resolve_literal_redirect(plan: &Plan, canonical_url: &str) -> Option<String> {
-    if plan.redirects.is_empty() {
-        return None;
-    }
-    let (path, query) = canonical_url
-        .split_once('?')
-        .map_or((canonical_url, ""), |(p, q)| (p, q));
-    for rd in &plan.redirects {
-        let from = plan.str(rd.from_pattern);
-        if from.contains(':') {
-            continue;
-        }
-        if exact_route::canonical(from) == path {
-            let target = plan.routes.get(rd.to_route.0 as usize)?;
-            let mut dest = exact_route::canonical(plan.str(target.pattern));
-            if !query.is_empty() {
-                dest.push('?');
-                dest.push_str(query);
-            }
-            return Some(dest);
-        }
-    }
-    None
-}
-
-/// Check closed-domain `pages="@static"` membership when resolving `raw` in `routes::address`:
-/// returns `Some(Ok(url))` for a literal redirect reclaiming a retired slug or an unmatched
-/// slug falling through to `notfound`, `Some(Err(...))` when no `notfound` exists, or `None`
-/// to proceed with normal `exact_location` canonicalization.
-pub(crate) fn closed_domain_address_override(
-    plan: &Plan,
-    raw: &str,
-) -> Option<Result<String, String>> {
-    if !has_static_pages(plan) {
-        return None;
-    }
-    let canon = exact_route::canonical(raw);
-    if let Some(dest) = resolve_literal_redirect(plan, &canon) {
-        return Some(Ok(dest));
-    }
-    if matches_declared_redirect(plan, &canon) || plan.route_pattern(&canon).is_some() {
-        return None;
-    }
-    // `exact_route::Table` (with `allowed_values` populated from `route_static_pages`) did not
-    // match any declared pattern. If `notfound` exists, preserve the unmatched canonical URL
-    // (preserving query/spelling as `unmatched_url` does); otherwise refuse with UnknownRoute.
-    if plan.routes.iter().any(|r| r.notfound) {
-        Some(Ok(canon))
-    } else {
-        Some(Err(format!("UnknownRoute: {raw}")))
-    }
 }

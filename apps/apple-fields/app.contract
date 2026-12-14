@@ -8,7 +8,11 @@ component App:
     column:
       button press=advance testId="advance":
         text "Next"
-      input value=""
+      input value="" appearance="none" box-sizing="border-box" width=200 height=64
+        padding-top=(stage == 0 ? 14 : stage == 1 ? 3 : 0)
+        padding-right=(stage == 0 ? 14 : stage == 1 ? 7 : 0)
+        padding-bottom=(stage == 0 ? 14 : stage == 1 ? 5 : 0)
+        padding-left=(stage == 0 ? 14 : stage == 1 ? 19 : 0)
         placeholder=(stage == 0 ? "Your name" : stage == 1 ? "Full name" : "")
         autocapitalize=(stage == 0 ? "words" : stage == 1 ? "characters" : "sentences")
         autocomplete=(stage == 0 ? "section-account shipping name" : stage == 1 ? "off" : "on")

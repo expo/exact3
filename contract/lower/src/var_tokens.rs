@@ -706,11 +706,22 @@ fn text(
 }
 
 /// Whether `name` (after its `--`) is a custom property the host sets.
-fn host_property(name: &str) -> bool {
-    let prefix = exact_kernel_style::style::env::LOCAL_PREFIX.trim_start_matches('-');
-    name.strip_prefix(prefix)
-        .and_then(exact_kernel_style::style::Edge::from_name)
-        .is_some()
+pub(crate) fn host_property(name: &str) -> bool {
+    use exact_kernel_style::style::env;
+    let edge = |prefix: &str| {
+        name.strip_prefix(prefix.trim_start_matches('-'))
+            .and_then(env::Edge::from_name)
+            .is_some()
+    };
+    name == env::KEYBOARD_BOTTOM.trim_start_matches('-')
+        || edge(env::LOCAL_PREFIX)
+        || env::Region::ALL.iter().any(|r| edge(r.prefix()))
+}
+
+pub(crate) fn reads_owner(text: &str) -> bool {
+    calls(text, false, &mut None)
+        .iter()
+        .any(|call| matches!(call, Found::Call { name, .. } if host_property(name)))
 }
 
 /// Each `var(` in `text` outside a quoted string, in order.
@@ -969,6 +980,9 @@ mod tests {
 
     #[test]
     fn the_hosts_safe_area_is_left_for_the_kernel() {
+        let region = "var(--exact-safe-area-corners-inset-top, 0px)";
+        assert_eq!(written(region).unwrap().as_deref(), Some(region));
+        assert!(written(&region.replace("top", "top-other")).is_err());
         let row = "calc(-1 * var(--exact-safe-area-inset-top)) var(--ink)";
         assert_eq!(
             written(row).unwrap().as_deref(),

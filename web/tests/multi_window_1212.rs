@@ -229,6 +229,19 @@ component NotFound
 }
 
 #[test]
+fn fixed_split_selects_only_its_list_and_authored_inertness() {
+    let source = include_str!("routes/declared-split.contract");
+    let (_, fixed) = build_site("fixed-split", source);
+    assert!(fixed.contains("function routeScrollers(skip)"));
+    assert!(!fixed.contains("routeSplitPanes"));
+    assert!(!fixed.contains("routeSplitAuthored"));
+    let locked = source.replace("navigationSplit=280", "navigationSplit=280 inert=true");
+    let (_, authored) = build_site("inert-list", &locked);
+    assert!(authored.contains("routeSplitAuthored=row.attrs.inert===''"));
+    assert!(authored.contains("next=next||routeSplitAuthored"));
+}
+
+#[test]
 fn declarative_split_emits_mobile_first_per_minwidth_foldable_rtl_and_empty_placeholder() {
     let split_app = r#"
 routes nav
@@ -534,7 +547,15 @@ component NotFound
             !out.join("index.html").exists(),
             "embed must omit index.html"
         );
-        std::fs::read_to_string(out.join("index.js")).expect("read index.js")
+        let module = std::fs::read_to_string(out.join("index.js")).expect("read index.js");
+        let arena = oxc_allocator::Allocator::default();
+        let parsed = oxc_parser::Parser::new(&arena, &module, oxc_span::SourceType::mjs()).parse();
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "index.js: {:?}",
+            parsed.diagnostics
+        );
+        module
     };
 
     let mem_js = build_embed_site(exact_static_web::EmbedBuild {

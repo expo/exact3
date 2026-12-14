@@ -12,7 +12,7 @@ lto = "fat"
 opt-level = "z"
 strip = false
 
-# Hot engine and layout crates override the size profile to opt-level = 3.
+# Speed up engine work, layout and UTF-8 validation in app replies.
 [profile.release.package.exact-core]
 opt-level = 3
 [profile.release.package.exact-core-plan]
@@ -30,4 +30,6 @@ opt-level = 3
 [profile.release.package.exact-layout-flex]
 opt-level = 3
 [profile.release.package.exact-layout-block]
+opt-level = 3
+[profile.release.package.simdutf8]
 opt-level = 3

@@ -13,6 +13,10 @@ const NO_CODE: usize = usize::MAX - 1;
 const MAX_LABEL_DEPTH: usize = 32;
 // CommonMark 0.31.2 §6.3 asks for at least three levels.
 const MAX_DESTINATION_DEPTH: usize = 32;
+// RFC 3986 userinfo punctuation minus emphasis/strikethrough delimiters (`*`, `_`, `~`).
+const USER: &[u8] = b"-.:%!$&'()+,;=";
+// CommonMark 0.31.2 §6.5 email autolink local-part punctuation.
+const EMAIL_LOCAL: &[u8] = b".!#$%&'*+/=?^_`{|}~-";
 
 pub(crate) struct Mark {
     pub range: B,
@@ -54,15 +58,210 @@ struct AutolinkEnd {
     last_at: Option<usize>,
 }
 
+fn strict_email(t: &str) -> bool {
+    let Some((local, dom)) = t.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || EMAIL_LOCAL.contains(&b))
+        && !dom.is_empty()
+        && dom.split('.').all(|l| {
+            let b = l.as_bytes();
+            !b.is_empty()
+                && b.len() <= 63
+                && b[0].is_ascii_alphanumeric()
+                && b[b.len() - 1].is_ascii_alphanumeric()
+                && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
+        })
+}
+
+/// CommonMark 0.31.2 §6.5 strict URI or email autolink closing `>`.
+/// Stops at `<`, so calling this at distinct `<` indices is O(n) total with no cursor state.
+fn strict_autolink(src: &str, cs: &[(usize, char)], i: usize) -> Option<usize> {
+    debug_assert_eq!(cs[i].1, '<');
+    let mut end = i + 1;
+    while end < cs.len() {
+        let c = cs[end].1;
+        if matches!(c, '>' | '<' | ' ') || c.is_ascii_control() {
+            break;
+        }
+        end += 1;
+    }
+    if end == cs.len() || end == i + 1 || cs[end].1 != '>' {
+        return None;
+    }
+    let t = &src[cs[i + 1].0..cs[end].0];
+    let b = t.as_bytes();
+    let uri = b[0].is_ascii_alphabetic()
+        && b.iter()
+            .position(|c| !c.is_ascii_alphanumeric() && !b"+.-".contains(c))
+            .is_some_and(|colon| b[colon] == b':' && (2..=32).contains(&colon));
+    (uri || strict_email(t)).then_some(end)
+}
+
+impl AutolinkEnd {
+    /// Exact's permissive angle autolink closing `>` and whether it has a scheme.
+    fn find(&mut self, src: &str, cs: &[(usize, char)], i: usize) -> Option<(usize, bool)> {
+        debug_assert_eq!(cs[i].1, '<');
+        if self.close <= i {
+            (self.close, self.last_at) = (i + 1, None);
+            while self.close < cs.len() {
+                match cs[self.close].1 {
+                    c if c == '>' || c.is_whitespace() => break,
+                    '@' => self.last_at = Some(self.close),
+                    _ => {}
+                }
+                self.close += 1;
+            }
+        }
+        let close = self.close;
+        let t = (close < cs.len() && close > i + 1 && cs[close].1 == '>')
+            .then(|| &src[cs[i + 1].0..cs[close].0])?;
+        // Stop at the first invalid scheme byte so later '<' do not rescan.
+        let scheme = t
+            .bytes()
+            .position(|c| !c.is_ascii_alphanumeric() && !b"+.-".contains(&c))
+            .is_some_and(|c| t.as_bytes()[c] == b':' && c >= 2 && c + 1 < t.len());
+        let email =
+            self.last_at.is_some_and(|at| at > i) && !t.starts_with('@') && !t.ends_with('@');
+        (scheme || email).then_some((close, scheme))
+    }
+}
+
+#[derive(Default)]
+struct CmBrackets {
+    /// Open CommonMark brackets: `(opener_index, is_image)`.
+    stack: Vec<(usize, bool)>,
+    /// Non-image brackets below this index were deactivated by a link or strict autolink.
+    link_floor: usize,
+}
+
+#[derive(Default)]
+struct UrlEnd {
+    end: usize,
+    floor: usize,
+    is_fn: bool,
+    next_ws: usize,
+    cm: CmBrackets,
+    code_end: usize,
+    url_auto: AutolinkEnd,
+    cm_links: Option<Vec<u64>>,
+}
+
+/// Monoid aggregating trim, whitespace, and line-break byte offsets across a `(...)` body.
+#[derive(Clone, Copy)]
+struct DestSpan {
+    first_nw: usize,
+    last_nw: usize,
+    first_ws: usize,
+    ws_after_nw: usize,
+    nw_after_ws: usize,
+    nw_after_ws_after_nw: usize,
+    first_nl: usize,
+    nl_after_nw: usize,
+}
+
+impl DestSpan {
+    const EMPTY: Self = Self {
+        first_nw: usize::MAX,
+        last_nw: 0,
+        first_ws: usize::MAX,
+        ws_after_nw: usize::MAX,
+        nw_after_ws: usize::MAX,
+        nw_after_ws_after_nw: usize::MAX,
+        first_nl: usize::MAX,
+        nl_after_nw: usize::MAX,
+    };
+
+    fn push(&mut self, start: usize, end: usize, c: char) {
+        if c.is_whitespace() {
+            if self.first_ws == usize::MAX {
+                self.first_ws = start;
+            }
+            if self.first_nw != usize::MAX && self.ws_after_nw == usize::MAX {
+                self.ws_after_nw = start;
+            }
+            if matches!(c, '\n' | '\r') {
+                if self.first_nl == usize::MAX {
+                    self.first_nl = start;
+                }
+                if self.first_nw != usize::MAX && self.nl_after_nw == usize::MAX {
+                    self.nl_after_nw = start;
+                }
+            }
+        } else {
+            if self.first_nw == usize::MAX {
+                self.first_nw = start;
+            }
+            self.last_nw = end;
+            if self.first_ws != usize::MAX && self.nw_after_ws == usize::MAX {
+                self.nw_after_ws = start;
+            }
+            if self.ws_after_nw != usize::MAX && self.nw_after_ws_after_nw == usize::MAX {
+                self.nw_after_ws_after_nw = start;
+            }
+        }
+    }
+
+    fn extend(&mut self, b: Self) {
+        if self.nw_after_ws_after_nw == usize::MAX {
+            self.nw_after_ws_after_nw = if self.ws_after_nw != usize::MAX {
+                b.first_nw
+            } else if self.first_nw != usize::MAX {
+                b.nw_after_ws
+            } else {
+                b.nw_after_ws_after_nw
+            };
+        }
+        if self.ws_after_nw == usize::MAX {
+            self.ws_after_nw = if self.first_nw != usize::MAX {
+                b.first_ws
+            } else {
+                b.ws_after_nw
+            };
+        }
+        if self.nw_after_ws == usize::MAX {
+            self.nw_after_ws = if self.first_ws != usize::MAX {
+                b.first_nw
+            } else {
+                b.nw_after_ws
+            };
+        }
+        if self.nl_after_nw == usize::MAX {
+            self.nl_after_nw = if self.first_nw != usize::MAX {
+                b.first_nl
+            } else {
+                b.nl_after_nw
+            };
+        }
+        if self.first_nw == usize::MAX {
+            self.first_nw = b.first_nw;
+        }
+        if b.last_nw != 0 {
+            self.last_nw = b.last_nw;
+        }
+        if self.first_ws == usize::MAX {
+            self.first_ws = b.first_ws;
+        }
+        if self.first_nl == usize::MAX {
+            self.first_nl = b.first_nl;
+        }
+    }
+}
+
 struct Scanner<'a> {
     source: &'a str,
     /// The content's characters at their byte positions, lines joined by `\n`.
     cs: Vec<(usize, char)>,
     end: usize,
-    /// Closing brackets and code runs share slots at their opening character.
-    /// `usize::MAX` is unvisited; `NO_CODE` records a failed code search.
+    /// Closing brackets (`[`), code runs (`` ` ``), and destination entries (`(`) share
+    /// slots at their opening character. `usize::MAX` is unvisited; `NO_CODE` records
+    /// a failed code search.
     closes: Vec<usize>,
-    destinations: Option<Vec<usize>>,
+    destinations: Option<Vec<(usize, B)>>,
+    url: UrlEnd,
     out: &'a mut Out,
 }
 
@@ -176,6 +375,7 @@ pub(crate) fn scan(source: &str, content: &[B], out: &mut Out) {
         end,
         closes,
         destinations: None,
+        url: UrlEnd::default(),
         out,
     }
     .scan(0, hi, 0);
@@ -210,7 +410,7 @@ pub(crate) fn angle_destination(
 }
 
 /// The link's `)`, and the destination outside `<…>` that white space ends.
-/// `None` leaves the link to [`Scanner::destination_end`].
+/// `None` leaves the link to [`Scanner::dest_index`].
 pub(crate) fn titled_destination(
     cs: &[(usize, char)],
     start: usize,
@@ -331,11 +531,11 @@ impl Scanner<'_> {
         if depth >= MAX_LABEL_DEPTH {
             return;
         }
-        let mut delims: Vec<Delim> = Vec::new();
-        let mut autolink_end = AutolinkEnd::default();
+        let (mut delims, mut autolink_end) = (Vec::new(), AutolinkEnd::default());
         let mut i = lo;
         while i < hi {
             let c = self.ch(i);
+            let prev = if i == lo { ' ' } else { self.ch(i - 1) };
             let next = match c {
                 '\\' if i + 1 < hi && self.ch(i + 1).is_ascii_punctuation() => {
                     self.out
@@ -348,10 +548,13 @@ impl Scanner<'_> {
                 '!' if i + 1 < hi && self.ch(i + 1) == '[' => self.bracket(i + 1, hi, true, depth),
                 '[' => self.bracket(i, hi, false, depth),
                 // Past depth 0 is a link's label, where GFM links no bare URL.
+                'h' if depth == 0 && (prev.is_whitespace() || prev == '(') => self.bare_url(i, hi),
                 'h' if depth == 0
-                    && (i == lo || self.ch(i - 1).is_whitespace() || self.ch(i - 1) == '(') =>
+                    && self.url.cm.stack.is_empty()
+                    && i >= self.url.code_end
+                    && matches!(prev, '*' | '_' | '~') =>
                 {
-                    self.bare_url(i, hi)
+                    self.gfm_url_end(i, hi).map(|j| self.push_link(i, j))
                 }
                 '*' | '_' | '~' => {
                     let len = self.run(i, hi);
@@ -362,24 +565,41 @@ impl Scanner<'_> {
                 }
                 _ => None,
             };
+            if depth == 0 {
+                let to = next.unwrap_or(i + 1);
+                if i < self.url.code_end {
+                    if to > self.url.code_end {
+                        self.track_fallback(self.url.code_end, to);
+                    }
+                } else if matches!(c, '<' | '[' | ']')
+                    || (c == '!' && i + 1 < hi && self.ch(i + 1) == '[')
+                {
+                    self.track_fallback(i, to);
+                }
+            }
             i = next.unwrap_or(i + 1);
         }
         self.emphasis(delims);
     }
 
-    fn code(&mut self, i: usize, hi: usize) -> Option<usize> {
-        let len = self.run(i, hi);
+    fn code_close(&mut self, i: usize, len: usize, hi: usize) -> Option<usize> {
         if self.closes[i] == usize::MAX {
             // URLs and link targets can skip an opener seen by the bracket
-            // pass, leaving its closer to open code here instead.
-            let (close, other_runs) = find_code(&self.cs, i + len, len, hi);
+            // pass, leaving its closer to open code here instead. Search the
+            // full block so an inner label's `hi` cannot poison `self.closes`.
+            let (close, other_runs) = find_code(&self.cs, i + len, len, self.cs.len());
             self.closes[i] = close;
             if close == NO_CODE && other_runs {
                 index_code(&self.cs, &mut self.closes);
             }
         }
         let j = self.closes[i];
-        if j < hi && len <= hi - j {
+        (j < hi && len <= hi - j).then_some(j)
+    }
+
+    fn code(&mut self, i: usize, hi: usize) -> Option<usize> {
+        let len = self.run(i, hi);
+        if let Some(j) = self.code_close(i, len, hi) {
             let (mut from, mut to) = (i + len, j);
             // CommonMark 0.31.2 §6.1 strips one space from each end when both
             // are spaces and the content is not all spaces; `construct` hides
@@ -399,179 +619,204 @@ impl Scanner<'_> {
     }
 
     fn autolink(&mut self, i: usize, hi: usize, end: &mut AutolinkEnd) -> Option<usize> {
-        // Rejected starts before this boundary share the same terminator and
-        // last @. Keep this cursor local to each scan, including link labels.
-        if end.close <= i {
-            end.close = i + 1;
-            end.last_at = None;
-            while end.close < hi {
-                let c = self.ch(end.close);
-                if c == '>' || c.is_whitespace() {
-                    break;
-                }
-                if c == '@' {
-                    end.last_at = Some(end.close);
-                }
-                end.close += 1;
-            }
-        }
-        let close = end.close;
-        if close == hi || self.ch(close) != '>' || close == i + 1 {
-            return None;
-        }
-        let target = &self.source[self.pos(i + 1)..self.pos(close)];
-        // An invalid scheme prefix ends the search before a later '<' can
-        // cause the same suffix to be searched again.
-        let scheme = target
-            .bytes()
-            .position(|c| !c.is_ascii_alphanumeric() && !b"+.-".contains(&c))
-            .is_some_and(|colon| {
-                target.as_bytes()[colon] == b':' && colon >= 2 && colon + 1 < target.len()
-            });
-        let href = if scheme {
-            target.to_string()
-        } else if end.last_at.is_some_and(|at| at > i)
-            && !target.starts_with('@')
-            && !target.ends_with('@')
-        {
-            format!("mailto:{target}")
-        } else {
-            return None;
-        };
-        let outer = self.pos(i)..self.pos(close + 1);
-        self.construct(LINK, outer, self.pos(i + 1)..self.pos(close), Some(href));
-        Some(close + 1)
+        let (c, scheme) = end.find(self.source, &self.cs[..hi], i)?;
+        let (inner, outer) = (self.pos(i + 1)..self.pos(c), self.pos(i)..self.pos(c + 1));
+        let t = &self.source[inner.clone()];
+        let href = format!("{}{t}", if scheme { "" } else { "mailto:" });
+        self.construct(LINK, outer, inner, Some(href));
+        Some(c + 1)
     }
 
     fn bare_url(&mut self, i: usize, hi: usize) -> Option<usize> {
-        let tail = &self.source[self.pos(i)..];
-        let scheme = if tail.starts_with("https://") {
-            8
-        } else if tail.starts_with("http://") {
-            7
-        } else {
-            return None;
-        };
-        let mut j = i;
-        while j < hi && !self.ch(j).is_whitespace() && !matches!(self.ch(j), '<' | '>') {
-            j += 1;
-        }
-        let mut open = self.cs[i..j].iter().filter(|c| c.1 == '(').count();
-        let mut shut = self.cs[i..j].iter().filter(|c| c.1 == ')').count();
-        while j > i + scheme {
-            let last = self.ch(j - 1);
-            if matches!(
-                last,
-                '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*' | '_' | '~'
-            ) || (last == ')' && shut > open)
+        let h = i + self.url_scheme(i, hi)?;
+        let end = (h..hi)
+            .find(|&k| self.ch(k).is_whitespace() || matches!(self.ch(k), '<' | '>'))
+            .unwrap_or(hi);
+        let j = self.trim(false, h, end, false);
+        (j > h).then(|| {
+            if i >= self.url.code_end
+                && (!self.url.cm.stack.is_empty() || self.gfm_url_end(i, hi) != Some(j))
             {
-                j -= 1;
-                match last {
-                    ')' => shut -= 1,
-                    '(' => open -= 1,
-                    _ => {}
-                }
-            } else {
-                break;
+                self.track_fallback(i, j);
             }
-        }
-        if j <= i + scheme {
-            return None;
-        }
-        let range = self.pos(i)..self.pos(j);
-        let href = self.source[range.clone()].to_string();
-        self.out.marks.push(Mark {
-            range,
-            flags: LINK,
-            href: Some(href),
-        });
-        Some(j)
+            self.push_link(i, j)
+        })
     }
 
-    /// `[label](target)`, `![alt](src)` or `[^label]`, from the `[` at `i`.
-    fn bracket(&mut self, i: usize, hi: usize, image: bool, depth: usize) -> Option<usize> {
-        let j = self.closes[i];
-        if j >= hi {
+    fn push_link(&mut self, i: usize, j: usize) -> usize {
+        debug_assert!(!matches!(self.ch(j - 1), '*' | '_' | '~'));
+        let range = self.pos(i)..self.pos(j);
+        self.out.marks.push(Mark {
+            href: Some(self.source[range.clone()].to_string()),
+            range,
+            flags: LINK,
+        });
+        j
+    }
+
+    /// Exact's displayed link `)` and destination byte range from the `]` at `j`.
+    fn exact_link_dest(&mut self, j: usize, hi: usize) -> Option<(usize, B)> {
+        if j >= hi || j + 1 == hi || self.ch(j + 1) != '(' {
             return None;
         }
-        let linked = j + 1 < hi && self.ch(j + 1) == '(';
-        if !image && !linked && j > i + 2 && self.ch(i + 1) == '^' {
-            let label = &self.source[self.pos(i + 2)..self.pos(j)];
-            if !label.contains(char::is_whitespace) {
-                self.out
-                    .footnotes
-                    .push((self.pos(i)..self.pos(j + 1), label.to_string()));
-                return Some(j + 1);
-            }
+        debug_assert_eq!(self.ch(j), ']');
+        let start = (j + 2..hi)
+            .find(|&k| !matches!(self.ch(k), ' ' | '\t' | '\n' | '\r'))
+            .unwrap_or(hi);
+        if start < hi && self.ch(start) == '<' {
+            return angle_destination(&self.cs, start, hi);
         }
-        if !linked {
+        if let Some(hit) = titled_destination(&self.cs, start, hi) {
+            return Some(hit);
+        }
+        self.dest_entry(j + 1).filter(|(k, _)| *k < hi)
+    }
+
+    /// CommonMark 0.31.2 §6.3 strict inline link destination + optional title closing `)`.
+    fn strict_link_dest(&self, j: usize, hi: usize) -> Option<usize> {
+        if j + 1 >= hi || self.ch(j + 1) != '(' {
             return None;
         }
         let mut start = j + 2;
         while start < hi && matches!(self.ch(start), ' ' | '\t' | '\n' | '\r') {
             start += 1;
         }
-        let (k, href) = if start < hi && self.ch(start) == '<' {
-            let (k, target) = angle_destination(&self.cs, start, hi)?;
-            (k, &self.source[target])
-        } else if let Some((k, target)) = titled_destination(&self.cs, start, hi) {
-            (k, &self.source[target])
-        } else {
-            let k = self.destination_end(j + 1, hi)?;
-            let target = self.source[self.pos(j + 2)..self.pos(k)].trim();
-            let (href, rest) = target
-                .split_once(char::is_whitespace)
-                .unwrap_or((target, ""));
-            // CommonMark 0.31.2 §6.3: a line ending may come before the
-            // destination or between it and a title, never inside it.
-            let rest = rest.trim_start();
-            if target.contains(['\n', '\r'])
-                && !rest.is_empty()
-                && !rest.starts_with(['"', '\'', '('])
-            {
-                return None;
+        if start == hi {
+            return None;
+        }
+        if self.ch(start) == ')' {
+            return Some(start);
+        }
+        if self.ch(start) == '<' {
+            return angle_destination(&self.cs, start, hi).map(|(k, _)| k);
+        }
+        let (mut depth, mut end) = (0usize, start);
+        while end < hi {
+            let c = self.ch(end);
+            if c == ' ' || c.is_ascii_control() {
+                break;
             }
-            (k, href)
-        };
-        let href = decode_destination(href).into_owned();
-        let start = if image { i - 1 } else { i };
-        if !image {
+            match c {
+                '\\' if end + 1 < hi && self.ch(end + 1).is_ascii_punctuation() => end += 1,
+                '(' if depth == MAX_DESTINATION_DEPTH => return None,
+                '(' => depth += 1,
+                ')' if depth == 0 => return Some(end),
+                ')' => depth -= 1,
+                _ => {}
+            }
+            end += 1;
+        }
+        if end == start
+            || end == hi
+            || depth > 0
+            || !matches!(self.ch(end), ' ' | '\t' | '\n' | '\r')
+        {
+            return None;
+        }
+        title_end(&self.cs, end, hi)
+    }
+
+    /// `[label](target)`, `![alt](src)` or `[^label]`, from the `[` at `i`.
+    fn bracket(&mut self, i: usize, hi: usize, img: bool, depth: usize) -> Option<usize> {
+        let j = *self.closes.get(i).filter(|&&j| j < hi)?;
+        if !img && (j + 1 == hi || self.ch(j + 1) != '(') && j > i + 2 && self.ch(i + 1) == '^' {
+            let label = &self.source[self.pos(i + 2)..self.pos(j)];
+            if !label.contains(char::is_whitespace) {
+                self.out
+                    .footnotes
+                    .push((self.pos(i)..self.pos(j + 1), label.into()));
+                return Some(j + 1);
+            }
+        }
+        let (k, target) = self.exact_link_dest(j, hi)?;
+        let href = decode_destination(&self.source[target]).into_owned();
+        let (start, kind) = if img { (i - 1, IMAGE) } else { (i, LINK) };
+        if !img {
             self.scan(i + 1, j, depth + 1);
         }
         let outer = self.pos(start)..self.pos(k + 1);
-        self.construct(
-            if image { IMAGE } else { LINK },
-            outer,
-            self.pos(i + 1)..self.pos(j),
-            Some(href),
-        );
+        self.construct(kind, outer, self.pos(i + 1)..self.pos(j), Some(href));
         Some(k + 1)
     }
 
-    fn destination_end(&mut self, open: usize, hi: usize) -> Option<usize> {
-        // Index raw parentheses once. Code ticks are literal in destinations;
-        // escaped parentheses do not balance. Failed links must not rescan the suffix.
-        let destinations = self.destinations.get_or_insert_with(|| {
-            let mut ends = vec![usize::MAX; self.cs.len()];
-            let mut opens = Vec::new();
+    fn dest_entry(&mut self, open: usize) -> Option<(usize, B)> {
+        debug_assert_eq!(self.ch(open), '(');
+        if self.destinations.is_none() {
+            // Pair raw parentheses and aggregate trim, whitespace, and newline offsets
+            // in one linear pass, caching only valid `](` entries in unused `(` slots of `closes`.
+            let mut entries: Vec<(usize, B)> = Vec::new();
+            let mut opens: Vec<(usize, DestSpan)> = Vec::new();
+            let feed =
+                |top: &mut DestSpan, cs: &[(usize, char)], src: &str, end: usize, at: usize| {
+                    let (p, c) = cs[at];
+                    let next = cs.get(at + 1).map_or(end, |x| x.0);
+                    debug_assert!(next >= p && next <= end);
+                    if next == p + c.len_utf8() {
+                        top.push(p, next, c);
+                    } else {
+                        for (rel, ch) in src[p..next].char_indices() {
+                            top.push(p + rel, p + rel + ch.len_utf8(), ch);
+                        }
+                    }
+                };
             let mut at = 0;
             while at < self.cs.len() {
                 match self.cs[at].1 {
-                    '\\' => at += 1,
-                    '(' => opens.push(at),
+                    '\\' => {
+                        if let Some((_, top)) = opens.last_mut() {
+                            feed(top, &self.cs, self.source, self.end, at);
+                            if at + 1 < self.cs.len() {
+                                feed(top, &self.cs, self.source, self.end, at + 1);
+                            }
+                        }
+                        at += usize::from(at + 1 < self.cs.len());
+                    }
+                    '(' => opens.push((at, DestSpan::EMPTY)),
                     ')' => {
-                        if let Some(open) = opens.pop() {
-                            ends[open] = at;
+                        if let Some((op, inner)) = opens.pop() {
+                            if op > 0 && self.cs[op - 1].1 == ']' {
+                                let close_pos = self.pos(at);
+                                let t_lo = inner.first_nw.min(close_pos);
+                                let t_hi = inner.last_nw.max(t_lo);
+                                let href_hi = inner.ws_after_nw.min(t_hi);
+                                debug_assert!(href_hi == t_hi || inner.nw_after_ws_after_nw < t_hi);
+                                let bad = href_hi < t_hi
+                                    && inner.nl_after_nw < t_hi
+                                    && !matches!(
+                                        self.source.as_bytes()[inner.nw_after_ws_after_nw],
+                                        b'"' | b'\'' | b'('
+                                    );
+                                if !bad {
+                                    debug_assert_eq!(self.closes[op], usize::MAX);
+                                    self.closes[op] = entries.len();
+                                    entries.push((at, t_lo..href_hi));
+                                }
+                            }
+                            if let Some((_, parent)) = opens.last_mut() {
+                                let (p_op, p_cl) = (self.pos(op), self.pos(at));
+                                debug_assert_eq!(self.pos(op + 1), p_op + 1);
+                                debug_assert_eq!(self.pos(at + 1), p_cl + 1);
+                                parent.push(p_op, p_op + 1, '(');
+                                parent.extend(inner);
+                                parent.push(p_cl, p_cl + 1, ')');
+                            }
                         }
                     }
-                    _ => {}
+                    _ => {
+                        if let Some((_, top)) = opens.last_mut() {
+                            feed(top, &self.cs, self.source, self.end, at);
+                        }
+                    }
                 }
                 at += 1;
             }
-            ends
-        });
-        let close = destinations[open];
-        (close < hi).then_some(close)
+            self.destinations = Some(entries);
+        }
+        self.destinations
+            .as_ref()
+            .unwrap()
+            .get(self.closes[open])
+            .cloned()
     }
 
     fn delimiter(&self, i: usize, len: usize, lo: usize, hi: usize) -> Delim {
@@ -661,5 +906,266 @@ impl Scanner<'_> {
             }
             active += 1;
         }
+    }
+
+    /// Trims trailing URL punctuation (`gfm` also strips `&[A-Za-z0-9]+;` entities).
+    fn trim(&self, gfm: bool, lo: usize, mut end: usize, all: bool) -> usize {
+        let d = |c: &(usize, char)| isize::from(c.1 == ')') - isize::from(c.1 == '(');
+        let mut parens = usize::MAX;
+        if !all {
+            parens = self.cs[lo..end].iter().map(d).sum::<isize>().max(0) as usize;
+        }
+        while end > lo {
+            match self.ch(end - 1) {
+                ';' if gfm => {
+                    let s = end - 1;
+                    end = match (lo..s).rev().find(|&k| !self.ch(k).is_ascii_alphanumeric()) {
+                        Some(k) if k + 1 < s && self.ch(k) == '&' => k,
+                        _ => s,
+                    };
+                }
+                '?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '~' | '\'' | '"' => end -= 1,
+                ')' if parens > 0 => (parens, end) = (parens - 1, end - 1),
+                _ => break,
+            }
+        }
+        end
+    }
+
+    fn url_scheme(&self, i: usize, hi: usize) -> Option<usize> {
+        let t = &self.source[self.pos(i)..self.pos(hi)];
+        t.starts_with("https://")
+            .then_some(8)
+            .or_else(|| t.starts_with("http://").then_some(7))
+    }
+
+    /// Validates a GFM §6.5 authority (`[userinfo@]host[:digits]`, `allow_short = true`).
+    fn valid_auth(&self, start: usize, hi: usize, floor: usize) -> bool {
+        debug_assert!(start <= hi && floor <= hi);
+        let cs = &self.cs;
+        let alnum = |k: usize| cs[k].1.is_ascii_alphanumeric();
+        if start == hi || !alnum(start) {
+            return false;
+        }
+        let u = (start..hi)
+            .find(|&k| {
+                let c = cs[k].1;
+                !(c.is_ascii_alphanumeric()
+                    || (c.is_ascii() && USER.contains(&(c as u8)))
+                    || (c == '_' && k > start && k + 1 < hi && alnum(k - 1) && alnum(k + 1)))
+            })
+            .unwrap_or(hi);
+        let mut host = start;
+        if u < hi && cs[u].1 == '@' {
+            host = u + 1;
+        }
+        let host_port = |h: usize, mark: bool| -> Option<usize> {
+            let mut d = (h..hi)
+                .find(|&k| !cs[k].1.is_ascii_alphanumeric() && !matches!(cs[k].1, '-' | '_' | '.'))
+                .unwrap_or(hi);
+            while d > h && d > floor && cs[d - 1].1 == '.' {
+                d -= 1;
+            }
+            let (mut len, mut prev_u, mut curr_u) = (0usize, false, false);
+            for &(_, c) in &cs[h..d] {
+                match c {
+                    '.' if len > 0 => (prev_u, curr_u, len) = (curr_u, false, 0),
+                    '.' => return None,
+                    c if len == 0 && !c.is_ascii_alphanumeric() => return None,
+                    c => (curr_u, len) = (curr_u || c == '_', len + 1),
+                }
+            }
+            if len == 0 || prev_u || curr_u {
+                return None;
+            }
+            let term = |k: usize| {
+                let m = (k..hi).find(|&m| cs[m].1 != '\\').unwrap_or(hi);
+                (m >= floor
+                    || matches!(cs[m].1, '/' | '?' | '#')
+                    || (mark && matches!(cs[m].1, '*' | '~')))
+                .then_some(m)
+            };
+            if let Some(m) = term(d) {
+                return Some(m);
+            }
+            let p = (d < hi && cs[d].1 == ':').then(|| {
+                (d + 1..hi)
+                    .find(|&k| !cs[k].1.is_ascii_digit())
+                    .unwrap_or(hi)
+            })?;
+            (p > d + 1).then(|| term(p))?
+        };
+        let Some(m) = host_port(host, host == start) else {
+            return false;
+        };
+        if m >= floor || !matches!(cs[m].1, '*' | '~') {
+            return true;
+        }
+        let ae = (m..floor)
+            .find(|&k| matches!(cs[k].1, '/' | '?' | '#'))
+            .unwrap_or(floor);
+        (m..ae)
+            .find(|&k| cs[k].1 == '@')
+            .is_none_or(|at| host == start && host_port(at + 1, false).is_some())
+    }
+
+    /// `Some(true)` for a footnote reference, `Some(false)` for a link or image.
+    fn is_bracket(&mut self, i: usize, hi: usize, img: bool, ws: &mut usize) -> Option<bool> {
+        let j = *self.closes.get(i).filter(|&&j| j < hi)?;
+        if !img && (j + 1 == hi || self.ch(j + 1) != '(') && j > i + 2 && self.ch(i + 1) == '^' {
+            if *ws <= i {
+                *ws = (i..hi).find(|&m| self.ch(m).is_whitespace()).unwrap_or(hi);
+            }
+            return (*ws >= j).then_some(true);
+        }
+        self.exact_link_dest(j, hi).map(|_| false)
+    }
+
+    /// Advances `k` by one CommonMark 0.31.2 §6.5 structural token, returning the opener index
+    /// when a strict link or image closes.
+    fn step_cm(&mut self, k: usize, st: &mut CmBrackets) -> (usize, Option<usize>) {
+        let hi = self.cs.len();
+        match self.ch(k) {
+            '\\' if k + 1 < hi && self.ch(k + 1).is_ascii_punctuation() => (k + 2, None),
+            '`' => {
+                let len = self.run(k, hi);
+                (self.code_close(k, len, hi).unwrap_or(k) + len, None)
+            }
+            '<' => match strict_autolink(self.source, &self.cs, k) {
+                Some(c) => {
+                    st.link_floor = st.stack.len();
+                    (c + 1, None)
+                }
+                None => (k + 1, None),
+            },
+            '!' if k + 1 < hi && self.ch(k + 1) == '[' => {
+                st.stack.push((k, true));
+                (k + 2, None)
+            }
+            '[' => {
+                st.stack.push((k, false));
+                (k + 1, None)
+            }
+            ']' => {
+                if let Some((op, is_img)) = st.stack.pop() {
+                    let active = is_img || st.stack.len() >= st.link_floor;
+                    st.link_floor = st.link_floor.min(st.stack.len());
+                    if active {
+                        if let Some(d) = self.strict_link_dest(k, hi) {
+                            if !is_img {
+                                st.link_floor = st.stack.len();
+                            }
+                            return (d + 1, Some(op));
+                        }
+                    }
+                }
+                (k + 1, None)
+            }
+            _ => (k + 1, None),
+        }
+    }
+
+    /// CommonMark 0.31.2 §6.5: whether `open` (`[` or `![`) starts a strict link or image,
+    /// computed once lazily with destinations, angle autolinks, code spans, and escapes skipped.
+    fn cm_link(&mut self, open: usize) -> bool {
+        if self.url.cm_links.is_none() {
+            let hi = self.cs.len();
+            let mut bits = vec![0u64; hi.div_ceil(64)];
+            let (mut st, mut k) = (CmBrackets::default(), 0);
+            while k < hi {
+                let (next, matched) = self.step_cm(k, &mut st);
+                if let Some(op) = matched {
+                    bits[op >> 6] |= 1u64 << (op & 63);
+                }
+                k = next;
+            }
+            debug_assert!(st.link_floor <= st.stack.len());
+            self.url.cm_links = Some(bits);
+        }
+        (self.url.cm_links.as_ref().unwrap()[open >> 6] >> (open & 63)) & 1 != 0
+    }
+
+    /// Walks `lo..end` in the CommonMark/GFM fallback stream, updating bracket stack and `code_end`.
+    fn track_fallback(&mut self, lo: usize, end: usize) {
+        let (hi, mut k) = (self.cs.len(), lo.max(self.url.code_end));
+        while k < end {
+            let prev = if k == 0 { ' ' } else { self.ch(k - 1) };
+            if self.ch(k) == 'h'
+                && self.url.cm.stack.is_empty()
+                && (prev.is_whitespace() || matches!(prev, '(' | '*' | '_' | '~'))
+            {
+                k = self.gfm_url_end(k, hi).unwrap_or(k + 1);
+            } else {
+                let mut cm = std::mem::take(&mut self.url.cm);
+                let (next, _) = self.step_cm(k, &mut cm);
+                self.url.cm = cm;
+                k = next;
+            }
+        }
+        debug_assert!(self.url.cm.link_floor <= self.url.cm.stack.len());
+        self.url.code_end = self.url.code_end.max(k);
+    }
+
+    /// End of a GFM §6.5 bare `http(s)` URL at `i`, advancing `self.url` monotonically.
+    fn gfm_url_end(&mut self, i: usize, hi: usize) -> Option<usize> {
+        debug_assert_eq!(hi, self.cs.len());
+        let h = i + self.url_scheme(i, hi)?;
+        if self.url.end <= i {
+            let (mut k, mut is_fn, mut ws) = (h, false, self.url.next_ws);
+            while k < hi {
+                match self.ch(k) {
+                    c if c.is_whitespace() || matches!(c, '<' | '>') => break,
+                    '\\' if k + 1 < hi && matches!(self.ch(k + 1), '\\' | '!' | '`' | '<') => {
+                        let (nc, n) = (self.ch(k + 1), k + 2);
+                        if match (nc, (n < hi).then(|| self.ch(n))) {
+                            ('<', _) => {
+                                self.url
+                                    .url_auto
+                                    .find(self.source, &self.cs[..hi], k + 1)
+                                    .is_some()
+                                    || strict_autolink(self.source, &self.cs[..hi], k + 1).is_some()
+                            }
+                            ('!', Some('[')) => {
+                                self.is_bracket(n, hi, false, &mut ws)
+                                    .inspect(|&f| is_fn = f)
+                                    .is_some()
+                                    || self.cm_link(n)
+                            }
+                            ('`', Some('`')) => self.code_close(n, self.run(n, hi), hi).is_some(),
+                            _ => false,
+                        } {
+                            break;
+                        }
+                        k = if nc == '<' { k + 1 } else { n };
+                    }
+                    '`' => match self.run(k, hi) {
+                        len if self.code_close(k, len, hi).is_some() => break,
+                        len => k += len,
+                    },
+                    '[' | '!' if self.ch(k) == '[' || (k + 1 < hi && self.ch(k + 1) == '[') => {
+                        let img = self.ch(k) == '!';
+                        if let Some(f) = self.is_bracket(k + usize::from(img), hi, img, &mut ws) {
+                            is_fn = f;
+                            break;
+                        }
+                        if self.cm_link(k) {
+                            break;
+                        }
+                        k += 1;
+                    }
+                    _ => k += 1,
+                }
+            }
+            let fl = self.trim(true, h, k, true);
+            let u = &mut self.url;
+            (u.end, u.is_fn, u.floor, u.next_ws) = (k, is_fn, fl, ws);
+        }
+        let (tok_hi, fl) = (self.url.end, self.url.floor);
+        debug_assert!(tok_hi >= h && fl >= h);
+        let auth_hi = |bound: usize| if self.url.is_fn { tok_hi } else { bound };
+        let j = (fl > h && self.valid_auth(h, auth_hi(fl), fl))
+            .then(|| self.trim(true, h, tok_hi, false))?;
+        debug_assert!(j >= fl && j <= tok_hi && !matches!(self.ch(j - 1), '*' | '_' | '~'));
+        (j == fl || self.valid_auth(h, auth_hi(j), j)).then_some(j)
     }
 }

@@ -391,13 +391,8 @@ fn reconcile_release_archive(
     }
 }
 
-/// The apps this sweep does not publish, each with why. The web build refuses an app with an
-/// origin collection for want of the collection port; each named app must be refused so, and
-/// an app refused so must be named.
-const UNPUBLISHED: &[(&str, &str)] = &[(
-    "apps/notebook",
-    "an origin collection: the web build carries no collection port",
-)];
+#[path = "support/collections.rs"]
+mod collections;
 
 /// Whether the web build refuses `app` for want of the collection port.
 fn port_refused(app: &Path) -> bool {
@@ -408,8 +403,7 @@ fn port_refused(app: &Path) -> bool {
         development: false,
         fragment: None,
     });
-    let port = "no target carries the collection port yet";
-    (envelope.findings.iter()).any(|d| d.id == "web.input-invalid" && d.message.starts_with(port))
+    envelope.findings.iter().any(collections::port)
 }
 
 /// Compare every accepted release publication with its archived inputs and files.
@@ -450,7 +444,7 @@ fn release_publications_keep_every_byte() {
         let temp = tempfile::tempdir().unwrap();
         let relative = app.strip_prefix(&repo).unwrap();
         let name = relative.to_str().unwrap();
-        let named = UNPUBLISHED.iter().find(|(app, _)| *app == name);
+        let named = collections::unpublished(&relative.join("app.contract"));
         let published = publish_release(app, &temp.path().join("site"), || {
             release_input_digest(&repo, relative)
         });
@@ -464,7 +458,7 @@ fn release_publications_keep_every_byte() {
                 key_failures.push(format!("{name}: named unpublished, published"))
             }
             (None, named) => match (named, port_refused(app)) {
-                (Some((_, why)), true) => eprintln!("{name}: not published, {why}"),
+                (Some(why), true) => eprintln!("{name}: not published, {why}"),
                 (Some(_), false) => key_failures.push(format!("{name}: refused, not by the port")),
                 (None, true) => key_failures.push(format!("{name}: name it in UNPUBLISHED")),
                 (None, false) => {}

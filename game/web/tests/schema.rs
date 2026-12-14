@@ -1,9 +1,11 @@
 //! The page schema printer, which the library builds natively only.
 #![cfg(not(target_arch = "wasm32"))]
-use exact_game_core::data::{fnv1a, Field, Record, Shape};
+use exact_game_core::data::{fnv1a, Field, Record, Seq, Shape, Str};
 use exact_game_core::{
-    components, Data, Game, Input, PagedDifference, PagedMap, PagedResource, Registration, World,
+    components, Data, Game, Input, PagedDifference, PagedMap, PagedResource, Publication,
+    Registration, World,
 };
+use exact_game_web::schema::{self, Bridge};
 
 #[derive(Clone, Default, PartialEq, Data)]
 struct MapA(PagedMap<u32, u32>);
@@ -115,7 +117,7 @@ impl Game for EntryClashGame {
 /// is refused as any collision is.
 #[test]
 fn each_paged_map_is_named_by_its_owner_and_an_unrelated_entry_is_refused() {
-    let out = exact_game_web::schema::render::<MultiMapGame>(7).unwrap();
+    let out = schema::render::<MultiMapGame>(7).unwrap();
     let map = format!("/{:#018x}\":\"PagedMap\"", fnv1a(b"exact.paged.map"));
     let entry = format!("/{:#018x}\":\"Entry\"", fnv1a(b"exact.paged.entry"));
     assert_eq!(
@@ -128,7 +130,7 @@ fn each_paged_map_is_named_by_its_owner_and_an_unrelated_entry_is_refused() {
         2,
         "one entry row per map:\n{out}"
     );
-    let refused = exact_game_web::schema::render::<EntryClashGame>(7).unwrap_err();
+    let refused = schema::render::<EntryClashGame>(7).unwrap_err();
     assert!(
         refused.contains("two types named `Entry` have one id"),
         "{refused}"
@@ -137,8 +139,7 @@ fn each_paged_map_is_named_by_its_owner_and_an_unrelated_entry_is_refused() {
 
 #[test]
 fn render_accepts_multiple_paged_maps_and_rejects_seeded_collision() {
-    let out =
-        exact_game_web::schema::render::<MultiMapGame>(7).expect("multiple PagedMap must succeed");
+    let out = schema::render::<MultiMapGame>(7).expect("multiple PagedMap must succeed");
     let expected_cmd = format!(
         "export const developmentCommands = [{:?}];",
         exact_game_core::development::PREFIX
@@ -150,10 +151,150 @@ fn render_accepts_multiple_paged_maps_and_rejects_seeded_collision() {
     assert!(out.contains("\"Entry\""));
 
     // Seeded defect: two distinct non-container records sharing one wire name/id must fail.
-    let err = exact_game_web::schema::render::<SeededClashGame>(7)
+    let err = schema::render::<SeededClashGame>(7)
         .expect_err("colliding wire names with different shapes must be refused");
     assert!(
         err.contains("schema.seeded_clash"),
         "expected colliding type name in error, got: {err}"
     );
+}
+
+const HUD: Publication<[u32; 8]> = Publication::named("route");
+
+#[test]
+fn a_bridge_adds_the_host_imports_before_the_page_sidecar() {
+    let page = schema::render::<MultiMapGame>(7).unwrap();
+    let exports: Vec<_> = page
+        .lines()
+        .map(|line| line.split_whitespace().nth(2).unwrap())
+        .collect();
+    assert_eq!(
+        exports,
+        [
+            "developmentCommands",
+            "input",
+            "argumentsShape",
+            "tickRate",
+            "seed",
+            "names"
+        ]
+    );
+    let module = Bridge::new(&["go", "turn"])
+        .publication(HUD)
+        .render::<MultiMapGame>(7)
+        .unwrap();
+    let bridge = module.strip_suffix(&page).expect("unchanged base schema");
+    assert_eq!(
+        bridge,
+        "export const publications = {\"route\":{array:[8,'U32']}};\n\
+         export const messagesIn = {};\n\
+         export const messagesOut = {};\n\
+         export const bridgeWire = {seq:{record:[[\"kind\",'U8'],[\"name\",'Str'],[\"payload\",{seq:'U8'}]]}};\n\
+         export const actions = [\"go\", \"turn\"];\n"
+    );
+}
+
+#[derive(Clone, Copy, Data)]
+enum Choice {
+    #[data(tag = 3)]
+    Pick { labels: Option<Seq<Str<12>, 4>> },
+}
+
+#[test]
+fn bridge_payloads_keep_nested_caps_in_each_direction() {
+    let choice = Publication::<Choice>::named("choice");
+    let log = Publication::<Vec<String>>::named("log");
+    let module = Bridge::new(&[])
+        .publication(HUD)
+        .publication(log)
+        .message_in(choice)
+        .message_out(log)
+        .render::<MultiMapGame>(7)
+        .unwrap();
+    let log = r#""log":{seq:{str:4096},max:256}"#;
+    assert!(module.contains(&format!(
+        "publications = {{\"route\":{{array:[8,'U32']}},{log}}};"
+    )));
+    assert!(module.contains(
+        r#"messagesIn = {"choice":{variants:[[3, "Pick", [["labels",{option:{seq:{str:12},max:4}}]]]]}};"#
+    ), "{module}");
+    assert!(module.contains(&format!("messagesOut = {{{log}}};")));
+    assert!(module.contains("export const actions = [];"));
+}
+
+#[test]
+fn seeded_ambiguous_bridge_declarations_fail_before_output() {
+    let other = Publication::<u8>::named("route");
+    for (table, bridge) in [
+        (
+            "publications",
+            Bridge::new(&[]).publication(HUD).publication(other),
+        ),
+        (
+            "messagesIn",
+            Bridge::new(&[]).message_in(HUD).message_in(HUD),
+        ),
+        (
+            "messagesOut",
+            Bridge::new(&[]).message_out(HUD).message_out(other),
+        ),
+        ("actions", Bridge::new(&["go", "go"])),
+        ("actions", Bridge::new(&[""])),
+        ("actions", Bridge::new(&["go\0x"])),
+        (
+            "publications",
+            Bridge::new(&[]).publication(Publication::<u8>::named("__proto__")),
+        ),
+        (
+            "messagesIn",
+            Bridge::new(&[]).message_in(Publication::<u8>::named("exact.dev/test")),
+        ),
+    ] {
+        let refused = bridge.render::<MultiMapGame>(7).unwrap_err();
+        assert!(
+            refused.contains(table) && refused.contains("fix:"),
+            "{refused}"
+        );
+    }
+    let refused = Bridge::new(&[])
+        .publication(HUD)
+        .render::<SeededClashGame>(7)
+        .unwrap_err();
+    assert!(refused.contains("schema.seeded_clash"), "{refused}");
+}
+
+#[derive(Clone, Copy, Data)]
+enum Edit {
+    Rename { name: Str<12> },
+}
+
+#[derive(Clone, Copy, Data)]
+struct Edits {
+    history: [Option<Edit>; 2],
+}
+
+#[test]
+fn seeded_payloads_that_lose_information_in_javascript_are_refused() {
+    let edits = Publication::<Vec<Edits>>::named("edits");
+    let nested = Publication::<[Option<Option<u8>>; 2]>::named("values");
+    for (field, bridge) in [
+        ("edits", Bridge::new(&[]).publication(edits)),
+        ("edits", Bridge::new(&[]).message_out(edits)),
+        ("values", Bridge::new(&[]).message_in(nested)),
+    ] {
+        let err = bridge.render::<MultiMapGame>(7).unwrap_err();
+        assert!(err.contains(field) && err.contains("fix:"), "{err}");
+    }
+}
+
+#[test]
+fn seeded_byte_order_mark_cannot_alias_another_host_name() {
+    let renamed = Publication::<u8>::named("\u{feff}route");
+    for bridge in [
+        Bridge::new(&[]).publication(HUD).publication(renamed),
+        Bridge::new(&[]).message_out(renamed),
+    ] {
+        let err = bridge.render::<MultiMapGame>(7).unwrap_err();
+        assert!(err.contains("fix:"), "{err}");
+    }
 }

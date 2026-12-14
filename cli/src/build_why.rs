@@ -25,9 +25,15 @@ pub fn why(request: &Request) -> Outcome {
     let path = Path::new(subject);
     if request.host.is_some()
         || request.string("property").is_some()
-        || !(path.is_absolute() || subject.starts_with("./") || subject.starts_with("../"))
+        || !(path.is_absolute()
+            || subject
+                .split_once(std::path::is_separator)
+                .is_some_and(|(root, _)| matches!(root, "." | "..")))
     {
+        #[cfg(unix)]
         return exact_session::cli::why(request);
+        #[cfg(not(unix))]
+        return crate::ops::session_unavailable(request);
     }
     let out: PathBuf = request.cwd.join(path);
     let app = request
@@ -37,7 +43,7 @@ pub fn why(request: &Request) -> Outcome {
         .then_some(request.cwd.as_path());
     match revision().and_then(|revision| build_record::why(&out, app, &revision)) {
         Ok(build) => {
-            let why = exact_session::api::Why::Build(build);
+            let why = exact_session_api::Why::Build(build);
             let text = why.to_string();
             Outcome::new(json!({"subject": subject, "why": why, "text": text}), text)
         }

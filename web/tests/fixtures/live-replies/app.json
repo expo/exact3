@@ -1,0 +1,8 @@
+{
+  "name": "Replies",
+  "app": {"name": "Replies", "id": "dev.exact.replies"},
+  "event_streams": {
+    "event": {"on_event": "record", "on_open": "opened", "on_end": "closed", "idle_ms": 3000}
+  },
+  "web_live_markdown": true
+}

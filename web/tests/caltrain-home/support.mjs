@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { brotliCompressSync, constants } from 'node:zlib';
 
@@ -40,6 +41,24 @@ export function serve(publication, compress = false, cacheable = false) {
       return new Response(cache.get(file), {headers: {...headers, 'content-encoding': 'br'}});
     },
   });
+}
+
+// A release boot fetches the declared press loader. The first navigation
+// then fetches the continuation and the two route templates.
+export async function openRoutedSample(page, url, mode) {
+  const requests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/regions/')) requests.push(request.url());
+  });
+  const response = await page.goto(url);
+  if (mode === 'release') {
+    const loader = (await response.text()).match(/const regionPress="(regions\/[^"]+\.js)";/);
+    assert.ok(loader, 'the cold document must declare its press loader');
+    const address = new URL('/' + loader[1], url).href;
+    if (!requests.length) await page.waitForRequest(address);
+    assert.deepEqual(requests.splice(0), [address], 'the press loader is the only cold request');
+  }
+  return requests;
 }
 
 export function leaves(page, id) {

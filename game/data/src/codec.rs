@@ -577,12 +577,11 @@ impl<const C: usize, const D: usize> Sip<C, D> {
             }
             Self::compress(&mut self.v, std::mem::take(&mut self.tail));
         }
-        let mut words = bytes.chunks_exact(8);
-        for whole in &mut words {
-            let whole = u64::from_le_bytes(whole.try_into().expect("eight bytes"));
-            Self::compress(&mut self.v, whole);
+        let (words, tail) = bytes.as_chunks::<8>();
+        for &whole in words {
+            Self::compress(&mut self.v, u64::from_le_bytes(whole));
         }
-        self.tail = word(words.remainder(), 0);
+        self.tail = word(tail, 0);
     }
 
     /// Bytes behind their length, so two sequences of byte strings that differ

@@ -65,6 +65,7 @@ pub(super) fn loader(
     redirects: bool,
     literal_build: bool,
     integrity: bool,
+    capture: &str,
 ) -> Result<String, String> {
     let single = !redirects && press.is_some_and(|rows| rows.single);
     let (template, manifest, source_row, aliases) = match press {
@@ -94,6 +95,7 @@ pub(super) fn loader(
         js.push_str("if(!document.createElement('link').relList.supports('modulepreload'))return;const loadRegion=regionState.loadTemplate;");
     }
     js.extend(include_str!("../literal-door.js").lines().map(str::trim));
+    js.push_str(capture);
     js.push_str(&loader_from(
         &source, &kernel, manifest, hints, source_row, redirects,
     )?);

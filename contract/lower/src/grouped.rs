@@ -232,19 +232,109 @@ fn mv(metric_name: &str, span: Span) -> Expr {
     Expr::Str(metric(metric_name), span)
 }
 
+pub(crate) fn covers_viewport(roots: &[Node]) -> bool {
+    let Some(Node::Element { attrs, .. }) = roots.first() else {
+        return false;
+    };
+    attrs.iter().any(|a| {
+        a.name == "viewport-fit" && matches!(&a.value, Expr::Str(value, _) if value == "cover")
+    })
+}
+
 /// The list's own sheet, before its author's rows; `listStyle` is always
 /// written, so a host finds a grouped list by its prop.
-pub(crate) fn list_rows(style: &'static str, span: Span) -> Vec<Attr> {
+pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[Attr]) -> Vec<Attr> {
     let ground = if style == "plain" {
         "ground-plain"
     } else {
         "ground"
     };
-    split(&[
+    let mut sheet = vec![
         m("background-color", ground, span),
         s("listStyle", style, span),
-    ])
-    .0
+    ];
+    if cover {
+        sheet.extend(side_rows(attrs, &[], span));
+    }
+    split(&sheet).0
+}
+
+/// A direct projection wins. Otherwise a class choice supplies a
+/// literal projection only when the two arms agree.
+pub(crate) fn grouped_choice(attrs: &[Attr], a: &[Attr], b: &[Attr]) -> Result<bool, LowerError> {
+    if attrs.iter().any(|attr| attr.name == "listStyle") {
+        return Ok(style("list", attrs)?.is_some());
+    }
+    let first = style("list", a)?;
+    Ok(first.is_some() && first == style("list", b)?)
+}
+
+pub(crate) fn side_rows(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr> {
+    let mut sheet = Vec::new();
+    // Leaving both sides to scroll insets gives full-width rows sideways travel.
+    let rows: Vec<_> = attrs.iter().chain(class).flat_map(tags::rows).collect();
+    let left = !rows.contains(&StyleId::PaddingLeft);
+    let right = !rows.contains(&StyleId::PaddingRight);
+    let sized = rows
+        .iter()
+        .any(|row| matches!(row, StyleId::Width | StyleId::MinWidth | StyleId::MaxWidth));
+    if (left || right) && sized && !rows.contains(&StyleId::BoxSizing) {
+        sheet.push(s("box-sizing", "border-box", span));
+    }
+    if left {
+        sheet.push(s(
+            "padding-left",
+            "var(--exact-safe-area-inset-left, 0px)",
+            span,
+        ));
+    }
+    if right {
+        sheet.push(s(
+            "padding-right",
+            "var(--exact-safe-area-inset-right, 0px)",
+            span,
+        ));
+    }
+    sheet
+}
+
+impl crate::Lowerer<'_> {
+    pub(crate) fn class_with_sides(
+        &self,
+        attrs: &[Attr],
+        class: &[Attr],
+        span: Span,
+    ) -> Result<Vec<Attr>, LowerError> {
+        let mut rows = split(&side_rows(attrs, class, span)).0;
+        for a in class
+            .iter()
+            .filter(|a| !attrs.iter().any(|own| own.name == a.name))
+        {
+            if !matches!(
+                a.name.as_str(),
+                "padding" | "padding-inline" | "padding-block"
+            ) {
+                rows.push(a.clone());
+                continue;
+            }
+            // Derived classes allow expressions. Validate before projecting a
+            // single computed length onto each side, as attribute lowering does.
+            crate::shorthands::computed_list(&a.name, &a.value, &|f| {
+                self.fns.get(f).map(|(_, body)| *body)
+            })?;
+            let values = crate::shorthands::sides(&a.name, &a.value)?;
+            let names = crate::shorthands::longhands(&a.name);
+            for (i, name) in names.into_iter().enumerate() {
+                let value = values.as_ref().map_or(&a.value, |v| &v[i]).clone();
+                rows.push(Attr {
+                    name,
+                    value,
+                    ..a.clone()
+                });
+            }
+        }
+        Ok(rows)
+    }
 }
 
 type ResolveClassRows<'a> = dyn Fn(&[Attr]) -> Result<Option<(String, Vec<Attr>)>, LowerError> + 'a;

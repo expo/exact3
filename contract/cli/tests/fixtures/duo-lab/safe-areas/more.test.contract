@@ -1,0 +1,20 @@
+// `more`'s readouts (LLP 1123 C11, C41): a route under UIKit's More reads its navigation and tab targets.
+
+test "more states its expectations"
+  at "/safe-areas/more"
+  clock settle
+  expect tree has "more-content-root"
+
+test "more: the navigation and tab targets read in CSS agree with the chain" on ios
+  at "/safe-areas/more"
+  clock settle
+  expect text "more-root-top-verdict" == "holds"
+  expect text "more-root-left-verdict" == "holds"
+  expect text "more-root-right-verdict" == "holds"
+  expect text "more-root-bottom-verdict" == "holds"
+  expect text "more-navigation-top-read-verdict" == "holds"
+  expect text "more-navigation-bottom-read-verdict" == "holds"
+  expect text "more-tab-top-read-verdict" == "holds"
+  expect text "more-tab-bottom-read-verdict" == "holds"
+  expect text "more-navigation-entry" == "2"
+  expect text "more-tab-entry" == "3"

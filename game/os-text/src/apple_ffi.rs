@@ -173,6 +173,7 @@ impl OwnedCf {
         NonNull::new(ptr.cast_mut()).map(Self)
     }
 
+    #[allow(unsafe_code)]
     fn retain(ptr: CFTypeRef) -> Option<Self> {
         if ptr.is_null() {
             return None;
@@ -189,6 +190,7 @@ impl OwnedCf {
 }
 
 impl Drop for OwnedCf {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `OwnedCf` holds exactly one owned retain count on a live CF object and releases it once.
         unsafe { CFRelease(self.0.as_ptr().cast_const()) };
@@ -210,6 +212,7 @@ pub struct AppleCoreText {
 }
 
 impl AppleCoreText {
+    #[allow(unsafe_code)]
     pub fn new() -> Self {
         // SAFETY: `CGColorSpaceCreateDeviceGray` and `CGColorSpaceCreateDeviceRGB` take no
         // arguments and return owned `CGColorSpaceRef` objects wrapped in `OwnedCf`.
@@ -240,6 +243,7 @@ impl AppleCoreText {
 
     /// Shapes one UTF-8 line using CoreText (`CTLine`) with automatic font fallback
     /// (including `AppleColorEmoji`), returning an `ExglLine` in Y-down pixel coordinates.
+    #[allow(unsafe_code)]
     pub fn shape_line(
         &mut self,
         text: &str,
@@ -418,6 +422,7 @@ impl AppleCoreText {
 
     /// Rasterizes one interned `(face_index, gid, size_bits)` glyph via CoreGraphics + CoreText
     /// into an `Alpha8` coverage bitmap or premultiplied `Rgba8` color bitmap.
+    #[allow(unsafe_code)]
     pub fn rasterize(&mut self, face_index: u32, gid: u16, size_bits: u32) -> Option<GlyphBitmap> {
         let size_px = f32::from_bits(size_bits);
         if !size_px.is_finite() || size_px <= 0.0 {
@@ -543,6 +548,7 @@ impl AppleCoreText {
         })
     }
 
+    #[allow(unsafe_code)]
     fn intern_font(&mut self, font_ptr: CFTypeRef, fallback_size: f32) -> (u32, bool, f32) {
         let ps_name = postscript_name(font_ptr);
         // SAFETY: `font_ptr` is a live `CTFontRef`.
@@ -577,6 +583,7 @@ impl AppleCoreText {
     }
 }
 
+#[allow(unsafe_code)]
 fn postscript_name(font_ptr: CFTypeRef) -> String {
     // SAFETY: `font_ptr` is a live `CTFontRef`; `CTFontCopyPostScriptName` returns an owned `CFStringRef` or null.
     let Some(cf_name) = OwnedCf::own(unsafe { CTFontCopyPostScriptName(font_ptr) }) else {

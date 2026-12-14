@@ -2,7 +2,7 @@
   "id": "build.release-requires-catalogue-link",
   "class": "finding",
   "severity": "error",
-  "message": "release iOS builds cannot stamp prebuilt development hosts; use per-app catalogue linking on macOS with Xcode or configure EXACT_REMOTE_IOS_HOST",
+  "message": "release iOS builds require a per-app catalogue link. This command currently assembles development bundles.",
   "range": null,
   "lost": "No release iOS bundle was built.",
   "expected": null,

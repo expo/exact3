@@ -23,6 +23,15 @@ protocol TextInputView: UIView, UITextInput {
   func textInputApplyEnabled(_ enabled: Bool, editable: Bool, readonly: Bool)
   func textInputRetireDelegate()
 }
+extension Snapshot {
+  // A native editor can cross its own header cover. The scene still checks
+  // modal ownership, other covers and authored inert ancestors.
+  func fieldInert(_ id: UInt32) -> Bool {
+    guard inert(id) else { return false }
+    guard let n = node(id) else { return true }
+    return !acceptsTarget(id, generation: n.generation)
+  }
+}
 extension UITextField: TextInputView {
   var textInputText: String {
     get { text ?? "" }
@@ -30,7 +39,7 @@ extension UITextField: TextInputView {
   }
   var textInputIsEditing: Bool { isEditing }
   var textInputIsEnabled: Bool { isEnabled }
-  var textInputHost: SessionView? { delegate as? SessionView }
+  var textInputHost: SessionView? { delegate as? SessionView ?? searchFieldOwner(self) }
   var textInputIsSecure: Bool { isSecureTextEntry }
   func textInputResetRecycled() {}
   func textInputApplyStyle(
@@ -92,9 +101,6 @@ extension SessionView {
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   @inline(__always)
   func fieldCompletionInputSettled<T>(_ id: T) {}
-  @inline(__always) func textInputListensFocus<T, K>(_ flags: T, _ kind: K) -> Bool {
-    true
-  }
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
   @inline(__always) func textInputPermitsPolicyEdit<T>(_ flags: T) -> Bool { true }
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
@@ -105,7 +111,7 @@ extension SessionView {
   ) {}
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
-  @inline(__always) func textInputFocus<T, K>(_ input: T, _ kind: K) {}
+  @inline(__always) func textInputFocus<K>(_ input: TextInputView, _ kind: K) {}
   @inline(__always) func clearTextInputHeldKeys<T>(_ id: T) {}
   @inline(__always) func clearTextInputPrivateCapture<T>(_ id: T) {}
   @inline(__always) func recordTextInputSink<T>(_ target: T) {}
@@ -114,20 +120,13 @@ extension SessionView {
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
 }
 extension SessionView: UITextFieldDelegate {
-  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || (FIELD_CHANGE && CAPTURED_SHOWN)
+  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || (SCROLL && VIEWPORT)
     func textFieldDidBeginEditing(_ field: UITextField) {
-      #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-        beginFieldChange(field)
-      #endif
-      #if FIELD_KEYS
-        (field.window as? KeyWindow)?.editing = field
-      #endif
-      #if CANVAS_FIELD_EVENTS
-        fieldFocus(field, .focus)
-      #endif
+      rememberFloatingSearch(field)
+      textInputDidBegin(field)
     }
   #endif
-  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || FIELD_INPUT || ACCEPTANCE
+  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || FIELD_INPUT || ACCEPTANCE || (FIELD_POLICY && CAPTURED_SHOWN)
     func textFieldDidEndEditing(_ field: UITextField) {
       #if FIELD_KEYS
         let id = UInt32(clamping: field.tag)
@@ -136,30 +135,9 @@ extension SessionView: UITextFieldDelegate {
           window.editing = nil
         }
       #endif
-      #if CANVAS_FIELD_EVENTS
-        fieldFocus(field, .blur)
+      #if CANVAS_FIELD_EVENTS || CAPTURED_SHOWN
+        textInputFocus(field, SceneNativeEvent.blur)
       #endif
-    }
-  #endif
-  #if CANVAS_FIELD_EVENTS
-    private func fieldFocus(_ field: UITextField, _ kind: SceneNativeEvent) {
-      let id = UInt32(clamping: field.tag)
-      guard views[id] === field, let snapshot, let node = snapshot.node(id),
-        !snapshot.inert(id), node.flags & SceneFlag.disabled == 0
-      else { return }
-      #if FIELD_POLICY
-        let listener = kind == .focus ? SceneFlag.fieldFocus : SceneFlag.fieldBlur
-        if node.flags & SceneFlag.fieldPolicy != 0 && node.flags & listener == 0 { return }
-      #endif
-      if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }
-    }
-    func textInputFocus(_ input: TextInputView, _ kind: SceneNativeEvent) {
-      let id = UInt32(clamping: input.tag)
-      guard views[id] === input, let snapshot, let node = snapshot.node(id),
-        !snapshot.inert(id), node.flags & SceneFlag.disabled == 0,
-        textInputListensFocus(node.flags, kind), let target = snapshot.nativeTarget(id)
-      else { return }
-      nativeInput(target, kind)
     }
   #endif
   func installField(_ field: UITextField) {
@@ -172,27 +150,8 @@ extension SessionView: UITextFieldDelegate {
     #endif
   }
   #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-    private func beginFieldChange(_ field: UITextField) {
-      let id = UInt32(clamping: field.tag)
-      guard views[id] === field, let node = snapshot?.node(id),
-        node.flags & SceneFlag.fieldChange != 0
-      else { return }
-      if fieldCompletion(field, .begin) || node.flags & SceneFlag.fieldInput != 0 { return }
-      changeDrafts[id] = FieldChangeDraft(original: readField(id, field), owner: nil)
-    }
     @objc private func finishFieldChange(_ field: UITextField) {
-      let id = UInt32(clamping: field.tag)
-      guard views[id] === field, !fieldCompletion(field, .end),
-        let draft = changeDrafts.removeValue(forKey: id),
-        let owner = draft.owner
-      else { return }
-      let value = readField(id, field)
-      if draft.original?.utf8.elementsEqual(value.utf8) == true {
-        settleFields()
-        return
-      }
-      dirtyFields[id] = value
-      deliverText(owner, value, capture: draft.capture)
+      finishTextInputChange(UInt32(clamping: field.tag), field)
     }
     func cancelFieldChange(_ id: UInt32) {
       if cancelFieldCompletion(id) {
@@ -260,12 +219,6 @@ extension SessionView: UITextFieldDelegate {
       return flags & SceneFlag.fieldReadonly == 0
         && flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
     }
-    #if CANVAS_FIELD_EVENTS
-      func textInputListensFocus(_ flags: UInt32, _ kind: SceneNativeEvent) -> Bool {
-        flags & SceneFlag.fieldPolicy == 0
-          || flags & (kind == .focus ? SceneFlag.fieldFocus : SceneFlag.fieldBlur) != 0
-      }
-    #endif
     func textInputReadsValue(_ flags: UInt32) -> Bool {
       flags & SceneFlag.fieldPolicy == 0
         || flags & (SceneFlag.fieldLiteral | SceneFlag.fieldComputed) != 0
@@ -277,7 +230,7 @@ extension SessionView: UITextFieldDelegate {
     func permitsFieldEdit(_ field: UITextField, continuingComposition: Bool = false) -> Bool {
       let id = UInt32(clamping: field.tag)
       guard views[id] === field, let snapshot, let node = snapshot.node(id),
-        !snapshot.inert(id), node.flags & SceneFlag.disabled == 0
+        !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0
       else { return false }
       return (continuingComposition && field.markedTextRange != nil) || permitsEdit(node.flags)
     }
@@ -342,7 +295,7 @@ extension SessionView: UITextFieldDelegate {
   func textInputPermitsEdit(_ input: TextInputView, continuingComposition: Bool = false) -> Bool {
     let id = UInt32(clamping: input.tag)
     guard views[id] === input, let snapshot, let node = snapshot.node(id),
-      !snapshot.inert(id), node.flags & SceneFlag.disabled == 0,
+      !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0,
       node.flags & SceneFlag.editable != 0
     else { return false }
     return (continuingComposition && input.markedTextRange != nil)
@@ -353,7 +306,7 @@ extension SessionView: UITextFieldDelegate {
     #if FIELD_KEYS
       (input.window as? KeyWindow)?.editing = input
     #endif
-    #if CANVAS_FIELD_EVENTS
+    #if CANVAS_FIELD_EVENTS || CAPTURED_SHOWN
       textInputFocus(input, SceneNativeEvent.focus)
     #endif
   }
@@ -364,7 +317,7 @@ extension SessionView: UITextFieldDelegate {
     #if FIELD_KEYS
       if let window = input.window as? KeyWindow, window.editing === input { window.editing = nil }
     #endif
-    #if CANVAS_FIELD_EVENTS
+    #if CANVAS_FIELD_EVENTS || CAPTURED_SHOWN
       textInputFocus(input, SceneNativeEvent.blur)
     #endif
   }
@@ -417,7 +370,8 @@ extension SessionView: UITextFieldDelegate {
     let id = UInt32(clamping: input.tag)
     guard let snapshot, views[id] === input, let n = snapshot.node(id) else { return }
     let allowed =
-      !snapshot.inert(id) && n.flags & SceneFlag.disabled == 0 && n.flags & SceneFlag.editable != 0
+      !snapshot.fieldInert(id) && n.flags & SceneFlag.disabled == 0
+      && n.flags & SceneFlag.editable != 0
       && textInputPermitsPolicyEdit(n.flags)
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: n.generation)
@@ -544,6 +498,7 @@ extension SessionView: UITextFieldDelegate {
       if let input = views[id] as? TextInputView { textInputFace(id, input, node) }
       return
     }
+    applyFieldInsets(field, id)
     var traitsChanged = false
     #if NATIVE_HINTS
       if let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) {
@@ -582,8 +537,10 @@ extension SessionView: UITextFieldDelegate {
       }
     #endif
     if updateFieldAccessory(field, refreshing: true) || traitsChanged { field.reloadInputViews() }
-    field.adjustsFontForContentSizeCategory = snapshot.font(id) == nil
-    field.font = platformFont(id)
+    if !preserveSearchFont(field, snapshot, id) {
+      field.adjustsFontForContentSizeCategory = snapshot.font(id) == nil
+      field.font = platformFont(id)
+    }
     #if TEXT_STYLES
       field.textAlignment =
         textStyle(id).map { $0.alignment == 0 ? .natural : textAlignment($0.alignment - 1) }
@@ -632,7 +589,8 @@ extension SessionView: UITextFieldDelegate {
     let id = UInt32(clamping: field.tag)
     guard let snapshot, views[id] === field, let n = snapshot.node(id) else { return }
     var allowed =
-      !snapshot.inert(id) && n.flags & SceneFlag.disabled == 0 && n.flags & SceneFlag.editable != 0
+      !snapshot.fieldInert(id) && n.flags & SceneFlag.disabled == 0
+      && n.flags & SceneFlag.editable != 0
     #if FIELD_POLICY
       allowed = allowed && permitsEdit(n.flags)
     #endif

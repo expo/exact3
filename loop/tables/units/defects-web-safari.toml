@@ -1,0 +1,16 @@
+check = "cargo run --offline --quiet -p exact-loop --bin exact-loop -- defects --platform web-safari"
+# Allow 717 seconds for the store candidate and 12 seconds for preparation.
+hourly_seconds = 729.0
+
+gate = false
+platform = "macos"
+whole_tables = true
+cargo_inputs = true
+
+builds = "The candidate builds both WebAssembly store publications and the reference example."
+exclusive = ["browser", "build-directory", "bun-install"]
+requires = ["command -v bun", "command -v safaridriver"]
+
+paths = ["defects/defects.toml", "defects/witnesses.jsonl", "loop", "store/web-host", "store/api", "store/files", "store/memory", "store/web", "tools/browser", "package.json", "bun.lock"]
+
+reason = "Run the active Safari defect candidates and require each recorded refusal diagnostic."

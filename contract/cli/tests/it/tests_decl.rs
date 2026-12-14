@@ -691,6 +691,50 @@ fn fail_fetch_leads_as_a_launch_line_or_is_a_step_and_inherits_by_prefix() {
 }
 
 #[test]
+fn authored_fetch_responses_preserve_http_fields_and_json_numbers() {
+    let source = r#"answer fetch "/items" method GET with 200 header "X-Hint" "one" header "x-hint" "two" {"id":9007199254740993}
+answer fetch "/items" with 204
+test "read":
+  tap "retry"
+  answer fetch "/items" with 422 header "Content-Type" "text/custom" "try again"
+"#;
+    let tests = contract::tests(source).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let steps = &json[0]["steps"];
+    assert_eq!(
+        steps[0],
+        serde_json::json!({
+            "op": "answer-fetch", "prefix": "/items", "method": "GET", "line": 1,
+            "response": {"status": 200, "body": r#"{"id":9007199254740993}"#,
+                "headers": [["x-hint", "one"], ["x-hint", "two"], ["content-type", "application/json"]]}
+        })
+    );
+    assert_eq!(steps[1]["response"]["body"], "");
+    assert!(steps[1].get("method").is_none());
+    assert_eq!(
+        steps[3]["response"],
+        serde_json::json!({
+            "status": 422, "body": "try again", "headers": [["content-type", "text/custom"]]
+        })
+    );
+    for line in [
+        r#"answer fetch "/items" method GTE with 200"#,
+        r#"answer fetch "/items" with 103"#,
+        r#"answer fetch "/items" with 302"#,
+        r#"answer fetch "/items" with 600"#,
+        r#"answer fetch "/items" with 200.5"#,
+        r#"answer fetch "/items" with 204 "body""#,
+        r#"answer fetch "/items" with 200 header "bad name" "v""#,
+        r#"answer fetch "/items" with 200 [null,]"#,
+    ] {
+        assert!(
+            contract::tests(&format!("{line}\ntest \"read\":\n  tap \"retry\"\n")).is_err(),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn only_a_tests_leading_fail_fetch_overrides_the_files() {
     // A later `fail fetch` of the same prefix is a step: the file's launch
     // line still arms it before the first data load (LLP 1103 D3).

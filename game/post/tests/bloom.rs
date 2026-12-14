@@ -289,8 +289,11 @@ fn fractional_targets_follow_each_view() {
 #[test]
 fn registration_owns_the_filtered_pipelines() {
     use exact_gpu_device::{Command, Handle, PresentTarget};
-    let count = |register| {
+    let count = |register, materialize| {
         let (sim, view, mut renderer) = patch::prepare([16, 16], 0.5, 0, -1., register);
+        if materialize {
+            renderer.materialize_pipelines();
+        }
         let f = renderer.frame(
             &sim,
             &view,
@@ -308,11 +311,15 @@ fn registration_owns_the_filtered_pipelines() {
         }
         (pipelines, samplers)
     };
-    let ordinary = count(false);
-    let registered = count(true);
+    let ordinary = count(false, true);
+    let registered = count(true, true);
     println!("patch + grade + tone: {ordinary:?}; with bloom {registered:?} (pipelines, samplers)");
     assert_eq!(ordinary, (36, 0));
     assert_eq!(registered, (61, 1));
+    // A step's variants are created when drawn: the first frame creates the one it draws,
+    // and registering bloom still owns its sampler.
+    assert_eq!(count(false, false), (1, 0));
+    assert_eq!(count(true, false), (1, 1));
 }
 
 // Two successive uniform fields distinguish the composed scene from a clear or a retained frame.

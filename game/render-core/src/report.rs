@@ -97,6 +97,16 @@ pub struct Rejected {
     pub reason: &'static str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capacity {
+    pub producer: &'static str,
+    pub code: &'static str,
+    pub used: usize,
+    pub peak: usize,
+    pub capacity: u32,
+    pub refused: usize,
+}
+
 /// Where a producer reports its records.
 ///
 /// It yields the producer's own records and their poses, and takes back where each
@@ -110,11 +120,30 @@ pub struct Reported<'a> {
     pub(crate) producer: &'static str,
     pub(crate) particles: &'a mut Option<Vec<(usize, ParticlePlace)>>,
     pub(crate) seen: &'a mut Vec<Seen>,
+    pub(crate) capacities: &'a mut Vec<Capacity>,
     pub(crate) rejected: &'a mut Vec<Rejected>,
     pub(crate) effects: &'a mut Vec<crate::EffectReport>,
 }
 
 impl Reported<'_> {
+    pub fn capacity(
+        &mut self,
+        code: &'static str,
+        used: usize,
+        peak: usize,
+        capacity: u32,
+        refused: usize,
+    ) {
+        self.capacities.push(Capacity {
+            producer: self.producer,
+            code,
+            used,
+            peak,
+            capacity,
+            refused,
+        });
+    }
+
     /// The overlay being reported, or the world presentation.
     pub fn view(&self) -> Option<exact_game_core::ViewId> {
         self.scope

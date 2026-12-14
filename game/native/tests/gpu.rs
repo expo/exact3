@@ -254,6 +254,32 @@ fn drift_picture<E: Tested>(seed: Option<Seed>) -> Check {
     .map(drop)
 }
 
+#[test]
+fn seeded_held_shader_refusal_points_into_the_producers_own_wgsl() {
+    if !adapter("seeded_held_shader_refusal_points_into_the_producers_own_wgsl") {
+        return;
+    }
+    let options = rejected_shader();
+    let command = Command {
+        report: Some("report.json".into()),
+        ..held(1)
+    };
+    let Err(reason) = held::run(&options, &command) else {
+        panic!("held accepted a reserved identifier");
+    };
+    let summary = reason.lines().last().unwrap();
+    for detail in [
+        "the device refuses command",
+        r"device lost overlay\r\nrain-ripples:3:16",
+        "/*水🌊*/ let cast = true;",
+        "reserved",
+        "fix:",
+    ] {
+        assert!(summary.contains(detail), "{reason}");
+    }
+    assert!(!reason.contains("descriptor"), "{reason}");
+}
+
 /// The report's painter bounds a layer's depth as the GPU does: a look on the near
 /// plane stays on it, tied with the layers above, and every layer ties on the far one.
 #[test]
@@ -369,6 +395,27 @@ fn repeats<E: Tested>(seed: Option<Seed>) -> Check {
         runs[0].1 == runs[1].1,
         "two runs of one script wrote different screenshots"
     );
+    #[cfg(debug_assertions)]
+    for flipped in [false, true] {
+        let path = scratch("group.png");
+        let command = Command {
+            input: Some(input.clone()),
+            screenshot: Some(path.clone()),
+            capture_at: vec![45, 60, 61],
+            hash: true,
+            seed: flipped.then_some(Seed::ScreenshotFlipped),
+            ..held(61)
+        };
+        let (_, drawn) = held::run_with::<E, _>(&E::drift(DriftArgs::default()), &command)?;
+        let middle = std::fs::read(path.with_added_extension("60")).unwrap();
+        assert_eq!(
+            middle == runs[0].1,
+            !flipped,
+            "tick 60 after resize and readback"
+        );
+        assert_eq!(drawn.report.tick.0, 61);
+        assert_eq!(drawn.frames.len(), runs[0].0.len());
+    }
     Ok(())
 }
 

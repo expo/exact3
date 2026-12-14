@@ -45,6 +45,12 @@ struct Seeded {
 }
 
 impl LayoutDriver for Seeded {
+    fn set_root_font(
+        &mut self,
+        body: exact_core::style_ir::BodyFont,
+    ) -> Result<bool, exact_core::CoreFault> {
+        self.inner.set_root_font(body)
+    }
     fn set_text_source(&mut self, source: &TextSource) {
         self.inner.set_text_source(source);
     }

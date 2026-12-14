@@ -414,7 +414,7 @@ impl BranchState {
                             next.push(st);
                         }
                     }
-                    Stmt::Refresh { .. } => next.push(st),
+                    Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => next.push(st),
                     Stmt::Match { .. } | Stmt::MatchArms { .. } => {
                         return Err("match outside linear fragment".into())
                     }

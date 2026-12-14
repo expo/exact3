@@ -702,6 +702,63 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
         self.answer(pending.capability, CollectionReply::Edited(reply))
     }
 
+    // LLP 1172.026.006 §6. Reconcile on the writer thread before the runner
+    // spends the original capability. Never post the points a second time.
+    fn settled_step(&mut self) -> Step<C> {
+        let posted = self
+            .edit
+            .as_ref()
+            .map(|p| (p.edit.expected_head, p.edit.op));
+        let mut step = self.step();
+        let Step::Answered(Answer::Origin {
+            reply: CollectionReply::Edited(delivery),
+            ..
+        }) = &mut step
+        else {
+            return step;
+        };
+        let Some((before, op)) = posted else {
+            return step;
+        };
+        if *delivery != (EditDelivery::Reconcile { op }) {
+            return step;
+        }
+
+        // A lost confirmation gets one more fresh handle and the same pair.
+        // Any unresolved outcome keeps the handle fenced and the edit pending.
+        for _ in 0..2 {
+            if self.reopen().is_err() {
+                break;
+            }
+            let Some(engine) = self.engine.as_mut() else {
+                break;
+            };
+            let Ok(head) = OriginPort::head(engine) else {
+                break;
+            };
+            if head == before {
+                *delivery = EditDelivery::Answer(EditReply::Refused {
+                    op,
+                    why: OriginRefusal::Store(StoreWhy::RetryWhenAvailable),
+                });
+                return step;
+            }
+            if head.last_op != Some(op) || before.seq.checked_add(1) != Some(head.seq) {
+                break;
+            }
+            match engine.confirm_origin(head) {
+                Ok(()) => {
+                    *delivery = EditDelivery::Answer(EditReply::Committed { op, head });
+                    return step;
+                }
+                Err(OriginRefusal::Store(StoreWhy::ReopenStore)) => continue,
+                Err(_) => break,
+            }
+        }
+        self.engine = None;
+        step
+    }
+
     /// With nothing posted, one slice the engine owes; none owed runs no store call.
     fn maintain(&mut self) -> Step<C> {
         let Some(engine) = self.engine.as_mut() else {

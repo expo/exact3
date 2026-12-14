@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {brotliCompressSync, constants} from 'node:zlib';
@@ -647,18 +647,29 @@ test('a reader mounts in a routed stack entry with the same children as cold pub
   }
 }, 120000);
 
-test('a release page refuses a button that changes standalone reader membership', () => {
+test('a button mounts and retires a standalone Markdown reader', async () => {
   const rows = corpus(8);
-  const fixtureSource = once(fixture(rows, {live: true}), '  task idle when false\n    after(1000, advance)\n', '');
-  const guard = '      column testId="port"\n        for block in doc.blocks key=block.id\n'
-    + '          text block.source markup="markdown" testId="block"\n';
-  const source = once(fixtureSource, guard, '      if n == 1\n' + guard.replace(/^/gm, '  ').trimEnd() + '\n');
-  const {out, result} = build(source, 'release', answer(rows));
-  assert.equal(result.exitCode, 1, result.stdout.toString());
-  const first = JSON.parse(result.stdout).findings[0];
-  assert.equal(first.id, 'web.static-required');
-  assert.match(first.message, /mutable region structure/);
-  assert.equal(existsSync(out), false);
+  const idle = '  task idle when false:\n    after(1000, advance)\n';
+  const source = once(fixture(rows, {live: true}), idle, '');
+  const port = '      column testId="port":';
+  const reader = source.slice(source.indexOf(port)).trimEnd();
+  const guarded = once(source, reader, '      if n == 1:\n' +
+    reader.split('\n').map(line => '  ' + line).join('\n'));
+  const control = publish(fixture(rows, {constant: true}), 'release');
+  const expected = await open(control, false, readRows);
+  for (const mode of modes) {
+    const files = publish(guarded, mode, answer(rows));
+    await open(files, true, async page => {
+      const advance = page.getByTestId('advance');
+      assert.deepEqual(await readRows(page), []);
+      await advance.click();
+      await page.getByTestId('block').first().waitFor();
+      sameRows(await readRows(page), expected, rows.length);
+      await advance.click();
+      await page.getByTestId('port').waitFor({state: 'detached'});
+      assert.deepEqual(await readRows(page), []);
+    });
+  }
 }, 120000);
 
 test('a superseded release navigation keeps the current reader and history record', async () => {
@@ -681,6 +692,7 @@ test('a superseded release navigation keeps the current reader and history recor
       await page.evaluate(() => navigation.navigate('#reader', {history: 'replace'}).finished.then(() => null));
       assert.equal(await page.evaluate(() => window.abortedReaderVisit), 'AbortError');
       assert.equal(new URL(page.url()).pathname, '/');
+      assert.equal(new URL(page.url()).hash, '#reader');
       assert.deepEqual(await page.evaluate(() => navigation.currentEntry.getState()), record);
       sameRows(await readRows(page), initial, rows.length);
     }, path => {

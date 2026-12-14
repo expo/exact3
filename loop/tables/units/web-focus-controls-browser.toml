@@ -1,7 +1,8 @@
 prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build --locked -p exact-cli --bin exact"
 check = "CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test web/tests/focus-controls-browser.test.mjs --timeout 120000"
 
-builds = "The check builds the publisher and drives its release and development documents in Chromium."
+builds = "Build the publisher before the browser fixture starts its timer."
 
 exclusive = ["build-directory", "browser", "bun-install"]
 
@@ -9,7 +10,25 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web/src", "web/tests/focus-controls-browser.test.mjs", "web/tests/support/browser.mjs", "tools/browser", "package.json", "bun.lock"]
+paths = [
+    "apps/hello",
+    "apps/web-fixture/dialog-command",
+    "cli",
+    "web/src",
+    "web/tests/focus-controls-browser.test.mjs",
+    "web/tests/shadow-before/hello.json",
+    "web/tests/fixtures/dialog-closure.contract",
+    "web/tests/fixtures/dialog-conditional-copy.contract",
+    "web/tests/fixtures/dialog-copy.contract",
+    "web/tests/fixtures/dialog-finite-id.contract",
+    "web/tests/fixtures/dialog-shared-button.contract",
+    "web/tests/support/browser.mjs",
+    "web/tests/support/dialog-regressions.mjs",
+    "web/tests/support/selection-regressions.mjs",
+    "tools/browser",
+    "package.json",
+    "bun.lock",
+]
 
 requires = ["command -v bun"]
 

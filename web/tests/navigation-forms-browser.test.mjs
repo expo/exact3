@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
 import { documentFor } from './routes-publication.mjs';
+import { routeScripts } from './support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const app = join(root, 'apps/navigation-forms');
@@ -51,8 +52,8 @@ function duplicateSave(source) {
 function duplicateAfterReply(source) {
   const withSlot = replaceOnce(source, '  mutation saved as shape Item refreshes list, item',
     '  mutation saved as shape Item refreshes list, item then echoSave\n  mutation echo as shape Item');
-  return replaceOnce(withSlot, '  action leave\n',
-    '  action echoSave\n    send echo = updateItem(itemId, "Duplicate", 0)\n  action leave\n');
+  return replaceOnce(withSlot, '  action leave:\n',
+    '  action echoSave:\n    send echo = updateItem(itemId, "Duplicate", 0)\n  action leave:\n');
 }
 
 function skipBackConfirmation(source) {
@@ -65,67 +66,68 @@ const regressions = {
       'derive title = match draft { case some(d) => d.title, case none => originalTitle }'],
   ],
   placeholder: [
-    ['not pending(item) and not failed(item)', 'not failed(item)'],
+    ['!pending(item) && !failed(item)', '!failed(item)'],
     ['case none => false })', 'case none => itemId == "0" })'],
   ],
-  feedback: [['if saveOf == visit and failed(saved)', 'if failed(saved)']],
-  enabledSave: [['disabled=(not canSave) testId="save"', 'testId="save"']],
-  reselect: [['if nav.tab == tab and tab == "items"', 'if false']],
+  feedback: [['if saveOf == visit && failed(saved)', 'if failed(saved)']],
+  enabledSave: [['disabled=(!canSave) testId="save"', 'testId="save"']],
+  reselect: [['if nav.tab == tab && tab == "items"', 'if false']],
   backId: [['button id="back" press=leave', 'button press=leave']],
   unlinkedTab: [['role="tab" aria-controls="panel-items"', 'role="tab"']],
   collapsedPane: [['overflow-y="auto" testId=`\${entry.name}-pane`',
     'display=(entry.id == visit ? "flex" : "none") overflow-y="auto" testId=`\${entry.name}-pane`']],
-  discardBoth: [['action discard\n    drafts = drafts.filter(d => d.visit != visit)',
-    'action discard\n    drafts = []']],
+  discardBoth: [['action discard:\n    drafts = drafts.filter(d => d.visit != visit)',
+    'action discard:\n    drafts = []']],
 };
 
-const normalFlowProbe = `routes nav
-  tab items "/"
+const normalFlowProbe = `routes nav:
+  tab items "/":
     editor "/edit"
-component App
-  action open
-    if top(nav).name == "items"
+component App:
+  action open:
+    if top(nav).name == "items":
       nav = push(nav, "/edit")
-    else
+    else:
       nav = back(nav)
-  view
-    main navigationKey=\`\${top(nav).id}\`
-      button press=open testId="item-1"
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button press=open testId="item-1":
         text "Edit"
-      for entry in stack(nav) key=entry.id
-        column navigationKey=\`\${entry.id}\` testId=\`\${entry.name}-pane\`
-          if entry.name == "items"
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=\`\${entry.id}\` testId=\`\${entry.name}-pane\`:
+          if entry.name == "items":
             text "Items" height=160
-          if entry.name == "editor"
+          if entry.name == "editor":
             h1 "Edit"
 `;
 
-const browserBackProbe = `routes nav
-  items "/"
+const browserBackProbe = `routes nav:
+  items "/":
     editor "/edit"
-component App
+component App:
   state draft = ""
-  action open
+  action open:
     nav = push(nav, "/edit")
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action navigate(url: string)
-    if draft == ""
+  action navigate(url: string):
+    if draft == "":
       nav = go(nav, url)
-    else
+    else:
       showModal("confirm")
-  view
-    main navigationKey=\`\${top(nav).id}\` navigate=navigate
-      if top(nav).name == "items"
-        button press=open testId="item-1"
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=navigate:
+      if top(nav).name == "items":
+        button press=open testId="item-1":
           text "Edit"
-      else
+      else:
         input input=edit value=draft aria-label="Title" testId="title"
-      dialog id="confirm" aria-label="Discard changes?" testId="discard-dialog"
+      dialog id="confirm" aria-label="Discard changes?" testId="discard-dialog":
         text "Discard changes?"
 `;
 
 function serves(site, { patchReplies, size, heldRead, firstOnly, port }) {
+  const scripts = routeScripts();
   const requests = [];
   const items = new Map([replies.item, replies.second].map(reply => [
     reply.path, JSON.parse(reply.content),
@@ -145,6 +147,7 @@ function serves(site, { patchReplies, size, heldRead, firstOnly, port }) {
   const fallback = { [replies.saved.path]: replies.saved, [replies.secondSaved.path]: replies.secondSaved };
   async function fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path.startsWith('/regions/')) return scripts.region(site.out, path);
     if (path === '/favicon.ico') return new Response(null, { status: 204 });
     if (path.startsWith('/api/')) {
       const { method } = request;
@@ -631,6 +634,7 @@ for (const profile of profiles) describe(profile, () => {
   test('a cold zero ID is read-only until a real detail arrives', () => run(async page => {
     await page.open('/items/0', 'title');
     await wait('the zero-ID GET is held', () => page.api.requests.some(row => row.path === '/api/items/0'));
+    await page.settled();
     const pending = await page.evaluate(`[
       ${page.node('title')}.readOnly, ${page.node('quantity')}.readOnly, ${page.node('save')}.disabled
     ]`);
@@ -688,17 +692,22 @@ for (const profile of profiles) describe(profile, () => {
 
   test('each tab exposes a linked stack panel', () => run(async page => {
     await page.open('/', 'item-1');
-    await page.click('settings-tab');
-    await page.address('/settings');
-    await page.click('items-tab');
-    await page.address('/');
-    for (const tab of ['items', 'settings']) {
-      assert.deepEqual(await page.evaluate(`(() => {
-        const tab = ${page.node(tab + '-tab')};
-        const panel = document.getElementById(tab.getAttribute('aria-controls'));
-        return [tab.parentElement.getAttribute('role'), panel?.getAttribute('role'), panel?.id,
-          !!panel?.querySelector('[data-testid="${tab}-pane"]')];
-      })()`), ['tablist', 'tabpanel', `panel-${tab}`, true], `${tab} exposes a linked stack panel`);
+    // A split route can defer inactive stack rows, but both panel links must work
+    // from either tab (LLP 1243.001 D4).
+    for (const [active, path] of [['settings', '/settings'], ['items', '/']]) {
+      await page.click(active + '-tab');
+      await page.address(path);
+      await wait(`${active} pane mounted`, () => page.visible(active + '-pane'));
+      for (const tab of ['items', 'settings']) {
+        const [listRole, role, id, mounted] = await page.evaluate(`(() => {
+          const tab = ${page.node(tab + '-tab')};
+          const panel = document.getElementById(tab.getAttribute('aria-controls'));
+          return [tab.parentElement.getAttribute('role'), panel?.getAttribute('role'), panel?.id,
+            !!panel?.querySelector('[data-testid="${tab}-pane"]')];
+        })()`);
+        assert.deepEqual([listRole, role, id], ['tablist', 'tabpanel', `panel-${tab}`], `${tab} exposes a linked stack panel`);
+        if (tab === active) assert.ok(mounted, `${tab} contains its active pane`);
+      }
     }
   }, { seed: 'unlinkedTab', witness: /items exposes a linked stack panel/ }), 20000);
 
@@ -816,6 +825,7 @@ for (const profile of profiles) describe(profile, () => {
     await page.call('Emulation.setScriptExecutionDisabled', { value: false });
     await page.open('/items/1', 'title');
     await wait('activation starts a real item GET', () => page.api.requests.some(row => row.path === replies.item.path));
+    await page.settled();
     assert.deepEqual(await page.form(), cold);
     await page.ax('title', 'textbox', 'Title', { readonly: true });
     await page.ax('quantity', 'textbox', 'Quantity', { readonly: true });

@@ -1,0 +1,144 @@
+component App:
+  state rows = range(80)
+  state subject = ""
+  state note = ""
+  state code = ""
+  state copies = ""
+  state events = ""
+  state submitted = ""
+  state query = ""
+  state showFilter = false
+  state filterText = ""
+  state draft = ""
+  state addresses = ""
+  state draftPrompt = ""
+  state reviewed = ""
+  action resetFields:
+    if draftPrompt != "":
+      addresses = "older@example.test"
+    subject = "é"
+    note = "é"
+    code = "é"
+    copies = "é@example.test"
+  action editDraft(value: string):
+    draft = value
+    events = events + "I"
+  action review:
+    reviewed = draft + "|" + filterText
+  action toggleFilter:
+    if showFilter:
+      showFilter = false
+      addresses = ""
+      draftPrompt = "New message"
+    else:
+      showFilter = true
+      focus("filter")
+  state step = 0
+  action editQuery(value: string):
+    query = value
+  action nextStep:
+    step = (step == 9 ? 0 : step + 1)
+  action editSubject(value: string):
+    subject = value
+    events = events + "C"
+  action editNote(value: string):
+    note = value
+    events = events + "C"
+  action editCode(value: string):
+    code = value
+    events = events + "C"
+  action editCopies(value: string):
+    copies = value
+    events = events + "C"
+  action sendSubject:
+    submitted = subject
+    events = events + "S"
+  action entered:
+    events = events + "F"
+  action exited:
+    events = events + "B"
+  action typed(keyName: string):
+    if keyName == "/":
+      focus("subject")
+    else:
+      events = events + keyName
+  action search:
+    focus("subject")
+  action leave:
+    blur()
+  view:
+    column keydown=typed width="100%" height="100%" caret-color=(filterText == "inx" ? "#5773df" : "#cc2288"):
+      button press=search aria-keyshortcuts="Meta+K" testId="start":
+        text "Edit subject"
+      button press=leave testId="finish":
+        text "Finish"
+      row height=40:
+        button press=nextStep aria-keyshortcuts="Meta+U" testId="step" width=90 height=30:
+          text "Next"
+        button press=leave testId="option" disabled=(step == 1) width=90 height=30:
+          text "Option"
+        column inert=(step == 3) width=190 height=40:
+          row width=190 height=40:
+            button press=leave testId="inner" outline-style="none" width=80 height=30:
+              text "Inside"
+            input(testId="query", caret-color="auto", value=query, change=editQuery, readonly=(step == 9), aria-label="Find", width=100, height=30)
+        button press=leave testId="size" width=80 height=(step == 5 ? 0 : 30):
+          text "Size"
+        text(`Step ${step}`, testId="current")
+      input(
+        id="subject", caret-color="#ed1818", outline="none", appearance="none", font-size=13, placeholder="Subject",
+        box-sizing="border-box", background-color="transparent", border-width=0,
+        padding-left=(step == 1 ? 19 : 0), padding-right=(step == 1 ? 7 : 0),
+        padding-top=(step == 1 ? 6 : 0), padding-bottom=(step == 1 ? 2 : 0),
+        value=subject, change=editSubject, submit=sendSubject, focus=entered, blur=exited, aria-label="Subject", testId="subject", width=320, height=30
+      )
+      textarea(
+        value=note, caret-color="light-dark(#187c35, #bbffaa)", outline="none", appearance="none", placeholder="Write a message",
+        box-sizing="border-box", background-color="transparent", border-width=0,
+        padding-left=(step == 1 ? 15 : 0), padding-right=(step == 1 ? 5 : 0),
+        padding-top=(step == 7 ? 0 : step == 1 ? 3 : 8), padding-bottom=(step == 7 ? 0 : step == 1 ? 7 : 8),
+        change=editNote, focus=entered, blur=exited, aria-label="Note", testId="note", width=320, height=(step == 7 ? 0 : 90)
+      )
+      input(
+        type="password", caret-color="#fb7125", appearance="none", padding="0px 7px", box-sizing="border-box",
+        value=code, change=editCode, focus=entered, blur=exited, aria-label="Code", testId="code", width=320, height=30
+      )
+      input(type="email", multiple=true, value=copies, change=editCopies, focus=entered, blur=exited, aria-label="Copies", testId="copies", width=320, height=30)
+      button press=toggleFilter aria-keyshortcuts="Meta+L" testId="open-filter":
+        text "Filter"
+      if showFilter:
+        input(
+          id="filter", bind=filterText,
+          padding-left=(filterText == "inx" ? 16 : 10), padding-right=(filterText == "inx" ? 16 : 10),
+          box-sizing="border-box", border-width=1, border-style="solid", border-color="#555555",
+          aria-label="Filter", testId="filter", width=320, height=30
+        )
+        text(filterText, testId="filter-value")
+        if draftPrompt == "":
+          input(
+            type="email", multiple=true, bind=addresses, placeholder="To", appearance="none", box-sizing="border-box",
+            padding-left=(addresses == "" ? 9 : 13), padding-right=(addresses == "" ? 9 : 13),
+            border-width=1, border-style="solid", border-color="#555555", border-radius=6,
+            background-color="#eaf2ff", color="#18375a", aria-label="Draft recipients", testId="draft-to", width=320, height=30
+          ):
+            ::placeholder:
+              color="#365ab7"
+        else:
+          input(type="email", multiple=true, bind=addresses, aria-label="Draft recipients", testId="draft-to", width=320, height=30)
+        text(addresses, testId="addresses")
+        textarea(value=draft, placeholder=draftPrompt, input=editDraft, blur=exited, aria-label="Draft", testId="draft", width=320, height=60)
+        text(draft, testId="draft-value")
+        button press=review aria-keyshortcuts="Meta+J" testId="review" disabled=(filterText == "in語止"):
+          text "Review"
+        text(reviewed, testId="reviewed")
+        button press=resetFields testId="reset":
+          text "Reset fields"
+      text(copies, testId="saved-copies")
+      text(events, testId="events")
+      text(submitted, testId="submitted")
+      text(subject, testId="saved-subject")
+      text(note, testId="saved-note")
+      list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40 testId="rows":
+        for i in rows key=`m${i}`:
+          row height=40:
+            text `Message ${i}`

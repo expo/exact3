@@ -1,0 +1,26 @@
+component App:
+  state played = 0
+  state edited = 0
+  state stepped = 0
+  action play:
+    played = played + 1
+  action edit:
+    edited = edited + 1
+  action step:
+    stepped = stepped + 1
+  action show:
+    showModal("modal")
+  view:
+    column:
+      button "Toolbar" press=edit testId="toolbar"
+      input aria-label="Filter"
+      button "Transport" aria-keyshortcuts="Space" press=play
+      button "Search" aria-keyshortcuts="Control+k Meta+k" press=edit
+      button "Undo" aria-keyshortcuts="Control+z Meta+z" press=edit
+      button "Step" aria-keyshortcuts="ArrowRight" press=step
+      text played.toString() testId="played"
+      text edited.toString() testId="edited"
+      text stepped.toString() testId="stepped"
+      button "Dialog" press=show
+      dialog id="modal":
+        button "Inside" press=edit

@@ -1,7 +1,7 @@
 import UIKit
 
 final class LinkTextControl: UIControl {
-  let label = UILabel()
+  let label = PlatformLabel()
   override func layoutSubviews() {
     super.layoutSubviews()
     if label.superview == nil { addSubview(label) }
@@ -11,9 +11,7 @@ final class LinkTextControl: UIControl {
 extension SessionView {
   @discardableResult func followHref(_ id: UInt32) -> Bool {
     guard let s = snapshot, let r: ExactSceneHref = s.row(id, .href) else { return false }
-    let destination = stringBytes {
-      exact_snapshot_side_text(s.raw, SceneTable.href.rawValue, UInt64(id), $0)
-    }
+    let destination = s.hrefValue(id)
     if r.external == 0 {
       if let target = s.nativeTarget(id) { nativeInput(target, .navigate, value: destination) }
     } else {
@@ -43,3 +41,9 @@ extension SessionView {
 }
 @inline(__always)
 private func clearAttributedForTypography<T: UIView>(_: T, _: UILabel) {}
+
+extension Snapshot {
+  func hrefValue(_ id: UInt32) -> String {
+    stringBytes { exact_snapshot_side_text(raw, SceneTable.href.rawValue, UInt64(id), $0) }
+  }
+}

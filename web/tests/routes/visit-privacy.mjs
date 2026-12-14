@@ -634,11 +634,11 @@ async function unversionedReload({page, frame, toolbar, server, root, mode}, {se
   assert.deepEqual(page.errors(),[]);
 }
 
-async function oldColdContinuation({page, wait, root, mode}) {
+async function oldColdContinuation({page, wait, root, mode, server}) {
   const manifest=JSON.parse(readFileSync(join(root,mode,'split','matrix-regions.json'),'utf8'));
   const prefix=scopeFrom(root,mode,'split',manifest.continuation);
   const old={
-    scope:prefix+crypto.randomUUID(),
+    hostToken:crypto.randomUUID(),scope:prefix+crypto.randomUUID(),
     router:{stack:[[60,'home','/','home',[],'']],next:61},
     focus:[rowKeyValue],focusVisit:60,focusFrame:null,
     visitState:[rowKeyValue],kept:{0:[rowKeyValue]},
@@ -649,8 +649,8 @@ async function oldColdContinuation({page, wait, root, mode}) {
   })()`);
   assert.deepEqual(await page.evaluate(`[location.pathname,document.activeElement===document.body,
     document.querySelector('exact-scroll,[data-testid=scroll]')===null,
-    performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.startsWith('/regions/')).length]`),
-  ['/',true,true,0],'the canonical cold entry has body focus and no scroller or continuation requests');
+    performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.startsWith('/regions/'))]`),
+  ['/',true,true,[server.press]],'the cold entry has body focus, no scroller and only the press module');
   assert.equal(await contains(page,rowKeyValue),true,'the cold document receives the unversioned record');
   await click(page,'detail');
   assert.equal(await wait(page,"location.pathname==='/detail' && matrix.text('route')==='Detail'"),true,
@@ -660,6 +660,7 @@ async function oldColdContinuation({page, wait, root, mode}) {
   assert.equal(JSON.stringify(departed).includes(rowKeyValue),false,'the cold link clears the old typed fields on departure');
   assert.equal(typeof destination?.scope,'string','the destination has a scope stamp');
   assert.equal(departed?.scope,destination.scope,'the departed entry has the destination’s full scope');
+  assert.equal(departed.hostToken,old.hostToken,'the departed entry retains host fields');
   assert.notEqual(departed.scope,old.scope,'the continuation stamps its own scope on the departed entry');
   assert.equal(departed.router?.stack.at(-1)?.[1],'home','the departed entry records Home');
   assert.deepEqual(page.errors(),[]);
@@ -984,28 +985,30 @@ async function coldHandoff({page, frame, wait, server}, derived = false) {
   if (derived) {
     await click(page, 'copy');
     const records = () => page.evaluate('matrix.records()');
-    const before = await records();
+    for (const host of [false, true]) {
+      if (host) await page.evaluate("navigation.updateCurrentEntry({state:{hostToken:'existing',nested:[1,2]}})");
+      const before = await records();
+      await page.evaluate(`(() => {
+        matrix.holdNavigation('push');
+        const result = navigation.navigate('/detail');
+        result.committed.catch(()=>{});
+        matrix.coldAttempt = result.finished.then(()=>'finished', error=>error.name);
+      })()`);
+      assert.ok(await wait(page, 'matrix.held?.started'), 'the outside listener holds the cold link before commit');
+      await page.evaluate("matrix.held.release(new DOMException('aborted cold navigation', 'AbortError'))");
+      assert.equal(await page.evaluate('matrix.coldAttempt'), 'AbortError');
+      assert.deepEqual(await records(), before, 'an aborted cold handoff preserves each entry record');
+      assert.equal(await inputValue(page, 'draft'), value, 'the source edit survives the abort');
+    }
     server.hold = true;
-    await page.evaluate(`(() => {
-      const held = new Promise((_, reject) => {
-        matrix.cancelCold = () => reject(new DOMException('aborted cold navigation', 'AbortError'));
-      });
-      navigation.addEventListener('navigate', event => {
-        event.intercept({precommitHandler:()=>held});
-      }, {once:true});
-      const result = navigation.navigate('/detail');
-      result.committed.catch(()=>{});
-      matrix.coldAttempt = result.finished.then(()=>'finished', error=>error.name);
-    })()`);
-    for (let i=0; i<100 && !server.requests.length; i++) await Bun.sleep(10);
-    assert.ok(server.requests.length > 0, 'the browser requested the held cold continuation');
-    await page.evaluate('void matrix.cancelCold()');
-    assert.equal(await page.evaluate('matrix.coldAttempt'), 'AbortError');
-    server.release();
-    assert.deepEqual(await records(), before, 'an aborted cold handoff preserves each entry record');
-    assert.equal(await inputValue(page, 'draft'), value, 'the source edit survives the abort');
   }
   await click(page, 'detail');
+  if (derived) {
+    for (let i=0; i<100 && !server.requests.includes(server.regions.continuation); i++) await Bun.sleep(10);
+    assert.ok(server.requests.includes(server.regions.continuation), 'the browser requested the held cold continuation');
+    assert.equal(await inputValue(page, 'draft'), value, 'the edit stays live until the continuation arrives');
+    server.release();
+  }
   assert.equal(await wait(page, "matrix.text('live')!==null"), true, 'the continuation mounts the detail');
   assert.equal(await page.evaluate('navigation.currentEntry.sameDocument'), true, 'the link stays in the same document');
   assert.equal(await page.evaluate("matrix.text('live')"), value, 'the continuation receives the live edit');
@@ -1098,13 +1101,13 @@ export function visitPrivacyTests(test, run, record, attachProbe, deadline) {
   record(context=>coldHandoff(context, true), 'release', {fixture:'split-visit-derived'},
     'cold handoff excludes a transitive copy/release');
   test('history commits cold handoff rejects a live-value stamp seed', async () => {
-    const continuationSeed = {
+    const chunkSeed = {
       name: 'cold handoff live-value stamp seed', anchor: 'writing=true;', code: 'state.kept=read();',
     };
-    await assert.rejects(() => run(coldHandoff, 'release', {fixture:'split-visit-password', continuationSeed}), error => {
+    await assert.rejects(() => run(coldHandoff, 'release', {fixture:'split-visit-password', chunkSeed}), error => {
       const message = error.message.split('\n',1)[0];
       if (error.code !== 'ERR_ASSERTION' || message !== 'cold handoff excludes the typed value on arrival') return false;
-      console.info(`${continuationSeed.name} refused: ${message}`);
+      console.info(`${chunkSeed.name} refused: ${message}`);
       return true;
     });
   }, deadline);
@@ -1255,20 +1258,16 @@ export function visitPrivacyTests(test, run, record, attachProbe, deadline) {
       const options={fixture:'split-sensitive'};
       for(const engine of engines) record(oldColdContinuation,mode,{...options,engine},
         `saved path scope earlier cold continuation/${engine??'chromium'}`);
-      // The cold continuation stamps once, after its patch and whatever its control writer links
-      // there. The anchor is that stamp after the end of the statement before it, so a part linked
-      // or cut before it cannot take the seed's place off the page and a call of a longer name is
-      // not the stamp; a continuation that stamps twice, or not at all, fails the seed.
-      const coldStamp=';stamp();';
-      const continuationSeed={name:'old value on cold stamp',anchor:coldStamp,
-        code:`navigation.updateCurrentEntry({state:{...historyEntry().getState(),visitState:[${JSON.stringify(rowKeyValue)}]}});`};
+      const stamp={module:'press',anchor:'navigation.updateCurrentEntry({state:record});'};
+      const chunkSeed={...stamp,name:'old value on cold stamp',
+        code:`navigation.updateCurrentEntry({state:{...record,visitState:[${JSON.stringify(rowKeyValue)}]}});`};
       test('history commits saved path scope earlier cold continuation seed',()=>assert.rejects(
-        ()=>run(oldColdContinuation,mode,{...options,continuationSeed}),
+        ()=>run(oldColdContinuation,mode,{...options,chunkSeed}),
         error=>error.code==='ERR_ASSERTION'&&error.message.split('\n',1)[0]==='the cold link clears the old typed fields on departure'),deadline);
-      const emptyRecord={name:'empty departed record',anchor:coldStamp,
+      const emptyRecord={...stamp,name:'empty departed record',
         code:'navigation.updateCurrentEntry({state:{}});'};
       test('history commits saved path scope earlier cold continuation empty record seed',()=>assert.rejects(
-        ()=>run(oldColdContinuation,mode,{...options,continuationSeed:emptyRecord}),
+        ()=>run(oldColdContinuation,mode,{...options,chunkSeed:emptyRecord}),
         error=>error.code==='ERR_ASSERTION'&&error.message.split('\n',1)[0]==='the departed entry has the destination’s full scope'),deadline);
     }
     record(unversionedReload,mode,writerOptions,`saved path scope unversioned reader/${mode}`);

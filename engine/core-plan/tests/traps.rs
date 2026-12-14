@@ -562,3 +562,33 @@ fn a_core_that_keeps_another_nan_is_refused() {
     let (tally, _) = operator_family(None, signed);
     assert_eq!((tally[2], tally[3]), (OPERATOR_NANS, OPERATOR_NANS));
 }
+
+#[test]
+fn transfer_html_escapes_text_and_both_kinds_of_quoted_attribute_once() {
+    let p = plan();
+    let call = Stdlib::from_name("escapeHtml").expect("the transfer helper is a standard call");
+    let escape = |s: &str| {
+        eval(&p, &[Value::str(s)], &[], |a| {
+            a.load_param(0).call(call);
+        })
+    };
+    let raw = "峰 ☀️ & <Bay> \"North\" 'Lake' &amp;";
+    let safe = "峰 ☀️ &amp; &lt;Bay&gt; &quot;North&quot; &#39;Lake&#39; &amp;amp;";
+    assert_eq!(escape(raw).unwrap().as_str(), Some(safe));
+    for s in ["", "El Capitan", "😀/é\n\u{301}"] {
+        assert_eq!(escape(s).unwrap().as_str(), Some(s));
+    }
+    let mut a = Asm::new();
+    a.load_param(0).call(call);
+    let steps = exact_core_eval::lower(&a.finish()).unwrap();
+    let error = exact_core_eval::run(
+        &steps,
+        &p,
+        &mut Inputs {
+            params: &[Value::Number(1.)],
+            frames: &[],
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(error, Trap::TypeMismatch { pc: 3, .. }));
+}

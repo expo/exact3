@@ -442,6 +442,17 @@ pub unsafe extern "C" fn exact_delivery_abandon(raw: *mut c_void) -> bool {
 }
 
 /// # Safety
+/// `raw` is null or a live host with no concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn exact_delivery_has_boot_attempt(raw: *const c_void) -> bool {
+    raw.cast::<AppleDeliveryHost>()
+        .as_ref()
+        .and_then(AppleDeliveryHost::session)
+        .and_then(HostSession::boot_id)
+        .is_some()
+}
+
+/// # Safety
 /// `raw` is live and exclusive (or null); `reason` is readable for `reason_len` when non-zero.
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_report_unhealthy(

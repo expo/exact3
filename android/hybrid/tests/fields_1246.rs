@@ -290,6 +290,7 @@ component App
         search,
         false,
         true,
+        None,
     );
     assert_eq!(
         dropped,
@@ -297,7 +298,14 @@ component App
         "seeded drop must emit tag 0 with no trait words"
     );
     let mut kept = Vec::new();
-    exact_android::fields::encode_field_hints(&mut kept, session.snapshot(), search, false, false);
+    exact_android::fields::encode_field_hints(
+        &mut kept,
+        session.snapshot(),
+        search,
+        false,
+        false,
+        None,
+    );
     assert_eq!(
         kept.len(),
         9,
@@ -443,7 +451,7 @@ component App
     run_case(s2);
 }
 
-#[cfg(all(exact_native, exact_canvas_images))]
+#[cfg(all(exact_native, exact_canvas_images, exact_dynamic_colours))]
 #[test]
 fn shop_search_input_projects_exact_field_hints_over_android_wire() {
     let shop_path = repo().join("apps/shop/app.contract");

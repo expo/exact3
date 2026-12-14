@@ -1,0 +1,15 @@
+check = "cargo test --locked -p exact-android-tool --test apk --test game -- probe_schedule:: --nocapture"
+hourly_seconds = 2.0
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+
+package = "exact-android-tool"
+
+paths = [
+    "android/tool",
+    "loop/tables/units",
+]
+
+reason = "Compare the compiled APK and game probes with their hourly filters and require the JVM, hybrid and delivery checks to select their Android probes."

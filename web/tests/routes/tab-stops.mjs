@@ -4,10 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {brotliCompressSync, constants} from 'node:zlib';
 import {siteFor} from '../routes-browser.mjs';
-import {publication} from '../routes-publication.mjs';
+import {serveStatic} from '../../serve/serve.mjs';
 import {fixtureReady} from '../support/browser.mjs';
 import {once} from '../support/differential.mjs';
-import awaited from './tab-focus-awaited.json';
 
 const node = id => `document.querySelector('[data-testid="${id}"]')`;
 const active = p => p.evaluate('document.activeElement.dataset.testid');
@@ -46,15 +45,22 @@ const embeddedFocus = {
       b.addEventListener('focus',()=>{focusTrace.push(b.dataset.testid);a.focus()});
       a.focus();
     })()`);
+    await p.evaluate("addEventListener('keydown',e=>self.consumed=e.defaultPrevented,{once:true})");
     await key(p,'ArrowRight');
     assert.equal(await p.evaluate("document.activeElement===embeddedTabs.querySelector('[role=tab]')"),true);
     assert.deepEqual(await p.evaluate('focusTrace'),['two'],'one focus attempt after the tab returns focus');
+    assert.equal(await p.evaluate('consumed'),false,'a rejected move leaves the default to the host');
   },
   async 'direct shadow-root mount'(p) {
     await p.evaluate("embeddedTabs.querySelector('[data-testid=one]').focus()");
     assert.equal(await p.evaluate('embeddedTabs.activeElement.dataset.testid'),'one');
+    await p.evaluate("addEventListener('keydown',e=>self.consumed=e.defaultPrevented,{once:true})");
     await key(p,'ArrowRight');
     assert.equal(await p.evaluate('embeddedTabs.activeElement.dataset.testid'),'two','arrow focus within the direct shadow-root mount');
+    assert.equal(await p.evaluate('consumed'),true,'a successful move cancels scrolling');
+    const {nodes}=await p.call('Accessibility.getFullAXTree');
+    const focused=nodes.filter(n=>!n.ignored&&n.role?.value!=='RootWebArea'&&n.properties?.some(p=>p.name==='focused'&&p.value.value));
+    assert.deepEqual(focused.map(n=>[n.role.value,n.name.value]),[['tab','Two']]);
   },
 };
 
@@ -373,6 +379,8 @@ async function keyFrom(p,from,name,to) {
 // A press can query only its list, test at most N-1 other members and focus once.
 async function arrowWork(p, count, kind, mode) {
   if(kind==='local-late')await click(p,'show');
+  // The first key hydrates the cold page. Measure the inserted tabs after that turn.
+  if(kind==='routed-history')await arrow(p,'role-tab-home','ArrowRight','role-tab-search');
   await p.evaluate(`(()=>{
     const list=document.querySelector('${kind==='local-fragment'?'#mount ':''}[role=tablist]');
     const makeTab=(i)=>Object.assign(document.createElement('button'),{role:'tab',textContent:'Tab '+i});
@@ -480,7 +488,8 @@ export function tabStopTests({test,tab,afterAll}) {
   async function serve(kind,mode,run,navigate=true,seed,errors=[]) {
     await (built??=fixtures());
     const site=join(output,kind,mode);
-    const handler=kind.startsWith('routed')?publication(site).handler:(req,res)=>{
+    const handler=(req,res)=>{
+      if(kind.startsWith('routed'))return serveStatic(site,req,res);
       res.setHeader('Content-Type','text/html');
       const html=readFileSync(join(site,'index.html'),'utf8');
       if(kind!=='local-fragment'){res.end(html);return;}
@@ -539,15 +548,20 @@ export function tabStopTests({test,tab,afterAll}) {
   },300000);
   for (const mode of ['release','dev']) {
     for(const [name,run] of Object.entries(embeddedFocus)){
-      const row=awaited[name];
-      test(`tab lists awaits ${name}/${mode}`,()=>serve(name==='direct shadow-root mount'?'local-plain':'local-static',mode,async p=>{
-        assert.ok(row?.until,'record what closes the awaited assertion');
+      test(`tab lists ${name}/${mode}`,()=>serve(name==='direct shadow-root mount'?'local-plain':'local-static',mode,async p=>{
         const html=readFileSync(join(output,'local-fragment',mode,'index.html'),'utf8');
         await mountFragment(p,html,name==='direct shadow-root mount');
-        const {message,...values}=row.failure;
-        await assert.rejects(()=>run(p),{code:'ERR_ASSERTION',message:new RegExp(message),...values});
-      },true,undefined,mode==='dev'?row?.developmentErrors:undefined),300000);
+        await run(p);
+      }),300000);
     }
+    test(`tab lists live shadow-root mount/${mode}`,()=>serve('local-plain',mode,async p=>{
+      await mountFragment(p,readFileSync(join(output,'local-fragment-live',mode,'index.html'),'utf8'),true);
+      await p.evaluate(`embeddedTabs.querySelector('[data-testid=before]').click();
+        embeddedTabs.querySelector('[data-testid=two]').focus()`);
+      assert.equal(await p.evaluate("embeddedTabs.querySelector('[data-testid=one]').checkVisibility()"),false);
+      await key(p,'ArrowLeft');
+      assert.equal(await p.evaluate('embeddedTabs.activeElement.dataset.testid'),'key-tab');
+    }),300000);
     for (const [name, run] of Object.entries(first)) {
       const cold = run===first['cold link with scripting disabled'];
       test(`tab lists first reading ${name}/${mode}`,
@@ -709,7 +723,4 @@ export function tabStopTests({test,tab,afterAll}) {
       assert.ok(listeners.every(({type})=>type!=='keydown' && type!=='focusin'));
     }),300000);
   }
-  test('tab lists awaited rows name known checks',()=>{
-    assert.deepEqual(Object.keys(awaited).sort(),Object.keys(embeddedFocus).sort());
-  });
 }

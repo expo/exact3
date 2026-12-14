@@ -80,8 +80,7 @@ export function publications(shapes, referencePublisher) {
   return {dirs, close: () => rmSync(work, {recursive:true})};
 }
 
-// Hold the actual bytes on the wire. The original inline script still executes in its document.
-export function site(dir, moment, mutate = s => s, policy = false) {
+export function regionScripts(dir, mutate) {
   // Each chunk body is edited once; the import map names the digest of the body sent.
   const bodies = new Map();
   const chunk = path => bodies.get(path) ?? bodies.set(path, mutate(readFileSync(join(dir, path), 'utf8'))).get(path);
@@ -92,6 +91,12 @@ export function site(dir, moment, mutate = s => s, policy = false) {
     }
     return `<script type="importmap">${JSON.stringify(map)}</script>`;
   });
+  return {seal, chunk};
+}
+
+// Hold the actual bytes on the wire. The original inline script still executes in its document.
+export function site(dir, moment, mutate = s => s, policy = false) {
+  const {seal,chunk} = regionScripts(dir, mutate);
   const eof = Promise.withResolvers(), requested = Promise.withResolvers(), reply = Promise.withResolvers(), returned = Promise.withResolvers();
   const image = Promise.withResolvers(), imageRequested = Promise.withResolvers();
   let activation;
@@ -113,7 +118,8 @@ export function site(dir, moment, mutate = s => s, policy = false) {
     if (path.startsWith('/regions/')) {
       const source = await Bun.file(join(dir, path)).text();
       chunks++;
-      if (source.startsWith('export default function({r,regionState,') && moment === 'chunk' || delayTemplate) {
+      // The continuation can declare its route manifest before its export.
+      if (delayTemplate || (moment === 'chunk' && source.includes('export default function({r,regionState,'))) {
         requested.resolve(); await reply.promise;
       }
       return new Response(chunk(path), {headers:{'content-type':'text/javascript'}});
@@ -163,6 +169,10 @@ export function activateLoaded(page) {
   return page.evaluate(()=>new Promise((done,fail)=>{
     const script=document.createElement('script');
     script.src='/activation.js';script.onload=done;script.onerror=fail;
-    document.getElementById('activation').replaceWith(script);
+    const placeholder=document.getElementById('activation');
+    // In the original stream the parser reaches this map only after adoption counts the rows.
+    const map=placeholder.nextElementSibling;
+    if(map?.matches('script[type="importmap"]'))document.head.append(map);
+    placeholder.replaceWith(script);
   }));
 }

@@ -420,4 +420,372 @@ fn scroll_extent_excludes_dialogs_presented_outside_the_scroll_view() {
         exact_snapshot_free(raw);
     }
     assert_eq!((width, height), (382.0, 940.0));
+
+}
+
+#[cfg(feature = "gestures")]
+#[test]
+fn gesture_reorder_sync_reads_only_through_visitor_never_casting_held() {
+    #[repr(C)]
+    struct ForeignSnapshot {
+        sentinel: [u64; 2],
+    }
+    extern "C" fn query_list(_ctx: *mut c_void, _list_node: u32, out8: *mut f64) -> bool {
+        let g = unsafe { core::slice::from_raw_parts_mut(out8, 8) };
+        g.copy_from_slice(&[0.0, 0.0, 320.0, 200.0, 0.0, 0.0, 100.0, 0.0]);
+        true
+    }
+    extern "C" fn collect_handle(ctx: *mut c_void, handle_node: u32, disabled: bool) {
+        let out = unsafe { &mut *ctx.cast::<Vec<(u32, bool)>>() };
+        out.push((handle_node, disabled));
+    }
+    unsafe extern "C" fn visit_foreign(
+        snapshot_raw: *const c_void,
+        ctx: *mut c_void,
+        emit: Option<ExactReorderRowEmit>,
+    ) {
+        let foreign = &*snapshot_raw.cast::<ForeignSnapshot>();
+        assert_eq!(
+            foreign.sentinel,
+            [0xdead_beef_cafe_babe, 0x1234_5678_9abc_def0]
+        );
+        let emit = emit.expect("visitor emit callback");
+        let list = ExactReorderRow {
+            node: 100,
+            role: 0,
+            index: 2,
+            id_len: 5,
+            ..Default::default()
+        };
+        emit(ctx, &list, b"taskswork".as_ptr(), 9);
+        // Both targets have no mounted rows. Only one is empty.
+        for (node, count, name) in [(110, 2, b"nextwork"), (120, 0, b"donework")] {
+            let target = ExactReorderRow {
+                node,
+                role: 0,
+                index: count,
+                id_len: 4,
+                ..Default::default()
+            };
+            emit(ctx, &target, name.as_ptr(), name.len());
+        }
+        for (node, idx, key, y) in [(101, 0, b"a" as &[u8], 0.0), (102, 1, b"b", 50.0)] {
+            let slot = ExactReorderRow {
+                node,
+                role: 1,
+                parent_list: 100,
+                row_node: node,
+                index: idx,
+                row_y: y,
+                row_height: 50.0,
+                ..Default::default()
+            };
+            emit(ctx, &slot, key.as_ptr(), key.len());
+        }
+        let handle = ExactReorderRow {
+            node: 201,
+            role: 2,
+            parent_list: 100,
+            row_node: 101,
+            ..Default::default()
+        };
+        emit(ctx, &handle, ptr::null(), 0);
+    }
+
+    let foreign = ForeignSnapshot {
+        sentinel: [0xdead_beef_cafe_babe, 0x1234_5678_9abc_def0],
+    };
+    unsafe {
+        let gesture = gestures::exact_gesture_session_create();
+        let mut handles: Vec<(u32, bool)> = Vec::new();
+        assert!(!gestures::exact_gesture_reorder_sync_snapshot(
+            gesture,
+            (&foreign as *const ForeignSnapshot).cast(),
+            Some(visit_foreign),
+            0.0,
+            (&raw mut handles).cast(),
+            Some(query_list),
+            Some(collect_handle),
+        ));
+        assert_eq!(handles, vec![(201, false)]);
+        assert_eq!(
+            gestures::exact_gesture_reorder_available_actions(gesture, 201, ptr::null_mut(), None),
+            0b10
+        );
+        assert!(
+            !gestures::exact_gesture_reorder_step_action(gesture, 201, 2, 110, 0.1),
+            "a window without rows is not an empty list"
+        );
+        extern "C" fn covered(ctx: *mut c_void, node: u32, out: *mut f64) -> bool {
+            let visible = query_list(ctx, node, out);
+            if node == 120 {
+                unsafe { *out.add(3) = 0.0 };
+            }
+            visible
+        }
+        // The same installed action becomes usable once the inset retreats.
+        for (query, expected) in [
+            (covered as gestures::ExactReorderListQuery, false),
+            (query_list, true),
+        ] {
+            assert!(gestures::exact_gesture_reorder_refresh(
+                gesture,
+                0.2,
+                201,
+                ptr::null_mut(),
+                Some(query)
+            ));
+            assert_eq!(
+                gestures::exact_gesture_reorder_step_action(gesture, 201, 2, 120, 0.2),
+                expected
+            );
+        }
+        gestures::exact_gesture_session_free(gesture);
+    }
+}
+
+#[cfg(all(exact_native, feature = "gestures"))]
+#[test]
+fn session_snapshot_visit_reorders_syncs_empty_and_populated_scenes() {
+    use exact_scene::{Item, Kind, Node, Producer, Reorder, Tables};
+    extern "C" fn query_list(_ctx: *mut c_void, list: u32, out: *mut f64) -> bool {
+        let g = unsafe { core::slice::from_raw_parts_mut(out, 9) };
+        let x = if list == 30 { 360. } else { 0. };
+        g.copy_from_slice(&[x, 0., 320., 200., 0., 0., 100., x, 0.]);
+        true
+    }
+    extern "C" fn collect_handle(ctx: *mut c_void, handle_node: u32, disabled: bool) {
+        let out = unsafe { &mut *ctx.cast::<Vec<(u32, bool)>>() };
+        out.push((handle_node, disabled));
+    }
+
+    let mut producer = Producer::new(1, 1).unwrap();
+    let empty = producer
+        .walked(Tables {
+            roots: vec![1],
+            items: vec![Item {
+                node: Node {
+                    node: 1,
+                    generation: 1,
+                    kind: Kind::Box as u32,
+                    ..Default::default()
+                },
+                children: vec![],
+            }],
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+    producer
+        .acknowledge(&exact_scene::Acknowledgement::new(
+            empty.header.session,
+            empty.header.revision,
+            empty.header.generation,
+        ))
+        .unwrap();
+
+    let mut tables = Tables {
+        roots: vec![10, 30],
+        items: vec![
+            Item {
+                node: Node {
+                    node: 10,
+                    generation: 1,
+                    kind: Kind::Box as u32,
+                    width: 320.0,
+                    height: 200.0,
+                    ..Default::default()
+                },
+                children: vec![11, 12],
+            },
+            Item {
+                node: Node {
+                    node: 11,
+                    generation: 1,
+                    kind: Kind::Box as u32,
+                    y: 0.0,
+                    width: 320.0,
+                    height: 44.0,
+                    ..Default::default()
+                },
+                children: vec![21],
+            },
+            Item {
+                node: Node {
+                    node: 12,
+                    generation: 1,
+                    kind: Kind::Box as u32,
+                    y: 44.0,
+                    width: 320.0,
+                    height: 44.0,
+                    ..Default::default()
+                },
+                children: vec![22],
+            },
+            Item {
+                node: Node {
+                    node: 21,
+                    generation: 1,
+                    kind: Kind::Box as u32,
+                    width: 24.0,
+                    height: 24.0,
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+            Item {
+                node: Node {
+                    node: 22,
+                    generation: 1,
+                    kind: Kind::Box as u32,
+                    width: 24.0,
+                    height: 24.0,
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+        ],
+        ..Default::default()
+    };
+    tables.items.push(Item {
+        node: Node {
+            node: 30,
+            generation: 1,
+            kind: Kind::Box as u32,
+            x: 360.,
+            width: 320.,
+            height: 200.,
+            ..Default::default()
+        },
+        children: vec![],
+    });
+    tables.sides.reorders.insert(
+        30,
+        (
+            Reorder {
+                node: 30,
+                role: 0,
+                first_y: 67.5,
+                id_len: 4,
+                ..Default::default()
+            },
+            "doneboard".into(),
+        ),
+    );
+    tables.sides.reorders.insert(
+        10,
+        (
+            Reorder {
+                node: 10,
+                role: 0,
+                index: 2,
+                id_len: 4,
+                ..Default::default()
+            },
+            "listboard".into(),
+        ),
+    );
+    for (node, idx, key) in [(11u32, 0, "first"), (12, 1, "second")] {
+        tables.sides.reorders.insert(
+            u64::from(node),
+            (
+                Reorder {
+                    node,
+                    role: 1,
+                    parent_list: 10,
+                    row_node: node,
+                    index: idx,
+                    ..Default::default()
+                },
+                key.into(),
+            ),
+        );
+    }
+    for (handle, row_node) in [(21u32, 11), (22, 12)] {
+        tables.sides.reorders.insert(
+            u64::from(handle),
+            (
+                Reorder {
+                    node: handle,
+                    role: 2,
+                    parent_list: 10,
+                    row_node,
+                    ..Default::default()
+                },
+                String::new(),
+            ),
+        );
+    }
+    let populated = producer.walked(tables).unwrap().unwrap();
+
+    unsafe {
+        let snap = exact_snapshot_create();
+        let gesture = gestures::exact_gesture_session_create();
+        let mut handles: Vec<(u32, bool)> = Vec::new();
+        assert!(exact_snapshot_apply(
+            snap,
+            (&empty as *const Revision).cast()
+        ));
+        assert!(!gestures::exact_gesture_reorder_sync_snapshot(
+            gesture,
+            snap,
+            Some(exact_snapshot_visit_reorders),
+            0.0,
+            (&raw mut handles).cast(),
+            Some(query_list),
+            Some(collect_handle),
+        ));
+        assert!(handles.is_empty());
+
+        assert!(exact_snapshot_apply(
+            snap,
+            (&populated as *const Revision).cast()
+        ));
+        assert!(!gestures::exact_gesture_reorder_sync_snapshot(
+            gesture,
+            snap,
+            Some(exact_snapshot_visit_reorders),
+            0.0,
+            (&raw mut handles).cast(),
+            Some(query_list),
+            Some(collect_handle),
+        ));
+        assert_eq!(handles, vec![(21, false), (22, false)]);
+        assert_eq!(
+            gestures::exact_gesture_reorder_available_actions(gesture, 21, ptr::null_mut(), None),
+            0b10
+        );
+        assert_eq!(
+            gestures::exact_gesture_reorder_available_actions(gesture, 22, ptr::null_mut(), None),
+            0b01
+        );
+        // Hold back the next snapshot until the release spring has nearly settled.
+        for (phase, x, y, t) in [(0, 50., 22., 0.), (1, 410., 95., 0.1), (2, 410., 95., 0.2)] {
+            gestures::exact_gesture_reorder_step_pointer(
+                gesture,
+                1,
+                phase,
+                x,
+                y,
+                t,
+                &21,
+                1,
+                ptr::null_mut(),
+                None,
+            );
+        }
+        let mut nodes = [0; 4];
+        let mut values = [0.; 9];
+        gestures::exact_gesture_advance(gesture, 1.);
+        assert!(gestures::exact_gesture_reorder_lifted(
+            gesture,
+            1.,
+            nodes.as_mut_ptr(),
+            values.as_mut_ptr()
+        ));
+        assert_eq!(nodes[3], 30);
+        assert!((values[5] - 67.5).abs() < 0.1, "{values:?}");
+        gestures::exact_gesture_session_free(gesture);
+        exact_snapshot_free(snap);
+    }
 }

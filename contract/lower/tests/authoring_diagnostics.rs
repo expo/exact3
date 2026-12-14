@@ -44,13 +44,17 @@ fn click_tap_and_css_attr_hints_name_the_repair() {
     );
 
     let (id, msg) = compile_err(
-        "component App:\n  view:\n    image \"https://example.com/a.png\" alt=\"a\" decoding=\"async\"\n",
+        "component App:\n  view:\n    image \"https://example.com/a.png\" alt=\"a\" decoding=\"immediate\"\n",
     );
-    assert_eq!(id, "lower-unknown-attr");
+    assert_eq!(id, "lower-attr-value");
     assert!(
-        msg.contains("off the main thread"),
-        "expected honest refusal for decoding, got: {msg}"
+        msg.contains("sync, async, auto"),
+        "expected the supported decoding hints, got: {msg}"
     );
+    let (id, msg) =
+        compile_err("component App:\n  view:\n    column -exact-safe-area-extend=\"top\"\n");
+    assert_eq!(id, "lower-attr-tag");
+    assert!(msg.contains("belongs to `image`"), "{msg}");
 }
 
 #[test]
@@ -145,4 +149,45 @@ component App:
     let ok_checked = contract_types::check(&ok_file, contract_lower::tags::style).unwrap();
     let ok_analysis = contract_analyze::check(&ok_checked).unwrap();
     contract_lower::lower(&ok_checked, &ok_analysis, None).unwrap();
+}
+
+#[test]
+fn gap_helpers_check_constant_strings_before_a_branch_mounts() {
+    let app = |gap: &str| {
+        format!(
+            r#"fn space() -> number = 8
+fn adaptive(n: number) -> string = `clamp(${{n}}px, 8vh, 20px)`
+fn points(n: number) -> string = `${{n}}px`
+component App:
+  state open = false
+  state amount = 8
+  view:
+    column:
+      if open:
+        column {gap}:
+          text "Visible"
+"#
+        )
+    };
+    for gap in [
+        "gap=adaptive(space())",
+        "row-gap=`clamp(${8}px, 8vh, 20px)`",
+        "column-gap=(open ? points(amount) : adaptive(8))",
+    ] {
+        let (id, why) = compile_err(&app(gap));
+        assert_eq!(id, "lower-attr-value", "{gap}: {why}");
+        assert!(why.contains("clamp(8px, 8vh, 20px)"), "{gap}: {why}");
+    }
+    for gap in [
+        "gap=space()",
+        "row-gap=points(space())",
+        "column-gap=points(amount)",
+        "gap=(open ? points(8) : \"2rem\")",
+        "margin-top=adaptive(8)",
+    ] {
+        let file = contract_syntax::parse(&app(gap)).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        contract_lower::lower(&checked, &analysis, None).unwrap();
+    }
 }

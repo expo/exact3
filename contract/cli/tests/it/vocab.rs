@@ -435,12 +435,27 @@ fn json_lists_everything_and_one_entry() {
     );
 }
 
+#[test]
+fn link_transfer_reports_a_record_and_its_public_fields() {
+    let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", "dataTransfer"]))).unwrap();
+    assert_eq!(doc["attribute"]["kind"], "record");
+    assert!(doc["attribute"]["type"]
+        .as_str()
+        .unwrap()
+        .contains("DataTransfer(text="));
+}
+
 /// The listed contextual restrictions are the compiler's: every entry of
 /// `CONTEXTUAL` is refused on a tag outside its list, so a new entry needs a
 /// case here, and a restriction the compiler drops fails this test.
 #[test]
 fn contextual_attributes_are_refused_elsewhere() {
     let cases = [
+        (
+            "keyboardgeometrychange",
+            "view",
+            "keyboardgeometrychange=done",
+        ),
         ("datetime", "view", "datetime=0"),
         ("format", "view", "format=\"relative\""),
         ("start", "view", "start=0"),
@@ -459,6 +474,14 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("beforeinput", "view", "beforeinput=done"),
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
+        ("draggable", "view", "draggable=true"),
+        (
+            "dataTransfer",
+            "view",
+            r#"dataTransfer=DataTransfer(text="lake")"#,
+        ),
+        ("dragstart", "view", "dragstart=done"),
+        ("dragend", "view", "dragend=done"),
         (
             "metadata",
             "view",
@@ -512,6 +535,8 @@ fn contextual_attributes_are_refused_elsewhere() {
         let error = contract::compile(&source).unwrap_err();
         let id = if matches!(*name, "reachstart" | "reachend") {
             "lower-collection-edge"
+        } else if *name == "keyboardgeometrychange" {
+            "lower-keyboardgeometrychange-root"
         } else if *name == "historyswipe" {
             "lower-navigate-root"
         } else {

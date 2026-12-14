@@ -32,6 +32,8 @@ pub trait Side: Copy + PartialEq + core::fmt::Debug + Default {
     fn key(&self) -> u64;
     /// Validate the constraints declared on this record.
     fn validate(&self) -> Refusal;
+    /// Validate the UTF-8 string payload carried by this record, if any.
+    fn validate_text(&self, text: &str) -> Refusal;
     /// The record's string as an offset and count in the UTF-8 arena; `(0, 0)` for none.
     fn text(&self) -> (u32, u32);
     fn set_text(&mut self, at: (u32, u32));
@@ -99,36 +101,6 @@ fn dimensions_entry_order_leaves_room_for_the_back_guard() {
     assert!(entry_order(1 << 31).is_err(), "the order consumes the guard bit");
 }
 
-/// A revision written as the producer goes, with no table kept beside it. It
-/// takes the side tables `T` names.
-struct Pack<const T: u64>(Revision);
-
-impl<const T: u64> Sink for Pack<T> {
-    const TABLES: u64 = T;
-    fn roots(&mut self, roots: Vec<u32>) -> Refusal {
-        self.0.header.roots = len32(roots.len())?;
-        self.0.children = roots;
-        Ok(())
-    }
-    fn item(&mut self, item: Item) -> Refusal {
-        let (r, mut n) = (&mut self.0, item.node);
-        n.children_offset = len32(r.children.len())?;
-        n.children_count = len32(item.children.len())?;
-        r.children.extend(&item.children);
-        r.nodes.push(n);
-        r.header.tables |= 1u64 << Table::Node as u32;
-        Ok(())
-    }
-    fn row<R: Side>(&mut self, mut row: R, text: String) -> Refusal {
-        let r = &mut self.0;
-        row.set_text((len32(r.utf8.len())?, len32(text.len())?));
-        r.utf8.extend_from_slice(text.as_bytes());
-        R::rows_mut(r).push(row);
-        r.header.tables |= 1u64 << R::TABLE as u32;
-        Ok(())
-    }
-}
-
 /// Pack records and arenas: `items` and `sides` are the rows carried, `removals` the keys.
 fn encode(
     header: Header,
@@ -137,15 +109,31 @@ fn encode(
     sides: &Sides,
     removals: Vec<Removal>,
 ) -> Refused<Revision> {
-    let mut pack = Pack::<{ !0 }>(Revision { header, ..Revision::default() });
-    pack.roots(roots.to_vec())?;
-    items.iter().try_for_each(|&i| pack.item(i.clone()))?;
-    let mut feed = sides::Feed(&mut pack, sides, Ok(()));
+    let mut r = Revision { header, ..Revision::default() };
+    r.header.roots = len32(roots.len())?;
+    // A whole tree has one child or root reference per node. A change
+    // can also carry links to children that are already on screen.
+    if r.header.whole != 0 {
+        r.children.reserve_exact(items.len());
+    }
+    r.children.extend_from_slice(roots);
+    if !items.is_empty() {
+        r.header.tables |= 1u64 << Table::Node as u32;
+        r.nodes.reserve_exact(items.len());
+        for item in items {
+            let mut node = item.node;
+            node.children_offset = len32(r.children.len())?;
+            node.children_count = len32(item.children.len())?;
+            r.children.extend_from_slice(&item.children);
+            r.nodes.push(node);
+        }
+    }
+    let mut feed = sides::Feed(&mut r, sides, Ok(()));
     each_side(&mut feed);
     feed.2?;
-    pack.0.header.tables |= removals.iter().fold(0u64, |m, r| m | (1u64 << r.table));
-    pack.0.removals = removals;
-    Ok(pack.0)
+    r.header.tables |= removals.iter().fold(0u64, |m, r| m | (1u64 << r.table));
+    r.removals = removals;
+    Ok(r)
 }
 
 impl Entry {
@@ -160,21 +148,31 @@ impl Revision {
     /// Refuse, by name, the first kind or authored role in this revision that `host` does not
     /// present, so that a host never shows a node it would draw or expose wrongly.
     pub fn presentable(&self, host: Host) -> Refusal {
-        let kinds = self
-            .nodes
-            .iter()
-            .map(|n| (Kind::of(n.kind).map(|k| (k.presented(host), k.name())), n.node));
-        let roles = self
-            .roles
-            .iter()
-            .map(|r| (Role::of(r.role).map(|r| (r.presented(host), r.name())), r.node));
-        match kinds.chain(roles).find(|(r, _)| !matches!(r, Some((true, _)))) {
-            None => Ok(()),
-            Some((r, node)) => Err(format!(
-                "{} does not present {} (node {node}); see scene/tables/scene.json",
-                host.name(),
-                r.map_or("a value outside the scene's table", |r| r.1)
-            )),
-        }
+        self.check_presentation(host, |_| false)
     }
+
+    fn check_presentation(&self, host: Host, drawn: impl Fn(Kind) -> bool) -> Refusal {
+        for n in &self.nodes {
+            let kind = Kind::of(n.kind);
+            if !kind.is_some_and(|k| k.presented(host) || drawn(k)) {
+                return Err(unpresented(host, n.node, kind.map(Kind::name)));
+            }
+        }
+        for r in &self.roles {
+            let role = Role::of(r.role);
+            if !role.is_some_and(|v| v.presented(host)) {
+                return Err(unpresented(host, r.node, role.map(Role::name)));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cold]
+fn unpresented(host: Host, node: u32, name: Option<&str>) -> String {
+    format!(
+        "{} does not present {} (node {node}); see scene/tables/scene.json",
+        host.name(),
+        name.unwrap_or("a value outside the scene's table")
+    )
 }

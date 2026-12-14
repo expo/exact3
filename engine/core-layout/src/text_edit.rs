@@ -288,7 +288,7 @@ impl CoreLayoutDriver {
             let Some(meta) = self.nodes.find(&slot_key(id)) else {
                 continue;
             };
-            if meta.is_caption || !self.keeps_line_lengths(meta.kind) {
+            if meta.is_caption || !self.keeps_line_lengths(meta.kind, &meta.style) {
                 continue;
             }
             let Some(text) = meta.text.summarize(slices).await? else {

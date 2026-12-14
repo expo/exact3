@@ -309,7 +309,6 @@ impl ContractTold {
 pub const SAY: &str = SAY_TOPIC;
 
 #[cfg(target_arch = "wasm32")]
-#[allow(unsafe_code)]
 mod page {
     use super::{ContractTold, SwarmSession, VectorSwarmWeb};
 
@@ -317,6 +316,7 @@ mod page {
 
     /// Allocates one `#[repr(C)]` `SwarmSession` whose prefix field `inner` is `exact_game_web::Session`.
     #[no_mangle]
+    #[allow(unsafe_code)]
     pub extern "C" fn session_new(generation: u32, identity: u64) -> *mut SwarmSession {
         if !exact_game_web::panic::claim() {
             return std::ptr::null_mut();
@@ -328,6 +328,7 @@ mod page {
     /// # Safety
     /// `s` was returned by `session_new` and is released at most once.
     #[no_mangle]
+    #[allow(unsafe_code)]
     pub unsafe extern "C" fn session_free(s: *mut SwarmSession) {
         if !unsafe { &*s }.inner.panicked() {
             drop(unsafe { Box::from_raw(s) });
@@ -335,26 +336,31 @@ mod page {
     }
 
     #[no_mangle]
+    #[allow(unsafe_code)]
     pub extern "C" fn live(s: &mut SwarmSession, now: f64) -> u32 {
         s.live(now)
     }
 
     #[no_mangle]
+    #[allow(unsafe_code)]
     pub extern "C" fn frame(s: &mut SwarmSession, id: u32, phase: f32) -> u32 {
         s.encode_frame(id, phase)
     }
 
     #[no_mangle]
+    #[allow(unsafe_code)]
     pub extern "C" fn rebuild(s: &mut SwarmSession, generation: u32) -> u32 {
         s.rebuild(generation)
     }
 
     #[no_mangle]
+    #[allow(unsafe_code)]
     pub extern "C" fn replies(s: &mut SwarmSession) -> u32 {
         s.observe_replies()
     }
 
     #[no_mangle]
+    #[allow(unsafe_code)]
     pub extern "C" fn bridge_new(s: &mut SwarmSession, publications: bool) -> *mut ContractTold {
         Box::into_raw(Box::new(ContractTold::new(s, publications)))
     }

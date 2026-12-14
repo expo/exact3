@@ -3,6 +3,12 @@ use crate::plan::Plan;
 use exact_plan::{Code, Opcode, Value};
 use std::collections::BTreeSet;
 
+pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> bool {
+    derive.unsettled
+        && crate::active::numeric(plan, derive.ty)
+        && plan.str(derive.name).starts_with("@argument:")
+}
+
 /// Each region is a frame, including branches that bind no row index.
 pub(crate) fn indexed(plan: &Plan) -> bool {
     *plan.facts.indexed.get_or_init(|| indexed_fact(plan))
@@ -90,4 +96,23 @@ pub(super) fn reused(ops: &[exact_plan::bytecode::Instruction], id: usize) -> bo
         }
     }
     false
+}
+
+pub(crate) fn constant(plan: &Plan, code: Code, scope: &Scope) -> Option<Value> {
+    let mut scope = scope.clone();
+    scope.alternatives = true;
+    scope.finite_items = true;
+    let lowered = lower_checked(plan, code, &scope, None, &mut false, None).ok()?;
+    lowered.value
+}
+
+pub(crate) fn id_text(plan: &Plan, code: Code, scope: &Scope) -> Option<super::IdText> {
+    let mut scope = scope.clone();
+    scope.alternatives = true;
+    scope.prove_id_text = true;
+    scope.string_choices = false;
+    scope.finite_items = false;
+    lower_checked(plan, code, &scope, None, &mut false, None)
+        .ok()?
+        .id_text()
 }

@@ -350,6 +350,7 @@ fn callable(f: Stdlib) -> bool {
         f,
         Stdlib::ToString
             | Stdlib::Trim
+            | Stdlib::EscapeHtml
             | Stdlib::Length
             | Stdlib::IndexOf
             | Stdlib::Slice
@@ -634,7 +635,14 @@ fn lower_at(
             }
             Opcode::Call => {
                 let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
-                call(plan, f, operands(&mut frame.stack, f.arity())?)
+                let value = call(plan, f, operands(&mut frame.stack, f.arity())?);
+                if checked && matches!(value, Expr::Function(Stdlib::EscapeHtml, _)) {
+                    let id = temporary(used, i.pc);
+                    frame.staging.push(Stage::Value(id, value.clone()));
+                    Expr::Temporary(id, Rc::new(value))
+                } else {
+                    value
+                }
             }
             Opcode::List => Expr::List(operands(&mut frame.stack, id as usize)?),
             Opcode::StoreSlot => {

@@ -7,6 +7,8 @@ import {isDeepStrictEqual} from 'node:util';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {siteFor} from '../routes-browser.mjs';
 import {documentFor} from '../routes-publication.mjs';
+import {seedChunk} from '../route-loading/literal-browser.mjs';
+import {once} from '../support/differential.mjs';
 
 const scripts = {
   press: ['press'],
@@ -265,17 +267,14 @@ try {
   const shallowPair = cases[shallow].publications[0];
   if (!process.env.EXACT_COLD_ENTRY_OBSERVE) {
     const focusWalk = [['link/back', scripts['link/back']]];
-    const continuation = shallowPair.cold.regions.continuation;
-    const departAnchor = 'if(regionState.depart?.key)regionDepart.set(regionState.depart.key,{scope:routeScope,router:nav,focus:regionState.depart.focus,focusVisit:routeTop()[0],focusFrame:null,scroll:{visit:routeTop()[0],window:regionState.depart.window,nodes:[]}});';
-    const parts = readFileSync(join(shallowPair.cold.site, continuation), 'utf8')
-      .split(departAnchor);
-    assert.equal(parts.length, 2, 'One continuation captures the departing entry');
-    const losingFocus = (path, bytes) => path === continuation ? parts.join('') : bytes;
+    const capture = seedChunk(shallowPair.cold.site, shallowPair.cold.regions.press, source =>
+      once(source, 'const path=routePath(document.activeElement),fields=', 'const path=[],fields='));
+    const losingFocus = (path, bytes) => path === capture.path ? capture.body : bytes;
     const focus = await compare(browser, shallowPair.cold, shallowPair.full, '/', focusWalk, losingFocus);
     assert.deepEqual(focus.find(row => row.step === 'back')?.fields, [
       {field:'focus', cold:'body', full:'link'},
     ]);
-    console.log('Continuation seed refused after Back: focus falls to the body instead of the link.');
+    console.log('Departure seed refused after Back: focus falls to the body instead of the link.');
     console.error('');
     console.error('seed refused: losingFocus :: focus falls to the body instead of the link after Back');
     if (!subset) {

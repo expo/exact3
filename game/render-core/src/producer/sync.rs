@@ -627,23 +627,22 @@ impl Records<'_> {
         if !self.faults[3] && geometry.1 != self.owner {
             crate::refusal::foreign_geometry();
         }
-        let vertices = &mut self.geometry[geometry.0 as usize].vertices;
+        let registered = &mut self.geometry[geometry.0 as usize];
+        let vertices = &mut registered.vertices;
         let stride = vertices.stride();
         let count = (bytes.len() / stride) as u32;
         if !bytes.len().is_multiple_of(stride) || first + count > vertices.len() {
             crate::refusal::vertices_range(self.producer, bytes.len(), first, vertices.len());
         }
-        for (at, vertex) in bytes.chunks_exact(stride).enumerate() {
-            self.counters.bytes_uploaded += vertices.set(first + at as u32, vertex);
-        }
+        self.counters.bytes_uploaded += vertices.set_slice(first, bytes);
+        registered.remember(0, first, count);
         // Each view whose last frame drew the geometry from the world scope
         // wakes, as an overlay that drew it does; a view that never drew it sleeps.
         let drawn = |scope| self.store.len(scope) > 0;
         if drawn(None) {
             crate::records::wake_world(self.world_views, (self.owner, geometry.0), self.shared);
         }
-        let geometry = &self.geometry[geometry.0 as usize];
-        let overlays = geometry.scopes.iter().filter(|scope| drawn(scope.0));
+        let overlays = registered.scopes.iter().filter(|scope| drawn(scope.0));
         self.shared.extend(overlays);
     }
 }

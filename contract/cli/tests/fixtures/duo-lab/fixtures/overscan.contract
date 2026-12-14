@@ -1,0 +1,39 @@
+// Duo Lab's overscan (LLP 1123 C46, D16), for Apple TV: the first root says how the TV compensates for overscan
+// (`overscan`, UIKit's `UIScreen.overscanCompensation`), and the route's content root clears the overscan zone through
+// its safe area once in each mode. The buttons choose each mode; the readout names the mode in effect, a fact, and the
+// inset the route's boxes take. Only a television shows overscan: the Apple TV simulator reports none. Run it with
+// `bun scripts/agent.mjs tvos --plan <its plan>`.
+routes nav
+  home "/"
+shape Insets
+  top: number
+  right: number
+  bottom: number
+  left: number
+shape Observed
+  safeArea: option<Insets>
+shape Chrome
+  overscan: option<string>
+shape Probe
+  observations: option<Observed>
+  chrome: option<Chrome>
+
+component Overscan
+  state mode = "scale"
+  action choose(value: string)
+    mode = value
+  resource probe = exactGeometry("probe") as shape Probe
+  derive inEffect = match probe.chrome { case some(c) => match c.overscan { case some(o) => o, case none => "unreported" }, case none => "unreported" }
+  derive band = match probe.observations { case some(o) => match o.safeArea { case some(i) => `${i.top} ${i.right} ${i.bottom} ${i.left}`, case none => "unavailable" }, case none => "unavailable" }
+  view
+    main testId="root" overscan=mode navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` testId="route" position="absolute" inset=0 display="flex" flex-direction="column" gap=16 padding=24
+          column id="probe" position="absolute" inset=0 -exact-safe-area-ignore="container" pointer-events="none" aria-hidden=true testId="probe"
+          text "Overscan compensation" role="heading" aria-level=1
+          row gap=16
+            for m in ["scale", "inset-bounds", "none"] key=m
+              button press=choose(m) buttonStyle=(mode == m ? "filled" : "bordered") aria-pressed=(mode == m) testId=`overscan-${m}`
+                text m
+          text `In effect: ${inEffect}, expected ${mode}` testId="overscan-effect"
+          text `The route's band: ${band}; it clears the overscan zone once, in each mode` font-variant-numeric="tabular-nums" testId="overscan-band"

@@ -1,6 +1,12 @@
 //! Pure iOS target admission check shared with `exact check ios` (`LLP 1258.003` D4.2/D4.3).
 
-use exact_plan::Plan;
+use exact_core_plan::native_tables::{
+    is_alertdialog_role, is_popover_command, is_popover_hide_action, uikit_admits_popover_close,
+    uikit_refuses_popover_root,
+};
+use exact_plan::{ArmsId, BindingKind, BindingsRow, NodesId, NodesRow, Plan};
+use exact_schema::{ControlKind, NodeType, PropId};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// One structured iOS target admission refusal with actionable guidance.
@@ -9,14 +15,17 @@ pub struct IosAdmissionRefusal {
     pub key: Option<String>,
     pub message: String,
     pub guidance: Option<String>,
+    pub nodes: Vec<exact_plan::NodesId>,
 }
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
-        ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"),
+        ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
+        ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
+        ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
         if raw.contains(key) {
             return (Some(key.into()), Some(hint.into()));
@@ -25,47 +34,227 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
+/// The iOS archive omits the scene colour table, even when the build host has one.
+pub(crate) fn ios_links(
+    plan: &Plan,
+    images: bool,
+    tier2: bool,
+    native_hints: bool,
+    scene_admission: bool,
+) -> Result<String, String> {
+    exact_core_link::emit_uikit(plan, images, tier2, native_hints, scene_admission)
+}
+
+fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
+    node.bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .filter(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+        .last()
+}
+
+fn all_closed_words(
+    plan: &Plan,
+    binding: &BindingsRow,
+    mut pred: impl FnMut(&str) -> bool,
+) -> bool {
+    let mut saw = false;
+    let mut ok = true;
+    let closed = exact_core_plan::closed_string_words(plan, binding, |word| {
+        saw = true;
+        ok &= pred(word);
+    });
+    closed && saw && ok
+}
+
+fn single_constant_word(plan: &Plan, binding: &BindingsRow) -> Option<String> {
+    let mut first: Option<String> = None;
+    let mut unique = true;
+    let closed = exact_core_plan::closed_string_words(plan, binding, |word| {
+        if word.is_empty() {
+            unique = false;
+        } else if let Some(prev) = first.as_deref() {
+            if prev != word {
+                unique = false;
+            }
+        } else {
+            first = Some(word.to_owned());
+        }
+    });
+    if closed && unique {
+        first
+    } else {
+        None
+    }
+}
+
+fn node_scope(plan: &Plan, node: NodesId) -> Option<TargetScope> {
+    let mut arms = Vec::new();
+    let mut top = node;
+    let (mut parent, mut arm) = (Some(node), None);
+    // Each step discards one node or arm. A valid chain cannot be longer than the plan.
+    for _ in 0..=plan.nodes.len() + plan.arms.len() {
+        if let Some(n) = parent.take() {
+            top = n;
+            let row = plan.node(n);
+            (parent, arm) = (row.parent, row.arm);
+            continue;
+        }
+        let Some(a) = arm.take() else {
+            return Some((top, arms));
+        };
+        arms.push(a);
+        let region = plan.region(plan.arm(a).region);
+        (parent, arm) = (region.parent, region.arm);
+    }
+    None
+}
+
+type TargetScope = (NodesId, Vec<ArmsId>);
+
+fn collect_alertdialog_popover_targets(plan: &Plan) -> Vec<(String, TargetScope)> {
+    let mut candidates = Vec::new();
+    let mut shadowed = BTreeSet::new();
+    let mut any_open_non_alert_id = false;
+    for (idx, node) in plan.nodes.iter().enumerate() {
+        let node_id = NodesId(idx as u32);
+        let id_binding = last_prop(plan, &node, PropId::Id);
+        let guaranteed_popover = last_prop(plan, &node, PropId::Popover)
+            .is_some_and(|b| all_closed_words(plan, &b, |_| true));
+        let is_alertdialog = last_prop(plan, &node, PropId::AccessibilityRole)
+            .is_some_and(|b| all_closed_words(plan, &b, is_alertdialog_role));
+        if guaranteed_popover && is_alertdialog {
+            if let (Some(id), Some(scope)) = (
+                id_binding
+                    .as_ref()
+                    .and_then(|b| single_constant_word(plan, b)),
+                node_scope(plan, node_id),
+            ) {
+                candidates.push((id, scope));
+                continue;
+            }
+        }
+        if let Some(id_b) = id_binding {
+            let closed = exact_core_plan::closed_string_words(plan, &id_b, |id| {
+                if !id.is_empty() {
+                    shadowed.insert(id.to_owned());
+                }
+            });
+            if !closed {
+                any_open_non_alert_id = true;
+            }
+        }
+    }
+    if any_open_non_alert_id {
+        candidates.clear();
+    } else {
+        candidates.retain(|(id, _)| !shadowed.contains(id));
+    }
+    candidates
+}
+
+pub(crate) fn product_refusals(plan: &Plan, has_canvas: bool, has_world: bool) -> Vec<String> {
+    let mut refusals: Vec<_> = crate::selection::kind_refusals(plan, has_canvas || has_world)
+        .into_iter()
+        .map(|r| format!("{}. {}", r.description, r.guidance.trim_end_matches('.')))
+        .collect();
+    if has_canvas && exact_apple_stamp::vectors::needed(plan) {
+        refusals.push(
+            "this Canvas 2D catalogue has no Svg companion; separate those compositions".into(),
+        );
+    }
+    if has_canvas && exact_core_link::plan_uses_material(plan) {
+        refusals.push(
+            "plans combining Canvas and native glass/materials are not yet supported on Apple"
+                .into(),
+        );
+    }
+    if has_canvas && exact_core_link::plan_uses_select(plan) {
+        refusals.push("a select control alongside a Canvas 2D drawer".into());
+    }
+    if has_canvas && exact_core_link::plan_uses_video(plan) {
+        refusals.push("plans combining Canvas and <video> are not yet supported on Apple".into());
+    }
+    refusals
+}
+
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
 pub fn admit_ios_plan(
     plan: &Plan,
     app_dir: &Path,
     is_origin: bool,
 ) -> Result<(), Vec<IosAdmissionRefusal>> {
-    let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
+    check_ios_plan(plan, app_dir, is_origin, true)
+}
+
+/// Run UIKit presentation checks even when shared engine admission already refused the plan.
+pub fn check_ios_plan(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+    check_links: bool,
+) -> Result<(), Vec<IosAdmissionRefusal>> {
+    let manifest = contract::Manifest::read(app_dir).map_err(|message| {
+        vec![IosAdmissionRefusal {
+            nodes: Vec::new(),
+            key: None,
+            message,
+            guidance: Some("repair app.json before checking iOS".into()),
+        }]
+    })?;
     let mut refusals = Vec::new();
-    for (site, name) in crate::selection::style_refusals_for_tier(plan, tier2) {
+    if let Err(message) = crate::build::haptics::Patterns::for_plan(app_dir, &manifest.json, plan) {
         refusals.push(IosAdmissionRefusal {
+            nodes: Vec::new(),
+            key: Some("apple.haptics".into()),
+            message,
+            guidance: Some("check the cue and bundle-relative resource paths in app.json".into()),
+        });
+    }
+    let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
+    let has_world = manifest
+        .json
+        .get("worlds")
+        .and_then(|v| v.as_object())
+        .is_some_and(|worlds| !worlds.is_empty());
+    let canvas = !has_world && crate::selection::app_drawers_requested(plan, app_dir, false);
+    if let Err(message) =
+        crate::build::clipboard::select(plan, &manifest.json, !is_origin && !canvas && !has_world)
+    {
+        refusals.push(IosAdmissionRefusal {
+            nodes: Vec::new(),
+            key: Some("command.copyText".into()),
+            message,
+            guidance: None,
+        });
+    }
+    for r in crate::selection::kind_refusals(plan, canvas || has_world) {
+        refusals.push(IosAdmissionRefusal {
+            key: Some(r.key),
+            message: format!("UIKit cannot present {}. {}", r.description, r.guidance),
+            guidance: Some(r.guidance),
+            nodes: r.nodes,
+        });
+    }
+    for (site, name) in crate::selection::style_refusals_for_product(plan, tier2, canvas) {
+        refusals.push(IosAdmissionRefusal {
+            nodes: Vec::new(),
             key: Some(format!("host.ios.node.{site}.style.{name}")),
             message: format!("UIKit cannot present {name} on plan node {site}"),
-            guidance: Some(format!("remove {name} from this node")),
+            guidance: Some(if name.ends_with("DragFor") {
+                format!("Give {name} one literal ancestor id and bind its release action on the handle. A photo also needs transformgeometry and a clipping parent.")
+            } else {
+                format!("remove {name} from this node")
+            }),
         });
     }
     if is_origin {
         return refusals.is_empty().then_some(()).ok_or(refusals);
     }
-    let vectors = crate::selection::native(plan, "Svg");
-    let images = crate::selection::native(plan, "Image") || vectors;
-    let scene_admission = crate::selection::native(plan, "Head")
-        || crate::selection::landmarks(plan)
-        || crate::selection::colour_scopes(plan)
-        || exact_core_link::plan_uses_set_scheme(plan);
-    let native_hints = crate::selection::native_hints(plan)
-        || scene_admission
-        || crate::selection::alerts(plan)
-        || exact_core_link::dialog_commands_required(plan)
-        || crate::selection::visual_effects(plan)
-        || crate::selection::snap(plan)
-        || crate::selection::navigation_chrome(plan)
-        || crate::selection::hrefs(plan)
-        || exact_core_link::plan_uses_material(plan)
-        || exact_core_link::plan_uses_box_shadow(plan)
-        || exact_core_link::plan_uses_video(plan)
-        || exact_core_link::plan_uses_native_views(plan)
-        || crate::selection::viewport(plan);
-
     if exact_core_link::plan_uses_native_views(plan) {
         if let Err(err) = crate::build::native_views::select(plan, app_dir, false, false) {
             refusals.push(IosAdmissionRefusal {
+                nodes: Vec::new(),
                 key: Some("host.ios.native-views.missing-module".into()),
                 message: err,
                 guidance: Some(
@@ -76,24 +265,42 @@ pub fn admit_ios_plan(
         }
     }
 
-    for kind_name in ["Checkbox", "Radio"] {
-        if crate::selection::native(plan, kind_name) {
-            refusals.push(IosAdmissionRefusal {
-                key: Some(format!("host.ios.unpresented-control.{kind_name}")),
-                message: format!("UIKit cannot display a native {kind_name} control"),
-                guidance: Some("Use a styled pressable control instead.".into()),
-            });
-        }
+    let select_control = crate::selection::select_control(plan, canvas, false);
+    check_uikit_nodes(plan, select_control, &mut refusals);
+    if !check_links {
+        return refusals.is_empty().then_some(()).ok_or(refusals);
     }
+    let vectors = crate::selection::native(plan, "Svg");
+    let images = crate::selection::native(plan, "Image") || vectors;
+    let scene_admission = crate::selection::native(plan, "Head")
+        || crate::selection::landmarks(plan)
+        || crate::selection::colour_scopes(plan)
+        || exact_core_link::plan_uses_set_scheme(plan);
+    let native_hints = crate::selection::native_hints(plan)
+        || select_control
+        || plan
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::presentation::selects(&b))
+        || scene_admission
+        || crate::selection::alerts(plan)
+        || exact_core_link::dialog_commands_required(plan)
+        || crate::selection::visual_effects(plan)
+        || crate::selection::snap(plan)
+        || crate::selection::navigation_chrome(plan)
+        || crate::selection::hrefs(plan)
+        || exact_core_link::plan_uses_material(plan)
+        || exact_core_link::plan_uses_box_shadow(plan)
+        || crate::selection::uses_box_transforms(plan)
+        || exact_core_link::plan_uses_scroll_edge(plan)
+        || exact_core_link::plan_uses_press_feedback(plan)
+        || exact_core_link::plan_uses_animations(plan)
+        || exact_core_link::plan_uses_video(plan)
+        || exact_core_link::plan_uses_native_views(plan)
+        || exact_core_link::plan_uses_refresh(plan)
+        || crate::selection::viewport(plan);
 
-    if let Err(err) = exact_core_link::emit_native_with_colours(
-        plan,
-        images,
-        tier2,
-        native_hints,
-        scene_admission,
-        true,
-    ) {
+    if let Err(err) = ios_links(plan, images, tier2, native_hints, scene_admission) {
         let raw = err.to_string();
         let (key, guidance) = format_refusal_guidance(&raw);
         let message = match &guidance {
@@ -101,6 +308,7 @@ pub fn admit_ios_plan(
             None => format!("exact-core-link did not admit plan whole: {raw}"),
         };
         refusals.push(IosAdmissionRefusal {
+            nodes: Vec::new(),
             key,
             message,
             guidance,
@@ -109,3 +317,537 @@ pub fn admit_ios_plan(
 
     refusals.is_empty().then_some(()).ok_or(refusals)
 }
+
+/// A native bar presents flat actions. A link can open a submenu. A repeated route
+/// can have several live instances, each with the same local menu id.
+pub(crate) fn bar_menu_nodes(plan: &Plan) -> BTreeSet<NodesId> {
+    use exact_plan::EventKind;
+    use PropId::*;
+    let mut accepted = BTreeSet::new();
+    if plan.router.is_none()
+        || !plan
+            .bindings
+            .iter()
+            .any(|b| b.kind == BindingKind::Prop && b.id == Popover as u16)
+    {
+        return accepted;
+    }
+    let word =
+        |n, prop| last_prop(plan, &plan.node(n), prop).and_then(|b| single_constant_word(plan, &b));
+    let has = |n, prop| last_prop(plan, &plan.node(n), prop).is_some();
+    let mut by_parent = vec![Vec::new(); plan.nodes.len()];
+    for (at, n) in plan.nodes.iter().enumerate() {
+        let parent = n.parent.or_else(|| {
+            exact_apple_stamp::classify::ancestor_nodes(plan, None, n.arm)
+                .first()
+                .copied()
+        });
+        if let Some(parent) = parent {
+            by_parent[parent.0 as usize].push(NodesId(at as u32));
+        }
+    }
+    let children = |id: NodesId| by_parent[id.0 as usize].iter().copied();
+    let button = |id| {
+        plan.node(id).node_type == NodeType::Control as u8
+            && word(id, Type).as_deref() == Some("button")
+            && ![Commandfor, Command, ContextPopover, Popover, Href]
+                .into_iter()
+                .any(|prop| has(id, prop))
+    };
+    let visible = |id| {
+        plan.node(id)
+            .bindings
+            .iter()
+            .map(|b| plan.binding(b))
+            .all(|b| {
+                use exact_schema::StyleId;
+                b.kind != BindingKind::Style
+                    || ![StyleId::Display, StyleId::Appearance]
+                        .iter()
+                        .any(|style| b.id == *style as u16)
+                    || all_closed_words(plan, &b, |s| s != "none")
+            })
+    };
+    // Each link uses the menu in its nearest navigation entry. A loop can
+    // have no links, or several links sharing one data-dependent menu.
+    let route_of = |id: NodesId| {
+        let n = plan.node(id);
+        exact_apple_stamp::classify::ancestor_nodes(plan, n.parent, n.arm)
+            .into_iter()
+            .find(|&id| has(id, NavigationKey))
+    };
+    let contextual = |id: NodesId| {
+        let n = plan.node(id);
+        n.node_type == NodeType::Pressable as u8
+            && has(id, Href)
+            && word(id, AccessibilityRole).as_deref() == Some("link")
+            && n.handlers
+                .iter()
+                .any(|h| plan.handler(h).event == EventKind::Contextmenu)
+    };
+    let contexts: Vec<_> = (0..plan.nodes.len())
+        .map(|i| NodesId(i as u32))
+        .filter(|&id| {
+            last_prop(plan, &plan.node(id), ContextPopover)
+                .is_some_and(|b| !all_closed_words(plan, &b, str::is_empty))
+        })
+        .map(|id| (id, route_of(id)))
+        .collect();
+    let menu = |id| {
+        plan.node(id).node_type == NodeType::View as u8
+            && has(id, Id)
+            && word(id, Popover).as_deref() == Some("auto")
+            && word(id, AccessibilityRole).as_deref() == Some("menu")
+    };
+    let expr = |id, prop| {
+        last_prop(plan, &plan.node(id), prop).map(|p| plan.read_code(plan.code(p.expr)).0)
+    };
+    // A forwarded binding can retain the outer expression. A reference
+    // written inside a repeat reads the same item through extra scopes.
+    // In either case, check the evaluated target again at publication.
+    let points_to = |id, prop, root| -> Option<bool> {
+        let (_, invoker) = node_scope(plan, id)?;
+        let (_, owner) = node_scope(plan, root)?;
+        if !invoker.ends_with(&owner) {
+            return Some(false);
+        }
+        let distance = (invoker.len() - owner.len()) as u64;
+        let from = expr(id, prop)?;
+        let to = expr(root, Id)?;
+        if from == to {
+            return Some(true);
+        }
+        if from.len() != to.len() {
+            return Some(false);
+        }
+        use exact_plan::bytecode::instructions;
+        for (a, b) in instructions(from).zip(instructions(to)) {
+            let mut a = a.ok()?;
+            let b = b.ok()?;
+            if a.op == exact_plan::Opcode::LoadItem {
+                a.args[0] = a.args[0].checked_sub(distance)?;
+            }
+            if a != b {
+                return Some(false);
+            }
+        }
+        Some(true)
+    };
+    let mut context_routes = std::collections::BTreeMap::new();
+    for node in (0..plan.nodes.len()).map(|i| NodesId(i as u32)) {
+        if menu(node) && children(node).any(menu) {
+            *context_routes.entry(route_of(node)).or_insert(0usize) += 1;
+        }
+    }
+    let context_items = |root: NodesId, inner: NodesId| -> Option<Vec<NodesId>> {
+        let mut items = vec![root, inner];
+        let mut opened = false;
+        for parent in [root, inner] {
+            let mut count = 0;
+            for id in children(parent) {
+                if id == inner {
+                    continue;
+                }
+                if !button(id)
+                    || !visible(id)
+                    || !matches!(
+                        word(id, AccessibilityRole).as_deref(),
+                        Some("button" | "menuitem" | "menuitemcheckbox")
+                    )
+                {
+                    return None;
+                }
+                let mut labels = children(id);
+                let mut label = labels.next()?;
+                if plan.node(label).node_type == NodeType::Image as u8 {
+                    if plan.node(label).parent != Some(id) {
+                        return None;
+                    }
+                    label = labels.next()?;
+                }
+                if plan.node(label).node_type != NodeType::Text as u8
+                    || plan.node(label).parent != Some(id)
+                    || labels.next().is_some()
+                {
+                    return None;
+                }
+                let n = plan.node(id);
+                if n.handlers.iter().next().is_none() {
+                    if opened
+                        || parent != root
+                        || n.parent != Some(root)
+                        || has(id, Popovertargetaction)
+                        || word(id, AccessibilityRole).as_deref() != Some("button")
+                        || !points_to(id, Popovertarget, inner)?
+                    {
+                        return None;
+                    }
+                    opened = true;
+                } else if !n
+                    .handlers
+                    .iter()
+                    .any(|h| plan.handler(h).event == EventKind::Press)
+                    || !word(id, Popovertargetaction).is_some_and(|s| is_popover_hide_action(&s))
+                    || !points_to(id, Popovertarget, parent)?
+                {
+                    return None;
+                }
+                items.push(id);
+                count += 1;
+            }
+            if count == 0 {
+                return None;
+            }
+        }
+        opened.then_some(items)
+    };
+    // Run the same placement rule as the mounted navigation bar. A button
+    // inside a header that cannot be projected has no native anchor.
+    struct Header<'a> {
+        tree: &'a [Vec<NodesId>],
+        read: &'a dyn Fn(NodesId) -> u32,
+    }
+    impl exact_schema::bars::Tree for Header<'_> {
+        type Node = NodesId;
+        fn children(&self, n: NodesId) -> Vec<NodesId> {
+            self.tree[n.0 as usize].clone()
+        }
+        fn facts(&self, n: NodesId) -> u32 {
+            (self.read)(n)
+        }
+    }
+    let read = |n| {
+        use exact_schema::bars::fact::{self, BarAttrs};
+        let node = plan.node(n);
+        fact::from_attrs(BarAttrs {
+            node_type: NodeType::from_wire(node.node_type),
+            role: word(n, AccessibilityRole).as_deref(),
+            semantic_tag: word(n, SemanticTag).as_deref(),
+            control_type: word(n, Type).as_deref(),
+            has_popover: has(n, Popover),
+            press: node
+                .handlers
+                .iter()
+                .any(|h| plan.handler(h).event == EventKind::Press),
+            opens: has(n, Popovertarget) || has(n, Commandfor),
+            ..Default::default()
+        })
+    };
+    let tree = Header {
+        tree: &by_parent,
+        read: &read,
+    };
+    for (at, node) in plan.nodes.iter().enumerate() {
+        let root = NodesId(at as u32);
+        if !has(root, Popover)
+            || word(root, Popover).as_deref() != Some("auto")
+            || word(root, AccessibilityRole).as_deref() != Some("menu")
+            || node.node_type != NodeType::View as u8
+        {
+            continue;
+        }
+        if let Some(route) = route_of(root) {
+            let mut nested = children(root).filter(|&id| menu(id));
+            if let Some(inner) = nested.next() {
+                let mut local = contexts
+                    .iter()
+                    .filter(|(_, r)| *r == Some(route))
+                    .peekable();
+                if nested.next().is_none()
+                    && plan.node(inner).parent == Some(root)
+                    && local.peek().is_some()
+                    && local.all(|&(id, _)| {
+                        contextual(id) && points_to(id, ContextPopover, root) == Some(true)
+                    })
+                    && context_routes.get(&Some(route)) == Some(&1)
+                    && expr(root, Id) != expr(inner, Id)
+                {
+                    if let Some(items) = context_items(root, inner) {
+                        accepted.extend(items);
+                    }
+                }
+                continue;
+            }
+        }
+        let (Some(route), Some(name)) = (node.parent, word(root, Id)) else {
+            continue;
+        };
+        if !has(route, NavigationKey)
+            || last_prop(plan, &plan.node(route), NavigationBar)
+                .is_some_and(|b| !all_closed_words(plan, &b, |s| s != "none"))
+            || children(route)
+                .filter(|&child| word(child, Id).as_ref() == Some(&name))
+                .count()
+                != 1
+        {
+            continue;
+        }
+        let Some(shape) = exact_schema::bars::header_bar(&tree, route, true) else {
+            continue;
+        };
+        // The header shape above must hold for every mount. A conditional
+        // or repeated heading can change which controls have a native slot.
+        let mut header_nodes = vec![shape.header];
+        let mut fixed = true;
+        while let Some(id) = header_nodes.pop() {
+            if NodeType::from_wire(plan.node(id).node_type).is_some_and(NodeType::is_metadata) {
+                continue;
+            }
+            if plan.node(id).arm != node.arm
+                || !visible(id)
+                || [
+                    Type,
+                    SemanticTag,
+                    AccessibilityRole,
+                    Commandfor,
+                    Popovertarget,
+                ]
+                .into_iter()
+                .any(|prop| has(id, prop) && word(id, prop).is_none())
+            {
+                fixed = false;
+                break;
+            }
+            header_nodes.extend(children(id));
+        }
+        if !fixed
+            || contexts.iter().any(|&(id, owner)| {
+                (owner == Some(route) || owner.is_none() || !contextual(id))
+                    && word(id, ContextPopover).is_none_or(|target| target == name)
+            })
+        {
+            continue;
+        }
+        let mut actions = Vec::new();
+        if !children(root).all(|id| {
+            let mut labels = children(id);
+            let Some(label) = labels.next() else {
+                return false;
+            };
+            if !button(id)
+                || !matches!(
+                    word(id, AccessibilityRole).as_deref(),
+                    Some("button" | "menuitem" | "menuitemcheckbox")
+                )
+                || word(id, Popovertarget).as_ref() != Some(&name)
+                || !word(id, Popovertargetaction).is_some_and(|s| is_popover_hide_action(&s))
+                || !plan
+                    .node(id)
+                    .handlers
+                    .iter()
+                    .any(|h| plan.handler(h).event == EventKind::Press)
+                || plan.node(label).node_type != NodeType::Text as u8
+                || plan.node(label).parent != Some(id)
+                || labels.next().is_some()
+            {
+                return false;
+            }
+            actions.push(id);
+            true
+        }) || actions.is_empty()
+        {
+            continue;
+        }
+        let openers = shape
+            .leading
+            .into_iter()
+            .chain(shape.trailing)
+            .filter(|&id| {
+                button(id)
+                    && word(id, AccessibilityRole).as_deref() == Some("button")
+                    && word(id, Popovertarget).as_ref() == Some(&name)
+                    && !has(id, Popovertargetaction)
+                    && (!has(id, Id)
+                        || !plan.bindings.iter().any(|b| {
+                            b.kind == BindingKind::Prop
+                                && b.id == NavigationBack as u16
+                                && !all_closed_words(plan, &b, |name| {
+                                    word(id, Id).is_some_and(|s| s != name)
+                                })
+                        }))
+                    && plan.node(id).handlers.iter().next().is_none()
+                    && node_scope(plan, id) == node_scope(plan, root)
+            })
+            .collect::<Vec<_>>();
+        if !openers.is_empty() {
+            accepted.extend(openers);
+            accepted.extend(actions);
+            accepted.insert(root);
+        }
+    }
+    accepted
+}
+
+fn check_uikit_nodes(plan: &Plan, select_control: bool, refusals: &mut Vec<IosAdmissionRefusal>) {
+    // UIKit (`Host::Uikit`) does not present certain form controls, ARIA roles (`scene/tables/scene.json`),
+    // or popovers outside alert dialogs and native bar menus.
+    // Refuse them at `exact check ios` before launch (`P11`, `P13`, `P15`).
+    let menu_nodes = bar_menu_nodes(plan);
+    let mut alert_popover_targets = None;
+    // A control already identified by the scene catalogue has more specific guidance.
+    let catalogued: BTreeSet<_> = refusals
+        .iter()
+        .flat_map(|r| r.nodes.iter().copied())
+        .collect();
+    for (idx, node) in plan.nodes.iter().enumerate() {
+        let node_id = NodesId(idx as u32);
+        let role_binding = last_prop(plan, &node, PropId::AccessibilityRole);
+        let mut refuse = |key: String, message: String, guidance: &str| {
+            if let Some(r) = refusals.iter_mut().find(|r| r.key.as_ref() == Some(&key)) {
+                if r.nodes.last() != Some(&node_id) {
+                    r.nodes.push(node_id);
+                }
+            } else {
+                refusals.push(IosAdmissionRefusal {
+                    key: Some(key),
+                    message,
+                    guidance: Some(guidance.into()),
+                    nodes: vec![node_id],
+                });
+            }
+        };
+        let control = node.node_type == NodeType::Control as u8;
+        let mut control_refused_here = control && catalogued.contains(&node_id);
+        let mut is_select = false;
+        if control && !control_refused_here {
+            let has_value_or_start = last_prop(plan, &node, PropId::Value).is_some()
+                || last_prop(plan, &node, PropId::Start).is_some();
+            let is_switch = role_binding
+                .as_ref()
+                .is_some_and(|b| all_closed_words(plan, b, |r| r == "switch"));
+            let role_hint = is_switch.then_some("switch");
+            let mut bad_type: Option<String> = None;
+            let type_ok = match last_prop(plan, &node, PropId::Type) {
+                None => false,
+                Some(tb) => all_closed_words(plan, &tb, |ty| {
+                    let presented = ControlKind::from_parts(
+                        NodeType::Control,
+                        Some(ty),
+                        role_hint,
+                        has_value_or_start,
+                    )
+                    .and_then(|c| exact_scene::kind_of_schema(NodeType::Control, Some(c)))
+                    .is_some_and(|k| {
+                        // Select and its implicit role live in the native catalogue.
+                        if k == exact_scene::Kind::Select {
+                            is_select = true;
+                            return select_control;
+                        }
+                        k.presented(exact_scene::Host::Uikit)
+                    });
+                    if presented {
+                        true
+                    } else {
+                        if bad_type.is_none() {
+                            bad_type = Some(ty.to_owned());
+                        }
+                        false
+                    }
+                }),
+            };
+            if !type_ok {
+                control_refused_here = true;
+                let kind_name = if is_switch {
+                    "Switch".to_owned()
+                } else {
+                    bad_type.unwrap_or_else(|| "checkbox".to_owned())
+                };
+                refuse(
+                    format!("host.ios.unpresented-control.{kind_name}"),
+                    format!("iOS (UIKit) does not yet present native `{kind_name}` form controls"),
+                    "use a styled pressable toggle/control or target `macos` / `web`",
+                );
+            }
+        }
+        if !control_refused_here {
+            if let Some(ref rb) = role_binding {
+                let presented = |role: exact_scene::Role| {
+                    if role == exact_scene::Kind::Select.role() {
+                        is_select
+                    } else {
+                        role.presented(exact_scene::Host::Uikit)
+                    }
+                };
+                let closed = exact_core_plan::closed_string_words(plan, rb, |raw| {
+                    match exact_scene::Role::authored(raw) {
+                        Ok(Some(role))
+                            if !presented(role)
+                                || (matches!(
+                                    role,
+                                    exact_scene::Role::Menu
+                                        | exact_scene::Role::Menuitem
+                                        | exact_scene::Role::Menuitemcheckbox
+                                ) && !menu_nodes.contains(&node_id)) =>
+                        {
+                            let name = role.name();
+                            refuse(
+                                format!("host.ios.unpresented-role.{name}"),
+                                format!("iOS (UIKit) does not present `role=\"{name}\"` (see `scene/tables/scene.json`)"),
+                                &format!("remove `role=\"{name}\"` or use a UIKit-presented role from `scene/tables/scene.json`"),
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(err) => refuse(
+                            "host.ios.invalid-role".into(),
+                            format!("iOS (UIKit) refuses invalid `role=\"{raw}\"`: {err}"),
+                            "use a valid UIKit-presented role from `scene/tables/scene.json`",
+                        ),
+                    }
+                });
+                if !closed {
+                    refuse(
+                        "host.ios.unproven-role".into(),
+                        "iOS (UIKit) requires a closed set of known `role` values at admission".into(),
+                        "use a literal or closed conditional of UIKit-presented roles from `scene/tables/scene.json`",
+                    );
+                }
+            }
+        }
+        let has_popover = last_prop(plan, &node, PropId::Popover).is_some();
+        let is_alertdialog = role_binding
+            .as_ref()
+            .is_some_and(|b| all_closed_words(plan, b, is_alertdialog_role));
+        let unpresented_popover_root = uikit_refuses_popover_root(has_popover, is_alertdialog);
+        let mut unpresented_popover_cmd = false;
+        if let Some(cmd_b) = last_prop(plan, &node, PropId::Command) {
+            let closed = exact_core_plan::closed_string_words(plan, &cmd_b, |cmd| {
+                unpresented_popover_cmd |= is_popover_command(cmd);
+            });
+            if !closed {
+                unpresented_popover_cmd = true;
+            }
+        }
+        let unpresented_popover_target =
+            if let Some(pt_b) = last_prop(plan, &node, PropId::Popovertarget) {
+                let has_commandfor = last_prop(plan, &node, PropId::Commandfor).is_some();
+                let action_is_hide = last_prop(plan, &node, PropId::Popovertargetaction)
+                    .is_some_and(|b| all_closed_words(plan, &b, is_popover_hide_action));
+                let targets = alert_popover_targets
+                    .get_or_insert_with(|| collect_alertdialog_popover_targets(plan));
+                let target_ok = node_scope(plan, node_id).is_some_and(|(b_root, b_arms)| {
+                    all_closed_words(plan, &pt_b, |target| {
+                        targets.iter().any(|(id, (r_root, r_arms))| {
+                            id == target && *r_root == b_root && b_arms.ends_with(r_arms)
+                        })
+                    })
+                });
+                !uikit_admits_popover_close(has_commandfor, action_is_hide, target_ok)
+            } else {
+                false
+            };
+        if unpresented_popover_cmd
+            || (!menu_nodes.contains(&node_id)
+                && (unpresented_popover_root || unpresented_popover_target))
+        {
+            refuse(
+                    "host.ios.unpresented-popover".into(),
+                    "UIKit presents popovers only as alert dialogs or supported navigation bar and link menus".into(),
+                    "use a `<dialog>` with `command=\"show-modal\"` / `\"close\"` or a native `<select>` menu",
+                );
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "admit_tests.rs"]
+mod tests;

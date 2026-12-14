@@ -72,10 +72,11 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         // was.
         "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
         "wheel" => Some("WheelEvent"),
-        "drop" | "dragenter" | "dragleave" => Some("DragEvent"),
+        "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
         "keydown" | "key" | "keycapture" | "keyup" => Some("KeyboardEvent"),
         "scroll" => Some("ScrollEvent"),
+        "keyboardgeometrychange" => Some("KeyboardGeometryEvent"),
         // A scroll drag's release, as UIKit's `scrollViewWillEndDragging` gives it (:value`).
         "scrolldragend" => Some("ScrollDragEvent"),
         "toggle" => Some("ToggleEvent"),
@@ -390,6 +391,14 @@ pub(super) fn declare(shapes: &mut Shapes) {
             .chain(modifiers.clone())
             .collect(),
     );
+    shapes.map.insert(
+        "DragDataItem".into(),
+        vec![
+            ("index".into(), Ty::Number),
+            ("type".into(), Ty::String),
+            ("data".into(), Ty::String),
+        ],
+    );
     // DOM's `DragEvent` at a `drop` of files, its `dataTransfer.files` as the `doc:` handles
     // the host minted for them (LLP 1069.010 D1, as a picker's), in
     // `exact_runner::DropEvent`'s order. A `dragenter` or `dragleave` has none: the DOM
@@ -403,7 +412,20 @@ pub(super) fn declare(shapes: &mut Shapes) {
         ]
         .into_iter()
         .chain(modifiers)
+        .chain([
+            ("clientX".into(), Ty::Number),
+            ("clientY".into(), Ty::Number),
+            ("types".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "items".into(),
+                Ty::List(Box::new(Ty::Record("DragDataItem".into()))),
+            ),
+        ])
         .collect(),
+    );
+    shapes.map.insert(
+        "KeyboardGeometryEvent".into(),
+        vec![("height".into(), Ty::Number)],
     );
     // What a `scroll` handler's action hears after the offsets when it takes
     // one more parameter, in the order `exact_runner::ScrollEvent` writes it:

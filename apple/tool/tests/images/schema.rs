@@ -28,15 +28,50 @@ pub fn cases() -> Vec<Value> {
     let ImageStyle {
         node: _,
         fit: _,
+        extend: _,
         tint: _,
         light: _,
         dark: _,
+        symbol_ink: _,
+        symbol_rendering: _,
+        palette_count: _,
+        palette_1_light: _,
+        palette_1_dark: _,
+        palette_1_role: _,
+        palette_2_light: _,
+        palette_2_dark: _,
+        palette_2_role: _,
+        palette_3_light: _,
+        palette_3_dark: _,
+        palette_3_role: _,
     } = ImageStyle::default();
     let mut states = vec![tables()];
-    for field in ["kind", "source", "fit", "tint", "light", "dark", "label"] {
+    for field in [
+        "kind",
+        "source",
+        "fit",
+        "extend",
+        "tint",
+        "light",
+        "dark",
+        "label",
+        "symbol_ink",
+        "symbol_rendering",
+        "palette_count",
+        "palette_1_light",
+        "palette_1_dark",
+        "palette_1_role",
+        "palette_2_light",
+        "palette_2_dark",
+        "palette_2_role",
+        "palette_3_light",
+        "palette_3_dark",
+        "palette_3_role",
+    ] {
         for action in ["set", "change", "remove"] {
             let mut t = tables();
-            let style = ImageStyle::new(1, 2, 1, 0xff0000ff, 0x00ff00ff);
+            let style =
+                ImageStyle::for_image(1, 2, 0, Some([0xff0000ff, 0x00ff00ff]), 0, 0, &[]).unwrap();
             t.sides.imagery.insert(1, (style, String::new()));
             let change = action == "change";
             let remove = action == "remove";
@@ -76,6 +111,19 @@ pub fn cases() -> Vec<Value> {
                 _ => {
                     let row = &mut t.sides.imagery.get_mut(&1).unwrap().0;
                     match field {
+                        "symbol_ink" => row.symbol_ink = if change { 2 } else { 1 },
+                        "symbol_rendering" => row.symbol_rendering = if change { 2 } else { 1 },
+                        "palette_count" => row.palette_count = if change { 2 } else { 1 },
+                        "palette_1_light" => row.palette_1_light = if change { 2 } else { 1 },
+                        "palette_1_dark" => row.palette_1_dark = if change { 2 } else { 1 },
+                        "palette_1_role" => row.palette_1_role = if change { 2 } else { 1 },
+                        "palette_2_light" => row.palette_2_light = if change { 2 } else { 1 },
+                        "palette_2_dark" => row.palette_2_dark = if change { 2 } else { 1 },
+                        "palette_2_role" => row.palette_2_role = if change { 2 } else { 1 },
+                        "palette_3_light" => row.palette_3_light = if change { 2 } else { 1 },
+                        "palette_3_dark" => row.palette_3_dark = if change { 2 } else { 1 },
+                        "palette_3_role" => row.palette_3_role = if change { 2 } else { 1 },
+                        "extend" => row.extend = if change { 10 } else { 1 },
                         "fit" => row.fit = if change { 4 } else { 3 },
                         "tint" => row.tint = if change { 0 } else { 1 },
                         "light" => row.light = if change { 0x0000ffff } else { 0x00ff00ff },

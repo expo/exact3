@@ -7,20 +7,24 @@
 
 use crate::cohort::{CatalogPartPin, CatalogReleasePin, CatalogReleaseStatus};
 use crate::fetch::{Deadline, Origin};
+#[cfg(unix)]
 use crate::local::{directory, read_confined_optional};
 use crate::release::{
-    is_valid_semver_label, read_initial_root, signature_hex, sync_after_replace, unix_time,
-    CommitRecord, ReleaseHead,
+    is_valid_semver_label, read_initial_root, signature_hex, unix_time, CommitRecord, ReleaseHead,
 };
-use crate::{digest, hex, io, refuse, trust_bridge, Result, ALLOWED_PARTS, LIMIT};
+use crate::{digest, hex, refuse, Result, ALLOWED_PARTS, LIMIT};
+#[cfg(unix)]
+use crate::{io, release::sync_after_replace};
 use exact_trust::{
     encode_envelope, key_id, parse_envelope, sha256_bytes, sha256_hex, verify_release,
     verify_root_chain, verify_root_self_signature, Ed25519Verifier, RingEd25519Verifier,
     RootMetadata, SignatureEntry, TargetsMetadata, TrustState, VerifierPolicy, CLOCK_SKEW_SECS,
     MAX_ROOT_STEPS, MAX_SIGS_PER_ROLE, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAMP_LIMIT,
 };
+#[cfg(unix)]
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{Ed25519KeyPair, KeyPair};
+#[cfg(unix)]
 use rustix::{
     fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Mode, OFlags},
     io::Errno,
@@ -28,10 +32,10 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
-    io::Write,
     path::Path,
 };
+#[cfg(unix)]
+use std::{fs::File, io::Write};
 
 pub const CATALOG_DOMAIN: &str = "exact-trust-v1:catalog";
 pub const CATALOG_PAGE_DOMAIN: &str = "exact-trust-v1:catalog-page";
@@ -110,6 +114,7 @@ pub struct PreparedCatalog {
     pub history_pages: Vec<(String, Vec<u8>)>,
 }
 
+#[cfg(unix)]
 impl PreparedCatalog {
     /// Installs immutable history pages (`catalog/<sha256>.txt`) first, then atomically
     /// replaces `trust/catalog.txt` under the locked origin descriptor. Never deletes
@@ -652,11 +657,12 @@ fn load_readonly_trust_anchor(anchor: &Path, now: u64) -> Result<TrustState> {
         ));
     }
     if meta.is_dir() {
-        return trust_bridge::load_state_readonly(anchor)?.ok_or_else(|| {
+        let app = crate::local::open_app_dir(anchor)?;
+        return crate::trust_state::load_state(&app)?.ok_or_else(|| {
             refuse(
                 "toolchain.trust-refused",
                 format!(
-                    "no enrolled trust state in `{}`; run exact-bootstrap trust-root or pass --trust-root",
+                    "no enrolled trust state in `{}`; use an enrolled app directory or pass --trust-root",
                     anchor.display()
                 ),
             )
@@ -1097,6 +1103,7 @@ fn parse_payload(text: &str, is_head: bool) -> Result<CatalogPage> {
     })
 }
 
+#[cfg(unix)]
 fn ensure_subdir(parent: &File, name: &str) -> Result<File> {
     match mkdirat(parent, name, Mode::from_bits_truncate(0o755)) {
         Ok(()) => {
@@ -1108,6 +1115,7 @@ fn ensure_subdir(parent: &File, name: &str) -> Result<File> {
     directory(parent, Path::new(name))
 }
 
+#[cfg(unix)]
 fn write_stage(dir: &File, bytes: &[u8]) -> Result<String> {
     let mut id = [0u8; 16];
     SystemRandom::new()
@@ -1130,6 +1138,7 @@ fn write_stage(dir: &File, bytes: &[u8]) -> Result<String> {
     Ok(name)
 }
 
+#[cfg(unix)]
 fn install_immutable_file(dir: &File, name: &str, bytes: &[u8]) -> Result<()> {
     let stage = write_stage(dir, bytes)?;
     match linkat(dir, stage.as_str(), dir, name, AtFlags::empty()) {
@@ -1161,6 +1170,7 @@ fn install_immutable_file(dir: &File, name: &str, bytes: &[u8]) -> Result<()> {
     }
 }
 
+#[cfg(unix)]
 fn install_atomic_file(dir: &File, name: &str, bytes: &[u8]) -> Result<()> {
     let stage = write_stage(dir, bytes)?;
     if let Err(err) = renameat(dir, stage.as_str(), dir, name) {
@@ -1175,6 +1185,10 @@ pub fn targets_digest(targets_bytes: &[u8]) -> [u8; 32] {
     sha256_bytes(targets_bytes)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "catalog_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "catalog_anchor_tests.rs"]
+mod anchor_tests;

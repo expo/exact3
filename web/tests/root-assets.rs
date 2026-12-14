@@ -53,8 +53,22 @@ fn identical(app: &Path, out: &Path) -> bool {
 fn local_assets_keep_their_bytes_and_build_identity() {
     let dir = fixture();
     let out = dir.path().join("first");
-    let first = build(dir.path(), &out);
+    use exact_static_web::build_record::{why, Recording};
+    let record = Recording {
+        toolchain: "test",
+        previous: None,
+    };
+    let first = exact_static_web::build_recorded(
+        &exact_static_web::Build {
+            app: dir.path().into(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        },
+        Some(&record),
+    );
     assert_eq!(first.exit_code, 0, "{:?}", first.findings);
+    why(&out, Some(dir.path()), record.toolchain).unwrap();
     let first_asset = published_asset(&out, "picture", "svg");
     assert!(identical(dir.path(), &out));
     std::fs::write(&first_asset, b"wrong published bytes").unwrap();
@@ -62,6 +76,9 @@ fn local_assets_keep_their_bytes_and_build_identity() {
         !identical(dir.path(), &out),
         "a changed asset must fail the same closure check"
     );
+    std::fs::rename(&out, dir.path().join("original")).unwrap();
+    std::fs::create_dir(&out).unwrap();
+    assert!(why(&out, Some(dir.path()), record.toolchain).is_err());
     let changed = std::fs::read_to_string(dir.path().join("assets/picture.svg"))
         .unwrap()
         .replace("red", "blue");
@@ -85,7 +102,9 @@ fn local_assets_keep_their_bytes_and_build_identity() {
     let missing = build(dir.path(), &out);
     assert_ne!(missing.exit_code, 0);
     assert!(
-        missing.findings[0].message.contains("assets/picture.svg"),
+        missing.findings[0]
+            .message
+            .contains(Path::new("assets").join("picture.svg").to_str().unwrap()),
         "{:?}",
         missing.findings
     );
@@ -509,4 +528,37 @@ component App:
         refused_fallback.findings
     );
     assert!(!bad_fallback_out.exists());
+}
+
+#[test]
+fn local_font_uses_the_published_asset_and_authored_weight_range() {
+    let app = fixture();
+    let out = app.path().join("site");
+    std::fs::write(
+        app.path().join("assets/Book.ttf"),
+        include_bytes!("fixtures/InterVariable.ttf").as_slice(),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"font "Book"
+  100 900 = "assets/Book.ttf"
+component App
+  view
+    text "Chapter one" font-family="Book"
+"#,
+    )
+    .unwrap();
+    let result = build(app.path(), &out);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let font = published_asset(&out, "Book", "ttf");
+    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(html.contains(&format!(
+        "@font-face{{font-family:\"Book\";src:url(\"/assets/{}\");font-weight:100 900;",
+        font.file_name().unwrap().to_str().unwrap()
+    )));
+    assert_eq!(
+        std::fs::read(font).unwrap(),
+        include_bytes!("fixtures/InterVariable.ttf").as_slice()
+    );
 }

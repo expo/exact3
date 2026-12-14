@@ -1,0 +1,55 @@
+type SaveReply = { ok: bool }
+source storeDraft(value: string) -> SaveReply:
+  url "https://draft.example/save"
+  method "POST"
+  body json
+
+component App:
+  state guarded = false
+  state selected = ""
+  state draft = "saved"
+  state status = ""
+  mutation reply as shape SaveReply then saved
+  state notified = 0
+  action guardOnce:
+    guarded = true
+  action cancelRequest:
+    if guarded:
+      guarded = false
+      preventDefault()
+  action reveal:
+    selected = "first"
+    showModal("first")
+  action next:
+    close("first")
+    selected = "second"
+    showModal("second")
+  action dismissed:
+    notified = notified + 1
+    if selected == "first":
+      selected = ""
+  action save:
+    send reply = storeDraft(draft)
+  action saved:
+    match reply:
+      some(result):
+        if result.ok:
+          close("first")
+      none:
+        status = "empty"
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      button "Open" press=reveal testId="open"
+      text selected testId="selection"
+      text (failed(reply) ? "retry" : status) testId="status"
+      text notified.toString() testId="notifications"
+      dialog id="first" closedby="any" cancel=cancelRequest close=dismissed:
+        input aria-label="Draft" value=draft input=edit
+        button "Guard" press=guardOnce testId="guard"
+        button "Done" testId="done" command="close" commandfor="first"
+        button "Save" press=save testId="save"
+        button "Next" press=next testId="next"
+      dialog id="second":
+        button "Finish" command="close" commandfor="second"

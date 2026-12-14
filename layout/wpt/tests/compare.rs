@@ -60,6 +60,91 @@ pub struct Checks {
     by_element: Vec<(usize, Vec<Assertion>)>,
 }
 
+pub fn may_check_offset(doc: &Document<'_>, include: impl Fn(usize) -> bool) -> bool {
+    // Scripts can change both the visited elements and their expectations.
+    if !doc.actions.is_empty() {
+        return (0..doc.elements.len()).any(include);
+    }
+    doc.checked.iter().flatten().any(|&i| {
+        include(i)
+            && ATTRIBUTES.iter().any(|&(name, metric)| {
+                matches!(metric, Metric::Offset(_) | Metric::Total(_))
+                    && doc.elements[i]
+                        .attrs
+                        .get(name)
+                        .is_some_and(|v| !v.is_empty())
+            })
+    })
+}
+
+pub fn only_float_sizes(doc: &Document<'_>, body: usize, floated: impl Fn(usize) -> bool) -> bool {
+    only_local_geometry(
+        doc,
+        |index| {
+            std::iter::once(index)
+                .chain(ancestors(doc, index))
+                .any(|i| doc.elements[i].parent == Some(body) && floated(i))
+        },
+        |_| false,
+    )
+}
+
+/// Local offsets require the parent and child to move together. Client sizes
+/// can depend on the pixel-snapped origin even then.
+pub fn only_local_geometry(
+    doc: &Document<'_>,
+    local_size: impl Fn(usize) -> bool,
+    local_parent: impl Fn(usize) -> bool,
+) -> bool {
+    let local = |i: usize| {
+        let node = &doc.elements[i];
+        ATTRIBUTES.iter().all(|&(name, metric)| {
+            !node.attrs.contains_key(name)
+                || match metric {
+                    Metric::OffsetSize(_) | Metric::Bounds(_) => local_size(i),
+                    Metric::Offset(_) => node.parent.is_some_and(&local_parent),
+                    _ => false,
+                }
+        })
+    };
+    if doc.actions.is_empty() {
+        doc.checked.iter().flatten().copied().all(local)
+    } else {
+        // Scripted visits are collected during replay. Check every possible
+        // target up front and require the expectations to stay unchanged.
+        !doc.actions.iter().any(|action| {
+            matches!(
+                action,
+                crate::mutations::ScriptAction::SetDataAttr { .. }
+                    | crate::mutations::ScriptAction::SetViewportSize { .. }
+            )
+        }) && (0..doc.elements.len()).all(local)
+    }
+}
+
+/// The DOM is in preorder and `leaf` has no element children. A client
+/// dimension can depend on its snapped origin, unlike a border-box size.
+pub fn only_later_sizes(doc: &Document<'_>, leaf: usize) -> bool {
+    doc.elements.iter().enumerate().all(|(i, node)| {
+        ATTRIBUTES.iter().all(|&(name, metric)| {
+            (i > leaf && matches!(metric, Metric::OffsetSize(_) | Metric::Bounds(_)))
+                || !node.attrs.contains_key(name)
+        })
+    })
+}
+
+/// A vertical translation of a body child can change its snapped client
+/// height. Descendants snap both axes relative to their own parent.
+pub fn only_local_client_sizes(doc: &Document<'_>, body: usize) -> bool {
+    doc.elements.iter().enumerate().all(|(i, node)| {
+        ATTRIBUTES.iter().all(|&(name, metric)| {
+            !node.attrs.contains_key(name)
+                || (i > body && matches!(metric, Metric::Client(0)))
+                || (i > body && node.parent != Some(body) && matches!(metric, Metric::Client(1)))
+        })
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct Difference {
     pub element: String,
@@ -267,16 +352,14 @@ impl Checks {
         nodes: &[NodeKey],
         hidden: &[bool],
         rtl: bool,
-        auto_overflow: &[(NodeKey, [bool; 2])],
         laid: &LaidOut,
         select: impl Fn(&str) -> bool,
     ) -> Result<Reading, String> {
-        let frames = frames(laid);
-        if viewport_has_overflow(laid, &frames, rtl)
-            || inner_auto_has_overflow(&frames, auto_overflow)
-        {
+        let mut frames = frames(laid);
+        if unsupported_overflow(laid, &frames, rtl) {
             return Err("scrollbar geometry".into());
         }
+        project_sticky(laid, &mut frames)?;
         let mut reading = Reading {
             harness_tests: doc.harness_tests,
             calls: doc.calls,
@@ -327,22 +410,25 @@ struct BoxGeometry {
     fragment: Rc<Fragment>,
     origin: [f64; 2],
     offset_in_parent: [f64; 2],
+    inside_scrollport: bool,
+    sticky: LayoutPoint,
 }
 
 fn frames(laid: &LaidOut) -> HashMap<NodeKey, BoxGeometry> {
     let mut frames = HashMap::new();
-    let mut stack = vec![(laid.root, [0., 0.], [0., 0.])];
-    while let Some((id, origin, offset_in_parent)) = stack.pop() {
+    let mut stack = vec![(laid.root, [0., 0.], [0., 0.], false)];
+    while let Some((id, origin, offset_in_parent, inside_scrollport)) = stack.pop() {
         let fragment = laid.job.arena().get(id);
         stack.extend(fragment.children.iter().map(|child| {
             let offset_in_parent = [child.offset.x.to_f64(), child.offset.y.to_f64()];
             (
-                child.fragment,
+                laid.job.published_child(child.fragment),
                 [
                     origin[0] + offset_in_parent[0],
                     origin[1] + offset_in_parent[1],
                 ],
                 offset_in_parent,
+                inside_scrollport || fragment.scroll.is_some(),
             )
         }));
         frames.insert(
@@ -351,10 +437,56 @@ fn frames(laid: &LaidOut) -> HashMap<NodeKey, BoxGeometry> {
                 fragment,
                 origin,
                 offset_in_parent,
+                inside_scrollport,
+                sticky: LayoutPoint::default(),
             },
         );
     }
     frames
+}
+
+fn project_sticky(
+    laid: &LaidOut,
+    frames: &mut HashMap<NodeKey, BoxGeometry>,
+) -> Result<(), String> {
+    let job = &laid.job;
+    if !frames
+        .keys()
+        .any(|&key| job.tree().style(key).position == Position::Sticky)
+    {
+        return Ok(());
+    }
+    let [width, height] = crate::VIEWPORT.map(crate::parity::unit);
+    let constraints = job
+        .sticky_constraints(LayoutSize { width, height }, LayoutPoint::default())
+        .map_err(|reason| match reason {
+            LayoutRefusal::UnlinkedSolver(name) => name.to_owned(),
+            other => format!("sticky projection {other:?}"),
+        })?;
+    for (key, constraint) in constraints {
+        // Percentage margins use the containing block's inline size.
+        // The projection reads the item's inline basis instead.
+        let style = job.tree().style(key);
+        if style.writing.mode.is_vertical() != constraint.writing.mode.is_vertical()
+            && style
+                .margin
+                .iter()
+                .any(|m| m.reads_basis(job.tree().calc_table()))
+        {
+            return Err("sticky orthogonal margin".into());
+        }
+        // The solver currently insets the sticky view rectangle by the
+        // scroller's padding (LLP 1186.000 S8.3).
+        if let Some(scroller) = constraint.scroller {
+            let port = frames.get(&scroller).ok_or("sticky projection")?;
+            if port.fragment.padding != LayoutSides::default() {
+                return Err("sticky scroller padding".into());
+            }
+        }
+        let frame = frames.get_mut(&key).ok_or("sticky projection")?;
+        frame.sticky = constraint.offset(LayoutPoint::default());
+    }
+    Ok(())
 }
 
 enum Actual {
@@ -398,46 +530,40 @@ fn margin_bound(laid: &LaidOut, value: LengthValue, widest: f64) -> f64 {
     (px + fraction.max(0.) * widest).max(0.)
 }
 
-/// Whether any box, with its end margin, reaches past the viewport on a side
-/// that can be scrolled to: the right and bottom, and the left as well when
-/// the viewport is right-to-left.
-fn inner_auto_has_overflow(
-    frames: &HashMap<NodeKey, BoxGeometry>,
-    auto_overflow: &[(NodeKey, [bool; 2])],
-) -> bool {
-    auto_overflow.iter().any(|&(node, axes)| {
-        let Some(frame) = frames.get(&node) else {
-            return false;
-        };
-        let Some(scroll) = frame.fragment.scroll.as_deref() else {
-            return false;
-        };
-        let x_overflow = axes[0]
-            && (scroll.overflow.x < LayoutUnit::ZERO || scroll.overflow.width > scroll.port.width);
-        let y_overflow = axes[1]
-            && (scroll.overflow.y < LayoutUnit::ZERO
-                || scroll.overflow.height > scroll.port.height);
-        x_overflow || y_overflow
-    })
+// The replay checks that downward overflow leaves the client width intact.
+// Horizontal scrollbars and reversed scroll origins remain outside that check.
+fn unsupported_scrollbar(style: &BoxStyle, scroll: &ScrollGeometry) -> bool {
+    let x = usize::from(style.writing.mode.is_vertical());
+    (style.overflow[x] == Overflow::Auto
+        && (scroll.overflow.x < LayoutUnit::ZERO || scroll.overflow.width > scroll.port.width))
+        || (style.overflow[1 - x] == Overflow::Auto && scroll.overflow.y < LayoutUnit::ZERO)
 }
 
-fn viewport_has_overflow(
-    laid: &LaidOut,
-    frames: &HashMap<NodeKey, BoxGeometry>,
-    rtl: bool,
-) -> bool {
+fn unsupported_overflow(laid: &LaidOut, frames: &HashMap<NodeKey, BoxGeometry>, rtl: bool) -> bool {
     let widest = frames
         .values()
         .map(|frame| frame.fragment.size.width.to_f64())
         .fold(f64::from(crate::VIEWPORT[0]), f64::max);
     frames.values().any(|frame| {
         let f = &frame.fragment;
-        let o = f.overflow;
+        let style = laid.job.tree().style(f.node);
+        if f.scroll
+            .as_deref()
+            .is_some_and(|s| unsupported_scrollbar(style, s))
+        {
+            return true;
+        }
+        // A scroll container clips its descendants. Its own border box and
+        // trailing margins still contribute to the viewport (CSS Overflow §2.2).
+        if frame.inside_scrollport {
+            return false;
+        }
+        let o = f.overflow_for_parent(style);
         let end = [
             f.size.width.to_f64().max(o.x.to_f64() + o.width.to_f64()),
             f.size.height.to_f64().max(o.y.to_f64() + o.height.to_f64()),
         ];
-        let margin = laid.job.tree().style(f.node).margin;
+        let margin = style.margin;
         let past_end = [0, 1].into_iter().any(|axis| {
             let trailing = margin_bound(laid, margin[1 + axis], widest);
             frame.origin[axis] + end[axis] + trailing > f64::from(crate::VIEWPORT[axis])
@@ -445,6 +571,36 @@ fn viewport_has_overflow(
         let start = o.x.to_f64().min(0.) - margin_bound(laid, margin[3], widest);
         past_end || (rtl && frame.origin[0] + start < 0.)
     })
+}
+
+pub fn width_difference(
+    doc: &Document<'_>,
+    nodes: &[NodeKey],
+    hidden: &[bool],
+    laid: &LaidOut,
+    id: &str,
+) -> Result<f64, String> {
+    let mut matches = doc
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| element.attrs.get("id").is_some_and(|value| value == id));
+    let (index, element) = matches.next().ok_or("script")?;
+    let style = laid.job.tree().style(nodes[index]);
+    if matches.next().is_some()
+        || matches!(element.name.as_str(), "html" | "body")
+        || hidden[index]
+        || style.display != Display::Block
+        || style.overflow != [Overflow::Scroll; 2]
+    {
+        return Err("script".into());
+    }
+    let frames = frames(laid);
+    let read = |metric| observe(doc, nodes, hidden, laid, &frames, index, metric);
+    match (read(Metric::OffsetSize(0)), read(Metric::Client(0))) {
+        (Actual::Number(offset), Actual::Number(client)) => Ok(offset - client),
+        _ => Err("script".into()),
+    }
 }
 
 fn observe(
@@ -527,7 +683,10 @@ fn observe(
             }
             None => 0.,
         };
-        Some(round(frame.origin[axis] - origin))
+        // A sticky ancestor moves the offset parent and this box together.
+        // Only the box's own shift survives the subtraction.
+        let shift = [frame.sticky.x, frame.sticky.y][axis];
+        Some(round(frame.origin[axis] - origin + shift.to_f64()))
     };
     let value = match metric {
         // Blink computes `offsetWidth` / `offsetHeight` as `LayoutUnit::Round()` of the

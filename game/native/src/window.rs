@@ -22,6 +22,11 @@ mod pointer;
 
 /// Main-thread UI overlay attached to the native game window (for example,
 /// a native AppKit view tree driven by Exact Contract).
+///
+/// On AppKit, install controls as subviews of the window's game view. AppKit
+/// chooses the view on mouse-down and delivers the drag and release to it.
+/// A custom control clears active tracking when its window resigns key or the
+/// control is removed. The host releases the game's held input on focus loss.
 pub trait Overlay: 'static {
     /// Called once on the main thread after the window is created. `post` sends
     /// `(topic, encoded_payload)` messages to the world thread without blocking.

@@ -571,10 +571,10 @@ impl StyleTree {
             let relative: Vec<_> = self.nodes[idx].style.relative.iter().collect();
             let mut next = self.nodes[idx].style.clone();
             let mut font = self.computed_source(idx, StyleId::FontSize).font_size;
-            for &(id, unit, n) in &relative {
-                if id == StyleId::FontSize {
-                    let px = unit.px(n, root_font, parent_font, device, &self.env);
-                    next.set_resolved(id, px);
+            for (id, unit, n) in &relative {
+                if *id == StyleId::FontSize {
+                    let px = unit.px(*n, root_font, parent_font, device, &self.env);
+                    next.set_resolved(*id, px);
                 }
             }
             if next.mask.has(StyleId::FontSize) {
@@ -894,6 +894,63 @@ impl<'a> StyleNodeRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calculated_font_sizes_follow_the_viewport_root_and_parent() {
+        let mut parent = StyleProps::default();
+        parent
+            .set_dynamic(
+                StyleId::FontSize,
+                &StyleValue::Text("min(1rem, clamp(12px, 3vw, 22px))".into()),
+            )
+            .unwrap();
+        let mut child = StyleProps::default();
+        child
+            .set_dynamic(
+                StyleId::FontSize,
+                &StyleValue::Text("calc(50% - 7px)".into()),
+            )
+            .unwrap();
+        let mut tree = StyleTree::new();
+        tree.apply(&[
+            StyleOp::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            StyleOp::CreateView {
+                id: 2,
+                node_type: NodeType::Text,
+            },
+            StyleOp::SetStyle {
+                id: 1,
+                patch: Box::new(parent),
+            },
+            StyleOp::SetStyle {
+                id: 2,
+                patch: Box::new(child),
+            },
+            StyleOp::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            StyleOp::AttachRoot { id: 1 },
+        ])
+        .unwrap();
+        for (root, width, parent, child) in [
+            (16., 320., 12., 0.),
+            (16., 500., 15., 0.5),
+            (16., 1000., 16., 1.),
+            (32., 1000., 22., 4.),
+        ] {
+            tree.set_root_font_size(root).unwrap();
+            tree.set_env(Env {
+                viewport_width: width,
+                ..Default::default()
+            });
+            assert_eq!(tree.node(1).unwrap().style.font_size, parent);
+            assert_eq!(tree.node(2).unwrap().style.font_size, child);
+        }
+    }
 
     #[test]
     fn style_tree_resolves_inheritance_rem_em_and_select_choices() {

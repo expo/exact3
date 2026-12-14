@@ -1,7 +1,7 @@
 //! The mixer on an audio thread (LLP 1183 D10: audio is its own domain): a
 //! [`Player`] takes the batches a game's world makes, renders them through
 //! [`Mixer::render`] a tick at a time, and hands out blocks of frames on the audio
-//! thread's clock. What it outputs under the held clock is, bit for bit, what the
+//! thread's clock. At full volume the held clock outputs, bit for bit, what the
 //! mixer renders offline for the same batches.
 //!
 //! **The clock.** Ticks before `arrived` have arrived. The live clock renders the tick
@@ -42,6 +42,12 @@ use exact_game_audio::{batch_refused, decode_into, Audio, AudioKind, Batch, Faul
 use exact_game_audio::{Mixer, Receipt, Refused, Rendered};
 use exact_game_core::data::Hasher;
 use exact_game_core::Tick;
+
+fn validate_volume(level: u16) -> Result<(), &'static str> {
+    (level <= 1000)
+        .then_some(())
+        .ok_or("invalid master volume; fix: choose 0 through 1000")
+}
 
 /// Ticks of error past which the live clock resynchronizes instead of stretching.
 pub const RESYNC: i64 = 4;
@@ -112,6 +118,10 @@ pub struct Player {
     pub paused: u32,
     /// The output's level, ramping to one or zero over a millisecond.
     level: f32,
+    /// Listener volume after the mix digest, independent of the pause fade.
+    slope: f32,
+    target: f32,
+    remaining: u32,
     fade_in: u64,
     digest: Hasher,
     counts: [u64; 14],
@@ -140,6 +150,7 @@ impl Player {
             delay,
             held,
             level,
+            target: 1.0,
             ledger: Ledger::new(),
             ..Player::default()
         }
@@ -277,9 +288,45 @@ impl Player {
         0
     }
 
+    /// Sets this output's volume in thousandths, from mute (0) to unity (1000).
+    /// A change during playback takes five milliseconds, even between ticks.
+    pub fn set_master_volume(&mut self, level: u16) -> Result<(), &'static str> {
+        validate_volume(level)?;
+        self.set_volume(level, self.paused != 0);
+        Ok(())
+    }
+
+    fn set_volume(&mut self, level: u16, stopped: bool) {
+        let target = f32::from(level) / 1000.0;
+        if stopped || self.level == 0.0 || self.counts[Count::Frames as usize] == 0 {
+            self.remaining = 0;
+        } else if self.target != target {
+            let current = self.target + self.slope * self.remaining as f32;
+            self.remaining = (self.rate / 200).max(1);
+            self.slope = (current - target) / self.remaining as f32;
+        }
+        self.target = target;
+    }
+
+    fn gain(&mut self) -> f32 {
+        self.remaining = self.remaining.saturating_sub(1);
+        self.target + self.slope * self.remaining as f32
+    }
+
     /// Hands out the next `frames` frames into `output`, left then right. Paused or
     /// refused, the output falls to silence over a millisecond, and rises again.
     pub fn render(&mut self, frames: usize) {
+        self.mix(frames);
+        if self.target != 1.0 || self.remaining != 0 {
+            for f in 0..frames {
+                let gain = self.gain();
+                self.output[f] *= gain;
+                self.output[frames + f] *= gain;
+            }
+        }
+    }
+
+    fn mix(&mut self, frames: usize) {
         self.output.resize(frames * 2, 0.0);
         self.skip.1 = SKIP;
         let s = stretch(self.rate) as usize;
@@ -309,6 +356,10 @@ impl Player {
     /// Renders `frames` stereo frames into interleaved `[L0, R0, L1, R1, ...]` order.
     pub fn render_interleaved(&mut self, frames: usize, out_interleaved: &mut Vec<f32>) {
         self.render(frames);
+        self.interleave(frames, out_interleaved);
+    }
+
+    fn interleave(&self, frames: usize, out_interleaved: &mut Vec<f32>) {
         out_interleaved.clear();
         out_interleaved.reserve(frames * 2);
         for f in 0..frames {

@@ -54,7 +54,7 @@ export function scratchEngine(root) {
   // checkout of its own, at one commit, and the first goes when its directory does.
   const engine = join(root, 'checkout'), within = scratches.find(dir => root.startsWith(`${dir}/`)), template = within ? join(within, 'engine-made-once') : engine;
   if (!existsSync(template)) {
-    for (const file of ['game/Cargo.toml', 'game/Cargo.lock', 'rust-toolchain.toml', 'package.json', 'bun.lock', 'game/GUIDE.md', 'game/web/bun-pin.mjs', 'game/dev/game.mjs', 'game/dev/tool.mjs', 'game/dev/inspect.mjs', 'game/dev/ship.mjs', 'game/dev/line.mjs', 'game/dev/new.mjs', 'game/scripts/architectures', ...filesOf(ENGINE, 'game/starter')]) {
+    for (const file of ['game/Cargo.toml', 'game/Cargo.lock', 'rust-toolchain.toml', 'package.json', 'bun.lock', 'game/GUIDE.md', 'game/web/bun-pin.mjs', 'game/dev/game.mjs', 'game/dev/tool.mjs', 'game/dev/inspect.mjs', 'game/dev/ship.mjs', 'game/dev/line.mjs', 'game/dev/new.mjs', 'game/scripts/architectures', 'game/scripts/artifact.mjs', ...filesOf(ENGINE, 'game/starter')]) {
       mkdirSync(dirname(join(template, file)), { recursive: true });
       cpSync(join(ENGINE, file), join(template, file));
     }

@@ -296,7 +296,7 @@ component App
         );
     }
 
-    #[cfg(exact_scene_admission)]
+    #[cfg(all(exact_scene_admission, exact_dynamic_colours))]
     #[test]
     fn color_scheme_scope_overrides_host_theme_for_material_fallback_and_dynamic_scope_changes() {
         let src = r##"

@@ -107,20 +107,28 @@ fn pixel_clear_prepasses_split_by_a_rewritten_read_keep_the_scene_depth() {
 }
 
 #[test]
-fn pixel_clear_wgsl_comments_do_not_disable_multisampling() {
-    for (coverage, msaa) in [
-        ("", true),
-        ("// never discard\n", true),
+fn pixel_clear_prepass_requires_matching_face_coverage() {
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    for (coverage, front, msaa, center) in [
+        ("", [false, false], true, RED),
+        ("", [true, true], true, BLUE),
+        ("", [true, false], false, RED),
+        ("", [false, true], false, BLUE),
+        ("// never discard\n", [false; 2], true, RED),
         (
             "/* frag_depth /* nested */ discard sample_mask */ let πdiscard = 0u;",
+            [false; 2],
             true,
+            RED,
         ),
-        ("/* keep this */ discard;", false),
+        ("/* keep this */ discard;", [false; 2], false, BLUE),
     ] {
         let frame = lit_wall_coverage(
             SampleCount::Four,
             false,
             coverage,
+            front,
             |scene, prepass, encoded| {
                 vec![
                     prepass,
@@ -140,16 +148,17 @@ fn pixel_clear_wgsl_comments_do_not_disable_multisampling() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(scene.colors[0].resolve.is_some(), msaa, "{coverage:?}");
-        if let Some(mut gpu) = open("pixel_clear_wgsl_comments_do_not_disable_multisampling") {
+        assert_eq!(
+            scene.colors[0].resolve.is_some(),
+            msaa,
+            "{coverage:?} {front:?}"
+        );
+        if let Some(mut gpu) = open("pixel_clear_prepass_requires_matching_face_coverage") {
             attach(&mut gpu, 0, [64, 64]).unwrap();
             assert_eq!(
                 draw(&mut gpu, frame, 0).unwrap()[32 * 64 + 32],
-                if msaa {
-                    [255, 0, 0, 255]
-                } else {
-                    [0, 0, 255, 255]
-                }
+                center,
+                "{coverage:?} {front:?}"
             );
         }
     }
@@ -591,7 +600,7 @@ fn cascade_renderer(add: impl FnOnce(&mut Renderer)) -> (Renderer, Sim, View, [S
     });
     let mut renderer = Renderer::for_post(Capabilities::default(), 1, 1);
     add(&mut renderer);
-    renderer.add(LitWall(None, false, ""));
+    renderer.add(LitWall::default());
     renderer.msaa(SampleCount::Four);
     let scene = PassTarget::Linear("post.scene", size);
     let passes = [

@@ -23,9 +23,15 @@ fn a_row_with_no_unit_is_held_only_where_it_is_selected() {
         seeded.family(ROWS)
     );
     let refused = refusals("state", &seeded);
-    for row in ["content_visibility", "contain_intrinsic_height"] {
+    let rows = [
+        "content_visibility",
+        "contain_intrinsic_height",
+        "user_select",
+        "outline_style",
+    ];
+    for row in rows {
         let held = format!("state holds exact_core_plan::support::unread::{row} ");
         assert!(refused.iter().any(|r| r.starts_with(&held)), "{refused:#?}");
     }
-    assert_eq!(refused.len(), 2, "{refused:#?}");
+    assert_eq!(refused.len(), rows.len(), "{refused:#?}");
 }

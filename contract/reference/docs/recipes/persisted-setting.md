@@ -48,6 +48,25 @@ Run it with `exact test` (hostless, one fresh session per test). To drive it
 interactively in a session, run `exact open /`, `exact press tip-20`, and
 `exact show` (or `exact open web /` / `exact open ios /` against a host).
 
+### Sharing browser settings across publications
+
+List the root settings that need stable keys in `app.json`. Two same-origin apps can share them by declaring the same namespace, version and slot names. Omit `namespace` to use the app's own ID.
+
+```json
+{
+  "web_settings": {
+    "namespace": "org.example.editor",
+    "version": 1,
+    "slots": {
+      "maximum": { "from": [{ "key": "editor:renderScale", "path": ["max"] }] },
+      "factor": { "from": [{ "key": "editor:renderScale", "path": ["factor"] }] }
+    }
+  }
+}
+```
+
+Declare `state maximum = 1 persist` and `state factor = 1 persist` in the root component. An old JSON value `{"max":1,"factor":0.75}` initializes each setting independently. The slot's type checks each imported value. Omit the path to import a whole value, or use an empty slot declaration to start from its Contract initializer. The first valid import is kept separately from explicit choices, so a stale page or a later import cannot replace a user's choice for an unchanged slot. A version change starts new keys.
+
 What to know:
 
 - **The first frame.** A kept value of the state's type replaces the declared one.

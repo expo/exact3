@@ -162,7 +162,8 @@ impl MusicBridge {
         mut make_queue: impl FnMut(usize) -> exact_game_music::StreamQueue,
         out_clamped: &mut Vec<f32>,
     ) -> u64 {
-        player.render_interleaved(frames, &mut self.scratch_sfx);
+        player.mix(frames);
+        player.interleave(frames, &mut self.scratch_sfx);
         let needed = frames * 2;
         if self.music_head > 0 && self.music_head >= self.music_fifo.len() {
             self.music_fifo.clear();
@@ -182,6 +183,11 @@ impl MusicBridge {
             self.master_gain,
             out_clamped,
         );
+        for frame in out_clamped.chunks_exact_mut(2) {
+            let gain = player.gain();
+            frame[0] *= gain;
+            frame[1] *= gain;
+        }
         self.music_head += needed;
         if self.music_head >= self.music_fifo.len() {
             self.music_fifo.clear();

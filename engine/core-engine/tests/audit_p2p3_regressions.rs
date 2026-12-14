@@ -240,7 +240,9 @@ component App
       if failed(save)
         text "Error!" testId="err"
 "#;
-    let plan = contract::compile(src).unwrap();
+    let mut plan = contract::compile(src).unwrap();
+    let spare = plan.strings.len();
+    plan.strings.push("spare");
     let mut engine = CoreEngine::new(&plan, 4, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let r0 = engine.take_revision().unwrap().unwrap();
@@ -252,6 +254,21 @@ component App
     let work = engine.take_work();
     assert_eq!(work.len(), 1);
     let cap = &work[0].capability;
+    // The pending send still names its source in the session's string table.
+    let mut edited = plan.clone();
+    let old = plan.sources[0].name;
+    edited.strings.set(spare, plan.str(old));
+    edited.strings.set(old.0 as usize, "spare");
+    edited.sources[0].name = exact_plan::StrId(spare as u32);
+    let mut reader = exact_plan::bytes::Reader::new(&plan.code);
+    while !reader.is_empty() {
+        let pc = reader.position();
+        let (op, _) = exact_core_eval::instruction(&mut reader).unwrap();
+        if op == exact_plan::Opcode::Send {
+            edited.code.to_mut()[pc + 5..pc + 9].copy_from_slice(&(spare as u32).to_le_bytes());
+        }
+    }
+    engine.replace_design_plan(&edited.encode()).unwrap();
     let before = engine.canonical(Default::default()).bytes;
     assert_eq!(
         engine.deliver(
@@ -604,8 +621,7 @@ fn dynamic_popover_toggle_invalidates_and_recomputes_paint_order() {
 
 #[cfg(exact_native)]
 #[test]
-fn back_guard_does_not_fire_from_covered_route_and_native_request_close_ignores_stale_commands() {
-    // 1. Back guard on covered `/` route must NOT fire when popping `/detail`.
+fn back_guard_does_not_fire_from_covered_route() {
     let back_src = r#"routes nav
   home "/"
     detail "/detail"
@@ -659,15 +675,250 @@ component App
         engine.slot_by_name("homeGuardRan"),
         Some(&exact_plan::Value::Number(0.0))
     );
+}
 
-    // 2. RequestClose must not fail when an unrelated prior turn left a command in state.commands,
-    //    and a Cancel handler calling showModal(...) must record allowed = 0.
+#[cfg(exact_native)]
+#[test]
+fn named_height_targets_use_their_current_vertical_anchor() {
+    let plan = contract::compile(r#"component App
+  state topEdge = false
+  action switchEdge
+    topEdge = !topEdge
+  action released(height: number, velocity: number)
+    topEdge = true
+  view
+    column height=240
+      button "Switch edge" testId="switch" press=switchEdge
+      column testId="sheet" id="sheet" position="absolute" bottom=0 top=(topEdge ? "60px" : "auto") height=180 box-sizing="border-box"
+        column heightDragFor="sheet" heightrelease=released
+      column testId="plain" position="absolute" bottom=0 height=80
+"#).unwrap();
+    let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let first = engine.take_revision().unwrap().unwrap();
+    scene.apply(&first).unwrap();
+    ack(&mut engine, &first);
+    let sheet = find_node(&mut engine, "sheet");
+    let plain = find_node(&mut engine, "plain");
+    let flag = exact_scene::flag::HEIGHTDRAGPINNEDBOTTOM;
+    assert_ne!(scene.item(sheet).unwrap().node.flags & flag, 0);
+    assert_eq!(scene.item(plain).unwrap().node.flags & flag, 0);
+    let before = scene.item(sheet).unwrap().node.y;
+    let switch = find_node(&mut engine, "switch");
+    assert_eq!(engine.post(Event::Press { node: switch }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    scene
+        .apply(&engine.take_revision().unwrap().unwrap())
+        .unwrap();
+    let after = &scene.item(sheet).unwrap().node;
+    assert_eq!(after.y, before);
+    assert_eq!(after.flags & flag, 0);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn named_height_releases_require_one_eligible_mounted_ancestor() {
+    let plan = contract::compile(
+        r#"component App
+  state count = 0
+  state name = "tôle"
+  action released(height: number, speed: number)
+    count = count + height + speed
+  action rename
+    name = "closed"
+  view
+    column
+      button "Rename" testId="rename" press=rename
+      column id="tôle" height=180 box-sizing="border-box"
+        column testId="first" heightDragFor=name heightrelease=released
+      column id="tôle" height=180 box-sizing="border-box"
+        column testId="second" heightDragFor=name heightrelease=released
+        column id="tôle" height=180 box-sizing="border-box"
+          column testId="ambiguous" heightDragFor=name heightrelease=released
+      column id="wrong-box" height=180 box-sizing="content-box"
+        column testId="content" heightDragFor="wrong-box" heightrelease=released
+      column id="sheet" height=180 box-sizing="border-box"
+        column display="none"
+          column testId="hidden" heightDragFor="sheet" heightrelease=released
+        column inert=true
+          column testId="inert" heightDragFor="sheet" heightrelease=released
+        column disabled=true
+          column testId="disabled" heightDragFor="sheet" heightrelease=released
+      column id="relative" height="50%" box-sizing="border-box"
+        column testId="percent" heightDragFor="relative" heightrelease=released
+      column testId="orphan" heightDragFor=name heightrelease=released
+      column id="itself" testId="self" height=180 box-sizing="border-box" heightDragFor="itself" heightrelease=released
+      column testId="same-node" height=180 gesture="height-drag(min=0,max=300,detents=0 180)" heightrelease=released
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        1,
+        HostInputs {
+            column: exact_core_plan::StyleColumn::Ios,
+            ..host(VIEWPORT)
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let revision = engine.take_revision().unwrap().unwrap();
+    let mut snap = Snapshot::default();
+    snap.apply(&revision).unwrap();
+    ack(&mut engine, &revision);
+    let release = |engine: &mut CoreEngine, handle: &str| {
+        let node = find_node(engine, handle);
+        let target = exact_scene::Target::new(
+            snap.header.revision,
+            node,
+            snap.item(node).unwrap().node.generation,
+        );
+        assert_eq!(
+            engine.post(Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::HeightRelease,
+                request: 0,
+                value: "215,-15".into(),
+            }),
+            Verdict::Queued
+        );
+        engine.run()
+    };
+    for handle in [
+        "orphan",
+        "ambiguous",
+        "self",
+        "content",
+        "percent",
+        "disabled",
+        "hidden",
+        "inert",
+    ] {
+        assert_eq!(release(&mut engine, handle), Verdict::Dropped, "{handle}");
+    }
+    for handle in ["first", "second", "same-node"] {
+        assert_eq!(release(&mut engine, handle), Verdict::Accepted, "{handle}");
+    }
+    let rename = find_node(&mut engine, "rename");
+    assert_eq!(engine.post(Event::Press { node: rename }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(release(&mut engine, "first"), Verdict::Dropped);
+    assert_eq!(
+        engine.slot_by_name("count"),
+        Some(&exact_plan::Value::Number(600.))
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_scale_tracks_state_and_releases_the_compositor_at_identity() {
+    let plan = contract::compile(
+        r#"component App
+  state zoom = 2
+  action hide
+    zoom = 0
+  action reset
+    zoom = 1
+  view
+    column
+      column testId="plain" scale=zoom width=80 height=40
+        text "Scaled"
+      column testId="shift" scale=zoom translate="10px 5px" touch-action="pan-y" width=80 height=40
+        text "Shifted"
+      column testId="gesture" scale=zoom gesture="detents(translate, 0, 200)"
+        text "Handle"
+      button "Hide" testId="hide" press=hide
+      button "Reset" testId="reset" press=reset
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    let rev = engine.take_revision().unwrap().unwrap();
+    snap.apply(&rev).unwrap();
+    ack(&mut engine, &rev);
+    let node = find_node(&mut engine, "plain");
+    let shifted = find_node(&mut engine, "shift");
+    let gesture = find_node(&mut engine, "gesture");
+    let check = |snap: &Snapshot, scale: f32| {
+        assert_eq!(
+            snap.row::<exact_scene::Transform>(node)
+                .map(|(row, _)| row.scale),
+            (scale != 1.0).then_some(scale)
+        );
+        let (row, _) = snap.row::<exact_scene::Transform>(shifted).unwrap();
+        assert_eq!((row.scale, row.tx, row.ty), (scale, 10.0, 5.0));
+        assert_eq!(row.touch_action, 3);
+        assert!(snap.row::<exact_scene::Transform>(gesture).is_none());
+        assert_eq!(
+            snap.row::<exact_scene::Gesture>(gesture).unwrap().0.scale,
+            scale
+        );
+    };
+    check(&snap, 2.0);
+    for (button, scale) in [("hide", 0.0), ("reset", 1.0)] {
+        let button = find_node(&mut engine, button);
+        assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let rev = engine.take_revision().unwrap().unwrap();
+        snap.apply(&rev).unwrap();
+        ack(&mut engine, &rev);
+        check(&snap, scale);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_gestures_are_published_from_dataset_keys_even_after_matching_values() {
+    let plan = contract::compile(
+        r#"component App
+  state show = true
+  view
+    column
+      column testId="literal" data-a="exact-gesture" gesture="detents(translate, 0, 300)"
+        text "First"
+      column testId="computed" data-a=(show ? "exact-gesture" : "none") gesture="detents(translate, 0, 200)"
+        text "Second"
+      column testId="plain" data-a="\"exact-gesture\":\"detents(translate, 0, 100)\""
+        text "Third"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    snap.apply(&engine.take_revision().unwrap().unwrap())
+        .unwrap();
+    let specs = ["literal", "computed", "plain"].map(|id| {
+        snap.row::<exact_scene::Gesture>(find_node(&mut engine, id))
+            .map(|(_, text)| text.as_str())
+    });
+    assert_eq!(
+        specs,
+        [
+            Some("detents(translate, 0, 300)"),
+            Some("detents(translate, 0, 200)"),
+            None
+        ]
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_request_close_preserves_prior_commands_and_cancel_haptics() {
     let dlg_src = r#"component App
   state closedCount = 0
   action focusLater
     focus("field")
+    haptic("selection")
   action allowCancel
     closedCount = closedCount + 1
+    haptic("success")
+  action preventCancel
+    preventDefault()
+    haptic("warning")
   action modalCancel
     showModal("confirm")
   view
@@ -676,6 +927,8 @@ component App
       button "Focus" press=focusLater testId="focus" height=32
       dialog id="plain" cancel=allowCancel testId="plain-dlg"
         text "Plain"
+      dialog id="prevented" cancel=preventCancel testId="prevented-dlg"
+        text "Prevented"
       dialog id="guarded" cancel=modalCancel testId="guarded-dlg"
         text "Guarded"
       dialog id="confirm"
@@ -690,7 +943,7 @@ component App
     snap.apply(&r0).unwrap();
     ack(&mut dlg_engine, &r0);
 
-    // Enqueue an undrained command (`focus("field")`) on a prior turn.
+    // Leave both commands from the prior turn queued through all three requests.
     let focus_btn = find_node(&mut dlg_engine, "focus");
     assert_eq!(
         dlg_engine.post(Event::Press { node: focus_btn }),
@@ -702,46 +955,44 @@ component App
         ack(&mut dlg_engine, &r);
     }
 
-    // RequestClose on `plain-dlg` must still succeed (`allowed = 1`) despite stale prior `focus`.
-    let plain_dlg = find_node(&mut dlg_engine, "plain-dlg");
-    let plain_gen = snap.item(plain_dlg).unwrap().node.generation;
-    let target = exact_scene::Target::new(snap.header.revision, plain_dlg, plain_gen);
-    assert_eq!(
-        dlg_engine.post(Event::Native {
-            target,
-            kind: exact_scene::NativeEvent::RequestClose,
-            request: 1,
-            value: String::new(),
-        }),
-        Verdict::Queued
-    );
-    assert_eq!(dlg_engine.run(), Verdict::Accepted);
-    assert_eq!(dlg_engine.native_decision().allowed, 1);
+    for (request, id, allowed) in [
+        (1, "plain-dlg", 1),
+        (2, "prevented-dlg", 0),
+        (3, "guarded-dlg", 0),
+    ] {
+        let node = find_node(&mut dlg_engine, id);
+        let generation = snap.item(node).unwrap().node.generation;
+        let target = exact_scene::Target::new(snap.header.revision, node, generation);
+        assert_eq!(
+            dlg_engine.post(Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::RequestClose,
+                request,
+                value: String::new(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(dlg_engine.run(), Verdict::Accepted);
+        let decision = dlg_engine.native_decision();
+        assert_eq!(
+            (decision.request, decision.allowed),
+            (request, allowed),
+            "{id}"
+        );
+    }
     assert_eq!(
         dlg_engine.slot_by_name("closedCount"),
         Some(&exact_plan::Value::Number(1.0))
     );
 
-    // RequestClose whose Cancel handler invokes `showModal("confirm")` must report `allowed = 0`
-    // even though `deliver_action` already drained `showModal` into `view.dialogs.pending_ids`.
-    let guarded_dlg = find_node(&mut dlg_engine, "guarded-dlg");
-    let guarded_gen = snap.item(guarded_dlg).unwrap().node.generation;
-    let g_target = exact_scene::Target::new(snap.header.revision, guarded_dlg, guarded_gen);
-    assert_eq!(
-        dlg_engine.post(Event::Native {
-            target: g_target,
-            kind: exact_scene::NativeEvent::RequestClose,
-            request: 2,
-            value: String::new(),
-        }),
-        Verdict::Queued
-    );
-    assert_eq!(dlg_engine.run(), Verdict::Accepted);
-    assert_eq!(
-        dlg_engine.native_decision().allowed,
-        0,
-        "Cancel invoking showModal(...) must deny RequestClose (allowed == 0)"
-    );
+    let mut cues = Vec::new();
+    dlg_engine.take_haptics(|code| cues.push(exact_plan::HAPTIC_KINDS[usize::from(code)]));
+    assert_eq!(cues, ["selection", "success", "warning"]);
+    dlg_engine.take_haptics(|_| panic!("duplicate cue"));
+    assert!(matches!(
+        dlg_engine.drain_terminal_commands().as_slice(),
+        [(name, _)] if name == "focus"
+    ));
 }
 
 #[test]
@@ -785,5 +1036,170 @@ fn replace_design_plan_refusal_and_resize_refusal_preserve_live_state() {
         assert!(engine.replace_design_plan(&bad).is_err());
         let same = contract::compile(src).unwrap().encode();
         assert!(engine.replace_design_plan(&same).is_ok());
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
+    use exact_scene::{NativeEvent, Target, Transform};
+    let plan = contract::compile(
+        r#"component App:
+  state dx = 0
+  state dy = 0
+  state speed = 0
+  state cancelled = 0
+  action restore:
+    cancelled = cancelled + 1
+  action move(x: number, y: number):
+    dx = dx + x
+    dy = dy + y
+  action lift(x: number, y: number):
+    speed = x - y
+  view:
+    column:
+      view testId="drag" pan=move panrelease=lift pancancel=restore touch-action="pan-y" height=50
+      view testId="free" pan=move height=50
+      view testId="blocked" pan=move inert=true height=50
+      view testId="scroll" touch-action="pan-x" height=50
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        1,
+        HostInputs {
+            column: exact_core_plan::StyleColumn::Ios,
+            ..host(VIEWPORT)
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let revision = engine.take_revision().unwrap().unwrap();
+    let mut snap = Snapshot::default();
+    snap.apply(&revision).unwrap();
+    ack(&mut engine, &revision);
+    let [drag, free, blocked, scroll] =
+        ["drag", "free", "blocked", "scroll"].map(|id| find_node(&mut engine, id));
+    let policy = |id| snap.row::<Transform>(id).unwrap().0.touch_action;
+    assert_eq!(
+        [policy(drag), policy(free), policy(scroll)],
+        [3 | 4 | 8 | 16, 4, 2]
+    );
+    let pan = NativeEvent::named("pan").unwrap();
+    let mut send = |node, kind, value: &str| {
+        let target = Target::new(
+            snap.header.revision,
+            node,
+            snap.item(node).unwrap().node.generation,
+        );
+        let posted = engine.post(Event::Native {
+            target,
+            kind,
+            request: 0,
+            value: value.into(),
+        });
+        if posted == Verdict::Queued {
+            engine.run()
+        } else {
+            posted
+        }
+    };
+    assert_eq!(send(drag, pan, "-11.25,3"), Verdict::Accepted);
+    assert_eq!(send(drag, pan, "3.5,-1"), Verdict::Accepted);
+    assert_eq!(
+        send(drag, NativeEvent::PanRelease, "678.5,-11"),
+        Verdict::Accepted
+    );
+    assert_eq!(send(drag, NativeEvent::PanCancel, ""), Verdict::Accepted);
+    assert_eq!(
+        send(drag, NativeEvent::PanCancel, "0,0"),
+        Verdict::AppRefused
+    );
+    assert_eq!(send(free, NativeEvent::PanCancel, ""), Verdict::Dropped);
+    assert_eq!(send(free, NativeEvent::PanRelease, "1,2"), Verdict::Dropped);
+    assert_eq!(send(scroll, pan, "1,2"), Verdict::Dropped);
+    assert_eq!(send(blocked, pan, "1,2"), Verdict::Dropped);
+    for invalid in ["1", "1,2,3", "NaN,0", "0,inf", "1e40,0", "0,-1e40"] {
+        assert_eq!(send(drag, pan, invalid), Verdict::AppRefused, "{invalid}");
+    }
+    for (slot, expected) in [
+        ("dx", -7.75),
+        ("dy", 2.),
+        ("speed", 689.5),
+        ("cancelled", 1.),
+    ] {
+        assert_eq!(
+            engine.slot_by_name(slot),
+            Some(&exact_plan::Value::Number(expected))
+        );
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn disabled_back_keeps_the_editor_until_its_own_control_is_enabled() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail"
+component App:
+  state editing = true
+  state hits = 0
+  action leave:
+    nav = back(nav)
+  action shared:
+    hits = hits + 1
+  action done:
+    editing = false
+  view:
+    main navigationBack="back":
+      button id="back" press=shared:
+        text "Shared"
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          if entry.name == "home":
+            text "Home"
+          if entry.name == "detail":
+            header:
+              button id="back" press=leave disabled=editing:
+                text "Back"
+              text "Details" role="heading" aria-level=2
+              button press=done testId="done":
+                text "Done"
+"#;
+    let without_shared = source.replace(
+        "      button id=\"back\" press=shared:\n        text \"Shared\"\n",
+        "",
+    );
+    assert_ne!(source, without_shared);
+    for (attached, contract) in [(false, source), (true, without_shared.as_str())] {
+        let plan = contract::compile(contract).unwrap();
+        let mut engine = CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();
+        if attached {
+            engine.attach_app(exact_core_engine::ExactApp::new(plan), true, || {});
+        } else {
+            engine.select_back_guards().unwrap();
+        }
+        engine.open("/detail").unwrap();
+        let initial = engine.take_revision().unwrap().unwrap();
+        assert!(initial.entries.iter().any(|e| e.back_guarded()));
+        ack(&mut engine, &initial);
+        assert!(engine.back_top_is_guarded());
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Dropped);
+        assert_eq!(engine.url(), "/detail");
+        assert_eq!(
+            engine.slot_by_name("hits"),
+            Some(&exact_plan::Value::Number(0.))
+        );
+        assert!(engine.take_revision().unwrap().is_none());
+        let node = find_node(&mut engine, "done");
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let updated = engine.take_revision().unwrap().unwrap();
+        ack(&mut engine, &updated);
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(engine.url(), "/");
     }
 }

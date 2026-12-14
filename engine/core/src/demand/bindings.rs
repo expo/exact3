@@ -228,7 +228,13 @@ impl DependencyOrder {
         self.successors[source].push(body);
         self.needed[body] += 1;
     }
-    pub fn finish(mut self) -> Option<Vec<usize>> {
+    pub fn finish(self) -> Option<Vec<usize>> {
+        let count = self.needed.len();
+        let ready = self.resolvable();
+        (ready.len() == count).then_some(ready)
+    }
+    /// Bodies in dependency order, excluding cycles and their dependents.
+    pub fn resolvable(mut self) -> Vec<usize> {
         let mut ready: Vec<_> = self
             .needed
             .iter()
@@ -245,7 +251,7 @@ impl DependencyOrder {
             }
             at += 1;
         }
-        (ready.len() == self.needed.len()).then_some(ready)
+        ready
     }
 }
 

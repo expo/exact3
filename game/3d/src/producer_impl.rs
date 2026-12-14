@@ -172,16 +172,21 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some(glows) = &self.glows {
             glows.register(r);
         }
-        if let Some((mut models, mut hooks)) = self.models.take() {
+        if let Some((mut models, hooks)) = self.models.take() {
             r.shader_part(2, &[]);
             if self.mip_grad_scale != 1.0 {
                 r.shader_part(14, &[1]);
             }
-            (hooks.register)(&mut models, self, r, &mut hooks);
+            (hooks.register)(&mut models, self, r);
             self.models = Some((models, hooks));
         }
         let initial = self.lights();
+        if let Some(bounce) = &mut self.bounce {
+            bounce.register(r, &mut self.light, &initial);
+        }
         if let Some((mut effects, hooks)) = self.effects.take() {
+            use crate::SurfacePattern::{TimberX, TimberY, TimberZ};
+            effects.timber = self.materials.iter().any(|(m, _)| matches!(m.pattern, TimberX | TimberY | TimberZ));
             (hooks.register)(&mut effects, r, &mut self.light, &initial);
             self.effects = Some((effects, hooks));
         }
@@ -206,17 +211,17 @@ impl $($generic)* Producer for Solids<$mode> {
             !self.shapes.is_empty() || self.models.is_some(),
             "a `Solids` producer has no shape: give it one (`Solids::shape`) before it is added"
         );
-        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
-        for (shape, _) in &self.shapes {
-            shape.bytes(&mut vertices);
-            indices.extend(&shape.indices);
-        }
-        // Then every shape's triangles again, each turned the other way, for
-        // mirrored owners.
+        let forward: usize = self.shapes.iter().map(|(shape, _)| shape.indices.len()).sum();
+        let (mut vertices, mut indices) = (Vec::new(), Vec::with_capacity(2 * forward));
         for (shape, held) in &mut self.shapes {
-            held.reversed = indices.len() as u32;
-            let reversed = shape.indices.chunks(3).flat_map(|t| [t[0], t[2], t[1]]);
-            indices.extend(reversed.collect::<Vec<_>>());
+            held.reversed = forward as u32 + held.first_index;
+            shape.bytes(&mut vertices);
+            indices.extend_from_slice(&shape.indices);
+        }
+        // Mirrored owners draw the same ranges in a second, reversed copy.
+        indices.extend_from_within(..);
+        for triangle in indices[forward..].as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
         }
         if vertices.is_empty() {
             vertices.resize(28, 0);
@@ -226,9 +231,8 @@ impl $($generic)* Producer for Solids<$mode> {
         let corners = [-1.0f32, -1.0, 3.0, -1.0, -1.0, 3.0];
         let corners = corners.iter().flat_map(|f| f.to_le_bytes()).collect();
         let triangle = r.geometry(&[VertexFormat::Float32x2], corners, None);
-        let classes = self.materials.iter().fold(0, |c, (m, _)| c | 1 << class(m));
         assert!(
-            self.panes.is_some() || classes >> BLENDED == 0,
+            self.panes.is_some() || !self.materials.iter().any(|(m, _)| m.alpha == AlphaMode::Blended),
             "a material is blended and the producer draws no panes: tell it it does \
              (`Solids::panes`) before it is added"
         );
@@ -265,7 +269,6 @@ impl $($generic)* Producer for Solids<$mode> {
             solids,
             triangle,
             rule,
-            classes,
         });
     }
 
@@ -343,6 +346,9 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some((cloud_shadow, hooks)) = &mut self.cloud_shadow {
             (hooks.sync)(cloud_shadow, changes, out);
         }
+        if let Some(bounce) = &mut self.bounce {
+            bounce.sync(changes, out);
+        }
         let initial = self.lights();
         let light = *self.light.get_or_insert_with(|| out.payload(&initial));
         assert_eq!(
@@ -419,9 +425,10 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some((models, hooks)) = &self.models {
             (hooks.draw)(models, self, role, pass, [sun, lit]);
         }
-        let classes = (0..SKY).filter(|class| drawn.classes >> (class & !MIRRORED) & 1 != 0);
-        let all = classes.flat_map(|class| (0..self.shapes.len()).map(move |shape| (class, shape)));
-        self.batches((role, pass), [sun, lit], 0, all);
+        let occupied = pass.sort_key_prefixes()
+            .take_while(|key| u64::from(*key >> 24) < SKY)
+            .map(|key| (u64::from(key >> 24), (key & SHAPE) as usize));
+        self.batches((role, pass), [sun, lit], 0, occupied);
         if colour && self.draw_sky {
             let sky = Batch::new(drawn.sky, drawn.triangle);
             pass.draw(sky.keys(SKY << 56..(SKY + 1) << 56));

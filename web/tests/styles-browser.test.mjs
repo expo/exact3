@@ -7,6 +7,9 @@
 // web/tests/styles-chrome.json, which the blocking slice holds the build to.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { decodePng } from '../../tools/browser/png.mjs';
+import { fixtureReady } from './support/browser.mjs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { publicationStyle, styleDifferences } from './support/publication-style.mjs';
@@ -114,7 +117,7 @@ async function compare(cases, mutate, publicationStyle, styleDifferences) {
     if (/^grid_(template|auto|column|row)/.test(c.style)) {
       e.style.display = 'grid'; e.style.width = '200px'; e.style.height = '100px';
     }
-    if (c.style === 'pointer_events') { e.style.width = '80px'; e.style.height = '60px'; }
+    if (c.style === 'pointer_events' || c.style === 'clip_path') { e.style.width = '80px'; e.style.height = '60px'; }
     if (c.style === 'scroll_snap_type' || c.style === 'scroll_snap_align') {
       e.innerHTML = ''; e.style.width = '120px'; e.style.height = '60px'; e.style.overflow = 'scroll'; e.style.display = 'block'; e.style.flexShrink = '0';
       const track = document.createElement('div'); track.style.cssText = 'display:flex;width:600px;height:300px';
@@ -156,6 +159,16 @@ async function compare(cases, mutate, publicationStyle, styleDifferences) {
     if (c.style === 'pointer_events') {
       const b = e.getBoundingClientRect(); out.hit = e.contains(document.elementFromPoint(b.x + 5, b.y + 5));
     }
+    if (c.style === 'clip_path') {
+      out.hits = [];
+      for (const width of [80, 160]) {
+        e.style.width = width + 'px';
+        const box = e.getBoundingClientRect();
+        for (const [x, y] of [[2, 2], [0.25 * width, 15], [0.5 * width, 30], [width - 2, 58]]) {
+          out.hits.push(e.contains(document.elementFromPoint(box.x + x, box.y + y)));
+        }
+      }
+    }
     if (c.style.startsWith('scroll_snap_')) { e.scrollTo(173, 117); await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); out.scroll = [e.scrollLeft, e.scrollTop]; }
     return out;
   };
@@ -167,6 +180,7 @@ async function compare(cases, mutate, publicationStyle, styleDifferences) {
       const snapshots = [];
       for (const side of ['generated', 'reference']) {
         const e = original.cloneNode(true);
+        if (side === 'reference') e.removeAttribute('class');
         const style = side === 'generated' ? (mutate[c.testid] ?? c.generated) : c.reference;
         e.setAttribute('style', mode === 'set' ? style : c.base);
         const holder = box(e, c, mode === 'inherited' ? style : '');
@@ -210,7 +224,7 @@ test('every printed style row matches a literal reference rule in Chrome', async
   console.info(`styles: ${data.cases.length} cases over ${new Set(data.cases.map(c => c.style)).size} rows; ${compared.length} compared, ` +
     `${Object.keys(differs).length} differ, ${refused.length} refused, ${data.cases.length - compared.length - refused.length} unauthorable, ` +
     `${data.unprinted.length} rows not printed; ${version}`);
-  const uncovered = [...new Set(data.cases.map(c => c.style))].filter(style => compared.filter(c => c.style === style && !c.absent).length < (style === 'outline_style' ? 1 : 2));
+  const uncovered = [...new Set(data.cases.map(c => c.style))].filter(style => compared.filter(c => c.style === style && !c.absent).length < 2);
   const failures = [...uncovered.map(r => `${r}: fewer than two accepted values`), ...refused.map(c => `${c.key}: refused: ${c.refused}`), ...Object.entries(differs).map(([k, d]) => `${k}: ${d.join('; ')}`)];
   expect(failures, failures.join('\n')).toEqual([]);
   if (process.env.EXACT_STYLES_RECORD === '1') {
@@ -226,7 +240,7 @@ test('every style row the web does not print says why', () => {
   expect(data.unprinted.length + new Set(data.cases.map(c => c.style)).size).toBeGreaterThan(200);
 });
 
-test('all seven retained style mutations differ in Chrome', async () => {
+test('all retained style mutations differ in Chrome', async () => {
   const mutate = {}, seeded = {};
   for (const s of data.seeds) {
     const c = data.cases.find(c => c.key === s.key);
@@ -263,3 +277,63 @@ test('every SVG paint and geometry probe changes pixels across accepted values',
 });
 
 import './shadow-browser.test.mjs';
+import './keyframes-browser.test.mjs';
+
+test('SVG pattern tiles stay aligned through pan, zoom and resize', async () => {
+  const fixture = Bun.spawn(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web',
+    '--test', 'dimensions', 'svg_pattern_lengths_reach_the_tile_attributes'], {
+    cwd: root, env: {...process.env, EXACT_DIMENSION_SHEET: temp}, stdout: 'inherit', stderr: 'inherit',
+  });
+  expect(await fixture.exited).toBe(0);
+  for (const mode of ['release', 'development']) {
+    const url = pathToFileURL(resolve(temp, 'pattern-' + mode + '.html')).href;
+    const {targetId, sessionId} = await browser.page(url);
+    const call = (name, params) => browser.cdp.send(name, params, sessionId);
+    const evaluate = async expression => {
+      const result = await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+      if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    try {
+      const resize = width => call('Emulation.setDeviceMetricsOverride', {width, height: 240, deviceScaleFactor: 1, mobile: false});
+      const click = id => evaluate("document.querySelector('[data-testid=" + id + "]').click()");
+      await resize(480);
+      await fixtureReady({evaluate}, url, "document.readyState==='complete' && !!document.querySelector('pattern')");
+      await evaluate(`globalThis.sameTiles = (() => {
+        const svg = document.querySelector('svg'), original = [...svg.querySelectorAll('*')];
+        return () => {
+          const current = svg.querySelectorAll('*');
+          return current.length === original.length && original.every((node, i) => node === current[i]);
+        };
+      })()`);
+      async function pixels(origin, spacing, viewportWidth) {
+        await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+        const rect = await evaluate("document.querySelector('svg').getBoundingClientRect().toJSON()");
+        expect(rect.width).toBe(viewportWidth);
+        const image = await call('Page.captureScreenshot', {
+          format: 'png', clip: {x: rect.x, y: rect.y, width: 120, height: 48, scale: 1},
+        });
+        const {data, width} = decodePng(Buffer.from(image.data, 'base64'));
+        function stripe(x, y) {
+          return [1, 2, 3].flatMap(n => [0, 4].map(delta => data[4 * (width * y + x + n * spacing + delta)] > 200));
+        }
+        const marks = [true, false, true, false, true, false];
+        expect(stripe(origin + 3, origin + 3), mode + ' dots').toEqual(marks);
+        expect(stripe(origin, 35), mode + ' ruler').toEqual(marks);
+        expect(stripe(origin, 43), mode + ' row').toEqual(marks);
+        expect(await evaluate('sameTiles()')).toBe(true);
+      }
+      await pixels(0, 18, 480);
+      await click('pan');
+      await pixels(3, 18, 480);
+      await click('zoom');
+      await pixels(3, 24, 480);
+      await resize(320);
+      await pixels(3, 24, 320);
+      await click('back');
+      await pixels(-3, 24, 320);
+    } finally {
+      await browser.cdp.send('Target.closeTarget', {targetId});
+    }
+  }
+}, 120000);

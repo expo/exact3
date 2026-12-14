@@ -106,7 +106,9 @@ impl<'a> Names<'a> {
                 | Stmt::Assign { .. }
                 | Stmt::Command { .. }
                 | Stmt::Send { .. }
-                | Stmt::Refresh { .. } => {}
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
             }
         }
     }

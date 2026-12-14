@@ -35,13 +35,16 @@ Set `EXACT_WPT_BROWSER` to the headless browser executable (a relative path is
 read from the workspace root) and have Bun on `PATH` to replay the harness. The
 replay serves the browser only the verified bytes, on loopback, and answers 404
 for any other path. It loads each admitted document at 800 by 600 CSS px and
-checks both viewport axes at every checker call. It then loads the converter's
-reading of the same document: the same elements, attributes, text and scripts,
-with each element's computed style as the converter handed it to the engine in
-its `style` attribute and no author sheet. For every node each checker call
+checks the window, root client and scroll dimensions at every checker call.
+It then loads the converter's reading of the document. This keeps the same
+elements, attributes, text and scripts. Each `style` attribute holds the
+computed style the converter handed to the engine, with no author sheet
+remaining. For every node each checker call
 visits, the browser must compute the same boxes, client and scroll sizes,
 display, padding and margins in both documents, and must use every declaration
-of the reading. A file that differs is refused as `browser reading differs`.
+of the reading. The width and height expectations must also agree, since a
+script can derive them from boxes outside the checker's visits. A file that
+differs is refused as `browser reading differs`.
 The browser runs sandboxed unless `CHROME_NO_SANDBOX=1` says the host cannot
 start one. [`browser.tsv`](browser.tsv) records, for each file the converter
 classifies, `pass` or `reading-differs`, the harness subtest count and the
@@ -62,14 +65,19 @@ refuse lost matches by name, and the ordinary replay names new matches.
 
 ## Admission
 
-- **Documents.** Standards-mode HTML with no parse errors. ASCII is admitted without an
+- **Documents.** Standards-mode HTML must parse without errors. A single
+  redundant `<body>` start tag is allowed if removing it yields an error-free
+  parse with the identical node tree and document mode. The converter uses
+  the original tree and the browser receives the original source.
+  ASCII is admitted without an
   encoding declaration. Non-ASCII bytes require UTF-8 with a BOM or a UTF-8
   `meta charset` in the head within the first 1,024 bytes. Other declarations and
   response headers are refused. The DOM is depth-checked before conversion.
 - **Elements.** The [HTML rendering rules](https://html.spec.whatwg.org/multipage/rendering.html#non-replaced-elements)
   supply block display for `html body div p section article main header footer aside nav hgroup search figure figcaption form`,
   headings `h1` through `h6` and `pre`,
-  inline display for `span a code`, a forced break for `br` in the text context below,
+  inline display for `span a code` and the unknown HTML elements `container item`,
+  a forced break for `br` in the inline contexts below,
   and no box for `head style script title meta link`.
   The body starts with 8 px margins, paragraphs with 1 em block margins, and figures
   with 1 em block and 40 px inline margins. The flow and section elements with HTML
@@ -78,9 +86,17 @@ refuse lost matches by name, and the ordinary replay names new matches.
   relative sizes and margins. Preformatted blocks preserve whitespace and have
   1 em block margins. The default family on `pre` and `code` is monospace.
   The browser profile uses 16 px proportional and 13 px fixed defaults.
-  Monospace text and line-box metrics are refused. Lists with markers and
-  replaced elements are outside admission.
+  Monospace text and line-box metrics are refused. Lists with markers
+  are outside admission. Replaced elements with verified dimensions or
+  ratios use measured leaves. A matching `::before` rule stays in the browser
+  reading and generates no layout child on a replaced element.
   [HTML §15.3.3–15.3.7](https://html.spec.whatwg.org/multipage/rendering.html#flow-content)
+- **Replaced elements.** [The dimension reader](tests/replaced.rs) supplies
+  natural sizes and ratios for supported `img`, `canvas` and `svg` elements.
+  Two positive absolute SVG dimensions supply the ratio ahead of `viewBox`.
+  A `viewBox` alone supplies a ratio with no natural dimensions. The layout
+  solver resolves the used size from the available space and CSS constraints.
+  [SVG 2 §8.12](https://www.w3.org/TR/SVG2/coords.html#IntrinsicSizing)
 - **Attributes.** `id class style title data-*`, `dir=ltr|rtl`, and empty or English
   `lang` are admitted globally. `dir` supplies direction and bidi isolation.
   `html` allows the HTML namespace declaration, `a` allows `href`, and `body` allows
@@ -97,8 +113,17 @@ refuse lost matches by name, and the ordinary replay names new matches.
   [Selectors 4 §§6, 13, 15](https://www.w3.org/TR/selectors-4/#structural-pseudos)
   CSS whitespace is space, tab, LF, CR, or form feed. A rule supplies declarations
   only when its selector matches an element. Unmodelled selectors, applicable
-  declarations and inline declarations are refused by name. The cascade applies
+  declarations and inline declarations are refused by name. Before ranking
+  declarations, the converter discards a literal `left` or `right` on
+  `align-self` or its `-webkit-` alias. These keywords are valid on
+  `justify-self`. The pinned browser also discards `position: -webkit-sticky`,
+  so it cannot override `position: sticky` even with `!important`. It also
+  discards an invalid single-keyword `writing-mode`
+  declaration. Sideways modes, legacy SVG aliases, CSS-wide keywords and
+  unsupported scripted writes still cause a refusal. The cascade applies
   importance, inline precedence, specificity and source order.
+  [CSS Writing Modes 4 §3.1](https://www.w3.org/TR/css-writing-modes-4/#block-flow) ·
+  [CSS Align 3 §6](https://www.w3.org/TR/css-align-3/#self-alignment) ·
   [CSS Cascade 5 §5](https://www.w3.org/TR/css-cascade-5/#filtering)
 - **Properties.** [The declaration and value allowlist](tests/values.rs) covers
   horizontal sizing, box edges, display, positioning, floats, flex and grid,
@@ -108,9 +133,28 @@ refuse lost matches by name, and the ordinary replay names new matches.
   grid properties, with whitespace around the operators. Terms cancel in
   double precision before the result narrows. Calculations
   requiring a nonnegative range clamp or a zero percentage basis are refused.
+  For static width, height and logical size declarations, including their
+  minimum and maximum bounds, the converter follows pinned Chrome. It drops
+  `-moz-available` before the cascade and maps `-webkit-fill-available` to
+  `stretch`. Scripted assignments still require the standard value.
   Only the named logical box properties map to physical properties. The root
   must have zero margin and retain normal placement in the initial containing
   block. [CSS Values 4 §10](https://www.w3.org/TR/css-values-4/#calc-notation)
+- **Named grid lines.** Track lists retain line names and `repeat()` in the
+  browser reading. For placement, the grid solver numbers lines before
+  `auto-fit` collapses empty tracks. Adjacent copies share an edge and each
+  case-sensitive name counts once on that edge. A named automatic repeat
+  requires a size known before child placement, either a pixel size or an
+  automatic block size with a pixel limit. The grid must have a block,
+  flow-root or inline-block parent. Positioned grids outside the flow, aspect
+  ratios and unresolved box constraints are refused.
+  [CSS Grid 2 §7.2.3](https://www.w3.org/TR/css-grid-2/#repeat-notation)
+- **Block margin trimming.** `margin-trim` accepts `none`, `block`, `block-start`,
+  `block-end` or both block edges. The block solver follows adjoining margins
+  through empty in-flow blocks. The converter refuses trim paths that reach
+  generated boxes, forced breaks or a collapse that depends on layout.
+  The browser reading retains the declaration and the computed margins.
+  [CSS Box 4 §3.3.1](https://drafts.csswg.org/css-box-4/#margin-trim-block)
 - **Scripts.** The pinned `testharness.js`, `testharnessreport.js`, and
   `check-layout-th.js` must load in that order before a check. A literal checker
   sequence can run at the end of the body, from the body's load event, or inside a
@@ -119,27 +163,178 @@ refuse lost matches by name, and the ordinary replay names new matches.
   function or arrow block containing the same checks. The optional
   `setup({explicit_done:true})` must be inline after `testharness.js` and before checks.
   No line terminator may stand between an arrow function's parameters and its
-  arrow. Exactly the last call completes the harness. Linked scripts, imports and handlers
-  discovered outside these forms can enter the census and receive a refusal.
+  arrow. Exactly the last call in a static sequence completes the harness.
+  Linked scripts, imports and handlers discovered outside these forms can
+  enter the census and receive a refusal.
   [HTML §13.2.7](https://html.spec.whatwg.org/multipage/parsing.html#the-end)
+- **Grid template changes.** A load handler or a script after the grids may
+  call helpers with literal templates, sizes, item placements and records of
+  expected sizes and offsets. A helper may set expectations for each record
+  in its argument list and then call `checkLayout` once. Targets are IDs or
+  the first element of a class. Every check reads the published positions
+  after incremental layout, including named lines and collapsed `auto-fit`
+  tracks. Clearing an area assignment requires an absent original declaration.
+  Both browser documents run the original script. Refuse attribute selectors,
+  computed arguments, writes that replace an important declaration or change
+  the calculation table, and sequences over 256 expanded actions.
+  [CSS Grid 2 §7](https://www.w3.org/TR/css-grid-2/#grid-definition) ·
+  [CSSOM §6.6](https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-setproperty)
+- **Intrinsic flex sizes.** A script may iterate one literal class
+  with `for (const item of document.querySelectorAll(".class"))` and finish
+  with `checkLayout` on that class. The loop may read `offsetWidth` or
+  `offsetHeight` and set the width or height of each match or its first
+  element child to `max-content` or a nonnegative integer pixel length.
+  Replay visits the matches in document order and flushes pending edits
+  at each layout read. The optional leading body read, expanded loop and
+  final check share a 256-action limit. Selectors that read the style
+  attribute and inline priorities on edited elements exclude this form.
+  [CSS Flexbox §9.9](https://www.w3.org/TR/css-flexbox-1/#intrinsic-sizes) ·
+  [DOM §4.2.6](https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall)
+- **Box sizing.** A synchronous named body load handler can check one class, set
+  `style.boxSizing` to a literal `border-box` or `content-box` on every member
+  with `for…of`, then check that class again. The pinned harness registers
+  both checks before its deferred load completion. The two checks and all
+  writes together must fit in 256 actions. The query must match at least
+  one element. Selectors that read `style` and important declarations on the
+  target property exclude this replay.
+- **Viewport sizes.** A viewport check may assign the selected element's expected width or
+  height from `window.innerWidth` or `window.innerHeight` immediately before
+  one final checker call. It may subtract one or two copies of a single
+  `offsetWidth - clientWidth` measurement on a visible scrolling block.
+  Both reads use the engine's physical width even in vertical writing modes.
+  The original script runs in both browser documents.
 - **Fonts.** Only the pinned regular Ahem face supplies glyphs or line metrics.
-  Text and line-box struts require the Ahem sheet and a checker called after
+  Measuring text or line-box struts requires the Ahem sheet and a checker called after
   `document.fonts.ready`. Once ready, `ch` uses the pinned face’s zero advance
   (1 em) and `ex` its x-height (0.8 em). A font-size declaration reads its
   parent’s metrics. The other allowed family names may appear where no face
-  metrics are needed; an in-flow inline box, even an empty one, needs them.
+  metrics are needed. A non-replaced in-flow inline box needs them even when empty.
   [CSS Values 4 §6.1.1](https://www.w3.org/TR/css-values-4/#font-relative-lengths) ·
   [CSS Font Loading 3 §3.4](https://www.w3.org/TR/css-font-loading-3/#font-face-set-ready)
+
+  A literal `.style.fontSize` assignment can resize verified Ahem text between
+  checks. The browser reading preserves inherited sizes and unitless line
+  heights so the same script resizes descendants. The layout transaction
+  updates each affected element's text style. It refuses changes that require
+  restyling anonymous boxes, generated content or measured leaves, or
+  recomputing other declarations fixed in the reading.
+
+  In [normal block flow](https://www.w3.org/TR/CSS22/visuren.html#block-formatting),
+  a leading text block can shift later siblings without changing their sizes.
+  The converter can leave that text unshaped when the root, body and first
+  block are unstyled and horizontal, the block contains only text, and all
+  expectations measure border-box sizes in later sibling subtrees. The body
+  must contain only block-level boxes and collapsible whitespace. Floats,
+  out-of-flow and generated boxes, scripted expectation changes and style
+  changes other than width or height exclude this case. Both browser replays
+  retain the text and check viewport overflow.
 
   Anonymous flex and grid items group contiguous text across comments and elements that generate no box. A box,
   including an out-of-flow box, separates runs. Runs made entirely of document
   whitespace are suppressed.
-- **Forced breaks.** Unstyled `br` between nonempty Ahem text runs emits the
-  text engine's forced-break item. The parent is a left-to-right block or
-  inline-block with normal white space and only alternating text and breaks
-  in its flow. Runs contain ASCII letters with optional internal spaces.
-  Outer collapsible whitespace is allowed. Leading, trailing and consecutive
-  breaks and other box contexts are refused.
+- **Grid placement.** A stretched block can contain an unmeasured label when
+  fixed tracks determine its size. The grid must be a relatively positioned
+  child of the body, with fixed explicit tracks and text-only items. If either
+  implicit track list can depend on content, every item must occupy one cell
+  in an explicit row, with automatic column placement in source order. When
+  implicit columns can depend on content, any item that might reach one must
+  have a definite width. The grid solver places and sizes every box.
+
+  Checks may read border-box sizes below the body and offsets relative to a
+  positioned child of the body. Floats, out-of-flow or generated boxes,
+  scripted mutations and baseline alignment exclude this case. Both browser
+  documents retain the labels and must fit the viewport.
+  [CSS Grid 2 §8.5](https://www.w3.org/TR/css-grid-2/#auto-placement-algo) ·
+  [CSS Grid 2 §11](https://www.w3.org/TR/css-grid-2/#alignment)
+- **Anonymous blocks in the body.** Text directly in the body can move a
+  block-level flex or grid container without changing its internal layout.
+  The solver can leave those lines unmeasured when the root and body are
+  unstyled and every visible child element of the body is a relatively
+  positioned block-level flex or grid container. Checks may observe border-box
+  sizes below the body and offsets from ancestors within these containers.
+  Floats, out-of-flow boxes, generated boxes and scripted mutations exclude
+  this case. Both browser documents retain the text and must fit the viewport.
+  [CSS 2 §9.2.1.1](https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level)
+- **Vertical alignment.** Inline blocks, inline grids and inline flex containers
+  accept `vertical-align: baseline`, `top` and `bottom`. The line solver aligns
+  each box independently. Children start at the initial baseline alignment.
+  [CSS 2 §10.8.1](https://www.w3.org/TR/CSS22/visudet.html#propdef-vertical-align)
+- **Spacing between atomic inlines.** Measure spaces with the verified font
+  whenever it is available. A space can wrap an atomic inline onto a
+  new line without changing its available width. When the body mixes inline
+  containers, replaced inlines or empty blocks, the solver can leave such
+  spaces unmeasured if the checker observes only border-box sizes below the
+  body and child offsets relative to a positioned atom. The root, body and
+  empty blocks must be unstyled and use the default writing mode. Floats,
+  out-of-flow boxes, generated boxes and scripted mutations exclude this case.
+  For body rows of inline containers alone, a script must leave expectation
+  attributes unchanged and all possible check targets must satisfy the
+  same geometry limits.
+  A normal block directly inside the body can also group text-free inline
+  containers with fixed widths and heights. In that case every check must
+  measure the border-box size of a container or its direct child. This
+  excludes the block's own height, which depends on wrapping.
+  Both browser documents retain the spaces and must fit the viewport.
+  [CSS 2 §9.4.2](https://www.w3.org/TR/CSS22/visuren.html#inline-formatting) ·
+  [CSS 2 §10.3.9–10](https://www.w3.org/TR/CSS22/visudet.html#inlineblock-width)
+- **Offsets inside floated grids.** An unstyled paragraph of plain text can
+  move following floats without changing their local geometry. The solver
+  can leave the paragraph text unmeasured when every following box is a
+  relatively positioned grid float with a fixed inline size. The checker
+  may observe border-box sizes on a grid or its direct children and child
+  offsets relative to that grid. The root, body and any empty blocks before
+  the paragraph must be unstyled. All use the default writing mode. Generated
+  boxes, absolute or fixed positioning and scripted mutations exclude this case.
+  Both browser documents keep the paragraph and must fit the viewport.
+  [CSS 2 §9.5](https://www.w3.org/TR/CSS22/visuren.html#floats) ·
+  [CSSOM View §7](https://www.w3.org/TR/cssom-view-1/#extensions-to-the-htmlelement-interface)
+- **Forced breaks.** An unstyled, non-clearing `br` emits a forced break
+  in a block or inline-block with normal white space. In a text run, each
+  line contains verified Ahem letters with optional internal spaces.
+  In an atomic run, each line contains one empty, in-flow inline-block
+  with the parent’s writing mode, nonnegative pixel margins, a definite
+  block size of at least one parent em and no maximum block size. The
+  parent has zero line height and its rounded strut contributes no
+  descent. Keeping the break inline preserves both line baselines.
+  Leading, trailing and consecutive breaks in these runs are refused.
+- **Replaced content in flow.** Direct body text may form anonymous blocks
+  between normal-flow containers of replaced elements. With an unstyled root and body, these lines can shift
+  the containers vertically while leaving their client widths and the replaced
+  elements' local client sizes unchanged. Only those measurements qualify.
+  The converter refuses floats, positioning, generated boxes, style mutations
+  and containers with automatic scrollbars in this case. Both browser documents
+  retain the text and must pass the viewport checks.
+  [CSS 2 §§9.2.1.1 and 9.4.1](https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level)
+- **Local scroll geometry.** Text in an unstyled sibling block can move a
+  scroll container without changing its size. With an unstyled root and body,
+  the solver may leave that text unmeasured when every check observes a
+  border-box size of a body-level scroll container, its direct child or a
+  scrolling item of a body-level flex or grid container. Offsets are allowed
+  only for direct children of relatively positioned body-level scroll
+  containers. Floats, out-of-flow boxes, generated boxes and scripted
+  mutations exclude this case. Both browser documents keep the text and
+  whitespace and must fit the viewport.
+  [CSS Overflow 3 §3.1](https://drafts.csswg.org/css-overflow-3/#overflow-properties)
+- **Float sizes after text.** A leading text block can move a group of floats
+  down without changing the width available to them. The solver can leave
+  that text unmeasured when every check reads a border-box size on a float
+  or its descendants. The root, body, text-only block and any earlier empty
+  blocks must be unstyled and use the default writing mode. Only floats and
+  breaks that clear both sides may follow in the body. Scripted changes,
+  generated boxes and boxes with absolute or fixed positioning exclude this case.
+  Both browser documents keep the text and must fit the viewport.
+  [CSS 2 §9.5](https://www.w3.org/TR/CSS22/visuren.html#floats) ·
+  [CSS 2 §10.3.5](https://www.w3.org/TR/CSS22/visudet.html#float-width)
+- **Block alignment between labels.** Plain text on a separate line can move
+  a fixed-size inline-block without changing a child's offset from it.
+  The root must be unstyled and the body may have only margins in the
+  default writing mode. Unstyled `br` elements separate label lines from rows
+  of relatively positioned inline-blocks with fixed pixel dimensions.
+  The same restrictions on local geometry, floats, generated boxes and
+  scripts apply. The solver leaves the labels unmeasured. Both browser
+  documents keep them for viewport checks.
+  [CSS Align 3 §4.4](https://www.w3.org/TR/css-align-3/#overflow-values) ·
+  [CSS Align 3 §6.1.1](https://www.w3.org/TR/css-align-3/#justify-block)
 
 ## Comparison
 
@@ -187,16 +382,51 @@ parent, the reader uses the browser's canvas origin when it is static and its
 border-box origin when it is positioned.
 [Chromium's body offset handling](https://chromium.googlesource.com/chromium/src/+/9e85c2dcfd5346dc545992315b13e8cac5ce3155/third_party/blink/renderer/core/layout/layout_box_model_object.cc#1054)
 
+For `position: sticky`, each check uses the current layout's sticky constraints
+at zero scroll. The checker adds the box's shift before rounding its offset.
+A descendant and its offset parent move together. The shift leaves their
+relative offset, box sizes and scrollable overflow unchanged. A sticky
+box's own offset can change when text moves its parent within the scrollport.
+Checks of that offset require measured paragraph text before floated grids
+and measured spaces between atomic inlines. Even an empty inline-block
+shares its line with a strut from the parent font. Its height can move a box
+beside a float or into another flex column. Checks on either axis require
+those metrics and rule out treating a body `<br>` as a zero-height separator.
+The converter refuses sticky root and body boxes, non-atomic inlines,
+`display: contents`, automatic margins, padded scrollports and nested sticky
+boxes in the same scrollport.
+It also refuses percentage margins when the sticky box and its containing
+block have perpendicular inline axes. The projection uses the box's own
+inline basis for those margins.
+[CSS Position 3 §3.4](https://www.w3.org/TR/css-position-3/#sticky-pos)
+
 Padding and margin string checks admit only fixed integer px values.
 
 The layout viewport is 800 by 600 CSS px. Root overflow, or body overflow
 when the root is visible on both axes, propagates to the viewport. The
-source box then has used overflow visible. The published bounds, with each
-box's end margin, must fit the viewport on both axes; a percentage or `calc()`
-margin is bounded by the widest box or the viewport. When the root or the body
-is right-to-left, no box may reach left of the viewport either. Forced scrollbar values and inner scroll boxes
-with undetermined scrollbar space are refused.
-[CSS Overflow 3 §3.3](https://www.w3.org/TR/css-overflow-3/#overflow-propagation) Visible inline geometry requiring fragment unions and other
+source box then has used overflow visible. The bounds that reach the viewport
+must fit on both axes, including end margins. A percentage or `calc()` margin
+is bounded by the widest box or the viewport. When the root or the body is
+right-to-left, the check also covers the left edge.
+
+An inner scroll container clips its contents at the scrollport. Its border
+box and end margins still count toward viewport overflow. A live replay
+checks that downward overflow in an `overflow: auto` box leaves both client
+dimensions unchanged in the pinned browser. The converter refuses automatic
+horizontal scrollbars, negative automatic scroll origins and forced viewport scrollbars.
+[CSS Overflow 3 §2.2](https://www.w3.org/TR/css-overflow-3/#scrollable) ·
+[§3.3](https://www.w3.org/TR/css-overflow-3/#overflow-propagation)
+
+The pinned profile reserves no space for scrollbars. On Linux, the launcher
+passes `--hide-scrollbars` to reproduce the geometry of overlay scrollbars.
+A live replay fixture checks both
+client dimensions of an inner `overflow: scroll` box under a root with
+`scrollbar-gutter: stable both-edges`. Neither reserves space in this profile.
+The engine receives the computed overflow pair and zero gutter insets. The
+reading retains the root gutter policy. Forced viewport scrollbars, thin
+scrollbars and stable inner gutters with visible scrollbars remain unsupported.
+
+Visible inline geometry requiring fragment unions and other
 unavailable CSSOM values are refused. The ledger preserves the first difference
 in checker order and counts expectation occurrences, including repeated visits.
 Layout families are assigned in the order positioned, grid, flex, block.

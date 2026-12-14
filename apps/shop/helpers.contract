@@ -98,18 +98,28 @@ fn homeView(h: HomeData, loaded: bool) -> Home:
     best=cards(h.products.nodes)
   )
 
-fn rows(cs: Card[]) -> CardRow[]:
-  range(ceil(cs.length / 2)).map(i => CardRow(key=`row-${i}`, kind="cards", cards=cs.slice(i * 2, i * 2 + 2)))
+fn cardsPerRow() -> number:
+  2
 
-fn collectionView(d: CollectionData, key: string, extra: APICard[]) -> CollectionPage:
-  match d.collection {
+fn collectionRowCount(count: number) -> number:
+  ceil(count / cardsPerRow())
+
+fn rows(cs: Card[]) -> CardRow[]:
+  range(collectionRowCount(cs.length)).map(i => CardRow(
+    key=`row-${i}`,
+    kind="cards",
+    cards=cs.slice(i * cardsPerRow(), (i + 1) * cardsPerRow())
+  ))
+
+fn collectionView(head: CollectionData?, key: string, hasNext: bool, items: APICard[]) -> CollectionPage:
+  match (head ?? CollectionData(collection=none)).collection {
     case some(c) => CollectionPage(
       key=key,
       loaded=true,
       title=c.title,
       description=c.description,
-      hasNext=c.products.pageInfo.hasNextPage,
-      rows=rows(cards(c.products.nodes.concat(extra)))
+      hasNext=hasNext,
+      rows=rows(cards(items))
     ),
     case none => CollectionPage(key=key, loaded=false, title="", description="", hasNext=false, rows=[]),
   }
@@ -126,13 +136,13 @@ fn collectionHasNext(d: CollectionData) -> bool:
 fn collectionCards(d: CollectionData) -> APICard[]:
   d.collection?.products?.nodes ?? []
 
-fn searchView(d: SearchData, query: string, loaded: bool, extra: APICard[]) -> SearchPage:
+fn searchView(head: SearchData?, query: string, hasNext: bool, items: APICard[]) -> SearchPage:
   SearchPage(
     query=query,
-    loaded=loaded,
-    total=d.search.totalCount,
-    hasNext=d.search.pageInfo.hasNextPage,
-    results=d.search.nodes.concat(extra).map((c, i) => ResultRow(key=c.id, kind="card", card=card(c, i) with { image: imageURL(c.featuredImage, 240) }))
+    loaded=head != none,
+    total=head?.search?.totalCount ?? 0,
+    hasNext=hasNext,
+    results=items.map((c, i) => ResultRow(key=c.id, kind="card", card=card(c, i) with { image: imageURL(c.featuredImage, 240) }))
   )
 
 fn variant(v: APIVariant) -> Variant:

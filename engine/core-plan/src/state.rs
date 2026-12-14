@@ -15,15 +15,17 @@ use exact_core::{
     vm::{text_opcode_table, PlanLoader, VmBudget},
     CoreFault, CoreSession, CoreVerdict, SlotId, Turn,
 };
-use exact_core_eval::{check_value, ReadSite, Scope, Step, Trap};
+use exact_core_eval::{check_value, Demand, ReadSite, Scope, Step, Trap};
 use exact_core_regions::mounted::{EventError, Sites};
 use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, Value};
 use support::Field;
 
+mod append;
 mod list;
 pub use list::WindowFeedback;
 pub(crate) use list::Windows;
 mod mount;
+mod root_font;
 mod selection;
 pub use selection::{direct, needs_session};
 mod terminal_reload;
@@ -33,7 +35,19 @@ pub const MAX_CLOCK: f64 = 9_007_199_254_740_991.;
 #[derive(Clone, Copy)]
 struct Derived {
     slot: SlotsId,
-    alias: Option<CellId>,
+    alias: Option<Alias>,
+}
+#[derive(Clone, Copy)]
+enum Alias {
+    Slot(CellId),
+    Projection(CellId),
+}
+impl Derived {
+    fn alias_cell(&self) -> Option<CellId> {
+        match self.alias? {
+            Alias::Slot(cell) | Alias::Projection(cell) => Some(cell),
+        }
+    }
 }
 enum Destination {
     Resource(usize),
@@ -140,13 +154,15 @@ impl<const SELECT: u32> MountedState<SELECT> {
         if SELECT & crate::STATEFUL == 0 {
             return None;
         }
-        self.0.as_deref()?.downcast_ref()
+        let state = self.0.as_deref()?;
+        if const { SELECT & crate::ROOT_FONT != 0 } {
+            Some(&state.downcast_ref::<root_font::WithFont>()?.0)
+        } else {
+            state.downcast_ref()
+        }
     }
     fn as_mut(&mut self) -> Option<&mut State> {
-        if SELECT & crate::STATEFUL == 0 {
-            return None;
-        }
-        self.0.as_deref_mut()?.downcast_mut()
+        Some(self.parts_mut()?.0)
     }
 }
 
@@ -174,6 +190,7 @@ pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
+pub use splits::OwnerBlock;
 mod timers;
 mod turns;
 
@@ -270,6 +287,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
     pub fn derive(&self, id: DerivesId) -> Option<&Value> {
         let state = self.state.as_ref()?;
+        if SELECT & crate::PAGINATED != 0 {
+            if let Some(value) = append::committed(&self.plan, state, id) {
+                return Some(value);
+            }
+        }
         Some(&state.graph.slots[state.derives.get(id.0 as usize)?.as_ref()?.slot.0 as usize].value)
     }
     pub fn role(&self, id: SlotId) -> Option<(bool, Option<&str>)> {
@@ -313,13 +335,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         mut pred: impl FnMut(&str) -> bool,
     ) -> Vec<(String, Vec<Value>)> {
+        self.drain_command_overloads(|name, _| pred(name))
+    }
+    /// An element reveal and a virtual list seek share a command name, but
+    /// belong to different consumers. Keep the order of both subsequences.
+    pub fn drain_command_overloads(
+        &mut self,
+        mut pred: impl FnMut(&str, usize) -> bool,
+    ) -> Vec<(String, Vec<Value>)> {
         let Some(state) = self.state.as_mut() else {
             return Vec::new();
         };
         let mut matched = Vec::new();
         let mut kept = Vec::with_capacity(state.commands.len());
         for (name, args) in core::mem::take(&mut state.commands) {
-            if pred(&name) {
+            if pred(&name, args.len()) {
                 matched.push((name, args));
             } else {
                 kept.push((name, args));
@@ -396,8 +426,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         id: SlotId,
         size: Option<(f32, f32)>,
     ) -> Result<(), exact_core::CoreVerdict> {
-        self.core.turn(|t| t.set_intrinsic_size(id, size))?;
-        Ok(())
+        self.set_intrinsic_sizes([(id, size)])
+    }
+
+    /// Apply the host's measurements together so layout sees one complete batch.
+    pub fn set_intrinsic_sizes(
+        &mut self,
+        sizes: impl IntoIterator<Item = (SlotId, Option<(f32, f32)>)>,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core.turn(|turn| {
+            for (slot, size) in sizes {
+                turn.set_intrinsic_size(slot, size)?;
+            }
+            Ok(())
+        })
     }
     /// Update adaptive split viewport/hinge geometry and re-apply per-column layout
     /// constraints in a single layout turn (`LLP 1212.003` D1, `P1`). No-op when the plan
@@ -476,15 +518,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
     pub fn handler(&self, target: SlotId, kind: EventKind) -> Option<ActionsId> {
+        self.handler_row(target, kind).map(|h| h.action)
+    }
+
+    pub fn handler_row(&self, target: SlotId, kind: EventKind) -> Option<exact_plan::HandlersRow> {
         let site = self
             .occurrence(target)
             .map(|(id, _)| exact_plan::NodesId(*id))
             .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
-        self.mounted
-            .handler(&self.plan, target, site, kind)
-            .ok()
-            .map(|h| h.action)
+        self.mounted.handler(&self.plan, target, site, kind).ok()
     }
+    /// Return the authored plan node ID mounted at `slot`, whether static or inside a region.
+    pub fn node_site(&self, slot: SlotId) -> Option<exact_plan::NodesId> {
+        self.occurrence(slot)
+            .map(|(id, _)| exact_plan::NodesId(*id))
+            .or_else(|| self.mounted.node(slot))
+            .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))
+    }
+
     fn occurrence(&self, id: SlotId) -> Option<&(u32, Context<Value>)> {
         let r = self.state.as_ref()?.region.as_ref()?;
         let key = self.core.repeated_row(id)?.fields().first()?;
@@ -537,7 +588,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(now, missing, |s| {
             let (action, mut args, context) = s.invocation(target, kind, None)?;
-            args.extend_from_slice(extra_args);
+            let pointer = matches!(
+                kind,
+                EventKind::Pointerdown | EventKind::Pointermove | EventKind::Pointerup
+            );
+            if !pointer || args.len() < s.plan.action(action).params.len as usize {
+                args.extend_from_slice(extra_args);
+            }
             s.invoke(action, &args, context, |_, _| Ok(()))
         })
     }
@@ -851,7 +908,7 @@ impl MountedRegion {
                 .borrow_mut()
                 .place(turn, self.position.parent, nodes, &self.live, &mut live)?;
         } else {
-            (self.links.reconcile)(
+            (self.links.tree.reconcile)(
                 turn,
                 self.position.parent,
                 nodes,
@@ -954,7 +1011,7 @@ struct Prepared {
 struct ActionIntents {
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
-    refresh: BTreeSet<usize>,
+    demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
     commands: Vec<(String, Vec<Value>)>,
     head: Option<usize>,
@@ -1044,7 +1101,7 @@ struct Image<'a, const DATA: bool> {
     params: &'a [Value],
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
     writes: Vec<(SlotsId, Value)>,
-    refresh: BTreeSet<usize>,
+    demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
     commands: Vec<(String, Vec<Value>)>,
     did_reset: bool,
@@ -1062,7 +1119,7 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             params: &[],
             allowed: None,
             writes: Vec::new(),
-            refresh: BTreeSet::new(),
+            demands: BTreeMap::new(),
             sends: Vec::new(),
             commands: Vec::new(),
             did_reset: false,
@@ -1118,9 +1175,7 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         }
         let cell = self
             .state
-            .data
-            .as_ref()
-            .and_then(|d| d.failure_cell(index))
+            .failure_cell(index)
             .ok_or(Trap::Malformed { pc })?;
         self.state
             .graph
@@ -1177,11 +1232,14 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         self.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }
-    fn refresh(&mut self, index: usize, pc: usize) -> Result<(), Trap> {
+    fn demand(&mut self, index: usize, demand: Demand, pc: usize) -> Result<(), Trap> {
         if !DATA || self.allowed.is_none() {
             return Err(Trap::Malformed { pc });
         }
-        self.refresh.insert(index);
+        self.demands
+            .entry(index)
+            .and_modify(|d| *d = d.merge(demand))
+            .or_insert(demand);
         Ok(())
     }
     fn refuse(&mut self, intent: &str, message: &str) {
@@ -1286,6 +1344,18 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             // slot, leaving the last reserved source free to record this wait.
             self.reads.insert(self.state.graph.clock_source() - 1);
         }
+        if DATA && matches!(derived.alias, Some(Alias::Projection(_))) {
+            let cell = derived.slot.0 as usize;
+            if let Some(value) = self
+                .state
+                .data
+                .as_ref()
+                .and_then(|data| data.projected(cell, i as usize, self.questions))
+            {
+                self.reads.insert(cell);
+                return Ok(value);
+            }
+        }
         self.slot(derived.slot, pc)
     }
     fn resource(
@@ -1376,6 +1446,8 @@ pub use delivered::{
 };
 #[cfg(test)]
 mod budget_tests;
+#[cfg(test)]
+mod component_work_tests;
 #[cfg(test)]
 mod landed_tests;
 #[cfg(test)]

@@ -10,10 +10,14 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
+exact-module-schema = { path = "../../modules/schema" }
 exact-apple-stamp = { path = "../stamp" }
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
 exact-schema = { path = "../../kernel/schema" }
+getrandom = "0.3"
+exact-kernel-style = { path = "../../kernel/style" }
 libc = "0.2"
 exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
 exact-engine-api = { path = "../../engine/api" }
@@ -34,7 +38,6 @@ serde_json = "1"
 sha2 = "0.10"
 toml = "1"
 [dev-dependencies]
-exact-kernel-style = { path = "../../kernel/style" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-partition-writer = { path = "../../engine/partition-writer" }

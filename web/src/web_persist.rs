@@ -6,6 +6,10 @@
 use crate::{census::Census, plan::Plan};
 use exact_plan::{TypeKind, TypesId};
 
+#[path = "web_settings.rs"]
+mod settings;
+pub(crate) use settings::Settings;
+
 /// Root persisted slot `(reached_index, plan_slot_id)` pairs eligible for browser `localStorage`.
 pub(crate) fn eligible_slots(plan: &Plan, census: &Census, reached: &[u32]) -> Vec<(usize, u32)> {
     if census.embed.is_some() || census.fragment.is_some() || plan.facts.cold_region.is_some() {
@@ -62,8 +66,12 @@ fn slot_decoder(plan: &Plan, ty: TypesId) -> Option<String> {
         }
         TypeKind::List => {
             let inner = scalar_decoder(plan, row.elem?)?;
+            let bound = plan
+                .list_maximum(ty)
+                .map(|n| format!("v.length<={n}&&"))
+                .unwrap_or_default();
             Some(format!(
-                "(v=>Array.isArray(v)&&v.every(x=>{inner}(x)!==undefined)?v:undefined)"
+                "(v=>Array.isArray(v)&&{bound}v.every(x=>{inner}(x)!==undefined)?v:undefined)"
             ))
         }
         _ => None,
@@ -93,7 +101,19 @@ pub(crate) fn wire_commit(has_persisted: bool, runtime: String) -> String {
 }
 
 /// Compact `localStorage` persistence runtime for persisted root slots (`0 B` when unused).
-pub(crate) fn runtime(plan: &Plan, persisted: &[(usize, u32)]) -> Result<String, String> {
+pub(crate) fn runtime(
+    plan: &Plan,
+    persisted: &[(usize, u32)],
+    settings: Option<&Settings>,
+) -> Result<String, String> {
+    if let Some(settings) = settings.filter(|s| {
+        persisted.iter().any(|(_, id)| {
+            s.slots
+                .contains_key(plan.str(plan.slots[*id as usize].name))
+        })
+    }) {
+        return settings.runtime(plan, persisted);
+    }
     let digest = crate::web_keep::plan_digest12(plan);
     let mut entries = Vec::with_capacity(persisted.len());
     for &(reached_i, slot_id) in persisted {

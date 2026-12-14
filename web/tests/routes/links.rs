@@ -7,13 +7,11 @@ use std::path::Path;
 #[test]
 fn links_publish_canonical_anchors() {
     let dir = tempfile::tempdir().unwrap();
-    let result = exact_static_web::build(&exact_static_web::Build {
-        app: generate::root().join("apps/web-fixture/routes/links"),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    super::publish(
+        "apps/web-fixture/routes/links",
+        dir.path().join("site"),
+        false,
+    );
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     assert!(html.contains("href=\"/items/a\""), "{html}");
 }
@@ -24,13 +22,7 @@ fn routed_input_publications_hold_their_byte_ceiling() {
     for name in ["links", "navigate"] {
         let temp = tempfile::tempdir().unwrap();
         let out = temp.path().join("site");
-        let built = exact_static_web::build(&exact_static_web::Build {
-            app: generate::root().join(format!("apps/web-fixture/routes/{name}")),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let built = super::publish(format!("apps/web-fixture/routes/{name}"), &out, false);
         let files = built.result["files"].as_array().unwrap();
         assert!(files.len() >= 5);
         for file in files {
@@ -58,45 +50,13 @@ fn routed_input_publications_hold_their_byte_ceiling() {
 }
 
 fn link_trace(case: &generate::Case) -> serde_json::Value {
-    use exact_core_engine::{CoreEngine, HostInputs};
-    use exact_engine_api::{
-        Answered, Engine, Event, Measurement, Metrics, Platform, Question, StyledPlatform, Verdict,
-        DEFAULT_VIEWPORT,
-    };
+    use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
     use exact_kernel_style::PropId;
-
-    struct MonoPlatform;
-    impl Platform for MonoPlatform {
-        fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
-            Metrics {
-                width: text.chars().count() as f32 * size * 0.6,
-                height: size,
-                baseline: size * 0.8,
-            }
-        }
-    }
-    impl StyledPlatform for MonoPlatform {
-        fn measure(&self, r: &Measurement<'_>) -> Metrics {
-            let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
-            Platform::measure(self, &text, r.runs[0].style.font_size, f32::INFINITY)
-        }
-    }
 
     let plan =
         contract::compile_path(&generate::root().join(&case.subject).join("app.contract")).unwrap();
     let routes = exact_core_route::Routes::new(&plan).unwrap();
-    let mut engine = CoreEngine::new_origin(
-        plan.clone(),
-        1,
-        HostInputs {
-            viewport: DEFAULT_VIEWPORT,
-            platform: Box::new(MonoPlatform),
-            column: exact_kernel_style::style::metrics::column(),
-        },
-        false,
-    )
-    .unwrap();
-    engine.open(&case.entry).unwrap();
+    let mut engine = super::routes::open_engine(&plan, &case.entry).unwrap();
     let mut frames = vec![];
     for step in std::iter::once(None).chain(case.steps.iter().map(Some)) {
         let mut verdict = "Accepted";
@@ -175,13 +135,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
 #[test]
 fn visit_state_publishes() {
     let dir = tempfile::tempdir().unwrap();
-    let result = exact_static_web::build(&exact_static_web::Build {
-        app: generate::root().join(generate::GATES),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    super::publish(generate::GATES, dir.path().join("site"), false);
 }
 
 #[test]
@@ -207,16 +161,17 @@ fn routes_emitted_comparison_awaits_url_lowering_visit_state() {
 fn seed_pages(site: &Path, mutant: &Path, files: &Value, mutation: (&str, &str, &str)) {
     let (seed, from, to) = mutation;
     let mut applied = 0;
-    for row in files.as_array().unwrap() {
-        let file = row["file"].as_str().unwrap();
-        let original = std::fs::read_to_string(site.join(file)).unwrap();
+    let names = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["file"].as_str().unwrap());
+    super::seed_site(site, mutant, names, |file, original| {
         let count = original.matches(from).count();
         assert!(count <= 1, "{seed} repeats {from:?} in {file}");
         applied += count;
-        let target = mutant.join(file);
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::write(target, original.replacen(from, to, 1)).unwrap();
-    }
+        original.replacen(from, to, 1)
+    });
     assert!(applied > 0, "{seed} needs {from:?} in {site:?}");
 }
 
@@ -225,16 +180,14 @@ fn browser(apps: &[(&str, &str)]) {
     let mut sites = json!({});
     for &(name, app) in apps {
         let site = dir.path().join(name);
-        let result = exact_static_web::build(&exact_static_web::Build {
-            app: generate::root().join(app),
-            out: site.clone(),
-            development: matches!(
+        let result = super::publish(
+            app,
+            &site,
+            matches!(
                 name,
                 "links" | "navigate" | "stateDevelopment" | "visitDevelopment"
             ),
-            fragment: None,
-        });
-        assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
+        );
         let mutations: &[(&str, &str, &str)] = match name {
             "state" | "stateDevelopment" => &[(
                 "unreachable-entry-kept",
@@ -244,8 +197,8 @@ fn browser(apps: &[(&str, &str)]) {
             "visit" | "visitDevelopment" => &[
                 (
                     "visit-shown-on-another",
-                    "if(saved?.[2]===raw&&current().scope===routeScope)keptLoad(visit[0],saved[0]);",
-                    "if(saved?.[2]===raw&&current().scope===routeScope)keptLoad(visit[0],saved[0]);else if(!arrival){const other=stack.findLast(e=>e[2]===d.url);if(other)keptLoad(visit[0],other[0]);}",
+                    "keptLoad(visit[0],saved[0]);",
+                    "keptLoad(visit[0],saved[0]);else if(!arrival){const other=stack.findLast(e=>e[2]===d.url);if(other)keptLoad(visit[0],other[0]);}",
                 ),
                 (
                     "visit-not-restored",
@@ -309,13 +262,7 @@ fn browser(apps: &[(&str, &str)]) {
         }
         if name == "links" {
             let release = dir.path().join("links-release");
-            let built = exact_static_web::build(&exact_static_web::Build {
-                app: generate::root().join(app),
-                out: release.clone(),
-                development: false,
-                fragment: None,
-            });
-            assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+            super::publish(app, &release, false);
             sites["linkRelease"] = json!(release);
             let case = generate::case(
                 "links",
@@ -378,31 +325,10 @@ fn browser(apps: &[(&str, &str)]) {
 #[test]
 fn routed_state_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    let result = exact_static_web::build(&exact_static_web::Build {
-        app: generate::root().join(generate::GATES),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let result = super::publish(generate::GATES, dir.path().join("site"), false);
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     let script = recorded::inline_scripts(&html);
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("bun").args(["-e", "import{brotliCompressSync,constants as c}from'node:zlib';console.log(brotliCompressSync(Buffer.from(await Bun.stdin.arrayBuffer()),{params:{[c.BROTLI_PARAM_QUALITY]:11,[c.BROTLI_PARAM_LGWIN]:22}}).length)"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(script.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success());
-    let script_brotli: usize = String::from_utf8(output.stdout)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let script_brotli = super::script_brotli(&script);
     let file = result.result["files"]
         .as_array()
         .unwrap()
@@ -452,13 +378,7 @@ fn routes_capture_release_artifacts() {
     let mut sizes = json!({});
     for app in baseline.as_object().unwrap().keys() {
         let site = dir.path().join(app.replace('/', "-"));
-        let result = exact_static_web::build(&exact_static_web::Build {
-            app: generate::root().join(app),
-            out: site.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
+        let result = super::publish(app, &site, false);
         hashes[app] = json!(result
             .artifacts
             .iter()
@@ -494,13 +414,7 @@ fn boolean_gate_uses_a_transaction() {
     )
     .unwrap();
     let site = dir.path().join("site");
-    let result = exact_static_web::build(&exact_static_web::Build {
-        app: app.clone(),
-        out: site.clone(),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    super::publish(&app, &site, true);
     let case = generate::case(
         "boolean gate",
         app.to_str().unwrap(),
@@ -519,12 +433,7 @@ fn boolean_gate_uses_a_transaction() {
     )
     .unwrap();
     let out = dir.path().join("refused");
-    let result = exact_static_web::build(&exact_static_web::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = exact_static_web::build(&super::publication(app, &out, false));
     assert_eq!(result.exit_code, 1);
     assert_eq!(
         result.findings[0].message,

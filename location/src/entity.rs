@@ -201,6 +201,7 @@ mod tests {
                 parent: None,
                 tab: true,
                 notfound: false,
+                pages: None,
             },
             Declared {
                 name: "note",
@@ -208,6 +209,7 @@ mod tests {
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                pages: None,
             },
             Declared {
                 name: "settings",
@@ -215,6 +217,7 @@ mod tests {
                 parent: None,
                 tab: true,
                 notfound: false,
+                pages: None,
             },
             Declared {
                 name: "compose",
@@ -222,6 +225,7 @@ mod tests {
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                pages: None,
             },
         ]
     }

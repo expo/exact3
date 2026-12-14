@@ -6,7 +6,7 @@ import Foundation
 /// - Drives dialogs through real `ExactSceneInvocation` (`show-modal`, `close`, `request-close`,
 ///   `toggle-popover`) AND `ExactSceneDialogPart` action buttons (`apps/apple-alerts`).
 /// - Posts `SceneNativeEvent.activate` (`0`), `close` (`1`), and `request-close` (`2`) with
-///   `exact_session_native_decision` checks so `cancel=preventDefault()` genuinely blocks closing!
+///   a matching cancel decision before dismissal.
 /// - Runs all `beginSheet` / `endSheet` / `NSAlert.beginSheetModal` transitions through a FIFO
 ///   `MacSheetTransitions` queue outside `CATransaction` and sets `isReleasedWhenClosed = false`.
 final class MacSheetTransitions {
@@ -41,8 +41,9 @@ final class MacSheetTransitions {
   }
 }
 
-struct MacDialogActionSpec {
+struct MacDialogActionSpec: Equatable {
   let node: UInt32
+  let generation: UInt32
   let title: String
   let enabled: Bool
   let destructive: Bool
@@ -59,25 +60,67 @@ struct MacDialogSpec {
   let actions: [MacDialogActionSpec]
 }
 
+final class MacAlertPresentation {
+  let target: ExactSceneTarget
+  let actions: [MacDialogActionSpec]
+  weak var window: NSWindow?
+
+  init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
+    self.target = target
+    self.actions = actions
+  }
+}
+
+final class MacDialogOpening {
+  let node: UInt32
+  let generation: UInt32
+  let kind: UInt32
+
+  init(node: UInt32, generation: UInt32, kind: UInt32) {
+    self.node = node
+    self.generation = generation
+    self.kind = kind
+  }
+
+  func matches(_ snapshot: Snapshot) -> Bool {
+    guard snapshot.node(node)?.generation == generation,
+      let row: ExactSceneDialog = snapshot.row(node, .dialog)
+    else { return false }
+    return row.commanded != 0 && row.kind == kind
+  }
+}
+
 final class MacDialogHost {
   weak var host: SessionView?
   private let transitions = MacSheetTransitions()
   private var openSheets: [UInt32: NSWindow] = [:]
   private var openBackgroundOverlays: [UInt32: NSView] = [:]
-  private var openAlerts: [UInt32: NSWindow] = [:]
-  private var openAlertTargets: [UInt32: ExactSceneTarget] = [:]
-  private var openPopovers: Set<UInt32> = []
+  private(set) var openAlerts: [UInt32: MacAlertPresentation] = [:]
+  private struct Popover: Equatable {
+    let dialog: UInt32
+    let generation: UInt32
+    let invoker: UInt32?
+    let invokerGeneration: UInt32?
+  }
+  private var openPopovers: [UInt32: Popover] = [:]
+  private var lastDismissal: (popover: Popover, time: TimeInterval)?
+  private var stack: [MacDialogOpening] = []
   private var requestSeq: UInt64 = 0
+  private var pendingClose: [UInt32: UInt64] = [:]
   private(set) var presentedCount = 0
 
   var openDialogIds: Set<UInt32> {
-    Set(openSheets.keys).union(openAlertTargets.keys).union(openPopovers)
+    Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
+  }
+
+  var inputWindow: NSWindow? {
+    guard let id = stack.last?.node else { return nil }
+    return host?.views[id]?.window
   }
 
   func requestCloseTopmost() {
-    guard let top = openSheets.keys.max() ?? openPopovers.max() ?? openAlertTargets.keys.max()
-    else { return }
-    requestCloseDialog(top)
+    guard let top = stack.last else { return }
+    requestCloseDialog(top.node)
   }
 
   func containsDescendant(_ nodeId: UInt32, in snapshot: Snapshot) -> Bool {
@@ -94,15 +137,13 @@ final class MacDialogHost {
   /// Whether `dialogId` is currently hosted in an external modal sheet or popover container
   /// so `Applier.apply()` must preserve its superview instead of reparenting it into `SessionView`.
   func isExternallyHostedDialog(_ dialogId: UInt32) -> Bool {
-    if openBackgroundOverlays[dialogId] != nil { return true }
-    if ProcessInfo.processInfo.arguments.contains("--exact-background") { return false }
-    return openSheets[dialogId] != nil || openPopovers.contains(dialogId)
+    openSheets[dialogId] != nil || openPopovers[dialogId] != nil
   }
 
   /// Resolve the owning `SessionView` when a view lives inside a hosted modal sheet or popover window.
   func ownsWindow(_ window: NSWindow) -> Bool {
     if openSheets.values.contains(where: { $0 === window }) { return true }
-    return openPopovers.contains { id in host?.views[id]?.window === window }
+    return openPopovers.keys.contains { id in host?.views[id]?.window === window }
   }
 
   /// Apply imperative `showModal(...)` / `close(...)` dialog commands returned by
@@ -115,18 +156,32 @@ final class MacDialogHost {
         dismissDialog(nodeId, notifyClose: true)
       }
     }
+  }
+
+  private func present(_ opening: MacDialogOpening) {
+    presentedCount += 1
+    stack.append(opening)
     reportPresentedStack()
   }
 
   private func reportPresentedStack() {
+    let open = openDialogIds
+    stack.removeAll { !open.contains($0.node) }
+    host?.keyViewLoopDirty = true
     guard let session = host?.session else { return }
-    publishAppDialogStack(session, Array(openDialogIds).sorted())
+    pendingClose = pendingClose.filter { open.contains($0.key) }
+    if !publishAppDialogStack(session, stack.map(\.node)) {
+      // Retry with the current stack if input filled the worker queue.
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self] in
+        self?.reportPresentedStack()
+      }
+    }
   }
 
-  /// Sync dialog visibility when revisions retire a dialog node.
+  /// Release the old container before the applier configures or reuses its view.
   func syncDialogs(in snapshot: Snapshot) {
-    for id in openDialogIds where snapshot.node(id) == nil {
-      dismissDialog(id, notifyClose: false)
+    for opening in stack where !opening.matches(snapshot) {
+      dismissDialog(opening.node, notifyClose: false, retiring: true)
     }
   }
 
@@ -147,12 +202,16 @@ final class MacDialogHost {
 
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: buttonId, generation: node.generation)
+    let opening = partOwner.flatMap { id in stack.first { $0.node == id } }
     // Native event wire: activate = 0.
     if postAppNativeEvent(session, target, 0, "", snapshot) {
       host.take()
     }
     if hasPart, let owner = partOwner {
-      dismissDialog(owner, notifyClose: true)
+      // Taking the action can close and reopen this dialog.
+      if let opening, stack.contains(where: { $0 === opening }) {
+        dismissDialog(owner, notifyClose: true)
+      }
       return true
     }
     if let tgt = invTarget, let cmd = invCommand {
@@ -177,12 +236,36 @@ final class MacDialogHost {
     return false
   }
 
+  func ownsAlert(_ presentation: MacAlertPresentation) -> Bool {
+    openAlerts[presentation.target.node] === presentation
+  }
+
+  func finishAlert(_ presentation: MacAlertPresentation, _ response: NSApplication.ModalResponse) {
+    guard ownsAlert(presentation) else { return }
+    presentation.window = nil
+    let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    let id = presentation.target.node
+    if presentation.actions.indices.contains(index), let host {
+      let action = presentation.actions[index]
+      _ = host.performAccessiblePress(action.node) {
+        guard action.enabled, self.ownsAlert(presentation), let snapshot = host.snapshot else {
+          return false
+        }
+        return snapshotDialogSpec(snapshot, id)?.actions.contains(action) == true
+      }
+    }
+    // AppKit already closed the sheet even if its action became unavailable.
+    if ownsAlert(presentation) {
+      dismissDialog(id, notifyClose: true)
+    }
+  }
+
   func showDialog(_ dialogId: UInt32, invoker: UInt32?) {
     guard let host, let snapshot = host.snapshot,
       let spec = snapshotDialogSpec(snapshot, dialogId)
     else { return }
-    if openSheets[dialogId] != nil || openAlertTargets[dialogId] != nil
-      || openPopovers.contains(dialogId)
+    if openSheets[dialogId] != nil || openAlerts[dialogId] != nil
+      || openPopovers[dialogId] != nil
     {
       return
     }
@@ -190,11 +273,12 @@ final class MacDialogHost {
     let dTarget = ExactSceneTarget(
       revision: snapshot.header.revision, node: dialogId, generation: dNode.generation)
 
+    let opening = MacDialogOpening(node: dialogId, generation: dNode.generation, kind: spec.kind)
     if spec.kind == 0 || spec.kind == 2 {
       // Alert / action sheet -> native `NSAlert` sheet (or immediate non-blocking record in headless probe).
-      openAlertTargets[dialogId] = dTarget
-      presentedCount += 1
-      reportPresentedStack()
+      let presentation = MacAlertPresentation(target: dTarget, actions: spec.actions)
+      openAlerts[dialogId] = presentation
+      present(opening)
       if ProcessInfo.processInfo.arguments.contains("--exact-background") {
         // In `--exact-background` probe mode, keep logical alert open so scripted tests can
         // invoke actions or `request-close` without blocking on a modal window sheet.
@@ -211,41 +295,47 @@ final class MacDialogHost {
         if act.destructive { btn.hasDestructiveAction = true }
       }
       if spec.actions.isEmpty { alert.addButton(withTitle: "OK") }
-      openAlerts[dialogId] = alert.window
-      transitions.enqueue { [weak self, weak host, weak window] done in
-        guard let self, let host, let window else {
-          done()
-          return
-        }
-        guard self.openAlertTargets[dialogId] != nil else {
-          self.openAlerts.removeValue(forKey: dialogId)
+      presentation.window = alert.window
+      transitions.enqueue { [weak self, weak window] done in
+        guard let self, let window, self.ownsAlert(presentation) else {
           done()
           return
         }
         alert.beginSheetModal(for: window) { response in
-          self.openAlerts.removeValue(forKey: dialogId)
-          if self.openAlertTargets[dialogId] != nil {
-            let idx =
-              response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            if idx >= 0 && idx < spec.actions.count {
-              _ = host.performAccessiblePress(spec.actions[idx].node)
-            } else {
-              self.dismissDialog(dialogId, notifyClose: true)
-            }
-          }
+          self.finishAlert(presentation, response)
           done()
         }
       }
       return
     }
 
+    func focusInitialField() {
+      if let initial = snapshot.subtree([dialogId]).first(where: { id in
+        guard let node = snapshot.node(id) else { return false }
+        return node.flags & (SceneFlag.autofocus | SceneFlag.disabled) == SceneFlag.autofocus
+          && !snapshot.inert(id)
+      }) {
+        host.focusMacNodeById(initial, notifyEngine: false)
+      }
+    }
+
     if spec.kind == 3, let content = host.views[dialogId] {
+      let popover = Popover(
+        dialog: dialogId, generation: dNode.generation, invoker: invoker,
+        invokerGeneration: invoker.flatMap { snapshot.node($0)?.generation })
+      // A transient dismissal can pass the click on to the same invoker.
+      // Decline that reopen before exposing the content or publishing the stack.
+      if invoker != nil, let lastDismissal, popover == lastDismissal.popover,
+        ProcessInfo.processInfo.systemUptime - lastDismissal.time < 0.25
+      {
+        return
+      }
+      lastDismissal = nil
       let anchorView = invoker.flatMap { host.views[$0] } ?? host
-      let invokerId = invoker ?? 0
-      openPopovers.insert(dialogId)
+      openPopovers[dialogId] = popover
+      host.prepareDialogGlass(dialogId)
       content.isHidden = false
-      presentedCount += 1
-      reportPresentedStack()
+      present(opening)
       if ProcessInfo.processInfo.arguments.contains("--exact-background") {
         let w = max(180, spec.width > 0 ? spec.width : 280)
         let h = max(80, spec.height > 0 ? spec.height : 180)
@@ -278,10 +368,11 @@ final class MacDialogHost {
         host.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
-        showAppPopover(host, dialogId, invokerId, content, anchorView) { [weak self] closedId in
+        showAppPopover(host, dialogId, content, anchorView) { [weak self] closedId in
           self?.popoverClosedByPlatform(closedId)
         }
       }
+      focusInitialField()
       return
     }
 
@@ -289,20 +380,24 @@ final class MacDialogHost {
     guard let parentWin = host.window, let content = host.views[dialogId] else { return }
     let w = max(240, spec.width > 0 ? spec.width : 360)
     let h = max(120, spec.height > 0 ? spec.height : 240)
-    let sheetWin = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: w, height: h),
-      styleMask: [.titled, .closable],
-      backing: .buffered,
-      defer: false)
+    let frame = NSRect(x: 0, y: 0, width: w, height: h)
+    let background = ProcessInfo.processInfo.arguments.contains("--exact-background")
+    let sheetWin: NSWindow
+    if let panel = macGlassPanel(self, dialogId, snapshot, frame) {
+      sheetWin = panel
+    } else {
+      sheetWin = NSWindow(
+        contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)
+      sheetWin.isOpaque = true
+      sheetWin.backgroundColor = NSColor.windowBackgroundColor
+    }
     sheetWin.isReleasedWhenClosed = false
     sheetWin.title = spec.title
     sheetWin.appearance = parentWin.appearance ?? host.appearance ?? parentWin.effectiveAppearance
-    sheetWin.isOpaque = true
-    sheetWin.backgroundColor = NSColor.windowBackgroundColor
     openSheets[dialogId] = sheetWin
-    presentedCount += 1
-    reportPresentedStack()
-    if ProcessInfo.processInfo.arguments.contains("--exact-background") {
+    host.prepareDialogGlass(dialogId)
+    present(opening)
+    if background && !(sheetWin is NSPanel) {
       // Present the modal `<dialog>` centered over a dimmed backdrop scrim inside `SessionView`
       // with an outer shadow container and inner clipped card so rounded corners AND elevation
       // shadow both render cleanly in headless PNG captures (`Wave 4b B4`, `Wave 5c P1`).
@@ -333,6 +428,7 @@ final class MacDialogHost {
       scrim.addSubview(shadowHost)
       host.addSubview(scrim)
       openBackgroundOverlays[dialogId] = scrim
+      focusInitialField()
       return
     }
     // Host `content` inside a flipped container view rather than assigning the `SceneBoxView`
@@ -347,6 +443,8 @@ final class MacDialogHost {
     container.addSubview(content)
     sheetWin.contentView = container
     refreshSheetSubtreeDisplay(content)
+    focusInitialField()
+    if background { return }
     transitions.enqueue { [weak self, weak parentWin, weak sheetWin, weak content] done in
       guard let self, let parentWin, let sheetWin else {
         done()
@@ -357,7 +455,10 @@ final class MacDialogHost {
         return
       }
       parentWin.beginSheet(sheetWin) { _ in
-        self.openSheets.removeValue(forKey: dialogId)
+        // An immediate reopen can have a new sheet for the same scene id.
+        if self.openSheets[dialogId] === sheetWin {
+          self.dismissDialog(dialogId, notifyClose: true)
+        }
         done()
       }
       if let content {
@@ -368,18 +469,11 @@ final class MacDialogHost {
 
   /// Called by `MacPopoverHost` when AppKit closes a transient popover externally.
   func popoverClosedByPlatform(_ dialogId: UInt32) {
-    guard openPopovers.remove(dialogId) != nil else { return }
-    if let content = host?.views[dialogId] {
-      content.removeFromSuperview()
-      content.isHidden = true
-      host?.addSubview(content)
-    }
-    reportPresentedStack()
-    notifyDialogClosed(dialogId)
+    guard let popover = openPopovers[dialogId] else { return }
+    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime)
+    dismissDialog(dialogId, notifyClose: true)
   }
 
-  /// Dispatch `request-close` (`wire = 2`) with a monotonic request id, then query
-  /// `exact_session_native_decision` to honor `cancel=preventDefault()` (`apps/apple-alerts`).
   func requestCloseDialog(_ dialogId: UInt32) {
     guard let host, let session = host.session, let snapshot = host.snapshot,
       let node = snapshot.node(dialogId)
@@ -394,19 +488,28 @@ final class MacDialogHost {
       revision: snapshot.header.revision, node: dialogId, generation: node.generation)
     // Native event wire: request-close = 2.
     if postAppNativeEventWithRequest(session, target, 2, reqId, "", snapshot) {
+      pendingClose[dialogId] = reqId
       host.take()
-      let allowed = queryAppNativeDecisionAllowed(session, reqId, dialogId)
-      if allowed {
-        dismissDialog(dialogId, notifyClose: true)
+      if let allowed = queryAppNativeDecisionAllowed(session, reqId, dialogId) {
+        resolveClose(dialogId, request: reqId, generation: node.generation, allowed: allowed)
       }
     }
   }
 
-  func dismissDialog(_ dialogId: UInt32, notifyClose: Bool) {
-    let hadAlert = openAlertTargets.removeValue(forKey: dialogId) != nil
-    let alertWin = openAlerts.removeValue(forKey: dialogId)
+  func resolveClose(_ id: UInt32, request: UInt64, generation: UInt32, allowed: Bool) {
+    guard pendingClose[id] == request else { return }
+    pendingClose.removeValue(forKey: id)
+    if allowed, host?.snapshot?.node(id)?.generation == generation, openDialogIds.contains(id) {
+      dismissDialog(id, notifyClose: true)
+    }
+  }
+
+  func dismissDialog(_ dialogId: UInt32, notifyClose: Bool, retiring: Bool = false) {
+    let alert = openAlerts.removeValue(forKey: dialogId)
+    let hadAlert = alert != nil
+    let alertWin = alert?.window
     let sheetWin = openSheets.removeValue(forKey: dialogId)
-    let hadPopover = openPopovers.remove(dialogId) != nil
+    let hadPopover = openPopovers.removeValue(forKey: dialogId) != nil
     let background = ProcessInfo.processInfo.arguments.contains("--exact-background")
     if let alertWin, !background {
       if let parentWin = alertWin.sheetParent ?? host?.window {
@@ -417,54 +520,31 @@ final class MacDialogHost {
         }
       }
     }
+    guard hadAlert || sheetWin != nil || hadPopover else { return }
     if let sheetWin {
-      if let overlay = openBackgroundOverlays.removeValue(forKey: dialogId) {
-        if let content = host?.views[dialogId] {
-          content.removeFromSuperview()
-          content.isHidden = true
-          host?.addSubview(content)
-        }
-        overlay.removeFromSuperview()
-      } else {
-        if !background, let parentWin = sheetWin.sheetParent ?? host?.window {
-          transitions.performImmediate {
-            if sheetWin.sheetParent != nil {
-              parentWin.endSheet(sheetWin)
-            }
+      sheetWin.makeFirstResponder(nil)
+      if !background, let parentWin = sheetWin.sheetParent ?? host?.window {
+        transitions.performImmediate {
+          if sheetWin.sheetParent != nil {
+            parentWin.endSheet(sheetWin)
           }
         }
-        if let content = host?.views[dialogId] {
-          content.removeFromSuperview()
-          content.isHidden = true
-          host?.addSubview(content)
-        }
       }
     }
-    if hadPopover {
-      if let overlay = openBackgroundOverlays.removeValue(forKey: dialogId) {
-        if let content = host?.views[dialogId] {
-          content.removeFromSuperview()
-          content.isHidden = true
-          host?.addSubview(content)
-        }
-        overlay.removeFromSuperview()
-      } else {
-        if !background, let host {
-          closeAppPopover(host, dialogId)
-        }
-        if let content = host?.views[dialogId] {
-          content.removeFromSuperview()
-          content.isHidden = true
-          host?.addSubview(content)
-        }
-      }
+    if hadPopover, !background, let host {
+      closeAppPopover(host, dialogId)
     }
-    if notifyClose && (hadAlert || sheetWin != nil || hadPopover) {
-      reportPresentedStack()
-      notifyDialogClosed(dialogId)
-    } else if hadAlert || sheetWin != nil || hadPopover {
-      reportPresentedStack()
+    if retiring {
+      // The new scene decides visibility and placement, even for a former alert.
+      host?.views[dialogId]?.isHidden = false
+    } else if !hadAlert, let host, let content = host.views[dialogId] {
+      content.removeFromSuperview()
+      content.isHidden = true
+      host.addSubview(content)
     }
+    openBackgroundOverlays.removeValue(forKey: dialogId)?.removeFromSuperview()
+    reportPresentedStack()
+    if notifyClose { notifyDialogClosed(dialogId) }
   }
 
   private func notifyDialogClosed(_ dialogId: UInt32) {
@@ -474,7 +554,7 @@ final class MacDialogHost {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: dialogId, generation: node.generation)
     // Native event wire: close = 1.
-    if postAppNativeEvent(session, target, 1, "", snapshot) {
+    if postAppNativeEvent(session, target, 1, "", snapshot), !macCoreOffMain {
       host.take()
     }
   }

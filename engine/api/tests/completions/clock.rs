@@ -499,3 +499,47 @@ fn completion_clock_refuses_an_arm_cancelled_by_a_viewport_commit() {
         engine.resize_with_insets(viewport, SafeAreaInsets::default())
     });
 }
+
+#[test]
+fn timer_geometry_reads_the_last_published_size_on_mount_and_after_reflow() {
+    let source = r#"component App:
+  state identity = 1
+  state count = 0
+  state visible = false
+  state draft = ""
+  action sample:
+    draft = `${frame("box").width}x${measure("box").height}`
+  action grow:
+    visible = true
+  task observe when true key=(visible ? "visible" : "narrow"):
+    after(10, sample)
+  view:
+    column:
+      column id="box" width=(visible ? 310 : 160):
+        view height=40
+        view height=(visible ? 44 : 30)
+      button "Grow" testId="grow" press=grow
+      text draft
+"#;
+    let mut d = Drive::new(captured::<true, false>(source, 7));
+    let mut replay = Drive::new(captured::<true, false>(source, 7));
+    for (grow, size) in [(false, r#""160x70""#), (true, r#""310x84""#)] {
+        if grow {
+            for drive in [&mut d, &mut replay] {
+                assert_eq!(press(&mut drive.e, "grow"), Verdict::Accepted);
+                drive.capture();
+            }
+        }
+        let arm = d.e.armed_deadline().unwrap();
+        assert_eq!(wake(&mut d.e, arm, arm.time.at_ms), Verdict::Accepted);
+        assert_eq!(d.e.state(&["draft".into()]).unwrap(), [size]);
+        let turns = d.e.turns(0);
+        let Cause::ClockFired(firing) = &turns.last().unwrap().cause else {
+            panic!("expected the scheduled sample");
+        };
+        assert_eq!(replay.e.replay_clock_step(firing), Verdict::Accepted);
+        assert_eq!(replay.e.state(&["draft".into()]).unwrap(), [size]);
+        d.capture();
+        replay.capture();
+    }
+}

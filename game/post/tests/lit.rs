@@ -6,7 +6,7 @@ use exact_gpu_device::Command;
 use exact_gpu_device::{Capabilities, Device, Frame, ReplyBody, SubmissionId};
 use exact_gpu_wgpu::WgpuDevice;
 use lit_scene::frame;
-fn pixels(frame: &Frame) -> Vec<u8> {
+pub(super) fn pixels(frame: &Frame) -> Vec<u8> {
     read_pixels(
         &mut pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap(),
         frame,
@@ -302,6 +302,14 @@ fn native_lit_frames_match_the_look_report() {
         lit_scene::options::<false>(true),
         lit_scene::options::<true>(false),
     ];
+    fn record(frame: &Frame, picture: &[u8]) -> String {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        format!(
+            "{{\"frame\":\"{}\",\"picture\":\"{}\"}}",
+            hex(&exact_gpu_device::encode(frame)),
+            hex(picture)
+        )
+    }
     let mut rows = Vec::new();
     for (case, (frame, report)) in cases.into_iter().enumerate() {
         let picture = pixels(&frame);
@@ -334,14 +342,12 @@ fn native_lit_frames_match_the_look_report() {
                 winner.producer
             );
         }
-        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        rows.push(format!(
-            "{{\"frame\":\"{}\",\"picture\":\"{}\"}}",
-            hex(&exact_gpu_device::encode(&frame)),
-            hex(&picture)
-        ));
+        rows.push(record(&frame, &picture));
     }
     if let Ok(path) = std::env::var("LIT_RECORD") {
+        for frame in lit_scene::scaled::comparison() {
+            rows.push(record(&frame, &pixels(&frame)));
+        }
         std::fs::write(path, format!("[{}]", rows.join(","))).unwrap();
     }
 }

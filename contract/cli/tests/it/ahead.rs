@@ -174,7 +174,7 @@ errors = { lower-unknown-attr = 2 }
         source.replace(" missing-loading=\"lazy\"", ""),
         source.replace(
             "missing-priority=\"high\"",
-            "missing-priority=\"high\" decoding=\"async\"",
+            "missing-priority=\"high\" missing-decoding=\"async\"",
         ),
         source.replace("missing-priority=\"high\"", "width=\"invalid\""),
     ] {

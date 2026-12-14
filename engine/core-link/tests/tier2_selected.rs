@@ -8,6 +8,23 @@ fn emit_tier2_selects_per_plan_solver_driver_and_shared_predicate_matches() {
     )
     .unwrap();
     assert!(exact_core_link::needs_tier2_text(&block_tier2));
+    // Android asks several questions of the same plan. Keep their order and the promotion reason.
+    let dir = std::env::temp_dir().join(format!("exact-core-tier2-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("app.plan");
+    std::fs::write(&path, block_tier2.encode()).unwrap();
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+        .args(["--has-images", "--tier2-text", "--has-video"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"0 1 0\n");
+    assert!(String::from_utf8(result.stderr)
+        .unwrap()
+        .contains("balance"));
+
     let block_links = exact_core_link::emit_tier2(&block_tier2).unwrap();
     assert!(
         block_links.contains("exact_core_layout::driver_block_tier2"),
@@ -294,6 +311,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             fold: ViewportFold::continuous(),
             display_scale: 0.0,
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         },
         // 2x1 folded duo with fractional segments and explicit regions.
         LayoutEnv {
@@ -303,6 +321,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             fold: duo_fold,
             display_scale: 0.0,
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         },
     ];
 
@@ -376,28 +395,351 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
 }
 
 #[test]
-fn env_term_local_fails_closed_in_s1_static_lowering() {
-    // Seeded P13 check: `var(--exact-safe-area-inset-top)` (`EnvTerm::Local`) is deferred
-    // until S3 (`OwnerId`) and must fail closed at both parse/emit and lowering rather than
-    // silently aliasing document `safe_area`.
+fn local_insets_have_their_own_static_math_operand() {
     let plan = contract::compile(
-        "component App\n  view\n    view padding-top=\"calc(var(--exact-safe-area-inset-top) + 4px)\"\n      text \"Local\"\n",
+        r#"
+component App
+  view
+    view padding-top="calc(var(--exact-safe-area-inset-top, 1px) + 4px)" padding-bottom="max(var(--exact-safe-area-inset-top), var(--exact-keyboard-inset-bottom, 7px))"
+      text "Local"
+"#,
     )
     .unwrap();
-    for b in plan.bindings.iter() {
-        if b.kind != exact_plan::BindingKind::Style {
-            continue;
-        }
-        let Some(v) = exact_core_plan::literal_value(&plan, &b) else {
-            continue;
-        };
-        assert!(
-            exact_core_link::parse_style(&plan, &b, &v).is_none(),
-            "EnvTerm::Local must fail closed at parse_style in S1"
-        );
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    assert!(emitted.contains("Op::LocalInset(0)"));
+    assert!(emitted.contains("Op::KeyboardBottom"));
+    assert!(!emitted.contains("Op::LocalInset(1)"));
+    assert!(!emitted.contains("Op::EnvInset(0)"));
+}
+
+#[test]
+fn keyboard_and_all_four_local_edges_emit_separate_operands() {
+    let plan = contract::compile(r#"
+component App
+  view
+    view padding-top="calc(env(safe-area-inset-top) + var(--exact-safe-area-inset-top, 9px) + var(--exact-safe-area-inset-right) * 2 + var(--exact-safe-area-inset-bottom) * 3 + var(--exact-safe-area-inset-left) * 4 + max(1px, var(--exact-keyboard-inset-bottom, 7px)))"
+      text "Insets"
+"#).unwrap();
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    for edge in 0..4 {
+        assert!(emitted.contains(&format!("Op::LocalInset({edge})")));
     }
-    assert!(
-        exact_core_link::emit(&plan).is_err(),
-        "emit must refuse EnvTerm::Local in S1"
+    assert!(emitted.contains("Op::KeyboardBottom"));
+}
+
+#[test]
+fn container_units_stay_distinct_from_window_and_insets() {
+    let plan = contract::compile(
+        r#"
+component App
+  view
+    column width="calc(10cqw + 5vw)" height="calc(50cqh - env(safe-area-inset-top) / 2)"
+      column height="clamp(10cqmin, 20cqb, 50cqmax)"
+"#,
+    )
+    .unwrap();
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    for term in [
+        "Op::Container(Axis::Height",
+        "Op::Container(Axis::Width",
+        "Op::Container(Axis::Min",
+        "Op::Container(Axis::Max",
+        "Op::ViewportF64(Axis::Width",
+        "Op::EnvInset(0)",
+    ] {
+        assert!(emitted.contains(term), "{term}");
+    }
+}
+
+#[test]
+fn symbol_palette_requires_a_resolved_role_override() {
+    use exact_core_plan::Declaration;
+    use exact_kernel_style::{style::roles, StyleId};
+    use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow, Code, Value};
+    let role = roles::role("-exact-system-indigo").unwrap();
+    let color = |override_value: Option<(&str, &[&str])>| {
+        let mut b = PlanBuilder::new(0, 0);
+        if let Some((value, slices)) = override_value {
+            b.theme_token(
+                "brand.ink",
+                roles::role_of(role).unwrap().name,
+                value,
+                0,
+                slices,
+            );
+        }
+        let plan = b.finish().unwrap();
+        let binding = BindingsRow {
+            kind: BindingKind::Style,
+            id: StyleId::SymbolPalette as u16,
+            expr: Code { offset: 0, len: 0 },
+            written: true,
+        };
+        let value = Value::str("white -exact-system-indigo");
+        exact_core_link::parse_style(&plan, &binding, &value).map(|decl| {
+            let Declaration::Palette(colors) = decl else {
+                panic!("expected palette")
+            };
+            colors[1]
+        })
+    };
+    assert_eq!(color(None).unwrap()[2], u32::from(role) + 1);
+    assert_eq!(
+        color(Some(("#112233", &[]))),
+        Some([0x112233ff, 0x112233ff, 0])
     );
+    assert_eq!(color(Some(("#112233", &["#112233", "#445566"]))), None);
+}
+
+#[test]
+fn open_grouped_padding_keeps_its_literal_safe_area_alternative() {
+    for class in ["custom ? Sum : Tint", "!custom ? Tint : Sum"] {
+        let source = format!(
+            r#"
+style Tint:
+  listStyle="inset-grouped"
+style Sum = Tint with:
+  padding=(6 + 6)
+component App:
+  state custom = false
+  view:
+    main viewport-fit="cover":
+      list class=({class}) width="100%":
+        section:
+          row:
+            text "Mount Fuji"
+"#
+        );
+        let emitted = exact_core_link::emit(&contract::compile(&source).unwrap()).unwrap();
+        assert!(emitted.contains(r#"Web) if !b.written && v.as_str() == Some("-exact-grouped-section-top-first") => Some(Set(ControllerMargin("#));
+        for (column, answer) in [
+            ("Ios", "ControllerMargin(1024)"),
+            ("Mac", "ControllerMargin(1280)"),
+            ("Web", "ControllerMargin(1024)"),
+        ] {
+            let arm = format!(
+                r#"{column}) if !b.written && v.as_str() == Some("-exact-grouped-card-inset") => Some(Set({answer}))"#
+            );
+            assert_eq!(emitted.matches(&arm).count(), 2, "{arm}");
+        }
+        assert!(emitted.contains("Op::LocalInset(1)") && emitted.contains("Op::LocalInset(3)"));
+        assert!(emitted.contains("insets: Some(") && emitted.contains("parse_scalar_open"));
+        let contained = source.replace("viewport-fit=\"cover\"", "");
+        let other = exact_core_link::emit(&contract::compile(&contained).unwrap()).unwrap();
+        assert!(other.contains("math: None, insets: None"));
+    }
+}
+
+#[test]
+fn open_grouped_padding_ignores_a_string_used_only_in_the_guard() {
+    let source = r#"
+component App:
+  state name = "default"
+  view:
+    main viewport-fit="cover":
+      list listStyle="inset-grouped" padding-right=(name == "var(--exact-safe-area-inset-right, 0px)" ? (6 + 6) : 8) padding-left=0:
+        section:
+          row:
+            text "Mount Fuji"
+"#;
+    let emitted = exact_core_link::emit(&contract::compile(source).unwrap()).unwrap();
+    assert!(!emitted.contains("Op::LocalInset"));
+    assert!(emitted.contains("math: None, insets: None"));
+}
+
+#[test]
+fn inline_paragraphs_select_android_spans_without_promoting_plain_text() {
+    let plain = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
+    let styled = contract::compile(
+        "component App\n  view\n    text\n      text \"Hello \"\n      strong \"world\"\n",
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_paragraphs(&plain));
+    assert!(!exact_core_link::plan_uses_android_typography(&plain));
+    assert!(exact_core_link::plan_uses_paragraphs(&styled));
+    assert!(exact_core_link::plan_uses_android_typography(&styled));
+    assert!(!exact_core_link::plan_needs_tier2_text(&styled));
+}
+
+#[test]
+fn local_region_variables_keep_their_edge_and_owner() {
+    let source = r#"
+component App
+  view
+    column padding-top="calc(var(--exact-safe-area-corners-inset-top, 0px) + 24px)" padding-left="max(16px, var(--exact-layout-margins-inset-left))"
+      text "Drawer"
+"#;
+    let emit = |src: &str| exact_core_link::emit(&contract::compile(src).unwrap()).unwrap();
+    let reads =
+        |s: &str| s.contains("Op::LocalRegion(0, 0)") && s.contains("Op::LocalRegion(1, 3)");
+    assert!(reads(&emit(source)));
+    for mutant in [
+        source.replace(
+            "var(--exact-safe-area-corners-inset-top, 0px)",
+            "env(-exact-safe-area-corners-inset-top)",
+        ),
+        source.replace("layout-margins-inset-left", "layout-margins-inset-right"),
+    ] {
+        assert!(!reads(&emit(&mutant)));
+    }
+    assert!(contract::compile(&source.replace("inset-left", "inset-leading")).is_err());
+}
+
+#[test]
+fn pull_offset_preserves_the_selected_container_and_window_math() {
+    let plan = contract::compile(
+        r#"
+component App
+  state pull = 0
+  view
+    column height=`calc(50cqh - env(safe-area-inset-top) / 2 + ${pull}px)`
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_tier2(&plan).unwrap();
+    assert!(links.contains("baked: None"), "{links}");
+    assert!(
+        links.contains("Container(") && links.contains("MathPx("),
+        "{links}"
+    );
+}
+
+#[test]
+fn physical_edges_select_only_returned_window_and_local_calculations() {
+    let plan = contract::compile(
+        r#"
+fn header(gap: number) -> string = `max(${gap}px, var(--exact-safe-area-inset-top, 0px))`
+component App:
+  state gap = 16
+  state label = ""
+  view:
+    view position="absolute" right=`min(${gap}px, env(safe-area-inset-right))` bottom=header(gap) top=(`calc(env(safe-area-inset-bottom) + ${gap}px)` == label ? gap : 0)
+"#,
+    ).unwrap();
+    let links = exact_core_link::emit_tier2(&plan).unwrap();
+    assert!(
+        links.contains("Op::Min(") && links.contains("Op::Max("),
+        "{links}"
+    );
+    assert!(
+        links.contains("Op::LocalInset(0)") && links.contains("Op::Env(1,"),
+        "{links}"
+    );
+    assert_eq!(links.matches("Op::InputPx").count(), 2);
+    assert!(!links.contains("Op::Env(2,"));
+}
+
+#[test]
+fn a_partial_position_calculation_does_not_select_a_reader() {
+    let source = r#"
+component App:
+  state gap = 12
+  state suffix = ""
+  view:
+    view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`
+"#;
+    let links = exact_core_link::emit_tier2(&contract::compile(source).unwrap()).unwrap();
+    assert!(!links.contains("Op::InputPx"));
+    assert!(!links.contains("enable_insets"));
+}
+
+#[test]
+fn pull_offset_accepts_one_finite_css_number_only() {
+    let term = |text: &str| {
+        exact_core_plan::math_px(&exact_plan::Value::str(text), "calc(50cqh - ", "px)", true)
+            .map(f64::from_le_bytes)
+    };
+    assert_eq!(term("calc(50cqh - 0px)").map(f64::to_bits), Some(0));
+    assert_eq!(term("calc(50cqh - -0px)").map(f64::to_bits), Some(0));
+    assert_eq!(term("calc(50cqh - -.125px)"), Some(0.125));
+    assert_eq!(term("calc(50cqh - 1.234567891e1px)"), Some(-12.34567891));
+    for invalid in ["1.", "NaN", "inf", "1e500", "", "1px + 2", " 12", "1e"] {
+        assert_eq!(term(&format!("calc(50cqh - {invalid}px)")), None);
+    }
+    assert_eq!(term("calc(50cqw - 2px)"), None);
+    assert_eq!(term("calc(50cqh - 2em)"), None);
+}
+
+#[test]
+fn grid_minimum_from_a_numeric_prop_links_each_static_use() {
+    let plan = contract::compile(
+        r#"
+component App
+  view
+    column
+      Cards(min=160)
+      Cards(min=140.5)
+
+component Cards
+  props
+    min: number
+  view
+    view display="grid" grid-template-columns=`repeat(auto-fill, minmax(${min}px, 1fr))` gap=14
+      column width=40 height=32
+"#,
+    )
+    .unwrap();
+    let mut words = vec![];
+    for b in plan.bindings.iter().filter(|b| {
+        b.kind == exact_plan::BindingKind::Style
+            && b.id == exact_kernel_style::StyleId::GridTemplateColumns as u16
+    }) {
+        words.extend(exact_core_plan::grid_templates::<true>(&plan, &b).map(|(_, word)| word));
+    }
+    words.sort();
+    assert_eq!(
+        words,
+        [
+            "repeat(auto-fill, minmax(140.5px, 1fr))",
+            "repeat(auto-fill, minmax(160px, 1fr))"
+        ]
+    );
+    let links = exact_core_link::emit(&plan).unwrap();
+    assert!(links.contains("AutoFill("));
+}
+
+#[test]
+fn item_alignment_shares_center_but_only_align_self_allows_auto() {
+    use exact_core::style_ir::{
+        literal::{value, Literal},
+        StylePropId as P, StyleValue as V,
+    };
+    assert_eq!(
+        value(P::ALIGN_SELF, Literal::Str("auto")),
+        Some(V::Keyword(0))
+    );
+    assert_eq!(value(P::JUSTIFY_ITEMS, Literal::Str("auto")), None);
+    assert_eq!(
+        value(P::JUSTIFY_ITEMS, Literal::Str("center")),
+        Some(V::Keyword(4))
+    );
+    assert!(!P::JUSTIFY_ITEMS.scroll_spacing());
+    assert!(!P::JUSTIFY_ITEMS.scroll_margin());
+}
+
+#[test]
+fn static_links_keep_constant_box_templates_from_helpers() {
+    let p = contract::compile(r#"fn gapSize(lo: number, hi: number) -> string = `clamp(${lo}px, calc(100vh - 16rem - 160px), ${hi}px)`
+component App:
+  state width = 12
+  view:
+    column width="100%" height="100%":
+      text "First" margin-top=gapSize(8, 20)
+      text "Second" margin-top=gapSize(12, 40)
+      text "Live" margin-top=gapSize(width, 48)
+"#).unwrap();
+    for links in [exact_core_link::emit(&p), exact_core_link::emit_tier2(&p)] {
+        let links = links.unwrap();
+        assert!(
+            links.contains("MATH_TABLE"),
+            "the scalar parser cannot read a clamp"
+        );
+        for expected in [
+            "clamp(8px, calc(100vh - 16rem - 160px), 20px)",
+            "clamp(12px, calc(100vh - 16rem - 160px), 40px)",
+        ] {
+            assert!(links.contains(expected), "missing {expected}");
+        }
+        assert!(!links.contains("clamp(12px, calc(100vh - 16rem - 160px), 48px)"));
+    }
 }

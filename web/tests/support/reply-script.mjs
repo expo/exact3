@@ -47,20 +47,25 @@ export function withoutStartupRefusal(html) {
   });
 }
 
-export function editActivation(html, changes) {
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  const activations = scripts.flatMap(match => {
-    const nodes = [...syntax(parseAst(match[1]))];
-    const roots = nodes.filter(node => node.type === 'VariableDeclaration' && node.declarations.some(d =>
-      d.id.name === 'r' && d.init?.type === 'MemberExpression' && d.init.property.name === 'parentElement'
-        && d.init.object.property?.name === 'currentScript'));
-    return roots.map(root => ({match,nodes,root}));
+export function editActivation(text, changes) {
+  const scripts = text.trimStart().startsWith('<')
+    ? [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => ({
+      start: match.index + '<script>'.length, source: match[1],
+    }))
+    : [{start: 0, source: text}];
+  const activations = scripts.flatMap(({start,source}) => {
+    const nodes = [...syntax(parseAst(source))];
+    const roots = nodes.filter(node => node.type === 'VariableDeclaration' && node.declarations.some(({id,init}) =>
+      id.name === 'r' && init?.type === 'MemberExpression' && (
+        init.property.name === 'body' && init.object.name === 'document' ||
+        init.property.name === 'parentElement' && (init.object.property?.name === 'currentScript' ||
+          node.declarations.some(d => d.id.name === init.object.name && d.init?.property?.name === 'currentScript'))
+      )));
+    return roots.map(root => ({start,source,nodes,root}));
   });
-  const {match,nodes,root} = exactlyOne(activations,'reply activation');
-  const source = match[1];
+  const {start,source,nodes,root} = exactlyOne(activations,'reply activation');
   const edits = changes(nodes,root,source);
   const script = edits.sort(([a],[b]) => b-a)
     .reduce((text,[start,end,replacement]) => text.slice(0,start)+replacement+text.slice(end),source);
-  const start = match.index + '<script>'.length;
-  return html.slice(0,start) + script + html.slice(start+source.length);
+  return text.slice(0,start) + script + text.slice(start+source.length);
 }

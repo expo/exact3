@@ -14,7 +14,7 @@ component App:
   action cover:
     covered = !covered
   action pad:
-    padded = true
+    padded = !padded
   action reset:
     mode = 0
     covered = false
@@ -26,7 +26,7 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar=(mode == 0 ? "auto" : mode == 1 ? "transparent" : "none") navigationScroll="home-body":
             header background-color="#ffffff" color="#000000" border-width=0:
               h1 "Home"
-            scroll id="home-body" width="100%" height="100%" box-sizing="border-box" padding-top=(padded ? "env(safe-area-inset-top)" : "0px"):
+            scroll id="home-body" scrollbar-width=(padded ? "none" : "auto") width="100%" height="100%" box-sizing="border-box" padding-top=(padded ? "env(safe-area-inset-top)" : "0px"):
               column:
                 text `${moves}`
                 link color="#007aff" href="/detail" testId="detail":

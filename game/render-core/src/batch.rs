@@ -109,6 +109,8 @@ impl CheckedBatch {
 /// device command is reachable through it, and the core checks each batch against
 /// what the producer registered before it writes a command.
 pub struct Pass<'a> {
+    pub(crate) view_id: exact_game_core::ViewId,
+    pub(crate) view_pixels: [u32; 2],
     pub(crate) filter: Option<TargetFilter>,
     pub(crate) collected: Option<&'a mut Vec<CheckedBatch>>,
     pub(crate) store: &'a Store,
@@ -149,7 +151,19 @@ impl Pass<'_> {
         self.store.len(self.scope)
     }
 
-    /// The view whose records this call draws; `None` for world records.
+    /// The view being rendered, for both world and overlay records.
+    pub fn view_id(&self) -> exact_game_core::ViewId {
+        self.view_id
+    }
+
+    /// The current view's size in pixels, as in [`crate::FrameAt::pixels`].
+    /// An offscreen [`Self::target`] can have a different size.
+    pub fn view_pixels(&self) -> [u32; 2] {
+        self.view_pixels
+    }
+
+    /// The record scope. Returns `None` for world records and the owning view
+    /// for overlay records. Use [`Self::view_id`] for the view drawing them.
     pub fn view(&self) -> Option<exact_game_core::ViewId> {
         self.scope
     }
@@ -234,10 +248,11 @@ impl Pass<'_> {
                 crate::refusal::VertexFormats(&pipeline.layout),
             );
         }
-        let (first, count) = batch.range.unwrap_or((0, geometry.len()));
+        let elements = geometry.elements;
+        let (first, count) = batch.range.unwrap_or((0, elements));
         let indexed = geometry.indices.is_some();
         let end = first.checked_add(count);
-        let inside = end.is_some_and(|end| end <= geometry.len());
+        let inside = end.is_some_and(|end| end <= elements);
         let (lowest, highest) = match inside && count > 0 {
             true => geometry.reach(first, count),
             false => (0, 0),
@@ -245,7 +260,7 @@ impl Pass<'_> {
         let vertices = geometry.vertices.len() as i64;
         let base = batch.base_vertex as i64;
         if !(inside && lowest as i64 + base >= 0 && (highest as i64 + base) < vertices) {
-            crate::refusal::batch_range(name, pass, count, first, base, geometry.len(), vertices);
+            crate::refusal::batch_range(name, pass, count, first, base, elements, vertices);
         }
         for (_, texture, _) in &pipeline.samples {
             if self.validate_reads && !self.pass.reads.contains(texture) {

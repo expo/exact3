@@ -1,0 +1,27 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, frameLeft, frameRight, band, said from "./readouts.contract"
+
+// `carousel` (LLP 1123 C14, C33): a horizontal scroller beside the iPhone Duo's side strip. Its box lies in the content
+// root; its native scroller reaches under the strip with a side content inset, so its items scroll under the strip and
+// rest clear of it (D3, D13, D14).
+component CarouselScreen
+  props
+    routeKey: string
+  resource rail = exactGeometry("carousel-rail") as shape BoxGeometry
+  resource root = exactGeometry("carousel-root") as shape BoxGeometry
+  resource chain = exactNativeChain("carousel-root") as shape OwnerChain
+  view
+    column navigationKey=routeKey id="carousel-root" class=Route testId="carousel-root"
+      header testId="carousel-header"
+        text "Carousel" role="heading" aria-level=2
+      // The carousel is the route's one scroller, so nothing here scrolls past it
+      column flex=1 min-height=0 overflow="hidden" padding=16 gap=8 testId="carousel-readouts"
+        text "Scroll the cards sideways: they pass under a side strip and rest beside it."
+        Reading(id="carousel-band-sides", label="Band left and right", value=`${said(band(chain, "left"))}, ${said(band(chain, "right"))}`)
+        Expect(id="carousel-rail-left", says="The carousel's box starts at the content root's left edge", got=frameLeft(rail), want=frameLeft(root))
+        Expect(id="carousel-rail-right", says="and ends at its right edge", got=frameRight(rail), want=frameRight(root))
+        ContentRoot(id="carousel-root", name="carousel")
+      scroll id="carousel-rail" overflow-x="auto" overflow-y="hidden" flex-shrink=0 testId="carousel-rail"
+        row gap=12 padding-top=8 padding-bottom=8
+          for n in range(12) key=n
+            column width="10rem" height="7.5rem" border-radius=12 padding=12 background-color="-exact-secondary-background" justify-content="flex-end" testId=`carousel-card-${n}`
+              text `Card ${n + 1}` font-variant-numeric="tabular-nums"

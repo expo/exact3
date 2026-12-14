@@ -326,6 +326,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn insertion_owns_the_fields_of_both_recycled_and_appended_boxes() {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle::default());
+        let old = tree.insert(Some(root), BoxStyle::default());
+        let mut job = LayoutReleases::default().into_job(
+            1,
+            1,
+            tree,
+            SolverRegistry::new(|_, _| unreachable!("rollback needs no solver")),
+        );
+        let original = job.state_text();
+        job.begin_txn();
+        job.txn_remove_begin(old);
+        while !job.txn_remove_step() {}
+        let reused = job.txn_insert(Some(root), BoxStyle::default());
+        let fresh = job.txn_insert(Some(root), BoxStyle::default());
+        assert_eq!(reused.index, old.index);
+        assert_ne!(reused, old);
+        let before = job.state.txn.undo.len();
+        for key in [reused, fresh] {
+            let mut style = BoxStyle::default();
+            style.size[0] = LengthValue::Percent(0.5);
+            job.txn_set_style(key, style);
+            let mut ts = job.tree().text_style(key).clone();
+            ts.font.size = 24.;
+            job.txn_set_text_style(key, ts);
+            job.txn_set_paragraph_limit(key, core::num::NonZeroU32::new(2));
+            job.txn_set_text(key, "new".into());
+            job.txn_set_leaf(
+                key,
+                Some(alloc::rc::Rc::new(LeafMetrics::fixed(
+                    [Default::default(); 2],
+                ))),
+            );
+        }
+        let extra = job.state.txn.undo.len() - before;
+        job.txn_set_text(root, "changed".into());
+        assert_eq!(job.state.txn.undo.len(), before + extra + 1);
+        // Undo must detach the replacement with its final dependencies, then
+        // restore the original generation, even after another reuse in this turn.
+        job.txn_remove_begin(reused);
+        while !job.txn_remove_step() {}
+        let replacement = job.txn_insert(Some(root), BoxStyle::default());
+        assert_eq!(replacement.index, old.index);
+        assert_ne!(replacement, reused);
+        job.txn_set_text(replacement, "last".into());
+        while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+        assert_eq!(job.state_text(), original);
+        assert_eq!(extra, 0, "field records for the two insertions");
+    }
+
+    #[test]
     fn rollback_restoring_wide_parents_renumbers_only_one_per_charge() {
         for size in [128, 1_024] {
             let mut tree = SimpleTree::default();

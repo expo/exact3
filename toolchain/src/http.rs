@@ -1,8 +1,10 @@
 //! Embedded Rust HTTP/TLS client replacing external `curl` subprocesses (LLP 1193 D2.1).
 use crate::{fetch::Deadline, refuse, Result};
+#[cfg(unix)]
 use rustix::fs::{Mode, OFlags};
+#[cfg(unix)]
+use std::fs::File;
 use std::{
-    fs::File,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
     sync::Arc,
@@ -33,10 +35,20 @@ fn read_ca_bundle(
 ) -> Result<Vec<ureq::tls::Certificate<'static>>> {
     let refused =
         |what: String| ca_refusal("toolchain.origin-tls", format!("{object}: {what}"), fix);
+    #[cfg(unix)]
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    #[cfg(unix)]
     let file = rustix::fs::open(path, flags, Mode::empty())
         .map(File::from)
         .map_err(|e| refused(format!("cannot open it ({e})")))?;
+    #[cfg(windows)]
+    let (file, _) = crate::local::regular(
+        crate::local::CWD,
+        path,
+        "toolchain.origin-tls",
+        "toolchain.origin-tls",
+    )
+    .map_err(|e| refused(format!("cannot open it ({e})")))?;
     let mut bytes = Vec::new();
     while let Err(e) = (&file)
         .take(CA_BUNDLE_LIMIT + 1 - bytes.len() as u64)
@@ -468,6 +480,7 @@ mod tests {
     }
 
     /// The reader itself returns by the deadline, so a FIFO leaves no thread behind it.
+    #[cfg(unix)]
     #[test]
     fn ca_bundle_fifo_reader_returns_by_its_deadline() {
         let folder = tempfile::tempdir().unwrap();

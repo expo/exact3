@@ -19,7 +19,7 @@ use crate::layers::{self, LayerWrite};
 use crate::mirror::{self, Mirror};
 use crate::pixel::PixelHook;
 use crate::poses::{self, Poses};
-use crate::producer::Sampled;
+use crate::producer::{Registered, Sampled};
 use crate::records;
 use crate::renderer::{RenderFault, Slot};
 use exact_game_core::data::{KeyMap, OrderedMap, PackKey};
@@ -72,17 +72,35 @@ struct MadePipeline {
     inputs: Option<Handle<BindGroupLayout>>,
 }
 
+/// Registration selects the upload function so single-level games omit mip commands.
+type MakeImage = fn(&mut Gpu, &mut Writer, &Image) -> (Handle<Texture>, Handle<TextureView>);
+
+pub(crate) struct Image {
+    pub binding: u32,
+    pub size: [u32; 2],
+    pub rgba: Vec<u8>,
+    pub levels: u32,
+    pub make: MakeImage,
+}
+
+impl Image {
+    /// The command uses a u32 range and the frame's Vec uses signed pointer offsets.
+    pub fn fits(offset: usize, length: usize) -> bool {
+        let limit = (u32::MAX as usize).min(isize::MAX as usize);
+        offset.checked_add(length).is_some_and(|end| end <= limit)
+    }
+}
+
 /// One producer's resources.
 struct Made {
     layout: Handle<BindGroupLayout>,
     pipelines: Vec<MadePipeline>,
     textures: Vec<(u32, Handle<Texture>, Handle<TextureView>)>,
-    arrays: Vec<Handle<Texture>>,
     samplers: Vec<(u32, Handle<Sampler>)>,
     input_sampler: Option<Handle<Sampler>>,
     /// Each geometry's vertex buffer, and its index buffer when it has one, with
     /// their sizes in bytes.
-    geometry: Vec<(Sized, Option<Sized>)>,
+    geometry: Vec<(Sized, Option<IndexBuffer>)>,
     /// Records, the draw order and payloads: each buffer, and its capacity in
     /// elements.
     buffers: [Option<(Handle<Buffer>, u32)>; 3],
@@ -92,6 +110,16 @@ struct Made {
     extra: Option<Box<buffers::Buffers>>,
 }
 
+impl Made {
+    #[inline(always)]
+    fn bindings(&self, payload: Handle<Buffer>, bytes: u64, extra: usize) -> Vec<Binding> {
+        let count = 1 + extra + self.textures.len() + self.samplers.len();
+        let mut entries = Vec::with_capacity(count);
+        entries.push(whole(0, payload, bytes));
+        entries
+    }
+}
+
 type Inputs = (Handle<BindGroup>, Vec<Handle<TextureView>>);
 /// A lazy pipeline's layout, shader and whether it omits depth, until a frame
 /// draws a batch on it.
@@ -99,6 +127,7 @@ type PendingPipeline = (Handle<PipelineLayout>, Handle<ShaderModule>, bool);
 
 /// A buffer, and its size in bytes.
 type Sized = (Handle<Buffer>, u64);
+type IndexBuffer = (Handle<Buffer>, IndexFormat, u64);
 
 /// What a frame presents to: a surface keeps its place across the textures it is
 /// given; a texture presented without one is known by its index.
@@ -204,6 +233,15 @@ pub(crate) struct Gpu {
     pub(crate) sampling_bind_comparisons: Cell<u64>,
 }
 
+#[inline(never)]
+pub(crate) fn bind_fragment(entries: &mut Vec<BindingLayout>, binding: u32, kind: BindingKind) {
+    entries.push(BindingLayout {
+        binding,
+        visibility: Stages::Fragment,
+        kind,
+    });
+}
+
 fn storage(binding: u32, visibility: Stages) -> BindingLayout {
     BindingLayout {
         binding,
@@ -273,9 +311,10 @@ impl Gpu {
         cfg!(debug_assertions) && self.faults & (1 << fault as u32) != 0
     }
 
-    /// The texture made for a producer's array.
-    pub(crate) fn array(&self, slot: u32, array: u32) -> Handle<Texture> {
-        self.made[slot as usize].arrays[array as usize]
+    /// Arrays follow the immutable images in the producer's texture bindings.
+    pub(crate) fn array(&self, write: &LayerWrite, registered: &Registered) -> Handle<Texture> {
+        let index = registered.textures.len() + write.array as usize;
+        self.made[write.slot as usize].textures[index].1
     }
 
     pub(crate) fn handle<K>(&mut self) -> Handle<K> {
@@ -305,19 +344,19 @@ impl Gpu {
         format: Format,
         usage: TextureUsage,
     ) -> (Handle<Texture>, Handle<TextureView>) {
-        self.make_texture_sampled(w, size, format, usage, SampleCount::One)
+        self.make_texture_sampled::<false>(w, size, format, usage, SampleCount::One, 1)
     }
 
     #[inline(never)]
-    fn make_texture_sampled(
+    fn make_texture_sampled<const MIPS: bool>(
         &mut self,
         w: &mut Writer,
         size: [u32; 2],
         format: Format,
         usage: TextureUsage,
         samples: SampleCount,
+        levels: u32,
     ) -> (Handle<Texture>, Handle<TextureView>) {
-        let (texture, view) = (self.handle(), self.handle());
         let desc = TextureDesc {
             size: extent(size),
             format,
@@ -325,8 +364,73 @@ impl Gpu {
             samples,
             layers: 0,
         };
-        w.push(Command::CreateTexture(texture, desc));
+        self.texture_with_view::<MIPS>(w, desc, levels)
+    }
+
+    #[inline(always)]
+    pub(crate) fn texture_with_view<const MIPS: bool>(
+        &mut self,
+        w: &mut Writer,
+        desc: TextureDesc,
+        levels: u32,
+    ) -> (Handle<Texture>, Handle<TextureView>) {
+        let texture = self.handle();
+        w.push(if !MIPS || levels == 1 {
+            Command::CreateTexture(texture, desc)
+        } else {
+            Command::CreateMipTexture(texture, desc, levels)
+        });
+        (texture, self.full_view(w, texture))
+    }
+
+    #[inline(never)]
+    fn full_view(&mut self, w: &mut Writer, texture: Handle<Texture>) -> Handle<TextureView> {
+        let view = self.handle();
         w.push(Command::CreateTextureView(view, texture));
+        view
+    }
+
+    pub(crate) fn immutable<const MIPS: bool>(
+        &mut self,
+        w: &mut Writer,
+        image: &Image,
+    ) -> (Handle<Texture>, Handle<TextureView>) {
+        let levels = if MIPS { image.levels } else { 1 };
+        let [mut width, mut height] = image.size;
+        if MIPS && !Image::fits(w.bytes.len(), image.rgba.len()) {
+            crate::refusal::mip_texture(image.binding, width, height, levels as usize);
+        }
+        let (texture, view) = self.make_texture_sampled::<MIPS>(
+            w,
+            image.size,
+            Format::Rgba8Unorm,
+            TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+            SampleCount::One,
+            levels,
+        );
+        let mut bytes = w.arena(&image.rgba);
+        w.written += image.rgba.len() as u64;
+        for mip in 0..levels {
+            let region = Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            let pitch = width * 4;
+            if MIPS {
+                bytes.length = pitch * height;
+            }
+            w.push(if mip == 0 {
+                Command::WriteTexture(texture, region, bytes, pitch, 0)
+            } else {
+                Command::WriteTextureMip(texture, region, bytes, pitch, 0, mip)
+            });
+            if MIPS {
+                bytes.offset += bytes.length;
+                [width, height] = crate::producer::next_mip([width, height]);
+            }
+        }
         (texture, view)
     }
 
@@ -382,31 +486,28 @@ impl Gpu {
             mirror::capacity(entities).max(base.capacity.0),
             mirror::capacity(instances).max(base.capacity.1),
         );
+        let pose_bytes = (want.0 + want.1) as u64 * poses::POSE_BYTES as u64;
         let regrown = old.is_none() || base.capacity != want;
-        if regrown {
+        let pose = if regrown {
             if let Some(old) = old {
                 w.destroy(Kind::Buffer, old[0]);
                 w.destroy(Kind::Buffer, old[1]);
             }
-            let size = (want.0 + want.1) as u64 * poses::POSE_BYTES as u64;
             let pose = [
-                self.buffer(w, size, BufferUsage::STORAGE),
-                self.buffer(w, size, BufferUsage::STORAGE),
+                self.buffer(w, pose_bytes, BufferUsage::STORAGE),
+                self.buffer(w, pose_bytes, BufferUsage::STORAGE),
             ];
             let base = self.base.as_mut().expect("made above");
             (base.pose, base.capacity) = (Some(pose), want);
             for generation in 0..2 {
-                for mirror in poses.mirrors(generation) {
-                    mirror.mark_all();
-                }
+                let [entities, instances] = poses.mirrors(generation);
+                entities.mark_all();
+                instances.mark_all();
             }
-        }
-        let pose = self
-            .base
-            .as_ref()
-            .and_then(|base| base.pose)
-            .expect("made above");
-        let pose_bytes = (want.0 + want.1) as u64 * poses::POSE_BYTES as u64;
+            pose
+        } else {
+            old.expect("nonzero capacity has pose buffers")
+        };
         for (i, slot) in slots.iter_mut().enumerate() {
             if self.made.len() == i {
                 let made = self.make::<MULTI>(w, layout, slot, pixel.as_deref_mut());
@@ -414,51 +515,45 @@ impl Gpu {
             }
             let store = &mut slot.store;
             let wants = [store.high(), store.ordered(), store.payloads.high()];
-            let mirrors = [
+            let mut mirrors = [
                 &mut store.records,
                 &mut store.order,
                 &mut store.payloads.mirror,
             ];
-            let strides = [
-                mirrors[0].stride() as u64,
-                mirrors[1].stride() as u64,
-                mirrors[2].stride() as u64,
-            ];
-            debug_assert_eq!(strides[0], records::RECORD_BYTES as u64);
+            debug_assert_eq!(mirrors[0].stride(), records::RECORD_BYTES);
+            let mut bindings = [(Handle::new(0, 0), 0); 3];
             let mut grown = false;
-            for (b, mirror) in mirrors.into_iter().enumerate() {
+            for (b, mirror) in mirrors.iter_mut().enumerate() {
                 let have = self.made[i].buffers[b];
-                let want = mirror::capacity(wants[b]).max(have.map_or(0, |have| have.1));
-                if have.is_none_or(|have| have.1 != want) {
-                    if let Some((old, _)) = have {
-                        w.destroy(Kind::Buffer, old);
+                let stride = mirror.stride() as u64;
+                let (buffer, capacity) = match have {
+                    Some(pair) if pair.1 >= wants[b] => pair,
+                    _ => {
+                        if let Some((old, _)) = have {
+                            w.destroy(Kind::Buffer, old);
+                        }
+                        let capacity = mirror::capacity(wants[b]);
+                        let buffer = self.buffer(w, stride * capacity as u64, BufferUsage::STORAGE);
+                        self.made[i].buffers[b] = Some((buffer, capacity));
+                        if !self.fault(RenderFault::RetainedMirrorTails) {
+                            mirror.truncate(wants[b]);
+                        }
+                        mirror.mark_all();
+                        grown = true;
+                        (buffer, capacity)
                     }
-                    let buffer = self.buffer(w, strides[b] * want as u64, BufferUsage::STORAGE);
-                    self.made[i].buffers[b] = Some((buffer, want));
-                    if !self.fault(RenderFault::RetainedMirrorTails) {
-                        mirror.truncate(wants[b]);
-                    }
-                    mirror.mark_all();
-                    grown = true;
-                }
-                let (buffer, _) = self.made[i].buffers[b].expect("made above");
+                };
+                bindings[b] = (buffer, stride * capacity as u64);
                 if self.fault(RenderFault::FrameWhole) {
                     mirror.mark_all();
                 }
                 if b == 2 && have.is_some() && self.fault(RenderFault::PayloadNotUploaded) {
-                    mirror.take();
+                    mirror.drain(|_, _| {});
                 }
                 w.upload(buffer, 0, mirror);
             }
             if grown || regrown {
-                let b0 = self.made[i].buffers[0].expect("made above");
-                let b1 = self.made[i].buffers[1].expect("made above");
-                let b2 = self.made[i].buffers[2].expect("made above");
-                let sizes = [
-                    strides[0] * b0.1 as u64,
-                    strides[1] * b1.1 as u64,
-                    strides[2] * b2.1 as u64,
-                ];
+                let [records, order, payload] = bindings;
                 if let Some((core, own)) = self.made[i].groups.take() {
                     w.destroy(Kind::BindGroup, core[0]);
                     w.destroy(Kind::BindGroup, core[1]);
@@ -467,7 +562,9 @@ impl Gpu {
                     }
                 }
                 let own = if self.made[i].extra.is_none() {
-                    self.group(w, i, b2.0, sizes[2], pixel.as_deref(), &[])
+                    let entries =
+                        self.made[i].bindings(payload.0, payload.1, usize::from(pixel.is_some()));
+                    self.group(w, i, entries, pixel.as_deref())
                 } else {
                     Handle::new(0, 0)
                 };
@@ -479,38 +576,38 @@ impl Gpu {
                         whole(0, globals, self.globals_bytes),
                         whole(1, pose[now ^ 1], pose_bytes),
                         whole(2, pose[now], pose_bytes),
-                        whole(3, b0.0, sizes[0]),
-                        whole(4, b1.0, sizes[1]),
+                        whole(3, records.0, records.1),
+                        whole(4, order.0, order.1),
                     ];
                     w.push(Command::CreateBindGroup(group, layout, entries));
                     *slot_group = group;
                 }
                 self.made[i].groups = Some((core, own));
             }
-            for (geometry, (vertices, indices)) in slot
-                .registered
-                .geometry
-                .iter_mut()
-                .zip(&self.made[i].geometry)
-            {
-                w.upload(vertices.0, 0, &mut geometry.vertices);
-                if let (Some(mirror), Some(buffer)) = (&mut geometry.indices, indices) {
-                    w.upload(buffer.0, 0, mirror);
+            for (n, g) in slot.registered.geometry.iter_mut().enumerate() {
+                let ((vertex, _), index) = self.made[i].geometry[n];
+                w.upload(vertex, 0, &mut g.vertices);
+                if let (Some(m), Some((mut buffer, format, _))) = (&mut g.indices, index) {
+                    if format == IndexFormat::Uint16 && m.stride() == 4 {
+                        w.destroy(Kind::Buffer, buffer);
+                        let size = u64::from(g.elements) * 4;
+                        buffer = self.buffer(w, size, BufferUsage::INDEX);
+                        self.made[i].geometry[n].1 = Some((buffer, IndexFormat::Uint32, size));
+                    }
+                    w.upload(buffer, 0, m);
                 }
             }
         }
         for (generation, buffer) in pose.into_iter().enumerate() {
             let [entities, instances] = poses.mirrors(generation);
             if self.fault(RenderFault::PoseUploadPerRow) {
-                for (start, end) in entities.take() {
-                    for row in start..end {
-                        w.write(
-                            buffer,
-                            row as u64 * poses::POSE_BYTES as u64,
-                            entities.bytes(row, row + 1),
-                        );
+                entities.drain(|start, bytes| {
+                    let (rows, _) = bytes.as_chunks::<{ poses::POSE_BYTES }>();
+                    for (i, pose) in rows.iter().enumerate() {
+                        let offset = (start as usize + i) * poses::POSE_BYTES;
+                        w.write(buffer, offset as u64, pose);
                     }
-                }
+                });
             } else {
                 w.upload(buffer, 0, entities);
             }
@@ -518,21 +615,17 @@ impl Gpu {
         }
     }
 
-    /// Makes a producer's group: its payload buffer, then what it declared.
+    /// Completes a producer's bindings after its payload and optional view buffers.
     #[inline(never)]
     fn group(
         &mut self,
         w: &mut Writer,
         i: usize,
-        payloads: Handle<Buffer>,
-        bytes: u64,
+        mut entries: Vec<Binding>,
         pixel: Option<&dyn PixelHook>,
-        extra: &[Binding],
     ) -> Handle<BindGroup> {
         let group = self.handle();
         let made = &self.made[i];
-        let mut entries = vec![whole(0, payloads, bytes)];
-        entries.extend_from_slice(extra);
         for &(binding, _, view) in &made.textures {
             entries.push(Binding {
                 binding,
@@ -621,8 +714,7 @@ impl Gpu {
         if let Some(old) = &old {
             w.destroy(Kind::TextureView, old.view);
         }
-        let view = self.handle();
-        w.push(Command::CreateTextureView(view, texture));
+        let view = self.full_view(w, texture);
         let target = Target {
             texture,
             view,
@@ -723,6 +815,18 @@ impl Gpu {
 #[cfg(test)]
 pub(crate) fn pipeline_sizes() -> (usize, usize) {
     (size_of::<MadePipeline>(), size_of::<Made>())
+}
+
+#[test]
+fn seeded_mip_chain_overflow_is_refused_without_allocating_the_pixels() {
+    let end = if usize::BITS == 32 {
+        i32::MAX as usize
+    } else {
+        u32::MAX as usize
+    };
+    assert!(Image::fits(end - 4, 4));
+    assert!(!Image::fits(end - 4, 8));
+    assert!(!Image::fits(usize::MAX, 4));
 }
 
 impl crate::Renderer {

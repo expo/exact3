@@ -40,6 +40,21 @@ pub(crate) fn constant_template<'a>(
     Some(text(fold::<false>(e, fns, &mut Vec::new(), 0, &mut remaining)?).into_string())
 }
 
+/// Fold a computed style string within the condition evaluator's work and byte limits.
+/// Leave numbers, literals and runtime expressions to the ordinary style checks.
+pub(crate) fn computed_string<'a>(
+    e: &'a Expr,
+    fns: &impl Fn(&str) -> Option<(&'a FnDecl, &'a Expr)>,
+) -> Option<String> {
+    if !matches!(e, Expr::Template(..) | Expr::Call(..) | Expr::Binary(..)) {
+        return None;
+    }
+    match fold::<true>(e, fns, &mut Vec::new(), 0, &mut Budget::new())? {
+        Constant::Str(s) => Some(s.into_string()),
+        _ => None,
+    }
+}
+
 /// A condition known at build, through the compiler's constant folder.
 pub(crate) fn condition<'a>(
     e: &'a Expr,

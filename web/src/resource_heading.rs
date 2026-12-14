@@ -89,11 +89,13 @@ pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
             .map(|b| plan.binding(b))
             .find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
     };
-    plan.nodes
-        .iter()
-        .find(|n| key(n, PropId::NavigationBack).is_some())
-        .and_then(|n| key(&n, PropId::NavigationKey))
-        .map(|binding| binding.expr)
+    *plan.facts.outlet_key.get_or_init(|| {
+        plan.nodes
+            .iter()
+            .find(|n| key(n, PropId::NavigationBack).is_some())
+            .and_then(|n| key(&n, PropId::NavigationKey))
+            .map(|binding| binding.expr)
+    })
 }
 
 // Pane properties can read expressions declared outside the pane. Their

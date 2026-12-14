@@ -1,7 +1,8 @@
 // A browser carrier whose arrivals and promise settlements can be delivered independently.
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {Pane} from './emitted.mjs';
+import {Pane, recordReader, withoutStampGuard} from './emitted.mjs';
+import {RouteNode, routeCSS, routeMedia} from '../../routes-hostless.mjs';
 import {once} from '../../support/differential.mjs';
 import {evidence} from './delivery-schedules.mjs';
 
@@ -16,25 +17,27 @@ function overwriteRefusedEntry(source) {
 }
 
 const mutations = {
-  'forget-arrival-entry': source => once(source, 'if(from===entry)entry=historyEntry();', ''),
-  'stamp-only-receipt': source => once(once(source, 'else if(routeTop()[2]!==routeAddress())return;', ''),
-    'if(url&&!active){', 'if(url&&!active){stamp(false);return;}if(url&&!active){'),
-  'drop-forward-after-back': source => once(source, /routeRestore\(\);\s*\}\);/,
-    'routeRestore();navigation.dropForward();});'),
+  'forget-arrival-entry': {route: source => once(source, /if\(from===(\$l\.)?entry\)(\$l\.)?entry=historyEntry\(\);/, '')},
+  'stamp-only-receipt': {
+    library: withoutStampGuard,
+    route: source => once(source, 'if(url&&!active){', 'if(url&&!active){stamp(false);return;}if(url&&!active){'),
+  },
+  'drop-forward-after-back': {route: source => once(source, /routeRestore\(\);\s*\}\);/,
+    'routeRestore();navigation.dropForward();});')},
   'push-from-wrong-entry': source => once(source, 'function stamp(url,push){',
     "function stamp(url,push){if(push&&url==='/x')navigation.stepBeforePush();"),
   'overwrite-refused-entry': overwriteRefusedEntry,
-  'root-changes-on-back': source => once(source, 'traversing=true;',
-    'traversing=true;const slots=read();slots[0]=0;restore(slots);'),
+  'root-changes-on-back': source => once(source, 'function routeMove(op,live,raw,d,arrival){',
+    '$&if(traversing){const slots=read();slots[0]=0;restore(slots);}'),
   'own-missing-on-forward': source => once(source, 'out.next=Math.max(out.next,id+1);keptLoad(id);', 'out.next=Math.max(out.next,id+1);'),
-  'own-missing-beneath-top': source => once(source, 'for(const [id] of keptVisits())keptLoad(id);',
-    'keptLoad(routeTop()[0]);'),
-  'ignore-toolbar-back': source => once(source, "if(navigationType!=='traverse'){",
-    "if(navigationType==='traverse'&&navigation.personBack)return;if(navigationType!=='traverse'){"),
-  'push-at-toolbar-back': source => once(source, /routeRestore\(\);\s*\}\);/,
-    'routeRestore();if(navigation.personBack&&navigation.canSeedPush()){stamp(routeTop()[2],true);history.go(-1);}});'),
-  'push-before-back-refusal': source => once(source, 'const result=navigation.traverseTo(key);',
-    'const result=navigation.traverseTo(key);if(navigation.currentEntry.index+1<navigation.entries().length)stamp(routeTop()[2],true);'),
+  'own-missing-beneath-top': {route: source => once(source, 'for(const [id] of keptVisits())keptLoad(id);',
+    'keptLoad(routeTop()[0]);')},
+  'ignore-toolbar-back': {route: source => once(source, "if(navigationType!=='traverse'){",
+    "if(navigationType==='traverse'&&navigation.personBack)return;if(navigationType!=='traverse'){")},
+  'push-at-toolbar-back': {route: source => once(source, /routeRestore\(\);\s*\}\);/,
+    'routeRestore();if(navigation.personBack&&navigation.canSeedPush()){stamp(routeTop()[2],true);history.go(-1);}});')},
+  'push-before-back-refusal': source => once(source, /const result=(?:\$c\.)?navigation\.traverseTo\(key\);/,
+    '$&if(navigation.currentEntry.index+1<navigation.entries().length)stamp(routeTop()[2],true);'),
   'duplicate-accepted-push': source => once(source, 'function stamp(url,push){',
     "function stamp(url,push){originalStamp(url,push);if(push&&url==='/y')originalStamp(url,push);}function originalStamp(url,push){"),
   'release-after-deadline': source => once(source, 'result.committed.catch(release)',
@@ -43,7 +46,7 @@ const mutations = {
     'result.committed.catch(()=>{const timer=setTimeout(release,1000);clearTimeout(timer);})'),
   'handled-committed-rejection': source => once(source, 'result.committed.catch(release)',
     'result.committed.then(()=>{}).catch(release)'),
-  'already-current-traversal': source => once(source, 'const result=navigation.traverseTo(key);', `
+  'already-current-traversal': source => once(source, /const result=(?:\$c\.)?navigation\.traverseTo\(key\);/, `
     const sameKey=navigation.currentEntry.key,same=navigation.traverseTo(sameKey),signals=[];
     const note=phase=>entry=>{
       if(entry.key===sameKey)signals.push(phase);
@@ -51,9 +54,9 @@ const mutations = {
     };
     same.committed.then(note('committed'));
     same.finished.then(note('finished'));
-    const result=navigation.traverseTo(key);
+    $&
   `),
-  'require-traversal-announcement': source => once(source,
+  'require-traversal-announcement': {route: source => once(source,
     "navigation.addEventListener('currententrychange',({navigationType,from})=>{",
     `let announced;
     navigation.addEventListener('navigate',event=>{
@@ -64,7 +67,7 @@ const mutations = {
         if(!announced)return;
         announced=null;
       }
-    `),
+    `)},
 };
 
 class OrderedPane extends Pane {
@@ -107,9 +110,10 @@ export function orderedPage(site, seed) {
     get pathname() { return new URL(current().url, origin).pathname; },
     get search() { return new URL(current().url, origin).search; },
   };
+  let readState;
   const view = e => e.view ??= ({
     get index() { return b.entries.indexOf(e); },
-    key: e.key, id: e.id, url: origin + e.url, getState: () => (e.record === undefined ? undefined : structuredClone(e.record)),
+    key: e.key, id: e.id, url: origin + e.url, getState: () => readState(e.record),
     addEventListener(kind, listener) {
       if (kind === 'dispose') {
         if (!entryListeners.has(e)) entryListeners.set(e, []);
@@ -290,6 +294,7 @@ export function orderedPage(site, seed) {
     document.currentScript = { parentNode: root, parentElement: root, replaceWith() {}, remove() {} };
     const context = vm.createContext({
       document, location, history, navigation, console, crypto, URL, AbortController, DOMException, structuredClone,
+      Element: RouteNode, CSS: routeCSS, matchMedia: routeMedia,
       performance: {now: () => time},
       setTimeout(run, delay = 0, ...args) {
         const id = ++nextTimer, deadline = time + Math.max(0, Number(delay) || 0);
@@ -303,7 +308,8 @@ export function orderedPage(site, seed) {
       fetch: () => new Promise(() => {}),
     });
     context.self = context;
-    site.script(location.pathname, mutations[seed]).runInContext(context);
+    readState = recordReader.runInContext(context);
+    return site.script(location.pathname, mutations[seed]).runInContext(context);
   }
   const leave = (kind, url) => { fire('navigate', departure(kind, url)); for (const f of windowListeners.pagehide ?? []) f({ persisted: false }); };
   const router = (nav) => nav && { tab: nav.tab ?? nav.stack[0][3], tabs: (nav.tabs ?? [[nav.stack[0][3], nav.stack]]).map(([name, stack]) => [name, stack.map((v) => [v[0], v[2]])]), next: nav.next };
@@ -404,7 +410,7 @@ export function orderedPage(site, seed) {
     async cold() {
       b.entries.push({key:'k'+b.keys++, id:b.keys, url:'/'});
       b.at = 0;
-      boot();
+      await boot();
       await tick();
     },
     async order(event) {
@@ -415,7 +421,7 @@ export function orderedPage(site, seed) {
         if (kind === 'action') click(arg);
         else if (kind === 'reload') {
           leave('reload', current().url);
-          boot();
+          await boot();
         } else if (kind === 'advance') {
           assert.ok(Number.isFinite(arg) && arg >= 0, 'clock advance must be nonnegative');
           await tick(time + arg);

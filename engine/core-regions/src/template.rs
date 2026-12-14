@@ -3,6 +3,7 @@ use super::{Budget, Region};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use alloc::rc::Rc;
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
@@ -12,10 +13,14 @@ use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{run, ReadSite, Scope, Step, Trap};
 use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
+mod components;
+pub use components::{component_fills, component_scopes, Call, ComponentScope};
+
 type Body = Vec<Step>;
 pub struct Template {
     tree: Topology,
     nodes: Declarations<BindingsId>,
+    scopes: Vec<ComponentScope>,
 }
 pub type Render = fn(
     &Forest,
@@ -34,10 +39,10 @@ pub struct Forest {
     tree: Topology,
     nodes: Declarations<(BindingsId, Body)>,
     regions: Vec<Region>,
-    /// Lowered argument expressions per `component_uses` row (`LLP 1243.002` D2).
-    use_args: Vec<Vec<Body>>,
+    calls: Vec<Rc<Call>>,
     initializers: Vec<Vec<(SlotsId, Body)>>,
-    scoped: bool,
+    stateful: bool,
+    fill_callers: Vec<bool>,
 }
 type Lower = fn(&[u8]) -> Result<Body, String>;
 /// Where a branch renders: its region, which arm, the path of its site and its key.
@@ -70,9 +75,9 @@ pub trait Kept {
     fn stands(&self, index: usize, item: &Value) -> Option<usize>;
     /// The identity kept at `index`, which an earlier answer named.
     fn at(&self, index: usize) -> &str;
-    /// The kept count when every kept occurrence has a distinct identity, width is one and
-    /// no body reads an occurrence's index, allowing run-based structural matching.
-    fn unique_len(&self) -> Option<usize> {
+    /// Distinct kept rows suitable for structural matching. An append
+    /// preserves every position, including for bodies that read the index.
+    fn unique_len(&self, _appending: bool) -> Option<usize> {
         None
     }
     /// The old index of `identity` among the kept occurrences, if present.
@@ -103,14 +108,67 @@ pub struct Occurrences {
     pub keyed: Vec<(usize, Keyed)>,
     pub runs: Option<Vec<(usize, usize, usize)>>,
 }
-/// Slot-fill binding carried down a framed component invocation (`LLP 1243.002` D1/D2):
-/// remembers the caller's `slot_arm`, `Context`, and enclosing slot chain so `Site::Slot`
-/// renders the caller's children in the caller's lexical context.
-pub(crate) struct SlotLink<'a> {
-    pub(crate) def: u32,
-    pub(crate) slot_arm: Option<u32>,
-    pub(crate) caller_context: Context<Value>,
-    pub(crate) up: Option<&'a SlotLink<'a>>,
+/// A fill restores the caller's bindings and the enclosing items a list
+/// window will replay when it scrolls (LLP 1243.002 D2).
+struct SlotLink<'a> {
+    def: u32,
+    use_id: exact_plan::ComponentUsesId,
+    slot_arm: Option<u32>,
+    context: &'a Context<Value>,
+    caller: ScopePath<'a>,
+}
+
+struct ComponentCall<'a> {
+    body: Group,
+    path: String,
+    frame: super::ComponentFrame<'a>,
+    link: ComponentLink<'a>,
+}
+
+struct ComponentLink<'a> {
+    frame: Link<'a>,
+    call: Option<SlotLink<'a>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ScopePath<'a> {
+    chain: Option<&'a Link<'a>>,
+    call: Option<&'a SlotLink<'a>>,
+}
+
+impl<'a> ScopePath<'a> {
+    fn enter(link: &'a ComponentLink<'a>) -> Self {
+        Self {
+            chain: Some(&link.frame),
+            call: link.call.as_ref(),
+        }
+    }
+
+    fn fill(self, def: u32, hook: Option<&dyn Sole>) -> Option<(&'a Context<Value>, u32, Self)> {
+        let link = core::iter::successors(self.call, |link| link.caller.call)
+            .find(|link| link.def == def)?;
+        let arm = link.slot_arm?;
+        if let Some(hook) = hook {
+            hook.entered_fill();
+        }
+        Some((link.context, arm, link.caller))
+    }
+
+    fn site(self, region: u32, node: String, context: &Context<Value>) -> SoleSite {
+        let mut frames = Vec::new();
+        for link in core::iter::successors(self.chain, |link| link.up) {
+            frames.push(link.frame.clone());
+        }
+        frames.reverse();
+        SoleSite {
+            region,
+            path: format!("{node}/0"),
+            node,
+            frames,
+            context: context.clone(),
+            call: self.call.map(|link| link.use_id),
+        }
+    }
 }
 
 /// Restores a caller's [`Context`] while delegating global/root reads to `base` when rendering
@@ -118,6 +176,7 @@ pub(crate) struct SlotLink<'a> {
 pub(crate) struct CallerScope<'a> {
     pub(crate) context: &'a Context<Value>,
     pub(crate) base: &'a mut dyn Scope,
+    pub(crate) track_owned: bool,
 }
 
 impl Scope for CallerScope<'_> {
@@ -134,10 +193,7 @@ impl Scope for CallerScope<'_> {
         self.base.component_prop(plan, derive, pc, depth)
     }
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
-        if let Some((_, v)) = self.context.owner_slot(id.0) {
-            return Ok(v.clone());
-        }
-        self.base.slot(id, pc)
+        super::read_slot(self.context, self.base, self.track_owned, id, pc)
     }
     fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
         self.base.derive(id, pc)
@@ -204,6 +260,8 @@ pub struct Enclosing {
     pub value: Option<Value>,
     pub index: Option<usize>,
     pub context: Context<Value>,
+    /// A lazy argument runs only when a re-entered row reads the prop.
+    pub lazy: Option<Rc<Call>>,
 }
 /// The enclosing frames as a render descends, innermost first.
 pub struct Link<'a> {
@@ -219,12 +277,28 @@ pub struct SoleSite {
     pub path: String,
     pub frames: Vec<Enclosing>,
     pub context: Context<Value>,
+    pub call: Option<exact_plan::ComponentUsesId>,
+}
+
+impl SoleSite {
+    pub fn literal_argument(&self, p: &Plan, derive: u32) -> bool {
+        let Some(id) = self.call else { return false };
+        let caller = p.component_use(id);
+        derive
+            .checked_sub(p.component_def(caller.def).props.start)
+            .and_then(|i| caller.args.iter().nth(i as usize))
+            .is_some_and(|arg| is_literal_code(p.code(p.arg(arg).expr)))
+    }
 }
 /// Renders a keyed region that is a node's only content, so that its caller can keep it:
 /// the node's children and the bytes they charge.
 pub trait Sole {
-    fn keeps(&self, plan: &Plan, region: u32, inside_gate: bool) -> bool;
+    /// A window has its own renderer. Ordinary rows stay with a parent
+    /// that supplies a panel gate or a component scope.
+    fn keeps(&self, plan: &Plan, region: u32, needs_parent: bool) -> bool;
     fn tracks_owned(&self) -> bool;
+    /// A window row can read an enclosing item directly through the fill's caller.
+    fn entered_fill(&self);
     fn keeps_window(&self, region: u32) -> bool;
     fn begin(&mut self);
 
@@ -287,6 +361,10 @@ pub(crate) fn within_tracking<T>(
     match frames.split_first() {
         None => f(scope),
         Some((e, rest)) => {
+            if let Some(call) = &e.lazy {
+                let mut frame = call.frame(e.region, &e.context, scope, track_owned, None);
+                return within_tracking(rest, &mut frame, track_owned, f);
+            }
             let mut item = super::Item {
                 region: Some(e.region),
                 value: e.value.as_ref(),
@@ -295,27 +373,27 @@ pub(crate) fn within_tracking<T>(
                 context: e.context.clone(),
                 initializing: Default::default(),
                 track_owned,
+                track: None,
             };
             within_tracking(rest, &mut item, track_owned, f)
         }
     }
 }
 
-/// Collect dependencies on values in frames enclosing a window's subject.
-pub fn window_subject<T>(
+/// Inputs supplied by a window's caller outside the ordinary cell subscriptions.
+pub enum WindowRead {
+    Prop(u32),
+    Enclosing,
+}
+
+/// Observe reads that cross the window boundary without adding a lexical frame.
+pub fn window_inputs<T>(
     context: &Context<Value>,
     scope: &mut dyn Scope,
+    record: &dyn Fn(WindowRead),
     f: impl FnOnce(&mut dyn Scope) -> T,
 ) -> T {
-    f(&mut super::Item {
-        region: None,
-        value: None,
-        index: None,
-        outer: scope,
-        context: context.clone(),
-        initializing: Default::default(),
-        track_owned: true,
-    })
+    f(&mut super::Item::inputs(context, scope, Some(record)))
 }
 
 /// The frame address of the occurrence keyed `key` of the region at `path`: the path, the
@@ -328,6 +406,24 @@ pub fn address(path: &str, key: &str) -> String {
     out.push(':');
     out.push_str(key);
     out
+}
+
+/// Enclosing identities in order. An identity may contain path delimiters.
+pub fn occurrences(mut address: &str) -> impl Iterator<Item = &str> {
+    core::iter::from_fn(move || {
+        while let Some(position) = address.strip_prefix('/') {
+            let digits = position.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            address = &position[digits..];
+        }
+        let (length, rest) = address.strip_prefix(':')?.split_once(':')?;
+        let len = length.parse::<usize>().ok()?;
+        let identity = rest.get(..len)?;
+        address = &rest[len..];
+        Some(identity)
+    })
 }
 
 /// `n` in decimal, appended to `out`.
@@ -404,15 +500,20 @@ pub fn layout_parent(p: &Plan, n: &exact_plan::NodesRow) -> Option<NodesId> {
 impl Template {
     pub fn declared(
         p: &Plan,
+        scopes: Vec<ComponentScope>,
         kind: impl Fn(&exact_plan::NodesRow) -> Option<LayoutKind>,
         field: impl Fn(&exact_plan::BindingsRow) -> Result<Option<Field>, &'static str>,
     ) -> Result<Self, &'static str> {
+        if scopes.len() != p.component_uses.len() {
+            return Err("components.unlinked");
+        }
         let span = interval(p).ok_or("regions.container")?.map(|id| id.0);
         let root = p.node(NodesId(span.parent));
         use LayoutKind as K;
         const CONTAINERS: &[K] = &[
             K::Container,
             K::Scroll,
+            K::Button,
             K::ButtonBox,
             K::Link,
             K::Table,
@@ -488,9 +589,7 @@ impl Template {
                     return (None, None);
                 };
                 let def_arm = Some(p.component_def(u.def).arm.0);
-                let slot_arm = p
-                    .use_frame(exact_plan::ComponentUsesId(use_idx))
-                    .and_then(|uf| uf.slot_arm.map(|a| a.0));
+                let slot_arm = scopes[use_idx as usize].slot_arm.map(|a| a.0);
                 (def_arm, slot_arm)
             },
         )?;
@@ -505,7 +604,11 @@ impl Template {
             }
             Ok::<_, &'static str>((kind, fields))
         })?;
-        Ok(Self { tree, nodes })
+        Ok(Self {
+            tree,
+            nodes,
+            scopes,
+        })
     }
     pub fn lower_forest(self, p: &Plan, lower: Lower) -> Result<Forest, String> {
         let nodes = self
@@ -540,17 +643,8 @@ impl Template {
                 initializers[arm.0 as usize].push((SlotsId(i as u32), lower(p.code(s.init))?));
             }
         }
-        let use_args = p
-            .component_uses
-            .iter()
-            .map(|u| {
-                u.args
-                    .iter()
-                    .map(|arg_id| lower(p.code(p.arg(arg_id).expr)))
-                    .collect::<Result<Vec<_>, String>>()
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let scoped = initializers.iter().any(|v| !v.is_empty())
+        let calls = components::lower_calls(p, lower, &self.scopes)?;
+        let stateful = initializers.iter().any(|v| !v.is_empty())
             || p.nodes
                 .iter()
                 .any(|n| n.arm.is_some() && !n.handlers.is_empty());
@@ -558,13 +652,44 @@ impl Template {
             tree: self.tree,
             nodes,
             regions,
-            use_args,
+            calls,
             initializers,
-            scoped,
+            stateful,
+            fill_callers: if stateful {
+                Vec::new()
+            } else {
+                fill_callers(p, &self.scopes)
+            },
         })
     }
 }
+
+// A stateless fill reads its caller's enclosing items and match payloads.
+fn fill_callers(p: &Plan, scopes: &[ComponentScope]) -> Vec<bool> {
+    let mut marked = Vec::new();
+    for (caller, scope) in p.component_uses.iter().zip(scopes) {
+        let (Some(start), Some(_)) = (caller.arm, scope.slot_arm) else {
+            continue;
+        };
+        if marked.is_empty() {
+            marked.resize(p.arms.len(), false);
+        }
+        for arm in core::iter::successors(Some(start), |&a| p.region(p.arm(a).region).arm) {
+            let caller = &mut marked[arm.0 as usize];
+            if *caller {
+                break;
+            }
+            *caller = true;
+        }
+    }
+    marked
+}
+
 impl Forest {
+    fn scoped(&self, arm: usize) -> bool {
+        self.stateful || self.fill_callers.get(arm) == Some(&true)
+    }
+
     pub fn render(
         &self,
         p: &Plan,
@@ -588,8 +713,7 @@ impl Forest {
             &mut rows,
             &mut budget,
             hook,
-            None,
-            None,
+            ScopePath::default(),
         )?;
         Ok((rows, live))
     }
@@ -608,8 +732,7 @@ impl Forest {
         rows: &mut Vec<Node<Value>>,
         budget: &mut Budget,
         hook: &mut Hook<'_>,
-        chain: Option<&Link<'_>>,
-        slot_chain: Option<&SlotLink<'_>>,
+        slots: ScopePath<'_>,
     ) -> Result<(), Trap> {
         frame.track_owned = hook.as_deref().is_some_and(Sole::tracks_owned);
         let i = at.region as usize;
@@ -622,8 +745,8 @@ impl Forest {
             keep.charge_outer(p, prefix.len())?;
         }
         let next = arm.0 as usize;
-        if self.scoped {
-            frame.context = live.enter_in(
+        frame.context = if self.scoped(next) {
+            live.enter_in(
                 previous,
                 writes,
                 context,
@@ -645,8 +768,10 @@ impl Forest {
                     }
                     Ok(core::mem::take(&mut frame.initializing))
                 },
-            )?;
-        }
+            )?
+        } else {
+            context.clone()
+        };
         let context = frame.context.clone();
         // The enclosing frames are recorded only for a render that keeps nested regions.
         let link = hook.is_some().then(|| Link {
@@ -655,8 +780,9 @@ impl Forest {
                 value: frame.value.cloned(),
                 index: frame.index,
                 context: context.clone(),
+                lazy: None,
             },
-            up: chain,
+            up: slots.chain,
         });
         self.append(
             Group::Arm(arm.0),
@@ -670,8 +796,10 @@ impl Forest {
             rows,
             budget,
             hook,
-            link.as_ref(),
-            slot_chain,
+            ScopePath {
+                chain: link.as_ref(),
+                ..slots
+            },
         )
     }
 
@@ -703,6 +831,41 @@ impl Forest {
         self.charged_occurrences(region, p, scope, kept, |_| Ok(()))
     }
 
+    /// Key the suffix of a page turn that preserves every earlier item.
+    /// A collision still needs the ordinary occurrence numbering pass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn appended(
+        &self,
+        region: u32,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        kept: &dyn Kept,
+        len: usize,
+        bytes: usize,
+        suffix: &[Value],
+    ) -> Result<Option<Occurrences>, Trap> {
+        let program = &self.regions[region as usize];
+        let Some(key) = &program.key else {
+            return Ok(None);
+        };
+        if !delivered::own(p.code(p.regions[region as usize].key)) {
+            return Ok(None);
+        }
+        program
+            .append_keys(
+                suffix,
+                key,
+                p,
+                scope,
+                region,
+                kept,
+                len,
+                Budget(bytes),
+                &mut |_| Ok(()),
+            )
+            .map_err(|e| e.at(ReadSite::Region(region)))
+    }
+
     /// [`Forest::occurrences`], each key's bytes passed to `charge` as the key is read,
     /// before the next key runs.
     pub(crate) fn charged_occurrences(
@@ -725,7 +888,7 @@ impl Forest {
         declaration: u32,
         p: &Plan,
     ) -> Option<LeafBindingPlan> {
-        if self.scoped || !self.tree.children(Group::Node(declaration)).is_empty() {
+        if self.stateful || !self.tree.children(Group::Node(declaration)).is_empty() {
             return None;
         }
         let arm = p.regions.get(region as usize)?.arms.iter().next()?;
@@ -808,6 +971,7 @@ impl Forest {
                     context: Default::default(),
                     initializing: Default::default(),
                     track_owned: false,
+                    track: None,
                 };
                 return eval_nested_when(rest, indices, fields, p, &mut inner, emit);
             }
@@ -829,15 +993,7 @@ impl Forest {
             }
             Ok(())
         }
-        let mut frame = super::Item {
-            region: Some(region),
-            value: Some(item),
-            index: Some(index),
-            outer: scope,
-            context: Default::default(),
-            initializing: Default::default(),
-            track_owned: false,
-        };
+        let mut frame = super::Item::row(scope, Some(region), item, index);
         eval_nested_when(
             &plan.branch_regions,
             &plan.dynamic_indices,
@@ -870,7 +1026,7 @@ impl Forest {
     /// One occurrence of the keyed region `region` at `index`, the region's site at `path`
     /// in the enclosing `context`: its nodes at the region's parent, the cells it read and
     /// the bytes it charged. Its live frames and handler sites go into `live`; a keyed
-    /// region that is a node's only content inside it renders through `hook`.
+    /// region can render through `hook` when it can replay its enclosing scope.
     #[allow(clippy::too_many_arguments)]
     pub fn occurrence(
         &self,
@@ -888,13 +1044,8 @@ impl Forest {
     ) -> Result<Rendered, Trap> {
         let earlier = scope.reads().map(core::mem::take);
         let mut frame = super::Item {
-            region: Some(region),
-            value: Some(&keyed.item),
-            index: Some(index),
-            outer: scope,
-            context: Default::default(),
-            initializing: Default::default(),
-            track_owned: false,
+            context: context.clone(),
+            ..super::Item::row(scope, Some(region), &keyed.item, index)
         };
         let mut rows = Vec::new();
         let mut budget = Budget(0);
@@ -919,8 +1070,7 @@ impl Forest {
                 &mut rows,
                 &mut budget,
                 hook,
-                None,
-                None,
+                ScopePath::default(),
             )
         })();
         let reads = match (scope.reads(), earlier) {
@@ -939,6 +1089,7 @@ impl Forest {
             bytes: budget.0 + keyed.bytes,
         })
     }
+
     #[allow(clippy::too_many_arguments)]
     fn append(
         &self,
@@ -953,8 +1104,7 @@ impl Forest {
         rows: &mut Vec<Node<Value>>,
         budget: &mut Budget,
         hook: &mut Hook<'_>,
-        chain: Option<&Link<'_>>,
-        slot_chain: Option<&SlotLink<'_>>,
+        slots: ScopePath<'_>,
     ) -> Result<(), Trap> {
         for (position, (_, site)) in self.tree.children(at).iter().enumerate() {
             let mut path = String::with_capacity(prefix.len() + 4);
@@ -1004,24 +1154,12 @@ impl Forest {
                             })?;
                     let sole = hook.as_deref_mut().and_then(|h| {
                         let region = self.sole(Group::Node(*id))?;
-                        h.keeps(p, region, false).then_some((region, h))
+                        h.keeps(p, region, slots.call.is_some())
+                            .then_some((region, h))
                     });
                     match sole {
                         Some((region, sole)) => {
-                            let mut frames = Vec::new();
-                            let mut at = chain;
-                            while let Some(link) = at {
-                                frames.push(link.frame.clone());
-                                at = link.up;
-                            }
-                            frames.reverse();
-                            let site = SoleSite {
-                                region,
-                                path: format!("{path}/0"),
-                                node: path,
-                                frames,
-                                context: context.clone(),
-                            };
+                            let site = slots.site(region, path, context);
                             let (children, bytes) =
                                 sole.render(self, site, p, scope, writes, live)?;
                             budget
@@ -1041,8 +1179,7 @@ impl Forest {
                             &mut node.children,
                             budget,
                             hook,
-                            chain,
-                            slot_chain,
+                            slots,
                         )?,
                     }
                     rows.push(node);
@@ -1063,135 +1200,65 @@ impl Forest {
                             };
                             self.arm(
                                 at, p, frame, context, previous, writes, live, rows, budget, hook,
-                                chain, slot_chain,
+                                slots,
                             )
                         },
                     )
                     .map_err(|e| e.at(ReadSite::Region(*i)))?,
-                Site::Use(use_idx) => {
-                    let u = &p.component_uses[*use_idx as usize];
-                    let def = p.component_def(u.def);
-                    let carrier_region = p.arm(def.arm).region.0;
-                    let args = &self.use_args[*use_idx as usize];
-                    let use_tag = format!("u{use_idx}");
-                    let use_path = format!("{path}:{}:{use_tag}", use_tag.len());
-                    let use_frame = p.use_frame(exact_plan::ComponentUsesId(*use_idx));
-                    let def_frame = p.def_frame(u.def);
-                    let framed = def_frame.is_some() || use_frame.is_some();
-                    // For framed uses, eagerly evaluate value props so they can be captured on the
-                    // `Context` frame for event/action dispatch and slot-fill restoration.
-                    let (cache, prop_vals) = if framed {
-                        let mut vals = Vec::with_capacity(args.len());
-                        let mut cached = Vec::with_capacity(args.len());
-                        for body in args {
-                            let v = exact_core_eval::run(body, p, scope)?;
-                            vals.push(v.clone());
-                            cached.push(Some(v));
-                        }
-                        (cached, alloc::rc::Rc::<[Value]>::from(vals))
-                    } else {
-                        (
-                            vec![None; args.len()],
-                            alloc::rc::Rc::<[Value]>::from(&[][..]),
-                        )
-                    };
-                    let mut frame = super::ComponentFrame {
-                        carrier_region,
-                        props_start: def.props.start,
-                        args,
-                        cache,
-                        context: context.clone(),
-                        initializing: alloc::collections::BTreeMap::new(),
-                        outer: scope,
-                    };
-                    let next_context = if framed {
-                        let initializers = &self.initializers[def.arm.0 as usize];
-                        let entered = live.enter_component(
-                            previous,
-                            writes,
-                            context,
-                            use_path.clone(),
-                            carrier_region,
-                            *use_idx,
-                            def.props.start,
-                            prop_vals,
-                            || {
-                                for (slot, body) in initializers {
-                                    let value = exact_core_eval::run(body, p, &mut frame)?;
-                                    let ty = p.slot(*slot).ty;
-                                    if !value.conforms(p, ty) {
-                                        return Err(Trap::SlotValue {
-                                            slot: slot.0 as usize,
-                                            typed: value.typed(p, ty),
-                                        });
-                                    }
-                                    frame.initializing.insert(slot.0, value);
-                                }
-                                Ok(core::mem::take(&mut frame.initializing))
-                            },
-                        )?;
-                        frame.context = entered.clone();
-                        entered
-                    } else {
-                        context.clone()
-                    };
-                    let next_slot = SlotLink {
-                        def: u.def.0,
-                        slot_arm: use_frame.and_then(|uf| uf.slot_arm.map(|a| a.0)),
-                        caller_context: context.clone(),
-                        up: slot_chain,
-                    };
-                    self.append(
-                        Group::Arm(def.arm.0),
-                        &use_path,
+                Site::Use(id) => {
+                    let mut call = self.enter_component(
                         p,
-                        &mut frame,
-                        &next_context,
+                        (*id, &path, slots),
+                        CallerScope {
+                            context,
+                            base: scope,
+                            track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
+                        },
+                        previous,
+                        writes,
+                        live,
+                    )?;
+                    let child = call.frame.context.clone();
+                    self.append(
+                        call.body,
+                        &call.path,
+                        p,
+                        &mut call.frame,
+                        &child,
                         previous,
                         writes,
                         live,
                         rows,
                         budget,
                         hook,
-                        chain,
-                        Some(&next_slot),
+                        ScopePath::enter(&call.link),
                     )?;
                 }
                 Site::Slot(slot_idx) => {
                     let sl = &p.component_slots[*slot_idx as usize];
-                    // Find the innermost enclosing `SlotLink` matching `sl.def`.
-                    let mut cur = slot_chain;
-                    let found = loop {
-                        match cur {
-                            Some(link) if link.def == sl.def.0 => break Some(link),
-                            Some(link) => cur = link.up,
-                            None => break None,
-                        }
-                    };
-                    if let Some(link) = found {
-                        if let Some(fill_arm) = link.slot_arm {
-                            let slot_tag = format!("s{slot_idx}");
-                            let slot_path = format!("{path}:{}:{slot_tag}", slot_tag.len());
-                            let mut caller = CallerScope {
-                                context: &link.caller_context,
-                                base: scope,
-                            };
-                            self.append(
-                                Group::Arm(fill_arm),
-                                &slot_path,
-                                p,
-                                &mut caller,
-                                &link.caller_context,
-                                previous,
-                                writes,
-                                live,
-                                rows,
-                                budget,
-                                hook,
-                                chain,
-                                link.up,
-                            )?;
-                        }
+                    if let Some((context, fill_arm, caller_path)) =
+                        slots.fill(sl.def.0, hook.as_deref())
+                    {
+                        let slot_path = address(&path, &format!("s{slot_idx}"));
+                        let mut caller = CallerScope {
+                            context,
+                            base: scope,
+                            track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
+                        };
+                        self.append(
+                            Group::Arm(fill_arm),
+                            &slot_path,
+                            p,
+                            &mut caller,
+                            context,
+                            previous,
+                            writes,
+                            live,
+                            rows,
+                            budget,
+                            hook,
+                            caller_path,
+                        )?;
                     }
                 }
             }
@@ -1229,6 +1296,11 @@ fn code_reads_external(code: &[u8]) -> bool {
                 | Opcode::FailedResource
                 | Opcode::FailureResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::PendingMutation
                 | Opcode::FailedMutation
                 | Opcode::FailureMutation

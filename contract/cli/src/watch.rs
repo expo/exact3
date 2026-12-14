@@ -121,6 +121,10 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
                 "watch-handler",
                 "the watch delivers press, input and the platform's Back; remove this handler from the watch entry",
             )),
+            Some(AttrTarget::DataTransfer) => errors.push(fail(
+                "watch-prop",
+                "the watch driver cannot offer a drag; remove it from the watch entry",
+            )),
             Some(AttrTarget::Surface | AttrTarget::MediaMetadata) => errors.push(fail(
                 "watch-surface",
                 "the watch has no GPU surface or media player; remove it from the watch entry",

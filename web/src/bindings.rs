@@ -19,11 +19,13 @@ pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
 }
 
 pub(crate) fn live_length(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
-    length(binding) && crate::active::depends(plan, binding.expr)
+    (length(binding)
+        || binding.kind == exact_plan::BindingKind::Style && styles::numeric(binding).is_some())
+        && crate::active::depends(plan, binding.expr)
 }
 
-fn length_writes<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
-    plan.facts.length_writes.get_or_init(|| {
+fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
+    plan.facts.changing_slots.get_or_init(|| {
         let scheduled = plan
             .timers
             .iter()
@@ -52,16 +54,20 @@ fn length_writes<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
 
 pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
     let slot = &plan.slots[id as usize];
-    slot.owner.is_none() && !slot.persist && !length_writes(plan).contains(&id)
+    slot.owner.is_none() && !slot.persist && !changing_slots(plan).contains(&id)
 }
 
-pub(crate) fn fixed_length(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
-    length(binding) && fixed_value(plan, binding.expr).is_some()
+pub(crate) fn fixed_style(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+    use crate::projection::styles::{disposition, Disposition};
+    binding.kind == exact_plan::BindingKind::Style
+        && exact_kernel_style::StyleId::from_bit(binding.id.into())
+            .is_some_and(|id| matches!(disposition(id), Disposition::Print(_)))
+        && fixed_value(plan, binding.expr).is_some()
 }
 
 pub(crate) fn fixed_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
     let key = (code.offset, code.len);
-    if let Some(value) = plan.facts.fixed_lengths.borrow().get(&key) {
+    if let Some(value) = plan.facts.fixed_values.borrow().get(&key) {
         return value.clone();
     }
     let slots = crate::active::access(plan, code, Opcode::LoadSlot);
@@ -69,7 +75,7 @@ pub(crate) fn fixed_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> 
         .then(|| constants::evaluate(plan, code))
         .flatten();
     plan.facts
-        .fixed_lengths
+        .fixed_values
         .borrow_mut()
         .insert(key, value.clone());
     value
@@ -82,7 +88,7 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
         if plan
             .bindings
             .iter()
-            .any(|b| live_length(plan, &b) || fixed_length(plan, &b))
+            .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let constants = Plan::new(plan);
             let scope = Scope::default();
@@ -202,6 +208,7 @@ pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, b
 }
 pub(crate) fn scoped(plan: &Plan) -> bool {
     plan.facts.cold_region.is_none()
+        && !crate::binding_elide::passive_lists(plan)
         && plan.facts.binding_graph.get()
         && (plan.slots.iter().any(|s| s.owner.is_some())
             || plan.regions.iter().any(|r| {
@@ -306,23 +313,25 @@ fn seeded_data_resource_writer_requires_one_hook() {
     assert!(data_resource_patch(&plan, &template.repeat(2)).is_err());
 }
 
+fn uses_resource(op: Opcode) -> bool {
+    op.operands()
+        .contains(&exact_plan::Operand::Idx("resources"))
+}
+
 fn is_dynamic(plan: &Plan, code: Code) -> bool {
     crate::active::walk(plan, vec![code]).iter().any(|i| {
-        matches!(
-            i.op,
-            Opcode::LoadSlot
-                | Opcode::LoadDerive
-                | Opcode::LoadResource
-                | Opcode::LoadItem
-                | Opcode::LoadIndex
-                | Opcode::LoadBound
-                | Opcode::PendingResource
-                | Opcode::FailedResource
-                | Opcode::FailureResource
-                | Opcode::PendingMutation
-                | Opcode::FailedMutation
-                | Opcode::FailureMutation
-        )
+        uses_resource(i.op)
+            || matches!(
+                i.op,
+                Opcode::LoadSlot
+                    | Opcode::LoadDerive
+                    | Opcode::LoadItem
+                    | Opcode::LoadIndex
+                    | Opcode::LoadBound
+                    | Opcode::PendingMutation
+                    | Opcode::FailedMutation
+                    | Opcode::FailureMutation
+            )
     })
 }
 
@@ -417,8 +426,12 @@ fn version_inputs(
     navigation: bool,
 ) -> Result<VersionInputs, String> {
     let mut values = BTreeSet::new();
+    if kind == Version::Full && plan.facts.replies.reads_live_markdown(&codes) {
+        values.insert("!!liveReader".to_owned());
+    }
     let mut router = navigation && plan.router.is_some();
     let mut pending = codes;
+    let mut derives = BTreeSet::new();
     let mut seen = BTreeSet::new();
     while let Some(code) = pending.pop() {
         if !seen.insert((code.offset, code.len)) {
@@ -426,8 +439,21 @@ fn version_inputs(
         }
         for i in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
             let id = i.args[0] as u32;
-            if i.op == Opcode::LoadDerive && !crate::derive::validates(plan, id) {
-                pending.push(plan.derives[id as usize].body);
+            if i.op == Opcode::LoadDerive {
+                if !derives.insert(id) {
+                    continue;
+                }
+                let body = plan.derives[id as usize].body;
+                if !crate::derive::validates(plan, id) {
+                    pending.push(body);
+                } else if kind != Version::Resource
+                    || crate::active::walk(plan, vec![body])
+                        .iter()
+                        .any(|i| uses_resource(i.op))
+                {
+                    values.insert(crate::derive::call(plan, id, scope)?);
+                }
+                continue;
             }
             if kind != Version::Membership {
                 for (operand, id) in i.op.operands().iter().zip(i.args) {
@@ -439,27 +465,10 @@ fn version_inputs(
                     }
                 }
             }
-            if kind == Version::Resource {
-                match i.op {
-                    Opcode::LoadResource
-                    | Opcode::PendingResource
-                    | Opcode::FailedResource
-                    | Opcode::FailureResource => {}
-                    Opcode::LoadDerive
-                        if crate::derive::validates(plan, id)
-                            && crate::active::walk(plan, vec![plan.derives[id as usize].body])
-                                .iter()
-                                .any(|i| {
-                                    i.op.operands()
-                                        .contains(&exact_plan::Operand::Idx("resources"))
-                                }) => {}
-                    _ => continue,
-                }
+            if kind == Version::Resource && !uses_resource(i.op) {
+                continue;
             }
             let value = match i.op {
-                Opcode::LoadDerive if crate::derive::validates(plan, id) => {
-                    crate::derive::call(plan, id, scope)?
-                }
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     router = true;
                     continue;
@@ -481,7 +490,7 @@ fn version_inputs(
                         format!("s{index}")
                     }
                 }
-                Opcode::LoadResource => format!("resources[{id}].value"),
+                Opcode::LoadResource => crate::derive::resource_input(plan, id),
                 Opcode::PendingResource => format!("resources[{id}].pending"),
                 Opcode::FailedResource => format!("resources[{id}].failed"),
                 Opcode::FailureResource => format!("resources[{id}].failure"),
@@ -489,7 +498,10 @@ fn version_inputs(
                 Opcode::FailedMutation | Opcode::FailureMutation => {
                     format!("mutations[{id}].failure")
                 }
-                _ => continue,
+                op => match crate::expr::page_read(op, id) {
+                    Some(value) => value,
+                    None => continue,
+                },
             };
             values.insert(value);
         }
@@ -519,7 +531,7 @@ fn visit_inputs(
         return version_inputs(plan, all, scope, Version::Full, false);
     };
     let item = scope
-        .item(depth, crate::routes::joined(plan))
+        .item(depth, scope.uses_route_frames(plan))
         .ok_or("Missing visit scope")?;
     let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
     let mut deps = version_inputs(plan, all, scope, Version::Full, false)?;
@@ -732,7 +744,7 @@ fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String>
         && text.args[0] == exact_plan::Stdlib::ToString as u64
         && end.op == Opcode::Return)
         .then_some(())?;
-    let item = scope.item(depth, crate::routes::joined(plan))?;
+    let item = scope.item(depth, scope.uses_route_frames(plan))?;
     Some(format!("({item}[0]===routeTop()[0])"))
 }
 
@@ -837,7 +849,7 @@ pub(crate) fn hidden(
             .ok_or("Partitioned membership needs a visit")?
             .1;
         let item = scope
-            .item(depth, crate::routes::joined(plan))
+            .item(depth, scope.uses_route_frames(plan))
             .ok_or("membership visit is outside its shell scope")?;
         let common = version_inputs(
             plan,
@@ -961,7 +973,8 @@ pub(crate) fn cache_turn(plan: &Plan, source: &str, instances: bool) -> Result<S
     let journal = plan.facts.covered_regions.get();
     // A staged dialog takes reentry before the cache or scope can change.
     let scope = instances
-        && (journal || plan.facts.binding_graph.get() && crate::commands::transactional(plan));
+        && plan.facts.cold_region.is_none()
+        && (journal || plan.facts.binding_graph.get());
     hooks(
         source,
         &[
@@ -1438,26 +1451,29 @@ pub(crate) fn scope_runtime(
     }
     Ok(format!(
         "{}{}let bindingVersions=Array({slots}).fill(0);{}",
-        crate::shapes::arguments(
-            plan,
-            include_str!("binding-scopes.js").into(),
-            crate::shapes::SCOPE
-        )?,
+        crate::shapes::arguments(plan, scope_header(plan)?, crate::shapes::SCOPE)?,
         membership,
         hooks(runtime, SCOPE_INSTANCE_HOOKS)?
     ))
 }
-pub(crate) fn scope_wire(plan: &Plan, script: &str) -> Result<String, String> {
-    if plan.facts.covered_regions.get() || crate::commands::transactional(plan) {
-        hooks(script, SCOPE_COMMIT_HOOKS)
+fn scope_header(plan: &Plan) -> Result<String, String> {
+    let fast = !plan.facts.development
+        && (plan.facts.tx_split || !crate::routes::visit_state(plan) && plan.nodes.len() >= 48);
+    let (retire, key) = if fast {
+        (include_str!("scope-retire-fast.js"), "k")
     } else {
-        let script = crate::active::events::replace_once(
-            script,
-            "function turn(body){",
-            "function turn(body){routeSeen=scopeNew();",
-        )?;
-        hooks(&script, SCOPE_COMMIT_HOOKS)
-    }
+        (include_str!("scope-retire.js"), "key")
+    };
+    let forget = if crate::viewport_list::enabled(plan) {
+        format!("if({key}.startsWith('b|viewport-list:'))viewportForget({key}.slice(2));")
+    } else {
+        String::new()
+    };
+    let retire = crate::active::events::replace_once(retire, "/*scope.entry.retired*/", &forget)?;
+    Ok(format!("{}{retire}", include_str!("binding-scopes.js")))
+}
+pub(crate) fn scope_wire(script: &str) -> Result<String, String> {
+    hooks(script, SCOPE_COMMIT_HOOKS)
 }
 
 const PRUNED_CHILD: &str = "if(id.startsWith('n'))next.entries.delete('b|'+id);else{const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});}";

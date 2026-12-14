@@ -30,7 +30,7 @@ component Now
 
 - **`{param}`** is the argument as text, percent-encoded: `"a b & c"` goes as
   `a%20b%20%26%20c`. In the URL or a header it is a `string`, `number` or `bool`.
-- **The origin is the grant**, written out before any `{…}`: no `grants` line.
+- **The origin is the grant.** An absolute URL names its HTTP(S) origin before the first `{…}`. For an API served alongside the web app, pair `origin serving` with a root-relative URL such as `url "/api/items/{id}"`. The same publication uses the host and port that served it. Browser requests omit credentials and refuse redirects. On a host without a serving origin, declare an absolute URL.
 - **The answer** is the JSON at `pointer` (`/data/items/0`), read field by field: other
   fields are left out, an absent `option` is `none`, anything else missing is `shape`.
   Rename in a `derive`.

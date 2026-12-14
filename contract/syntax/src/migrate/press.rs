@@ -1,4 +1,4 @@
-//! Move parsed press attributes into their owner's active part, where the
+//! Rewrite list projections and move parsed press attributes into their owner's active part, where the
 //! first of them stood, and rename one already there. A retired
 //! `-exact-press-scale` was a factor over the owner's own `scale`; `:active`'s
 //! `scale` is the scale held, so over a known resting scale other than 1 the
@@ -108,6 +108,9 @@ impl Paints<'_> {
                     span,
                     ..
                 } => {
+                    if tag == "list" {
+                        self.list_projection(attrs);
+                    }
                     let native = tag != "button"
                         && attrs.iter().any(|a| {
                             a.name == "appearance"
@@ -136,6 +139,95 @@ impl Paints<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A list's old literal appearance selected its rows. A class can supply
+    /// either choice from another file, so only migrate self-contained choices.
+    fn list_projection(&mut self, attrs: &[Attr]) {
+        let mut appearances = attrs.iter().filter(|a| a.name == "appearance");
+        let Some(old) = appearances.next() else {
+            return;
+        };
+        let mut styles = attrs.iter().filter(|a| a.name == "listStyle");
+        let style = styles.next();
+        if appearances.next().is_some()
+            || styles.next().is_some()
+            || attrs.iter().any(|a| a.name == "class")
+        {
+            return;
+        }
+        let Expr::Str(value, literal) = &old.value else {
+            return;
+        };
+        let start = self.offset(old.span, false);
+        match (value.as_str(), style.map(|a| &a.value)) {
+            ("none" | "auto", None) => {
+                self.edits
+                    .push((start, self.offset(old.span, true), "listStyle".into()));
+                if value == "auto" {
+                    self.edits.push((
+                        self.offset(*literal, false),
+                        self.offset(*literal, true),
+                        r#""inset-grouped""#.into(),
+                    ));
+                }
+            }
+            ("auto", Some(Expr::Str(s, _)))
+                if matches!(s.as_str(), "plain" | "grouped" | "inset-grouped") =>
+            {
+                if let Some((_, last)) = self.file.names.expression(&old.value) {
+                    self.remove_appearance(old.span, last);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn remove_appearance(&mut self, name: Span, last: Span) {
+        let mut first = self.tokens.partition_point(|t| {
+            (t.span.line, t.span.col, t.raw_idx.is_some()) < (name.line, name.col, true)
+        });
+        let mut end = self
+            .tokens
+            .partition_point(|t| (t.span.line, t.span.col) <= (last.line, last.col));
+        if self.tokens[end].kind == TokenKind::Punct(",") {
+            end += 1;
+        } else if self.tokens[first - 1].kind == TokenKind::Punct(",") {
+            first -= 1;
+        }
+        // A comment can separate the comma from the value or stand inside
+        // parentheses. Keep it above the line so the closing colon stays
+        // attached to the list after the parentheses go away.
+        let tokens = &self.tokens[first..end];
+        let start = self.offset(tokens[0].span, false);
+        let finish = self.offset(tokens[tokens.len() - 1].span, true);
+        let line = self.starts[tokens[0].span.line as usize - 1];
+        let indent = self.src[line..start].trim_start_matches([' ', '\t']);
+        let indent = &self.src[line..start - indent.len()];
+        let mut comments = String::new();
+        for pair in tokens.windows(2) {
+            let gap = &self.src[self.offset(pair[0].span, true)..self.offset(pair[1].span, false)];
+            for text in gap
+                .split_inclusive('\n')
+                .map(str::trim_start)
+                .filter(|s| !s.is_empty())
+            {
+                comments.push_str(indent);
+                comments.push_str(text);
+            }
+        }
+        if !comments.is_empty() {
+            self.edits.push((line, line, comments));
+        }
+        let (from, to) = if self.src[finish..].starts_with(':') {
+            (
+                self.src[..start].trim_end_matches([' ', '\t']).len(),
+                finish,
+            )
+        } else {
+            self.removal(start, finish)
+        };
+        self.edits.push((from, to, String::new()));
     }
 
     /// Continued attributes may be deeper than children. Logical line starts
@@ -401,9 +493,14 @@ impl Paints<'_> {
         let next_line = self.src[finish..]
             .find('\n')
             .map_or(self.src.len(), |i| finish + i + 1);
-        // A positional after the first row keeps the owner's line whole: the
-        // part follows its rows, as a part written after them does.
-        if (owner.positional.iter()).any(|p| self.offset(p.span(), false) > start) {
+        // Splitting the header would strand its block colon or a positional
+        // argument on an attribute continuation.
+        if self.tokens[line - 1].kind == TokenKind::Punct(":")
+            || owner
+                .positional
+                .iter()
+                .any(|p| self.offset(p.span(), false) > start)
+        {
             let last = attrs
                 .iter()
                 .map(|a| a.span.line)

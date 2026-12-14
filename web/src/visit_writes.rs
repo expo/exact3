@@ -536,7 +536,8 @@ impl Graph {
                     continue;
                 }
                 LoadResource | PendingResource | FailedResource | FailureResource
-                | CurrentResource => {
+                | CurrentResource | HasMoreResource | CappedResource | FailedMoreResource
+                | FailureMoreResource | PendingMoreResource => {
                     stack.push(self.resources + id);
                     continue;
                 }
@@ -580,7 +581,7 @@ impl Graph {
                     pop(&mut stack)?;
                     continue;
                 }
-                Return | Refresh => continue,
+                Return | Refresh | MoreResource | RetryResource => continue,
                 Some | Unwrap | Field | Neg => 1,
                 Not => {
                     carries = !self.carried;

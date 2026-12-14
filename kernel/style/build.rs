@@ -329,6 +329,8 @@ fn generate(schema: &Schema) -> String {
             Codec::Dimension => format!("value.dimension(id, {})?", row.admits_auto),
             Codec::LineHeight => "value.line_height(id)?".to_string(),
             Codec::F32 => "value.f32(id)?".to_string(),
+            Codec::U16 if row.field == "scroll_edge_effect" =>
+                "ScrollEdgeEffect::parse_style(value.text(id)?).ok_or(StyleValueError::UnknownEnumValue { style: id })?".to_string(),
             Codec::U16 => "value.int(id, 0.0, u16::MAX as f64)? as u16".to_string(),
             Codec::U32 => "value.int(id, 0.0, u32::MAX as f64)? as u32".to_string(),
             Codec::I32 => "value.int(id, i32::MIN as f64, i32::MAX as f64)? as i32".to_string(),

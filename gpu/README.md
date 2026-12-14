@@ -16,9 +16,11 @@ produce owned records, exhaustive codecs and generated test inputs. Required
 fields cannot be removed; optional fields test `None`, and collections test empty
 and populated forms. Test inputs vary each field independently of the codec.
 
-`exact-gpu-wgpu` executes the records on wgpu 30. Native builds enable WGSL,
-Metal, Vulkan and Direct3D 12. The wasm build enables WGSL and WebGPU. Pollster is
-used only by tests. Both crates forbid unsafe code and declare no Cargo features.
+`exact-gpu-wgpu` executes the records on wgpu 31. Native builds enable WGSL,
+Metal, Vulkan and Direct3D 12. The iOS Simulator uses wgpu 30.0.2 with Metal
+and WGSL until a release includes the [simulator fix](https://github.com/gfx-rs/wgpu/commit/041e89aec1b949a283e8568d9f0b9d20d3a7e82e).
+The wasm build enables WGSL and WebGPU. Pollster is used only by tests. Both
+crates forbid unsafe code and declare no Cargo features.
 
 ## Contract
 

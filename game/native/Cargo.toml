@@ -73,7 +73,18 @@ name = "default-entry"
 path = "tests/driver/default_entry.rs"
 required-features = ["wgpu"]
 
+# The inspector runs the same malformed producer as the held GPU test.
+[[example]]
+name = "rejected-shader"
+path = "tests/driver/rejected_shader.rs"
+required-features = ["wgpu"]
+
 # A window's checks run on the main thread, which owns the window.
 [[test]]
 name = "metal_window"
 harness = false
+
+[[example]]
+name = "appkit_overlay_tracking"
+path = "tests/overlay/game.rs"
+crate-type = ["staticlib"]

@@ -532,6 +532,9 @@ impl Consume for Heard {
     fn take(&mut self, sim: &Sim, unread: Unread<'_>) -> Option<String> {
         crate::host::with_heard(unread, |unread| self.0.take(sim, unread))
     }
+    fn volume(&mut self, bus: u64, level: u16) {
+        self.0.volume(bus, level);
+    }
     fn suspend(&mut self, on: bool) {
         self.0.suspend(on);
     }

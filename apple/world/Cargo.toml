@@ -46,4 +46,4 @@ exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-manifest = { path = "../../gpu/manifest" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_world_snapshot)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)', 'cfg(exact_world_snapshot)'] }

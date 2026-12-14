@@ -12,7 +12,7 @@ import { compile, turns } from './lifecycle-cases.mjs';
 
 const hostSource = await readFile('game/web/host.mjs', 'utf8');
 const workerSource = await readFile('game/web/worker.mjs', 'utf8');
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
+const flags = { LOOKS: false, FRAME_RATE: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
 
 function target() {
   const map = new Map();

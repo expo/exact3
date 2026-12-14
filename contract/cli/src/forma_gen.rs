@@ -526,48 +526,41 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    // An app whose design is its packages' alone (LLP 1121 D11) has theirs, laid beside an empty one.
-    let alone = || {
-        let dir = Path::new(&input);
-        let contract = dir.join("app.contract");
-        (dir.is_dir()
-            && !contract::forma_params::params_of(&contract)
-                .packages
-                .is_empty())
-        .then(|| dir.join("app.forma"))
+    let app = Path::new(&input);
+    let design = crate::forma::design(app);
+    let beside = app.parent().unwrap_or(Path::new("."));
+    let root = if app.is_dir() {
+        app
+    } else if app.ends_with("app.contract") {
+        beside
+    } else {
+        // A design file can live in a subdirectory of the app that names it.
+        let canonical = design.as_ref().and_then(|path| path.canonicalize().ok());
+        beside
+            .ancestors()
+            .find(|dir| {
+                dir.join("app.contract").is_file()
+                    && crate::forma::design(dir).and_then(|path| path.canonicalize().ok())
+                        == canonical
+            })
+            .unwrap_or(beside)
     };
-    let Some(path) = crate::forma::design(Path::new(&input)).or_else(alone) else {
+    let contract = root.join("app.contract");
+    let params = contract::forma_params::params_of(&contract);
+    // Lay package designs beside an empty app design (LLP 1121 D11).
+    let Some(path) = design.or_else(|| {
+        ((app == root || app == contract) && !params.packages.is_empty())
+            .then(|| root.join("app.forma"))
+    }) else {
         eprintln!("contract forma gen: {input} has no design (an app.forma, or the file app.json's \"forma\" names)");
         return ExitCode::from(2);
     };
-    // The app's own `.exact/`: the directory named, or the one its
-    // `app.contract` is in; given a design file, the nearest directory
-    // above it whose app that design is (else the file's own).
-    let app = Path::new(&input);
-    let root = match app.is_dir() {
-        true => app.to_path_buf(),
-        false => {
-            let beside = app.parent().unwrap_or(Path::new(".")).to_path_buf();
-            let canonical = |p: &Path| p.canonicalize().ok();
-            beside
-                .ancestors()
-                .find(|dir| {
-                    dir.join("app.contract").is_file()
-                        && crate::forma::design(dir).and_then(|d| canonical(&d)) == canonical(&path)
-                })
-                .map_or(beside.clone(), Path::to_path_buf)
-        }
-    };
-    // The app's components' params, tokens of its design (D15), as its
-    // build checks them: a build that refuses writes no names.
-    let contract = root.join("app.contract");
     if contract.is_file() {
         if let Err(e) = contract::compile_path(&contract) {
             eprintln!("{}: {}: {}", contract.display(), e.id, e.message);
             return ExitCode::from(1);
         }
     }
-    let params = contract::forma_params::params_of(&contract);
     let folding = match std::fs::read_to_string(&path)
         .or_else(|e| match path.exists() || params.packages.is_empty() {
             true => Err(e),

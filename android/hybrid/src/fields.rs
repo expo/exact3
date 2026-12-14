@@ -2,7 +2,7 @@
 //! and lossless UTF-16 JNI decoding (`LLP 1246.000`).
 
 #[cfg(exact_native)]
-use crate::rgba_to_argb;
+use crate::delta::rgba_to_argb;
 use exact_scene::Snapshot;
 
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside
@@ -92,15 +92,16 @@ pub const fn unpack_traits(packed: u32, placeholder_color: u32) -> DecodedFieldH
 /// Encode the optional self-framing `FieldHints` tail inside `MASK_META_STR`:
 /// - `0u8` when no `FieldHints` row exists (or under `not(exact_native)` / seeded drop).
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
-/// When `h.coloured == 0`, `placeholder_color_argb` carries the node's effective-scheme
-/// fallback hint colour so `ExactFieldHost` honours local `color-scheme` scopes even when
-/// the host OS theme differs.
+/// When `h.coloured == 0`, `placeholder_color_argb` carries `dynamic_placeholder_argb` (when
+/// provided) or the node's effective-scheme fallback hint colour so `ExactFieldHost` honours
+/// local `color-scheme` scopes even when the host OS theme differs.
 pub fn encode_field_hints(
     buf: &mut Vec<u8>,
     snapshot: &Snapshot,
     node: u32,
     dark: bool,
     seed_drop: bool,
+    dynamic_placeholder_argb: Option<u32>,
 ) {
     #[cfg(exact_native)]
     {
@@ -119,10 +120,8 @@ pub fn encode_field_hints(
                 );
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
-                } else if dark {
-                    0xFF94_A3B8
                 } else {
-                    0xFF64_748B
+                    dynamic_placeholder_argb.unwrap_or(if dark { 0xFF94_A3B8 } else { 0xFF64_748B })
                 };
                 buf.push(1);
                 buf.extend_from_slice(&packed.to_le_bytes());
@@ -134,7 +133,7 @@ pub fn encode_field_hints(
     }
     #[cfg(not(exact_native))]
     {
-        let _ = (snapshot, node, dark, seed_drop);
+        let _ = (snapshot, node, dark, seed_drop, dynamic_placeholder_argb);
         buf.push(0);
     }
 }

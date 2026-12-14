@@ -34,13 +34,18 @@ pub(crate) struct Decision {
 
 /// The terminal's lines for the documents outside admission: the awaited row, the clause
 /// that failed and the fix, one line for each clause.
-pub(crate) fn notes<'a>(decisions: impl Iterator<Item = (&'a str, &'a Decision)>) -> String {
-    let mut rows = BTreeMap::<_, Vec<&str>>::new();
-    for (file, decision) in decisions {
+pub(crate) fn notes<'a>(
+    decisions: impl Iterator<Item = (&'a str, &'a Decision, Option<&'a exact_diag::Range>)>,
+) -> String {
+    let mut rows = BTreeMap::<_, Vec<String>>::new();
+    for (file, decision, source) in decisions {
         if let (Some(awaited), Some(clause)) = (decision.awaited, decision.clause) {
             rows.entry((decision.class, clause, awaited))
                 .or_default()
-                .push(file);
+                .push(source.map_or_else(
+                    || file.to_owned(),
+                    |s| format!("{file} at {}:{}:{}", s.file, s.line, s.column),
+                ));
         }
     }
     let mut text = String::new();
@@ -65,12 +70,66 @@ pub(crate) fn notes<'a>(decisions: impl Iterator<Item = (&'a str, &'a Decision)>
     text
 }
 
+#[derive(Clone, Copy)]
+enum Source {
+    Node(usize),
+    Binding(usize, BindingKind, u16),
+    Handler(usize, EventKind),
+    Region(usize),
+    Slot(u32),
+    Action(u32),
+}
+
+impl Source {
+    fn binding(site: usize, binding: &exact_plan::BindingsRow) -> Self {
+        Self::Binding(site, binding.kind, binding.id)
+    }
+
+    fn range(
+        self,
+        plan: &Plan,
+        map: &contract::SourceMap,
+        app: &std::path::Path,
+    ) -> Option<exact_diag::Range> {
+        let node = |site| map.node(site).map(|(path, (span, _))| (path, span));
+        let (file, span) = match self {
+            Self::Node(site) => node(site),
+            Self::Binding(site, kind, id) => {
+                map.binding_source(site, kind, id).or_else(|| node(site))
+            }
+            Self::Handler(site, event) => map.handler_source(site, event).or_else(|| node(site)),
+            Self::Region(region) => map.region(region).map(|(path, (span, _))| (path, span)),
+            Self::Slot(slot) => map.declared(plan.str(plan.slots[slot as usize].name)),
+            Self::Action(action) => map.declared(plan.str(plan.actions[action as usize].name)),
+        }?;
+        crate::provenance::location(
+            map,
+            file,
+            [span.line, span.col, span.line, span.end_col],
+            app,
+        )
+        .ok()
+    }
+}
+
 pub(crate) struct Admission {
+    source: Option<Source>,
     pub decision: Decision,
     /// Whether the document has a control with state or a reader, or a gesture target.
     pub interactive: bool,
     pub fields: BTreeMap<usize, u32>,
     pub frozen: BTreeMap<usize, u32>,
+}
+
+impl Admission {
+    pub(super) fn location(
+        &self,
+        plan: &Plan,
+        map: &contract::SourceMap,
+        app: &std::path::Path,
+    ) -> Option<exact_diag::Range> {
+        self.source?.range(plan, map, app)
+    }
 }
 
 /// The document's one verdict. Every wrapper over the authored plan computes the same
@@ -333,6 +392,11 @@ impl<'a> ColdS0<'a> {
                         | Opcode::LoadDerive
                         | Opcode::LoadResource
                         | Opcode::PendingResource
+                        | Opcode::HasMoreResource
+                        | Opcode::CappedResource
+                        | Opcode::PendingMoreResource
+                        | Opcode::FailedMoreResource
+                        | Opcode::FailureMoreResource
                         | Opcode::FailedResource
                         | Opcode::FailureResource
                         | Opcode::CurrentResource
@@ -364,6 +428,11 @@ impl<'a> ColdS0<'a> {
                     .unwrap_or(false),
                 Opcode::LoadResource
                 | Opcode::PendingResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
                 | Opcode::CurrentResource
@@ -447,7 +516,7 @@ impl<'a> ColdS0<'a> {
 }
 
 fn classify(plan: &Plan) -> Admission {
-    let mut facts = BTreeSet::new();
+    let mut facts = BTreeMap::new();
     let routed = plan.router.is_some();
     let reads = |code: Code| active::access(plan, code, Opcode::LoadSlot);
     let cold_s0 = ColdS0::new(plan);
@@ -472,25 +541,37 @@ fn classify(plan: &Plan) -> Admission {
             handlers.any(|id| plan.handler(id).event == event)
         };
         let reader = reads(EventKind::Input) || reads(EventKind::Change);
+        let reader_at = if reads(EventKind::Input) {
+            Source::Handler(site, EventKind::Input)
+        } else if reader {
+            Source::Handler(site, EventKind::Change)
+        } else {
+            Source::Node(site)
+        };
+        let bound_at = bound
+            .first()
+            .map_or(reader_at, |binding| Source::binding(site, binding));
         // An open change offer is retired at a persisted pagehide without delivery, so a
         // text field read only by `change` can lose a draft across a kept history entry.
         if kind == Some(Kind::Text) && reads(EventKind::Change) && !reads(EventKind::Input) {
-            facts.insert("change-only");
+            facts.entry("change-only").or_insert(reader_at);
         }
         if bound.is_empty() && !reader {
             // A literal or unbound control nobody reads holds no state of the app.
             if kind.is_none() && !node.handlers.is_empty() {
-                facts.insert("indirect");
+                facts.entry("indirect").or_insert(Source::Node(site));
             }
             controls.insert(site, None);
             continue;
         }
         if reader {
-            facts.insert(if kind == Some(Kind::Text) {
-                "text"
-            } else {
-                "choice"
-            });
+            facts
+                .entry(if kind == Some(Kind::Text) {
+                    "text"
+                } else {
+                    "choice"
+                })
+                .or_insert(reader_at);
         }
         let slot = match (kind, bound.as_slice()) {
             (Some(_), [binding]) => bound_slot(plan, site, binding).filter(|slot| {
@@ -500,19 +581,19 @@ fn classify(plan: &Plan) -> Admission {
             _ => None,
         };
         let Some(slot) = slot else {
-            facts.insert("indirect");
+            facts.entry("indirect").or_insert(bound_at);
             controls.insert(site, None);
             continue;
         };
         if crate::admission::repeated(plan, node.parent, node.arm) {
-            facts.insert("repeated");
+            facts.entry("repeated").or_insert(bound_at);
         }
         if owners.insert(slot, site).is_some() {
-            facts.insert("shared");
+            facts.entry("shared").or_insert(bound_at);
         }
         if !reader {
             // A bound control nobody reads has no reader that stores its argument.
-            facts.insert("reader");
+            facts.entry("reader").or_insert(bound_at);
         }
         controls.insert(site, Some(slot));
     }
@@ -526,13 +607,17 @@ fn classify(plan: &Plan) -> Admission {
                 continue;
             }
             if !stores_argument(plan, &handler, slot) {
-                facts.insert("reader");
+                facts
+                    .entry("reader")
+                    .or_insert(Source::Action(handler.action.0));
             }
             if own
                 .insert(handler.action.0, (slot, site))
                 .is_some_and(|other| other != (slot, site))
             {
-                facts.insert("foreign");
+                facts
+                    .entry("foreign")
+                    .or_insert(Source::Handler(site, handler.event));
             }
         }
     }
@@ -582,18 +667,21 @@ fn classify(plan: &Plan) -> Admission {
             .filter(|slot| owners.contains_key(slot))
             .any(|slot| reader.is_none_or(|(own, _)| *own != slot))
         {
-            facts.insert("foreign");
+            facts.entry("foreign").or_insert(Source::Action(aid));
         }
     }
-    if async_elsewhere
+    if let Some(action) = async_elsewhere
         .iter()
-        .any(|action| own.contains_key(action))
-        || plan
-            .mutations
-            .iter()
-            .any(|m| owners.contains_key(&m.slot.0))
+        .find(|action| own.contains_key(action))
     {
-        facts.insert("foreign");
+        facts.entry("foreign").or_insert(Source::Action(*action));
+    }
+    if let Some(m) = plan
+        .mutations
+        .iter()
+        .find(|m| owners.contains_key(&m.slot.0))
+    {
+        facts.entry("foreign").or_insert(Source::Slot(m.slot.0));
     }
     // Each gesture: a press is on a button or, on a routed page, a discrete control; its
     // action reads controls' slots directly; the slots it assigns change during a replay.
@@ -610,7 +698,9 @@ fn classify(plan: &Plan) -> Admission {
             if own.get(&handler.action.0).is_some_and(|(_, owner)| {
                 *owner != site || !matches!(handler.event, EventKind::Input | EventKind::Change)
             }) {
-                facts.insert("foreign");
+                facts
+                    .entry("foreign")
+                    .or_insert(Source::Handler(site, handler.event));
             }
             if !matches!(
                 handler.event,
@@ -628,7 +718,9 @@ fn classify(plan: &Plan) -> Admission {
                     .is_ok_and(|(tag, _)| tag == "button");
                 let discrete = routed && control(plan, site, &node) == Some(Some(Kind::Choice));
                 if !button && !discrete {
-                    facts.insert("other-target");
+                    facts
+                        .entry("other-target")
+                        .or_insert(Source::Handler(site, handler.event));
                 }
             }
             if matches!(handler.event, EventKind::Press | EventKind::Submit) {
@@ -642,22 +734,26 @@ fn classify(plan: &Plan) -> Admission {
                         .iter()
                         .any(|s| owners.contains_key(s))
                     {
-                        facts.insert("derived");
+                        facts
+                            .entry("derived")
+                            .or_insert(Source::Handler(site, handler.event));
                     }
                 }
                 read.extend(reads(code));
             }
         }
     }
-    if facts.contains("choice") && !recorded {
-        facts.insert("unrecorded");
+    if let Some(&source) = facts.get("choice").filter(|_| !recorded) {
+        facts.insert("unrecorded", source);
     }
     // Nothing else about a control or a gesture target reads state a replay changes: a
     // slot a control binds, or one a recorded press or submit assigns.
     let changes = |code: Code| reads(code).iter().any(|slot| replayed.contains(slot));
-    if plan.router.is_some_and(|slot| replayed.contains(&slot.0)) {
+    if let Some(slot) = plan.router.filter(|slot| replayed.contains(&slot.0)) {
         // The route decides which panes are present and can act.
-        facts.insert("dependent-presence");
+        facts
+            .entry("dependent-presence")
+            .or_insert(Source::Slot(slot.0));
     }
     let judged: BTreeSet<usize> = controls.keys().copied().chain(targets).collect();
     for &site in &judged {
@@ -673,22 +769,27 @@ fn classify(plan: &Plan) -> Admission {
                 && (!binding.written
                     || [PropId::Checked as u16, PropId::Value as u16].contains(&binding.id));
             if !own && changes(code) {
-                facts.insert("dependent-attribute");
+                facts
+                    .entry("dependent-attribute")
+                    .or_insert(Source::binding(site, &binding));
             }
         }
         let (elements, regions) = enclosing(plan, node.parent, node.arm);
-        if regions.iter().any(|region| {
+        if let Some(region) = regions.into_iter().find(|region| {
             let region = &plan.regions[*region];
             changes(region.subject) || changes(region.key)
         }) {
-            facts.insert("dependent-presence");
+            facts
+                .entry("dependent-presence")
+                .or_insert(Source::Region(region));
         }
-        if elements.iter().any(|element| {
-            codes(plan, &plan.node(NodesId(*element as u32)))
+        if let Some(source) = elements.into_iter().find_map(|element| {
+            codes(plan, &plan.node(NodesId(element as u32)))
                 .into_iter()
-                .any(|(_, code)| changes(code))
+                .find(|(_, code)| changes(*code))
+                .map(|(binding, _)| Source::binding(element, &binding))
         }) {
-            facts.insert("dependent-ancestor");
+            facts.entry("dependent-ancestor").or_insert(source);
         }
     }
     // Its options and children, and the regions among them.
@@ -700,14 +801,16 @@ fn classify(plan: &Plan) -> Admission {
         if judged.contains(&site) || !elements.iter().any(|element| judged.contains(element)) {
             continue;
         }
-        if codes(plan, &node)
+        if let Some((binding, _)) = codes(plan, &node)
             .into_iter()
-            .any(|(_, code)| changes(code))
+            .find(|(_, code)| changes(*code))
         {
-            facts.insert("dependent-children");
+            facts
+                .entry("dependent-children")
+                .or_insert(Source::binding(site, &binding));
         }
     }
-    for region in plan.regions.iter() {
+    for (index, region) in plan.regions.iter().enumerate() {
         if !in_doc(region.parent, region.arm) {
             continue;
         }
@@ -715,13 +818,15 @@ fn classify(plan: &Plan) -> Admission {
         if elements.iter().any(|element| judged.contains(element))
             && (changes(region.subject) || changes(region.key))
         {
-            facts.insert("dependent-children");
+            facts
+                .entry("dependent-children")
+                .or_insert(Source::Region(index));
         }
     }
     let rules: Vec<Rule<'static>> = serde_json::from_str(include_str!("admission.json")).unwrap();
     let rule = rules
         .into_iter()
-        .find(|r| r.when.iter().all(|fact| facts.contains(fact)))
+        .find(|r| r.when.iter().all(|fact| facts.contains_key(fact)))
         .expect("the empty condition covers every plan");
     let decision = decide(&rule, absent());
     let awaited = decision.awaited.is_some();
@@ -744,6 +849,12 @@ fn classify(plan: &Plan) -> Admission {
         .map(|(&site, &slot)| (site, slot))
         .collect();
     Admission {
+        source: rule
+            .when
+            .first()
+            .and_then(|fact| facts.get(fact))
+            .copied()
+            .filter(|_| rule.awaited && absent().is_none()),
         frozen,
         interactive: !owners.is_empty() || !judged.is_empty(),
         decision,
@@ -939,6 +1050,71 @@ mod tests {
         assert!(own.starts_with("Built ") && !own.contains('\n'), "{own}");
     }
 
+    #[test]
+    fn indirect_model_note_locates_the_first_written_value_in_its_own_file() {
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"name":"Note","app":{"id":"dev.exact.fixture.note","name":"Note"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("app.contract"),
+            "use Fields from \"./fields.contract\"\ncomponent App\n  view\n    Fields()\n",
+        )
+        .unwrap();
+        let component = r#"component Fields
+  state draft = ""
+  action edit(v: string)
+    draft = v
+  view
+    column
+      input aria-label="First" value=draft input=edit
+      input aria-label="Älpha" value=(draft == "" ? "empty" : draft) input=edit
+      input aria-label="Last" value=(draft == "" ? "empty" : draft) input=edit
+"#;
+        std::fs::write(dir.join("fields.contract"), component).unwrap();
+        let file = format!(
+            "{}/fields.contract",
+            dir.file_name().unwrap().to_str().unwrap()
+        );
+        let expected = component
+            .lines()
+            .nth(7)
+            .unwrap()
+            .split_once("value=")
+            .unwrap()
+            .0
+            .chars()
+            .count()
+            + 1;
+        for development in [false, true] {
+            let built = crate::build(&crate::Build {
+                app: dir.into(),
+                out: dir.join(format!("site-{development}")),
+                development,
+                fragment: None,
+            });
+            assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+            assert!(
+                built.text.contains(&format!(
+                    "index.html at {file}:8:{expected} (indirect-binding:"
+                )),
+                "{}",
+                built.text
+            );
+            let source = &built.result["control_needs"]["index.html"]["early_input_source"];
+            assert_eq!(source["file"], file);
+            assert_eq!(source["column"], expected);
+            assert_eq!(
+                &component[source["start"].as_u64().unwrap() as usize
+                    ..source["end"].as_u64().unwrap() as usize],
+                "value"
+            );
+        }
+    }
+
     /// A publisher built without the admitted writer cannot publish unnoticed (LLP
     /// 1172.011.000 §9): every rule's decision, an admitted class's included, is outside
     /// admission with the one clause that names the build, so every document with a decision
@@ -954,14 +1130,14 @@ mod tests {
         for rule in &rules {
             let decision = decide(rule, Some(WRITER_ABSENT));
             assert_eq!(decision.clause, Some(WRITER_ABSENT), "{}", rule.class);
-            let note = notes([("index.html", &decision)].into_iter());
+            let note = notes([("index.html", &decision, None)].into_iter());
             let expected = format!("\nnote: early-control-interference in index.html ({}: {WRITER_ABSENT}): published without ordered early input; {REBUILD}", rule.class);
             assert_eq!(note, expected);
             let ordinary = decide(rule, None);
             assert_eq!(ordinary.clause, rule.clause, "{}", rule.class);
             assert_eq!(ordinary.awaited.is_some(), rule.awaited, "{}", rule.class);
             if !rule.awaited {
-                assert_eq!(notes([("index.html", &ordinary)].into_iter()), "");
+                assert_eq!(notes([("index.html", &ordinary, None)].into_iter()), "");
                 seeded += 1;
             }
         }

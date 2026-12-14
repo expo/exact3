@@ -4,13 +4,13 @@ function stopHeightSpring(target) {
   heightSpringAnimations.get(target)?.();
 }
 
-function heightSpring(target, from, velocity) {
+function heightSpring(target, from, velocity, config) {
   const to = heightShown(target);
   if (!Number.isFinite(to) || !Number.isFinite(from)) {
     target.removeAttribute('data-exact-hold-height');
     return;
   }
-  const [stiffness, damping, mass, delay] = heightSpringConfig;
+  const [stiffness, damping, mass, delay] = config;
   const x = from - to;
   const alpha = damping / (2 * mass), omegaSquared = stiffness / mass;
   const d = alpha * alpha - omegaSquared, epsilon = omegaSquared * 1e-12;
@@ -54,17 +54,19 @@ function heightSpring(target, from, velocity) {
   const animation = target.animate(frames, {duration, delay: delay * 1000, fill: 'backwards'});
   const bound = target.style.height;
   const observer = new MutationObserver(() => {
-    if (target.style.height === bound) return;
+    const next = heightSpringConfig(target);
+    if (target.style.height === bound && next === config) return;
     const start = heightShown(target);
     stop();
-    heightSpring(target, start, 0);
+    if (next) heightSpring(target, start, 0, next);
+    else heightTransitionFrom(target, start, target.style.height);
   });
   function stop() {
     observer.disconnect();
     heightSpringAnimations.delete(target);
     animation.cancel();
   }
-  observer.observe(target, {attributes: true, attributeFilter: ['style']});
+  observer.observe(target, {attributes: true, attributeFilter: ['style', 'class']});
   heightSpringAnimations.set(target, stop);
   animation.finished.then(() => {
     if (heightSpringAnimations.get(target) !== stop) return;

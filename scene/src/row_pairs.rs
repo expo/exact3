@@ -21,7 +21,7 @@ pub const SHAPE_FLAGS: u32 =
 /// Function-pointer signature for opt-in row-pair collection (`P9`).
 ///
 /// `held_pos` optionally provides sorted `(node_id, index_in_held_items)` pairs for the
-/// active list parents and removed nodes so incremental callers avoid scanning `held.items`.
+/// active list parents, removed nodes and held nodes entering a list as rows.
 pub type PairFn = fn(&Tables, &Revision, &[u32], Option<&[(u32, usize)]>) -> Vec<Replace>;
 
 /// Upper bound on nodes per paired row subtree to bound pathological rows.
@@ -81,7 +81,8 @@ struct EnteringRow {
 }
 
 /// Collect one-to-one `Replace { node, from }` row pairs across `(held, rev)` for active
-/// virtualized list containers in `list_parents`.
+/// virtualized list containers in `list_parents`. A supplied index must include
+/// held list parents, removed nodes and any existing node gaining a list item role.
 pub fn collect_from_revision(
     held: &Tables,
     rev: &Revision,
@@ -92,12 +93,36 @@ pub fn collect_from_revision(
         held,
         rev,
         list_parents,
-        held_pos,
+        held_pos.map(Positions::Sorted),
         #[cfg(test)]
         PairSeed::None,
         #[cfg(test)]
         None,
     )
+}
+
+/// Look up a host node in the same projection that owns the held tables.
+pub fn collect_indexed(
+    held: &Tables,
+    rev: &Revision,
+    list_parents: &[u32],
+    lookup: &dyn Fn(u32) -> Option<usize>,
+) -> Vec<Replace> {
+    collect_inner(
+        held,
+        rev,
+        list_parents,
+        Some(Positions::Index(lookup)),
+        #[cfg(test)]
+        PairSeed::None,
+        #[cfg(test)]
+        None,
+    )
+}
+
+enum Positions<'a> {
+    Sorted(&'a [(u32, usize)]),
+    Index(&'a dyn Fn(u32) -> Option<usize>),
 }
 
 #[cfg(test)]
@@ -109,14 +134,14 @@ pub(crate) fn collect_from_revision_measured(
     seed: PairSeed,
     held_visits: Option<&core::cell::Cell<usize>>,
 ) -> Vec<Replace> {
-    collect_inner(held, rev, list_parents, held_pos, seed, held_visits)
+    collect_inner(held, rev, list_parents, held_pos.map(Positions::Sorted), seed, held_visits)
 }
 
 fn collect_inner(
     held: &Tables,
     rev: &Revision,
     list_parents: &[u32],
-    held_pos: Option<&[(u32, usize)]>,
+    held_pos: Option<Positions<'_>>,
     #[cfg(test)] seed: PairSeed,
     #[cfg(test)] held_visits: Option<&core::cell::Cell<usize>>,
 ) -> Vec<Replace> {
@@ -178,13 +203,14 @@ fn collect_inner(
         return Vec::new();
     }
 
-    // Resolve held item positions: use caller-supplied sorted slice (`O(log K)`, zero scan
-    // of unrelated `held.items`), or scan `held.items` once keeping only wanted ids.
+    // A standalone producer can lack the projection that owns the row index.
     let built_pos: BTreeMap<u32, usize> = if held_pos.is_some() {
         BTreeMap::new()
     } else {
         let mut wanted: BTreeSet<u32> = removed.clone();
         wanted.extend(candidate_parents.iter().copied());
+        // A node gaining a list item role can have moved here from another parent.
+        wanted.extend(rev.roles.iter().filter(|r| r.role == LISTITEM_ROLE).map(|r| r.node));
         let mut map = BTreeMap::new();
         for (idx, item) in held.items.iter().enumerate() {
             #[cfg(test)]
@@ -203,10 +229,12 @@ fn collect_inner(
         if let Some(c) = held_visits {
             c.set(c.get() + 1);
         }
-        if let Some(slice) = held_pos {
-            slice.binary_search_by_key(&id, |&(nid, _)| nid).ok().map(|i| slice[i].1)
-        } else {
-            built_pos.get(&id).copied()
+        match held_pos {
+            Some(Positions::Index(lookup)) => lookup(id),
+            Some(Positions::Sorted(slice)) => {
+                slice.binary_search_by_key(&id, |&(nid, _)| nid).ok().map(|i| slice[i].1)
+            }
+            None => built_pos.get(&id).copied(),
         }
     };
 
@@ -265,7 +293,7 @@ fn collect_inner(
         // Direct entering row wrappers under `p` in `rev` order.
         let mut entering_roots: Vec<u32> = Vec::new();
         let mut held_kids: BTreeSet<u32> = BTreeSet::new();
-        if parent_changed {
+        if parent_changed && matches!(held_pos, Some(Positions::Sorted(_))) {
             held_kids.extend(held_parent.children.iter().copied());
         }
         for &c in new_children {
@@ -284,7 +312,7 @@ fn collect_inner(
                     false
                 }
             } else {
-                // Absent from `held_pos`; verify it wasn't an existing unchanged sibling.
+                // A partial sorted index can omit unchanged siblings.
                 !held_kids.contains(&c) || removed.contains(&c)
             };
             if !is_created {

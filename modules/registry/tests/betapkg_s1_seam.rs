@@ -98,7 +98,11 @@ fn cases() -> Vec<String> {
     for v in vectors["html"].as_array().unwrap() {
         let input = v["input"].as_str().unwrap().as_bytes();
         let output = v["output"].as_str().unwrap().as_bytes();
-        lines.push(format!("html {} ={}", to_hex(input), to_hex(output)));
+        let mut line = format!("html {} ={}", to_hex(input), to_hex(output));
+        if let Some(plain) = v["plain"].as_str() {
+            line.push_str(&format!(" ={}", to_hex(plain.as_bytes())));
+        }
+        lines.push(line);
     }
     for v in vectors["png"].as_array().unwrap() {
         let (input, expected) = png_case(v);

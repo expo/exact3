@@ -106,6 +106,14 @@ impl Collections {
                     expression(expr)?;
                 }
             }
+            if let Some(pages) = &resource.pages {
+                check(&pages.cursor, pages.span)?;
+                check(&pages.page, pages.span)?;
+                if let Some(prev) = &pages.prev {
+                    check(prev, pages.span)?;
+                }
+                expression(&pages.next)?;
+            }
             let fallback = resource.placeholder.iter().flat_map(|p| &p.args);
             for expr in resource.args.iter().chain(&resource.gate).chain(fallback) {
                 expression(expr)?;
@@ -213,7 +221,7 @@ fn statements(
                     statements(&arm.body, binding, expression, named)?;
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
     Ok(())

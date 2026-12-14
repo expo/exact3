@@ -35,7 +35,7 @@ pub(crate) fn other(name: &str, span: Span) -> Result<(), TypeError> {
 }
 
 pub(crate) fn resource(r: &ResourceDecl, ty: &Ty, shapes: &Shapes) -> Result<(), TypeError> {
-    if r.source != "exactAccount" || !r.args.is_empty() || r.each.is_some() {
+    if r.source != "exactAccount" || !r.args.is_empty() || r.each.is_some() || r.pages.is_some() {
         return other(&r.source, r.span);
     }
     if r.keep {

@@ -1372,6 +1372,13 @@ component A
     each x in xs key=x
       text x
 ---
+== syntax-match-default
+component A:
+  state name = "b"
+  derive label = match name { case "a" => "first", else => "other" }
+  view:
+    text label
+---
 == syntax-else-keyword
 # `else when` is not a construct: `else if` here.
 component A

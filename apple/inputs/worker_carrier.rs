@@ -1,6 +1,73 @@
 //! Worker transport and clock C FFI entries (`LLP 1250.001`).
 use super::*;
 
+pub(super) fn parse_fixture_rows(text: &str) -> Result<Vec<exact_loader::faults::Row>, String> {
+    use exact_loader::faults::{Action, Row};
+    let rows: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let field = |v: &serde_json::Value, key: &str| {
+        v[key]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| format!("fixture needs {key}"))
+    };
+    rows.iter()
+        .map(|v| {
+            Ok(Row {
+                prefix: field(v, "prefix")?,
+                method: Some(field(v, "method")?),
+                action: Action::Answer(Reply::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: field(v, "body")?.into_bytes(),
+                }),
+                after: 0,
+                park: false,
+                times: None,
+            })
+        })
+        .collect()
+}
+
+impl WorkerSession {
+    pub(super) fn receive_requests(
+        &mut self,
+        work: Vec<Work<WorkerCapability>>,
+        cancelled: Vec<Ticket>,
+    ) {
+        self.work_queue.extend(work);
+        if !cancelled.is_empty() {
+            // A request and its cancellation can arrive between carrier polls.
+            // Only abort requests the host has actually started.
+            let mut retired: std::collections::BTreeSet<_> = cancelled.iter().copied().collect();
+            self.work_queue
+                .retain(|request| !retired.remove(&request.capability.ticket));
+            self.pending_replies.retain(|(capability, _)| {
+                #[cfg(exact_mac_calls)]
+                if capability.app_call.is_some() {
+                    return true;
+                }
+                !retired.remove(&capability.ticket)
+            });
+            self.cancelled_queue.extend(
+                cancelled
+                    .into_iter()
+                    .filter(|ticket| retired.remove(ticket)),
+            );
+        }
+    }
+
+    pub(super) fn retry_replies(&mut self) {
+        if self.pending_replies.is_empty() {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            if let Err(error) = worker.deliver_pending(&mut self.pending_replies) {
+                self.error = format!("response delivery refused: {error:?}");
+            }
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_carrier_poll(
     raw: *mut c_void,
@@ -10,12 +77,8 @@ pub unsafe extern "C" fn exact_worker_carrier_poll(
 ) {
     let s = &mut *raw.cast::<WorkerSession>();
     if let Some(ref worker) = s.worker {
-        for w in worker.take_work() {
-            s.work_queue.push_back(w);
-        }
-        for c in worker.take_cancelled() {
-            s.cancelled_queue.push_back(c);
-        }
+        let (work, cancelled) = worker.take_requests();
+        s.receive_requests(work, cancelled);
     }
     while let Some(ticket) = s.cancelled_queue.pop_front() {
         abort(context, ticket);
@@ -126,10 +189,16 @@ pub unsafe extern "C" fn exact_worker_carrier_deliver(
     let reply = *Box::from_raw(reply.cast::<Reply>());
     let req = &*request.cast::<Work<WorkerCapability>>();
     let value = match &s.worker {
-        Some(w) => match w.deliver(req.capability.clone(), reply) {
-            Ok(_) => "Accepted".into(),
-            Err(v) => format!("{v:?}"),
-        },
+        Some(w) => {
+            s.pending_replies.push_back((req.capability.clone(), reply));
+            match w.deliver_pending(&mut s.pending_replies) {
+                Ok(()) => "Accepted".into(),
+                Err(v) => {
+                    s.pending_replies.pop_back();
+                    format!("{v:?}")
+                }
+            }
+        }
         None => "Ended".into(),
     };
     s.output = value;
@@ -170,6 +239,7 @@ pub unsafe extern "C" fn exact_worker_carrier_take_kept(
     out
 }
 
+#[cfg(not(any(exact_host_appkit, test)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_identifiers(
     _raw: *mut c_void,
@@ -239,25 +309,14 @@ pub unsafe extern "C" fn exact_worker_wake(
     if arm.is_null() {
         return true;
     }
-    let Some(ref worker) = s.worker else {
-        return false;
-    };
     let engine_now = s.clock.lock().unwrap().to_engine_ms(now);
-    let mut wakes = s.pending_wakes.lock().unwrap();
-    wakes.push_back((*arm, engine_now));
-    match worker.post_reserving_slot(Event::Clock { by_ms: None }) {
-        Ok(_) => {
-            drop(wakes);
-            if !ran.is_null() {
-                *ran = true;
-            }
-            true
-        }
-        Err(_) => {
-            wakes.pop_back();
-            false
-        }
+    let queued = s
+        .queue_signal(WorkerSignal::Deadline(*arm, engine_now))
+        .is_ok();
+    if !ran.is_null() {
+        *ran = queued;
     }
+    queued
 }
 
 #[cfg(exact_canvas_images)]
@@ -269,21 +328,33 @@ pub unsafe extern "C" fn exact_worker_image_sizes(
     arena: *const u8,
     len: usize,
 ) -> bool {
+    exact_worker_image_sizes_try(raw, records, n, arena, len) == 1
+}
+
+/// # Safety
+/// The session, records and source arena must be live for this call.
+/// Returns one on admission, minus one on backpressure and zero on refusal.
+#[cfg(exact_canvas_images)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_image_sizes_try(
+    raw: *mut c_void,
+    records: *const exact_scene::NaturalImageSize,
+    n: usize,
+    arena: *const u8,
+    len: usize,
+) -> i32 {
     if n == 0 {
-        return true;
+        return 1;
     }
     if raw.is_null() {
-        return false;
+        return 0;
     }
     let s = &mut *raw.cast::<WorkerSession>();
     if records.is_null() || (arena.is_null() && len != 0) {
         s.error =
             "image size records and source arena must be present; report the shown source".into();
-        return false;
+        return 0;
     }
-    let Some(ref worker) = s.worker else {
-        return false;
-    };
     let recs = slice::from_raw_parts(records, n);
     let bytes = if len == 0 {
         &[]
@@ -299,7 +370,7 @@ pub unsafe extern "C" fn exact_worker_image_sizes(
         else {
             s.error =
                 "image size source is outside its UTF-8 arena; report the shown source".into();
-            return false;
+            return 0;
         };
         decoded.push(exact_apple_session::ImageSize {
             session: r.session,
@@ -311,9 +382,12 @@ pub unsafe extern "C" fn exact_worker_image_sizes(
             source: source.into(),
         });
     }
-    let mut queue = s.pending_image_sizes.lock().unwrap();
-    queue.push_back(decoded);
-    drop(queue);
-    let _ = worker.post_reserving_slot(Event::Clock { by_ms: None });
-    true
+    match s.queue_signal(WorkerSignal::ImageSizes(decoded)) {
+        Ok(_) => 1,
+        Err(Verdict::QueueFull) => -1,
+        Err(error) => {
+            s.error = format!("image sizes refused ({error:?})");
+            0
+        }
+    }
 }

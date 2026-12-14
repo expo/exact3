@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
-import { interceptPublication, serve } from './support.mjs';
+import { interceptPublication, openRoutedSample, serve } from './support.mjs';
 
 const publication = process.env.EXACT_CALTRAIN_SITE;
 const rootScheme = page => page.locator('html').evaluate(root => getComputedStyle(root).colorScheme);
@@ -254,19 +254,17 @@ test.skipIf(!publication)('scheme-only publication keeps request transport and t
   const browser = await suiteBrowser();
   try {
     const page = await browser.newPage({colorScheme: 'light'});
-    const chunks = [];
     await page.route('https://scheme.example/**', route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/app' || path === '/app/detail') {
         return route.fulfill({path: join(app, path, 'index.html'), contentType: 'text/html'});
       }
       if (path.startsWith('/regions/')) {
-        chunks.push(path);
         return route.fulfill({path: join(app, path), contentType: 'text/javascript'});
       }
       return route.fulfill({status: 404});
     });
-    await page.goto('https://scheme.example/app');
+    const chunks = await openRoutedSample(page, 'https://scheme.example/app', 'release');
     await page.getByTestId('dark').click();
     expect(await rootScheme(page)).toBe('dark');
     expect(chunks).toHaveLength(0);

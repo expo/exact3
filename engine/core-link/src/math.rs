@@ -12,6 +12,31 @@ use exact_kernel_style::style::{
 };
 use std::sync::{LazyLock, Mutex, Once};
 
+/// Combine the statically linked reading with one live length. Operand roots
+/// are adjacent in the math table, including when the first one has children.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Combine {
+    Sum,
+    Min,
+    Max,
+}
+
+impl Combine {
+    pub(crate) fn apply(self, ops: &mut Vec<MathOp>, fixed: u16) -> Option<u16> {
+        if usize::from(fixed) + 1 != ops.len() {
+            return None;
+        }
+        ops.push(MathOp::InputPx);
+        let root = u16::try_from(ops.len()).ok()?;
+        ops.push(match self {
+            Self::Sum => MathOp::Sum(fixed, 2),
+            Self::Min => MathOp::Min(fixed, 2),
+            Self::Max => MathOp::Max(fixed, 2),
+        });
+        Some(root)
+    }
+}
+
 static SEGMENTS_LINKED: Once = Once::new();
 
 pub(super) fn link_segments() {
@@ -35,8 +60,19 @@ pub fn dimension(id: u32) -> Option<Dimension> {
     table.get(id.checked_sub(1)? as usize).cloned()
 }
 
+pub(crate) fn resolve_font(
+    id: u32,
+    viewport: [f32; 2],
+    root_font: f32,
+    parent: f32,
+) -> Option<exact_core::layout_seam::FontCalculation> {
+    let mut ops = Vec::new();
+    let root = lower_dimension(&dimension(id)?, &mut ops)?;
+    exact_core_layout::math::eval_font_ops(&ops, root, viewport, root_font, parent)
+}
+
 pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
-    exact_core_layout::with_math(driver, resolve)
+    exact_core_layout::with_math(driver, resolve_at)
 }
 
 /// Convert `LayoutEnv` into a `kernel_style::Env` solely for dynamic CSS `env()` fallback
@@ -76,6 +112,15 @@ pub fn resolve(
     signed: bool,
     intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
 ) -> Option<LengthValue> {
+    resolve_at(id, env.into(), signed, intern_calc)
+}
+
+fn resolve_at(
+    id: u32,
+    env: exact_core_layout::math::MathEnv<'_>,
+    signed: bool,
+    intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
+) -> Option<LengthValue> {
     let dim = dimension(id)?;
     let mut ops = Vec::new();
     if let Some(root) = lower_dimension(&dim, &mut ops) {
@@ -89,7 +134,7 @@ pub fn resolve(
     if comp.node().is_some() {
         return None;
     }
-    let kenv = to_kernel_env(env);
+    let kenv = to_kernel_env(&env);
     let sub = comp.resolve_substituted(&kenv)?;
     ops.clear();
     let root = lower_dimension(&sub, &mut ops)?;
@@ -133,6 +178,17 @@ fn lower_node(node: &Node, ops: &mut Vec<MathOp>) -> Option<u16> {
         Node::Value(v, Unit::Px) => push(ops, Op::Px(*v)),
         Node::Value(v, Unit::Percent) => push(ops, Op::PercentF64(*v)),
         Node::Value(v, Unit::Number) => push(ops, Op::Number(*v)),
+        Node::Value(v, Unit::Container(u)) => {
+            use exact_core_layout::math::ViewportAxis as A;
+            use exact_kernel_style::style::calc::ContainerUnit as C;
+            let axis = match u {
+                C::Cqw | C::Cqi => A::Width,
+                C::Cqh | C::Cqb => A::Height,
+                C::Cqmin => A::Min,
+                C::Cqmax => A::Max,
+            };
+            push(ops, Op::Container(axis, *v))
+        }
         Node::Value(v, Unit::Viewport(u)) => {
             push(ops, Op::ViewportF64(lower_viewport_unit(*u), *v))
         }
@@ -142,9 +198,12 @@ fn lower_node(node: &Node, ops: &mut Vec<MathOp>) -> Option<u16> {
             push(ops, Op::Region(*region as u8, *edge as u8))
         }
         Node::Env(EnvTerm::Segment(var, x, y)) => push(ops, Op::Segment(*var as u8, *x, *y)),
-        // `EnvTerm::Local` (`var(--exact-safe-area-inset-*)`) is deferred to Slice S3 alongside
-        // per-container `OwnerId` tracking; fail closed rather than aliasing document safe_area.
-        Node::Env(EnvTerm::Local(_) | EnvTerm::TitleBar(_)) => None,
+        Node::Env(EnvTerm::Local(edge)) => push(ops, Op::LocalInset(*edge as u8)),
+        Node::Env(EnvTerm::LocalRegion(region, edge)) => {
+            push(ops, Op::LocalRegion(*region as u8, *edge as u8))
+        }
+        Node::Env(EnvTerm::KeyboardBottom) => push(ops, Op::KeyboardBottom),
+        Node::Env(EnvTerm::TitleBar(_)) => None,
         Node::Negate(inner) => {
             let child = lower_node(inner, ops)?;
             push(ops, Op::Negate(child))
@@ -207,6 +266,7 @@ fn emit_sub_into(ops: &mut Vec<MathOp>, sub_ops: &[MathOp], sub_root: u16) -> Op
     let op = *sub_ops.get(usize::from(sub_root))?;
     match op {
         Op::Auto
+        | Op::InputPx
         | Op::Points(_)
         | Op::Percent(_)
         | Op::Number(_)
@@ -217,7 +277,11 @@ fn emit_sub_into(ops: &mut Vec<MathOp>, sub_ops: &[MathOp], sub_root: u16) -> Op
         | Op::Px(_)
         | Op::PercentF64(_)
         | Op::ViewportF64(..)
+        | Op::Container(..)
         | Op::EnvInset(_)
+        | Op::KeyboardBottom
+        | Op::LocalInset(_)
+        | Op::LocalRegion(..)
         | Op::Region(..)
         | Op::RegionPlus(..)
         | Op::Segment(..)
@@ -307,7 +371,10 @@ pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
             }
         }
         Dimension::Viewport(unit, n) => push(ops, Op::Viewport(lower_viewport_unit(*unit), *n)),
-        Dimension::Compare(comp) => lower_node(comp.node()?, ops),
+        Dimension::Compare(comp) => match comp.node() {
+            Some(node) => lower_node(node, ops),
+            None => lower_node(&comp.owner_expression()?, ops),
+        },
     }
 }
 
@@ -320,6 +387,9 @@ pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
             op,
             MathOp::Env(..)
                 | MathOp::EnvInset(_)
+                | MathOp::KeyboardBottom
+                | MathOp::LocalInset(_)
+                | MathOp::LocalRegion(..)
                 | MathOp::Region(..)
                 | MathOp::RegionPlus(..)
                 | MathOp::Segment(..)
@@ -342,6 +412,7 @@ pub(crate) fn format_op(op: MathOp) -> String {
     let f64_lit = |v: f64| format!("f64::from_bits(0x{:016x})", v.to_bits());
     match op {
         Op::Auto => "Op::Auto".into(),
+        Op::InputPx => "Op::InputPx".into(),
         Op::Points(v) => format!("Op::Points({})", f32_lit(v)),
         Op::Percent(v) => format!("Op::Percent({})", f32_lit(v)),
         Op::Number(v) => format!("Op::Number({})", f64_lit(v)),
@@ -351,7 +422,11 @@ pub(crate) fn format_op(op: MathOp) -> String {
         Op::Rem(v) => format!("Op::Rem({})", f64_lit(v)),
         Op::Px(v) => format!("Op::Px({})", f64_lit(v)),
         Op::PercentF64(v) => format!("Op::PercentF64({})", f64_lit(v)),
+        Op::Container(a, v) => format!("Op::Container({}, {})", axis(a), f64_lit(v)),
         Op::ViewportF64(a, v) => format!("Op::ViewportF64({}, {})", axis(a), f64_lit(v)),
+        Op::KeyboardBottom => "Op::KeyboardBottom".into(),
+        Op::LocalInset(e) => format!("Op::LocalInset({e})"),
+        Op::LocalRegion(r, e) => format!("Op::LocalRegion({r}, {e})"),
         Op::EnvInset(e) => format!("Op::EnvInset({e})"),
         Op::Region(r, e) => format!("Op::Region({r}, {e})"),
         Op::RegionPlus(r, e, v) => format!("Op::RegionPlus({r}, {e}, {})", f32_lit(v)),

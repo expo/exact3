@@ -195,6 +195,14 @@ pub struct SurfaceMessage {
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<false, EDITS, ROUTES, SELECT>
 {
+    pub fn set_window_page(&mut self, _focused: bool, _kept: bool, _restores: u16) -> Verdict {
+        Verdict::Accepted
+    }
+
+    pub fn set_window_focus(&mut self, _focused: bool) -> Verdict {
+        Verdict::Accepted
+    }
+
     /// Data-free products carry no `exactSurface(name)` records.
     pub fn set_surface_record(&mut self, _name: &str, _json: Option<&str>) -> Verdict {
         Verdict::Dropped
@@ -206,6 +214,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Deliver each committed clipboard argument in action order.
+    pub fn take_clipboard_writes(&mut self, mut write: impl FnMut(&str)) {
+        if let Some(session) = self.session.as_mut() {
+            for args in session.drain_named_commands("copyText") {
+                if let [value] = args.as_slice() {
+                    if let Some(text) = value.as_str() {
+                        write(text);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Deliver committed cues in action order as indices into [`exact_plan::HAPTIC_KINDS`].
+    pub fn take_haptics(&mut self, mut emit: impl FnMut(u8)) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        for args in session.drain_named_commands("haptic") {
+            let [kind] = args.as_slice() else { continue };
+            let Some(kind) = kind.as_str() else { continue };
+            // Computed strings can fall outside the vocabulary checked for literals.
+            if let Some(code) = exact_plan::HAPTIC_KINDS
+                .iter()
+                .position(|&name| name == kind)
+            {
+                emit(code as u8);
+            }
+        }
+    }
+
     /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
     pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
         core::mem::take(&mut self.window.surface_messages)
@@ -336,6 +375,9 @@ where
             None
         };
         let cutoff = live_start.map_or(end, |sample| end.min(sample));
+        // Every firing in this batch observes the same last published layout.
+        #[cfg(not(exact_core_no_std))]
+        self.sync_geometry_frames();
         let mut any_routed = false;
         let mut any_reset = false;
         let mut due_opened = Vec::new();
@@ -567,26 +609,17 @@ where
         firing: &ClockFiring,
         step: ClockStep,
     ) -> Verdict {
-        let cutoff = firing
-            .live
-            .as_ref()
-            .map_or(firing.now_ms, |live| live.cutoff_ms);
         let live = firing.live.is_some();
-        if let Some(live_info) = firing.live.as_ref() {
-            if live_info.samples.len() < 2 {
-                return Verdict::StaleGeneration;
+        let (cutoff, start_now, end_now) = match &firing.live {
+            Some(info) => {
+                let [start, .., end] = info.samples.as_slice() else {
+                    return Verdict::StaleGeneration;
+                };
+                (info.cutoff_ms, *start, *end)
             }
-        }
-        let start_now = firing
-            .live
-            .as_ref()
-            .and_then(|l| l.samples.first().copied())
-            .unwrap_or(firing.now_ms);
-        let end_now = firing
-            .live
-            .as_ref()
-            .and_then(|l| l.samples.last().copied())
-            .unwrap_or(start_now);
+            None => (firing.now_ms, firing.now_ms, firing.now_ms),
+        };
+        self.sync_geometry_frames();
         let session = self.session.as_mut().expect("open session");
         let scheduled = session.due().filter(|(at, _)| *at <= cutoff);
         if scheduled.map(|(at, _)| at) != step.scheduled_ms {
@@ -996,15 +1029,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.calls.settled.set(self.calls.settled.get() + 1);
         }
         use exact_core_plan::{WorkFailure, WorkTarget};
-        let target = session.work_target(cap.record).expect("admitted ticket");
-        let (source, resource) = match target {
-            WorkTarget::Resource(index) => (self.plan.resources[index].source, Some(index)),
-            WorkTarget::Member { family, .. } => (self.plan.resources[family].source, None),
-            WorkTarget::Mutation { source, .. } => (source, None),
-        };
-        let source = self.plan.str(source);
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
+        let target = session.work_target(cap.record).expect("admitted ticket");
+        let (source, resource) = session.work_source(target);
         let mut invalid = false;
         let mut invalid_cause: Option<String> = None;
         let resp_headers: Vec<(String, String)> = match &reply {
@@ -1061,9 +1089,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ))
                 }
             }
-            (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => session
-                .decode_http(cap.record, &body)
-                .ok_or_else(|| session.body_failure(target, &body)),
+            (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => {
+                session.http_answer(cap.record, &body)
+            }
             (true, Reply::Response { status, .. }) => {
                 let row = self.plan.fetch_named(source).expect("declared HTTP source");
                 Err(WorkFailure::new(
@@ -1088,9 +1116,14 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
-                match exact_plan::Value::from_bytes(&bytes) {
-                    Ok(value) if value.conforms(&self.plan, ty) => Ok(value),
-                    other => {
+                let decoded = match session.call_page_budget(cap.record) {
+                    Some(room) => exact_plan::Value::from_bytes_bounded(&bytes, room),
+                    None => exact_plan::Value::from_bytes(&bytes).map(Some),
+                };
+                match decoded.transpose() {
+                    None => Err(WorkFailure::page_limit()),
+                    Some(Ok(value)) if value.conforms(&self.plan, ty) => Ok(value),
+                    Some(other) => {
                         invalid = true;
                         let seen = other.map_or_else(
                             |e| e.to_string(),
@@ -1230,6 +1263,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 WorkTarget::Member { family, .. } => {
                     session.member_call_write(family).map(|v| (family, v))
                 }
+                // A page reply belongs to the chain. It is never a scalar slot write.
+                WorkTarget::Resource(index)
+                    if SELECT & exact_core_plan::PAGINATED != 0
+                        && self
+                            .plan
+                            .pagination(exact_plan::ResourcesId(index as u32))
+                            .is_some() =>
+                {
+                    None
+                }
                 _ => resource.map(|i| (i, answer)),
             };
             if let Some((index, value)) = landed {
@@ -1281,6 +1324,54 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 })
         };
         (verdict, writes)
+    }
+
+    /// Window activation is independent of the first responder and session activity.
+    /// Keep the sample across opens, including a window opened in the background.
+    pub fn set_window_focus(&mut self, focused: bool) -> Verdict {
+        let page = self
+            .host
+            .facts
+            .as_ref()
+            .and_then(|f| f.window_page)
+            .unwrap_or_default();
+        self.set_window_page(focused, page.persisted, page.restores)
+    }
+
+    /// The host sends a complete sample. A retry can arrive after several restores.
+    pub fn set_window_page(&mut self, focused: bool, kept: bool, restores: u16) -> Verdict {
+        let current = self
+            .host
+            .facts
+            .as_ref()
+            .and_then(|f| f.window_page)
+            .unwrap_or_default();
+        let page = exact_plan::page::Page {
+            has_focus: focused && !kept,
+            hidden: kept,
+            persisted: kept,
+            restores,
+            ..current
+        };
+        if current == page {
+            return Verdict::Accepted;
+        }
+        if let Some(session) = self.session.as_mut() {
+            match session.set_window_page(page) {
+                Ok(false) => return Verdict::Accepted,
+                Ok(true) => self.view.status.changed(false),
+                Err(_) => return Verdict::CommitRefused,
+            }
+        } else if !self.plan.resources.iter().any(|row| {
+            exact_core_plan::host_facts::reads_window(&self.plan, row, Some((current, page)))
+        }) {
+            return Verdict::Accepted;
+        }
+        self.host
+            .facts
+            .get_or_insert_with(Default::default)
+            .window_page = Some(page);
+        Verdict::Accepted
     }
 
     /// Transactionally update host-owned facts (`exactTime`, `exactDelivery`,
@@ -1397,25 +1488,5 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             facts.activities_linked = linked;
             facts.activities_json = json.map(Into::into);
         })
-    }
-}
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
-    for CoreEngine<true, EDITS, ROUTES, SELECT>
-{
-    fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        let calls = self
-            .session
-            .as_mut()
-            .map_or_else(Vec::new, |s| s.take_calls());
-        calls
-            .into_iter()
-            .map(|issued| Call {
-                capability: self.capability(issued.capability),
-                target: issued.call.target,
-                source: issued.call.source,
-                args: issued.call.args,
-            })
-            .collect()
     }
 }

@@ -32,9 +32,12 @@ pub(super) fn dead(view: &[Node], out: &mut Vec<LowerError>) {
                 ..
             } => {
                 for (state, reads) in READS {
-                    let part = attrs
-                        .iter()
-                        .find(|a| state_of(&a.name).is_some_and(|(s, _)| s == state));
+                    // A pointer can change its cursor even when the node has no press action.
+                    let part = attrs.iter().find(|a| {
+                        state_of(&a.name).is_some_and(|(s, row)| {
+                            s == state && (s != "active" || row != "cursor")
+                        })
+                    });
                     // A pressable link (`link`, `button`) with an `href` (bound, or a literal URL)
                     // is pressed as CSS's `:active` holds on it; a `text` link is never pressed.
                     let link = state == "active"

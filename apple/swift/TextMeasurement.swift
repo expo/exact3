@@ -171,6 +171,38 @@ func measurementText(_ run: ExactSceneMeasureRun, _ bytes: UnsafeBufferPointer<U
     as: UTF8.self)
 }
 
+// Resolve min-content after joining runs, so a font change within a word
+// cannot introduce a break. Foundation and Core Text use UTF-16 offsets.
+func fittingWidth(_ offer: Float, _ content: NSAttributedString, _ wrap: UInt32) -> Float {
+  guard offer == 0 && offer.sign == .minus else { return offer }
+  let text = content.string as NSString
+  guard text.length > 0 else { return 0 }
+  let setter = CTTypesetterCreateWithAttributedString(content)
+  var widest: Double = 0
+  func measure(_ range: CFRange) {
+    let line = CTTypesetterCreateLine(setter, range)
+    let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+    widest = max(widest, width - CTLineGetTrailingWhitespaceWidth(line))
+  }
+  if wrap == 2 {  // overflow-wrap: anywhere
+    var offset = 0
+    while offset < text.length {
+      let range = text.rangeOfComposedCharacterSequence(at: offset)
+      measure(CFRange(location: range.location, length: range.length))
+      offset = NSMaxRange(range)
+    }
+  } else {
+    guard
+      let tokens = CFStringTokenizerCreate(
+        nil, text, CFRange(location: 0, length: text.length), kCFStringTokenizerUnitLineBreak, nil)
+    else { return .infinity }
+    while !CFStringTokenizerAdvanceToNextToken(tokens).isEmpty {
+      measure(CFStringTokenizerGetCurrentTokenRange(tokens))
+    }
+  }
+  return Float(ceil(widest))
+}
+
 final class StyledTextMeasurer {
   // Only the main-thread callback and the main-queue memory warning touch these tables.
   static let shared = StyledTextMeasurer(observingEnvironment: true)
@@ -306,8 +338,9 @@ final class StyledTextMeasurer {
     _ bytes: UnsafeBufferPointer<UInt8>, _ offer: Float
   ) -> ExactSceneMetrics {
     checkEnvironment()
-    // UILabel treats a proposed zero width as unconstrained.
-    let width: Float = offer == 0 ? .infinity : offer
+    // UIKit treats a definite zero as unbounded. Keep the min-content
+    // proposal separate from its natural answer in the cache.
+    let width: Float = offer == 0 && offer.sign == .plus ? .infinity : offer
     return withUnsafeTemporaryAllocation(byteCount: 4 * 1024, alignment: 16) { scratch in
       guard let key = contentKey(runs, paragraph, bytes, in: scratch) else {
         return measureUncached(runs, paragraph, bytes, width)

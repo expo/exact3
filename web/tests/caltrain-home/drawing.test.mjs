@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { drawClock, mobileProfile, serve } from './support.mjs';
 
@@ -75,6 +77,72 @@ function observeDraws() {
     return fill.apply(this, args);
   };
 }
+
+test('publishes complete RGBA frames from the current canvas inputs', async () => {
+  const output = mkdtempSync(join(tmpdir(),'exact-pixel-drawing-'));
+  const browser = await suiteBrowser();
+  try {
+    const build = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test',
+      'commit-window-drawing','publish_pixel_drawer'], {
+      cwd:resolve(import.meta.dir,'../../..'), env:{...process.env,EXACT_PIXEL_DRAWING:output},
+      stdout:'inherit', stderr:'inherit',
+    });
+    expect(await build.exited).toBe(0);
+    for (const mode of ['release','development']) {
+      const site = serve(join(output,mode));
+      const page = await browser.newPage({deviceScaleFactor:1});
+      try {
+        await page.addInitScript(observeDraws);
+        await page.goto(site.url.href);
+        const pixels = async (id,width,height,first) => {
+          await page.waitForFunction(([id,width,height,first]) => {
+            const canvas = document.querySelector('[data-testid="'+id+'"] canvas');
+            if (canvas?.width !== width || canvas.height !== height) return false;
+            const rgba = canvas.getContext('2d').getImageData(0,0,width,height).data;
+            return rgba.every((v,i) => v === [first+4*Math.floor(i/4),0,0,255][i%4]);
+          },[id,width,height,first],{timeout:3000});
+        };
+        await pixels('node',4,4,0);
+        await pixels('inspector',8,3,8);
+        const original = await page.locator('[data-testid="node"] canvas').elementHandle();
+        await click(page,'edit');
+        await pixels('node',4,4,1);
+        const truncated = page.waitForEvent('console',{predicate:msg =>
+          msg.type()==='error' && msg.text().includes('incomplete RGBA frame'),timeout:3000});
+        await click(page,'tick');
+        await truncated;
+        await pixels('node',4,4,1);
+        await pixels('inspector',8,3,9);
+        await page.evaluate(() => { drawProbe.hold = true; });
+        await click(page,'edit');
+        await wait(page,'held',1);
+        await click(page,'edit');
+        await pixels('node',4,4,1);
+        const stale = await page.evaluate(() => {
+          drawProbe.hold = false;
+          drawProbe.held.shift()();
+          return document.querySelector('[data-testid="node"] canvas').getContext('2d')
+            .getImageData(0,0,1,1).data[0];
+        });
+        expect(stale).toBe(1);
+        await pixels('node',4,4,4);
+        expect(await original.evaluate(canvas => canvas === document.querySelector('[data-testid="node"] canvas'))).toBe(true);
+        await click(page,'toggle');
+        expect(await page.getByTestId('inspector').count()).toBe(0);
+        await click(page,'tick');
+        await pixels('node',4,4,5);
+        await click(page,'toggle');
+        await pixels('inspector',8,3,10);
+      } finally {
+        await page.close();
+        site.stop(true);
+      }
+    }
+  } finally {
+    await browser.close();
+    rmSync(output,{recursive:true,force:true});
+  }
+},120000);
 
 const frame = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 const count = (page, field) => page.evaluate(field => globalThis.drawProbe[field].length, field);

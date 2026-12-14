@@ -131,9 +131,21 @@ test.skipIf(!publication)('a repeated search field keeps every document outside 
       const read = file => readFileSync(join(publication, mode, file), 'utf8');
       expect(['404.html','index.html','stations/index.html'].map(file => [mode, file, ...adopts(read(file))]))
         .toEqual([[mode, '404.html', false, []], [mode, 'index.html', false, []], [mode, 'stations/index.html', true, adoption]]);
-      const expected = withoutAdoption(scriptOf(read('stations/index.html')), mode);
+      // A cold page with covered panes carries this rule in its sheet. Home installs
+      // the same rule on activation. Each document needs exactly one copy.
+      const activation = file => {
+        const html = read(file), script = scriptOf(html);
+        const cover = '[data-route-pane][inert]{visibility:hidden}';
+        expect(html.split(cover)).toHaveLength(2);
+        if (file !== 'index.html') {
+          expect(script).not.toContain(cover);
+          return script;
+        }
+        return swap(script, `document.head.insertAdjacentHTML('beforeend','<style>${cover}</style>');`, '', 1);
+      };
+      const expected = withoutAdoption(activation('stations/index.html'), mode);
       for (const file of ['404.html','index.html']) {
-        const script = scriptOf(read(file));
+        const script = activation(file);
         expect([mode, file, script === expected]).toEqual([mode, file, true]);
         for (const [part, lose] of Object.entries(lost)) {
           const seeded = lose(script);
@@ -312,4 +324,15 @@ test.skipIf(!publication)('a refusing marked edit stays visible until the compos
     await cdp.send('Input.insertText',{text:'refuse'});
     expect(await values(page)).toEqual(['',0,2]);
   });
+});
+
+test.skipIf(!publication)('Back works on the first press while the station search has focus', async () => {
+  await drive(async page => {
+    await page.setViewportSize({width:390, height:844});
+    await page.getByTestId('change-station').click();
+    await search(page).fill('Palo');
+    await page.getByTestId('search-hint').waitFor();
+    await page.getByTestId('stations-back').click();
+    await page.waitForURL(new URL('/', page.url()).href);
+  }, {entry:'/'});
 });

@@ -82,33 +82,38 @@ impl<V> Context<V> {
         let frame = self.frame(depth)?;
         frame.value.as_ref().filter(|_| frame.index.is_none())
     }
-    /// Look up a captured component value-prop argument (`props_start + k`) from the nearest
-    /// enclosing framed component use in this lexical context (`LLP 1243.002` D2).
-    pub fn component_prop(&self, derive: u32) -> Option<&V> {
-        let mut frame = self.0.as_deref();
-        while let Some(f) = frame {
-            if let Some((_, props_start, ref args)) = f.component_use {
-                if let Some(k) = derive.checked_sub(props_start) {
-                    if let Some(val) = args.get(k as usize) {
-                        return Some(val);
-                    }
-                }
-            }
-            frame = f.outer.0.as_deref();
-        }
-        None
+    fn component_frames(&self) -> impl Iterator<Item = (u32, u32, &[V], &Self)> {
+        core::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref()).filter_map(|f| {
+            let (id, start, args) = f.component_use.as_ref()?;
+            Some((*id, *start, args.as_ref(), &f.outer))
+        })
     }
-    /// Find the nearest enclosing framed component use in this context, returning
-    /// `(use_id, caller_context)` for action-prop resolution (`LLP 1243.002` D1/D2).
-    pub fn enclosing_component_use(&self) -> Option<(u32, Context<V>)> {
-        let mut frame = self.0.as_deref();
-        while let Some(f) = frame {
-            if let Some((use_id, _, _)) = f.component_use {
-                return Some((use_id, f.outer.clone()));
+    /// A window can replay a fill that reads an argument from any enclosing call.
+    pub fn same_component_props(&self, other: &Self, same: impl Fn(&V, &V) -> bool) -> bool {
+        let mut right = other.component_frames();
+        for (id, start, args, _) in self.component_frames() {
+            let Some((other_id, other_start, values, _)) = right.next() else {
+                return false;
+            };
+            if (id, start) != (other_id, other_start)
+                || args.len() != values.len()
+                || !args.iter().zip(values).all(|(a, b)| same(a, b))
+            {
+                return false;
             }
-            frame = f.outer.0.as_deref();
         }
-        None
+        right.next().is_none()
+    }
+    /// Look up the nearest captured value prop (LLP 1243.002 D2).
+    pub fn component_prop(&self, derive: u32) -> Option<&V> {
+        self.component_frames()
+            .find_map(|(_, start, args, _)| args.get(derive.checked_sub(start)? as usize))
+    }
+    /// The enclosing use and its caller resolve action props (LLP 1243.002 D1).
+    pub fn enclosing_component_use(&self) -> Option<(u32, Context<V>)> {
+        self.component_frames()
+            .next()
+            .map(|(id, _, _, outer)| (id, outer.clone()))
     }
 }
 

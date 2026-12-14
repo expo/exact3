@@ -1,8 +1,120 @@
+#[cfg(windows)]
+#[path = "../tests/support/junction.rs"]
+mod junction;
 use crate::{
     install, install_parts, manifest_for, pack_component, pack_component_verified, payload,
     release::CommitRecord, verify_part, Component, Fetch, Pack, Part, Use,
 };
-use std::{collections::BTreeMap, fs, os::unix::fs::symlink};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::{collections::BTreeMap, fs};
+
+#[test]
+fn seeded_windows_pack_requires_verified_exe_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stage = tmp.path().join("stage");
+    fs::create_dir_all(stage.join("bin")).unwrap();
+    let request = Pack {
+        directory: stage.clone(),
+        origin: tmp.path().join("origin"),
+        commit: "b".repeat(40),
+        target: "x86_64-pc-windows-msvc".into(),
+    };
+    let mut pe = [0u8; 1024];
+    pe[..2].copy_from_slice(b"MZ");
+    pe[60] = 64;
+    pe[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+    pe[70..72].copy_from_slice(&1u16.to_le_bytes()); // One section.
+    pe[84..86].copy_from_slice(&112u16.to_le_bytes()); // PE32+ header without data directories.
+    pe[86] = 2; // IMAGE_FILE_EXECUTABLE_IMAGE
+    pe[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+    pe[104..108].copy_from_slice(&0x1000u32.to_le_bytes()); // Entry RVA.
+    pe[200..205].copy_from_slice(b".text");
+    pe[208..212].copy_from_slice(&512u32.to_le_bytes());
+    pe[212..216].copy_from_slice(&0x1000u32.to_le_bytes());
+    pe[216..220].copy_from_slice(&512u32.to_le_bytes());
+    pe[220..224].copy_from_slice(&512u32.to_le_bytes());
+    pe[236..240].copy_from_slice(&0x60000020u32.to_le_bytes());
+    let mut dll = pe;
+    dll[87] |= 0x20; // IMAGE_FILE_DLL
+    dll[104..108].fill(0); // A resource DLL can have no entry point.
+    for (component, entry) in [
+        (Component::Core, "bin/exact.exe"),
+        (Component::Javascript, "bin/bun.exe"),
+        (Component::ManagedRust, "rust/bin/rustc.exe"),
+        (Component::WebBake, "libexec/exact-web-bake.exe"),
+    ] {
+        let pack = || pack_component_verified(&request, component, BTreeMap::new());
+        let file = stage.join(entry);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file.with_file_name("runtime.dll"), dll).unwrap();
+        fs::write(&file, pe).unwrap();
+        if component == Component::ManagedRust {
+            for command in [
+                file.with_file_name("cargo.exe"),
+                stage.join("rust/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"),
+            ] {
+                fs::create_dir_all(command.parent().unwrap()).unwrap();
+                fs::write(&command, dll).unwrap();
+                assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+                fs::write(&command, pe).unwrap();
+            }
+        }
+        if component == Component::WebBake {
+            assert_eq!(pack().unwrap_err().code, "toolchain.manifest-mismatch");
+            let plan = stage.join("lib/wasm32-unknown-unknown/libexact_plan.rlib");
+            fs::create_dir_all(plan.parent().unwrap()).unwrap();
+            fs::write(plan, b"target library").unwrap();
+        }
+        let packed = pack().expect("Windows pack");
+        let archive = fs::read(request.origin.join(format!("{}.tar.gz", packed.hash))).unwrap();
+        let (manifest, _) = crate::unpack(&archive, &packed.hash, &request.target).unwrap();
+        assert!(manifest.files[entry].executable);
+        for alias in [
+            "Bin/EXACT-shadow.exe",
+            "manifest.JSON",
+            "aux.txt",
+            "dir./bad",
+            "BIN",
+            &entry.to_uppercase(),
+        ] {
+            let mut seeded = manifest.clone();
+            seeded
+                .files
+                .insert(alias.into(), manifest.files[entry].clone());
+            assert_eq!(
+                crate::validate_manifest_structure(&seeded)
+                    .unwrap_err()
+                    .code,
+                "toolchain.unsafe-path",
+                "{alias}"
+            );
+        }
+        for invalid in [&dll[..], &pe[..88], &pe[..511]] {
+            fs::write(&file, invalid).unwrap();
+            assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+        }
+        for (at, word) in [(68, 0xaa64u16), (86, 0), (88, 0x10b), (104, 0), (196, 1)] {
+            let mut wrong = pe;
+            wrong[at..at + 2].copy_from_slice(&word.to_le_bytes());
+            fs::write(&file, wrong).unwrap();
+            assert_eq!(
+                pack().unwrap_err().code,
+                "toolchain.payload-invalid",
+                "{at}"
+            );
+        }
+        fs::write(&file, b"not PE").unwrap();
+        assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+        assert_eq!(
+            pack_component(&request, component, BTreeMap::new())
+                .unwrap_err()
+                .code,
+            "toolchain.payload-invalid"
+        );
+        fs::remove_file(file).unwrap();
+    }
+}
 
 fn build_elf64(
     e_type: u16,
@@ -270,6 +382,19 @@ fn seeded_linux_cli_rpath_and_host_runpath_refused() {
     assert_eq!(err.code, "toolchain.payload-invalid");
 }
 
+fn assert_invalid_mobile_payload(req: &Pack, component: Component) {
+    let err = payload::verify_directory(component, &req.directory, &req.target, true).unwrap_err();
+    assert_eq!(err.code, "toolchain.payload-invalid");
+    let err = pack_component(req, component, BTreeMap::new()).unwrap_err();
+    let expected = if cfg!(windows) {
+        "toolchain.unsupported-host"
+    } else {
+        "toolchain.payload-invalid"
+    };
+    assert_eq!(err.code, expected);
+    assert!(!req.origin.exists());
+}
+
 #[test]
 fn seeded_pack_component_refuses_corrupt_mobile_payload_and_symlinks() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -297,40 +422,36 @@ fn seeded_pack_component_refuses_corrupt_mobile_payload_and_symlinks() {
         target: "aarch64-linux-android".into(),
         origin: origin.clone(),
     };
-    let err = pack_component(&req, Component::AndroidHost, BTreeMap::new())
-        .expect_err("4 KiB Android .so must fail closed before sealing archive");
-    assert_eq!(err.code, "toolchain.payload-invalid");
-    assert!(!origin.exists(), "no archive may be written on refusal");
+    let verify = || payload::verify_directory(Component::AndroidHost, &stage, &req.target, true);
+    assert_invalid_mobile_payload(&req, Component::AndroidHost);
 
-    // Replace with valid 16 KiB .so -> packs cleanly.
     let good_so = build_elf64(3, 183, 16_384, true, &["libc.so"], None, None);
     fs::write(stage.join("libexact.so"), &good_so).unwrap();
-    let packed = pack_component(&req, Component::AndroidHost, BTreeMap::new())
-        .expect("valid AndroidHost component packs");
-    assert!(origin.join(format!("{}.tar.gz", packed.hash)).is_file());
+    verify().expect("valid Android payload");
+    #[cfg(unix)]
+    {
+        let packed = pack_component(&req, Component::AndroidHost, BTreeMap::new()).unwrap();
+        assert!(origin.join(format!("{}.tar.gz", packed.hash)).is_file());
+        symlink(stage.join("libexact.so"), stage.join("alias.so")).unwrap();
+        let err = pack_component(&req, Component::AndroidHost, BTreeMap::new()).unwrap_err();
+        assert_eq!(err.code, "toolchain.unsafe-path");
+    }
+    #[cfg(windows)]
+    {
+        let err = pack_component(&req, Component::AndroidHost, BTreeMap::new()).unwrap_err();
+        assert_eq!(err.code, "toolchain.unsupported-host");
+        junction::create(&stage, "android");
+    }
+    assert_eq!(verify().unwrap_err().code, "toolchain.payload-invalid");
 
-    // Symlink inside staged directory -> refused by both pack_component and verify_directory.
-    symlink(stage.join("libexact.so"), stage.join("alias.so")).unwrap();
-    let err = pack_component(&req, Component::AndroidHost, BTreeMap::new())
-        .expect_err("symlink in mobile archive must be refused");
-    assert_eq!(err.code, "toolchain.unsafe-path");
-    let err = payload::verify_directory(
-        Component::AndroidHost,
-        &stage,
-        "aarch64-linux-android",
-        true,
-    )
-    .expect_err("verify_directory must also refuse symlinks directly");
-    assert_eq!(err.code, "toolchain.payload-invalid");
-
-    // Strict verified host packing refuses dummy shell scripts in bin/exact.
     let core_stage = tmp.path().join("core");
+    let entry = crate::component_entry(Component::Core, crate::TARGET);
     fs::create_dir_all(core_stage.join("bin")).unwrap();
-    fs::write(core_stage.join("bin/exact"), b"#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(core_stage.join(entry), b"#!/bin/sh\nexit 0\n").unwrap();
     let core_req = Pack {
         directory: core_stage,
         commit: "b".repeat(40),
-        target: "aarch64-apple-darwin".into(),
+        target: crate::TARGET.into(),
         origin: tmp.path().join("core-origin"),
     };
     let err = pack_component_verified(&core_req, Component::Core, BTreeMap::new())
@@ -425,10 +546,11 @@ fn seeded_ios_dev_and_sim_hosts_enforce_platform_unsigned_and_cross_host_install
         target: "aarch64-apple-ios".into(),
         origin: origin.clone(),
     };
-    let err = pack_component(&bad_dev_req, Component::IosDevHost, BTreeMap::new())
-        .expect_err("_CodeSignature must be refused in ios-dev-host");
-    assert_eq!(err.code, "toolchain.payload-invalid");
+    let verify =
+        || payload::verify_directory(Component::IosDevHost, &dev_stage, &bad_dev_req.target, true);
+    assert_invalid_mobile_payload(&bad_dev_req, Component::IosDevHost);
     fs::remove_dir_all(dev_stage.join("apple/dev-device/App.app/_CodeSignature")).unwrap();
+    verify().expect("unsigned device host");
 
     // Seeded wrong target triple refusal.
     let wrong_target = Pack {
@@ -439,10 +561,6 @@ fn seeded_ios_dev_and_sim_hosts_enforce_platform_unsigned_and_cross_host_install
         .expect_err("wrong target triple must be refused");
     assert_eq!(err.code, "toolchain.manifest-mismatch");
 
-    // Pack valid ios-dev-host (aarch64-apple-ios) and ios-sim-host (aarch64-apple-ios-sim).
-    let dev_packed = pack_component(&bad_dev_req, Component::IosDevHost, BTreeMap::new())
-        .expect("valid ios-dev-host packs");
-
     let sim_stage = tmp.path().join("ios-sim-stage");
     fs::create_dir_all(sim_stage.join("apple/dev-sim/App.app")).unwrap();
     fs::write(
@@ -451,17 +569,32 @@ fn seeded_ios_dev_and_sim_hosts_enforce_platform_unsigned_and_cross_host_install
     )
     .unwrap();
     fs::write(sim_stage.join("apple/dev-sim/App.app/App"), &sim_unsigned).unwrap();
-    let sim_packed = pack_component(
-        &Pack {
-            directory: sim_stage,
-            commit: commit.clone(),
-            target: "aarch64-apple-ios-sim".into(),
-            origin: origin.clone(),
-        },
+    let sim_req = Pack {
+        directory: sim_stage,
+        commit: commit.clone(),
+        target: "aarch64-apple-ios-sim".into(),
+        origin: origin.clone(),
+    };
+    payload::verify_directory(
         Component::IosSimHost,
-        BTreeMap::new(),
+        &sim_req.directory,
+        &sim_req.target,
+        true,
     )
-    .expect("valid ios-sim-host packs");
+    .expect("unsigned simulator host");
+    if cfg!(windows) {
+        for (req, component) in [
+            (&bad_dev_req, Component::IosDevHost),
+            (&sim_req, Component::IosSimHost),
+        ] {
+            let err = pack_component(req, component, BTreeMap::new()).unwrap_err();
+            assert_eq!(err.code, "toolchain.unsupported-host");
+        }
+        assert!(!origin.exists());
+        return;
+    }
+    let dev_packed = pack_component(&bad_dev_req, Component::IosDevHost, BTreeMap::new()).unwrap();
+    let sim_packed = pack_component(&sim_req, Component::IosSimHost, BTreeMap::new()).unwrap();
 
     // Pin both target-neutral parts inside a Linux x86_64 Core manifest and install on Linux.
     let core_stage = tmp.path().join("linux-core");

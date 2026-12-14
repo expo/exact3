@@ -53,7 +53,12 @@ impl<'a> Entry<'a> {
         let known: Vec<_> = plan
             .resources
             .iter()
-            .map(|row| app_source(plan, plan.str(row.source)) && known_at_entry(&view, row))
+            .enumerate()
+            .map(|(i, row)| {
+                app_source(plan, plan.str(row.source))
+                    && plan.pagination(exact_plan::ResourcesId(i as u32)).is_none()
+                    && known_at_entry(&view, row)
+            })
             .collect();
         let names: BTreeSet<_> = plan
             .resources
@@ -218,6 +223,9 @@ fn known_at_entry(plan: &web_plan::Plan, row: &exact_plan::ResourcesRow) -> bool
     let mut slots = BTreeSet::new();
     while !pending.is_empty() {
         for op in active::walk(plan, std::mem::take(&mut pending)) {
+            if super::reads_page(plan, &op) {
+                return false;
+            }
             let index = op.args[0] as usize;
             match op.op {
                 Opcode::LoadSlot => {

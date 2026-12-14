@@ -31,7 +31,8 @@ pub(super) fn fixed_beside(route: (&str, &[Attr]), children: &[Node], out: &mut 
         return;
     }
     // A route whose first child is no `header` has no bar to run the list under.
-    if matches!(children.first(), Some(Node::Element { tag, .. }) if tag != "header") {
+    if matches!(super::after_metadata(children).first(), Some(Node::Element { tag, .. }) if tag != "header")
+    {
         return;
     }
     walk(children.iter().collect(), out);
@@ -112,6 +113,7 @@ fn across(tag: &str, attrs: &[Attr]) -> bool {
 /// most 48 wide): a wide one is often a pane a wide window adds.
 fn beside(node: &Node, sometimes: bool) -> bool {
     match node {
+        node if super::metadata(node) => false,
         Node::Element { tag, attrs, .. } => {
             let out_of_flow = matches!(literal(attrs, "position"), Some("absolute" | "fixed"))
                 || literal(attrs, "display") == Some("none")
@@ -207,6 +209,7 @@ fn fixed(node: &Node) -> Option<contract_syntax::Span> {
 /// D1); None where the compiler cannot tell.
 fn controls_only(node: &Node) -> Option<bool> {
     match node {
+        node if super::metadata(node) => Some(true),
         Node::Element {
             tag,
             attrs,

@@ -68,3 +68,25 @@ fn nonrepeated_scalar_readers_select_no_leaf_runtime() {
     assert!(!enabled(&plan));
     assert_eq!(wire(&plan, "unselected".into()).unwrap(), "unselected");
 }
+
+#[test]
+fn only_passive_resource_items_elide_scopes_in_release() {
+    let source = include_str!("../../apps/web-fixture/saves/app.contract");
+    for (from, to, scoped) in [
+        ("text note.title", "text note.title", false),
+        ("text note.title", "text title", true),
+        (
+            "text note.title",
+            "button width=60 height=40 press=save aria-label=note.title",
+            true,
+        ),
+        ("key=note.id", "key=currentId", true),
+    ] {
+        let compiled = fixture(&source.replacen(from, to, 1));
+        let mut plan = Plan::new(&compiled);
+        plan.facts.binding_graph.set(true);
+        assert!(crate::bindings::scoped(&plan));
+        plan.facts.release_single_session = true;
+        assert_eq!(crate::bindings::scoped(&plan), scoped, "{to}");
+    }
+}

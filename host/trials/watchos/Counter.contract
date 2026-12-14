@@ -1,0 +1,13 @@
+component Counter:
+  state count = 0
+  action increment:
+    count = count + 1
+  action reset:
+    count = 0
+  view:
+    column gap=14 padding=6:
+      text `Laps: ${count}`
+      button press=increment aria-label="Record lap" height=44:
+        text "Add"
+      button press=reset disabled=(count == 0) height=44:
+        text "Reset"

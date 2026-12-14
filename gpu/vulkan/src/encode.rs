@@ -18,6 +18,16 @@ pub(super) struct Recording<'a> {
     pub present_held: Vec<ffi::PresentTransient>,
 }
 
+fn drawer_for<'a>(
+    encoder: &ffi::Encoder,
+    slot: &'a mut Option<ffi::PresentDrawer>,
+) -> ffi::Result<&'a mut ffi::PresentDrawer> {
+    if slot.is_none() {
+        *slot = Some(ffi::PresentDrawer::new(&encoder.cx)?);
+    }
+    Ok(slot.as_mut().unwrap())
+}
+
 impl<'a> Recording<'a> {
     pub fn new(hazards: &'a Hazards, pictures: &'a BTreeMap<u32, present::Picture>) -> Self {
         Self {
@@ -37,6 +47,10 @@ impl<'a> Recording<'a> {
         belt: &mut Belt,
         passes: &mut legacy::Passes<'_>,
         present_drawer: &mut Option<ffi::PresentDrawer>,
+        #[cfg(feature = "borrowed-presentation")] mut borrowed: Option<(
+            ffi::borrowed::Target,
+            &preflight::Formats,
+        )>,
         mut timestamps: Option<&mut timestamps::Submission>,
         count: &mut Counters,
     ) -> Result<(), (u32, ffi::Error)> {
@@ -300,17 +314,9 @@ impl<'a> Recording<'a> {
                                 true,
                             );
                             self.access.flush(encoder, count);
-                            let drawer = match present_drawer {
-                                Some(d) => d,
-                                None => {
-                                    *present_drawer = Some(
-                                        ffi::PresentDrawer::new(&encoder.cx)
-                                            .map_err(|e| fail(e.into()))?,
-                                    );
-                                    present_drawer.as_mut().unwrap()
-                                }
-                            };
-                            drawer
+                            let drawer =
+                                drawer_for(encoder, present_drawer).map_err(|e| fail(e.into()))?;
+                            let lease = drawer
                                 .draw(
                                     encoder,
                                     src.raw.raw(),
@@ -319,9 +325,9 @@ impl<'a> Recording<'a> {
                                     crate::convert::format(picture.format),
                                     picture.extent,
                                     picture.rotation,
-                                    &mut self.present_held,
                                 )
                                 .map_err(|e| fail(e.into()))?;
+                            self.present_held.push(lease);
                         } else {
                             self.access.image(
                                 texture.index,
@@ -377,6 +383,30 @@ impl<'a> Recording<'a> {
                         false,
                     );
                     self.access.flush(encoder, count);
+                    #[cfg(feature = "borrowed-presentation")]
+                    if let Some((target, formats)) = borrowed.take() {
+                        let format = crate::convert::format(image.desc.format);
+                        if !formats
+                            .optimal(format)
+                            .contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR)
+                        {
+                            return Err(fail(ffi::Error::from(String::from(
+                                "borrowed presentation requires a filterable source; fix: use RGBA8",
+                            ))));
+                        }
+                        let drawer =
+                            drawer_for(encoder, present_drawer).map_err(|e| fail(e.into()))?;
+                        let barriers = target
+                            .draw(
+                                encoder,
+                                drawer,
+                                image.raw.raw(),
+                                format,
+                                &mut self.present_held,
+                            )
+                            .map_err(|e| fail(e.into()))?;
+                        count.barrier_calls(barriers);
+                    }
                 }
                 _ => {}
             }
@@ -456,9 +486,7 @@ impl<'a> Recording<'a> {
             let span = self
                 .transfers
                 .reserve(&encoder.cx, belt, len, align, count)?;
-            for dst in self.transfers.write(span).chunks_exact_mut(16) {
-                dst.copy_from_slice(block);
-            }
+            self.transfers.write(span).as_chunks_mut().0.fill(*block);
             self.transfers.prepare(span, encoder, count);
             let area = Rect {
                 x: 0,

@@ -66,4 +66,4 @@ name = "physics_baseline"
 crate-type = ["cdylib"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)', 'cfg(exact_game_two_contacts)'] }

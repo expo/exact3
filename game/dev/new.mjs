@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { cargoEnv, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
+import { cargoEnv, checkCargo, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
 
 /** The identity's logic number for a game's name: nonzero, the first eight bytes of the name's
  * SHA-256, written as the literal a game's source holds. */
@@ -171,6 +171,7 @@ export function scaffold({ engine, dir, kind = '2d', member = false, state = eng
   if (!member && inEngine) throw new Refusal(`${dir} is inside the engine's workspace`, 'pass --member, or name a directory outside the engine checkout');
   const { commit, changed } = member ? { changed: [] } : state(engine);
   if (changed.length) throw new Refusal(`${changed.length} of the engine's build inputs differ from its commit (${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ', …' : ''}), so no commit names this engine`, 'commit them, or make a member of this checkout with --member');
+  if (!member) checkCargo(dir, env, home);
   const title = titleOf(name), logic = logicOf(name), wrote = [];
   const rewrite = (file, text) => {
     text = text.replaceAll(starter.package, name).replaceAll(starter.package.replaceAll('-', '_'), crate).replaceAll(starter.title, title);

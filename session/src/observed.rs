@@ -37,7 +37,12 @@ pub fn paths(bytes: &[u8], names: &[String]) -> Result<Vec<String>, String> {
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
-                | Opcode::CurrentResource => Some(("resource", plan.resources[at].name)),
+                | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource => Some(("resource", plan.resources[at].name)),
                 Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
                     Some(("mutation", plan.mutations[at].name))
                 }

@@ -582,6 +582,13 @@ component App:
     contract::compile(granted_clipboard_and_ui_local)
         .unwrap_or_else(|e| panic!("granted clipboard + UI-local commands must compile: {e}"));
 
+    for args in ["", r#""one", "two""#] {
+        let source = granted_clipboard_and_ui_local
+            .replace(r#"copyText("hi")"#, &format!("copyText({args})"));
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!((error.id.as_str(), error.span.line), ("type-arity", 5));
+    }
+
     let unknown_cap = r#"
 app App uses [telepathy]
 component App:

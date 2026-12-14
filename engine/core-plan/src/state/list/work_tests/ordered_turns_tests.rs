@@ -428,3 +428,137 @@ fn a_window_stops_realizing_rows_at_the_shared_limit() {
     assert_eq!(s.reader().epoch(), epoch);
     assert!(s.take_revision().is_none());
 }
+#[test]
+fn scrolling_one_row_does_not_copy_the_retained_window_keys() {
+    fn cost(padding: usize, copy: bool) -> usize {
+        let source = DOC
+            .replace("height=96", "height=288")
+            .replace("key=i:", &format!("key=`{}${{i}}`:", "r".repeat(padding)));
+        let p = contract::compile(&source).unwrap();
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 288 * 64)).unwrap();
+        let id = s.target("list").unwrap();
+        s.action(ActionsId(0), &[numbers(0..200)]).unwrap();
+        settle(&mut s, id, 2400.);
+        let held = rows(&s, id);
+        let (_, bytes) = crate::state::work_tests::allocation_work(|| {
+            if copy {
+                let old = s.list(id).unwrap();
+                for m in &old.mounted {
+                    std::hint::black_box(old.key(m.child));
+                }
+            }
+            settle(&mut s, id, 2424.);
+        });
+        let next = rows(&s, id);
+        assert_eq!(next.difference(&held).count(), 1);
+        assert_eq!(held.difference(&next).count(), 1);
+        bytes
+    }
+    let short = cost(1, false);
+    let long = cost(1025, false);
+    let copied = cost(1025, true);
+    eprintln!("one row scroll: {short} short, {long} long, {copied} copied");
+    let bound = short + 32 * 1024;
+    assert!(long <= bound && copied > bound);
+}
+
+#[test]
+fn moves_among_new_rows_keep_the_matching_mounts() {
+    let source = DOC.replace("view height=", "view testId=`item-${i}` height=");
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot(&p);
+    let id = s.target("list").unwrap();
+    s.action(ActionsId(0), &[numbers(0..6)]).unwrap();
+    let slots = |s: &Session| {
+        s.list(id)
+            .unwrap()
+            .mounted
+            .iter()
+            .map(|m| m.slot.unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = slots(&s);
+    let nodes = (0..6)
+        .map(|i| s.target(&format!("item-{i}")).unwrap())
+        .collect::<Vec<_>>();
+    let order = [8, 4, 9, 2, 5, 0];
+    let next = Value::list(order.iter().map(|&i| Value::Number(i as f64)).collect());
+    s.action(ActionsId(0), &[next]).unwrap();
+    let after = slots(&s);
+    assert_eq!(after.len(), order.len());
+    for (at, i) in order.into_iter().enumerate() {
+        let item = s.target(&format!("item-{i}")).unwrap();
+        if i < before.len() {
+            assert_eq!(after[at], before[i]);
+            assert_eq!(item, nodes[i]);
+        } else {
+            assert!(!before.contains(&after[at]));
+            assert!(!nodes.contains(&item));
+        }
+    }
+    assert!(s.target("item-1").is_none() && s.target("item-3").is_none());
+}
+
+#[test]
+fn walking_nested_rows_reuses_storage_and_keeps_preorder() {
+    let source = DOC.replace(
+        "view height=(taller ? 25 : 24)",
+        r#"column height=24:
+          row:
+            text "a"
+            text "b"
+          text "c""#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut s = boot(&plan);
+    let list = s.target("list").unwrap();
+    s.action(ActionsId(0), &[numbers(0..80)]).unwrap();
+    settle(&mut s, list, 720.);
+    let roots: Vec<_> = s
+        .list(list)
+        .unwrap()
+        .mounted
+        .iter()
+        .map(|m| m.slot.unwrap())
+        .collect();
+    assert!(roots.len() > 8);
+    s.core
+        .turn(|turn| {
+            fn visit(turn: &Turn<'_>, root: SlotId, out: &mut Vec<SlotId>) {
+                out.push(root);
+                if let Some(c) = turn.collection(root) {
+                    for child in c.iter() {
+                        visit(turn, child, out);
+                    }
+                }
+            }
+            let mut expected = Vec::new();
+            for &id in &roots {
+                visit(turn, id, &mut expected);
+            }
+            assert!(expected.len() > roots.len() * 4);
+            let mut output = Vec::with_capacity(expected.len());
+            for copy in [false, true] {
+                output.clear();
+                let count = crate::state::work_tests::allocations(|| {
+                    let mut walk = generations::Walk::default();
+                    for &id in &roots {
+                        if copy {
+                            std::hint::black_box(vec![id]);
+                        }
+                        output.extend(walk.subtree(turn, id));
+                    }
+                });
+                eprintln!("{count} allocations for {} roots, copy={copy}", roots.len());
+                assert_eq!(output, expected);
+                assert_eq!(
+                    count <= 1,
+                    !copy,
+                    "{count} allocations for {} roots",
+                    roots.len()
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+}

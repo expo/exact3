@@ -35,6 +35,10 @@ export function ownCases({worker, open, batch, edits, contents, keyFor, get, ran
     const store = worker(seed);
     const put = at => store.send('commit', {bytes: batch(edits(at, 100, contents(3))), strict: true});
     try {
+      // The first commit must incur the pool step. Keep idle work and a stale
+      // allowance from consuming that step while the page queues the commits.
+      await store.call('rest');
+      await store.call('clock', {add: 0});
       await open(store, name);
       await store.call('pace');
       // A store just opened is charged from its first commit, so a call follows its reply.
@@ -411,13 +415,12 @@ export function ownCases({worker, open, batch, edits, contents, keyFor, get, ran
       if (wrote < 2_500_000 || (await store.call('rest', {ms: 0})).ran) throw Error(`${calls} calls behind an open wrote ${wrote} bytes`);
       await fill(`${name}-commit`);
       await beside.call('rest');
-      await beside.call('pace');
+      await beside.call('pace', {replies: true});
       const [, put] = await Promise.all([open(beside, `${name}-commit`), beside.send('commit', {bytes: batch(edits(8200, 1, contents(2))), strict: true})]);
-      // Its reply is not held: the open's calls, which write the logs into a run, are behind it.
-      const early = await beside.call('pace');
-      const before = early.log.reduce((sum, [letter, bytes]) => sum + (letter === 'm' ? bytes : 0), 0);
-      const order = letters([...early.log, ...await drained(beside)]).replace(/e/g, '');
-      if (!put.ok || !/^cm/.test(order) || before > 1_250_000) throw Error(`a commit posted with an open waited for the open's calls or was refused: ${put.refusal?.kind ?? `${before} bytes written before its reply, ${summary(order)}`}`);
+      // Both replies must precede maintenance. Observe the posts in the
+      // worker because the page may resume after all the calls have finished.
+      const order = letters(await drained(beside)).replace(/e/g, '');
+      if (!put.ok || !/^rcrm/.test(order)) throw Error(`a commit posted with an open waited for the open's calls or was refused: ${put.refusal?.kind ?? summary(order)}`);
       // Left alone, the first store settles; opened again, it is followed by nothing.
       await leftAlone(store);
       await store.call('close');
@@ -694,7 +697,10 @@ export function ownCases({worker, open, batch, edits, contents, keyFor, get, ran
       await filler.call('close');
     } finally { filler.stop(); }
     const leave = async from => {
-      const store = worker('none');
+      // Prepare the unfinished run with just the charged work and 40 explicit
+      // slices. Otherwise a paused page lets the writer finish the merge
+      // before close, leaving the next worker no deletes to discover.
+      const store = worker('debt-idle-waits');
       try {
         await store.call('rest', {ms: 0});
         await open(store, name, 1n, sliced(16384));
@@ -703,30 +709,22 @@ export function ownCases({worker, open, batch, edits, contents, keyFor, get, ran
         await store.call('close');
       } finally { store.stop(); }
     };
-    // The module's calls until three polls a few milliseconds apart see none and no debt.
-    const quiet = async store => {
-        let log = '';
-        for (let polls = 0, still = 0; still < 3; polls++) {
-          if (polls > 20000) throw Error(`the worker's calls behind a range did not end: ${summary(log)}`);
-          const state = await store.call('pace');
-          log += letters(state.log);
-          still = state.owed || state.log.length ? 0 : still + 1;
-          await new Promise(resolve => setTimeout(resolve, 2));
-        }
-        return log.replace(/e/g, '');
-    };
+    const callsBeforeRest = async store => letters(await store.call('rangeCalls')).replace(/e/g, '');
+    const read = store => range(store, 4000, {traceRange: true});
     const over = async (seed, holds) => {
       const store = worker(seed);
       try {
         if (holds) await store.call('rest', {ms: 0});
-        await open(store, name);
         if (holds) await store.call('clock', {add: 0});
-        await store.call('pace');
-        const before = await held(store), rows = (await range(store, 4000)).length;
-        const log = await quiet(store), calls = count(log, 'f');
+        // Queue the range with the open. A paused page must not give the
+        // platform timer a chance to merge the run before the first read.
+        const [, before, first] = await Promise.all([open(store, name), held(store), read(store)]);
+        const rows = first.length;
+        const log = await callsBeforeRest(store), calls = count(log, 'f');
         if (!calls || log[0] !== 'f') throw Error(`a range over a found run was followed by ${calls} calls of the worker's own before its rest: ${summary(log)}`);
         if (holds && (log.length !== calls || (await store.call('rest', {ms: 0})).ran)) throw Error(`the calls behind a range were a rest's or a charge's: ${summary(log)}`);
-        const after = await held(store), again = (await range(store, 4000)).length, then = await quiet(store);
+        const [after, second] = await Promise.all([held(store), read(store)]);
+        const again = second.length, then = await callsBeforeRest(store);
         if (before - after < STRETCH * value.length) throw Error(`the deletes a range passed are still above the oldest run: the files held ${before} bytes and hold ${after}`);
         if (rows !== 4000 || again !== rows || then) throw Error(`a second range returned ${again} rows for ${rows} and began the calls ${summary(then)}`);
         await store.call('close');
@@ -748,20 +746,19 @@ export function ownCases({worker, open, batch, edits, contents, keyFor, get, ran
         await store.call('rest', {ms: 0});
         await open(store, name);
         await store.call('clock', {add: 0});
-        await store.call('pace');
         for (let after = 0; ; after++) {
           await store.call('arm', {after});
           // The range's packet: its first key, no bound above, and 200 rows.
           const bytes = new Uint8Array(50), view = new DataView(bytes.buffer);
           bytes.set(keyFor(from - 100), 5);
           [[0, 1], [1, 40], [46, 200]].forEach(([at, value]) => view.setUint32(at, value, true));
-          const reply = await store.send('range', {bytes, reverse: false});
+          const reply = await store.send('range', {bytes, reverse: false, traceRange: true});
           if (reply.ok) throw Error(`no range refused midway was followed by a call of the worker's own: the origin answered ${after} reads and the range`);
           if (reply.refusal.kind !== 'HostFailure') throw Error(`a range whose read the origin refused was answered ${reply.refusal.kind}`);
-          const log = await quiet(store), calls = count(log, 'f');
+          const log = await callsBeforeRest(store), calls = count(log, 'f');
           if (!log) continue;
           if (log.length !== calls || (await store.call('rest', {ms: 0})).ran) throw Error(`the calls behind a refused range were a rest's or a charge's: ${summary(log)}`);
-          const rows = (await range(store, 4000)).length, then = await quiet(store);
+          const rows = (await read(store)).length, then = await callsBeforeRest(store);
           if (rows !== 4000 || then) throw Error(`a range behind a refused one returned ${rows} rows and began the calls ${summary(then)}`);
           await store.call('close');
           return {after, calls};

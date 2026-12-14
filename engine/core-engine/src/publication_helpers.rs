@@ -2,6 +2,66 @@
 //! (split from `publication.rs` to stay under the 1,500-line source cap).
 use super::*;
 
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(super) fn repeated_site(&self, declared: exact_plan::NodesId) -> Option<(Kind, Site)> {
+        let read = || {
+            #[cfg(test)]
+            self.repeated_reads.set(self.repeated_reads.get() + 1);
+            Self::kind(
+                &self.plan,
+                Site::with_styles(&self.plan, declared, None, self.clips),
+                None,
+                self.hidden_text,
+            )
+            .ok()
+        };
+        // Only declaration facts are shared. A control's live role and value
+        // still select its kind each time the row is projected.
+        #[cfg(exact_host_appkit)]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            return *self
+                .repeated
+                .borrow_mut()
+                .entry(declared.0)
+                .or_insert_with(read);
+        }
+        read()
+    }
+}
+
+pub(super) fn header_flags<const SELECT: u32>(
+    plan: &exact_plan::Plan,
+    site: exact_core_plan::Site,
+    row: &TextNode,
+) -> u32 {
+    if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+        && row.layout.is_some_and(|layout| layout.sticky_top_edge())
+        && site.declaration != exact_core_plan::lists::VIEW
+        && exact_core_plan::Site::section_header(plan, exact_plan::NodesId(site.declaration))
+    {
+        exact_scene::flag::STICKYTOPHEADER
+    } else {
+        0
+    }
+}
+
+pub(super) fn editor_flags(row: &TextNode) -> u32 {
+    let mut flags = 0;
+    if row
+        .properties
+        .string(StringProperty::SemanticTag)
+        .is_some_and(|tag| tag == "textarea")
+    {
+        flags |= exact_scene::flag::FIELDMULTILINE;
+    }
+    // The low two bits hold the computed appearance, including an implied
+    // none when an authored background or border resolves to transparent.
+    if cfg!(exact_host_appkit) && row.layout.is_some_and(|layout| layout.appearance & 3 == 2) {
+        flags |= exact_scene::flag::FIELDBARE;
+    }
+    flags
+}
+
 /// The rows a navigation entry is read from: each node with a back action, and each node
 /// with a navigation key below one, with its key and outlet, by node and by key. A visit's
 /// entry names the first such node in preorder whose key is the visit's, and its outlet.
@@ -98,4 +158,19 @@ pub(crate) fn extent(_: &Tables) -> (u64, u64) {
 
 pub(crate) fn fault(e: exact_core::CoreFault) -> String {
     format!("published scene: {e:?}")
+}
+
+/// The side tables in the order every revision builder visits them.
+struct Order(Vec<u32>);
+impl exact_scene::Visit for Order {
+    fn side<R: exact_scene::Side>(&mut self) {
+        self.0.push(R::TABLE as u32);
+    }
+}
+
+pub(super) fn sort_removals(removals: &mut [exact_scene::Removal]) {
+    let mut order = Order(Vec::new());
+    exact_scene::each_side(&mut order);
+    let rank = |table: u32| order.0.iter().position(|&t| t == table);
+    removals.sort_by_key(|r| (rank(r.table), r.key));
 }

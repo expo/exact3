@@ -161,19 +161,26 @@ fn a_socket_over_capacity_is_hidden_and_names_the_reservation_fix() {
         coloured(&image).is_empty(),
         "overflow socket draws at its ordinary pose"
     );
-    let report = r.report(&sim, &v, 0.5);
-    assert!(
-        report
-            .rejected
-            .iter()
-            .any(|r| r.reason == "A-socket-capacity-increase-instances"),
-        "{:?}",
-        report.rejected
-    );
-    assert!(!report
-        .seen
+    check_waiting_socket(&sim, &v, &r);
+}
+
+#[test]
+fn a_waiting_socket_reports_only_the_socket_capacity_fix() {
+    let (sim, v, r) = setup(false, false, 1, true, false, false);
+    check_waiting_socket(&sim, &v, &r);
+}
+
+fn check_waiting_socket(sim: &Sim, v: &View, r: &Renderer) {
+    let report = r.report(sim, v, 0.5);
+    let owner = Owner::Entity(entity(1));
+    let reasons: Vec<_> = report
+        .rejected
         .iter()
-        .any(|s| s.owner == Owner::Entity(entity(1))));
+        .filter(|r| r.owner == owner)
+        .map(|r| r.reason)
+        .collect();
+    assert_eq!(reasons, ["A-socket-capacity-increase-instances"]);
+    assert!(!report.seen.iter().any(|s| s.owner == owner));
 }
 
 #[test]

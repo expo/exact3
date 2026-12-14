@@ -1,0 +1,17 @@
+prepare = "bun install --frozen-lockfile && cargo build -p exact-store-web-host --profile web --target wasm32-unknown-unknown && cargo build -p exact-store-web-host --target wasm32-unknown-unknown && cargo build -p exact-store-web-host --example named"
+check = "EXACT_STORE_READINGS=1 EXACT_STORE_ENGINES=safari bun test store/web-host/tests/browser.test.mjs"
+
+gate = false
+# The hourly Safari defects run also exercises this candidate.
+daily = true
+platform = "macos"
+# Safari 27.2 ran the two store builds and supporting checks in 716.27 seconds.
+hourly_seconds = 717.0
+
+paths = ["store/web-host", "store/api", "store/files", "store/memory", "store/web", "tools/browser", "package.json", "bun.lock"]
+
+builds = "Build both WebAssembly store publications and the reference example."
+exclusive = ["browser", "build-directory", "bun-install"]
+requires = ["command -v bun", "command -v safaridriver"]
+
+reason = "Run both store builds in Safari through WebDriver and check that a misplaced write loses the acknowledged row on reopen. A missing automation session fails the run."

@@ -1,0 +1,243 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		000000000000000000100040 = { isa = PBXFileReference; path = GameController.swift; lastKnownFileType = sourcecode.swift; sourceTree = "<group>"; };
+		000000000000000000100041 = { isa = PBXBuildFile; fileRef = 000000000000000000100040; };
+		000000000000000000100001 = {
+			isa = PBXProject;
+			mainGroup = 000000000000000000100002;
+			productRefGroup = 000000000000000000100003;
+			buildConfigurationList = 00000000000000000010001E;
+			compatibilityVersion = "Xcode 14.0";
+			targets = (000000000000000000100004, 000000000000000000100005);
+		};
+		000000000000000000100002 = {
+			isa = PBXGroup;
+			children = (000000000000000000100040, 00000000000000000010000A, 00000000000000000010000B, 00000000000000000010000C, 00000000000000000010000D, 00000000000000000010000E, 00000000000000000010000F, 000000000000000000100003);
+			sourceTree = "<group>";
+		};
+		000000000000000000100003 = {
+			isa = PBXGroup;
+			name = Products;
+			children = (000000000000000000100010, 000000000000000000100011);
+			sourceTree = "<group>";
+		};
+		000000000000000000100004 = {
+			isa = PBXNativeTarget;
+			name = DriftPreview;
+			productName = DriftPreview;
+			productReference = 000000000000000000100010;
+			productType = "com.apple.product-type.application";
+			buildConfigurationList = 00000000000000000010001F;
+			buildPhases = (000000000000000000100014, 000000000000000000100015, 000000000000000000100016);
+			dependencies = ();
+		};
+		000000000000000000100005 = {
+			isa = PBXNativeTarget;
+			name = PreviewTests;
+			productName = PreviewTests;
+			productReference = 000000000000000000100011;
+			productType = "com.apple.product-type.bundle.ui-testing";
+			buildConfigurationList = 000000000000000000100020;
+			buildPhases = (000000000000000000100017);
+			dependencies = (000000000000000000100029);
+		};
+		00000000000000000010000A = {
+			isa = PBXFileReference;
+			path = "Map.swift";
+			lastKnownFileType = "sourcecode.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000010000B = {
+			isa = PBXFileReference;
+			path = "Drift.h";
+			lastKnownFileType = "sourcecode.c.h";
+			sourceTree = "<group>";
+		};
+		00000000000000000010000C = {
+			isa = PBXFileReference;
+			path = "Palette.json";
+			lastKnownFileType = "text.json";
+			sourceTree = "<group>";
+		};
+		00000000000000000010000D = {
+			isa = PBXFileReference;
+			path = "tests/PreviewTests.swift";
+			lastKnownFileType = "sourcecode.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000010000E = {
+			isa = PBXFileReference;
+			path = "bridge.rs";
+			lastKnownFileType = "text";
+			sourceTree = "<group>";
+		};
+		00000000000000000010000F = {
+			isa = PBXFileReference;
+			path = "build-archive.py";
+			lastKnownFileType = "text.script.python";
+			sourceTree = "<group>";
+		};
+		000000000000000000100010 = {
+			isa = PBXFileReference;
+			path = DriftPreview.app;
+			explicitFileType = wrapper.application;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000100011 = {
+			isa = PBXFileReference;
+			path = PreviewTests.xctest;
+			explicitFileType = wrapper.cfbundle;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000100018 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000010000A;
+		};
+		000000000000000000100019 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000010000C;
+		};
+		00000000000000000010001A = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000010000D;
+		};
+		000000000000000000100014 = {
+			isa = PBXShellScriptBuildPhase;
+			name = "Build Drift for the selected SDK";
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			inputPaths = ("$(SRCROOT)/build-archive.py", "$(SRCROOT)/bridge.rs", "$(SRCROOT)/../../Cargo.toml", "$(SRCROOT)/../../../../Cargo.lock");
+			outputPaths = ("$(DERIVED_FILE_DIR)/libdrift_preview.a");
+			shellPath = /bin/sh;
+			shellScript = "exec /usr/bin/python3 \"$SRCROOT/build-archive.py\"";
+		};
+		000000000000000000100015 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000100018, 000000000000000000100041);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000100016 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000100019);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000100017 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000010001A);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000010001E = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000100021, 000000000000000000100022);
+			defaultConfigurationName = Release;
+		};
+		00000000000000000010001F = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000100023, 000000000000000000100024);
+			defaultConfigurationName = Release;
+		};
+		000000000000000000100020 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000100025, 000000000000000000100026);
+			defaultConfigurationName = Release;
+		};
+		000000000000000000100021 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				ARCHS = arm64;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SWIFT_VERSION = 5.0;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+		};
+		000000000000000000100022 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				ARCHS = arm64;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SWIFT_VERSION = 5.0;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+		};
+		000000000000000000100023 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				PRODUCT_BUNDLE_IDENTIFIER = org.exact.driftpreview;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/Drift.h";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				OTHER_LDFLAGS = ("$(inherited)", "$(DERIVED_FILE_DIR)/libdrift_preview.a");
+			};
+		};
+		000000000000000000100024 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				PRODUCT_BUNDLE_IDENTIFIER = org.exact.driftpreview;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/Drift.h";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				OTHER_LDFLAGS = ("$(inherited)", "$(DERIVED_FILE_DIR)/libdrift_preview.a");
+			};
+		};
+		000000000000000000100025 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.exact.driftpreview.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = DriftPreview;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			};
+		};
+		000000000000000000100026 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.exact.driftpreview.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = DriftPreview;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			};
+		};
+		000000000000000000100028 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000100001;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000100004;
+			remoteInfo = DriftPreview;
+		};
+		000000000000000000100029 = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000100004;
+			targetProxy = 000000000000000000100028;
+		};
+	};
+	rootObject = 000000000000000000100001;
+}

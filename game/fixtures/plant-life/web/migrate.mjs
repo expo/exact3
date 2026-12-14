@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { unpack } from '../../../web/store.mjs';
+import { checkSavedKeys } from '../tests/style.mjs';
 
 /** Opens the retained prior-build save one day later, keeps before ticking, and opens it again. */
 export async function migrate(browser, origin) {
@@ -41,6 +42,7 @@ export async function migrate(browser, origin) {
     assert.equal(notes.length, 1, 'the prior-build garden receives one day exactly once');
     assert.match(notes[0], /^While you were away, 1440 min 0 s passed:/);
     assert.equal(result.saved.wall, now, 'the next capture has a host wall mark');
+    await checkSavedKeys(page, open, prior.resume.settings.keys);
     await page.evaluate(async () => { await (await game).close(); });
     return { at: prior.resume.page.at, wall: result.saved.wall, notes: result.notes };
   } finally { await page.close(); }

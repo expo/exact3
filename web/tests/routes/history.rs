@@ -1,5 +1,5 @@
 const _: &str = include_str!("../../ratchets/history_restoration.toml");
-use super::{generate, recorded};
+use super::recorded;
 #[test]
 fn routed_history_fixture_publishes() {
     history_fixture(true);
@@ -11,28 +11,15 @@ fn publish_history_fixture() {
 }
 fn history_fixture(prices: bool) {
     let temp = tempfile::tempdir().unwrap();
-    std::fs::write(
-        temp.path().join("app.json"),
-        include_str!("history-app.json"),
-    )
-    .unwrap();
-    std::fs::write(
-        temp.path().join("app.contract"),
-        include_str!("history.contract"),
-    )
-    .unwrap();
-    for development in [false, true] {
-        let out = std::env::var_os("EXACT_HISTORY_CASES")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| temp.path().join("cases"))
-            .join(if development { "dev" } else { "release" });
-        let built = exact_static_web::build(&exact_static_web::Build {
-            app: temp.path().into(),
-            out,
-            development,
-            fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let app = temp.path();
+    let requested = std::env::var_os("EXACT_HISTORY_CASES").map(std::path::PathBuf::from);
+    let cases = requested.clone().unwrap_or_else(|| app.join("cases"));
+    let source = include_str!("history.contract");
+    let contract = app.join("app.contract");
+    std::fs::write(app.join("app.json"), include_str!("history-app.json")).unwrap();
+    std::fs::write(&contract, source).unwrap();
+    for (name, development) in [("release", false), ("dev", true)] {
+        let built = super::publish(app, cases.join(name), development);
         if prices && !development {
             let limits: toml::Value = recorded::ratchets();
             let page = built.result["files"]
@@ -52,7 +39,7 @@ fn history_fixture(prices: bool) {
         }
     }
     std::fs::write(
-        temp.path().join("app.contract"),
+        &contract,
         r#"routes nav:
   tab home "/":
     product "/products/:id"
@@ -107,42 +94,16 @@ component Shop:
 "#,
     )
     .unwrap();
-    if let Some(out) = std::env::var_os("EXACT_HISTORY_CASES") {
-        for development in [false, true] {
-            let built = exact_static_web::build(&exact_static_web::Build {
-                app: temp.path().into(),
-                out: std::path::Path::new(&out).join(if development {
-                    "unframed-dev"
-                } else {
-                    "unframed-release"
-                }),
-                development,
-                fragment: None,
-            });
-            assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        }
+    if requested.is_some() {
+        super::publish(app, cases.join("unframed-release"), false);
+        super::publish(app, cases.join("unframed-dev"), true);
     }
-    let window_source = include_str!("history.contract")
+    let window = source
         .replace("scroll height=", "column height=")
         .replace(" overflow=\"auto\"", "");
-    std::fs::write(temp.path().join("app.contract"), window_source).unwrap();
-    for development in [false, true] {
-        let out = std::env::var_os("EXACT_HISTORY_CASES")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| temp.path().join("cases"))
-            .join(if development {
-                "window"
-            } else {
-                "window-release"
-            });
-        let built = exact_static_web::build(&exact_static_web::Build {
-            app: temp.path().into(),
-            out,
-            development,
-            fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    }
+    std::fs::write(contract, window).unwrap();
+    super::publish(app, cases.join("window-release"), false);
+    super::publish(app, cases.join("window"), true);
 }
 
 #[test]
@@ -257,13 +218,7 @@ fn routed_history_measure_publications() {
         ("startup-8", "apps/web-fixture/turn-startup/8"),
         ("startup-64", "apps/web-fixture/turn-startup/64"),
     ] {
-        let result = exact_static_web::build(&exact_static_web::Build {
-            app: generate::root().join(app),
-            out: out.join(label),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let result = super::publish(app, out.join(label), false);
         std::fs::write(
             out.join(label).join("bytes.json"),
             serde_json::to_vec(&result.result).unwrap(),

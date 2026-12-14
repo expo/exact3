@@ -382,14 +382,21 @@ fn read(
 #[test]
 fn an_impossible_literal_navigation_scroll_is_a_build_diagnostic() {
     let source = include_str!("late_scroll.contract");
-    contract::compile(source).unwrap();
-    let original = r#"navigationScroll="body""#;
-    assert_eq!(source.matches(original).count(), 1);
-    let error =
-        contract::compile(&source.replace(original, r#"navigationScroll="missing""#)).unwrap_err();
-    assert_eq!(error.id, "lower-route-scroll");
-    assert!(
-        error.message.contains(r#"navigationScroll="missing""#),
-        "{error}"
+    let closed = source.replace(
+        r#"id="body""#,
+        r#"id=(generation == 0 ? "body" : "results")"#,
     );
+    let name = r#"navigationScroll="body""#;
+    let missing = r#"navigationScroll="missing""#;
+    assert_ne!(source, closed);
+    assert_eq!(source.matches(name).count(), 1);
+    for route in [source, &closed] {
+        contract::compile(route).unwrap();
+        let error = contract::compile(&route.replace(name, missing)).unwrap_err();
+        assert_eq!(error.id, "lower-route-scroll");
+        assert!(error.message.contains(missing), "{error}");
+    }
+    contract::compile(&closed.replace(name, r#"navigationScroll="results""#)).unwrap();
+    let open = closed.replace(r#""results""#, "e.name");
+    contract::compile(&open.replace(name, missing)).unwrap();
 }

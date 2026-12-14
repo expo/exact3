@@ -29,6 +29,7 @@ pub fn plan_uses_font_typography(p: &Plan) -> bool {
 pub fn plan_uses_android_typography(p: &Plan) -> bool {
     use exact_kernel_style::StyleId::{FontVariantNumeric, LineHeight};
     plan_uses_font_typography(p)
+        || crate::plan_uses_paragraphs(p)
         || p.bindings.iter().any(|b| {
             b.kind == exact_plan::BindingKind::Style
                 && [FontVariantNumeric as u16, LineHeight as u16].contains(&b.id)

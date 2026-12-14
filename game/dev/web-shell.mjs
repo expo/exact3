@@ -83,10 +83,24 @@ export function compactHoldQueue(events) {
   return out.filter(Boolean);
 }
 
-/**
- * Mounts the stacked-canvas reload shell over `authorCanvas` (never transferring control of
- * `authorCanvas` itself) and subscribes to `/dev/reload/stream`.
- */
+// EventSource acknowledges receipt before a worker warms. Deduplicate inside the
+// queue so a reconnect retries a failed swap even if the first attempt is still running.
+export function createReloadQueue() {
+  let serial = Promise.resolve();
+  let applied;
+  return (fn, eventId) => {
+    const next = serial.then(async () => {
+      if (eventId && eventId === applied) return;
+      const result = await fn();
+      if (eventId && result.ok) applied = eventId;
+      return result;
+    });
+    serial = next.catch(() => {});
+    return next;
+  };
+}
+
+/** Stacks presentation canvases over the author's canvas, which keeps focus and input. */
 export async function mountReloadShell(
   authorCanvas,
   { keyMap = {}, defaultArgs, workerUrl = '/dev/web-worker.mjs' } = {},
@@ -104,10 +118,13 @@ export async function mountReloadShell(
   statusBar.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
   statusBar.style.fontSize = '12px';
   statusBar.style.padding = '6px 8px';
+  statusBar.style.whiteSpace = 'pre-wrap';
   statusBar.style.opacity = '0.85';
   wrapper.insertAdjacentElement('afterend', statusBar);
 
+  let lastStatus = '';
   const setStatus = text => {
+    lastStatus = text;
     statusBar.textContent = text;
   };
 
@@ -118,7 +135,7 @@ export async function mountReloadShell(
   let holdQueue = [];
   const heldCodes = new Set();
   const events = [];
-  let serial = Promise.resolve();
+  const enqueue = createReloadQueue();
 
   const record = ev => {
     events.push(ev);
@@ -218,8 +235,17 @@ export async function mountReloadShell(
     }
   }
 
+  function adopt(client, { save, argsBytes, seed }, allowRestart) {
+    const payload = { save, argsBytes, seed, allowRestart, stillHeld: stillHeldActions() };
+    return client.call('adopt', payload, { timeoutMs: HOLD_BUDGET_MS });
+  }
+
   async function applyGenerationNow(genInfo) {
     if (closed) return record({ ok: false, gen: genInfo.gen, stage: 'closed', error: 'shell closed' });
+    if (genInfo.digest && active?.genInfo.digest === genInfo.digest) {
+      setStatus(`gen ${active.gen} kept (inputs unchanged)`);
+      return { ok: true, gen: active.gen, outcome: 'unchanged' };
+    }
     const t0 = performance.now();
     const cand = await warmCandidate(genInfo);
     if (closed) {
@@ -266,17 +292,7 @@ export async function mountReloadShell(
     try {
       await old.client.call('hold', {}, { timeoutMs: HOLD_BUDGET_MS });
       const carried = await old.client.call('carry', {}, { timeoutMs: HOLD_BUDGET_MS });
-      const adopted = await client.call(
-        'adopt',
-        {
-          save: carried.save,
-          argsBytes: carried.argsBytes,
-          seed: carried.seed,
-          allowRestart: genInfo.allowRestart !== false,
-          stillHeld: stillHeldActions(),
-        },
-        { timeoutMs: HOLD_BUDGET_MS },
-      );
+      const adopted = await adopt(client, carried, genInfo.allowRestart !== false);
       const drawn = await client.call('draw', {}, { timeoutMs: HOLD_BUDGET_MS });
       if (performance.now() - holdStart > HOLD_BUDGET_MS) {
         throw new Error(`hold exceeded ${HOLD_BUDGET_MS} ms budget`);
@@ -324,12 +340,6 @@ export async function mountReloadShell(
     }
   }
 
-  const enqueue = fn => {
-    const next = serial.then(fn, fn);
-    serial = next.catch(() => {});
-    return next;
-  };
-
   const applyGeneration = genInfo => enqueue(() => applyGenerationNow(genInfo));
 
   /** `back` (O11/O15): returns to the kept previous generation and carried save without rebuild. */
@@ -345,17 +355,7 @@ export async function mountReloadShell(
       }
       const { canvas, client, warmed } = cand;
       try {
-        const adopted = await client.call(
-          'adopt',
-          {
-            save: target.carried.save,
-            argsBytes: target.carried.argsBytes,
-            seed: target.carried.seed,
-            allowRestart: false,
-            stillHeld: stillHeldActions(),
-          },
-          { timeoutMs: HOLD_BUDGET_MS },
-        );
+        const adopted = await adopt(client, target.carried, false);
         const drawn = await client.call('draw', {}, { timeoutMs: HOLD_BUDGET_MS });
         await client.call('show', {}, { timeoutMs: HOLD_BUDGET_MS });
         canvas.style.visibility = 'visible';
@@ -417,16 +417,10 @@ export async function mountReloadShell(
     });
 
   const sse = new EventSource('/dev/reload/stream');
-  const onGeneration = ev => {
-    if (closed) return;
-    const info = JSON.parse(ev.data);
-    applyGeneration(info);
-  };
-  const onDiagnostic = ev => {
-    if (closed) return;
-    const info = JSON.parse(ev.data);
-    setStatus(`build failed: ${info.message}`);
-  };
+  const onGeneration = ev => enqueue(() => applyGenerationNow(JSON.parse(ev.data)), ev.lastEventId);
+  const onDiagnostic = ev => enqueue(() => {
+    if (!closed) statusBar.textContent = JSON.parse(ev.data).message ?? lastStatus;
+  });
   sse.addEventListener('generation', onGeneration);
   sse.addEventListener('diagnostic', onDiagnostic);
 

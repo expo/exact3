@@ -7,7 +7,7 @@ fn app_publications() {
     let output = PathBuf::from(std::env::var_os("EXACT_SCRIPT_SCOPE_APPS").unwrap());
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps");
     for (name, path) in [
-        ("appearance", "apple-appearance"),
+        ("appearance", "web-fixture/routes/appearance"),
         ("hello", "hello"),
         ("notes", "notes"),
         ("forma", "forma-starter"),

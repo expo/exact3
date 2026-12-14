@@ -71,10 +71,12 @@ pub(crate) fn carries(function: Stdlib) -> bool {
         PerformanceNow | FormatTime | ToString | Floor | Max | Min | Open | Push | Replace
         | Back | Select | Go | Reset | Stack | Top | Params | SearchParam | EncodeURIComponent
         | EncodeRouteSegment | Trim | First | T | Map | Filter | Join | FormatDate
-        | FormatNumber | Frame | Measure | At | Slice | ReplaceAll | ToLowerCase | Concat
-        | Split | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ParseNumber | Ceil
-        | Round | CalendarDiff | ToFixed | FormatDecimal | FormatDay | Sin | Cos | Sum | SortBy
-        | ToUpperCase | Range | Flat | RangeFrame | SharedFiles | Fragment => true,
+        | FormatNumber | Frame | Measure | At | Slice | ReplaceAll | EscapeHtml | ToLowerCase
+        | Concat | Split | ElementFromPoint | ElementsFromPoint | QuerySelectorAll
+        | ParseNumber | Ceil | Round | CalendarDiff | ToFixed | FormatDecimal | FormatDay | Sin
+        | Cos | Sum | SortBy | ToUpperCase | Range | Flat | RangeFrame | SharedFiles | Fragment => {
+            true
+        }
     }
 }
 

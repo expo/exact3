@@ -88,8 +88,14 @@ fn posted_gutters_leave_the_border_box_and_resize_the_scrollport() {
 
 #[test]
 fn a_scroll_items_automatic_minimum_is_zero_and_clip_keeps_content_minimum() {
+    use Overflow::{Clip, Hidden, Visible};
     for (display, solver) in [(Display::Flex, Solver::Flex), (Display::Grid, Solver::Grid)] {
-        for (overflow, width) in [(Overflow::Hidden, 80), (Overflow::Clip, 180)] {
+        for (overflow, width) in [
+            ([Hidden, Visible], 80),
+            ([Clip, Visible], 180),
+            ([Hidden, Clip], 80),
+            ([Clip, Hidden], 180),
+        ] {
             let mut tree = SimpleTree::default();
             let parent = tree.insert(
                 None,
@@ -101,7 +107,7 @@ fn a_scroll_items_automatic_minimum_is_zero_and_clip_keeps_content_minimum() {
             let item = tree.insert(
                 Some(parent),
                 BoxStyle {
-                    overflow: [overflow, Overflow::Visible],
+                    overflow,
                     ..block()
                 },
             );
@@ -112,9 +118,11 @@ fn a_scroll_items_automatic_minimum_is_zero_and_clip_keeps_content_minimum() {
             let parent = job.arena().get(placed.root);
             let item = job.arena().get(parent.children.get(0).unwrap().fragment);
             assert_eq!(item.size.width, px(width), "{display:?} {overflow:?}");
-            if overflow == Overflow::Hidden {
+            if overflow[0] == Hidden {
                 assert_eq!(item.scroll.as_deref().unwrap().overflow.width, px(180));
                 assert_eq!(parent.overflow.width, px(80));
+            } else if overflow[1] == Hidden {
+                assert_eq!(item.scroll.as_deref().unwrap().port.width, px(180));
             } else {
                 assert!(item.scroll.is_none());
             }

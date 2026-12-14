@@ -45,6 +45,8 @@ mod inline_cache;
 mod line_output;
 mod logical;
 mod lookahead;
+mod margin_trim;
+pub use margin_trim::BlockMarginTrim;
 #[cfg(all(test, debug_assertions))]
 mod overflow_seed;
 #[cfg(all(test, debug_assertions))]

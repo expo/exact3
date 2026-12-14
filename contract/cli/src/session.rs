@@ -153,6 +153,7 @@ impl CompileSession {
             cache: Some(&mut self.cache),
             retention: None,
             verification_entry: None,
+            diagnostic_sources: None,
         };
         let result = f(&mut cx);
         self.design_overlay = cx.design_overlay;
@@ -190,6 +191,35 @@ impl CompileSession {
         })
     }
 
+    /// Run host preflight against the package's collection capability. A target refusal
+    /// may name an import the host-neutral check accepted without a diagnostic.
+    pub fn check_target(
+        &mut self,
+        path: &Path,
+        target: Option<&str>,
+        files: &mut BTreeMap<String, String>,
+    ) -> Result<PortCompiled, Vec<CompileError>> {
+        self.with_cx(|cx| {
+            cx.diagnostic_sources = Some(BTreeMap::new());
+            let compiled = crate::collection::compile_in(
+                cx,
+                path,
+                contract_lower::CaptureSites::Admission,
+                target != Some("android"),
+                target,
+            );
+            if let Err(errors) = &compiled {
+                let sources = cx.diagnostic_sources.take().unwrap();
+                for path in errors.iter().filter_map(|error| error.file.as_deref()) {
+                    if let Some(text) = sources.get(path) {
+                        files.insert(path.to_string_lossy().into_owned(), text.to_string());
+                    }
+                }
+            }
+            compiled
+        })
+    }
+
     /// Compile for web publication inside this session while also collecting lowering warnings.
     pub fn compile_path_mapped_with_omissions_and_warnings(
         &mut self,
@@ -207,7 +237,7 @@ impl CompileSession {
         })
     }
 
-    /// Compile a ported publication for `target` inside this session.
+    /// Compile a ported target with the authored locations used by native preflight.
     pub fn compile_path_ported_for_target(
         &mut self,
         path: &Path,
@@ -217,16 +247,16 @@ impl CompileSession {
             crate::collection::ported_in(
                 cx,
                 path,
-                contract_lower::CaptureSites::from(true),
+                contract_lower::CaptureSites::Admission,
                 Some(target),
             )
         })
     }
 
-    /// Compile a ported publication inside this session.
+    /// Compile a host-neutral publication with source sites for preview admission.
     pub fn compile_path_ported(&mut self, path: &Path) -> Result<PortCompiled, Vec<CompileError>> {
         self.with_cx(|cx| {
-            crate::collection::ported_in(cx, path, contract_lower::CaptureSites::from(true), None)
+            crate::collection::ported_in(cx, path, contract_lower::CaptureSites::Admission, None)
         })
     }
 

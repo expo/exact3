@@ -1,11 +1,14 @@
 //! Bounds-checked little-endian reading and writing for the plan codec.
 //!
 //! Every read reports the exact shortfall; nothing indexes a slice it has not
-//! measured first. The kernel has its own copy of this idea for EXWF; the two
-//! crates share no code by design (`exact-plan` depends on nothing).
+//! measured first. The kernel handles EXWF independently.
 
 use crate::PlanError;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
+#[cfg(not(exact_mac_calls))]
+use core::str::from_utf8;
+#[cfg(exact_mac_calls)]
+use simdutf8::compat::from_utf8;
 
 /// Most rows, strings, or pool bytes one count may announce; a hostile count
 /// is refused before anything is allocated from it. 64 Mi: a large app's code
@@ -119,7 +122,7 @@ impl<'a> Reader<'a> {
     pub fn str(&mut self) -> Result<&'a str, PlanError> {
         let n = self.count()?;
         let bytes = self.bytes(n)?;
-        core::str::from_utf8(bytes).map_err(|_| PlanError::BadUtf8)
+        from_utf8(bytes).map_err(|_| PlanError::BadUtf8)
     }
 }
 

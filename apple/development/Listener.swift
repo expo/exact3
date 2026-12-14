@@ -956,10 +956,14 @@ func platformTextStyle(_ host: SessionView, _ node: UInt32, _ reference: [String
     var attributes: [NSAttributedString.Key: Any] = [
       .font: expected.font!, .paragraphStyle: p, .baselineOffset: 0,
     ]
+    var baseline = expected.font.ascender
     if let h = h {
+      let ascent = expected.font.ascender.rounded()
+      let descent = -expected.font.descender
+      baseline = ascent + floor((h - ascent - descent.rounded()) / 2)
       p.minimumLineHeight = h
       p.maximumLineHeight = h
-      attributes[.baselineOffset] = (h - expected.font.ascender + expected.font.descender) / 2
+      attributes[.baselineOffset] = h - descent - baseline
     }
     if let kern = reference["kern"] as? NSNumber, kern.doubleValue != 0 { attributes[.kern] = kern }
     attributes[.underlineStyle] =
@@ -976,9 +980,6 @@ func platformTextStyle(_ host: SessionView, _ node: UInt32, _ reference: [String
     let height = h.map { $0 * CGFloat(count) } ?? expected.sizeThatFits(limit).height
     expected.frame.size.height = height
     expected.textColor = label.textColor
-    let baseline =
-      expected.font.ascender
-      + (h.map { ($0 - expected.font.ascender + expected.font.descender) / 2 } ?? 0)
     let actual = textGeometry(label)
     answer.merge(actual) { _, new in new }
     answer["kernelHeight"] = record.height

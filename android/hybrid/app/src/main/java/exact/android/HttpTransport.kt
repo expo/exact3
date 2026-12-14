@@ -94,7 +94,7 @@ internal fun formatHttpFailureLog(id: Long, reply: HttpReply): String {
  * stale replies discarded.
  */
 internal class PendingHttpTracker {
-    private val inFlight = HashSet<Long>()
+    private val inFlight = HashMap<Long, CompletableFuture<HttpReply>?>()
     private var sawInitialHttp = false
 
     fun hasSeenInitialHttp(): Boolean = sawInitialHttp
@@ -107,20 +107,23 @@ internal class PendingHttpTracker {
         sawInitialHttp = true
     }
 
-    fun register(id: Long) {
-        if (id != 0L) {
-            inFlight.add(id)
-        }
+    fun register(id: Long, preload: CompletableFuture<HttpReply>? = null) {
+        if (id != 0L) inFlight[id] = preload
     }
 
-    /** Retire [id] on abort; returns true iff [id] was outstanding. */
-    fun cancel(id: Long): Boolean = inFlight.remove(id)
+    /** Retire before cancellation, which may synchronously enqueue a reply. */
+    fun cancel(id: Long): Boolean {
+        if (!inFlight.containsKey(id)) return false
+        inFlight.remove(id)?.cancel(false)
+        return true
+    }
 
-    /** Claim delivery of a reply for [id]; returns false when [id] was already cancelled/retired. */
-    fun complete(id: Long): Boolean = inFlight.remove(id)
+    fun complete(id: Long): Boolean = inFlight.keys.remove(id)
 
     fun clear() {
+        val pending = inFlight.values.filterNotNull()
         inFlight.clear()
+        pending.forEach { it.cancel(false) }
     }
 }
 
@@ -168,14 +171,7 @@ internal class OwnerHttpCoordinator(
                 }
             }
         } catch (_: RuntimeException) {
-            val refused = HttpReply(
-                0,
-                emptyList(),
-                null,
-                HTTP_FAIL_REFUSED,
-                "request-refused: transport rejected request",
-                HTTP_FAIL_CATEGORY_REFUSED,
-            )
+            val refused = refusedHttpRequest()
             scheduleOwner {
                 if (deliverOnOwner(id, refused)) {
                     onAfterReply()
@@ -191,7 +187,7 @@ internal class OwnerHttpCoordinator(
         onAfterReply: () -> Unit,
     ) {
         tracker.noteInitialHttp()
-        tracker.register(id)
+        tracker.register(id, future)
         future.whenComplete { answer, err ->
             val reply = if (err != null || answer == null) {
                 val category = classifyHttpFailureCategory(err)
@@ -271,6 +267,15 @@ class HttpReply(
 ) {
     val ok: Boolean get() = body != null && failureMessage == null
 }
+
+internal fun refusedHttpRequest() = HttpReply(
+    0,
+    emptyList(),
+    null,
+    HTTP_FAIL_REFUSED,
+    "request-refused: transport rejected request",
+    HTTP_FAIL_CATEGORY_REFUSED,
+)
 
 interface HttpCallHandle {
     fun cancel()

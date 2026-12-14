@@ -17,7 +17,7 @@ pub use crate::report::{Placed, Posed, Rejected, Reported, Seen};
 pub(crate) use crate::rows::{LookRow, Rows};
 use crate::view::ViewMath;
 use exact_game_core::ViewId;
-use exact_gpu_device::{Format, SamplerDesc, VertexFormat};
+use exact_gpu_device::{Cull, Format, SamplerDesc, VertexFormat};
 pub use registrar::Registrar;
 use std::borrow::Cow;
 pub use sync::{Changes, Draw, OrderedChange, Records};
@@ -68,6 +68,10 @@ impl StepPipelines {
 }
 
 /// Something that draws looks: sprites, meshes, text.
+///
+/// After registration, [`Self::sync`] updates retained records when inputs
+/// change. Each frame plans batches with [`Self::draw`] before [`Self::frame`]
+/// writes view buffers. Several frames and reports can share one sync.
 pub trait Producer: 'static {
     /// Selects the implementation for the capabilities this producer registered.
     #[doc(hidden)]
@@ -115,18 +119,27 @@ pub trait Producer: 'static {
     }
     /// A view is gone (`Renderer::forget`): drops what is kept under it.
     fn forget_view(&mut self, _view: ViewId) {}
-    /// Writes registered view buffers and reports motion at this frame.
+    /// Writes view buffers and reports motion once per frame for a producer
+    /// with a [`Registrar::frame_buffer`], even when it draws no batches.
+    /// All passes have already been planned and validated. Use the same
+    /// calculation here with `at.view` and `at.pixels` that [`Self::draw`] uses
+    /// to choose ranges. A report never calls this method.
     fn frame(&mut self, _at: &FrameAt, _out: &mut crate::FrameData<'_>) {}
-    /// At each frame of a lit view, before its passes: fits the depth passes the
-    /// producer declared ([`Registrar::depth_passes`]) to the camera the view
-    /// draws with at that frame. A pass given no camera is not drawn; then none
-    /// is, and the scene pass reads none.
+    /// Fits the declared depth passes ([`Registrar::depth_passes`]) to the lit
+    /// view's camera before [`Self::draw`] plans the merged schedule. The scene
+    /// reads non-tiled targets only when fitted. It always reads tiled targets,
+    /// which get a clear-only pass when no tiles are fitted.
     fn fit(&mut self, _at: &FrameAt, _out: &mut Fitted<'_>) {}
-    /// Draws its batches for one pass in one role. It is called for a pass it
-    /// takes part in ([`Registrar::passes`]): once for the world's records, and
-    /// once for the view's overlay when that has any.
+    /// Plans batches for one pass and role ([`Registrar::passes`]) before any
+    /// producer's [`Self::frame`]. Frames and reports skip clear-only passes
+    /// and empty scopes. Frames visit world records first, then this view's
+    /// overlay. Use [`Pass::view_id`] and [`Pass::view_pixels`] for the current
+    /// view in either scope. Skip [`Pass::draw`] for an empty range.
+    ///
+    /// A retry or a report can repeat this call without a tick or an upload.
     fn draw(&self, role: Role, pass: &mut Pass<'_>);
-    /// For the look report: where each of its records lands on the view.
+    /// For a look report, describes where this scope's records land after
+    /// [`Self::draw`] counts its batches. Reporting leaves the frame untouched.
     fn report(&self, view: &ViewMath, out: &mut Reported<'_>);
     /// The pixels it keeps of a layer of an array it registered
     /// ([`Registrar::array`]): four bytes a pixel, row by row from the top, the
@@ -206,6 +219,7 @@ pub struct Pipeline {
     pub linear: bool,
     /// Whether back-facing triangles are discarded.
     pub cull_back: bool,
+    cull_front: bool,
     /// The depth bias it writes with: a constant, and a slope scale's bits.
     pub(crate) bias: (i32, u32),
     /// Whether its batches are drawn in a pass's blended phase
@@ -234,6 +248,7 @@ impl Pipeline {
             samples: Vec::new(),
             linear: false,
             cull_back: false,
+            cull_front: false,
             bias: (0, 0),
             back_to_front: false,
             lazy: false,
@@ -280,7 +295,24 @@ impl Pipeline {
     /// Discards back faces, with counter-clockwise fronts.
     pub fn cull_back(mut self) -> Self {
         self.cull_back = true;
+        self.cull_front = false;
         self
+    }
+
+    /// Keeps only clockwise triangles, for example when drawing an outline shell.
+    /// The last culling choice wins. A new pipeline draws both faces.
+    pub fn cull_front(mut self) -> Self {
+        self.cull_back = false;
+        self.cull_front = true;
+        self
+    }
+
+    pub(crate) fn cull_mode(&self) -> Cull {
+        match (self.cull_back, self.cull_front) {
+            (true, _) => Cull::Back,
+            (false, true) => Cull::Front,
+            (false, false) => Cull::None,
+        }
     }
 
     /// Draws colour through a fragment stage.
@@ -413,8 +445,8 @@ pub(crate) struct Registered {
     pub report_empty: bool,
     pub pose_order: Option<crate::records::PoseOrder>,
     pub pose_order_y: bool,
-    /// Each texture: its binding, its size, and its pixels as RGBA bytes.
-    pub textures: Vec<(u32, [u32; 2], Vec<u8>)>,
+    /// A binding and the upload that owns its immutable pixels across rebuilds.
+    pub textures: Vec<crate::gpu::Image>,
     pub samplers: Vec<(u32, SamplerDesc, u8)>,
     pub arrays: Vec<Array>,
     pub layers: Option<&'static crate::layers::LayerHooks>,
@@ -431,6 +463,10 @@ pub(crate) struct Registered {
     pub depth: Option<crate::depth_fit::DepthTargets>,
     /// What installs its depth passes and its blended phase, once declared.
     pub admit: [Option<crate::phases::Admit>; 3],
+}
+
+pub(crate) fn next_mip(size: [u32; 2]) -> [u32; 2] {
+    size.map(|side| (side / 2).max(1))
 }
 
 /// An array texture a producer registered.

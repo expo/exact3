@@ -31,6 +31,13 @@ fn wrong(table: &Provenance) -> Vec<String> {
     out
 }
 
+#[test]
+fn source_paths_in_a_site_use_slashes_on_every_host() {
+    let app = Path::new("apps").join("shop");
+    let file = app.join("views").join("cart.contract");
+    assert_eq!(display(&file, &app).unwrap(), "shop/views/cart.contract");
+}
+
 fn built() -> Provenance {
     let (_temp, request) = fixture(SOURCE);
     let result = build(&request);
@@ -145,5 +152,63 @@ fn token_edits_keep_the_publications_omission_selection() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), design);
         host.prepare_token_edit("control.accent", same_selection)
             .unwrap();
+    }
+}
+
+#[test]
+fn indexed_positions_match_diagnostic_ranges_at_every_byte() {
+    for text in ["", "\n", "a\r\n🐦é\n\nlast", "a\r\n🐦é\n\nlast\n"] {
+        let lines = Lines::new(text);
+        let offset = |line: u32, col: u32| {
+            text.split_inclusive('\n')
+                .take(line.saturating_sub(1) as usize)
+                .map(str::len)
+                .sum::<usize>()
+                + col.saturating_sub(1) as usize
+        };
+        for line in 0..=6 {
+            for col in 0..=text.len() as u32 + 1 {
+                for (end_line, end_col) in [(line, col + 1), (line + 1, 2), (1, 1)] {
+                    assert_eq!(
+                        lines.range("source", [line, col, end_line, end_col]),
+                        Range::in_text(
+                            "source",
+                            text,
+                            offset(line, col),
+                            offset(end_line, end_col)
+                        ),
+                        "{text:?} {line}:{col}..{end_line}:{end_col}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mapped_style_choices_stay_with_their_node_in_both_profiles() {
+    use contract_lower::CaptureSites;
+    let (_dir, app) = fixture(
+        "component App\n  state busy = true\n  view\n    column\n      button \"Pick\" appearance=\"none\" disabled=busy\n        :disabled\n          opacity=0.5\n      text \"Child\"\n",
+    );
+    for capture in [
+        CaptureSites::Publication { omissions: true },
+        CaptureSites::Selection,
+    ] {
+        let (plan, map) =
+            contract::SourceMap::compile_path_capturing(&app.app.join("app.contract"), capture)
+                .unwrap();
+        let (sites, choices) = sites(
+            &crate::plan::Plan::new(&plan),
+            &map.unwrap(),
+            &app.app,
+            matches!(capture, CaptureSites::Selection),
+        )
+        .unwrap();
+        assert!(sites[0].get("selections").is_none());
+        assert!(sites[1]["selections"]["opacity"]["candidates"].is_array());
+        assert!(sites[2].get("selections").is_none());
+        assert_eq!(choices.rows.len(), 1);
+        assert!(choices.rows[&1].contains_key("opacity"));
     }
 }

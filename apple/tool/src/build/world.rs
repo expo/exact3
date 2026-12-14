@@ -10,10 +10,6 @@ pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world.h")
 }
 
-pub(super) fn snapshot_header() -> &'static str {
-    include_str!("../../../world/include/exact_world_snapshot.h")
-}
-
 pub(super) fn swift_source(root: &Path) -> PathBuf {
     root.join("apple/world/swift/WorldView.swift")
 }
@@ -26,10 +22,38 @@ pub(super) fn session_bridge_header() -> &'static str {
     "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
 }
 
+pub(super) fn contact_surfaces(
+    manifest: &serde_json::Value,
+    worlds: &BTreeMap<String, String>,
+) -> Result<Vec<String>> {
+    let Some(value) = manifest.pointer("/apple/twoFingerWorlds") else {
+        return Ok(vec![]);
+    };
+    let names = value
+        .as_array()
+        .ok_or("apple.twoFingerWorlds requires an array of declared world surface names")?;
+    let mut surfaces = std::collections::BTreeSet::new();
+    for name in names {
+        let surface = name
+            .as_str()
+            .filter(|name| worlds.contains_key(*name))
+            .ok_or("each apple.twoFingerWorlds entry must name a declared worlds surface")?;
+        if !surfaces.insert(surface.to_owned()) {
+            return Err(format!("declare {surface:?} only once in apple.twoFingerWorlds").into());
+        }
+    }
+    Ok(surfaces.into_iter().collect())
+}
+
+fn contact_header() -> &'static str {
+    include_str!("../../../world/include/exact_world_contacts.h")
+}
+
 pub(super) fn attach(
     root: &Path,
     worlds: &BTreeMap<String, String>,
     captured: bool,
+    two_contacts: bool,
     bridge: &mut String,
     sources: &mut Vec<PathBuf>,
 ) {
@@ -38,8 +62,13 @@ pub(super) fn attach(
         if !captured {
             *bridge += session_bridge_header();
         }
+        if two_contacts {
+            *bridge += contact_header();
+            sources.push(root.join("apple/world/swift/TwoContactWorldView.swift"));
+        }
         sources.push(swift_source(root));
         sources.push(audio_swift_source(root));
+        sources.push(root.join("apple/world/swift/WorldGamepads.swift"));
     }
 }
 
@@ -80,8 +109,35 @@ pub(super) fn link_if_selected(
     Ok(())
 }
 
+pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::SwiftHooks) {
+    let canvas_type = if !selection.contact_surfaces.is_empty() {
+        "TwoContactWorldView.self"
+    } else if selection.worlds {
+        "WorldView.self"
+    } else if selection.canvas {
+        "SceneCanvas.self"
+    } else {
+        "nil"
+    };
+    let _ = writeln!(
+        out,
+        "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
+    );
+    emit_swift_hooks(
+        out,
+        selection.worlds,
+        selection.world_surface.as_deref(),
+        &selection.contact_surfaces,
+    );
+}
+
 /// Generated `Links.swift` methods connecting `WorldView` to `SessionView` (P9: zero cost when unused).
-pub(super) fn emit_swift_hooks(out: &mut String, worlds: bool, default_surface: Option<&str>) {
+pub(super) fn emit_swift_hooks(
+    out: &mut String,
+    worlds: bool,
+    default_surface: Option<&str>,
+    contacts: &[String],
+) {
     if !worlds {
         out.push_str("  @inline(__always) func worldFace(_ id: UInt32) {}\n");
         out.push_str("  @inline(__always) func drainWorldCommands() {}\n");
@@ -101,6 +157,17 @@ pub(super) fn emit_swift_hooks(out: &mut String, worlds: bool, default_surface: 
         "      let surface = nodeSurface.isEmpty ? {fallback} : nodeSurface"
     );
     let _ = writeln!(out, "      world.surfaceName = surface");
+    if !contacts.is_empty() {
+        let names = contacts
+            .iter()
+            .map(|name| format!("String(decoding: {:?}, as: UTF8.self)", name.as_bytes()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            out,
+            "      (world as? TwoContactWorldView)?.twoContactInput = [{names}].contains(surface)"
+        );
+    }
     out.push_str(
         r#"
       world.onRecord = { [weak self] json in
@@ -552,6 +619,7 @@ fn isolate_symbols(
     verified_bundles: &[Vec<u8>],
     world_dirs: &[PathBuf],
     snapshot_capture: bool,
+    two_contacts: bool,
 ) -> Result<PathBuf> {
     let Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) else {
         return Err(format!("unsupported Darwin platform target: {target}").into());
@@ -619,24 +687,28 @@ fn isolate_symbols(
 
     // 3. Post-`ld -r` exact header-derived export verification (P15).
     let nm = Command::new("xcrun")
-        .args(["nm", "-gU"])
+        .args(["nm", "-gU", "--no-llvm-bc"])
         .arg(&isolated)
         .output()
         .map_err(|e| format!("failed to inspect isolated world symbols via xcrun nm: {e}"))?;
     if !nm.status.success() {
         return Err(format!(
-            "xcrun nm -gU failed on {}: {}",
+            "xcrun nm -gU --no-llvm-bc failed on {}: {}",
             isolated.display(),
             String::from_utf8_lossy(&nm.stderr).trim()
         )
         .into());
     }
-    let expected = if snapshot_capture {
-        let combined = format!("{}\n{}", header(), snapshot_header());
-        world_audit::expected_world_exports(&combined)?
-    } else {
-        world_audit::expected_world_exports(header())?
-    };
+    let mut declared = header().to_owned();
+    if snapshot_capture {
+        declared.push_str(include_str!(
+            "../../../world/include/exact_world_snapshot.h"
+        ));
+    }
+    if two_contacts {
+        declared.push_str(contact_header());
+    }
+    let expected = world_audit::expected_world_exports(&declared)?;
     world_audit::verify_isolated_exports(&String::from_utf8_lossy(&nm.stdout), &expected)?;
 
     // 4. Isolated Mach-O byte scan for raw WGSL and development command markers.
@@ -687,9 +759,22 @@ pub(super) fn build_archive_with_options(
         )
         .map_err(|e| e.to_string())?;
     }
+    let manifest_path = app_dir.join("app.json");
+    let two_contacts = if target.contains("apple-ios") && manifest_path.is_file() {
+        let bytes = fs::read(&manifest_path)
+            .map_err(|e| format!("cannot read {}: {e}", manifest_path.display()))?;
+        let json = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("cannot parse {}: {e}", manifest_path.display()))?;
+        !contact_surfaces(&json, worlds)?.is_empty()
+    } else {
+        false
+    };
     let mut extra_flags = vec!["--cfg=exact_baked_shaders"];
     if snapshot_capture {
         extra_flags.push("--cfg=exact_world_snapshot");
+    }
+    if two_contacts {
+        extra_flags.push("--cfg=exact_game_two_contacts");
     }
     let rustflags = world_audit::merged_encoded_rustflags(
         std::env::var("CARGO_ENCODED_RUSTFLAGS").ok().as_deref(),
@@ -758,6 +843,7 @@ pub(super) fn build_archive_with_options(
             &verified_bundles,
             &dirs,
             snapshot_capture,
+            two_contacts,
         )
     }
     #[cfg(not(target_os = "macos"))]

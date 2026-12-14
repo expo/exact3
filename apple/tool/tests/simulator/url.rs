@@ -469,6 +469,12 @@ const void *exact_revision_rows(const void *r, uint32_t a, size_t *c) { (void)r;
 void exact_revision_release(void *r) { (void)r; }
 void *exact_revision_wrong_base(const void *r) { return (void *)r; }
 void *exact_snapshot_create(void) { return calloc(1, 8); }
+bool exact_snapshot_has_modal(const void *s) { return false; }
+bool exact_snapshot_accepts_target(const void *s, uint32_t id, uint32_t generation) { return false; }
+void exact_snapshot_scroll_extent(const void *s, uint32_t id, float *w, float *h) {
+    *w = 0;
+    *h = 0;
+}
 bool exact_snapshot_apply(void *s, const void *r) { (void)s; (void)r; return true; }
 bool exact_snapshot_seed_base(void *s, const void *r) { (void)s; (void)r; return true; }
 const ExactSceneHeader *exact_snapshot_header(const void *s) { (void)s; return &g_header; }
@@ -556,7 +562,12 @@ extension SessionView {
     @discardableResult func followHref(_ id: UInt32) -> Bool { false }
     func captureViewportFrame(_ revision: UInt64) {}
     func refreshImages() {}
-    func apply(_ revision: Revision) throws {}
+    func createSessionInApp(_ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ open: Bool) -> UnsafeMutableRawPointer? { nil }
+    func runTier2BenchIfNeeded(_ session: UnsafeMutableRawPointer) {}
+    func detachAllGestureBridges() {}
+    func drainWindowIntents() {}
+    func drainWorldCommands() {}
+    func apply(_ revision: Revision) throws -> [UInt32] { [] }
     func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
     func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] { [] }
 }

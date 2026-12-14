@@ -87,6 +87,26 @@ fn root_manifest_input_excludes_only_workspace_member_lists() {
     assert_ne!(project(&edited), baseline);
 }
 
+/// Match the registry package Cargo resolved offline, including on a fresh host.
+fn local_itoa(directory: &Path, recipe: &[String]) -> String {
+    let registry = cargo_metadata(recipe, &compiler_loader()).unwrap();
+    let itoa = registry
+        .packages
+        .into_iter()
+        .find(|p| p.name == "itoa")
+        .unwrap();
+    assert!(itoa.source.is_some());
+    let version = itoa.version;
+    fs::create_dir_all(directory.join("src")).unwrap();
+    fs::write(directory.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        directory.join("Cargo.toml"),
+        format!("[package]\nname='itoa'\nversion='{version}'\nedition='2021'\n"),
+    )
+    .unwrap();
+    version
+}
+
 #[test]
 fn metadata_follows_recipe_override_and_classifies_its_local_source() {
     let directory = root()
@@ -95,17 +115,10 @@ fn metadata_follows_recipe_override_and_classifies_its_local_source() {
     let _cleanup = prebuilt::Building(directory.clone());
     let workspace = directory.join("workspace");
     let override_path = directory.join("override");
-    for path in [&workspace, &override_path] {
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(path.join("src/lib.rs"), "").unwrap();
-    }
+    fs::create_dir_all(workspace.join("src")).unwrap();
+    fs::write(workspace.join("src/lib.rs"), "").unwrap();
     let manifest = workspace.join("Cargo.toml");
-    fs::write(&manifest, "[workspace]\n[package]\nname='archive-metadata'\nversion='0.0.0'\nedition='2021'\n[dependencies]\nitoa='=1.0.18'\n").unwrap();
-    fs::write(
-        override_path.join("Cargo.toml"),
-        "[package]\nname='itoa'\nversion='1.0.18'\nedition='2021'\n",
-    )
-    .unwrap();
+    fs::write(&manifest, "[workspace]\n[package]\nname='archive-metadata'\nversion='0.0.0'\nedition='2021'\n[dependencies]\nitoa='1'\n").unwrap();
     let config = directory.join("recipe.toml");
     fs::write(
         &config,
@@ -120,11 +133,7 @@ fn metadata_follows_recipe_override_and_classifies_its_local_source() {
     let mut lock = strings(&["generate-lockfile", "--offline"]);
     lock.extend(recipe.clone());
     run("cargo", &lock).unwrap();
-    let registry = cargo_metadata(&recipe, &compiler_loader()).unwrap();
-    assert!(registry
-        .packages
-        .iter()
-        .any(|p| p.name == "itoa" && p.source.is_some()));
+    let version = local_itoa(&override_path, &recipe);
     recipe.extend(strings(&["--config", config.to_str().unwrap()]));
     let overridden = cargo_metadata(&recipe, &compiler_loader());
     if std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").is_some() {
@@ -144,6 +153,7 @@ fn metadata_follows_recipe_override_and_classifies_its_local_source() {
         .iter()
         .find(|p| p.name == "itoa")
         .unwrap();
+    assert_eq!(dependency.version, version);
     assert_eq!(dependency.manifest_path, override_path.join("Cargo.toml"));
     assert!(dependency.source.is_none());
     assert!(local_path(&workspace, &dependency.manifest_path).is_none());
@@ -342,7 +352,7 @@ fn catalogue_keys_survive_an_unrelated_workspace_member() {
     let lock = fixture.workspace.join("Cargo.lock");
     let before_lock = fs::read_to_string(&lock).unwrap();
     let before = fixture.reached_keys(&recipe);
-    fixture.package("unrelated", "[dependencies]\nitoa='=1.0.18'\n");
+    fixture.package("unrelated", "[dependencies]\nitoa='1'\n");
     assert_eq!(
         fixture.lock(&["reached", "shared", "unrelated"], ""),
         recipe
@@ -573,18 +583,12 @@ fn catalogue_keys_include_root_profile_settings() {
 #[ignore = "reads the SDK and Rust target identities without compiling an archive"]
 fn catalogue_keys_include_a_root_patch_for_a_reached_package() {
     let fixture = ResolutionFixture::new("root-patch");
-    fixture.package("reached", "[dependencies]\nitoa='=1.0.18'\n");
+    fixture.package("reached", "[dependencies]\nitoa='1'\n");
     let members = ["reached"];
     let recipe = fixture.lock(&members, "");
     let before = fixture.reached_keys(&recipe);
     let patch = fixture.workspace.join("patch-itoa");
-    fs::create_dir_all(patch.join("src")).unwrap();
-    fs::write(patch.join("src/lib.rs"), "").unwrap();
-    fs::write(
-        patch.join("Cargo.toml"),
-        "[package]\nname='itoa'\nversion='1.0.18'\nedition='2021'\n",
-    )
-    .unwrap();
+    let version = local_itoa(&patch, &recipe);
     assert_eq!(
         fixture.lock(&members, "[patch.crates-io]\nitoa={path='patch-itoa'}\n"),
         recipe
@@ -602,7 +606,7 @@ fn catalogue_keys_include_a_root_patch_for_a_reached_package() {
     assert_eq!(
         fixture.lock(
             &members,
-            "[patch.crates-io]\nitoa={path='patch-itoa',version='=1.0.18'}\n"
+            &format!("[patch.crates-io]\nitoa={{path='patch-itoa',version='={version}'}}\n")
         ),
         recipe
     );
@@ -664,12 +668,12 @@ fn catalogue_keys_survive_an_edit_to_the_unrelated_members_manifest() {
     let fixture = ResolutionFixture::new("unrelated-member-edit");
     fixture.package("reached", "[dependencies]\nshared={path='../shared'}\n");
     fixture.package("shared", "");
-    fixture.package("unrelated", "[dependencies]\nitoa='=1.0.18'\n");
+    fixture.package("unrelated", "[dependencies]\nitoa='1'\n");
     let recipe = fixture.lock(&["reached", "shared", "unrelated"], "");
     let before = fixture.reached_keys(&recipe);
     fixture.package(
         "unrelated",
-        "description='Unrelated member edit'\n[dependencies]\nitoa='=1.0.18'\n",
+        "description='Unrelated member edit'\n[dependencies]\nitoa='1'\n",
     );
     assert_eq!(before, fixture.reached_keys(&recipe));
 }
@@ -679,8 +683,8 @@ fn catalogue_keys_survive_an_edit_to_the_unrelated_members_manifest() {
 #[ignore = "resolves a real locked Cargo workspace with the iPhone SDK and Apple Rust target"]
 fn catalogue_refuses_a_manifest_edit_after_resolution() {
     let fixture = ResolutionFixture::new("resolution-race");
-    let dev = "[dev-dependencies]\nitoa='=1.0.18'\n";
-    let normal = "[dependencies]\nitoa='=1.0.18'\n";
+    let dev = "[dev-dependencies]\nitoa='1'\n";
+    let normal = "[dependencies]\nitoa='1'\n";
     fixture.package("reached", dev);
     fixture.package("unreached", "");
     let recipes = [fixture.lock(&["reached", "unreached"], "")];
@@ -731,7 +735,7 @@ fn catalogue_refuses_a_manifest_edit_after_resolution() {
 #[ignore = "resolves a real locked Cargo workspace with the iPhone SDK and Apple Rust target"]
 fn catalogue_keys_include_build_dependency_checksums() {
     let fixture = ResolutionFixture::new("build-dependency");
-    fixture.package("builder", "[build-dependencies]\nitoa='=1.0.18'\n");
+    fixture.package("builder", "[build-dependencies]\nitoa='1'\n");
     fs::write(
         fixture.workspace.join("builder/build.rs"),
         "fn main() { let _ = itoa::Buffer::new().format(1); }\n",
@@ -908,4 +912,31 @@ fn catalogue_compiler_observes_the_keyed_loader_path() {
             );
         }
     }
+}
+
+#[test]
+fn catalogue_snapshot_tracks_both_a_symlink_and_its_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("input");
+    let link = dir.path().join("alias");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let watch = || {
+        let mut snapshot = Snapshot::default();
+        snapshot.watch(&link).unwrap();
+        snapshot.verify().unwrap();
+        snapshot
+    };
+    let dangling = watch();
+    fs::write(&target, b"one").unwrap();
+    assert!(dangling.verify().is_err());
+
+    let live = watch();
+    fs::write(&target, b"longer").unwrap();
+    assert!(live.verify().is_err());
+
+    let same_target = watch();
+    let replacement = dir.path().join("replacement");
+    std::os::unix::fs::symlink(&target, &replacement).unwrap();
+    fs::rename(replacement, &link).unwrap();
+    assert!(same_target.verify().is_err());
 }

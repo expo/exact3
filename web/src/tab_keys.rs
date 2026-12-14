@@ -103,19 +103,26 @@ pub(crate) fn applies(
 pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, authored: bool) {
     html.extend_from_slice(b"<script>");
     if let Some(root) = root {
-        html.extend_from_slice(b"(()=>{const r=document.getElementById(");
+        // A script inside a shadow tree has no currentScript. The fragment id
+        // names the host in either case, and only the mount listens for keys.
+        html.extend_from_slice(b"(()=>{const h=document.getElementById(");
         html.extend_from_slice(crate::resource::quote(root).as_bytes());
-        html.extend_from_slice(b");if(!r||r.hasAttribute('data-exact-tabs'))return;r.setAttribute('data-exact-tabs','');r.");
+        html.extend_from_slice(b");const r=document.currentScript?h:h?.shadowRoot;if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');r.");
     } else {
         html.extend_from_slice(b"document.");
     }
     html.extend_from_slice(b"addEventListener(\"keydown\",e=>{");
+    if root.is_some() {
+        html.extend_from_slice(b"const document=r.getRootNode();");
+    }
     for line in include_str!("tab-key-input.js").lines() {
         html.extend_from_slice(line.trim().as_bytes());
     }
     if root.is_some() {
+        // Claim the press before focus handlers can send focus back. The
+        // document must leave this event alone even if it was not canceled.
         html.extend_from_slice(
-            b"if(!r.isConnected||!r.contains(p)||n.closest('[data-exact-tabs]')!==r)return;",
+            b"if(!r.isConnected||!r.contains(p)||(n.closest('[data-exact-tabs]')??r.host)!==h)return;e.exactTabs=1;",
         );
     }
     if authored {

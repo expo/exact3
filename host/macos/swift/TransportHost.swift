@@ -17,10 +17,11 @@ final class MacTransportHost {
       }
     #endif
     carrier.attach(session: session) { [weak host, weak self] in
+      guard !macCoreOffMain else { return }
       host?.take()
-      if let self, self.persistKept { self.flushKept() }
+      self?.flushKept()
     }
-    carrier.install()
+    if !macCoreOffMain { carrier.install() }
   }
 
   static func keptURL() -> URL? {
@@ -50,8 +51,14 @@ final class MacTransportHost {
     return false
   }
 
-  func flushKept() {
-    guard let data = carrier.takeKept(), !data.isEmpty, let target = Self.keptURL() else { return }
+  func pump() {
+    carrier.pump()
+    if macCoreOffMain { flushKept() }
+  }
+
+  private func flushKept() {
+    guard persistKept, let data = carrier.takeKept(), !data.isEmpty, let target = Self.keptURL()
+    else { return }
     let parent = target.deletingLastPathComponent()
     let tmp = target.appendingPathExtension("tmp.\(UUID().uuidString)")
     keptQueue.async {

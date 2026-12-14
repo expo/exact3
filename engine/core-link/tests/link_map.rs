@@ -192,6 +192,18 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
     Family {
+        path: &["exact_core_plan", "support", "unread", "user_select"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "support", "unread", "outline_style"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
         path: &["exact_operation"],
         named: &[],
         users: &[],

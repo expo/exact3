@@ -22,6 +22,12 @@ const SLOT_SPRITE: u8 = 1;
 const SLOT_TEXT: u8 = 2;
 const SLOT_NUMBER: u8 = 3;
 
+const LABELS: [&str; 4] = if exact_game_core::data::shown("names").is_empty() {
+    ["HUD rectangle", "HUD sprite", "HUD text", "HUD number"]
+} else {
+    ["HudRect", "HudSprite", "HudText", "HudNumber"]
+};
+
 const PART_RECT: u32 = 0;
 const PART_SPRITE: u32 = 1;
 const PART_TEXT_BASE: u32 = 16;
@@ -488,17 +494,13 @@ impl ScreenHud {
         );
     }
 
-    fn validate_text_look(name: &str, position: Vec2, size: f32) {
+    fn validate_text_look(name: &str, position: Vec2, size: f32, invalid: fn(f32) -> !) {
         assert!(
             position.x.is_finite() && position.y.is_finite(),
             "{name} requires finite position"
         );
         if !(size.is_finite() && size > 0.0) {
-            if name == "HudNumber" {
-                crate::refusal::number(size);
-            } else {
-                crate::refusal::text_size(size);
-            }
+            invalid(size);
         }
     }
 
@@ -651,10 +653,11 @@ impl Producer for ScreenHud {
         r.name("screen_hud");
         r.passes(&["post.hud"]);
         r.clipping();
-        r.named_look::<HudRect>("HudRect");
-        r.named_look::<HudSprite>("HudSprite");
-        r.named_look::<HudText>("HudText");
-        r.named_look::<HudNumber>("HudNumber");
+        let [rect, sprite, text, number] = LABELS;
+        r.named_look::<HudRect>(rect);
+        r.named_look::<HudSprite>(sprite);
+        r.named_look::<HudText>(text);
+        r.named_look::<HudNumber>(number);
         r.shader_part(1, &[1]);
         exact_game_render_core::shader_baked_or!(r, HUD_WGSL);
         r.payload(PAYLOAD);
@@ -684,30 +687,23 @@ impl Producer for ScreenHud {
     }
 
     fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
-        // Validate every incoming HUD look BEFORE mutating any records, payloads, or clips (`P13`).
-        for (_, rect) in changes.of::<HudRect>() {
-            if let Some(r) = rect {
-                Self::validate_rect("HudRect", r.position, r.size);
-                Self::validate_clip(r.clip);
-            }
+        // Validate every incoming HUD look before mutating any records, payloads or clips.
+        let [rect, sprite, text, number] = LABELS;
+        for r in changes.of::<HudRect>().filter_map(|(_, v)| v) {
+            Self::validate_rect(rect, r.position, r.size);
+            Self::validate_clip(r.clip);
         }
-        for (_, sprite) in changes.of::<HudSprite>() {
-            if let Some(s) = sprite {
-                Self::validate_rect("HudSprite", s.position, s.size);
-                Self::validate_clip(s.clip);
-            }
+        for s in changes.of::<HudSprite>().filter_map(|(_, v)| v) {
+            Self::validate_rect(sprite, s.position, s.size);
+            Self::validate_clip(s.clip);
         }
-        for (_, text) in changes.of::<HudText>() {
-            if let Some(t) = text {
-                Self::validate_text_look("HudText", t.position, t.size);
-                Self::validate_clip(t.clip);
-            }
+        for t in changes.of::<HudText>().filter_map(|(_, v)| v) {
+            Self::validate_text_look(text, t.position, t.size, crate::refusal::text_size);
+            Self::validate_clip(t.clip);
         }
-        for (_, number) in changes.of::<HudNumber>() {
-            if let Some(n) = number {
-                Self::validate_text_look("HudNumber", n.position, n.size);
-                Self::validate_clip(n.clip);
-            }
+        for n in changes.of::<HudNumber>().filter_map(|(_, v)| v) {
+            Self::validate_text_look(number, n.position, n.size, crate::refusal::number);
+            Self::validate_clip(n.clip);
         }
         for (owner, rect) in changes.of::<HudRect>() {
             let item = rect.map(|r| {

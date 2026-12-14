@@ -14,8 +14,9 @@ function regionPrepareView(name,factory,destination){
   return ()=>{
     regionCandidate=[name,rows];
     try{
-      if(turn(()=>{nav=next;})!=='Accepted')throw turn.error;
-      regionViews.set(name,factory);
+      const result=turn(()=>{nav=next;});
+      if(result==='Accepted')regionViews.set(name,factory);
+      else if(result!=='CommitRefused'||(traversing!=='install'&&traversing!=='stamp'))throw turn.error;
     }finally{regionCandidate=null;}
   };
 }

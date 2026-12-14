@@ -19,7 +19,6 @@ import {fixtureDeadlineMs} from '../support/browser.mjs';
 import {emittedTests} from '../routes-publication.mjs';import {keyboardTests} from '../keyboard-browser.mjs';
 
 const awaiting = {
-  "scroll ownership cold-entry-query-departing-offset/chromium/release": [149, "Back restores the departing cold query entry at 320"],
   ...scrollOwnershipAwaited([
     // Before a restore's frame, the departure overwrites saved offsets with live ones.
     [108, 'depart-before-restore'],
@@ -100,7 +99,7 @@ afterAll(async()=>{
 },fixtureDeadlineMs);
 
 async function tab({cache=false,viewport=false}={}) {
-  if(cache&&!cacheBrowser){cacheBrowser=await cdpBrowser({needs:['bfcache']});cacheBrowser.cdp.listeners.push(receive);}
+  if(cache&&!cacheBrowser){cacheBrowser=await cdpBrowser({needs:['bfcache']});await cacheBrowser.cdp.send('Memory.setPressureNotificationsSuppressed',{suppressed:true});cacheBrowser.cdp.listeners.push(receive);}
   const carrier=cache?cacheBrowser:browser;
   const {targetId,sessionId}=await carrier.page();
   const send=(method,params)=>carrier.cdp.send(method,params,sessionId,fixtureDeadlineMs);
@@ -118,7 +117,7 @@ fragmentOpenTests({test, afterAll});
 deliveryOrderTests(test);
 historyCommitTests({test,tab,afterAll});
 publicationScopeTests({test,tab,afterAll});
-historyTests({test,tab});linksTests({test,tab});emittedTests({test,tab});keyboardTests({test,tab});
+historyTests({test,tab,afterAll});linksTests({test,tab});emittedTests({test,tab});keyboardTests({test,tab});
 coldStackTests({test,tab,afterAll});
 coveringTests({test,tab,afterAll});
 declaredSplitTests({test,afterAll});

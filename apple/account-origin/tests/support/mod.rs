@@ -280,7 +280,11 @@ fn launch(envelope: Vec<u8>, auth: &AuthConfig, support: PathBuf) -> Result<Laun
         height: 844.,
         font: 17.,
     };
-    Launch::native(envelope, &record, support, viewport, measure)
+    let mut launch = Launch::native(envelope, &record, support, viewport, measure)?;
+    // The lifecycle fixture waits for real file I/O. The account-door tests hold a writer
+    // silent to check its deadline.
+    launch.config.silent = BOUND;
+    Ok(launch)
 }
 
 unsafe extern "C" fn measure(_: *const u8, _: usize, size: f32, _: f32, out: *mut Metrics) {
@@ -649,6 +653,12 @@ impl Host {
     }
 
     pub fn add(&mut self, title: &str) {
+        assert_eq!(
+            self.phase(),
+            Some(Phase::Inside),
+            "{:?}",
+            self.origin.refusal()
+        );
         self.type_draft(title);
         self.press("add");
     }

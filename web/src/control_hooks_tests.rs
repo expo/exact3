@@ -894,7 +894,7 @@ fn seeded_reference_writer_adopts_only_what_its_cold_document_mounts() {
 #[test]
 #[ignore = "hourly: every app's control retirement (publishes each app with a writer)"]
 fn every_page_without_retirement_holds_its_controls_unconditionally() {
-    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps");
+    let apps = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps")).unwrap();
     let mut manifests = vec![];
     let mut dirs = vec![apps];
     while let Some(dir) = dirs.pop() {
@@ -911,46 +911,44 @@ fn every_page_without_retirement_holds_its_controls_unconditionally() {
     }
     manifests.sort();
     let (mut published, mut judged, mut kept, mut wrong) = (0, 0, 0, vec![]);
+    let out = tempfile::tempdir().unwrap();
     for app in &manifests {
-        let Ok(compiled) =
-            contract::compile(&std::fs::read_to_string(app.join("app.contract")).unwrap())
-        else {
+        let mut census = crate::census::Census::default();
+        let Ok(checked) = crate::compile_publication(&app.join("app.contract"), &mut census) else {
             continue;
         };
-        let plan = Plan::new(&compiled);
-        // A page with no control that writes links no writer, so there is nothing to judge.
+        let plan = Plan::new(&checked.0);
         if !crate::projection::nodes::controlled(&plan) {
             continue;
         }
-        let out = tempfile::tempdir().unwrap();
-        let result = crate::build(&crate::Build {
+        let options = crate::Build {
             app: app.clone(),
             out: out.path().join("site"),
             development: false,
             fragment: None,
-        });
-        if result.exit_code != 0 {
+        };
+        let Ok(site) = crate::prepare_checked(&options, &mut census, Some(&checked)) else {
             continue;
-        }
+        };
         published += 1;
-        let mut pages = vec![out.path().join("site")];
-        while let Some(dir) = pages.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    pages.push(path);
-                    continue;
-                }
-                if path.extension().is_none_or(|e| e != "html") {
-                    continue;
-                }
-                match retired(&plan, &std::fs::read_to_string(&path).unwrap()) {
-                    None => continue,
-                    Some(Ok(retires)) => kept += usize::from(retires),
-                    Some(Err(())) => wrong.push(format!("{} {}", app.display(), path.display())),
-                }
-                judged += 1;
+        for (name, bytes) in &site.files {
+            if !name.ends_with(".html") {
+                continue;
             }
+            let html = std::str::from_utf8(bytes).unwrap();
+            let verdict = retired(&plan, html).or_else(|| {
+                // A split document can link its writer through the shared continuation.
+                let regions = site.regions.as_ref()?;
+                regions["entries"].get(name)?;
+                let path = regions["continuation"].as_str()?.trim_start_matches('/');
+                retired(&plan, std::str::from_utf8(&site.files[path]).unwrap())
+            });
+            match verdict {
+                None => continue,
+                Some(Ok(retires)) => kept += usize::from(retires),
+                Some(Err(())) => wrong.push(format!("{} {name}", app.display())),
+            }
+            judged += 1;
         }
     }
     eprintln!("apps {} with a writer published {published}, pages judged {judged}, with retirement {kept}", manifests.len());

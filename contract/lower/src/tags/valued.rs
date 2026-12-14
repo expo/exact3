@@ -2,6 +2,7 @@ use super::{attr, AttrTarget};
 use exact_kernel_style::StyleId;
 
 enum ValueAdmission {
+    Outline,
     Resize,
     ListMarker,
     ListStyle,
@@ -9,6 +10,7 @@ enum ValueAdmission {
 
 fn value_admission(name: &str) -> Option<ValueAdmission> {
     match name {
+        "outline" => Some(ValueAdmission::Outline),
         "resize" => Some(ValueAdmission::Resize),
         "list-style" | "list-style-type" => Some(ValueAdmission::ListMarker),
         "listStyle" => Some(ValueAdmission::ListStyle),
@@ -24,6 +26,16 @@ pub(crate) fn requires_authored_value(name: &str) -> bool {
 pub fn attr_valued(name: &str, value: &contract_syntax::Expr) -> Option<AttrTarget> {
     use contract_syntax::Expr;
     match (value_admission(name), value) {
+        // A reset-only outline keeps the single style row used by existing native plans.
+        (Some(ValueAdmission::Outline), _)
+            if crate::shorthands::literals(value).is_some_and(|leaves| {
+                leaves
+                    .iter()
+                    .any(|(word, _)| !word.trim().eq_ignore_ascii_case("none"))
+            }) =>
+        {
+            Some(AttrTarget::Shorthand)
+        }
         (Some(ValueAdmission::Resize), Expr::Ident(..) | Expr::Call(..)) => {
             Some(AttrTarget::Handler("resize"))
         }

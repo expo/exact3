@@ -311,6 +311,18 @@ fn lower_for_port(
     )
 }
 
+// A successful type pass already owns the full expansion. Only a failed
+// recheck needs the original types paired with a separate syntax expansion.
+fn expand_inline<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Checked<'a> {
+    let mapped = capture.is_mapped();
+    contract_types::check_all_expanded(checked.file, mapped, crate::tags::style, None)
+        .unwrap_or_else(|_| Checked {
+            file: checked.file,
+            types: checked.types.clone(),
+            expanded: contract_syntax::expand_all(checked.file, mapped).0,
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_for_port_tier(
     checked: &Checked<'_>,
@@ -340,23 +352,7 @@ fn lower_for_port_tier(
             // Explicit `ComponentTier::Inline` lowering on a file whose closed-interface components
             // were checked unexpanded in the frontend (`LLP 1243.002` Wave 4): expand fully on demand
             // for the inline behavioral oracle.
-            let mut full = contract_syntax::expand_all(checked.file, capture.is_mapped()).0;
-            let full_types = contract_types::check_all_expanded(
-                checked.file,
-                capture.is_mapped(),
-                crate::tags::style,
-                None,
-            )
-            .map(|c| {
-                full = c.expanded;
-                c.types
-            })
-            .unwrap_or_else(|_| checked.types.clone());
-            full_expanded_owned = Checked {
-                file: checked.file,
-                types: full_types,
-                expanded: full,
-            };
+            full_expanded_owned = expand_inline(checked, capture);
             &full_expanded_owned
         } else {
             checked
@@ -413,23 +409,7 @@ fn lower_for_port_tier(
     let fallback_ex;
     let (checked, full_ex, used_fallback) = if selective.is_none() && !full_ex.unexpanded.is_empty()
     {
-        let mut full = contract_syntax::expand_all(checked.file, capture.is_mapped()).0;
-        let full_types = contract_types::check_all_expanded(
-            checked.file,
-            capture.is_mapped(),
-            crate::tags::style,
-            None,
-        )
-        .map(|c| {
-            full = c.expanded;
-            c.types
-        })
-        .unwrap_or_else(|_| checked.types.clone());
-        fallback_checked = Checked {
-            file: checked.file,
-            types: full_types,
-            expanded: full,
-        };
+        fallback_checked = expand_inline(checked, capture);
         let mut ex = fallback_checked.expanded.clone();
         if !var_tokens.carried_rows().is_empty() {
             crate::var_tokens::carry_view(&mut ex.root.view, &var_tokens);

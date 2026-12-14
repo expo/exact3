@@ -159,18 +159,18 @@ pub(super) fn format_for(
                 }
             }
             for input in inputs {
-                let incomplete = input == Input::AnalysisIncomplete;
-                let reason = analysis_note(input);
-                let input = Names::input(&mut names.inputs, plan, input, visits);
-                if span.line != 0 && !row_findings.insert((span, input.to_owned())) {
+                let name = Names::input(&mut names.inputs, plan, input, visits);
+                if span.line != 0 && !row_findings.insert((span, name.to_owned())) {
                     continue;
                 }
                 let mut message = format!(
-                    "The compiler cannot bound the instances of {site} from this input ({input})."
+                    "The compiler cannot bound the instances of {site} from this input ({name})."
                 );
-                if incomplete {
+                if input == Input::AnalysisIncomplete {
                     message.push_str(INCOMPLETE_REMEDY);
-                } else if reason.is_none() {
+                } else if input == Input::RouteStack {
+                    message.push_str(" Each visit can render a separate row, even when visits share a route. A fixed bound requires a limit on how many visits the view can render.");
+                } else if analysis_note(input).is_none() {
                     message.push_str(
                         " Cap the unbounded subjects of this loop and its enclosing loops.",
                     );
@@ -410,6 +410,7 @@ fn format_input(plan: &Plan, input: Input) -> String {
             }
         }
         Input::Route => "The URL or navigation state".into(),
+        Input::RouteStack => "The number of retained navigation visits".into(),
         Input::RouteParameter(Some(key)) => format!("The route parameter `{}`", plan.str(key)),
         Input::RouteParameter(None) => "A route parameter".into(),
         Input::Query(Some(key)) => format!("The URL query parameter `{}`", plan.str(key)),

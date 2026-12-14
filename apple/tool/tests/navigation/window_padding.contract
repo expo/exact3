@@ -1,0 +1,24 @@
+routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  action previous:
+    nav = back(nav)
+  action navigate(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationBack="back" width="100%" height="100%" navigationKey=`${top(nav).id}` navigate=navigate viewport-fit="cover":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="transparent" navigationScroll="places":
+            header:
+              h1 "Places"
+            scroll id="places" width="100%" height="100%" box-sizing="border-box" padding-top="max(140px, env(safe-area-inset-top))" padding-bottom="max(90px, env(safe-area-inset-bottom))":
+              button press=previous min-height=1600:
+                text "Back to map"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
+            header:
+              h1 "Detail"
+              button id="back" press=previous:
+                text "Back"

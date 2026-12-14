@@ -176,7 +176,14 @@ pub fn pieces(source: &str) -> Vec<Piece> {
 /// The pieces with `atoms` recognized: each atom one piece whose text is its
 /// label, its runs of white space one space (LLP 1045.000 D4, D6).
 pub fn pieces_with(source: &str, atoms: &Atoms) -> Vec<Piece> {
-    let analysis = analyze_with(source, None, atoms);
+    flatten(source, atoms, &analyze_with(source, None, atoms))
+}
+
+pub(crate) fn flatten(
+    source: &str,
+    atoms: &Atoms,
+    analysis: &crate::style::Analysis,
+) -> Vec<Piece> {
     let offsets = crate::offsets::Offsets::new(source);
     let mut out: Vec<Piece> = Vec::new();
     let mut previous: Option<BlockKind> = None;

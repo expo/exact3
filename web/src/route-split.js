@@ -1,4 +1,4 @@
-let routeSplitPane, routeSplitShown=false, routeSplitProject, routeSplitAuthored=false;
+let routeSplitPane, routeSplitShown=false, routeSplitProject/*split-inert{*/, routeSplitAuthored=false/*}else{*//*}split-inert*/;
 /*split-decl{*/const routeSplitNodes=new Map(),routeSplitPanes=[];let routeSplitHostEl=null,routeSplitMeasuredW=null,routeSplitRo=null;
 function routeSplitHost(){
   for(const [n]of routeSplitNodes)if(n.isConnected&&n.parentElement)return n.parentElement;
@@ -154,16 +154,19 @@ function routeSplitRemember(node,row){
   if(row.split){
     routeSplitPane=node;
     routeSplitProject=row.splitProject;
-    routeSplitAuthored=row.attrs.inert==='';
+    /*split-inert{*/routeSplitAuthored=row.attrs.inert==='';/*}else{*//*}split-inert*/
   }else if(routeSplitPane===node){
     routeSplitPane=undefined;
-    routeSplitAuthored=false;
+    /*split-inert{*/routeSplitAuthored=false;/*}else{*//*}split-inert*/
   }
 }
 function routeSplitInert(pane,next){
-  next=next||routeSplitAuthored;
+  /*split-inert{*/next=next||routeSplitAuthored;/*}else{*//*}split-inert*/
   if(pane.inert===next)return;
-  if(next){const ae=(typeof r!=='undefined'&&r.getRootNode?r.getRootNode():document).activeElement;if(ae&&pane.contains(ae))ae.blur?.();}
+  if(next){
+    const active=/*split-embed{*/r.getRootNode()/*}else{*/document/*}split-embed*/.activeElement;
+    if(active&&pane.contains(active))active.blur?.();
+  }
   pane.inert=next;
   /*split-control{*/if(next)controlInside(pane,controlEnd);/*}else{*//*}split-control*/
 }

@@ -36,9 +36,29 @@ pub fn mount(turn: &mut Turn<'_>, space: Constraints, rows: Vec<Row>) -> Result<
 pub fn reconcile(turn: &mut Turn<'_>, parent: SlotId, rows: Vec<Row>) -> Result<(), CoreFault> {
     exact_core::keyed::text::reconcile(turn, parent, rows, Value::text)
 }
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core_eval::run;
 use exact_plan::{Opcode, SlotsId};
+
+// A window subscribes to captured slots even when a component or a fill
+// supplies the value before the read reaches the enclosing item.
+fn read_slot(
+    context: &exact_core::keyed::instances::Context<Value>,
+    outer: &mut dyn Scope,
+    track_owned: bool,
+    id: SlotsId,
+    pc: usize,
+) -> Result<Value, Trap> {
+    let Some((_, value)) = context.owner_slot(id.0) else {
+        return outer.slot(id, pc);
+    };
+    if track_owned {
+        if let Some(reads) = outer.reads() {
+            reads.insert(id.0 as usize);
+        }
+    }
+    Ok(value.clone())
+}
 
 pub(crate) struct Item<'a> {
     region: Option<u32>,
@@ -48,6 +68,48 @@ pub(crate) struct Item<'a> {
     context: exact_core::keyed::instances::Context<Value>,
     initializing: BTreeMap<u32, Value>,
     track_owned: bool,
+    track: Option<&'a dyn Fn(template::WindowRead)>,
+}
+impl<'a> Item<'a> {
+    fn inputs(
+        context: &exact_core::keyed::instances::Context<Value>,
+        outer: &'a mut dyn Scope,
+        track: Option<&'a dyn Fn(template::WindowRead)>,
+    ) -> Self {
+        Self {
+            region: None,
+            value: None,
+            index: None,
+            outer,
+            context: context.clone(),
+            initializing: Default::default(),
+            track_owned: true,
+            track,
+        }
+    }
+
+    fn row(outer: &'a mut dyn Scope, region: Option<u32>, value: &'a Value, index: usize) -> Self {
+        Self {
+            region,
+            value: Some(value),
+            index: Some(index),
+            outer,
+            context: Default::default(),
+            initializing: BTreeMap::new(),
+            track_owned: false,
+            track: None,
+        }
+    }
+
+    fn forwards_payload(&self) -> bool {
+        if self.region.is_some() {
+            return false;
+        }
+        if let Some(record) = self.track {
+            record(template::WindowRead::Enclosing);
+        }
+        true
+    }
 }
 impl Scope for Item<'_> {
     fn component_prop(
@@ -57,21 +119,20 @@ impl Scope for Item<'_> {
         pc: usize,
         depth: usize,
     ) -> Result<Option<Value>, Trap> {
-        self.outer.component_prop(plan, derive, pc, depth)
+        let value = match self.context.component_prop(derive) {
+            Some(value) => Some(value.clone()),
+            None => self.outer.component_prop(plan, derive, pc, depth)?,
+        };
+        if let (Some(_), Some(record)) = (&value, self.track) {
+            record(template::WindowRead::Prop(derive));
+        }
+        Ok(value)
     }
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
         if let Some(v) = self.initializing.get(&id.0) {
             return Ok(v.clone());
         }
-        if let Some((_, v)) = self.context.owner_slot(id.0) {
-            if self.track_owned {
-                if let Some(reads) = self.outer.reads() {
-                    reads.insert(id.0 as usize);
-                }
-            }
-            return Ok(v.clone());
-        }
-        self.outer.slot(id, pc)
+        read_slot(&self.context, self.outer, self.track_owned, id, pc)
     }
     fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
         self.outer.derive(id, pc)
@@ -116,7 +177,7 @@ impl Scope for Item<'_> {
         self.outer.refuse(intent, message)
     }
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        if self.region.is_none() {
+        if self.forwards_payload() {
             return self.outer.bound(depth, pc);
         }
         if depth == 0 {
@@ -129,7 +190,7 @@ impl Scope for Item<'_> {
         }
     }
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        if self.region.is_none() {
+        if self.forwards_payload() {
             return self.outer.item(depth, pc);
         }
         if depth == 0 {
@@ -145,7 +206,7 @@ impl Scope for Item<'_> {
         self.outer.reads()
     }
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        if self.region.is_none() {
+        if self.forwards_payload() {
             return self.outer.index(depth, pc);
         }
         if depth == 0 {
@@ -157,6 +218,14 @@ impl Scope for Item<'_> {
         }
     }
 }
+pub(crate) enum Props<'a> {
+    Captured(alloc::rc::Rc<[Value]>),
+    Lazy {
+        args: &'a [Vec<Step>],
+        cache: Vec<Option<(Value, BTreeSet<usize>)>>,
+    },
+}
+
 /// Lexical frame of one mounted `component_uses` occurrence (`LLP 1243.002` D2):
 /// anchors `cut(Some(carrier_region))` to depth 0, resolves `def.props` placeholders
 /// from the captured prop values (or by lazily evaluating caller argument expressions in `outer`),
@@ -164,11 +233,11 @@ impl Scope for Item<'_> {
 pub(crate) struct ComponentFrame<'a> {
     pub(crate) carrier_region: u32,
     pub(crate) props_start: u32,
-    pub(crate) args: &'a [Vec<Step>],
-    pub(crate) cache: Vec<Option<Value>>,
+    pub(crate) props: Props<'a>,
     pub(crate) context: exact_core::keyed::instances::Context<Value>,
     pub(crate) initializing: BTreeMap<u32, Value>,
     pub(crate) outer: &'a mut dyn Scope,
+    pub(crate) track_owned: bool,
 }
 
 impl Scope for ComponentFrame<'_> {
@@ -179,31 +248,50 @@ impl Scope for ComponentFrame<'_> {
         pc: usize,
         depth: usize,
     ) -> Result<Option<Value>, Trap> {
-        if let Some(k) = derive.checked_sub(self.props_start) {
-            let k = k as usize;
-            if k < self.args.len() {
-                if let Some(cached) = &self.cache[k] {
-                    return Ok(Some(cached.clone()));
+        let Some(index) = derive.checked_sub(self.props_start) else {
+            return self.outer.component_prop(plan, derive, pc, depth);
+        };
+        let index = index as usize;
+        match &mut self.props {
+            Props::Captured(values) if index < values.len() => Ok(Some(values[index].clone())),
+            Props::Lazy { args, cache } if index < args.len() => {
+                // A header, key and row can share the value but subscribe separately.
+                if let Some((value, reads)) = &cache[index] {
+                    if let Some(cells) = self.outer.reads() {
+                        cells.extend(reads);
+                    }
+                    return Ok(Some(value.clone()));
                 }
                 if depth >= 64 {
                     return Err(Trap::CallDepth { pc });
                 }
-                let val =
-                    exact_core_eval::run_at_depth(&self.args[k], plan, self.outer, depth + 1)?;
-                self.cache[k] = Some(val.clone());
-                return Ok(Some(val));
+                let prior = self.outer.reads().map(core::mem::take);
+                let value = exact_core_eval::run_at_depth(
+                    &args[index],
+                    plan,
+                    &mut Item::inputs(&self.context, self.outer, None),
+                    depth + 1,
+                );
+                let reads = match (prior, self.outer.reads()) {
+                    (Some(prior), Some(cells)) => {
+                        let reads = core::mem::replace(cells, prior);
+                        cells.extend(&reads);
+                        reads
+                    }
+                    _ => BTreeSet::new(),
+                };
+                let value = value?;
+                cache[index] = Some((value.clone(), reads));
+                Ok(Some(value))
             }
+            _ => self.outer.component_prop(plan, derive, pc, depth),
         }
-        self.outer.component_prop(plan, derive, pc, depth)
     }
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
         if let Some(v) = self.initializing.get(&id.0) {
             return Ok(v.clone());
         }
-        if let Some((_, v)) = self.context.owner_slot(id.0) {
-            return Ok(v.clone());
-        }
-        self.outer.slot(id, pc)
+        read_slot(&self.context, self.outer, self.track_owned, id, pc)
     }
     fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
         self.outer.derive(id, pc)
@@ -352,6 +440,7 @@ impl Region {
                     context: Default::default(),
                     initializing: BTreeMap::new(),
                     track_owned: false,
+                    track: None,
                 },
                 budget,
                 hook,
@@ -365,15 +454,7 @@ impl Region {
         let mut repeats = BTreeMap::new();
         let mut identities = Vec::with_capacity(items.len());
         for (index, value) in items.iter().enumerate() {
-            let mut frame = Item {
-                region: Some(region),
-                value: Some(value),
-                index: Some(index),
-                outer: scope,
-                context: Default::default(),
-                initializing: BTreeMap::new(),
-                track_owned: false,
-            };
+            let mut frame = Item::row(scope, Some(region), value, index);
             let (identity, bytes) = self.identity(key, p, &mut frame, &mut repeats, budget)?;
             if let Some(keep) = hook.as_deref_mut() {
                 keep.charge_outer(p, bytes)?;
@@ -381,15 +462,7 @@ impl Region {
             identities.push(identity);
         }
         for ((index, value), identity) in items.iter().enumerate().zip(identities) {
-            let mut frame = Item {
-                region: Some(region),
-                value: Some(value),
-                index: Some(index),
-                outer: scope,
-                context: Default::default(),
-                initializing: BTreeMap::new(),
-                track_owned: false,
-            };
+            let mut frame = Item::row(scope, Some(region), value, index);
             emit(0, identity, &mut frame, budget, hook)?;
         }
         Ok(())
@@ -439,7 +512,7 @@ impl Region {
         let (Value::List(items), Some(key)) = (subject, &self.key) else {
             return Err(mismatch);
         };
-        if let Some(old_len) = kept.unique_len() {
+        if let Some(old_len) = kept.unique_len(false) {
             if old_len > 0
                 && items.len() != old_len
                 && template::delivered::own_item_only(p.code(p.regions[region as usize].key))
@@ -452,7 +525,7 @@ impl Region {
             }
         }
         let mut keyed = Vec::new();
-        let len = self.keys_from_items(
+        self.keys_from_items(
             &items,
             key,
             p,
@@ -475,10 +548,67 @@ impl Region {
             },
         )?;
         Ok(template::Occurrences {
-            len,
+            len: items.len(),
             keyed,
             runs: None,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_keys(
+        &self,
+        suffix: &[Value],
+        key: &[Step],
+        p: &Plan,
+        scope: &mut dyn Scope,
+        region: u32,
+        kept: &dyn template::Kept,
+        old_len: usize,
+        mut budget: Budget,
+        charge: &mut dyn FnMut(usize) -> Result<(), Trap>,
+    ) -> Result<Option<template::Occurrences>, Trap> {
+        let delta = suffix.len();
+        let mut keyed = Vec::with_capacity(delta);
+        let mut seen: Option<alloc::collections::BTreeSet<String>> =
+            (delta > 8).then(Default::default);
+
+        for (offset, value) in suffix.iter().enumerate() {
+            let index = old_len + offset;
+            let mut frame = Own {
+                frame: Item::row(scope, Some(region), value, index),
+                beyond: core::cell::Cell::new(false),
+            };
+            let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
+            charge(bytes)?;
+            let own = !frame.beyond.get();
+            let identity = typed(key, raw.clone())?;
+            let dup = kept.identity_index(&identity).is_some()
+                || match &mut seen {
+                    Some(set) => !set.insert(identity.clone()),
+                    None => keyed
+                        .iter()
+                        .any(|(_, k): &(usize, template::Keyed)| k.identity == identity),
+                };
+            if dup {
+                return Ok(None);
+            }
+            keyed.push((
+                index,
+                template::Keyed {
+                    identity,
+                    key: raw,
+                    item: value.clone(),
+                    bytes,
+                    own,
+                },
+            ));
+        }
+
+        Ok(Some(template::Occurrences {
+            len: old_len + delta,
+            keyed,
+            runs: (delta > 0).then(|| vec![(0, 0, old_len)]),
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -512,58 +642,17 @@ impl Region {
                     budget.charge(bytes, key)?;
                 }
                 if all_stand {
-                    let mut keyed = Vec::with_capacity(delta);
-                    let mut seen: Option<alloc::collections::BTreeSet<String>> =
-                        (delta > 8).then(Default::default);
-                    let mut collision = false;
-                    for (offset, value) in items[old_len..].iter().enumerate() {
-                        let index = old_len + offset;
-                        let mut frame = Own {
-                            frame: Item {
-                                region: Some(region),
-                                value: Some(value),
-                                index: Some(index),
-                                outer: scope,
-                                context: Default::default(),
-                                initializing: BTreeMap::new(),
-                                track_owned: false,
-                            },
-                            beyond: core::cell::Cell::new(false),
-                        };
-                        let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
-                        charge(bytes)?;
-                        let own = !frame.beyond.get();
-                        let identity = typed(key, raw.clone())?;
-                        let dup = kept.identity_index(&identity).is_some()
-                            || match &mut seen {
-                                Some(set) => !set.insert(identity.clone()),
-                                None => keyed.iter().any(|(_, k): &(usize, template::Keyed)| {
-                                    k.identity == identity
-                                }),
-                            };
-                        if dup {
-                            collision = true;
-                            break;
-                        }
-                        keyed.push((
-                            index,
-                            template::Keyed {
-                                identity,
-                                key: raw,
-                                item: value.clone(),
-                                bytes,
-                                own,
-                            },
-                        ));
-                    }
-                    if !collision {
-                        return Ok(Some(template::Occurrences {
-                            len: new_len,
-                            keyed,
-                            runs: Some(vec![(0, 0, old_len)]),
-                        }));
-                    }
-                    return Ok(None);
+                    return self.append_keys(
+                        &items[old_len..],
+                        key,
+                        p,
+                        scope,
+                        region,
+                        kept,
+                        old_len,
+                        budget,
+                        charge,
+                    );
                 }
             }
             // Pure prepend: `delta..new_len` stand unchanged, `0..delta` are fresh.
@@ -585,15 +674,7 @@ impl Region {
                     let mut collision = false;
                     for (index, value) in items[..delta].iter().enumerate() {
                         let mut frame = Own {
-                            frame: Item {
-                                region: Some(region),
-                                value: Some(value),
-                                index: Some(index),
-                                outer: scope,
-                                context: Default::default(),
-                                initializing: BTreeMap::new(),
-                                track_owned: false,
-                            },
+                            frame: Item::row(scope, Some(region), value, index),
                             beyond: core::cell::Cell::new(false),
                         };
                         let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
@@ -689,7 +770,7 @@ impl Region {
         kept: &dyn template::Kept,
         charge: &mut dyn FnMut(usize) -> Result<(), Trap>,
         mut each: impl FnMut(usize, String, Value, &Value, usize, bool) -> Result<(), Trap>,
-    ) -> Result<usize, Trap> {
+    ) -> Result<(), Trap> {
         // The typed keys of the items before the first that differs from the kept order,
         // each the identity kept at its index.
         let mut repeats: Option<BTreeMap<String, usize>> = None;
@@ -702,15 +783,7 @@ impl Region {
                 }
             }
             let mut frame = Own {
-                frame: Item {
-                    region,
-                    value: Some(value),
-                    index: Some(index),
-                    outer: scope,
-                    context: Default::default(),
-                    initializing: BTreeMap::new(),
-                    track_owned: false,
-                },
+                frame: Item::row(scope, region, value, index),
                 beyond: core::cell::Cell::new(false),
             };
             // A key is charged as it is read, before its type is checked, as a whole
@@ -731,7 +804,7 @@ impl Region {
             };
             each(index, identity, raw, value, bytes, own)?;
         }
-        Ok(items.len())
+        Ok(())
     }
 }
 
@@ -812,9 +885,14 @@ impl Scope for Own<'_> {
         self.outside();
         self.frame.store(slot, value, pc)
     }
-    fn refresh(&mut self, resource: usize, pc: usize) -> Result<(), Trap> {
+    fn demand(
+        &mut self,
+        resource: usize,
+        demand: exact_core_eval::Demand,
+        pc: usize,
+    ) -> Result<(), Trap> {
         self.outside();
-        self.frame.refresh(resource, pc)
+        self.frame.demand(resource, demand, pc)
     }
     fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
         self.outside();

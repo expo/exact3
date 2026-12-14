@@ -4,6 +4,9 @@ component App:
   state stage = 0
   state clicks = 0
   state disabled = true
+  state hovering = false
+  action hoverChanged(inside: bool):
+    hovering = inside
   action advance:
     stage = stage + 1
   action click:
@@ -27,7 +30,7 @@ component App:
         text "Toggle disabled"
       button appearance="none" disabled=disabled press=click opacity=(disabled ? 0.4 : 1) color=(disabled ? "#ff0000" : "#0000ff") width=300 height=44 testId="styled-disabled":
         text "Authored disabled"
-      scroll height=100 width=300 scroll-snap-type=(stage == 0 ? "x mandatory" : stage == 1 ? "x proximity" : "none") testId="snap":
+      scroll height=100 width=300 keyboardDismissMode=(stage == 0 ? "on-drag" : stage == 1 ? "interactive-with-accessory" : "none") scroll-snap-type=(stage == 0 ? "x mandatory" : stage == 1 ? "x proximity" : "none") testId="snap":
         row width=900 height=100:
           column width=200 height=100 scroll-snap-align="start":
             text "One"
@@ -35,3 +38,19 @@ component App:
             text "Two"
           column width=300 height=100 scroll-snap-align="end":
             text "Three"
+      list listStyle="inset-grouped" width=300 height=150 flex-shrink=0:
+        section:
+          header position=(stage == 1 ? "static" : "sticky") top=0:
+            text "Peaks"
+          button press=click min-height=240:
+            text "Peak"
+        section:
+          header position="sticky" top=0 hover=hoverChanged:
+            text "Valleys"
+          button press=click min-height=130:
+            text "Valley"
+        section:
+          header position="sticky" top=0:
+            text "Lakes"
+          row min-height=250:
+            text (hovering ? "Lake" : "Water")

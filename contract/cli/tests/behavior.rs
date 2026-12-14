@@ -18,3 +18,39 @@ mod conditional_attribute_selection;
 
 #[path = "../../tests/account.rs"]
 mod account;
+
+#[path = "behavior/duo_lab.rs"]
+mod duo_lab;
+
+#[test]
+fn conditional_description_uses_the_runner_region_links() {
+    use exact_engine_api::{Engine, Viewport};
+    let plan = contract::compile(
+        r#"component App:
+  state shown = true
+  view:
+    view font-size=16:
+      view height=8
+      if shown:
+        dl:
+          dt:
+            text "Day"
+          dd:
+            text "24 h"
+      view height=8
+"#,
+    )
+    .unwrap();
+    let viewport = Viewport {
+        width: 200.,
+        height: 100.,
+        font: 16.,
+    };
+    let mut engine = exact_runner::from_plan_viewport(plan, 1, viewport).unwrap();
+    engine.open("/").unwrap();
+    let scene = engine.take_revision().unwrap().unwrap();
+    let list = scene.nodes.iter().find(|n| n.children_count == 2).unwrap();
+    let detail = scene.children[list.children_offset as usize + 1];
+    let row = scene.nodes.iter().find(|n| n.node == detail).unwrap();
+    assert_eq!((list.y, row.x, row.width), (24., 40., 160.));
+}

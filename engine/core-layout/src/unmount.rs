@@ -30,6 +30,7 @@ impl CoreLayoutDriver {
             None => {
                 let parent = self.nodes.find(&slot_key(id)).and_then(|m| m.parent);
                 self.table_before_unmount(id, parent);
+                self.forget_observations(id);
                 let Some(old) = self.nodes.remove(&slot_key(id)) else {
                     return Ok(true);
                 };

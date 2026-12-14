@@ -226,6 +226,9 @@ impl AndroidGestureSession {
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
         let evs = self.runtime.detach_node(node, &mut self.engine);
+        self.engine.remove(node);
+        self.pending_commits.retain(|commit| commit.node != node);
+        self.pending_haptics.retain(|cue| cue.node != node);
         self.record_events(evs);
     }
 

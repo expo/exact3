@@ -3,7 +3,8 @@
     {
       "name": "keeps allowed markup and safe links",
       "input": "<p>Hello <a href=\"https://exact.example/ok\" onmouseover=\"x()\">world</a></p>",
-      "output": "<p>Hello <a href=\"https://exact.example/ok\">world</a></p>"
+      "output": "<p>Hello <a href=\"https://exact.example/ok\">world</a></p>",
+      "plain": "Hello world"
     },
     {
       "name": "single-quoted javascript href",
@@ -43,7 +44,8 @@
     {
       "name": "img with slash-separated onerror",
       "input": "<img/onerror=alert(1) src=x>",
-      "output": ""
+      "output": "",
+      "plain": ""
     },
     {
       "name": "split script tag",
@@ -113,17 +115,20 @@
     {
       "name": "text is escaped and entities re-escaped",
       "input": "1 < 2 & 3 > 2 &lt;b&gt; &unknown; &#0;",
-      "output": "1 &lt; 2 &amp; 3 &gt; 2 &lt;b&gt; &amp;unknown; �"
+      "output": "1 &lt; 2 &amp; 3 &gt; 2 &lt;b&gt; &amp;unknown; �",
+      "plain": "1 < 2 & 3 > 2 <b> &unknown; �"
     },
     {
       "name": "unclosed and stray end tags are balanced",
       "input": "<ul><li>one<li>two</ul></p></b><p>open",
-      "output": "<ul><li>one<li>two</li></li></ul><p>open</p>"
+      "output": "<ul><li>one<li>two</li></li></ul><p>open</p>",
+      "plain": "one\ntwo\nopen"
     },
     {
       "name": "void tags never open",
       "input": "a<br>b<hr/>c</br>",
-      "output": "a<br>b<hr>c"
+      "output": "a<br>b<hr>c",
+      "plain": "a\nb\nc"
     },
     {
       "name": "unterminated tag drops the rest",
@@ -148,12 +153,19 @@
     {
       "name": "non-ASCII text survives",
       "input": "<p>café — 😀</p>",
-      "output": "<p>café — 😀</p>"
+      "output": "<p>café — 😀</p>",
+      "plain": "café — 😀"
     },
     {
       "name": "literal less-than before non-letters",
       "input": "a </ b <3 <>",
       "output": "a &lt;/ b &lt;3 &lt;&gt;"
+    },
+    {
+      "name": "blocks separate runs and explicit breaks survive",
+      "input": "a<div><p>&amp;&#x301;&amp;lt;</p></div><script>omit</script><pre>x\n</pre><p>y<br><br></p>",
+      "output": "a<div><p>&amp;\u0301&amp;lt;</p></div><pre>x\n</pre><p>y<br><br></p>",
+      "plain": "a\n&\u0301&lt;\nx\ny\n\n"
     }
   ],
   "png": [

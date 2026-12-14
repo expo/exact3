@@ -104,6 +104,33 @@ fn native_host_matches_l0_and_l1_traces_on_the_canonical_scenario() {
 }
 
 #[test]
+fn native_reads_only_the_current_clipboard_item() {
+    let dir = scratch("replacement");
+    let mut host = ClipboardNativeHost::new_real(dir.clone());
+    let mut door = make_door(1, Target::Ios, Binding::Real, true);
+    let mut coords = HostCoordinatorRegistry::default();
+    done(host.write_text(&mut door, &mut coords, 1, true, "first"));
+    done(host.write_html(&mut door, &mut coords, 1, true, "<b>Fish &amp; chips</b>"));
+    assert_eq!(
+        done(host.read_text(&mut door, &mut coords, 1, true, true)),
+        json!({"text": "Fish & chips"})
+    );
+    done(host.write_text(&mut door, &mut coords, 1, true, "second"));
+    assert_eq!(host.edge().last_html(), None);
+    assert!(host
+        .write_sanitized_png_spill(&mut door, &mut coords, 1, true, &b"bad"[..], 100)
+        .is_err());
+    assert_eq!(host.edge().read_text().as_deref(), Some("second"));
+    done(host.write_sanitized_png_spill(&mut door, &mut coords, 1, true, png(b"x"), 100));
+    assert_eq!(
+        done(host.read_text(&mut door, &mut coords, 1, true, true)),
+        json!({"text": null})
+    );
+    assert_eq!(host.destroy(&mut door, &mut coords), 1);
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn write_png_runs_through_the_door_and_spills_a_sanitized_file() {
     let dir = scratch("png-door");
     let mut coords = HostCoordinatorRegistry::default();
@@ -198,10 +225,26 @@ fn oversized_reads_and_writes_are_refused_and_change_nothing() {
     host.max_bytes = 8;
     let read = host.read_text(&mut door, &mut coords, 1, true, true);
     assert!(matches!(&read, Err(DoorError::Custom { code, .. }) if code == "PAYLOAD_TOO_LARGE"));
-    let write = host.write_text(&mut door, &mut coords, 1, true, "0123456789abc");
-    assert!(matches!(&write, Err(DoorError::Custom { code, .. }) if code == "PAYLOAD_TOO_LARGE"));
+    hold_pasteboard(&mut door, &mut coords);
+    let trace = door.trace().len();
+    let over = "ééééx";
+    for write in [
+        host.write_text(&mut door, &mut coords, 1, true, over),
+        host.write_html(&mut door, &mut coords, 1, true, over),
+    ] {
+        assert!(
+            matches!(&write, Err(DoorError::Custom { code, .. }) if code == "PAYLOAD_TOO_LARGE"),
+            "{write:?}"
+        );
+    }
     let image = host.write_sanitized_png_spill(&mut door, &mut coords, 1, true, png(b"p"), 9);
     assert!(matches!(&image, Err(DoorError::Custom { code, .. }) if code == "PAYLOAD_TOO_LARGE"));
+    assert_eq!(door.trace().len(), trace);
+    assert_eq!(host.pending_count(), 0);
+    assert!(matches!(
+        host.write_text(&mut door, &mut coords, 1, true, "éééé"),
+        Ok(HostReply::Pending { .. })
+    ));
     assert_eq!(host.edge().read_text().as_deref(), Some("0123456789"));
     assert!(host.edge().spill_paths().is_empty());
     host.destroy(&mut door, &mut coords);
@@ -231,10 +274,14 @@ fn refused_png_keeps_no_spill(name: &str, seed_keep: bool) -> Result<(), String>
     refuse_every_png_reply(&mut door);
     let mut host = ClipboardNativeHost::new_real(dir.clone());
     host.seed_keep_refused_spill = seed_keep;
+    done(host.write_text(&mut door, &mut coords, 1, true, "previous"));
     let reply = host.write_sanitized_png_spill(&mut door, &mut coords, 1, true, png(b"r"), 9);
     let mut problems = Vec::new();
     if !matches!(reply, Err(DoorError::ProtocolViolation { .. })) {
         problems.push(format!("the door's refusal was not returned: {reply:?}"));
+    }
+    if host.edge().read_text().as_deref() != Some("previous") {
+        problems.push("the refused image replaced the current clipboard item".into());
     }
     let tracked = host.edge().spill_paths().len();
     let on_disk = std::fs::read_dir(&dir).map_or(0, |entries| entries.count());
@@ -343,7 +390,8 @@ fn queued_calls_wait_for_the_lease_and_run_when_woken() {
         vec![(a, Ok(Json::Null)), (b, Ok(json!("<b>b</b>")))],
         "the first completion wakes the second"
     );
-    assert_eq!(host.edge().read_text().as_deref(), Some("queued"));
+    assert_eq!(host.edge().read_text().as_deref(), Some("b"));
+    assert_eq!(host.edge().last_html(), Some("<b>b</b>"));
     assert_eq!(host.pending_count(), 0);
     assert!(
         next_call_acquires(&mut door, &mut coords),
@@ -352,24 +400,105 @@ fn queued_calls_wait_for_the_lease_and_run_when_woken() {
     host.destroy(&mut door, &mut coords);
 }
 
-/// Seed: completing a queued call before its lease (the old behaviour) leaves the
-/// lease granted to a call nobody completes, and the next call never acquires.
 #[test]
-fn seeded_completing_a_queued_call_early_deadlocks_the_pasteboard() {
+fn seeded_early_replies_leave_the_clipboard_write_queued_until_granted() {
     let mut coords = HostCoordinatorRegistry::default();
     let mut door = make_door(8, Target::Ios, Binding::Real, true);
     let mut host = ClipboardNativeHost::new_real(scratch("queued-seed"));
     let holder = hold_pasteboard(&mut door, &mut coords);
     let Ok(HostReply::Pending { request_id }) =
-        host.write_text(&mut door, &mut coords, 1, true, "early")
+        host.write_text(&mut door, &mut coords, 1, true, "ready")
     else {
         panic!("expected a pending call");
     };
-    door.deliver_reply(&mut coords, request_id, &Ok(Json::Null))
+    let trace = door.trace().len();
+    for reply in [Ok(Json::Null), Err("failed".into())] {
+        assert_eq!(
+            door.deliver_reply(&mut coords, request_id, &reply),
+            Err(DoorError::LeasePending { request_id })
+        );
+    }
+    assert_eq!(
+        door.complete_call(&mut coords, request_id, true),
+        Err(DoorError::LeasePending { request_id })
+    );
+    assert_eq!(door.trace().len(), trace);
+    assert_eq!(door.pending_call_count(), 2);
+    let woken = door
+        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
         .unwrap();
-    door.deliver_reply(&mut coords, holder, &Ok(Json::Null))
+    assert_eq!(
+        host.resume(&mut door, &mut coords, woken),
+        [(request_id, Ok(Json::Null))]
+    );
+    assert_eq!(host.edge().read_text().as_deref(), Some("ready"));
+    assert!(next_call_acquires(&mut door, &mut coords));
+}
+
+#[test]
+fn a_late_wake_cannot_overwrite_a_newer_copy() {
+    let mut coords = HostCoordinatorRegistry::default();
+    let mut door = make_door(8, Target::Ios, Binding::Real, true);
+    let mut host = ClipboardNativeHost::new_real(scratch("late-wake"));
+    let holder = hold_pasteboard(&mut door, &mut coords);
+    let Ok(HostReply::Pending { request_id }) =
+        host.write_text(&mut door, &mut coords, 1, true, "cancelled")
+    else {
+        panic!("expected the first copy to queue");
+    };
+    let Ok(HostReply::Pending { request_id: next }) =
+        host.write_text(&mut door, &mut coords, 1, true, "new")
+    else {
+        panic!("expected the second copy to queue");
+    };
+    let late = door
+        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
         .unwrap();
-    assert!(!next_call_acquires(&mut door, &mut coords));
+    let ready = door.cancel_call(&mut coords, request_id);
+    assert_eq!(
+        host.resume(&mut door, &mut coords, ready),
+        [(next, Ok(Json::Null))]
+    );
+    host.resume(&mut door, &mut coords, late.clone());
+    assert_eq!(host.edge().read_text().as_deref(), Some("new"));
+    assert_eq!(host.pending_count(), 0);
+    host.resume(&mut door, &mut coords, late);
+    assert!(host.take_unclaimed_wakes().is_empty());
+}
+
+#[test]
+fn a_replaced_generation_hands_the_pasteboard_to_the_current_copy() {
+    let mut coords = HostCoordinatorRegistry::default();
+    let mut door = make_door(9, Target::Ios, Binding::Real, true);
+    let mut host = ClipboardNativeHost::new_real(scratch("generation"));
+    let holder = hold_pasteboard(&mut door, &mut coords);
+    let Ok(HostReply::Pending { request_id: old }) =
+        host.write_html(&mut door, &mut coords, 1, true, "<b>old</b>")
+    else {
+        panic!("expected the old write to queue");
+    };
+    door.advance_generation();
+    let Ok(HostReply::Pending { request_id: new }) =
+        host.write_text(&mut door, &mut coords, 1, true, "current")
+    else {
+        panic!("expected the current write to queue");
+    };
+    let ready = door
+        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
+        .unwrap();
+    let wrong = vec![(new, ready[0].1)];
+    assert!(host.resume(&mut door, &mut coords, wrong).is_empty());
+    assert_eq!(host.pending_count(), 2);
+    assert_eq!(
+        host.resume(&mut door, &mut coords, ready),
+        [
+            (old, Err(DoorError::Cancelled { request_id: old })),
+            (new, Ok(Json::Null)),
+        ]
+    );
+    assert!(host.edge().last_html().is_none());
+    assert_eq!(host.edge().read_text().as_deref(), Some("current"));
+    assert_eq!(door.pending_call_count(), 0);
 }
 
 /// Two sessions spill into one directory; answers what went wrong, if anything.

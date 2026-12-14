@@ -83,7 +83,8 @@ fn steady(seed: Option<Fault>) -> u64 {
         if t as u64 == PERIOD + 1 {
             warm = calls();
         }
-        // As `player_input` and `player_push` are called, then `player_render`.
+        // Change gain on the audio thread with samples still in the queue.
+        p.set_master_volume([0, 350, 1000][t % 3]).unwrap();
         p.input.resize(bytes.len(), 0);
         p.input.copy_from_slice(bytes);
         assert_eq!(p.push(t as u64), 0, "{}", p.sentence());
@@ -97,7 +98,7 @@ fn steady(seed: Option<Fault>) -> u64 {
 }
 
 #[test]
-fn ten_steady_seconds_allocate_nothing() {
+fn ten_steady_seconds_with_volume_changes_allocate_nothing() {
     assert_eq!(steady(None), 0, "the audio thread allocates nothing");
 }
 

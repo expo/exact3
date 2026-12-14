@@ -227,7 +227,7 @@ impl Resume {
             if !child_style_ok(prev_style) {
                 return None;
             }
-            let prev_m = sides(prev_style.margin, Some(inner_w), calc).ok()?;
+            let prev_m = block_margins(prev_style, Some(inner_w), calc).ok()?;
             if prev_m.top < Z || prev_m.bottom < Z {
                 return None;
             }
@@ -267,7 +267,7 @@ impl Resume {
         let Some(inner_w) = metrics.inner(0) else {
             return ResumeStep::Abort;
         };
-        let Ok(last_m) = sides(last_style.margin, Some(inner_w), ctx.tree.calc_table()) else {
+        let Ok(last_m) = block_margins(last_style, Some(inner_w), ctx.tree.calc_table()) else {
             return ResumeStep::Abort;
         };
         let (last_h, last_end, last_sc) = ctx.arena.with(last.fragment, |f| {
@@ -355,7 +355,7 @@ impl Resuming for Resume {
         let Some(inner_w) = metrics.inner(0) else {
             return ResumeStep::Abort;
         };
-        let m = match sides(cs.margin, Some(inner_w), ctx.tree.calc_table()) {
+        let m = match block_margins(cs, Some(inner_w), ctx.tree.calc_table()) {
             Ok(m) => m,
             Err(e) => return ResumeStep::Error(e),
         };

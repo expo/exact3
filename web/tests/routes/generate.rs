@@ -478,49 +478,29 @@ pub fn programs() -> Vec<Case> {
     }
     out
 }
-const fn operations_classified(source: &[u8]) -> bool {
-    let mut i = 0;
-    while i + 7 < source.len() {
-        if source[i] == b'p'
-            && source[i + 1] == b'u'
-            && source[i + 2] == b'b'
-            && source[i + 3] == b' '
-            && source[i + 4] == b'f'
-            && source[i + 5] == b'n'
-            && source[i + 6] == b' '
-        {
-            let mut end = i + 7;
-            while end < source.len() && source[end] != b'(' && source[end] != b'<' {
+pub(super) const fn operations_classified(mut source: &[u8]) -> bool {
+    let mut top_level = true;
+    while let [first, rest @ ..] = source {
+        if let [b'p', b'u', b'b', b' ', b'f', b'n', b' ', name @ ..] = source {
+            let mut end = 0;
+            while end < name.len() && !matches!(name[end], b'(' | b'<') {
                 end += 1;
             }
-            // Names are bounded by punctuation so a new prefix cannot match a read.
-            // CheckedTable and TableWork helpers (`counts`, `new`, `observed`, `matches`,
-            // `matches_pattern`, `index_named`) prepare and inspect tables without adding transition verbs.
-            let known = b" launch( launch_rooted( root( stack( top( depth( params( open( push( replace( replace_entity( reset( back( dismiss( dismiss_group( select( go( validate_restored( counts( new( observed( matches( matches_pattern( index_named( ";
-            let mut k = 0;
-            let mut matched = false;
-            while k < known.len() {
-                let mut j = i + 7;
-                let mut n = k;
-                while j < end && n < known.len() && known[n] == source[j] {
-                    j += 1;
-                    n += 1;
-                }
-                if (k == 0 || known[k - 1] == b' ')
-                    && j == end
-                    && n < known.len()
-                    && known[n] == b'('
-                {
-                    matched = true;
-                    break;
-                }
-                k += 1;
-            }
-            if !matched {
+            let known = match name.split_at(end).0 {
+                b"root" | b"stack" | b"top" | b"depth" | b"params" | b"open" | b"push"
+                | b"replace" | b"replace_entity" | b"reset" | b"back" | b"dismiss"
+                | b"dismiss_group" | b"select" | b"go" | b"validate_restored" => true,
+                // Constructors and table inspection methods add no top-level operations.
+                b"launch" | b"launch_rooted" | b"counts" | b"new" | b"observed" | b"matches"
+                | b"matches_pattern" | b"index_named" => !top_level,
+                _ => false,
+            };
+            if !known || end == name.len() {
                 return false;
             }
         }
-        i += 1;
+        top_level = *first == b'\n';
+        source = rest;
     }
     true
 }
@@ -532,6 +512,13 @@ const _: () = assert!(
 fn seeded_operation_inventory_refuses_an_unused_verb() {
     assert!(operations_classified(b"pub fn push(table: Table) {}"));
     assert!(!operations_classified(b"pub fn teleport(table: Table) {}"));
+    assert!(operations_classified(b"    pub fn new() {}"));
+    assert!(!operations_classified(b"pub fn new() {}"));
+    assert!(!operations_classified(b"pub fn pus() {}"));
+    assert!(!operations_classified(b"pub fn push_more() {}"));
+    assert!(!operations_classified(
+        b"pub fn push() {} pub fn teleport<T>() {}"
+    ));
 }
 
 pub fn notes_cases() -> Vec<Case> {

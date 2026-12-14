@@ -84,6 +84,15 @@ struct Row {
 fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     source_revision(&root);
+    // Match the Contract CLI stack for deep plans, including debug builds.
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        let arg = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            "/STACK:8388608"
+        } else {
+            "-Wl,--stack,8388608"
+        };
+        println!("cargo:rustc-link-arg-bin=exact={arg}");
+    }
     let path = root.join("tables/operations.toml");
     println!("cargo:rerun-if-changed={}", path.display());
     let text = std::fs::read_to_string(&path).unwrap();
@@ -125,7 +134,14 @@ fn main() {
             row.verb,
             row.summary,
             row.description.trim(),
-            row.handler,
+            if std::env::var_os("CARGO_CFG_UNIX").is_none()
+                && (row.handler.starts_with("exact_session::cli::")
+                    || row.handler.starts_with("crate::ops::verify::"))
+            {
+                "crate::ops::session_unavailable"
+            } else {
+                &row.handler
+            },
             row.hosts,
             row.engine,
             row.host_optional,

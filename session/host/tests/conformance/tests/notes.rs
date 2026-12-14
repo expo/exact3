@@ -622,7 +622,6 @@ fn hourly_a_host_that_refuses_set_style_leaves_the_typed_round_trip_unreached() 
 }
 
 #[test]
-#[ignore = "scene role table lacks listitem; the collection journey cannot be presented"]
 fn the_interim_answers_scroll_and_clock_records() {
     let scratch = Scratch::new("inputs");
     let app = scratch.0.join("app");

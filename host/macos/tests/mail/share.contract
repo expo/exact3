@@ -1,0 +1,28 @@
+component App:
+  state rows = range(80)
+  state wide = false
+  action sendPicture(name: string):
+    share(title="山", text="Look 🏔", url="https://example.org/", files=[name])
+  action resize:
+    wide = true
+    share(title="Wide", files=["#hero"])
+  action invalid(name: string, file: string):
+    share(text="Partial", files=["#hero", name])
+    share(text="Partial", files=["#repeated"])
+    share(text="Partial", url="file:///unavailable.png")
+    share(text="Partial", url="relative")
+    share(text="Partial", files=[file])
+    share(text="After")
+  view:
+    column width="100%" height="100%":
+      image "assets/sender.png" id="hero" testId="hero" -exact-safe-area-extend="top start end" width=(wide ? 80 : 40) height=20
+      button press=sendPicture("#hero") testId="send":
+        text "Share"
+      button press=resize testId="resize":
+        text "Resize"
+      button press=invalid("#missing", "app:/absent.png") testId="invalid":
+        text "Refuse"
+      list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
+        for i in rows key=`r${i}`:
+          row height=40:
+            text `Message ${i}` id="repeated"

@@ -21,7 +21,6 @@ canvas_field_completion_reaches_change_beside_input = "On release and developmen
 timer_free_vector_and_image_list_link_clockless_runners = "Timer-free vector products without scroll reports select a clockless runner. The image list still awaits a clockless archive within the 50 archive cap."
 
 [navigation_scroll]
-finite_ids_reject_an_impossible_scroll_name = 'Reject navigationScroll="missing" when its sole scroller has id=(flag ? "body" : "results").'
 
 [secure_fields]
 resident_secure_observation_matrix = "Cross the existing UIKit text, screen, platform-node and replay draft checks with the Canvas input-only product and cancelled or stale field observations."
@@ -31,9 +30,7 @@ canvas_blur_after_reveal_uses_the_original_shown_revision = "Hold a secure Canva
 resident_revealed_held_capture_masks_texts_and_replay_drafts = "Run revealed_held_capture_masks_listener_replies for a revealed change-only draft and a live input-reader composition. Extend the captured text after Reveal and require both Texts and ReplayDrafts to withhold it while the editor still holds the capture."
 
 [native_readers]
-ordinary_uikit_field_delivers_authored_focus_and_blur = "The compiler and UIKit selection accept focus and blur handlers on an ordinary field, including in the image companion. Neither handler is delivered because the ordinary UIKit field delegate has no focus or blur producer."
 canvas_field_focus_delayed_past_retirement_or_rebuild = "Hold a Canvas field's begin or end editing callback and deliver it after its owner is retired, and after the session is disposed and rebuilt in the same slot. Require zero authored focus handler runs for the late callback and one for a current callback. A release reading saw zero runs and zero turns after retirement; the rebuilt-slot case needs a witness that asserts the node, revision, generation and construction it presents."
-canvas_return_survives_a_taken_text_publication = "Run canvas_return_survives_a_taken_text_publication with the native Canvas field events, with and without the image companion. Post text and Return at one shown stamp, run the text, take and acknowledge its semantic publication, then run Return and press the still-mounted button. Require B:101 after four turns. The queued Return drops at the old stamp. Awaits engine admission for the surviving mount."
 change_only_blur_seed_fails_at_delivery = "Replay turn-unrelated-draft on a fresh UIKit development publication with field-drops-change. Require A at activation, B in the editor with A in the app after typing and the unrelated turn, and B still in the editor with zero change deliveries after blur. The unseeded blur must deliver B once. The seeded editor replacement currently appends to its starting value before blur."
 caltrain_station_key_drives_the_authored_search_reader = "Open /stations, focus station-search, enter Palo and send ArrowDown with the platform keyboard. The search-hint label shows searching · last key ArrowDown after one accepted key turn."
 caltrain_station_hover_projects_the_authored_highlight = "Open /stations, search Palo, move the platform pointer onto station-paloalto and then outside the row. Its settled highlight appears and clears, with one enter and one leave turn."
@@ -42,8 +39,6 @@ a_product_with_no_secure_field_links_no_secure_capture = "Require Navigation to 
 native_field_policy_counts_entries = "Publish an engine with one field and 8 then 64 retained labels, with the field slot installed on its own and beside hover. Count entries at the start of the production field policy and require 1 per publication, and 0 with the slot absent. Seed calling the policy on the retained labels and refuse the extra entries. Report counts and time."
 
 [test_identifiers]
-native_back_uses_bound_control_identifier = 'In development and release, open a route with a visible UINavigationBar whose navigationBack names a control with testId. Activate app.navigationBars.buttons[id], then verify that rename and removal on the retained control update that same native Back button. Awaits the scene binding from the authored node to the native Back item.'
-native_tab_uses_authored_control_identifier = 'In development and release, activate app.tabBars.buttons[id] on a route tab whose authored control has testId. Rename and clear testId while that tab stays mounted and check that the previous identifier disappears and the untagged item selects the route. Awaits a native tab bar and the binding from its authored controls to its items.'
 ios_16_roleless_view_keeps_identifier_without_voiceover_container = 'On iOS 16, query a tagged roleless UIView by its accessibilityIdentifier and verify that a VoiceOver traversal adds neither a stop nor an empty-label container.'
 ios_16_viewless_tag_under_synthesized_control = 'On iOS 16, query a tagged viewless child under a synthesized accessibility control. Verify that the outside tree exposes the parent control by role and name and exposes no separate child with the authored identifier.'
 

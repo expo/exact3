@@ -29,15 +29,14 @@ impl SlotId {
     }
 }
 
-/// A directory of fixed pages. An entry is one pointer, and the directory holds entries up
-/// to the last page used, growing by doubling: 8 bytes for each 64 slots a column
-/// addresses, and at most as many again in reserve.
-pub(crate) struct Pages<T> {
-    pages: Vec<Option<Box<[T; PAGE_SIZE]>>>,
+/// Fixed pages keep rows in place. The directory grows by doubling up to
+/// the last page used, with one pointer per page for any row width.
+pub(crate) struct Pages<T, const WIDTH: usize = PAGE_SIZE> {
+    pages: Vec<Option<Box<[T; WIDTH]>>>,
     #[cfg(test)]
     pub(crate) refuse_page: bool,
 }
-impl<T> Default for Pages<T> {
+impl<T, const WIDTH: usize> Default for Pages<T, WIDTH> {
     fn default() -> Self {
         Self {
             pages: Vec::new(),
@@ -46,9 +45,9 @@ impl<T> Default for Pages<T> {
         }
     }
 }
-impl<T> Pages<T> {
+impl<T, const WIDTH: usize> Pages<T, WIDTH> {
     fn address(slot: u32) -> (usize, usize) {
-        (slot as usize / PAGE_SIZE, slot as usize % PAGE_SIZE)
+        (slot as usize / WIDTH, slot as usize % WIDTH)
     }
     pub fn get(&self, slot: u32) -> Option<&T> {
         let (p, i) = Self::address(slot);
@@ -64,7 +63,7 @@ impl<T> Pages<T> {
         (self.pages.iter().enumerate())
             .filter_map(|(p, page)| Some((p, page.as_ref()?)))
             .flat_map(|(p, rows)| {
-                (rows.iter().enumerate()).map(move |(i, r)| ((p * PAGE_SIZE + i) as u32, r))
+                (rows.iter().enumerate()).map(move |(i, r)| ((p * WIDTH + i) as u32, r))
             })
     }
     pub fn discard_page(&mut self, slot: u32) -> Result<(), CoreFault> {
@@ -75,10 +74,10 @@ impl<T> Pages<T> {
         Ok(())
     }
 }
-impl<T: Default> Pages<T> {
+impl<T: Default, const WIDTH: usize> Pages<T, WIDTH> {
     pub fn ensure(&mut self, slot: u32) -> Result<(), CoreFault> {
         let (p, _) = Self::address(slot);
-        if p >= PAGE_COUNT {
+        if slot >= SLOT_LIMIT {
             return Err(CoreFault::AllocationRefused);
         }
         // The directory grows to the pages used; a page keeps its address as it grows.
@@ -92,8 +91,8 @@ impl<T: Default> Pages<T> {
                 return Err(CoreFault::AllocationRefused);
             }
             let mut page = Vec::new();
-            page.try_reserve_exact(PAGE_SIZE)?;
-            page.resize_with(PAGE_SIZE, T::default);
+            page.try_reserve_exact(WIDTH)?;
+            page.resize_with(WIDTH, T::default);
             let page = page.into_boxed_slice().try_into();
             self.pages[p] = Some(page.map_err(|_| CoreFault::OutOfBounds)?);
         }

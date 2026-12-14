@@ -1,0 +1,12 @@
+component App
+  state count = 0
+  action add
+    count = count + 1
+  action clear
+    count = 0
+  view
+    column padding=16 gap=12
+      text "Visitors" font-size=24
+      text `Total: ${count}` testId="total"
+      button "Admit" testId="admit" press=add width="10rem" height=48
+      button "Reset" testId="reset" press=clear width="10rem" height=48

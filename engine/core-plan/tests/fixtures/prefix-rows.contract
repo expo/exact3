@@ -1,0 +1,11 @@
+component App:
+  state typed = ""
+  state codes = ["12", "21"]
+  action next:
+    typed = (typed == "" ? "1" : "2")
+  view:
+    column:
+      button "Next" press=next
+      for code in codes key=code:
+        view background-color=((typed != "" && code.startsWith(typed)) ? "light-dark(#fc8, #431)" : "light-dark(#fff, #222)"):
+          text code

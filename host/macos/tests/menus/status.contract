@@ -1,0 +1,73 @@
+component App:
+  state pinned = false
+  state muted = false
+  state show = true
+  state locked = false
+  state confirms = 0
+  state closes = 0
+  state warning = false
+  action warn:
+    warning = !warning
+  action reopen:
+    close("editor")
+    showModal("editor")
+  action flash:
+    showModal("editor")
+    close("editor")
+  action confirm:
+    confirms = confirms + 1
+  action closed:
+    closes = closes + 1
+  action putAway:
+    hideWindow()
+  action bringBack:
+    focus()
+  action pin:
+    pinned = !pinned
+  action mute:
+    muted = !muted
+  action toggle:
+    show = !show
+  action lock:
+    locked = !locked
+  view:
+    column width="100%" height="100%":
+      if show:
+        button press=pin -exact-menu="status" testId="pin" title="Toggle pin" disabled=locked:
+          text (pinned ? "Pinned" : "Pin")
+        button -exact-menu="status" testId="tray" popovertarget="tools" aria-label="Tools" disabled=locked:
+          image "symbol:sf/tray" font-size=15
+      column id="tools" popover="auto" role="menu" testId="tools":
+        button press=mute popovertarget="tools" popovertargetaction="hide" testId="mute" aria-checked=muted:
+          text (muted ? "Resume" : "Mute")
+        hr
+        button press=pin popovertarget="tools" popovertargetaction="hide" testId="favorite" disabled=muted:
+          text "Pin message"
+        button press=bringBack popovertarget="tools" popovertargetaction="hide":
+          text "Show window"
+      button press=putAway testId="hide":
+        text "Hide"
+      button press=toggle testId="toggle":
+        text "Show or hide"
+      button press=lock testId="lock":
+        text "Lock"
+      text((pinned ? "Yes" : "No"), testId="state")
+      text((muted ? "Muted" : "Live"), testId="sound")
+      button commandfor="review" command="show-modal" testId="review":
+        text "Review"
+      dialog id="review" role="alertdialog" aria-label="Confirm change?" close=closed testId="alert":
+        button commandfor="review" command="close" press=confirm disabled=locked:
+          text (show ? "Confirm" : "Publish")
+      text `${confirms}/${closes}` testId="counts"
+      button press=flash testId="flash":
+        text "Open then close"
+      button press=warn testId="warn":
+        text "Change presentation"
+      dialog id="editor" role=(warning ? "alertdialog" : "dialog") aria-label="Edit item" close=closed testId="editor":
+        button press=reopen testId="reopen":
+          text "Reopen"
+        button commandfor="editor" command="close":
+          text "Close"
+      column id="options" popover="auto" role=(warning ? "alertdialog" : "menu") testId="options":
+        button popovertarget="options" popovertargetaction="hide":
+          text "Hide"

@@ -1,8 +1,15 @@
-check = "bun test apps/plant-life/web/world-bridge.test.mjs"
+prepare = "bun install --frozen-lockfile"
+check = "bun test web/game/build.test.mjs apps/plant-life/web/world-bridge.test.mjs"
 
 gate = false
 hourly_seconds = 5
-paths = ["apps/plant-life/web", "apps/plant-life/app.contract", "apps/plant-life/app.json", "apps/plant-life/app.forma", "apps/plant-life/assets/icons", "web/src/world.rs", "web/src/world.js"]
+paths = [
+  "web/game", "game/web", "game/Cargo.toml", "package.json", "bun.lock",
+  "game/fixtures/plant-life-contract-web/page.mjs", "game/fixtures/vector-swarm-contract-web/page.mjs",
+  "apps/vector-swarm/web", "apps/vector-swarm/app.json",
+  "apps/plant-life/web", "apps/plant-life/app.contract", "apps/plant-life/app.json", "apps/plant-life/app.forma", "apps/plant-life/assets/icons",
+  "web/src/world.rs", "web/src/world.js",
+]
 
-reason = "Builds apps/plant-life/app.contract on exact-static-web with zero warnings and verifies the world bridge delivers embed.mjs publications into exactSurface and drains postMessage in FIFO order."
+reason = "Checks both game entry points, stages a third Contract HUD and verifies publication, post order and mount lifetimes with the compiled Plant Life UI."
 builds = "Builds the apps/plant-life static-web publication in a temporary directory and runs Bun unit tests."

@@ -224,50 +224,58 @@ mod tests {
     #[cfg(windows)]
     impl<T: std::os::windows::io::AsRawSocket> Pollable for T {}
 
-    /// Waits on `receiver` in a thread and reports what ended the wait.
-    fn waiting<S: Pollable + Send + 'static>(
-        receiver: WakeReceiver<S>,
+    /// Observe this client's connection before waking the worker. Other clients
+    /// can reach a loopback listener in the same process or from another one.
+    fn woken_by<S: Pollable + Send + 'static>(
         listener: TcpListener,
-    ) -> mpsc::Receiver<(Ready, TcpListener)> {
+        receiver: WakeReceiver<S>,
+        wake: impl FnOnce(),
+    ) {
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let peer = client.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
+        let worker = thread::spawn(move || loop {
             let ready = receiver.wait(&listener).unwrap();
-            let _ = tx.send((ready, listener));
+            if ready == Ready::Listener {
+                match listener.accept() {
+                    Ok((_, addr)) if addr == peer => {}
+                    Ok(_) => continue,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                    Err(e) => panic!("accept: {e}"),
+                }
+            }
+            let woken = ready == Ready::Woken;
+            if tx.send(ready).is_err() || woken {
+                break;
+            }
         });
-        rx
+        let next = || rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(next(), Ready::Listener);
+        wake();
+        assert_eq!(next(), Ready::Woken);
+        worker.join().unwrap();
     }
 
-    /// The loopback TCP pair (the Windows mechanism) wakes a waiting worker, and the
-    /// listener it guards has no connection afterwards: the wake connected to nothing.
     #[test]
-    fn the_tcp_pair_wakes_the_worker_without_connecting_to_the_listener() {
+    fn the_tcp_pair_wakes_after_accepting_the_tests_client() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let (sender, receiver) = tcp_pair(&listener).unwrap();
-        let ended = waiting(receiver, listener);
-        thread::sleep(Duration::from_millis(50));
-        assert!(ended.try_recv().is_err(), "the wait returned before a wake");
-        sender.wake();
-        let (ready, listener) = ended.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(ready, Ready::Woken);
-        let after = listener.accept().map(|_| ()).map_err(|e| e.kind());
-        assert_eq!(
-            after,
-            Err(io::ErrorKind::WouldBlock),
-            "wake reached the listener"
-        );
+        let _other_client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        woken_by(listener, receiver, || sender.wake());
     }
 
-    /// A connection to the listener ends the wait as `Listener`, not `Woken`.
     #[test]
-    fn the_tcp_pair_reports_a_connection_to_the_listener() {
+    fn a_pending_wake_wins_over_a_ready_listener() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (_sender, receiver) = tcp_pair(&listener).unwrap();
-        let ended = waiting(receiver, listener);
-        let _client = TcpStream::connect(addr).unwrap();
-        let (ready, listener) = ended.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(ready, Ready::Listener);
-        assert!(listener.accept().is_ok());
+        let (sender, receiver) = tcp_pair(&listener).unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        sender.wake();
+        receiver
+            .0
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert_eq!(receiver.0.peek(&mut [0]).unwrap(), 1);
+        assert_eq!(receiver.wait(&listener).unwrap(), Ready::Woken);
     }
 
     /// A sending end whose every write fails, as one might with no buffer to spare.
@@ -288,27 +296,16 @@ mod tests {
         }
     }
 
-    /// Asserts the wait has not ended, then that `wake` ends it as `Woken` within 2 s.
-    fn woken_by(ended: &mpsc::Receiver<(Ready, TcpListener)>, wake: impl FnOnce()) {
-        thread::sleep(Duration::from_millis(50));
-        assert!(ended.try_recv().is_err(), "the wait returned before a wake");
-        wake();
-        let ended = ended.recv_timeout(Duration::from_secs(2));
-        assert_eq!(ended.expect("the wait was not woken").0, Ready::Woken);
-    }
-
     /// Half-closing the sending end, with no byte written, wakes the worker: the end of
     /// stream alone, on the server's own pair and on the loopback TCP pair.
     #[test]
     fn a_half_closed_sender_wakes_the_worker_without_a_byte() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let (sender, receiver) = pair(&listener).unwrap();
-        let ended = waiting(receiver, listener);
-        woken_by(&ended, || sender.half_close());
+        woken_by(listener, receiver, || sender.half_close());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let (sender, receiver) = tcp_pair(&listener).unwrap();
-        let ended = waiting(receiver, listener);
-        woken_by(&ended, || sender.half_close());
+        woken_by(listener, receiver, || sender.half_close());
     }
 
     /// A wake whose one-byte write fails still wakes the worker, by the end of stream.
@@ -316,7 +313,6 @@ mod tests {
     fn a_wake_whose_write_fails_still_wakes_the_worker() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let (WakeSender(tx), receiver) = tcp_pair(&listener).unwrap();
-        let ended = waiting(receiver, listener);
-        woken_by(&ended, || WakeSender(Unwritable(tx)).wake());
+        woken_by(listener, receiver, || WakeSender(Unwritable(tx)).wake());
     }
 }

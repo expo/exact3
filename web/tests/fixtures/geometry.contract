@@ -1,0 +1,26 @@
+component App:
+  state wide = false
+  state shown = true
+  state size = ""
+  state bounds = ""
+  state samples = 0
+  action resized(w: number, h: number):
+    size = w.toString() + "x" + h.toString()
+    samples = samples + 1
+  action read:
+    bounds = frame("pane").width.toString() + "/" + measure("pane").height.toString()
+  action grow:
+    wide = true
+  action hide:
+    shown = false
+  view:
+    column:
+      button "Grow" press=grow
+      button "Read" press=read
+      button "Hide" press=hide
+      text size testId="size"
+      text bounds testId="bounds"
+      text samples.toString() testId="samples"
+      if shown:
+        column id="pane" resize=resized width=(wide ? 240 : 120) height=40 scale=0.5:
+          view height=(wide ? 96 : 80) min-height=(wide ? 96 : 80)

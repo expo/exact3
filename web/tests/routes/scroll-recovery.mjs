@@ -103,8 +103,8 @@ export function assertStackPublication(site, mode) {
   // The joined runtime checks that decoded fields belong to the record itself.
   // The development provenance digests the plan's encoding, which carries each style's row.
   const expected = {
-    dev: '7a5a44792a851a0ade728c4714f7809105d40488fe19f32b904f31aef79b156f',
-    release: '33c558f1ef46942111e9b351b98d262df38a026535ec52f17bae05fcbc717dff',
+    dev: '548ae72da62eb7512d9b2d0cbaf4c8c1217075706d47fa6525f964d36365523a',
+    release: '3f3e4c0f18203b9d2893a0a512d3afbf6db76b7215a09f839fea63d483f1dc7e',
   };
   const message = 'stack-only publication matches its recorded artifacts';
   const check = seed => assert.equal(stackDigest(site,mode,seed),expected[mode],message);
@@ -270,14 +270,18 @@ export async function mountedFinding(page, leg, {frame,toolbar,click,wait}) {
       assert.equal(await page.evaluate("matrix.shared===matrix.node('scroll')"),true,'both tabs use the same pane');
       assert.deepEqual(await pane(page),[0,0],'a shared pane resets for the incoming tab');
       break;
-    case 'cross-route-fragment':
+    case 'cross-route-fragment': {
+      const token = await page.evaluate('matrix.token');
       await pressLink(page,'cross-fragment');
       assert.equal(await wait(page,"location.pathname==='/other'&&location.hash==='#other-details'"),true,'the cross-route fragment is current');
       await frame(page);
+      assert.deepEqual(await page.evaluate('[matrix.token,matrix.calls,matrix.options]'),[token,[],[['push',false]]],
+        'one intercepted link keeps the document and needs no URL rewrite');
       assert.equal(await page.evaluate(`[...document.querySelectorAll('[id=other-details]')].some(node=>{
         const box=node.getBoundingClientRect();return !node.closest('[inert]')&&box.top>=0&&box.top<innerHeight
       })`),true,'the browser brings the cross-route fragment into view');
       break;
+    }
     case 'unreachable-window-pane-back': {
       await page.evaluate("matrix.extent=matrix.node('document-extent');scrollTo(0,900)");
       assert.equal(await page.evaluate('scrollY'),900,'the outgoing document reaches 900');

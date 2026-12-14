@@ -5,12 +5,7 @@ use super::*;
 use exact_game_core::data::{self, Replaced};
 use exact_game_render_core::Blend;
 
-pub(super) fn register(
-    a: &mut Attached<()>,
-    solids: &mut Solids,
-    r: &mut Registrar<'_>,
-    hooks: &mut &'static Hooks<()>,
-) {
+pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Registrar<'_>) {
     r.look::<ModelLook>();
     // A move can turn an owner's handedness, and with it the winding it is drawn in.
     r.poses();
@@ -24,7 +19,7 @@ pub(super) fn register(
     s.registered = true;
     let placeholder = encode(&Material::new([1.0, 0.0, 1.0]));
     assert_eq!(r.payload_record(&placeholder).index(), 1);
-    solids.shape_order.models(&mut s, r, hooks);
+    solids.shape_order.models(&mut s, r);
     for model in &mut s.models {
         model.geometry =
             Some(r.geometry_capacity(&LAYOUT, model.entry.size[0], model.entry.size[1] * 2));
@@ -337,7 +332,6 @@ pub(super) mod animated {
         a: &mut Attached<M>,
         solids: &mut Solids<M>,
         r: &mut Registrar<'_>,
-        _: &mut &'static Hooks<M>,
     ) {
         r.look::<ModelLook>();
         // A move can turn an owner's handedness, and with it the winding it is drawn in.

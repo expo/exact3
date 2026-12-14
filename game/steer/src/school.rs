@@ -365,10 +365,9 @@ fn school_impl(
 /// and accumulates, weights, and normalizes in `f64` before narrowing once at the end.
 ///
 /// # Cost
-/// Spread movers scale linearly with `movers.len()`. In a single crowded cell of `M` movers,
-/// `View::nearest_each` materializes all `M * M` `(request, occupant)` pairs before keeping `k`;
-/// bounding a crowded cell to its neighbours requires a spatial nearest query that keeps at most
-/// `k` candidates per request without materializing a cell's occupants for every request.
+/// In a single crowded cell, `M` movers can each visit all `M` occupants.
+/// `View::nearest_each` keeps at most the requested `k` picks per mover as
+/// it scans. Use [`school_each_buffered`] to reuse the lists between ticks.
 ///
 /// Refuses mismatched lengths, negative/non-finite weights or radii, missing mover `WorldPose`, or
 /// invalid poses on a mover or a neighbour retained after filtering and truncation.

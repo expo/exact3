@@ -11,7 +11,7 @@ use crate::{expr, LowerError, Lowerer};
 use contract_syntax::{Expr, Node, Span, Stmt};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_plan::asm::Asm;
-use exact_plan::Opcode;
+use exact_plan::{ActionsId, Opcode};
 use std::collections::BTreeSet;
 
 impl Lowerer<'_> {
@@ -32,6 +32,7 @@ impl Lowerer<'_> {
     /// after it; the block drops its locals before control leaves it.
     pub(crate) fn block(
         &mut self,
+        action: ActionsId,
         asm: &mut Asm,
         stmts: &[Stmt],
         scope: &Scope,
@@ -58,7 +59,7 @@ impl Lowerer<'_> {
                     continue;
                 }
             }
-            self.stmt(asm, stmt, &scope, locals)?;
+            self.stmt(action, asm, stmt, &scope, locals)?;
         }
         for _ in 0..bound {
             *locals -= 1;
@@ -67,8 +68,34 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    fn record_host_call(&mut self, action: ActionsId, asm: &Asm, span: Span) {
+        if let Some(commands) = self
+            .sites
+            .as_mut()
+            .and_then(|sites| sites.commands.as_mut())
+        {
+            commands.insert((action, asm.position() as usize), span);
+        }
+    }
+
+    fn emit_command(
+        &mut self,
+        asm: &mut Asm,
+        action: ActionsId,
+        name: &str,
+        argc: usize,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let argc = arguments(argc, span)?;
+        self.record_host_call(action, asm, span);
+        self.sets_locale |= name == "setLocale";
+        asm.command(self.b.str(name), argc);
+        Ok(())
+    }
+
     fn stmt(
         &mut self,
+        action: ActionsId,
         asm: &mut Asm,
         stmt: &Stmt,
         scope: &Scope,
@@ -120,20 +147,39 @@ impl Lowerer<'_> {
                 let m = self.mutations[self.mutation_names[target.as_str()]];
                 let source = self.b.str(source);
                 let count = args.len() + usize::from(activity);
+                self.record_host_call(action, asm, *span);
                 asm.send(m, source, arguments(count, *span)?);
             }
-            Stmt::Refresh { target, .. } => {
-                let r = self.resources[root
+            Stmt::Refresh { target, .. }
+            | Stmt::More { target, .. }
+            | Stmt::Retry { target, .. } => {
+                let index = root
                     .resources
                     .iter()
                     .position(|r| &r.name == target)
-                    .unwrap()];
-                asm.refresh(r);
+                    .unwrap();
+                let r = self.resources[index];
+                if matches!(stmt, Stmt::Retry { .. }) && root.resources[index].pages.is_none() {
+                    // Emit the ordinary if statement with an empty else arm.
+                    let done = asm.label();
+                    asm.failed_resource(r)
+                        .jump_if_false(done)
+                        .refresh(r)
+                        .jump(done)
+                        .place(done);
+                } else {
+                    let op = match stmt {
+                        Stmt::More { .. } => Opcode::MoreResource,
+                        Stmt::Retry { .. } => Opcode::RetryResource,
+                        _ => Opcode::Refresh,
+                    };
+                    asm.op(op, &[exact_plan::asm::Arg::Idx(r.0)]);
+                }
             }
             // A call (LLP 1089 D8): its callee's statements, its parameters'
             // `let`s first, as a block of their own, whose locals drop before
             // the next statement. No call opcode: the plan never sees one.
-            Stmt::Call { body, .. } => self.block(asm, body, scope, locals)?,
+            Stmt::Call { body, .. } => self.block(action, asm, body, scope, locals)?,
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
             // `name, sev, "a", x`, and `observeAttributes(Shape(a=x))` becomes `"a", x`.
@@ -145,7 +191,7 @@ impl Lowerer<'_> {
             {
                 self.origin_write(asm, args, *span, scope, *locals, false)?;
             }
-            Stmt::Command { name, args, .. }
+            Stmt::Command { name, args, span }
                 if name == "observe" || name == "observeAttributes" =>
             {
                 let (mut flat, record) = if name == "observe" {
@@ -168,9 +214,21 @@ impl Lowerer<'_> {
                 for arg in &flat {
                     expr::compile_or_none(self, asm, Some(arg), scope, locals)?;
                 }
-                let name = self.b.str(name);
-                let at = args.first().map(Expr::span).unwrap_or_default();
-                asm.command(name, arguments(flat.len(), at)?);
+                self.emit_command(asm, action, name, flat.len(), *span)?;
+            }
+            Stmt::Command { name, args, span } if name == "sendGameMessage" => {
+                let [surface, topic, payload] = args.as_slice() else {
+                    return crate::error::err(
+                        "lower-game-message",
+                        "name a surface, topic and payload",
+                        *span,
+                    );
+                };
+                expr::compile(self, asm, surface, scope, locals)?;
+                expr::compile(self, asm, topic, scope, locals)?;
+                let ty = expr::compile(self, asm, payload, scope, locals)?;
+                asm.number(f64::from(self.ty_id(&ty)?.0));
+                asm.command(self.b.str(name), 4);
             }
             Stmt::Command { name, args, span } => {
                 // Said beside the rest, not in their place: a design's own
@@ -200,8 +258,7 @@ impl Lowerer<'_> {
                         locals,
                     )?;
                 }
-                let name = self.b.str(name);
-                asm.command(name, arguments(args.len() + usize::from(iframe), *span)?);
+                self.emit_command(asm, action, name, args.len() + usize::from(iframe), *span)?;
             }
             Stmt::If {
                 cond,
@@ -213,10 +270,10 @@ impl Lowerer<'_> {
                 let els = asm.label();
                 let end = asm.label();
                 asm.jump_if_false(els);
-                self.block(asm, then, scope, locals)?;
+                self.block(action, asm, then, scope, locals)?;
                 asm.jump(end);
                 asm.place(els);
-                self.block(asm, otherwise, scope, locals)?;
+                self.block(action, asm, otherwise, scope, locals)?;
                 asm.place(end);
             }
             Stmt::Match {
@@ -241,13 +298,13 @@ impl Lowerer<'_> {
                     Ref::Local(u32::from(index)),
                     bound_ty,
                 )]);
-                self.block(asm, &some.1, &inner, locals)?;
+                self.block(action, asm, &some.1, &inner, locals)?;
                 *locals -= 1;
                 asm.drop_local();
                 asm.jump(end);
                 asm.place(is_none);
                 asm.simple(Opcode::Pop);
-                self.block(asm, none, scope, locals)?;
+                self.block(action, asm, none, scope, locals)?;
                 asm.place(end);
             }
             Stmt::MatchArms {
@@ -323,7 +380,7 @@ impl Lowerer<'_> {
                     if !bound_entries.is_empty() {
                         inner.push(bound_entries);
                     }
-                    self.block(asm, &arm.body, &inner, locals)?;
+                    self.block(action, asm, &arm.body, &inner, locals)?;
                     for _ in 0..bound_count {
                         *locals -= 1;
                         asm.drop_local();
@@ -487,7 +544,7 @@ fn uses_write_id(stmts: &[Stmt], site: Span, shapes: &Shapes) -> bool {
                     .iter()
                     .any(|arm| uses_write_id(&arm.body, site, shapes))
         }
-        Stmt::Refresh { .. } => false,
+        Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => false,
     })
 }
 

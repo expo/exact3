@@ -86,7 +86,13 @@ async function countWrites(control) {
         return property.set.call(this, value);
       }});
     });
+    const input = HTMLInputElement.prototype, replace = input.setRangeText;
+    input.setRangeText = function(...args) {
+      counts[this === own ? 'own' : 'unrelated']++;
+      return replace.apply(this, args);
+    };
     window.readWrites = () => {
+      input.setRangeText = replace;
       hooks.forEach(([prototype, name], index) => Object.defineProperty(prototype, name, saved[index]));
       delete window.readWrites;
       return counts;

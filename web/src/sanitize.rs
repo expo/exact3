@@ -60,7 +60,7 @@ pub fn image_runtime_js() -> String {
     let schemes = allowed_schemes_pattern(UrlSink::ImageSrc, &[]);
     let data = RASTER_DATA_IMAGE_PATTERN;
     format!(
-        r#"function $image(s){{if(typeof s!='string'||/\p{{Cc}}|^ *[/\\]{{2}}/u.test(s)||/^ *[^/?#\\:]*:/.test(s)&&!/^ *(?:(?:{schemes}):|{data})/i.test(s))throw Error('imageSource needs http, https or a relative browser URL; symbols need licensed web art');return s;}}"#
+        r#"function $image(s){{if(typeof s!='string'||/\p{{Cc}}|^ *[/\\]{{2}}/u.test(s)||/^ *[^/?#\\:]*:/.test(s)&&!/^ *(?:(?:{schemes}):|{data})/i.test(s))throw Error('imageSource needs http, https or a relative browser URL');return s;}}"#
     )
 }
 

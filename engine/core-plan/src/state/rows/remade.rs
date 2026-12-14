@@ -263,24 +263,20 @@ impl Rows {
         Ok(())
     }
 
-    /// The identities in order, after `patch`, of the occurrences of the region kept at
-    /// `path` inside the occurrence `identity`.
+    /// The region kept at `path` inside `identity` and the patch that applies to it.
     #[inline]
-    pub(crate) fn order_under<'a>(
+    pub(crate) fn kept_under<'a>(
         &'a self,
         patch: Option<&'a Patch>,
         identity: &str,
         path: &str,
-    ) -> Vec<&'a str> {
+    ) -> Option<(&'a Rows, Option<&'a Patch>)> {
         let fresh = patch.and_then(|p| p.kept.iter().find(|(id, _)| id == identity));
         let kept = match fresh {
             Some((_, kept)) => kept.as_ref(),
             None => self.at.get(identity).map(|&i| &self.kept[i]),
-        };
-        let at = kept.and_then(|k| Some((k, k.nested.iter().position(|n| n.rows.path == path)?)));
-        let Some((kept, k)) = at else {
-            return Vec::new();
-        };
+        }?;
+        let k = kept.nested.iter().position(|n| n.rows.path == path)?;
         let turned = patch.filter(|_| fresh.is_none()).and_then(|p| {
             let turned = p
                 .nested
@@ -288,7 +284,7 @@ impl Rows {
                 .find(|(id, at, _)| id == identity && *at == k);
             turned.map(|(_, _, patch)| patch)
         });
-        kept.nested[k].rows.identities(turned)
+        Some((&kept.nested[k].rows, turned))
     }
 
     /// Make the panels at `sites` by rendering again, after `patch`, the innermost kept

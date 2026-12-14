@@ -1,0 +1,9 @@
+component App:
+  state items: string[2] = ["shop", "news"]
+  action toggle:
+    items = (items.isEmpty() ? ["shop", "news"] : [])
+  view:
+    column:
+      view height=24 display=(first(items) == some("shop") ? "flex" : "none")
+      view height=36 display=(first(items) == none ? "flex" : "none")
+      button "Toggle" press=toggle testId="apply"

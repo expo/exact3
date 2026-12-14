@@ -69,6 +69,7 @@ export const expectations = {
   'raise-unwritten': /2D refusal keeps its sentence|draw beyond geometry keeps its sentence/,
   'receipt-twice': /failsThenSucceeds: (the page shows the refusal once|every reply says what the page shows)/,
   'sound-drop': /held: .*the buffer the worklet wrote \(\w+\), both channels of every frame, is what Mixer::render renders/,
+  'sound-master-stale': /volume: .*a muted resume leaked queued samples/,
   'sound-wait': /live: .*a gap: the quantum/,
   'sound-simulation': /once: .*(the keys the worklet started and dropped are the delivery ledger's|no cue is repeated)/,
   'sound-fast': /stall: .*(the output does not stop|the late counter rises)/,

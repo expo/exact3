@@ -144,10 +144,8 @@ fn first_revision_held(plan: &std::rc::Rc<exact_plan::Plan>, n: usize) -> usize 
     held
 }
 
-/// What the core holds through its first revision is what its rows use (LLP 1190 C1): a
-/// slot column's page directory grows to the pages it addresses, so one row holds no
-/// directory for the session's limit. A directory of all 1,024 pages reserved at a column's
-/// first row is 8,192 bytes a column, and one such column is over the one-row bound.
+/// A column's directory grows to the last page it addresses (LLP 1190 C1).
+/// Reserving all 1,024 pointers for one column would exceed the one-row limit.
 #[test]
 fn the_first_revision_holds_what_its_rows_use() {
     // The lock is taken first and released last, so the plan is freed under it.
@@ -160,15 +158,10 @@ fn the_first_revision_holds_what_its_rows_use() {
     assert!(one <= FIRST_REVISION_ONE_ROW, "{one} bytes at one row");
     assert!(a_row <= FIRST_REVISION_A_ROW, "{a_row} bytes a row");
 }
-/// The bytes held through the first revision of one row, at most: 240,092 read in a
-/// release build and 241,024 in a development build. Each column reserving its whole
-/// directory read 714,860. The pool a row's style is an entry of is 4,757 of them in a
-/// release build: its first page of 64 entries, a page of layout rows each 8 bytes larger
-/// and the list of the styles last shared. One column's directory reserved whole, 8,192
-/// bytes, is still over the bound in either build.
-const FIRST_REVISION_ONE_ROW: usize = 244_000;
-/// The bytes a row adds to the first revision, at most: 8,077 read in a release build
-/// and 8,309 in a development build, 16 of them its two boxes' style handles.
+/// The first revision holds 148,656 bytes in release and 149,536 in
+/// development on arm64 macOS. Leave less than one full directory spare.
+const FIRST_REVISION_ONE_ROW: usize = 155_000;
+/// Each additional row costs 8,003 bytes in release and 8,153 in development.
 const FIRST_REVISION_A_ROW: usize = 8_316;
 
 /// The bytes this thread holds: what the session it drives holds, above a floor read

@@ -1,0 +1,32 @@
+type Region = {
+  width: number,
+  prefersColorScheme: string,
+}
+type LocalClock = {
+  utcOffset: number,
+  epochAtZero: number,
+}
+component App:
+  resource place = exactTime()
+  resource wall = exactTime() as shape LocalClock
+  resource windowSize = exactViewport() as shape Region
+  state elapsed = 0
+  action sample:
+    elapsed = performanceNow()
+  action refreshWall:
+    refresh wall
+  view:
+    column:
+      text `${wall.epochAtZero}` testId="epoch"
+      text `${place.epochAtZero}` testId="also"
+      text `${wall.utcOffset}` testId="offset"
+      text windowSize.prefersColorScheme testId="scheme"
+      text place.locale testId="locale"
+      text place.formatLocale testId="format"
+      text place.resolvedLocale testId="resolved"
+      text place.timeZone testId="zone"
+      text `${place.seed}` testId="seed"
+      text `${windowSize.width}` testId="width"
+      text `${elapsed}` testId="elapsed"
+      button "Sample" press=sample
+      button "Refresh" press=refreshWall

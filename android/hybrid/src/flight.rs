@@ -68,6 +68,8 @@ impl Session {
     pub(crate) fn invalidate_encoder_caches(&mut self) {
         self.sent_nodes.clear();
         self.sent_children.clear();
+        self.sent_inert.clear();
+        self.sent_entry_nodes.clear();
         self.cover_roots.clear();
         self.prev_quiet.clear();
         self.gesture_nodes.clear();
@@ -78,8 +80,16 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
+        #[cfg(exact_vectors)]
+        self.live_vectors.clear();
+        #[cfg(all(exact_native, exact_transforms))]
+        self.live_transforms.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
+        #[cfg(all(exact_native, exact_scene_admission))]
+        self.sent_scopes.clear();
+        #[cfg(exact_dynamic_colours)]
+        self.dynamic_colours.clear_accent_text();
     }
 
     /// Acknowledge the currently in-flight delta once Kotlin has applied it on the UI thread (`LLP 1247.000` D1).
@@ -193,6 +203,29 @@ impl Session {
             for _attempt in 0..2 {
                 match self.engine.take_revision() {
                     Ok(Some(rev)) => {
+                        #[cfg(not(exact_dynamic_colours))]
+                        {
+                            #[cfg(not(exact_no_scene_colours))]
+                            let has_colour_roles = !rev.colour_roles.is_empty();
+                            #[cfg(exact_no_scene_colours)]
+                            let has_colour_roles = false;
+                            #[cfg(exact_canvas_images)]
+                            let has_symbol_ink = rev.imagery.iter().any(|s| s.symbol_ink != 0);
+                            #[cfg(not(exact_canvas_images))]
+                            let has_symbol_ink = false;
+                            if has_colour_roles || has_symbol_ink {
+                                self.error =
+                                    "scene emitted colour roles without --cfg exact_dynamic_colours"
+                                        .into();
+                                let ack = Acknowledgement::new(
+                                    rev.header.session,
+                                    rev.header.revision,
+                                    rev.header.generation,
+                                );
+                                let _ = self.engine.refuse(ack);
+                                return None;
+                            }
+                        }
                         if let Err(err) = self.snapshot.apply(&rev) {
                             self.error = err;
                             let ack = Acknowledgement::new(
@@ -204,6 +237,36 @@ impl Session {
                             self.invalidate_encoder_caches();
                             self.need_whole_delta = true;
                             continue;
+                        }
+                        #[cfg(any(exact_back_fence, not(target_os = "android")))]
+                        if !self.snapshot.entries().is_empty() {
+                            self.snapshot_back_top = self.engine.back_top_visit();
+                            self.snapshot_back_popped = self.engine.back_popped_visits();
+                            self.snapshot_col_rects = self.column_rects();
+                            #[cfg(not(exact_native))]
+                            {
+                                self.snapshot_selected_orders = self.engine.selected_tab_orders();
+                            }
+                            #[cfg(exact_native)]
+                            {
+                                self.snapshot_back_guarded = self.engine.back_top_is_guarded();
+                            }
+                        } else {
+                            self.snapshot_back_top = None;
+                            self.snapshot_back_popped.clear();
+                            self.snapshot_col_rects.clear();
+                            #[cfg(not(exact_native))]
+                            {
+                                self.snapshot_selected_orders = None;
+                            }
+                            #[cfg(exact_native)]
+                            {
+                                self.snapshot_back_guarded = false;
+                            }
+                        }
+                        #[cfg(all(exact_native, exact_hrefs))]
+                        {
+                            self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
                         }
                         chosen = Some(rev);
                         break;

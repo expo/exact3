@@ -117,6 +117,38 @@ pub struct Baselines {
     pub first: Option<LayoutUnit>,
     pub last: Option<LayoutUnit>,
 }
+impl Baselines {
+    /// A missing last baseline falls back to the first line.
+    pub fn for_alignment(self, last: bool) -> Option<LayoutUnit> {
+        if last {
+            self.last.or(self.first)
+        } else {
+            self.first
+        }
+    }
+
+    /// Horizontal self-alignment baseline measured from the physical top.
+    /// CSS Align 3 §9.1 synthesizes a missing or perpendicular baseline
+    /// from the border box using the container's dominant baseline.
+    pub fn horizontal(
+        self,
+        container: WritingMode,
+        item: WritingMode,
+        height: LayoutUnit,
+        last: bool,
+    ) -> LayoutUnit {
+        if !item.is_vertical() {
+            if let Some(offset) = self.for_alignment(last) {
+                return offset;
+            }
+        }
+        if container.is_vertical() {
+            LayoutUnit::from_raw(height.raw() / 2)
+        } else {
+            height
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct OutOfFlow {
     pub node: NodeKey,

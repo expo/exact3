@@ -9,7 +9,11 @@ use std::path::{Component, Path, Prefix};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::*;
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Security::*;
 use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::System::SystemServices::{
+    FILE_PERSISTENT_ACLS, SECURITY_DESCRIPTOR_REVISION,
+};
 use windows_sys::Win32::System::IO::{IO_STATUS_BLOCK, OVERLAPPED};
 
 pub fn refuse(message: impl Into<String>) -> io::Error {
@@ -56,13 +60,14 @@ fn name(value: &str) -> io::Result<Vec<u16>> {
     }
     Ok(encoded)
 }
-fn validate(file: &File) -> io::Result<()> {
-    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+fn validate(file: &File) -> io::Result<std::fs::Metadata> {
+    let metadata = file.metadata()?;
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(refuse(
             "static app files cannot be symlinks or reparse points; root must be a real directory",
         ));
     }
-    Ok(())
+    Ok(metadata)
 }
 fn open(
     parent: &File,
@@ -71,7 +76,7 @@ fn open(
     disposition: u32,
     directory: bool,
 ) -> io::Result<File> {
-    open_encoded(parent, name(leaf)?, access, disposition, directory)
+    open_encoded(parent, name(leaf)?, access, disposition, directory, None)
 }
 fn open_encoded(
     parent: &File,
@@ -79,6 +84,7 @@ fn open_encoded(
     access: u32,
     disposition: u32,
     directory: bool,
+    security: Option<&mut SECURITY_DESCRIPTOR>,
 ) -> io::Result<File> {
     let mut unicode = UNICODE_STRING {
         Length: (encoded.len() * 2) as u16,
@@ -90,6 +96,7 @@ fn open_encoded(
         RootDirectory: parent.as_raw_handle(),
         ObjectName: &mut unicode,
         Attributes: OBJ_CASE_INSENSITIVE,
+        SecurityDescriptor: security.map_or(std::ptr::null_mut(), |s| std::ptr::from_mut(s).cast()),
         ..Default::default()
     };
     let mut handle = std::ptr::null_mut();
@@ -117,6 +124,21 @@ fn open_encoded(
     let file = unsafe { File::from_raw_handle(handle) };
     validate(&file)?;
     Ok(file)
+}
+/// Read the identity and attributes of the same file or directory.
+pub fn metadata_with_identity(
+    path: &Path,
+    follow: bool,
+) -> io::Result<(std::fs::Metadata, (u64, u64))> {
+    let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
+    if !follow {
+        flags |= FILE_FLAG_OPEN_REPARSE_POINT;
+    }
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(flags)
+        .open(path)?;
+    Ok((file.metadata()?, identity(&file)?))
 }
 pub fn identity(file: &File) -> io::Result<(u64, u64)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -151,8 +173,118 @@ pub fn lock_exclusive(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// Validate the entire spelling before looking up a possibly missing component.
+/// Only a missing name can mean that an optional toolchain record is absent.
+pub fn open_confined(root: &File, relative: &Path) -> io::Result<File> {
+    if !validate(root)?.is_dir() {
+        return Err(refuse("expected a directory handle"));
+    }
+    let path = relative
+        .to_str()
+        .ok_or_else(|| refuse("non-Unicode path"))?;
+    let (parent, leaf) =
+        Directory(root.try_clone()?).into_parent(&path.replace('\\', "/"), false)?;
+    parent.file(&leaf, libc::O_RDONLY)
+}
+
 pub struct Directory(pub File);
 impl Directory {
+    /// A directory cannot itself be byte-locked. Its named data stream
+    /// shares the directory identity and leaves no child behind on rollback.
+    pub fn lock_stream(&self) -> io::Result<File> {
+        let file = open_encoded(
+            &self.0,
+            ":exact-cache.lock".encode_utf16().collect(),
+            FILE_READ_DATA | FILE_WRITE_DATA,
+            FILE_OPEN_IF,
+            false,
+            None,
+        )?;
+        if identity(&file)? != identity(&self.0)? {
+            return Err(refuse("lock stream must belong to the cache directory"));
+        }
+        Ok(file)
+    }
+
+    pub fn private_child(&self, leaf: &str) -> io::Result<Self> {
+        self.private(leaf, true).map(Self)
+    }
+
+    pub fn private_file(&self, leaf: &str) -> io::Result<File> {
+        self.private(leaf, false)
+    }
+
+    fn private(&self, leaf: &str, directory: bool) -> io::Result<File> {
+        let mut flags = 0;
+        let null = std::ptr::null_mut();
+        // SAFETY: only the flags output is requested and the handle remains live.
+        if unsafe {
+            GetVolumeInformationByHandleW(
+                self.0.as_raw_handle(),
+                null,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut flags,
+                null,
+                0,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if flags & FILE_PERSISTENT_ACLS == 0 {
+            return Err(refuse(
+                "private files require persistent access control lists",
+            ));
+        }
+        let mut user = [0u64; 16];
+        let mut acl = [0u64; 16];
+        let mut length = 0;
+        // SAFETY: -4 is GetCurrentProcessToken(). The aligned buffers each
+        // fit the respective header and a maximum-size SID. Both outlive
+        // the synchronous create, including the pointers in the descriptor.
+        let mut security = unsafe {
+            if GetTokenInformation(
+                -4isize as HANDLE,
+                TokenUser,
+                user.as_mut_ptr().cast(),
+                size_of_val(&user) as u32,
+                &mut length,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let sid = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+            let dacl = acl.as_mut_ptr().cast();
+            if InitializeAcl(dacl, size_of_val(&acl) as u32, ACL_REVISION) == 0
+                || AddAccessAllowedAce(dacl, ACL_REVISION, FILE_ALL_ACCESS, sid) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            SECURITY_DESCRIPTOR {
+                Revision: SECURITY_DESCRIPTOR_REVISION as u8,
+                Owner: sid,
+                Control: SE_DACL_PRESENT | SE_DACL_PROTECTED,
+                Dacl: dacl,
+                ..Default::default()
+            }
+        };
+        let access = if directory {
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE
+        } else {
+            FILE_WRITE_DATA
+        };
+        open_encoded(
+            &self.0,
+            name(leaf)?,
+            access,
+            FILE_CREATE,
+            directory,
+            Some(&mut security),
+        )
+    }
+
     pub fn root(path: &str, create: bool) -> io::Result<Self> {
         let mut parts = Path::new(path).components();
         let drive = match parts.next() {
@@ -198,15 +330,17 @@ impl Directory {
         .map(Self)
     }
     pub fn parent(&self, relative: &str, create: bool) -> io::Result<(Self, String)> {
+        Self(self.0.try_clone()?).into_parent(relative, create)
+    }
+    fn into_parent(mut self, relative: &str, create: bool) -> io::Result<(Self, String)> {
         let parts: Vec<_> = relative.split('/').collect();
         for part in &parts {
             name(part)?;
         }
-        let mut dir = Self(self.0.try_clone()?);
         for part in &parts[..parts.len() - 1] {
-            dir = dir.child(part, create)?;
+            self = self.child(part, create)?;
         }
-        Ok((dir, parts.last().unwrap().to_string()))
+        Ok((self, parts.last().unwrap().to_string()))
     }
     pub fn file(&self, leaf: &str, flags: i32) -> io::Result<File> {
         let mut access = 0;
@@ -251,12 +385,38 @@ impl Directory {
     }
     pub fn kind(&self, leaf: &str) -> io::Result<Kind> {
         let file = open(&self.0, leaf, FILE_READ_ATTRIBUTES, FILE_OPEN, false)?;
+        Self::file_kind(&file)
+    }
+    /// Returns the kind, last write and status change from one retained handle.
+    /// Both times count 100 ns ticks since the Windows epoch.
+    pub fn kind_with_times(&self, leaf: &str) -> io::Result<(Kind, i64, i64)> {
+        let file = open(&self.0, leaf, FILE_READ_ATTRIBUTES, FILE_OPEN, false)?;
+        let mut basic = FILE_BASIC_INFO::default();
+        // SAFETY: the handle stays live and the output matches FileBasicInfo.
+        if unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileBasicInfo,
+                std::ptr::from_mut(&mut basic).cast(),
+                size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            Self::file_kind(&file)?,
+            basic.LastWriteTime,
+            basic.ChangeTime,
+        ))
+    }
+    fn file_kind(file: &File) -> io::Result<Kind> {
         let info = file.metadata()?;
         Ok(Kind {
             directory: info.is_dir(),
             regular: info.is_file(),
             len: info.len(),
-            identity: identity(&file)?,
+            identity: identity(file)?,
         })
     }
     pub fn names(&self) -> io::Result<Vec<String>> {
@@ -269,7 +429,14 @@ impl Directory {
     pub fn names_bounded(&self, limit: usize) -> io::Result<(Vec<String>, bool)> {
         // An empty NT relative name reopens the owned object, creating an
         // independent enumeration cursor without looking up its old pathname.
-        let cursor = open_encoded(&self.0, Vec::new(), FILE_LIST_DIRECTORY, FILE_OPEN, true)?;
+        let cursor = open_encoded(
+            &self.0,
+            Vec::new(),
+            FILE_LIST_DIRECTORY,
+            FILE_OPEN,
+            true,
+            None,
+        )?;
         let mut storage = vec![0u64; 8192];
         let mut names = Vec::new();
         let mut truncated = false;

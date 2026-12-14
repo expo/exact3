@@ -1,0 +1,33 @@
+routes nav:
+  home "/" render=build
+  nested "/settings/editor" render=build
+
+component App:
+  state shown = false
+  state ids = ["a", "b"]
+  state count = 0
+  state last = ""
+  action flip:
+    shown = !shown
+  action swap:
+    ids = ["b", "a"]
+  action replaceRow:
+    ids = ["c", "a"]
+  action hit(id: string):
+    last = id
+    count = count + 1
+  view:
+    column:
+      button "Toggle" press=flip
+      button "Swap" press=swap
+      button "Replace" press=replaceRow
+      text count.toString() testId="count"
+      text last testId="last"
+      view gesture="tap(taps=2)" dblclick=hit("always") width=100 height=40 testId="always":
+        text "Always"
+      if shown:
+        view gesture="tap(taps=2)" dblclick=hit("later") width=100 height=40 testId="later":
+          text "Later"
+      for item in ids key=item:
+        view gesture="tap(taps=2)" dblclick=hit(item) width=100 height=40 testId=item:
+          text item

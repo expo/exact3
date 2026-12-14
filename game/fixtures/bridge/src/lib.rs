@@ -84,31 +84,22 @@ impl Game for CounterGame {
             let mut counter = w.resource_mut::<Counter>();
             counter.moves = counter.moves.wrapping_add(1);
         }
-        for message in input.messages().iter().filter(|m| m.topic == "add") {
-            let Ok(delta) = message.value::<Delta>() else {
-                continue;
+        for message in input.messages() {
+            let delta = match message.topic.as_str() {
+                "add" => message.value::<Delta>().ok(),
+                "commands" => message.value::<String>().ok().and_then(|text| {
+                    Some(Delta {
+                        amount: text.strip_prefix("add ")?.parse().ok()?,
+                    })
+                }),
+                _ => None,
             };
-            let mut counter = w.resource_mut::<Counter>();
-            counter.count = counter.count.wrapping_add(delta.amount);
-            drop(counter);
-            w.emit("added", delta);
-        }
-        for text in input
-            .messages()
-            .iter()
-            .filter(|m| m.topic == "commands")
-            .filter_map(|m| m.value::<String>().ok())
-        {
-            let Some(amount) = text
-                .strip_prefix("add ")
-                .and_then(|n| n.parse::<i32>().ok())
-            else {
-                continue;
-            };
-            let mut counter = w.resource_mut::<Counter>();
-            counter.count = counter.count.wrapping_add(amount);
-            drop(counter);
-            w.emit("added", Delta { amount });
+            if let Some(delta) = delta {
+                let mut counter = w.resource_mut::<Counter>();
+                counter.count = counter.count.wrapping_add(delta.amount);
+                drop(counter);
+                w.emit("added", delta);
+            }
         }
     }
     fn present(w: &Read, p: &mut Present, _: &Settings) {

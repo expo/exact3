@@ -289,6 +289,7 @@ fn encode_into(
     frame.commands.put(out);
     (frame.bytes.len() as u64).put(out);
     let headers = out.len();
+    out.reserve(frame.bytes.len() + size_of::<u64>());
     out.extend_from_slice(&frame.bytes);
     let checked = if live { headers } else { out.len() };
     #[cfg(all(test, debug_assertions))]
@@ -421,6 +422,29 @@ mod live_tests {
         let mut out = vec![];
         frame.encode_live(&mut out);
         out
+    }
+
+    #[test]
+    fn seeded_late_checksum_grows_a_large_frame() {
+        let frame = Frame {
+            commands: vec![Command::EndRenderPass],
+            bytes: vec![7; 64 * 1024 + 37],
+        };
+        let mut live = local(&frame);
+        let recorded = encode(&frame);
+        for wire in [&live, &recorded] {
+            // Reproduce filling the allocation with the arena, then adding the checksum.
+            let (body, footer) = wire.split_at(wire.len() - size_of::<u64>());
+            let mut late = body.to_vec();
+            late.extend_from_slice(footer);
+            assert_eq!(&late, wire);
+            assert!(wire.capacity() < late.capacity(), "checksum grew the frame");
+        }
+        assert_eq!(decode(&recorded).unwrap(), frame);
+        let allocation = (live.as_ptr(), live.capacity());
+        frame.encode_live(&mut live);
+        assert_eq!((live.as_ptr(), live.capacity()), allocation);
+        assert_eq!(Frame::decode_live(&live).unwrap(), frame);
     }
 
     fn ranges(command: &mut Command) -> Vec<&mut ByteRange> {

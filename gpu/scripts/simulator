@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the GPU workspace's Metal tests and the painter's parity checks inside an
+# Runs the wgpu startup, Metal and painter parity tests inside an
 # iOS Simulator. It builds them for aarch64-apple-ios-sim, makes and boots a
 # device of its own on the newest runtime that can make one, runs each test
 # executable there through `simctl spawn`, and deletes the device. The bake

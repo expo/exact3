@@ -20,3 +20,6 @@ path = "tests/malformed.rs"
 name = "replay_wasm"
 crate-type = ["cdylib"]
 test = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)'] }

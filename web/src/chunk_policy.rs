@@ -87,6 +87,7 @@ pub(crate) fn policies(
     files: &BTreeMap<String, Vec<u8>>,
     map: &ImportMap,
     verified_template_modules: bool,
+    links_wasm: bool,
 ) -> Result<serde_json::Value, String> {
     let mut policies = serde_json::Map::new();
     for file in documents {
@@ -111,7 +112,10 @@ pub(crate) fn policies(
         let digests: Vec<_> = digests.iter().map(String::as_str).collect();
         let policy = document_csp(
             &digests,
-            ChunkCapabilities::default(),
+            ChunkCapabilities {
+                links_wasm,
+                ..Default::default()
+            },
             verified_template_modules,
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;

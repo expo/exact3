@@ -35,6 +35,10 @@ impl HostPublication {
         }
         self.recovery.is_some()
     }
+    /// The last publication the host confirmed, even while the next is in flight.
+    pub fn acknowledged_revision(&self) -> u64 {
+        self.acknowledged
+    }
     pub fn in_flight(&self) -> bool {
         self.flight.is_some()
     }

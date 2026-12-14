@@ -1,0 +1,8 @@
+component App:
+  state rows = range(80)
+  view:
+    view display="block" width="100%":
+      list virtualized=true listStyle="none" width="100%" height=200 estimated-item-height=40 testId="list":
+        for i in rows key=i:
+          view width="100%" padding-top="0%" testId=`row-${i}`:
+            view height=40 padding-bottom="0%"

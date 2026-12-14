@@ -1,0 +1,16 @@
+check = """
+set -e
+src=game/session/examples/appkit
+out=game/target/debug/examples
+cargo build -j 4 --manifest-path game/Cargo.toml -p exact-game-session --example appkit_sessions --target-dir game/target
+swiftc -swift-version 6 -parse-as-library -import-objc-header "$src/Scenes.h" "$src/GameWindow.swift" "$src/Run.swift" "$out/libappkit_sessions.a" -o "$out/scene-window"
+swiftc -swift-version 6 -parse-as-library -import-objc-header "$src/Scenes.h" "$src/GameWindow.swift" "$src/tests/Check.swift" "$out/libappkit_sessions.a" -o "$out/check-sessions"
+"$out/check-sessions" --live-display
+"""
+builds = "Cargo builds the example’s static library and Swift links its window and AppKit check."
+exclusive = ["build-directory"]
+gate = false
+platform = "macos"
+requires = ['''if ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes'; then echo 'unlock the display to receive view display-link callbacks'; exit 1; fi''']
+paths = ["game/session", "game/core", "game/input", "game/render-core"]
+reason = "AppKit routes input through a real window, switches sessions, and draws from a display link after reopening."

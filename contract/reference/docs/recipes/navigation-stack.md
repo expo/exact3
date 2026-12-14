@@ -2,8 +2,9 @@
 
 Keyed screens go directly in the app's first element (navigation root) or its linked tabpanels.
 
-A route's first `header` with one heading is its bar (large at `aria-level=1`,
-inline at 2). `navigationBack="close"` names a control's `id`, not its action:
+A `header` with one heading becomes the route's bar when it comes first
+(large at `aria-level=1`, inline at 2). A `head` can precede it. Its document
+title can differ from the bar heading. `navigationBack="close"` names a control's `id`, not its action:
 `button id="close" press=back`. A missing literal id warns
 (`lower-navigation-back-id`); a control only on another route cannot handle Back.
 

@@ -236,15 +236,33 @@ fn seeded_clock_cost_refuses_growth() {
     assert!(std::panic::catch_unwind(|| check_clock_cost(&noise, 0)).is_err());
 }
 #[test]
+fn frame_task_publishes_with_the_display_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(fixture().join("app.json"), dir.path().join("app.json")).unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        include_str!("clock-frame.contract"),
+    )
+    .unwrap();
+    let out = dir.path().join("site");
+    let result = exact_static_web::build(&exact_static_web::Build {
+        app: dir.path().into(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(html.contains("requestAnimationFrame"));
+}
+
+#[test]
 fn clock_uncovered_kinds_are_named_refusals() {
     let source = std::fs::read_to_string(fixture().join("app.contract")).unwrap();
-    for (declaration, expected) in [
-        ("every(frame, submit)", "an animation clock"),
-        (
-            "after(300, submit, wait=frame)",
-            "a timer with a wait policy",
-        ),
-    ] {
+    for (declaration, expected) in [(
+        "after(300, submit, wait=frame)",
+        "a timer with a wait policy",
+    )] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("app.json"),

@@ -273,6 +273,57 @@ open class ExactModule {
   open func destroy() {}
 }
 
+// UIKit looks through an explicit automation list in order. A full-size
+// native subtree listed first can hide the button the window actually hits.
+@MainActor
+func nativeViewAutomation(_ publisher: UIView, _ elements: [Any], candidates: [Any]) -> [Any] {
+  guard let window = publisher.window else { return elements }
+  let native = candidates.compactMap { $0 as? SceneNativeViewContainer }
+  guard !native.isEmpty else { return elements }
+  // UIKit may traverse either the surface or the button through an identified
+  // group. Keep one path to each and preserve the order of all surface groups.
+  let exposed = Set(elements.compactMap { ($0 as? UIView).map(ObjectIdentifier.init) })
+  func entry(for view: UIView) -> UIView? {
+    var current: UIView? = view
+    while let node = current, !exposed.contains(ObjectIdentifier(node)) {
+      current = node.superview
+    }
+    return current
+  }
+  var surfaces: [UIView] = []
+  var owners = Set<ObjectIdentifier>()
+  for surface in native {
+    guard surface.window === window, !surface.isHidden, !surface.accessibilityElementsHidden,
+      let owner = entry(for: surface)
+    else { continue }
+    surfaces.append(surface)
+    owners.insert(ObjectIdentifier(owner))
+  }
+  guard !surfaces.isEmpty else { return elements }
+  var overlays = Set<ObjectIdentifier>()
+  for case let control as UIControl in candidates where control.window === window {
+    guard let branch = entry(for: control), !owners.contains(ObjectIdentifier(branch)),
+      !overlays.contains(ObjectIdentifier(branch))
+    else { continue }
+    let center = CGPoint(x: control.bounds.midX, y: control.bounds.midY)
+    let point = control.convert(center, to: window)
+    guard
+      surfaces.contains(where: {
+        !$0.isDescendant(of: branch) && !branch.isDescendant(of: $0)
+          && $0.bounds.contains($0.convert(point, from: window))
+      }), let hit = window.hitTest(point, with: nil), hit.isDescendant(of: control)
+    else { continue }
+    overlays.insert(ObjectIdentifier(branch))
+  }
+  guard !overlays.isEmpty else { return elements }
+  // The route’s full-window identifier can also obscure the control.
+  func overlay(_ entry: Any) -> Bool {
+    guard let view = entry as? UIView else { return false }
+    return overlays.contains(ObjectIdentifier(view))
+  }
+  return elements.filter(overlay) + elements.filter { !overlay($0) }
+}
+
 /// Container UIView mounting one `ExactNativeInstance` child view inside the UIKit scene tree.
 @MainActor
 final class SceneNativeViewContainer: UIView {
@@ -281,11 +332,9 @@ final class SceneNativeViewContainer: UIView {
   private(set) var instance: ExactNativeInstance?
   private(set) var lastIntrinsicSize: CGSize = .zero
   private var nonce: UInt64 = 0
-  private var hasCornerClip = false
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    clipsToBounds = true
     isOpaque = false
   }
 
@@ -342,28 +391,25 @@ final class SceneNativeViewContainer: UIView {
   }
 
   func clipCorners(from paintLayer: CALayer?, hasClipRect: Bool = false) {
+    // Style installs the scene clip before projecting the paint layer.
     if hasClipRect {
-      if hasCornerClip {
-        hasCornerClip = false
-        if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
-      }
-      return
-    }
-    if let mask = paintLayer?.mask as? CAShapeLayer, let path = mask.path {
+      if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
+    } else if let mask = paintLayer?.mask as? CAShapeLayer, let path = mask.path {
       let copy = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
       (copy.frame, copy.contentsScale, copy.path) = (mask.frame, mask.contentsScale, path)
       if layer.mask !== copy { layer.mask = copy }
       if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
-      hasCornerClip = true
     } else if let l = paintLayer, l.cornerRadius > 0 {
       if layer.mask != nil { layer.mask = nil }
       if layer.cornerRadius != l.cornerRadius { layer.cornerRadius = l.cornerRadius }
       if layer.cornerCurve != l.cornerCurve { layer.cornerCurve = l.cornerCurve }
       if layer.maskedCorners != l.maskedCorners { layer.maskedCorners = l.maskedCorners }
-      hasCornerClip = true
-    } else if hasCornerClip {
-      (hasCornerClip, layer.cornerRadius, layer.mask) = (false, 0, nil)
+    } else {
+      if layer.mask != nil { layer.mask = nil }
+      if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
     }
+    let clipped = hasClipRect || layer.mask != nil || layer.cornerRadius > 0
+    if clipsToBounds != clipped { clipsToBounds = clipped }
   }
 
   func teardown() {
@@ -515,10 +561,10 @@ extension SessionView {
     }
     let label = snapshot.name(id)
     let axLabel = label.isEmpty ? nil : label
-    if container.accessibilityLabel != axLabel {
-      container.accessibilityLabel = axLabel
-      container.isAccessibilityElement = axLabel != nil
-    }
+    if container.accessibilityLabel != axLabel { container.accessibilityLabel = axLabel }
+    // A label alone must leave the module's own controls reachable.
+    let element = axLabel != nil && snapshot.role(id) != .none
+    if container.isAccessibilityElement != element { container.isAccessibilityElement = element }
     container.configure(
       nodeId: id,
       tagName: tagName,
@@ -537,18 +583,18 @@ extension SessionView {
     (views[id] as? SceneNativeViewContainer)?.clipCorners(from: layer, hasClipRect: hasClipRect)
   }
 
-  func retireNativeChild(_ view: UIView) {
+  func retireNativeViewChild(_ view: UIView) {
     NativeViewHost.attached(to: self)?.endHatch(view)
     (view as? SceneNativeViewContainer)?.teardown()
   }
 
-  func resetNativeChild(_ view: UIView) {
+  func resetRecycledNativeViewChild(_ view: UIView) {
     NativeViewHost.attached(to: self)?.endHatch(view)
     (view as? SceneNativeViewContainer)?.resetRecycledNativeView()
   }
 
   func disposeAllNativeViews() {
-    for view in views.values { retireNativeChild(view) }
+    for view in views.values { retireNativeViewChild(view) }
     NativeViewHost.detach(from: self)
   }
 }

@@ -81,6 +81,30 @@ fn each_filter_finds_what_its_constructor_says() {
     found(&[]).unwrap();
 }
 
+#[test]
+fn a_refresh_between_queries_reads_each_marked_row_once() {
+    let mut sim = Sim::new::<Four>((), 1, Identity::default()).unwrap();
+    sim.edit(|w| {
+        let all = spatial::of(w).within(Vec3::ZERO, 10.0, Filter::ALL);
+        let [first, second, third, fourth] = all[..] else {
+            panic!("expected four boxes");
+        };
+
+        w.require_mut::<Transform>(third).0.translation.x = 8.0;
+        w.remove::<Extent>(first);
+        w.insert(third, Layers(8));
+        meter::reset_work(w);
+        let view = spatial::of(w);
+        assert_eq!(
+            view.within(Vec3::ZERO, 10.0, Filter::layers(8)),
+            [third, fourth]
+        );
+        assert_eq!(view.within(Vec3::ZERO, 5.0, Filter::ALL), [second, fourth]);
+        #[cfg(debug_assertions)]
+        assert_eq!(meter::work(w).rows, 2);
+    });
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn seeded_every_entity_found_by_a_mask_is_refused() {

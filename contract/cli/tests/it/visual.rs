@@ -2,11 +2,11 @@
 //! kernel as CSS, in a literal, a `style` and a conditional, and what the
 //! hosts do not draw is refused at compile time, by name.
 
+use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel_style::corner::{Corner, CornerShape};
 use exact_kernel_style::gradient::BackgroundImage;
 use exact_kernel_style::style::TextShadow;
-use crate::exact_runner::Kernel;
 use exact_plan::Value;
 
 #[derive(Default)]
@@ -88,7 +88,7 @@ fn what_no_host_draws_is_refused_by_name() {
 }
 
 /// Every literal `haptic()` can be, through a choice, is a kind, and a near
-/// miss is named; a native button's press haptic is its action's.
+/// miss is named.
 #[test]
 fn a_haptic_kind_is_checked_in_each_arm_and_a_near_one_named() {
     let haptic = |kind: &str| {
@@ -114,38 +114,28 @@ fn a_haptic_kind_is_checked_in_each_arm_and_a_near_one_named() {
     assert_eq!(e.id, "type-haptic", "{e}");
     assert!(haptic("n > 1 ? \"impact-rigid\" : \"error\"").is_ok());
     assert!(haptic("`impact-${n > 1 ? \"heavy\" : \"light\"}`").is_ok());
-    let e = contract::compile(
-        "component App\n  action add\n    haptic(\"success\")\n  view\n    button press=add buttonStyle=\"glass\" aria-label=\"Add\" -exact-press-haptic=\"impact-light\"\n      image \"symbol:add\"\n",
-    )
-    .unwrap_err();
-    assert!(
-        e.message.contains("a native button plays no `-exact-press-haptic`: play it from its `press` action, `haptic(\"impact-light\")`"),
-        "{e}"
-    );
 }
 
 #[test]
-fn a_native_button_haptic_repair_compiles() {
-    let app = |attr: &str, command: &str| {
+fn native_buttons_accept_touch_feedback_and_distinguish_action_outcomes() {
+    let app = |kind: &str| {
         format!(
-            "component App\n  action buzz\n    {command}\n  view\n    button buttonStyle=\"glass\" press=buzz {attr}\n      text \"Buzz\"\n"
-        )
+        "component App\n  action add\n    haptic(\"success\")\n  view\n    button press=add buttonStyle=\"glass\" -exact-press-haptic=\"{kind}\"\n      text \"Add\"\n"
+    )
     };
     for kind in exact_plan::HAPTIC_KINDS.into_iter().chain(["none", "buzz"]) {
-        let attr = format!("-exact-press-haptic=\"{kind}\"");
-        let e = contract::compile(&app(&attr, "")).unwrap_err();
-        assert_eq!(e.id, "lower-button-style", "{kind}: {e}");
-        let command = if exact_plan::HAPTIC_KINDS.contains(&kind) {
-            let command = format!("haptic(\"{kind}\")");
-            assert!(e.message.contains(&format!("`{command}`")), "{e}");
-            command
+        let compiled = contract::compile(&app(kind));
+        if matches!(kind, "impact" | "success" | "warning" | "error" | "buzz") {
+            let error = compiled.unwrap_err();
+            assert_eq!(error.id, "lower-attr-value", "{kind}: {error}");
+            if matches!(kind, "success" | "warning" | "error") {
+                assert!(
+                    error.message.contains(&format!("haptic(\"{kind}\")")),
+                    "{error}"
+                );
+            }
         } else {
-            assert!(e.message.contains("remove `-exact-press-haptic`"), "{e}");
-            assert!(!e.message.contains("haptic("), "{e}");
-            String::new()
-        };
-        if let Err(e) = contract::compile(&app("", &command)) {
-            panic!("{kind}: {e}");
+            compiled.unwrap();
         }
     }
 }

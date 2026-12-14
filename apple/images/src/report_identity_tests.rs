@@ -82,7 +82,7 @@ impl Host {
     }
 
     fn scroll(&self, session: u64, list: Target) -> bool {
-        unsafe { scroll(self.0, session, &list, 10_000.) }
+        unsafe { scroll(self.0, session, &list, 10_000., 10_000., false) }
     }
 
     fn state(&mut self, image: u32) -> (Option<(f32, f32)>, Vec<String>, u64) {
@@ -158,7 +158,7 @@ fn replacement_refuses_image_reports_from_a_different_session_number() {
     assert!(!accepted, "foreign scroll was accepted");
     assert_eq!(
         replacement.session().base.image_error(),
-        "invalid image scroll; report a finite offset from the current session"
+        "invalid image scroll; report a finite offset and valid range from the current session"
     );
 
     assert!(replacement.size(current, &source));

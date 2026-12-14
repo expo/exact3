@@ -4,7 +4,7 @@ use crate::projection::props::{self, idref};
 use exact_plan::{Code, Opcode};
 use std::{cell::Cell, rc::Rc};
 
-const ROWS: &[(&str, &str)] = &[("showModal", "dialog")];
+const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
 /// The dialog transaction's helper, in order. A part marked `true` is the popover stack: it
 /// records each auto and hint popover as it opens, saves the open ones before the turn's first
 /// `showModal()` hides them, and reopens them when the turn is refused. Only a page that can hold
@@ -27,10 +27,17 @@ const HELPER: [(bool, &str); 11] = [
 pub(crate) struct Selection {
     browser: bool,
     dialog: bool,
+    close_dialog: bool,
+    defer_dialog: bool,
     pub(crate) focus: bool,
+    select_text: bool,
+    reveal: bool,
+    geometry: bool,
     blur: bool,
-    prevent_default: bool,
+    event_commands: bool,
+    module_command: bool,
     pub(crate) scheme: bool,
+    pub(crate) root_font: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -38,6 +45,7 @@ pub(crate) struct Selection {
     /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1243.001` D4).
     activation_gated_handler: bool,
     pub(crate) post_message: bool,
+    pub(crate) game_message: bool,
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -84,9 +92,9 @@ pub(crate) fn handler_body(
         });
         command_scope
     });
-    let body = census.expression(
+    let body = census.action_expression(
         plan,
-        plan.action(handler.action).body,
+        handler.action,
         command_scope.as_ref().unwrap_or(scope),
         site,
     );
@@ -96,40 +104,83 @@ pub(crate) fn handler_body(
     (body, captures_row)
 }
 
+fn command_roots(plan: &Plan) -> Vec<Code> {
+    if plan.facts.cold_region.is_some() {
+        crate::regions::codes(plan)
+    } else {
+        plan.view_handlers()
+            .map(|h| plan.action(h.action).body)
+            .chain(
+                plan.component_use_actions
+                    .iter()
+                    .map(|ua| plan.action(ua.target).body),
+            )
+            .chain(
+                plan.mutations
+                    .iter()
+                    .filter_map(|m| m.then.map(|a| plan.action(a).body)),
+            )
+            .chain(plan.timers.iter().map(|t| plan.action(t.action).body))
+            .collect()
+    }
+}
+
+pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
+    reached(plan, command_roots(plan)).any(|op| op == name)
+}
+
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
     plan.facts.commands.get_or_init(|| {
-        let mut seen = Selection::default();
-        let codes = if plan.facts.cold_region.is_some() {
-            crate::regions::codes(plan)
-        } else {
-            plan.view_handlers()
-                .map(|h| plan.action(h.action).body)
-                .chain(
-                    plan.component_use_actions
-                        .iter()
-                        .map(|ua| plan.action(ua.target).body),
-                )
-                .chain(
-                    plan.mutations
-                        .iter()
-                        .filter_map(|m| m.then.map(|a| plan.action(a).body)),
-                )
-                .chain(plan.timers.iter().map(|t| plan.action(t.action).body))
-                .collect()
+        let mut seen = Selection {
+            // Defer when a handler can navigate and open a dialog in the same turn.
+            // A separate navigation button must not disable dialog rollback.
+            defer_dialog: plan
+                .view_handlers()
+                .any(|h| h.event == exact_plan::EventKind::Close)
+                || plan.router.is_some_and(|router| {
+                    command_roots(plan).into_iter().any(|body| {
+                        reached(plan, vec![body]).any(|op| op == "showModal")
+                            && crate::active::access(plan, body, Opcode::StoreSlot)
+                                .contains(&router.0)
+                    })
+                }),
+            ..Default::default()
         };
-        for name in reached(plan, codes) {
+        for instruction in crate::active::walk(plan, command_roots(plan)) {
+            if instruction.op == Opcode::Call
+                && matches!(
+                    exact_plan::Stdlib::from_wire(instruction.args[0] as u8),
+                    Some(exact_plan::Stdlib::Frame | exact_plan::Stdlib::Measure)
+                )
+            {
+                seen.geometry = true;
+                seen.focus = true;
+                seen.browser = true;
+            }
+            if instruction.op != Opcode::Command {
+                continue;
+            }
+            let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
-                _ if plan.facts.modules.has_operation(name) => {}
+                "sendGameMessage" => seen.game_message = true,
+                _ if plan.facts.modules.has_command(name) => {
+                    seen.module_command = true;
+                    seen.browser = true;
+                }
                 _ => {
                     seen.browser = true;
-                    seen.dialog |= name == "showModal";
-                    seen.focus |= name == "focus";
+                    seen.dialog |= matches!(name, "showModal" | "close");
+                    seen.close_dialog |= name == "close";
+                    seen.focus |= matches!(name, "focus" | "selectText" | "scrollIntoView");
+                    seen.reveal |= name == "scrollIntoView";
+                    seen.select_text |= name == "selectText";
                     seen.blur |= name == "blur";
-                    seen.prevent_default |= name == "preventDefault";
+                    seen.root_font |= name == "setRootFontSize";
+                    seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
         }
@@ -151,7 +202,13 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
             !matches!(
                 name,
-                "setMode" | "setScheme" | "showModal" | "close" | "blur"
+                "setMode"
+                    | "setScheme"
+                    | "setRootFontSize"
+                    | "showModal"
+                    | "close"
+                    | "blur"
+                    | "scrollIntoView"
             )
         });
         seen
@@ -163,8 +220,19 @@ fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str
         .filter(|i| i.op == Opcode::Command)
         .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)))
 }
-pub(crate) fn show_modal(plan: &Plan, i: &exact_plan::bytecode::Instruction) -> bool {
-    i.op == Opcode::Command && plan.str(exact_plan::StrId(i.args[0] as u32)) == "showModal"
+pub(crate) fn handles_key(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    crate::events::keyboard(handler.event)
+        && (crate::events::key_record(plan, handler)
+            || reached(plan, vec![plan.action(handler.action).body])
+                .any(|name| matches!(name, "preventDefault" | "stopPropagation")))
+}
+
+pub(crate) fn dialog_command(plan: &Plan, i: &exact_plan::bytecode::Instruction) -> bool {
+    i.op == Opcode::Command
+        && matches!(
+            plan.str(exact_plan::StrId(i.args[0] as u32)),
+            "showModal" | "close"
+        )
 }
 
 pub(crate) fn prove_row_ids(plan: &Plan) {
@@ -210,7 +278,7 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
 fn body_shows_dialog(plan: &Plan, body: Code) -> bool {
     exact_plan::bytecode::instructions(plan.code(body))
         .flatten()
-        .any(|i| show_modal(plan, &i))
+        .any(|i| dialog_command(plan, &i))
 }
 
 fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
@@ -255,35 +323,64 @@ pub(crate) fn lower(
             _ => Err("openWindow needs a url and optional reuse flag".into()),
         };
     }
+    if name == "sendGameMessage" {
+        return crate::world::send(plan, args);
+    }
     if name == "postMessage" && plan.facts.worlds.enabled() {
         let [text, target] = args else {
             return Err("postMessage needs a command string and a surface target".into());
         };
-        return Ok(format!("worldPost({text},{target});"));
-    }
-    if let Some((ext, op)) = plan.facts.modules.operation(name) {
         return Ok(format!(
-            "moduleCommand({},{},[{}]);",
-            crate::resource::quote(ext),
-            crate::resource::quote(op),
-            args.join(",")
+            "browserCommands.push([worldPost,{text},{target}]);"
         ));
     }
+    if let Some(call) = plan.facts.modules.command(plan, name, args)? {
+        return Ok(format!("browserCommands.push([moduleCommand,[{call}]]);"));
+    }
     match (name, args) {
+        ("copyText", _) => {
+            return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
+        }
+        ("preventDefault" | "stopPropagation", [])
+            if handler.is_some_and(|site| {
+                crate::events::keyboard(site.event)
+                    || site.event == exact_plan::EventKind::Contextmenu
+            }) =>
+        {
+            return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
+        }
         ("preventDefault", [])
-            if handler.is_some_and(|site| site.event == exact_plan::EventKind::Wheel) =>
+            if handler.is_some_and(|site| {
+                matches!(
+                    site.event,
+                    exact_plan::EventKind::Wheel | exact_plan::EventKind::Cancel
+                )
+            }) =>
         {
             return Ok("browserCommands.push([()=>e.preventDefault()]);".into());
         }
-        ("focus", [id]) => {
-            if let Ok(name) = serde_json::from_str::<String>(id) {
-                crate::focus::validate(plan, handler.map(|site| site.node), &name)?;
+        ("scrollIntoView", [id, block, inline, behavior]) => {
+            if let Ok(target) = serde_json::from_str::<String>(id) {
+                crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
             }
-            return Ok(format!("browserCommands.push([focusById,{id},k]);"));
+            return Ok(format!(
+                "browserCommands.push([revealById,[{id},{block},{inline},{behavior}],k]);"
+            ));
+        }
+        ("focus" | "selectText", [id]) => {
+            if let Ok(target) = serde_json::from_str::<String>(id) {
+                crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
+            }
+            return Ok(format!("browserCommands.push([{name}ById,{id},k]);"));
+        }
+        ("setRootFontSize", [value]) => {
+            return Ok(format!("browserCommands.push([setRootFontSize,{value}]);"));
         }
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
-        ("focus", _) => return Err("browser Command focus needs one element id".into()),
+        ("focus" | "selectText", _) => {
+            return Err(format!("browser Command {name} needs one element id"))
+        }
         ("blur", _) => return Err("browser Command blur takes at most one element id".into()),
         _ => {}
     }
@@ -295,12 +392,23 @@ pub(crate) fn lower(
     };
     let target: String = serde_json::from_str(argument)
         .map_err(|_| format!("browser Command {name} needs a constant target id. Pass a literal id or a component prop that expands to one."))?;
-    let dialog = idref::command_target(plan, handler.map(|site| site.node), &target, tag)?;
+    let dialog = idref::command_target(plan, handler.map(|site| site.node), &target, tag, name)?;
+    let apply = if name == "close" {
+        "closeBrowserDialog"
+    } else {
+        "openBrowserDialog"
+    };
     if dialog.scoped {
-        let handler =
-            handler.ok_or("browser Command showModal in a dialog copy needs its own handler")?;
+        let handler = handler.ok_or_else(|| {
+            format!("browser Command {name} in a dialog copy needs its own handler")
+        })?;
         if can_remove_dialog(plan, handler.body, dialog.site) {
-            return Err(format!("browser Command showModal target {target:?} may be removed by this handler. Keep its arm and row unchanged while opening it."));
+            let operation = if name == "close" {
+                "closing"
+            } else {
+                "opening"
+            };
+            return Err(format!("browser Command {name} target {target:?} may be removed by this handler. Keep its arm and row unchanged while {operation} it."));
         }
         plan.facts.scoped_dialog.set(true);
         let id = if idref::repeated_site(plan, dialog.site) {
@@ -313,13 +421,11 @@ pub(crate) fn lower(
         } else {
             argument.clone()
         };
-        return Ok(format!(
-            "browserCommands.push([openBrowserDialog,{id},true]);"
-        ));
+        return Ok(format!("browserCommands.push([{apply},{id},true]);"));
     }
     plan.facts.unscoped_dialog.set(true);
     Ok(if selected(plan).ordered() {
-        format!("browserCommands.push([openBrowserDialog,{argument}]);")
+        format!("browserCommands.push([{apply},{argument}]);")
     } else {
         format!("dialogCommands.push({argument});")
     })
@@ -327,7 +433,15 @@ pub(crate) fn lower(
 
 impl Selection {
     fn ordered(&self) -> bool {
-        self.focus || self.blur || self.prevent_default
+        self.focus
+            || self.blur
+            || self.event_commands
+            || self.post_message
+            || self.game_message
+            || self.module_command
+            || self.root_font
+            || self.close_dialog
+            || self.dialog && self.defer_dialog
     }
 }
 
@@ -427,9 +541,10 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
 
 pub(crate) fn wire(
     plan: &Plan,
-    runtime: String,
+    mut runtime: String,
     development: bool,
     popovers: bool,
+    data_module: bool,
 ) -> Result<String, String> {
     let selection = selected(plan);
     let scoped = plan.facts.scoped_dialog.get();
@@ -439,8 +554,13 @@ pub(crate) fn wire(
     let mut script = String::new();
     if selection.dialog {
         if scoped || selection.ordered() {
-            script.push_str(&crate::routes::select_template(
+            let dialog = crate::routes::select_template(
                 include_str!("focus-dialog.js"),
+                "close-dialog",
+                selection.close_dialog,
+            );
+            script.push_str(&crate::routes::select_template(
+                &dialog,
                 "scoped-dialog",
                 scoped,
             ));
@@ -459,13 +579,29 @@ pub(crate) fn wire(
         }
     }
     if selection.focus {
-        script.push_str(&crate::focus::runtime(development)?);
+        script.push_str(&crate::focus::runtime(
+            development,
+            selection.select_text,
+            selection.reveal,
+            selection.geometry,
+        )?);
+    }
+    if selection.root_font {
+        script.push_str(include_str!("root-font.js"));
     }
     if selection.blur {
         script.push_str(include_str!("blur-target.js"));
     }
     if scoped || selection.ordered() {
-        script.push_str(include_str!("focus-turn.js"));
+        // The route splitter wraps a stable turn declaration to retry a missing view.
+        if data_module {
+            runtime = module_turn(&runtime)?;
+        }
+        script.push_str(&crate::routes::select_template(
+            include_str!("focus-turn.js"),
+            "module",
+            data_module,
+        ));
     }
     script.push_str(&runtime);
     // A reply or a landing that arrives while a dialog turn is open waits for it whole, so
@@ -491,6 +627,14 @@ pub(crate) fn wire(
         }
     }
     Ok(script)
+}
+
+fn module_turn(runtime: &str) -> Result<String, String> {
+    crate::active::events::replace_once(
+        runtime,
+        "function turn(body",
+        "function commitBrowserTurn(body",
+    )
 }
 
 #[derive(Clone)]
@@ -587,12 +731,23 @@ mod popover_tests;
 mod tests {
     use super::*;
     #[test]
+    fn seeded_module_commands_need_one_turn_and_keep_the_retry_argument() {
+        let turn = "function turn(body,retry){return retry;}";
+        assert_eq!(
+            module_turn(turn).unwrap(),
+            "function commitBrowserTurn(body,retry){return retry;}"
+        );
+        assert!(module_turn("").is_err());
+        assert!(module_turn(&turn.repeat(2)).is_err());
+    }
+
+    #[test]
     fn seeded_dialog_command_hooks_refuse_missing_and_duplicate_anchors() {
         let plan=contract::compile("component App\n  action reveal\n    showModal(\"confirm\")\n  view\n    button press=reveal\n      text \"Reveal\"\n").unwrap();
         let plan = crate::plan::Plan::new(&plan);
         let runtime = include_str!("mutation.js");
         let template = turn_template(&plan, runtime, true).unwrap();
-        let wired = wire(&plan, template, false, true).unwrap();
+        let wired = wire(&plan, template, false, true, false).unwrap();
         assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
         assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
         assert!(wired.contains("queueMicrotask(land)"));

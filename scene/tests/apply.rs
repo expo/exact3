@@ -50,8 +50,10 @@ fn row_x() -> Tables {
 
 #[test]
 fn a_child_replaced_under_an_unchanged_parent_applies() {
-    let (_, applied) = change(&row_a(), &row_x(), |c| assert!(c.nodes.iter().all(|n| n.node == 4)));
+    let (scene, applied) =
+        change(&row_a(), &row_x(), |c| assert!(c.nodes.iter().all(|n| n.node == 4)));
     assert_eq!(applied, Ok(()));
+    assert_eq!(scene.parent(4), Some(1));
 }
 
 #[test]
@@ -109,6 +111,13 @@ fn a_child_made_a_root_while_its_parent_still_lists_it_is_refused() {
     let (scene, result) = change(&nested(), &lifted, |_| {});
     result.unwrap();
     assert_eq!(scene.roots(), &[1, 3]);
+    assert_eq!(scene.parent(3), None);
+    // Promoting a descendant also breaks the old path from it to the former root.
+    let mut rotated = tables(&[(3, 1, &[1], "c"), (1, 1, &[2], ""), (2, 1, &[], "")]);
+    rotated.roots = vec![3];
+    let (scene, result) = change(&nested(), &rotated, |_| {});
+    result.unwrap();
+    assert_eq!((scene.parent(3), scene.parent(1), scene.parent(2)), (None, Some(3), Some(1)));
     let (_, applied) = change(&nested(), &lifted, |c| c.nodes.retain(|n| n.node != 2));
     assert!(applied.unwrap_err().contains("node 3 is listed more than once"));
     let (_, twice) = change(&nested(), &lifted, |c| {
@@ -185,4 +194,108 @@ fn a_walk_the_snapshot_refuses_leaves_nothing_in_flight() {
     let ack = Acknowledgement { session: 1, generation: 1, revision: revision.header.revision };
     producer.acknowledge(&ack).unwrap();
     assert_eq!(producer.snapshot().tables(), next);
+}
+
+#[test]
+fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../tables/scene.json")).expect("parse scene.json");
+    let tables = schema["tables"].as_array().expect("tables array");
+    let pos = |name: &str| {
+        tables
+            .iter()
+            .position(|row| row["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("missing table {name}"))
+    };
+    assert_eq!(pos("DocumentTitle"), 42);
+    assert_eq!(pos("ColourScope"), 43);
+    assert_eq!(pos("VectorPaint"), 44);
+    assert_eq!(pos("ScrollExtent"), 45);
+    assert_eq!(pos("GlyphLines"), 46);
+    assert_eq!(pos("PointerTarget"), 50);
+    assert_eq!(pos("DragOffer"), 51);
+    assert_eq!(pos("DropTarget"), 52);
+    assert_eq!(pos("PressCue"), 53);
+    assert_eq!(pos("ForegroundBlur"), 54);
+    assert_eq!(pos("ScrollEdge"), 55);
+    assert_eq!(pos("Refresh"), 56);
+    assert_eq!(pos("PressFeedback"), 57);
+    assert_eq!(pos("KeyframeAnim"), 58);
+    assert_eq!(pos("LinearGradient"), 59);
+    assert_eq!(pos("TextSelection"), 60);
+    assert_eq!(pos("ColourRoles"), 61);
+
+    let first_sparse = tables
+        .iter()
+        .position(|row| row["sparse_extension"] == true)
+        .expect("sparse extension table");
+    assert!(pos("Refresh") < first_sparse, "Refresh must precede sparse_extension tables");
+
+    // Every generated catalogue subset keeps exact base discriminants for tables prior to Refresh.
+    for images in [false, true] {
+        for native in [false, true] {
+            for admission in [false, true] {
+                for vectors in [false, true] {
+                    for tier2_text in [false, true] {
+                        let keep = |row: &serde_json::Value| match row["feature"].as_str() {
+                            Some("images") => images,
+                            Some("native") => native,
+                            Some("admission") => admission && native,
+                            Some("vectors") => vectors && images,
+                            Some("tier2_text") => tier2_text,
+                            Some("sdui") => false,
+                            _ => row["sparse_extension"] != true,
+                        };
+                        let with_refresh: Vec<&str> = tables
+                            .iter()
+                            .filter(|row| keep(row))
+                            .map(|row| row["name"].as_str().unwrap())
+                            .collect();
+                        let without_refresh: Vec<&str> = tables
+                            .iter()
+                            .filter(|row| keep(row) && row["name"] != "Refresh")
+                            .map(|row| row["name"].as_str().unwrap())
+                            .collect();
+                        for name in [
+                            "DocumentTitle",
+                            "ColourScope",
+                            "VectorPaint",
+                            "GlyphLines",
+                            "ScrollExtent",
+                            "PointerTarget",
+                            "DragOffer",
+                            "DropTarget",
+                            "PressCue",
+                            "ForegroundBlur",
+                            "ScrollEdge",
+                        ] {
+                            assert_eq!(
+                                with_refresh.iter().position(|&n| n == name),
+                                without_refresh.iter().position(|&n| n == name),
+                                "{name} shifted in catalogue (images={images}, native={native}, admission={admission}, vectors={vectors}, tier2_text={tier2_text})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(exact_native)]
+    assert_eq!(Table::Refresh as u32, Table::ScrollEdge as u32 + 1);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn refresh_flags_outside_valid_bitmask_are_refused() {
+    let mut with_valid = row_a();
+    with_valid.sides.refreshes.insert(4, (Refresh::new(4, 0b11), String::new()));
+    let (_, ok) = change(&row_a(), &with_valid, |_| {});
+    assert_eq!(ok, Ok(()));
+
+    let (consumer, refused) = change(&row_a(), &row_x(), |c| {
+        c.refreshes.push(Refresh::new(4, 0x102));
+    });
+    let err = refused.unwrap_err();
+    assert!(err.contains("Refresh.flags outside 0..=3"), "unexpected error: {err}");
+    assert_eq!((consumer.header.revision, consumer.tables()), (1, row_a()));
 }

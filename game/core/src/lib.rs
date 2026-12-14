@@ -217,7 +217,9 @@ pub use hier::{Children, HierFault, HierWork, LinkRule, ParentRefused, WorldMatr
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub use input::InputFault;
-pub use input::{Inbound, Input, InputEvent, InputKind, PlayerInput, Pointer, PointerPhase, Ray};
+pub use input::{
+    ContactSlot, Inbound, Input, InputEvent, InputKind, PlayerInput, Pointer, PointerPhase, Ray,
+};
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub use looks::TrackFault;

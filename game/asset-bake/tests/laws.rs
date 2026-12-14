@@ -263,6 +263,13 @@ fn law_4_one_file_changed_decodes_one_file() {
         Seeds::default(),
     )
     .expect("baked");
+    let listed = std::fs::read_to_string(out.join("runtime-files")).unwrap();
+    let mut current = vec!["catalogue".into(), "catalogue.paths".into(), "facts".into()];
+    for (digest, _) in &second.baked.records {
+        current.push(format!("records/{digest:016x}"));
+    }
+    assert_eq!(listed.lines().collect::<Vec<_>>(), current);
+    assert!(tree(&out.join("records")).len() > second.baked.records.len());
     let _ = std::fs::remove_dir_all(&at);
     assert_eq!(
         (first.written, second.written, second.baked.work.decoded),
@@ -335,9 +342,15 @@ fn seeded_a_record_trusted_because_it_exists_is_refused() {
     }
 }
 
-/// The four files a bake publishes beside its records, in `out`.
+/// The files a bake publishes beside its records, in `out`.
 fn published(out: &Path) -> Vec<Option<Vec<u8>>> {
-    let names = ["catalogue", "catalogue.paths", "facts", "memo"];
+    let names = [
+        "catalogue",
+        "catalogue.paths",
+        "facts",
+        "memo",
+        "runtime-files",
+    ];
     names.map(|n| std::fs::read(out.join(n)).ok()).to_vec()
 }
 

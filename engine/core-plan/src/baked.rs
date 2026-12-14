@@ -94,8 +94,9 @@ pub(crate) fn mount_operands(
     };
     let dynamic = if stateful {
         let mut map = BTreeMap::new();
+        let span = links.regions.and_then(|r| (r.interval)(p));
         for node in p.nodes.iter() {
-            if node.arm.is_none() {
+            if !crate::regions::in_forest(p, span, node) {
                 continue;
             }
             for b in node
@@ -169,7 +170,7 @@ impl exact_core::style_ir::literal::Baked for Values {
 /// The named styles' link a product's style unit holds.
 type Names = Option<exact_core::style_ir::named::NamedStyles>;
 
-fn scalar(p: StylePropId, v: &exact_plan::Value, names: Names) -> Option<StyleValue> {
+pub(crate) fn scalar(p: StylePropId, v: &exact_plan::Value, names: Names) -> Option<StyleValue> {
     let literal = match v {
         exact_plan::Value::Number(n) => Literal::Number(*n),
         v => Literal::Str(v.as_str()?),
@@ -177,15 +178,42 @@ fn scalar(p: StylePropId, v: &exact_plan::Value, names: Names) -> Option<StyleVa
     exact_core::style_ir::literal::value_in(p, literal, names)
 }
 
-/// The table entry a mounted row needs in addition to the scalar parser, where every
-/// link is held: what generates a product's links asks this, and no product does.
-pub fn selected(
+fn table_clear(v: &exact_plan::Value) -> Option<&str> {
+    v.as_str()
+        .filter(|s| !exact_core::style_ir::literal::clears(s))
+}
+
+/// A theme can replace even a clear keyword before the row sees it.
+#[inline]
+pub fn scalar_clear(p: &Plan, word: Option<&str>) -> bool {
+    let Some(s) = word else { return false };
+    exact_core::style_ir::literal::clears(s) && crate::theme::any_token(p, s).is_none()
+}
+
+/// Only the keyed forest publishes raw computed values. Static boxes select their
+/// prepared declarations directly, even beside a condition.
+pub fn mounts_any(p: &Plan, bindings: &BTreeSet<exact_plan::BindingsId>) -> bool {
+    if bindings.is_empty() {
+        return false;
+    }
+    let span = exact_core_regions::template::interval(p);
+    p.nodes.iter().any(|node| {
+        node.bindings.iter().any(|id| bindings.contains(&id))
+            && crate::regions::in_forest(p, span, node)
+    })
+}
+
+/// Whether a generated product needs a mounted table for this regional alternative.
+pub fn needs_table(
     p: StylePropId,
     v: &exact_plan::Value,
     declaration: &crate::Declaration,
-) -> Option<StyleValue> {
+) -> bool {
     let names = Some(exact_core::style_ir::named::NAMED_STYLES);
-    selected_in(p, v, declaration, names)
+    match declaration {
+        crate::Declaration::Clear => table_clear(v).is_some(),
+        _ => selected_in(p, v, declaration, names).is_some(),
+    }
 }
 
 /// The table entry a mounted row needs in addition to the scalar parser of a product
@@ -210,19 +238,18 @@ pub(crate) fn region_value(
     b: &exact_plan::BindingsRow,
     prop: StylePropId,
     v: &exact_plan::Value,
-    unit: Option<&'static crate::StyleUnit>,
+    unit: Option<&crate::StyleUnit>,
 ) -> Option<()> {
     let names = unit.and_then(|unit| unit.named);
     if scalar(prop, v, names).is_some() {
         return Some(());
     }
     let unit = unit?;
-    let decl = (unit.parse)(p, b, v)?;
-    if matches!(decl, crate::Declaration::Clear) {
-        return Some(());
+    match (unit.parse)(p, b, v)? {
+        crate::Declaration::Clear if table_clear(v).is_none() => Some(()),
+        crate::Declaration::Clear | crate::Declaration::Set(_) => unit.baked.map(drop),
+        _ => None,
     }
-    unit.baked?;
-    selected_in(prop, v, &decl, names).map(drop)
 }
 
 impl Values {
@@ -261,11 +288,13 @@ pub fn prepare_guarded(
     prepare_with::<{ crate::GUARD_CALLS }>(p, links)
 }
 
-fn prepare_with<const SELECT: u32>(
+/// Prepare mounted values with the same guard and display proofs as the binder.
+pub fn prepare_with<const SELECT: u32>(
     p: &Plan,
     links: Links,
 ) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
     let mut table = Values::default();
+    let span = links.regions.and_then(|r| (r.interval)(p));
     for node in p.nodes.iter() {
         for b in node
             .bindings
@@ -280,7 +309,8 @@ fn prepare_with<const SELECT: u32>(
             else {
                 continue;
             };
-            if let Some(typed) = translate::linked_literal(p, &b, links) {
+            let declaration = translate::linked_declaration(p, &b, links);
+            if let Some(crate::Declaration::Set(typed)) = declaration {
                 let raw = crate::literal_value(p, &b)?;
                 if let Some(theme) = links.theme {
                     let themed = (theme.themed)(
@@ -293,8 +323,11 @@ fn prepare_with<const SELECT: u32>(
                     }
                 }
                 table.insert(prop, b.written, raw, typed)?;
-            } else if translate::clears_literal(p, &b, links) {
+            } else if matches!(declaration, Some(crate::Declaration::Clear)) {
                 if let Some(raw) = crate::literal_value(p, &b) {
+                    if scalar_clear(p, raw.as_str()) {
+                        continue;
+                    }
                     if let Some(s) = raw.as_str() {
                         table
                             .clears
@@ -317,12 +350,14 @@ fn prepare_with<const SELECT: u32>(
                         }
                     }
                 }
-            } else if node.arm.is_some() && crate::literal_value(p, &b).is_none() {
+            } else if crate::literal_value(p, &b).is_none()
+                && crate::regions::in_forest(p, span, node)
+            {
                 let unit = links.styles?;
                 if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
                     for (v, d) in forms {
                         if matches!(d, crate::Declaration::Clear) {
-                            if let Some(s) = v.as_str() {
+                            if let Some(s) = table_clear(&v) {
                                 table
                                     .clears
                                     .entry((prop, b.written))

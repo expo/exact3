@@ -10,5 +10,6 @@ component App:
       button press=next testId="next":
         text "Next"
       text "Choice" color=ink width=(step == 0 ? 20 : 40) testId="choice"
+      text "Effects" testId="effects" rotate=(step == 0 ? "none" : (step == 1 ? "y 30deg" : "0deg")) filter=(step == 1 ? "contrast(1.5) blur(2px)" : "none")
       for yes in [0, 1] key=yes:
         text "Row" color=(yes == 0 ? "red" : "blue") testId=(yes == 0 ? "row-red" : "row-blue")

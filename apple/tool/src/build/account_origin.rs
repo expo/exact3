@@ -78,19 +78,22 @@ pub(super) fn record(
 pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
     use crate::selection;
     use exact_plan::EventKind;
-    let gestures = swift_hooks::plan_uses_gestures(plan)
-        || swift_hooks::plan_uses_reorder(plan)
-        || swift_hooks::plan_uses_gesture_commits(plan);
+    let gestures =
+        swift_hooks::needs_gesture_bridge(plan) || swift_hooks::plan_uses_gesture_commits(plan);
     let dialogs = selection::alerts(plan)
         || exact_core_plan::dialog_commands_required(plan)
         || exact_core_plan::back_guards_required(plan);
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
-        (gestures, "gestures or drag to reorder"),
+        (gestures, "gestures, drag handles or reorder lists"),
         (selection::native(plan, "Image"), "images"),
         (selection::native(plan, "Svg"), "vector drawings (`svg`)"),
         (dialogs, "alerts, dialogs or back guards"),
         (selection::field_submit(plan), "a field's `submit` handler"),
+        (
+            selection::separator_keys(plan),
+            "a separator's `keydown` handler",
+        ),
         (
             selection::field_handles(plan, EventKind::Key),
             "a field's `key` handler",

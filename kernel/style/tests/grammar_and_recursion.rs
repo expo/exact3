@@ -105,3 +105,34 @@ fn line_height_pixel_strings_use_css_numbers_and_case_insensitive_units() {
         assert_eq!(style, before);
     }
 }
+
+#[test]
+fn safe_area_keeps_the_native_region_and_alignment_bits() {
+    let id = StyleId::SafeArea;
+    let mut style = StyleProps::default();
+    for (words, bits) in [
+        ("auto", 0),
+        ("none", 15),
+        ("top bottom", 5),
+        ("keyboard bottom", 16),
+        ("container keyboard", 31),
+        ("container bottom align bottom", 36),
+    ] {
+        style
+            .set_dynamic(id, &StyleValue::Text(words.into()))
+            .unwrap();
+        assert_eq!(
+            style.get(id),
+            exact_kernel_style::RowValue::Number(f64::from(bits))
+        );
+    }
+    for bad in [
+        "top top",
+        "container keyboard left align bottom",
+        "none bottom",
+    ] {
+        assert!(style
+            .set_dynamic(id, &StyleValue::Text(bad.into()))
+            .is_err());
+    }
+}

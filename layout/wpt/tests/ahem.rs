@@ -64,14 +64,12 @@ impl<'a> Font<'a> {
 
 #[derive(Clone, Default)]
 pub struct Ahem {
-    sizes: Rc<Vec<f32>>,
     glyphs: Rc<BTreeMap<char, GlyphMetric>>,
 }
 
 impl Ahem {
-    pub fn new(sizes: Vec<f32>, glyphs: BTreeMap<char, GlyphMetric>) -> Self {
+    pub fn new(glyphs: BTreeMap<char, GlyphMetric>) -> Self {
         Self {
-            sizes: Rc::new(sizes),
             glyphs: Rc::new(glyphs),
         }
     }
@@ -79,7 +77,7 @@ impl Ahem {
 
 impl Shaper for Ahem {
     fn shape(&mut self, request: &ShapeRequest<'_>) -> ShapedRun {
-        let size = self.sizes[request.font.0 as usize];
+        let size = request.font.size();
         let mut glyphs: Vec<_> = request.paragraph[request.target.clone()]
             .char_indices()
             .map(|(offset, ch)| {
@@ -113,10 +111,7 @@ impl Shaper for Ahem {
     }
 
     fn metrics(&mut self, font: FontId) -> FontMetrics {
-        DeterministicShaper {
-            em: self.sizes[font.0 as usize],
-        }
-        .metrics(font)
+        DeterministicShaper { em: font.size() }.metrics(font)
     }
 
     fn fallback(&mut self, text: &str, style: &FontStyle, _: Lang) -> Vec<(Range<usize>, FontId)> {

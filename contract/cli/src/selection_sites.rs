@@ -3,8 +3,11 @@ use super::SourceMap;
 use contract_lower::{AttributeArms, CaptureSites, Profile};
 use contract_syntax::Span;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
+
+pub(super) type LineStarts = HashMap<u32, Vec<usize>>;
+
 impl SourceMap {
     /// Compile with an explicit source-site request.
     pub fn compile_path_capturing(
@@ -24,39 +27,62 @@ impl SourceMap {
             .map_err(crate::first)
     }
 
-    pub(super) fn selection_range(&self, span: Span) -> Result<Value, String> {
-        let end = self.sites.extents.get(&span).copied().unwrap_or(span);
-        self.selection_token_range(span, end)
+    /// Forma declarations extend to the end of their line, excluding CRLF.
+    pub(super) fn declaration_range(
+        &self,
+        source: usize,
+        line: u32,
+        col: u32,
+        lines: &mut LineStarts,
+    ) -> Result<Value, String> {
+        let first = Span::at(line, 1, 1, source as u32);
+        let [at, _] = self.source_range(first, first, lines)?;
+        let text = self.sources.texts[source][at as usize..]
+            .lines()
+            .next()
+            .ok_or("missing declaration line")?;
+        self.selection_range(
+            Span::at(line, col, text.len() as u32 + 1, source as u32),
+            lines,
+        )
     }
 
-    fn selection_token_range(&self, span: Span, end: Span) -> Result<Value, String> {
+    pub(super) fn selection_range(
+        &self,
+        span: Span,
+        lines: &mut LineStarts,
+    ) -> Result<Value, String> {
+        let end = self.sites.extents.get(&span).copied().unwrap_or(span);
+        self.selection_token_range(span, end, lines)
+    }
+
+    fn selection_token_range(
+        &self,
+        span: Span,
+        end: Span,
+        lines: &mut LineStarts,
+    ) -> Result<Value, String> {
         let path = self
             .sources
             .home(span.source_id as usize)
             .filter(|p| super::public_path(p))
             .ok_or("selection source needs a public identity")?;
-        let text = &self.sources.texts[span.source_id as usize];
-        let offset = |line: u32, col: u32| -> Result<usize, String> {
-            Ok(std::iter::once(0)
-                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-                .nth(line.checked_sub(1).ok_or("invalid selection line")? as usize)
-                .ok_or("invalid selection line")?
-                + col.checked_sub(1).ok_or("invalid selection column")? as usize)
-        };
+        let [start, stop] = self.source_range(span, end, lines)?;
         Ok(
-            json!({"file":path,"start":offset(span.line,span.col)?,"end":offset(end.line,end.end_col)?,"line":span.line,"col":span.col,"end_line":end.line,"end_col":end.end_col}),
+            json!({"file":path,"start":start,"end":stop,"line":span.line,"col":span.col,"end_line":end.line,"end_col":end.end_col}),
         )
     }
     pub(super) fn selection_sites(&self, bytes: &[u8]) -> Result<Value, String> {
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
-        let tokens = self.token_selections(&plan)?;
-        let omitted = self.omitted_sites()?;
+        let mut lines = LineStarts::new();
+        let tokens = self.token_selections(&plan, &mut lines)?;
+        let omitted = self.omitted_sites(&mut lines)?;
         let mut rows = serde_json::Map::new();
         for s in &self.sites.selections {
             let candidates = s
                 .candidates
                 .iter()
-                .map(|s| self.selection_range(*s))
+                .map(|s| self.selection_range(*s, &mut lines))
                 .collect::<Result<Vec<_>, _>>()?;
             let inputs = s
                 .inputs
@@ -64,7 +90,7 @@ impl SourceMap {
                 .map(|(name, (first, last), code)| {
                     Ok(json!({
                         "name": name,
-                        "range": self.selection_token_range(*first, *last)?,
+                        "range": self.selection_token_range(*first, *last, &mut lines)?,
                         "code": [code.offset, code.len],
                     }))
                 })
@@ -75,7 +101,6 @@ impl SourceMap {
             || tokens.as_object().is_some_and(|t| !t.is_empty())
             || omitted.as_object().is_some_and(|t| !t.is_empty());
         let mut attribute_rows = serde_json::Map::new();
-        let mut lines = BTreeMap::new();
         let mut arm_sources = BTreeSet::new();
         let mut code = String::with_capacity(2 * self.sites.arm_program.len());
         let base = self
@@ -126,7 +151,7 @@ impl SourceMap {
         arm: &AttributeArms,
         winner_offset: usize,
         source: usize,
-        lines: &mut BTreeMap<usize, Vec<usize>>,
+        lines: &mut LineStarts,
     ) -> Result<Option<Value>, String> {
         let file = self
             .sources
@@ -134,7 +159,7 @@ impl SourceMap {
             .filter(|p| super::public_path(p))
             .ok_or("attribute arm source needs a public identity")?;
         let text = &self.sources.texts[source];
-        let lines = lines.entry(source).or_insert_with(|| {
+        let lines = lines.entry(arm.condition[0].source_id).or_insert_with(|| {
             std::iter::once(0)
                 .chain(text.match_indices('\n').map(|(i, _)| i + 1))
                 .collect()
@@ -174,13 +199,17 @@ impl SourceMap {
                 {"literal": true, "range": range(yes)?, "guard": 0},
                 {"literal": true, "range": range(no)?, "guard": 1},
             ],
-            "conditions": [{"literal": false, "range": range(arm.condition)?, "leaves": [0, 1, 2]}],
+            "conditions": [{"literal": false, "range": range(arm.condition)?, "leaves": [0, 1]}],
         })))
     }
 }
 
 impl SourceMap {
-    fn token_selections(&self, plan: &exact_plan::Plan) -> Result<Value, String> {
+    fn token_selections(
+        &self,
+        plan: &exact_plan::Plan,
+        lines: &mut LineStarts,
+    ) -> Result<Value, String> {
         let mut tokens = serde_json::Map::new();
         for (source, text) in self.sources.texts.iter().enumerate() {
             if !self
@@ -198,18 +227,7 @@ impl SourceMap {
                 exact_forma::check_design(design.clone(), &contract_lower::forma_vocab())
             })
             .map_err(|e| format!("{e:?}"))?;
-            let range = |line: u32, col: u32| {
-                self.selection_range(Span::at(
-                    line,
-                    col,
-                    text.lines()
-                        .nth(line as usize - 1)
-                        .ok_or("missing token line")?
-                        .len() as u32
-                        + 1,
-                    source as u32,
-                ))
-            };
+            let mut range = |line, col| self.declaration_range(source, line, col, lines);
             for (id, p) in plan.theme.iter().enumerate() {
                 let name = plan.str(p.name);
                 let Some(index) = folded.tokens.iter().position(|t| t.name == name) else {
@@ -234,7 +252,7 @@ impl SourceMap {
                             tuple: usize,
                             side: usize,
                             folded: &exact_forma::Folding,
-                            range: &impl Fn(u32, u32) -> Result<Value, String>,
+                            range: &mut impl FnMut(u32, u32) -> Result<Value, String>,
                             seen: &mut Vec<usize>,
                             links: &mut Vec<Value>,
                         ) -> Result<(), String> {
@@ -267,7 +285,15 @@ impl SourceMap {
                             }
                             Ok(())
                         }
-                        walk(index, tuple, side, &folded, &range, &mut vec![], &mut links)?;
+                        walk(
+                            index,
+                            tuple,
+                            side,
+                            &folded,
+                            &mut range,
+                            &mut vec![],
+                            &mut links,
+                        )?;
                         sides.push(json!({"winner":winner,"links":links}));
                     }
                     tuples.push(sides);
@@ -283,6 +309,11 @@ impl SourceMap {
 }
 
 impl SourceMap {
+    /// Packed node and style keys in the declaration selection table.
+    pub fn selection_keys(&self) -> impl Iterator<Item = u64> + '_ {
+        self.sites.selections.iter().map(|row| row.key)
+    }
+
     /// Extended development records are selected only by readers of declaration choices.
     pub fn selection_table(&self, plan: &[u8], app: &std::path::Path) -> Result<Vec<u8>, String> {
         use sha2::{Digest, Sha256};

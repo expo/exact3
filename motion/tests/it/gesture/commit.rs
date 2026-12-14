@@ -46,6 +46,43 @@ fn commits(evs: &[GestureProgramEvent]) -> Vec<GestureCommit> {
 }
 
 #[test]
+fn a_drawer_release_uses_the_last_contact_position() {
+    fn drag(moves: &[(f64, f64)], phase: PointerPhase) -> Vec<GestureCommit> {
+        let mut engine = Engine::new();
+        let mut runtime = GestureRuntime::new();
+        seed_all(&mut engine, 3, Some(100.0));
+        runtime
+            .register_dsl(3, "height-drag(min=60, max=340, detents=100 280)")
+            .unwrap();
+        let sample = |phase, y, time| PointerSample::new(7, phase, 50.0, y, time);
+        runtime
+            .step_down(sample(PointerPhase::Down, 230.0, 0.0), &[3], &mut engine)
+            .unwrap();
+        for &(y, time) in moves {
+            runtime
+                .step(sample(PointerPhase::Move, y, time), &mut engine)
+                .unwrap();
+        }
+        commits(
+            &runtime
+                .step(sample(phase, 55.0, 0.16), &mut engine)
+                .unwrap(),
+        )
+    }
+
+    let moves = [(220.0, 0.01), (220.0, 0.12), (55.0, 0.16)];
+    let reference = drag(&moves, PointerPhase::Up);
+    assert!(matches!(reference.as_slice(), [GestureCommit {
+        node: 3, kind: GestureCommitKind::HeightRelease { height, velocity }
+    }] if *height == 280.0 && *velocity > 0.0));
+    assert_eq!(drag(&moves[..2], PointerPhase::Up), reference);
+    assert!(drag(&[], PointerPhase::Up).is_empty());
+    for phase in [PointerPhase::Cancel, PointerPhase::LostCapture] {
+        assert!(drag(&moves[..2], phase).is_empty());
+    }
+}
+
+#[test]
 fn seeded_gesture_commit_projection_and_cancel_refusal() {
     // 1. Commit-less swipe(both, knee=64) with zero release velocity resolves exact direction from projection!
     let mut engine = Engine::new();

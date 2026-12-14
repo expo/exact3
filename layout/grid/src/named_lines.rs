@@ -25,13 +25,32 @@ impl GridLineNames {
 
     #[inline]
     pub fn split_template(template: &str) -> Result<(String, Self), &'static str> {
+        Self::split(template, None)
+    }
+
+    /// Strip names from a track list while retaining its repeat functions.
+    /// Number lines before auto-fit collapses empty tracks (CSS Grid 2 §7.2.3).
+    pub fn split_repeated_template(
+        template: &str,
+        repetitions: usize,
+    ) -> Result<(String, Self), &'static str> {
+        Self::split(template, Some(repetitions))
+    }
+
+    fn split(template: &str, repetitions: Option<usize>) -> Result<(String, Self), &'static str> {
         let mut names = Self::default();
-        let mut tracks = Vec::new();
+        let mut tracks = String::new();
         let mut rest = template.trim();
+        let mut previous_group = false;
+        let mut automatic = repetitions;
         while let Some(first) = rest.chars().next() {
             if first == '[' {
+                if previous_group {
+                    return Err("grid-line");
+                }
+                previous_group = true;
                 let (group, tail) = rest[1..].split_once(']').ok_or("grid-line")?;
-                let line = i32::try_from(tracks.len() + 1).map_err(|_| "grid-line")?;
+                let line = names.explicit_tracks + 1;
                 for name in group.split_ascii_whitespace() {
                     if !valid_name(name) {
                         return Err("grid-line");
@@ -44,36 +63,82 @@ impl GridLineNames {
                 rest = tail.trim_start();
                 continue;
             }
+            previous_group = false;
             let mut parens = 0usize;
             let mut end = rest.len();
             for (at, ch) in rest.char_indices() {
                 match ch {
                     '(' => parens += 1,
                     ')' => parens = parens.checked_sub(1).ok_or("grid-line")?,
-                    '[' | ']' if parens != 0 => return Err("grid-line"),
+                    '[' | ']' if parens != 0 && repetitions.is_none() => return Err("grid-line"),
                     '[' | '\t' | '\n' | '\r' | '\u{c}' | ' ' if parens == 0 => {
                         end = at;
                         break;
                     }
-                    ']' => return Err("grid-line"),
+                    ']' if parens == 0 => return Err("grid-line"),
                     _ => (),
                 }
             }
             if parens != 0 {
                 return Err("grid-line");
             }
-            tracks.push(&rest[..end]);
+            let token = &rest[..end];
+            if !tracks.is_empty() {
+                tracks.push(' ');
+            }
+            if let Some(repeat) = token.strip_prefix("repeat(") {
+                let (count, list) = repeat
+                    .strip_suffix(')')
+                    .and_then(|s| s.split_once(','))
+                    .ok_or("grid-line")?;
+                let count = count.trim();
+                let copies = match count {
+                    "auto-fill" | "auto-fit" => automatic.take().ok_or("grid-line")?,
+                    _ if repetitions.is_some() => {
+                        count.parse::<usize>().map_err(|_| "grid-line")?
+                    }
+                    _ => return Err("grid-line"),
+                };
+                let (sizes, group) = Self::split_template(list)?;
+                names.append_repeat(&group, copies)?;
+                tracks.push_str(&format!("repeat({count}, {sizes})"));
+            } else {
+                if matches!(token, "subgrid" | "none")
+                    || token.contains(['[', ']'])
+                    || names.explicit_tracks as usize >= crate::MAX_GRID_TRACKS
+                {
+                    return Err("grid-line");
+                }
+                names.explicit_tracks += 1;
+                tracks.push_str(token);
+            }
             rest = rest[end..].trim_start();
         }
-        if tracks.is_empty()
-            || tracks
-                .iter()
-                .any(|track| track.starts_with("repeat(") || matches!(*track, "subgrid" | "none"))
-        {
+        if tracks.is_empty() {
             return Err("grid-line");
         }
-        names.explicit_tracks = i32::try_from(tracks.len()).map_err(|_| "grid-line")?;
-        Ok((tracks.join(" "), names))
+        Ok((tracks, names))
+    }
+
+    fn append_repeat(&mut self, group: &Self, copies: usize) -> Result<(), &'static str> {
+        let room = crate::MAX_GRID_TRACKS - self.explicit_tracks as usize;
+        if copies == 0 || copies > room / group.explicit_tracks as usize {
+            return Err("grid-line");
+        }
+        for (name, lines) in &group.lines {
+            let entry = self.lines.entry(name.clone()).or_default();
+            for i in 0..copies as i32 {
+                let offset = self.explicit_tracks + i * group.explicit_tracks;
+                for line in lines {
+                    let next = offset + line;
+                    if entry.last() != Some(&next) {
+                        entry.push(next);
+                    }
+                }
+            }
+        }
+        self.explicit_tracks += copies as i32 * group.explicit_tracks;
+        Ok(())
     }
 
     /// The implicit named lines of a `grid-template-areas` value, one quoted
@@ -448,16 +513,18 @@ fn parse_raw_line(value: &str) -> Result<RawLine<'_>, &'static str> {
     }
 }
 
-#[inline]
-fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    !matches!(
-        name,
-        "auto" | "span" | "initial" | "inherit" | "unset" | "revert" | "revert-layer"
-    ) && chars
+/// The ASCII subset of CSS Grid line names. Keywords are insensitive to
+/// case, while custom identifiers retain their spelling.
+pub fn valid_name(name: &str) -> bool {
+    const RESERVED: &str = "auto span default initial inherit unset revert revert-layer";
+    let mut chars = name.strip_prefix('-').unwrap_or(name).chars();
+    chars
         .next()
         .is_some_and(|ch| ch.is_ascii_alphabetic() || matches!(ch, '_' | '-'))
         && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+        && !RESERVED
+            .split_ascii_whitespace()
+            .any(|key| key.eq_ignore_ascii_case(name))
 }
 
 #[cfg(test)]

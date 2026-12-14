@@ -7,6 +7,7 @@ use exact_kernel_style::{NodeType, PropId, PropList, PropValue, StyleId};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const GUIDE: &str = "AUTHORING.md";
+const REFERENCE: &str = "ELEMENTS-AND-STYLES.md";
 const ADMISSION: &str = "<!-- Generated admission table -->\n";
 
 fn guide() -> String {
@@ -40,7 +41,7 @@ fn admission() -> String {
                 }
                 other => panic!("changed drawing projection: {other:?}"),
             },
-            _ => match nodes::element(tag.node_type, &props) {
+            _ => match nodes::element(&exact_plan::Plan::default(), tag.node_type, &props) {
                 Ok((html, nodes::SVG)) if html == name => "SVG element of the same name".into(),
                 Ok((html, nodes::SVG)) => format!("SVG `<{html}>`"),
                 Ok((html, _)) if html == name => "HTML element of the same name".into(),
@@ -64,7 +65,7 @@ fn admission() -> String {
     ] {
         let mut props = PropList::new();
         props.set(PropId::Type, kind.into());
-        let result = match nodes::element(NodeType::Control, &props) {
+        let result = match nodes::element(&exact_plan::Plan::default(), NodeType::Control, &props) {
             Ok((tag, _)) => format!("`<{tag}>`"),
             Err(why) => format!("Refused. {why}."),
         };
@@ -119,7 +120,12 @@ fn admission() -> String {
         let mut printed: Vec<_> = targets
             .iter()
             .map(|id| match styles::disposition(*id) {
+                _ if styles::part(*id).is_some() => {
+                    "Literal color on the control’s CSS state or part".into()
+                }
+                _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
+                styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
                 styles::Disposition::Print(_) => format!("`{}`", styles::css_name(*id)),
                 styles::Disposition::Behaviour(why) | styles::Disposition::NotYet(why) => {
                     format!("Refused by the CSS projector ({why})")
@@ -157,16 +163,18 @@ fn admission() -> String {
 
 #[test]
 fn author_admission_is_current() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GUIDE);
-    let markdown = guide();
-    let (guide, generated) = markdown
+    let guide = guide();
+    let lines = guide.lines().count();
+    assert!(lines <= 200, "Website guide takes {lines} lines");
+    assert!(guide.contains(&format!("]({REFERENCE})")));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE);
+    let reference = fs::read_to_string(&path).unwrap();
+    let (intro, generated) = reference
         .split_once(ADMISSION)
         .expect("admission table marker");
     let expected = admission();
-    let lines = guide.lines().count() + 1 + expected.lines().count();
-    assert!(lines <= 200, "Website guide takes {lines} lines");
     if std::env::var_os("EXACT_BLESS").is_some() {
-        fs::write(path, format!("{guide}{ADMISSION}{expected}")).unwrap();
+        fs::write(path, format!("{intro}{ADMISSION}{expected}")).unwrap();
     } else {
         assert!(
             generated == expected,
@@ -198,6 +206,17 @@ fn publish(
     fs::create_dir(&app).unwrap();
     fs::write(app.join("app.json"), manifest).unwrap();
     fs::write(app.join("app.contract"), source).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    if manifest.get("web_worlds").is_some() {
+        let bundle = app.join("worlds/preview");
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(bundle.join("bridge.json"), r#"{"files":["embed.mjs"],"messagesIn":{"commands":"Str","add":{"record":[["amount","I32"]]}}}"#).unwrap();
+        fs::write(
+            bundle.join("embed.mjs"),
+            "export function mount(){return {ready:Promise.resolve(true),post(){},send(){},close(){}}}",
+        )
+        .unwrap();
+    }
     let result = crate::build(&Build {
         app,
         out: work.path().join("site"),
@@ -238,10 +257,24 @@ fn contains(site: &Path, document: &str, snippets: &[&str]) -> Result<(), String
 #[test]
 fn author_examples_publish() {
     let markdown = guide();
-    let [manifest] = blocks(&markdown, "json")
+    let [manifest, world_config] = blocks(&markdown, "json")
         .try_into()
-        .expect("one example manifest");
-    let examples = blocks(&markdown, "contract");
+        .expect("page manifest and game configuration");
+    let mut world_manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    let world_config: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(world_config).unwrap();
+    world_manifest.as_object_mut().unwrap().extend(world_config);
+    let world_manifest = world_manifest.to_string();
+    let [welcome, pages, game, messages, routes] = blocks(&markdown, "contract")
+        .try_into()
+        .expect("five runnable Contract examples");
+    let examples = [
+        ("welcome", manifest, welcome, false),
+        ("pages", manifest, pages, false),
+        ("game", world_manifest.as_str(), game, true),
+        ("game messages", world_manifest.as_str(), messages, true),
+        ("routes", manifest, routes, true),
+    ];
     let expected: &[&[(&str, &[&str])]] = &[
         &[
             (
@@ -273,6 +306,8 @@ fn author_examples_publish() {
             ),
             ("404.html", &["Page missing</h1>"]),
         ],
+        &[("index.html", &["data-exact-world=\"world\"", "/embed.mjs"])],
+        &[("index.html", &["data-exact-world=\"world\"", "Add both"])],
         &[
             ("index.html", &["/entries/one"]),
             ("routes.json", &["/entries/:id", "routes/1.html"]),
@@ -283,9 +318,9 @@ fn author_examples_publish() {
     assert_eq!(examples.len(), expected.len());
     let mut failures = Vec::new();
     for development in [false, true] {
-        for (index, (source, files)) in examples.iter().zip(expected).enumerate() {
-            let label = format!("example {} (development={development})", index + 1);
-            match checked_site(manifest, source, development) {
+        for ((name, config, source, interactive), files) in examples.iter().zip(expected) {
+            let label = format!("{name} (development={development})");
+            match checked_site(config, source, development) {
                 Ok(work) => {
                     let site = work.path().join("site");
                     for (file, snippets) in *files {
@@ -294,7 +329,7 @@ fn author_examples_publish() {
                         }
                     }
                     if !development
-                        && index < 2
+                        && !interactive
                         && fs::read_to_string(site.join("index.html"))
                             .is_ok_and(|html| html.contains("<script"))
                     {
@@ -307,7 +342,7 @@ fn author_examples_publish() {
 
         let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
         let exact_path = serde_json::json!({"name": manifest["name"], "app": manifest["app"], "web_host": "exact-path"});
-        let (_, refused) = publish(&exact_path.to_string(), examples[2], development);
+        let (_, refused) = publish(&exact_path.to_string(), routes, development);
         if !refused.findings.iter().any(|d| {
             d.id == "web.static-required" && d.message.contains("needs a pattern-capable host")
         }) {

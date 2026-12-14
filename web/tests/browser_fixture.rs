@@ -750,7 +750,7 @@ fn seeded_exact_render_admission() {
     let refusal = &result.findings[0];
     assert_eq!(refusal.id, "web.static-required");
     assert!(
-        refusal.message == "style press_scale projection",
+        refusal.message == "The web publisher cannot emit the press_scale style",
         "{refusal:?}"
     );
     assert_eq!(

@@ -70,13 +70,20 @@ pub(crate) fn wire_runtime(
         return runtime;
     }
     let mut rt = self::runtime(plan, indices) + &runtime;
+    if !plan.resource_pages.is_empty() {
+        let active = "row.active={resource:index,request,forced:refresh};";
+        rt = rt.replace(
+            active,
+            &format!("{active}keptHydrate(row.family??index,row,request);"),
+        );
+    }
     rt = rt.replace(
         "r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};",
         "const req=r.request();r.active={resource:index,request:req,forced:forced.has(index)||before[index]===false};keptHydrate(index,r,req);",
     );
     rt = rt.replace(
-        "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;changed=true;",
-        "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);changed=true;",
+        "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;",
+        "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);",
     );
     rt = rt.replace(
         "if(success)row.value=answer.value;",
@@ -126,9 +133,9 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let temp = tempfile::tempdir().unwrap();
 
-        // 1. Verify apps/hello emits 0 bytes of kept runtime and keeps exact 0 B delta.
+        // Hello has no kept resources.
         let hello_out = temp.path().join("hello");
-        let hello_res = crate::build(&crate::Build {
+        let hello_res = crate::build_unmeasured(&crate::Build {
             app: root.join("apps/hello"),
             out: hello_out.clone(),
             development: false,
@@ -145,9 +152,9 @@ mod tests {
             "hello must not emit kept keys"
         );
 
-        // 2. Build apps/notes (uses `keep`, adopt() path) and apps/shop (uses `keep`, coldPatch + tx_lazy path).
+        // Notes exercises hydration during adoption. The split publication test covers Shop.
         let notes_out = temp.path().join("notes");
-        let notes_res = crate::build(&crate::Build {
+        let notes_res = crate::build_unmeasured(&crate::Build {
             app: root.join("apps/notes"),
             out: notes_out.clone(),
             development: false,
@@ -155,37 +162,7 @@ mod tests {
         });
         assert_eq!(notes_res.exit_code, 0, "{:?}", notes_res.findings);
 
-        let shop_out = temp.path().join("shop");
-        let shop_res = crate::build(&crate::Build {
-            app: root.join("apps/shop"),
-            out: shop_out.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(shop_res.exit_code, 0, "{:?}", shop_res.findings);
-        let shop_html = std::fs::read_to_string(shop_out.join("index.html")).unwrap();
-        let shop_regions: Vec<String> = std::fs::read_dir(shop_out.join("regions"))
-            .unwrap()
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "js"))
-            .map(|p| std::fs::read_to_string(p).unwrap())
-            .collect();
-        let shop_all = format!("{shop_html}\n{}", shop_regions.join("\n"));
-        assert!(
-            !shop_html.contains("exact:kept:v1:"),
-            "tx_lazy / data_split must keep the repeat-visit localStorage wake out of inline HTML (0 B inline HTML)"
-        );
-        assert!(
-            shop_all.contains("exact:kept:v1:") && shop_all.contains("keptPersist(") && shop_all.contains("keptHydrate("),
-            "apps/shop must emit Web keep hydration runtime in its external module: regions_count={}",
-            shop_regions.len()
-        );
-        assert!(
-            shop_all.contains("fetchpriority:\"high\"") && shop_all.contains("loading:\"eager\""),
-            "apps/shop featured hero banner must emit loading:'eager' and fetchpriority:'high'"
-        );
-
-        // 3. Verify --embed build emits 0 bytes of kept runtime even on apps/notes!
+        // Embedding Notes must omit the kept runtime.
         let embed_out = temp.path().join("notes-embed");
         let embed_res = crate::build_embed(
             &crate::Build {
@@ -206,7 +183,7 @@ mod tests {
             "--embed build must emit 0 B of localStorage kept JS"
         );
 
-        // 4. Run Bun runtime check covering:
+        // The Bun check covers
         //    - web/serve/serve.mjs webCacheControl SHA-256 verification (matching hash -> immutable,
         //      tampered bytes W1 seed -> no-cache, base64url digest fast path, .avif/.gif MIME types)
         //    - Web keep runtime: 128-bit non-truncating hash (>1 KiB GraphQL queries with identical prefix),

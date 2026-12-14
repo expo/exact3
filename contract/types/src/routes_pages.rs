@@ -17,10 +17,8 @@ pub fn is_external_pages_call(expr: &Expr, shapes: &Shapes) -> bool {
         && !shapes.map.contains_key(name)
         && !shapes.tagged_enums.contains_key(name)
         && exact_plan::Stdlib::from_name(name).is_none()
-        && !matches!(
-            name.as_str(),
-            "pending" | "failed" | "failure" | "current" | "path" | "t" | "formatId"
-        )
+        && !contract_syntax::scope::STATUS_CALLS.contains(&name.as_str())
+        && !matches!(name.as_str(), "path" | "t" | "formatId")
 }
 
 /// A route's `pages=` (LLP 1048.000 D2, LLP 1048.003 D5, LLP 1235 D1): either a

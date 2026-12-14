@@ -7,6 +7,20 @@
       "type": "object",
       "x-ios-impact": "native-binary",
       "properties": {
+        "haptics": {
+          "type": "object",
+          "description": "Map a haptic cue such as success or impact-light to an Apple Haptic and Audio Pattern file under haptics/. Paths are relative to the app root.",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "twoFingerWorlds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Declared world surfaces that receive two independent logical contacts from UIKit. Each contact keeps its slot through release or cancellation and in replay."
+        },
         "launchLink": {
           "type": "boolean",
           "default": true,

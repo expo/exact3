@@ -8,6 +8,12 @@ use exact_core::{
 
 struct RefusingDriver;
 impl LayoutDriver for RefusingDriver {
+    fn set_root_font(
+        &mut self,
+        _: exact_core::style_ir::BodyFont,
+    ) -> Result<bool, exact_core::CoreFault> {
+        Ok(false)
+    }
     fn set_text_source(&mut self, _: &TextSource) {}
 
     fn retire(self: Box<Self>) -> exact_core::layout_seam::LayoutRetirement {

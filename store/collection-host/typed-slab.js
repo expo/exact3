@@ -161,6 +161,16 @@ function validateIbslHeader(buffer, byteOffset, byteLength, schema) {
   };
 }
 
+function checkIndex(index, length, kind) {
+  if (!Number.isInteger(index) || index < 0 || index >= length) {
+    throw new RangeError(`${kind} index ${index} out of bounds (len ${length})`);
+  }
+}
+
+function invalidCell(row, field, reason, ErrorType = TypeError) {
+  throw new ErrorType(`row ${row} field \`${field.name}\`: ${reason}`);
+}
+
 /** Borrow an IBSL slab and decode its string pool on demand. */
 export class TypedSlabView {
   #pool;
@@ -189,14 +199,8 @@ export class TypedSlabView {
     return this.rowCount;
   }
 
-  _checkRow(row) {
-    if (!Number.isInteger(row) || row < 0 || row >= this.rowCount) {
-      throw new RangeError(`row index ${row} out of bounds (len ${this.rowCount})`);
-    }
-  }
-
   rowMeta(row) {
-    this._checkRow(row);
+    checkIndex(row, this.rowCount, 'row');
     const off = this.dirOffset + row * IBSL_DIR_ENTRY_BYTES;
     return {
       keyHash: this._dv.getBigUint64(off, true),
@@ -205,96 +209,87 @@ export class TypedSlabView {
     };
   }
 
-  isNull(row, fieldIdx) {
-    this._checkRow(row);
-    if (!this.schema.fields[fieldIdx]) throw new RangeError(`field index ${fieldIdx} out of bounds`);
-    if (!this.schema.hasNullMask) return false;
+  #nullMask(row) {
+    checkIndex(row, this.rowCount, 'row');
+    if (!this.schema.hasNullMask) return 0n;
     const mask = this._dv.getBigUint64(this.rowsOffset + row * this.rowStride, true);
     if ((mask & ~this._nullable) !== 0n) throw new TypeError('TypedSlab null mask marks a required or unknown field');
-    return (mask & (1n << BigInt(fieldIdx))) !== 0n;
+    return mask;
+  }
+
+  isNull(row, fieldIdx) {
+    checkIndex(fieldIdx, this.schema.fields.length, 'field');
+    return (this.#nullMask(row) & (1n << BigInt(fieldIdx))) !== 0n;
   }
 
   getNumber(row, fieldIdx) {
-    return this.#readField(row, fieldIdx, IBSL_KIND_F64, IBSL_KIND_U32);
+    return this.#readField(row, fieldIdx, this.#nullMask(row), IBSL_KIND_F64, IBSL_KIND_U32);
   }
 
   getBool(row, fieldIdx) {
-    return this.#readField(row, fieldIdx, IBSL_KIND_BOOL);
+    return this.#readField(row, fieldIdx, this.#nullMask(row), IBSL_KIND_BOOL);
   }
 
   getString(row, fieldIdx) {
-    return this.#readField(row, fieldIdx, IBSL_KIND_STR);
+    return this.#readField(row, fieldIdx, this.#nullMask(row), IBSL_KIND_STR);
   }
 
   getField(row, fieldIdx) {
-    return this.#readField(row, fieldIdx);
+    return this.#readField(row, fieldIdx, this.#nullMask(row));
   }
 
-  #readField(row, fieldIdx, firstKind, lastKind = firstKind) {
-    this._checkRow(row);
+  #readField(row, fieldIdx, mask, firstKind, lastKind = firstKind) {
+    checkIndex(fieldIdx, this.schema.fields.length, 'field');
     const f = this.schema.fields[fieldIdx];
-    if (!f) throw new RangeError(`field index ${fieldIdx} out of bounds`);
     if (firstKind !== undefined && (f.kind < firstKind || f.kind > lastKind)) {
       throw new TypeError(`TypedSlab column \`${f.name}\` has the wrong kind`);
     }
-    if (this.isNull(row, fieldIdx)) return f.kind === IBSL_KIND_UNIT ? undefined : null;
+    if (mask && (mask & (1n << BigInt(fieldIdx)))) return f.kind === IBSL_KIND_UNIT ? undefined : null;
     const off = this.rowsOffset + row * this.rowStride + f.byteOffset;
     switch (f.kind) {
       case IBSL_KIND_UNIT:
         return null;
       case IBSL_KIND_F64: {
         const n = this._dv.getFloat64(off, true);
-        if (!Number.isFinite(n)) {
-          throw new TypeError(`row ${row} field \`${f.name}\`: non-finite f64`);
-        }
+        if (!Number.isFinite(n)) invalidCell(row, f, 'non-finite f64');
         return n;
       }
       case IBSL_KIND_I64: {
         const v = Number(this._dv.getBigInt64(off, true));
-        if (!Number.isSafeInteger(v)) {
-          throw new RangeError(`row ${row} field \`${f.name}\`: i64 outside JS safe integer range`);
-        }
+        if (!Number.isSafeInteger(v)) invalidCell(row, f, 'i64 outside JS safe integer range', RangeError);
         return v;
       }
       case IBSL_KIND_U32:
         return this._dv.getUint32(off, true);
       case IBSL_KIND_BOOL: {
         const b = this._dv.getUint32(off, true);
-        if (b !== 0 && b !== 1) {
-          throw new TypeError(`row ${row} field \`${f.name}\`: invalid bool tag ${b}`);
-        }
+        if (b !== 0 && b !== 1) invalidCell(row, f, `invalid bool tag ${b}`);
         return b === 1;
       }
       case IBSL_KIND_STR: {
         const pool = this._readPool();
         const sOff = this._dv.getUint32(off, true);
         const sEnd = sOff + this._dv.getUint32(off + 4, true);
-        if (sEnd > pool.length) {
-          throw new RangeError(`row ${row} field \`${f.name}\`: string slice out of bounds`);
-        }
+        if (sEnd > pool.length) invalidCell(row, f, 'string slice out of bounds', RangeError);
         if (typeof pool === 'string') {
           const insidePair = (index) => {
             const unit = pool.charCodeAt(index);
             return unit >= 0xdc00 && unit <= 0xdfff;
           };
-          if (insidePair(sOff) || insidePair(sEnd)) {
-            throw new TypeError(`row ${row} field \`${f.name}\`: UTF-16 slice splits surrogate pair`);
-          }
+          if (insidePair(sOff) || insidePair(sEnd)) invalidCell(row, f, 'UTF-16 slice splits surrogate pair');
           return pool.slice(sOff, sEnd);
         }
-        if ((pool[sOff] & 0xc0) === 0x80 || (pool[sEnd] & 0xc0) === 0x80) {
-          throw new TypeError(`row ${row} field \`${f.name}\`: UTF-8 slice splits a code point`);
-        }
+        if ((pool[sOff] & 0xc0) === 0x80 || (pool[sEnd] & 0xc0) === 0x80) invalidCell(row, f, 'UTF-8 slice splits a code point');
         return decodeSlabUtf8(pool.subarray(sOff, sEnd));
       }
     }
   }
 
   rowObject(row) {
-    this._checkRow(row);
+    const mask = this.#nullMask(row);
     const {fields, hasProtoField} = this.schema;
     const result = hasProtoField ? Object.create(null) : {};
-    for (let index = 0; index < fields.length; index++) result[fields[index].name] = this.getField(row, index);
+    for (let i = 0; i < fields.length; i++) result[fields[i].name] = this.#readField(row, i, mask);
     return result;
   }
 
@@ -364,7 +359,7 @@ function snapshotSlabRows(rows, schema, utf16Offsets) {
           (field.kind === IBSL_KIND_I64 && Number.isSafeInteger(value)) ||
           (field.kind === IBSL_KIND_U32 && Number.isInteger(value) && value >= 0 && value <= 0xffffffff) ||
           (field.kind === IBSL_KIND_BOOL && typeof value === 'boolean')) return value;
-      throw new TypeError(`row ${index} field \`${field.name}\`: invalid TypedSlab value for its column`);
+      invalidCell(index, field, 'invalid TypedSlab value for its column');
     });
   });
   return {data, poolLength, poolUnits, ascii};

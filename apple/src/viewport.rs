@@ -62,14 +62,104 @@ pub unsafe extern "C" fn exact_session_resize_with_sample(
     raw: *mut c_void,
     sample: *const ViewportSample,
 ) -> i32 {
+    exact_session_resize_placed(raw, sample, 0.)
+}
+
+/// # Safety
+/// The session is live and exclusive. The sample is readable for this call.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_resize_placed(
+    raw: *mut c_void,
+    sample: *const ViewportSample,
+    gap: f32,
+) -> i32 {
     let s = &mut *raw.cast::<Session>();
     let result = if sample.is_null() {
         Err("viewport sample pointer must be non-null; pass a valid ExactViewportSample".into())
     } else {
-        s.engine().map(|e| e.engine.resize_with_sample(*sample))
+        s.engine().map(|e| e.engine.resize_placed(*sample, gap))
     };
     s.record_resize_with_insets(result)
 }
+
+/// # Safety
+/// The session is live and exclusive.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_keyboard_settled(raw: *mut c_void, height: f32) -> i32 {
+    let s = &mut *raw.cast::<Session>();
+    let result = s.engine().map(|e| e.engine.keyboard_settled(height));
+    s.record_resize_with_insets(result)
+}
+
+/// The scroll queries borrow the same current publication. Leave the caller's
+/// output untouched when the node or the revision has expired.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! apple_scroll_query {
+    ($attr:meta, $name:ident, $session:ty, $query:ident, $output:ty) => {
+        /// # Safety
+        /// The session is live and exclusive. A non-null output is writable.
+        #[$attr]
+        pub unsafe extern "C" fn $name(
+            raw: *mut c_void,
+            revision: u64,
+            node: u32,
+            out: *mut $output,
+        ) -> bool {
+            if raw.is_null() || out.is_null() {
+                return false;
+            }
+            #[cfg(not(exact_apple_canvas))]
+            {
+                let session = &mut *raw.cast::<$session>();
+                let Ok(loaded) = session.engine() else {
+                    return false;
+                };
+                let Some(value) = loaded.engine.$query(revision, node) else {
+                    return false;
+                };
+                out.write(value);
+                true
+            }
+            #[cfg(exact_apple_canvas)]
+            {
+                let _ = (revision, node);
+                false
+            }
+        }
+    };
+}
+
+apple_scroll_query!(
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    ),
+    exact_session_scroll_terms,
+    Session,
+    scroll_terms,
+    ScrollTerms
+);
+apple_scroll_query!(
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    ),
+    exact_session_scroll_padding,
+    Session,
+    scroll_padding,
+    SafeAreaInsets
+);
+apple_scroll_query!(
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    ),
+    exact_session_scroll_clearance,
+    Session,
+    scroll_clearance,
+    ScrollClearance
+);
 
 /// Copy up to `cap` settled split column rectangles into `out` and return the number written
 /// (`LLP 1245.000` S1). Returns `0` when `raw` is null, `out` is null, or `cap == 0`.
@@ -163,6 +253,17 @@ macro_rules! viewport_entries {
             raw: *mut c_void,
             sample: *const $crate::ViewportSample,
         ) -> i32 {
+            exact_session_resize_placed(raw, sample, 0.)
+        }
+
+        /// # Safety
+        /// The session is live and exclusive. The sample is readable for this call.
+        #[export_name = concat!($prefix, "resize_placed")]
+        pub unsafe extern "C" fn exact_session_resize_placed(
+            raw: *mut c_void,
+            sample: *const $crate::ViewportSample,
+            gap: f32,
+        ) -> i32 {
             let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
             let result = if sample.is_null() {
                 Err(
@@ -170,10 +271,44 @@ macro_rules! viewport_entries {
                         .into(),
                 )
             } else {
-                s.engine().map(|e| e.engine.resize_with_sample(*sample))
+                s.engine().map(|e| e.engine.resize_placed(*sample, gap))
             };
             s.record_resize_with_insets(result)
         }
+
+        /// # Safety
+        /// The session is live and exclusive.
+        #[export_name = concat!($prefix, "keyboard_settled")]
+        pub unsafe extern "C" fn exact_session_keyboard_settled(
+            raw: *mut c_void,
+            height: f32,
+        ) -> i32 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            let result = s.engine().map(|e| e.engine.keyboard_settled(height));
+            s.record_resize_with_insets(result)
+        }
+
+        $crate::apple_scroll_query!(
+            export_name = concat!($prefix, "scroll_terms"),
+            exact_session_scroll_terms,
+            $crate::captured_session::Session<$engine>,
+            scroll_terms,
+            $crate::ScrollTerms
+        );
+        $crate::apple_scroll_query!(
+            export_name = concat!($prefix, "scroll_padding"),
+            exact_session_scroll_padding,
+            $crate::captured_session::Session<$engine>,
+            scroll_padding,
+            SafeAreaInsets
+        );
+        $crate::apple_scroll_query!(
+            export_name = concat!($prefix, "scroll_clearance"),
+            exact_session_scroll_clearance,
+            $crate::captured_session::Session<$engine>,
+            scroll_clearance,
+            $crate::ScrollClearance
+        );
 
         /// # Safety
         /// `raw` is a live exclusive session pointer; `out` is writable for `cap` elements.
