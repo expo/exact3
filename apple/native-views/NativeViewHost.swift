@@ -197,6 +197,10 @@ open class ExactNativeInstance {
     fatalError("ExactNativeInstance subclasses must override var view")
   }
 
+  /// UIKit can resize the container with its parent between scene layouts.
+  /// The native view itself always fills the container.
+  open var containerAutoresizingMask: UIView.AutoresizingMask { [] }
+
   open func setProps(_ props: [String: String]) throws {}
   open func destroy() {}
 }
@@ -328,6 +332,7 @@ final class SceneNativeViewContainer: UIView {
       }
     )
     let created = factory.create(module: module, props: props, events: events)
+    autoresizingMask = created.containerAutoresizingMask
     let child = created.view
     child.frame = bounds
     child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -369,6 +374,7 @@ final class SceneNativeViewContainer: UIView {
       existing.destroy()
       existing.view.removeFromSuperview()
     }
+    autoresizingMask = []
     tagName = ""
     lastPropsJson = ""
     lastIntrinsicSize = .zero

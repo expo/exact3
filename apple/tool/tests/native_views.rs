@@ -163,6 +163,7 @@ final class DemoMapInstance: ExactNativeInstance {
     ticket = owner.context.frames { _ in }
   }
   override var view: ExactNativeView { surface }
+  override var containerAutoresizingMask: UIView.AutoresizingMask { .flexibleHeight }
   override func setProps(_ props: [String: String]) throws {
     surface.accessibilityValue = props["city"]
   }
