@@ -6,6 +6,14 @@ final class SceneSlider: UISlider {
   var pendingGeneration: UInt32?
 }
 
+@MainActor func formControlType(_ session: SessionView, _ node: ExactSceneNode) -> UIView.Type? {
+  switch node.kind {
+  case SceneKind.switch.rawValue: return UISwitch.self
+  case SceneKind.range.rawValue: return SceneSlider.self
+  default: return nil
+  }
+}
+
 extension SessionView {
   func installFormControl(_ view: UIView) -> Bool {
     if let toggle = view as? UISwitch {

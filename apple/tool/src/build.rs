@@ -309,26 +309,19 @@ fn build_at(
                 &fix,
             ));
         }
-        if !development && !has_ibex_carrier {
+        if !has_ibex_carrier && (!development || resident.is_none()) {
             let sources = crate::selection::app_sources(&bytes)?;
             if !sources.is_empty() {
+                let names = sources.join(", ");
+                if development {
+                    return Err(Failure::finding(
+                        format!("iOS standalone development cannot answer app-source calls from {names}. Bundle app.ibc beside app.contract or open the app in a resident iOS session."),
+                        &["exact", "open", "ios", "/"],
+                    ));
+                }
                 return Err(Failure::finding(
-                    format!(
-                        "iOS release cannot answer app-source calls from {}. Bundle app.ibc beside app.contract or build without app sources.",
-                        sources.join(", ")
-                    ),
+                    format!("iOS release cannot answer app-source calls from {names}. Bundle app.ibc beside app.contract or build without app sources."),
                     &fix,
-                ));
-            }
-        } else if resident.is_none() && !has_ibex_carrier {
-            let sources = crate::selection::app_sources(&bytes)?;
-            if !sources.is_empty() {
-                return Err(Failure::finding(
-                    format!(
-                        "iOS standalone development cannot answer app-source calls from {}. Bundle app.ibc beside app.contract or open the app in a resident iOS session.",
-                        sources.join(", ")
-                    ),
-                    &["exact", "open", "ios", "/"],
                 ));
             }
         }
@@ -1178,6 +1171,7 @@ fn build_at(
             images,
             video,
             native_views,
+            form_controls,
             select_control,
             material,
             box_shadow,
@@ -1264,7 +1258,7 @@ fn build_at(
         if ibex_carrier {
             let names = contract::bundled_secret_names(app_dir);
             if !names.is_empty() {
-                sources.push(root().join("apple/swift/BundledSecrets.swift"));
+                sources.push(root().join("apple/ibex/BundledSecrets.swift"));
                 registry += &format!("let bundledSecretNames: Set<String> = {names:?}\n");
             }
         }

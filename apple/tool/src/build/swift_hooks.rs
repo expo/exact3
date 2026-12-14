@@ -256,6 +256,7 @@ pub(super) struct SwiftHooks {
     pub images: bool,
     pub video: bool,
     pub native_views: bool,
+    pub form_controls: bool,
     pub select_control: bool,
     pub material: bool,
     pub box_shadow: bool,
@@ -999,6 +1000,12 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n",
             );
         }
+        if self.form_controls {
+            out.push_str(
+                "@MainActor @inline(__always) func installFormControlHook(_ view: SessionView, _ child: UIView) -> Bool { view.installFormControl(child) }\n\
+                 @MainActor @inline(__always) func syncFormControlHook(_ view: SessionView, _ id: UInt32) { view.syncFormControl(id) }\n",
+            );
+        }
         if self.select_control {
             let deliver = if self.captured_shown || self.canvas_field_events {
                 "guard let shown = snapshot.shown(target) else { return }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true) }"
@@ -1023,7 +1030,8 @@ impl SwiftHooks {
         }
         if self.native_views {
             out.push_str(
-                "@MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
+                "@MainActor func appLocation(_ scene: SceneDelegate, _ url: URL) -> String { exactModule.location(for: url) }\n\
+                 @MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
                  @MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) { view.syncNativeViewFace(id, moduleType: exactModule) }\n\
                  @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
                  @MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\

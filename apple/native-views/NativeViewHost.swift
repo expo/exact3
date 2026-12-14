@@ -240,7 +240,6 @@ open class ExactModule {
   /// Map an incoming app URL to a route. Treat all URL components as untrusted input.
   open class func location(for url: URL) -> String { url.absoluteString }
 
-
   /// Only the bundled app bytecode may invoke this handler. Validate each operation and its
   /// arguments here. The screen dispatches calls to a serial queue. Bound any wait for a platform reply.
   nonisolated open class var bundledService: ((String, Data) throws -> Data)? { nil }
@@ -552,6 +551,12 @@ extension SessionView {
     for view in views.values { retireNativeChild(view) }
     NativeViewHost.detach(from: self)
   }
+}
+
+@MainActor func frameMountedView(_ session: SessionView, _ view: UIView, layout: () -> Void) {
+  let previous = view.frame
+  layout()
+  NativeViewHost.attached(to: session)?.frameHatch(view, previous: previous)
 }
 
 // A native list directly under the route is the screen's scroll view.

@@ -278,7 +278,7 @@ public func exactSwiftVerifyIbexCarrier(\n\
     .unwrap();
 
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let swift_host = manifest.join("swift/IbexCarrier.swift");
+    let swift_host = manifest.join("ibex/IbexCarrier.swift");
     let cache = manifest.join("../target/swift-cache");
     let library = dir.join("ibex_host.dylib");
     let s = |p: &Path| p.display().to_string();

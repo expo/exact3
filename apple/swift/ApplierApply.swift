@@ -832,10 +832,7 @@ extension SessionView {
       #if BUTTON
         if n.kind == SceneKind.button.rawValue { type = SceneButton.self }
       #endif
-      #if FORM_CONTROLS
-        if n.kind == SceneKind.switch.rawValue { type = UISwitch.self }
-        if n.kind == SceneKind.range.rawValue { type = SceneSlider.self }
-      #endif
+      if let control = formControlType(self, n) { type = control }
       if n.kind == SceneKind.select.rawValue, let selectType = selectViewType(self) {
         type = selectType
       }
@@ -877,12 +874,7 @@ extension SessionView {
             view = type.init()
           #endif
         }
-        #if FORM_CONTROLS
-          let formControl = installFormControl(view)
-        #else
-          let formControl = false
-        #endif
-        if !formControl && n.flags & SceneFlag.pressable != 0 {
+        if !installFormControlHook(self, view) && n.flags & SceneFlag.pressable != 0 {
           (view as? UIControl)?.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
         }
         #if FIELD
@@ -914,9 +906,7 @@ extension SessionView {
     if let label = views[id] as? UILabel { applyLabel(label, id) }
     prepareButtonMaterialHook(self, id)
     controlFace(id)
-    #if FORM_CONTROLS
-      syncFormControl(id)
-    #endif
+    syncFormControlHook(self, id)
     selectFaceHook(self, id)
     vectorFace(id)
     hrefFace(id)
@@ -1110,13 +1100,7 @@ extension SessionView {
       }
       if framing {
         worked("framed", id)
-        #if NATIVE_VIEWS
-          let previous = object.frame
-        #endif
-        frameView(object, frame)
-        #if NATIVE_VIEWS
-          NativeViewHost.attached(to: self)?.frameHatch(object, previous: previous)
-        #endif
+        frameMountedView(self, object) { frameView(object, frame) }
       }
       if object is UIScrollView { locateScrollInset(id, under: target) }
     }
@@ -1208,6 +1192,14 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func retireTabBarAccessoryHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func frameMountedView<T: UIView>(_: T, _: UIView, layout: () -> Void) {
+  layout()
+}
+@inline(__always) private func formControlType<T: UIView>(_: T, _: ExactSceneNode) -> UIView.Type? {
+  nil
+}
+@inline(__always) private func installFormControlHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always) private func syncFormControlHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func selectViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
   nil

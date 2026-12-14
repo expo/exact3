@@ -263,7 +263,7 @@ pub(crate) fn attach_optional_bridges(
     let ibex_carrier = app_dir.join("app.ibc").is_file();
     if ibex_carrier {
         header.push_str(super::IBEX_CARRIER_C_HEADER);
-        sources.push(root.join("apple/swift/IbexCarrier.swift"));
+        sources.push(root.join("apple/ibex/IbexCarrier.swift"));
     }
     if gestures {
         header.push_str(super::GESTURE_BRIDGE_C_HEADER);
