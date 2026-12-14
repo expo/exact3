@@ -813,6 +813,78 @@ fn retiring_a_declared_branch_visits_its_children_without_matching_their_keys() 
 }
 
 #[test]
+fn text_edits_keep_one_draft_without_copying_the_box() {
+    for kind in [LayoutKind::Text, LayoutKind::Field] {
+        for follow in ["text", "style", "remove", "nested", "drop"] {
+            let mut s = CoreSession::new(4);
+            s.set_layout_driver(Some(Box::new(MockDriver::default())));
+            let id = s
+                .turn(|t| {
+                    t.layout_node(
+                        "old",
+                        None,
+                        kind,
+                        Constraints::new(6400, 6400),
+                        StyleSite::default(),
+                    )
+                })
+                .unwrap();
+            let before = s.layout.row(id).unwrap().clone();
+            let verdict = s.turn(|t| {
+                let mark = t.session.scratch.journal.records_len();
+                t.set_text(id, "first")?;
+                t.set_text(id, "second")?;
+                assert_eq!(t.session.scratch.journal.records_len(), mark + 1);
+                assert_eq!(
+                    t.session.scratch.journal.layout_rows_len(),
+                    0,
+                    "text-only rollback"
+                );
+                assert_eq!(t.session.layout.row(id)?.text, "second");
+                if follow == "style" {
+                    let value = StyleOperand::Value(StyleValue::Length(4096));
+                    t.set_style_value(id, StylePropId::HEIGHT, Some(value))?;
+                    t.set_text(id, "last")?;
+                } else if follow == "nested" {
+                    let session = &mut *t.session;
+                    let inner = session.scratch.mark();
+                    session.layout.set_text(
+                        id,
+                        &before.text,
+                        &mut session.scratch.journal,
+                        &mut None,
+                    )?;
+                    assert_eq!(session.layout.row(id)?.text, "old");
+                    let mut journal = core::mem::take(&mut session.scratch.journal);
+                    journal.replay(inner.records, session)?;
+                    session.scratch.journal = journal;
+                    session.scratch.reset(inner);
+                    assert_eq!(session.layout.row(id)?.text, "second");
+                } else if follow == "remove" {
+                    t.remove(id)?;
+                } else if follow == "drop" {
+                    t.session.scratch.journal.drop_layout_records();
+                }
+                Err::<(), _>(CoreFault::InvalidPlan)
+            });
+            assert_eq!(
+                verdict,
+                Err(CoreVerdict::Refused(RefusalCause::Fault(
+                    CoreFault::InvalidPlan
+                )))
+            );
+            if follow == "drop" {
+                assert_ne!(s.layout.row(id).unwrap().text, before.text);
+                continue;
+            }
+            assert_eq!(s.layout.row(id).unwrap(), &before);
+            s.turn(|t| t.set_text(id, "committed")).unwrap();
+            assert_eq!(s.layout.row(id).unwrap().text, "committed");
+        }
+    }
+}
+
+#[test]
 fn nested_row_deletions_check_each_slot_and_cut_only_contiguous_runs() {
     use crate::keyed::{KeyedEdit, KeyedReceipt};
     use crate::splices::SpliceEdit;

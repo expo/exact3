@@ -1510,6 +1510,7 @@ grow = [
   [-5, "Share queue admission and clock validation for scroll observations and ordinary events (LLP 1250.001 D2)."],
   [10, "Wake a waiting scroll presenter when the next input fits after a quiet turn (LLP 1250.001 D2)."],
   [-21, "Publish scroll target bounds and alignment without predicting native insets. LLP 1172.002 E7."],
+  [-76, "Share measured text and separate leaf tests while retaining row inputs and evaluating invariant numeric operands once (LLP 1186 and LLP 1190 C3 to C7)."],
 ]
 
 [[piece]]
@@ -2445,6 +2446,7 @@ grow = [
   [34, "Track the new generation of reused layout slots and check rollback through two replacements (LLP 1186 section 3.4)."],
   [1, "Keep intrinsic sizing keywords with their consuming flex parent (LLP 1186 section 3.4)."],
   [7, "Revalidate the caller that places an absolute or fixed descendant across static parents (LLP 1186.001 W8D)."],
+  [253, "Remeasure a held leaf in one step and restore its source and answer on rollback (LLP 1186.001)."],
 ]
 
 [[piece]]
@@ -2523,6 +2525,7 @@ grow = [
   [43, "Check each row and remove consecutive rendered siblings together before retiring their subtrees (LLP 1190 C3)."],
   [106, "Share sorted pages of host numbers and scroll offsets across staged revisions (LLP 1190 C9.2)."],
   [18, "Share space between live values and free links and verify pool growth, refusal and reuse across the full slot range (LLP 1190 C1)."],
+  [259, "Validate ordered leaf edits, reuse private rows and keys, keep short text inline and journal its previous value (LLP 1190 C3 to C5)."],
 ]
 
 [[piece]]

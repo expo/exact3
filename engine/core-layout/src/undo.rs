@@ -1,7 +1,10 @@
-use super::{NodeMeta, SlotId};
+use super::{
+    leaf::LeafStorage, slot_key, CoreLayoutDriver, CoreLeaf, DriverText, NodeMeta, SlotId,
+};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use alloc::rc::Rc;
 use exact_layout::{FragmentArena, NodeKey, Solver};
 
 pub(super) enum DriverUndo {
@@ -10,6 +13,12 @@ pub(super) enum DriverUndo {
         key: Option<NodeKey>,
         was_root: bool,
         was_abs: bool,
+    },
+    Text {
+        slot: SlotId,
+        text: DriverText,
+        measured: Option<Rc<CoreLeaf>>,
+        leaf_stale: bool,
     },
     Meta {
         slot: SlotId,
@@ -43,6 +52,7 @@ const CHUNK: usize = 64;
 /// The undo log grows a chunk at a time, keeping each record in its original allocation.
 #[derive(Default)]
 pub(super) struct UndoLog {
+    pub(super) leaves: LeafStorage,
     full: Vec<Vec<DriverUndo>>,
     last: Vec<DriverUndo>,
 }
@@ -82,5 +92,94 @@ impl UndoLog {
 
     pub(super) fn retire(self, arena: &FragmentArena) {
         arena.retire_values(self.full.into_iter().chain([self.last]).flatten());
+    }
+}
+
+impl CoreLayoutDriver {
+    pub(super) fn undo_one(&mut self, item: DriverUndo) {
+        match item {
+            DriverUndo::Insert {
+                slot,
+                key,
+                was_root,
+                was_abs,
+            } => {
+                self.nodes.remove(&slot_key(slot));
+                if let Some(k) = key {
+                    self.key_to_slot.remove(&k);
+                }
+                if was_root {
+                    self.roots.retain(|&r| r != slot);
+                }
+                if was_abs {
+                    self.abs_nodes.remove(&slot);
+                }
+            }
+            DriverUndo::Text {
+                slot,
+                text,
+                measured,
+                leaf_stale,
+            } => {
+                let meta = self.nodes.find_mut(&slot_key(slot)).unwrap();
+                meta.text = text;
+                meta.measured = measured;
+                meta.leaf_stale = leaf_stale;
+            }
+            DriverUndo::Meta { slot, old } => {
+                self.nodes.insert(slot_key(slot), old);
+            }
+            DriverUndo::Remove {
+                slot,
+                old,
+                root_at,
+                was_abs,
+                old_button,
+            } => {
+                if let Some(k) = old.key {
+                    self.key_to_slot.insert(k, slot);
+                    if let (Some(b), Some(entry)) = (&self.buttons, old_button) {
+                        b.borrow_mut().insert(k, entry);
+                    }
+                }
+                self.nodes.insert(slot_key(slot), old);
+                if let Some(at) = root_at.filter(|_| !self.roots.contains(&slot)) {
+                    self.roots.insert(at.min(self.roots.len()), slot);
+                }
+                if was_abs {
+                    self.abs_nodes.insert(slot);
+                }
+            }
+            DriverUndo::RootAdded(slot) => {
+                self.roots.retain(|&r| r != slot);
+            }
+            DriverUndo::RootRemoved { slot, at } => {
+                if !self.roots.contains(&slot) {
+                    self.roots.insert(at.min(self.roots.len()), slot);
+                }
+            }
+            DriverUndo::AbsAdded(slot) => {
+                self.abs_nodes.remove(&slot);
+            }
+            DriverUndo::AbsRemoved(slot) => {
+                self.abs_nodes.insert(slot);
+            }
+            DriverUndo::Keyed(key) => {
+                self.key_to_slot.remove(&key);
+            }
+            DriverUndo::ButtonChanged { key, old } => {
+                if let Some(b) = &self.buttons {
+                    let mut m = b.borrow_mut();
+                    match old {
+                        Some(v) => {
+                            m.insert(key, v);
+                        }
+                        None => {
+                            m.remove(&key);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

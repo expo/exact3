@@ -52,6 +52,16 @@ impl<T> Declarations<T> {
         &self,
         id: u32,
         key: String,
+        evaluate: impl FnMut(Field, &T) -> Result<Option<V>, E>,
+    ) -> Result<Node<V>, E> {
+        self.evaluate_into(id, key, Vec::new(), evaluate)
+    }
+
+    pub fn evaluate_into<V, E>(
+        &self,
+        id: u32,
+        key: String,
+        mut fields: Fields<V>,
         mut evaluate: impl FnMut(Field, &T) -> Result<Option<V>, E>,
     ) -> Result<Node<V>, E> {
         let n = &self.0[&id];
@@ -60,7 +70,7 @@ impl<T> Declarations<T> {
             text: None,
             test_id: None,
         };
-        let mut fields = Vec::new();
+        fields.clear();
         for (f, body) in &n.fields {
             let value = evaluate(*f, body)?;
             match f {
@@ -122,6 +132,62 @@ pub enum Placed<V> {
     Insert { at: u32, node: Node<V> },
     Update { id: SlotId, node: Node<V> },
 }
+fn write_row<V>(
+    row: Row<V>,
+    text: fn(&V) -> &str,
+    declaration: u32,
+    kind: LayoutKind,
+    out: &mut [Scalar; 7],
+) {
+    row.write_fields(text, out);
+    out[5] = Scalar::U32(declaration);
+    out[6] = Scalar::U32(kind as u32);
+}
+
+// The journal and retained collections can still refer to displaced rows.
+// Only a private row may supply storage to a later receipt.
+#[derive(Default)]
+pub(crate) struct LeafRows(Vec<Rc<[Scalar; 7]>>);
+
+impl LeafRows {
+    fn take_key(&mut self, index: usize) -> Option<String> {
+        let row = self.0.iter_mut().rev().nth(index)?;
+        let Scalar::Utf8(key) = &mut Rc::get_mut(row)?[0] else {
+            return None;
+        };
+        key.clear();
+        Some(core::mem::take(key))
+    }
+
+    pub(super) fn keep(&mut self, row: Rc<[Scalar]>) {
+        if self.0.len() == 16 {
+            return;
+        }
+        let Ok(row) = Rc::<[Scalar; 7]>::try_from(row) else {
+            return;
+        };
+        if let [Scalar::Utf8(key), Scalar::Utf8(text), _, Scalar::Utf8(name), ..] = &*row {
+            if key.capacity() + text.capacity() + name.capacity() <= 128
+                && self.0.try_reserve(1).is_ok()
+            {
+                self.0.push(row);
+            }
+        }
+    }
+
+    fn write<V>(&mut self, node: Node<V>, text: fn(&V) -> &str) -> Rc<[Scalar]> {
+        if let Some(mut spare) = self.0.pop() {
+            if let Some(fields) = Rc::get_mut(&mut spare) {
+                write_row(node.row, text, node.declaration, node.kind, fields);
+                return spare;
+            }
+        }
+        let mut fields = core::array::from_fn(|_| Scalar::Null);
+        write_row(node.row, text, node.declaration, node.kind, &mut fields);
+        Rc::new(fields)
+    }
+}
+
 fn take_fields<V>(node: &mut Node<V>, text: fn(&V) -> &str) -> Vec<Scalar> {
     Row {
         key: core::mem::take(&mut node.row.key),
@@ -180,6 +246,43 @@ pub fn place_with<V: Clone>(
 ) -> Result<Vec<SlotId>, CoreFault> {
     turn.table_work()
         .count(|c| c.rows_reconciled += edits.len() as u64);
+    // A leaf with no properties left to publish and no owned subtree needs only
+    // its new row. Build it once in the storage the collection will retain.
+    let leaf_update = |edit: &Placed<V>| match edit {
+        Placed::Update { id, node } => {
+            node.fields.is_empty() && node.children.is_empty() && turn.collection(*id).is_none()
+        }
+        _ => false,
+    };
+    if !edits.is_empty() && owned.is_none() && edits.iter().all(leaf_update) {
+        let base = turn
+            .collection(parent)
+            .ok_or(CoreFault::InvalidPlan)?
+            .base();
+        let mut updates = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let Placed::Update { id, node } = edit else {
+                unreachable!()
+            };
+            // Only leading no-ops can compare with the pre-edit collection.
+            // A later update may undo an earlier change to the same slot.
+            if updates.is_empty()
+                && turn
+                    .collection(parent)
+                    .and_then(|c| c.row(id))
+                    .and_then(|r| matches_row(r.fields(), &node, text))
+                    == Some(true)
+            {
+                continue;
+            }
+            let row = turn.session.scratch.leaf_rows.write(node, text);
+            updates.push((id, row));
+        }
+        if !updates.is_empty() {
+            turn.update_leaves(base, updates)?;
+        }
+        return Ok(Vec::new());
+    }
     let mut keyed = Vec::with_capacity(edits.len());
     let mut rendered = Vec::new();
     let mut inserted = Vec::new();
@@ -198,10 +301,11 @@ pub fn place_with<V: Clone>(
             }
             Placed::Update { id, node } => {
                 let (fields, bindings, children) = scalars(node, text);
-                let unchanged = turn
-                    .collection(parent)
-                    .and_then(|c| c.row(id))
-                    .is_some_and(|r| r.fields() == fields.as_slice());
+                let unchanged = keyed.is_empty()
+                    && turn
+                        .collection(parent)
+                        .and_then(|c| c.row(id))
+                        .is_some_and(|r| r.fields() == fields.as_slice());
                 if !unchanged {
                     keyed.push(KeyedEdit::Update { id, fields });
                 }
@@ -251,6 +355,32 @@ pub fn place_with<V: Clone>(
     Ok(slots)
 }
 
+fn field_matches<V>(
+    (field, old): &(Field, Option<V>),
+    (name, new): &(Field, Option<V>),
+    same: Same<V>,
+) -> bool {
+    field == name
+        && match (old, new) {
+            (Some(a), Some(b)) => same(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+}
+
+impl<V> Node<V> {
+    /// Whether an in-place update can keep the entire field entry.
+    /// Text and the test identifier are carried by the keyed receipt.
+    pub fn fields_match(&self, previous: &Instances<V>, id: SlotId, same: Same<V>) -> bool {
+        let old = previous.fields(id);
+        old.len() == self.fields.len()
+            && old
+                .iter()
+                .zip(&self.fields)
+                .all(|(a, b)| field_matches(a, b, same))
+    }
+}
+
 /// Publish the fields of a retained row whose children and place stay fixed.
 pub fn publish_fields<V: Clone>(
     turn: &mut Turn<'_>,
@@ -274,23 +404,17 @@ fn publish_from<V: Clone>(
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
-    let old = Some(previous.fields(id)).filter(|f| !f.is_empty());
+    let old = previous.fields(id);
     let style = |field: Field| matches!(field, Field::Style(..) | Field::Border { .. });
     let mut start = 0;
     for run in fields.chunk_by(|a, b| style(a.0) && style(b.0)) {
         let apply = |turn: &mut Turn<'_>| {
-            for (i, (field, value)) in run.iter().enumerate() {
-                let held = old
-                    .and_then(|old| old.get(start + i))
-                    .is_some_and(|(f, v)| {
-                        f == field
-                            && match (v, value) {
-                                (Some(v), Some(value)) => same(v, value),
-                                (None, None) => true,
-                                _ => false,
-                            }
-                    });
-                if !held {
+            for (i, entry) in run.iter().enumerate() {
+                if !old
+                    .get(start + i)
+                    .is_some_and(|prior| field_matches(prior, entry, same))
+                {
+                    let (field, value) = entry;
                     publish(*field, turn, id, value.as_ref())?;
                 }
             }
@@ -455,6 +579,15 @@ fn owns(
 }
 
 impl Turn<'_> {
+    /// Take a cleared key buffer from the same end that placement consumes.
+    pub fn take_leaf_key_buffer(&mut self, index: usize) -> String {
+        self.session
+            .scratch
+            .leaf_rows
+            .take_key(index)
+            .unwrap_or_default()
+    }
+
     pub fn declaration(&self, id: SlotId) -> Option<u32> {
         self.session.declaration(id)
     }

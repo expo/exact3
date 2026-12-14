@@ -690,6 +690,14 @@ impl LayoutSeam {
             let _ = replayed;
         }
     }
+    pub(crate) fn rollback_text(&mut self, id: SlotId, text: Text) -> Result<(), CoreFault> {
+        self.row_mut(id)?.text = text;
+        #[cfg(debug_assertions)]
+        {
+            self.counters.rollback_records_replayed += 1;
+        }
+        Ok(())
+    }
     pub(crate) fn rollback_row(
         &mut self,
         slot: u32,
@@ -830,6 +838,9 @@ impl LayoutSeam {
     }
     fn edit(&mut self, id: SlotId, j: &mut TxnJournal) -> Result<&mut LayoutRow, CoreFault> {
         self.log(id, j)?;
+        self.row_mut(id)
+    }
+    fn row_mut(&mut self, id: SlotId) -> Result<&mut LayoutRow, CoreFault> {
         self.rows
             .rows
             .get_mut(id.slot)
@@ -1181,7 +1192,9 @@ impl LayoutSeam {
             .get(id)
             .is_some_and(|r| r.kind.is_text() && r.text != *text)
         {
-            self.edit(id, j)?.text = text.clone();
+            let row = self.row_mut(id)?;
+            j.before_layout_text(id, &row.text)?;
+            row.text = text.clone();
             if let Some(d) = driver.as_mut() {
                 text.with_str(|s| {
                     while !d.set_text(id, s)? {}

@@ -20,6 +20,7 @@ use no_std_prelude::*;
 mod bounds;
 pub use bounds::Size as ValueSize;
 mod callback;
+const LIST_STEPS: usize = exact_plan::bytecode::MAX_LIST_STEPS as usize;
 pub mod calls;
 mod expressions;
 pub mod native_props;
@@ -556,33 +557,66 @@ pub fn run_with_locals(
     scope: &mut dyn Scope,
     locals: &[Value],
 ) -> Result<Value, Trap> {
-    let mut fuel = Fuel::default();
-    let mut f = Frame {
-        steps,
-        callbacks: Vec::new(),
-        locals: locals.to_vec(),
-        plan,
-        scope,
-        stack: Vec::new(),
-        next: 0,
-        fuel: &mut fuel,
-        depth: 0,
-        cut: 0,
-        result: None,
-    };
+    OperandStack::default().with_locals(steps, plan, scope, locals.to_vec())
+}
+
+/// Storage for consecutive independent expressions. Only the allocation
+/// survives a return or trap. Nested calls still have their own frames.
+#[derive(Default)]
+pub struct OperandStack(Vec<Value>);
+
+impl OperandStack {
+    pub fn run(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<Value, Trap> {
+        self.with_locals(steps, plan, scope, Vec::new())
+    }
+
+    fn with_locals(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+        locals: Vec<Value>,
+    ) -> Result<Value, Trap> {
+        let mut fuel = Fuel::default();
+        let mut f = Frame {
+            steps,
+            callbacks: Vec::new(),
+            locals,
+            plan,
+            scope,
+            stack: core::mem::take(&mut self.0),
+            next: 0,
+            fuel: &mut fuel,
+            depth: 0,
+            cut: 0,
+            result: None,
+        };
+        let result = execute(&mut f);
+        f.stack.clear();
+        self.0 = f.stack;
+        result
+    }
+}
+
+fn execute(f: &mut Frame<'_>) -> Result<Value, Trap> {
     loop {
         if let Some(c) = f.callbacks.last() {
             if f.next == c.end {
                 let pc = f.wire(c.end) as usize;
-                (c.resume)(&mut f, pc)?;
+                (c.resume)(f, pc)?;
                 continue;
             }
         }
-        let Some(step) = steps.get(f.next) else {
+        let Some(step) = f.steps.get(f.next) else {
             return Err(Trap::NoResult);
         };
         f.next += 1;
-        (step.run)(&mut f, step)?;
+        (step.run)(f, step)?;
         if let Some(result) = f.result.take() {
             return Ok(result);
         }
@@ -673,23 +707,7 @@ fn evaluate(
         cut,
         result: None,
     };
-    loop {
-        if let Some(c) = f.callbacks.last() {
-            if f.next == c.end {
-                let pc = f.wire(c.end) as usize;
-                (c.resume)(&mut f, pc)?;
-                continue;
-            }
-        }
-        let Some(step) = steps.get(f.next) else {
-            return Err(Trap::NoResult);
-        };
-        f.next += 1;
-        (step.run)(&mut f, step)?;
-        if let Some(result) = f.result.take() {
-            return Ok(result);
-        }
-    }
+    execute(&mut f)
 }
 
 pub mod op {
@@ -992,6 +1010,12 @@ fn resolve(bytes: &[u8]) -> Result<Vec<(Step, &'static str)>, String> {
                 .map_err(|_| format!("invalid jump target {target}"))?
         };
         steps[index].0.operand = next as u64;
+        if bytes[steps[index].0.pc] == Opcode::Map as u8 {
+            if let Some((run, name)) = callback::projection(bytes, &steps[index + 1..next]) {
+                steps[index].0.run = run;
+                steps[index].1 = name;
+            }
+        }
     }
     Ok(steps)
 }

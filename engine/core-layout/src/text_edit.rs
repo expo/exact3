@@ -5,10 +5,19 @@ use exact_core::layout_seam::Collapsed;
 
 const BYTES_PER_EDIT: usize = 4096;
 
-#[derive(Clone, Default)]
-pub(super) struct DriverText(Option<Rc<TextData>>);
+#[derive(Clone)]
+pub(super) enum DriverText {
+    Short(exact_core::scene_delta::ShortText),
+    Shared(Rc<TextData>),
+}
 
-struct TextData {
+impl Default for DriverText {
+    fn default() -> Self {
+        Self::Short(Default::default())
+    }
+}
+
+pub(super) struct TextData {
     value: String,
     /// One entry for each distinct line length. At P scalars there are at most
     /// sqrt(2P) nonzero distinct lengths, plus the empty line.
@@ -21,7 +30,10 @@ impl Deref for DriverText {
     type Target = str;
 
     fn deref(&self) -> &str {
-        self.0.as_ref().map_or("", |data| data.value.as_str())
+        match self {
+            Self::Short(text) => text.as_str(),
+            Self::Shared(data) => &data.value,
+        }
     }
 }
 
@@ -33,25 +45,32 @@ impl fmt::Debug for DriverText {
 
 impl DriverText {
     pub(super) fn from_owned(value: String) -> Self {
-        if value.is_empty() {
-            Self(None)
+        if let Some(text) = exact_core::scene_delta::ShortText::new(&value) {
+            Self::Short(text)
         } else {
-            Self(Some(Rc::new(TextData {
+            Self::Shared(Rc::new(TextData {
                 value,
                 lengths: Box::new([]),
                 collapsed: 0,
-            })))
+            }))
+        }
+    }
+
+    fn data(&self) -> Option<&TextData> {
+        match self {
+            Self::Shared(data) => Some(data),
+            Self::Short(_) => None,
         }
     }
 
     async fn summarize(&self, slices: &LayoutCheckpoints) -> Result<Option<Self>, CoreFault> {
-        let Some(data) = self.0.as_ref().filter(|data| data.lengths.is_empty()) else {
+        if self.is_empty() || self.data().is_some_and(|d| !d.lengths.is_empty()) {
             return Ok(None);
-        };
-        let mut copy = TextCopy::new(data.value.len(), true)?;
+        }
+        let mut copy = TextCopy::new(self.len(), true)?;
         loop {
             slices.charge().await;
-            if copy.advance(&data.value) {
+            if copy.advance(self) {
                 return Ok(Some(copy.finish()));
             }
         }
@@ -65,7 +84,7 @@ impl DriverText {
         font: exact_core::layout_seam::MeasureFont<'_>,
         width: i32,
     ) -> Option<Result<exact_core::layout_seam::Measurement, CoreFault>> {
-        let data = self.0.as_ref().filter(|data| !data.lengths.is_empty())?;
+        let data = self.data().filter(|data| !data.lengths.is_empty())?;
         if !source.uses_default_grid() {
             return None;
         }
@@ -175,11 +194,11 @@ impl TextCopy {
         let (lengths, collapsed) = self
             .histogram
             .map_or_else(Default::default, |h| (h.lengths, h.collapsed.length()));
-        DriverText(Some(Rc::new(TextData {
+        DriverText::Shared(Rc::new(TextData {
             value: self.value,
             lengths: lengths.into_boxed_slice(),
             collapsed,
-        })))
+        }))
     }
 }
 
@@ -197,8 +216,8 @@ impl TextEdit {
             if previous.is_some_and(|old| &**old == value) {
                 return Ok(Poll::Ready(None));
             }
-            if value.is_empty() {
-                return Ok(Poll::Ready(Some(DriverText::default())));
+            if let Some(text) = exact_core::scene_delta::ShortText::new(value) {
+                return Ok(Poll::Ready(Some(DriverText::Short(text))));
             }
             let mut copy = TextCopy::new(value.len(), false)?;
             copy.value.push_str(value);
@@ -295,12 +314,12 @@ impl CoreLayoutDriver {
                 continue;
             };
             let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            let (leaf, first_line) = self.make_leaf(id, meta.kind, &meta.style, &text);
+            let (leaf, base) = self.make_leaf(id, meta.kind, &meta.style, &text);
             self.save_meta(id);
             self.job.txn_set_leaf(key, Some(leaf));
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.text = text;
-            meta.first_line = Some(first_line);
+            meta.measured = Some(base);
         }
         Ok(())
     }

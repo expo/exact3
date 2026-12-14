@@ -162,9 +162,10 @@ pub(crate) fn select(
                         live,
                         keyed,
                         index,
-                        hook| {
+                        hook,
+                        row| {
             let c = Cells::get(erased)?;
-            let mut row = (c.links.kept.expect("keyed cell").occurrence)(
+            (c.links.kept.expect("keyed cell").occurrence)(
                 &*c.program,
                 p,
                 region,
@@ -177,9 +178,10 @@ pub(crate) fn select(
                 keyed,
                 index,
                 hook,
+                row,
             )?;
             c.apply(&mut row.nodes);
-            Ok(row)
+            Ok(())
         };
     }
     (links, cells)

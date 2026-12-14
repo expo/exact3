@@ -45,5 +45,7 @@ paths = [
     "text/engine",
     "text/tables",
     "tools/browser/cargo.rs",
+    "web/tests/workloads/dashboard.contract",
+    "web/tests/workloads/inbox.contract",
 ]
 reason = "Compare the adapter's applied scenes, journal and host outcomes with the current engine over every admitted oracle program."

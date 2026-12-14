@@ -58,10 +58,21 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
                 if let Some(size) = seen.get(&xs.addr()) {
                     return Ok(*size);
                 }
-                for item in xs.iter() {
-                    out.add(measure(item, level + 1, seen, pc)?, pc)?
+                // Every number in a flat row adds one node, one level below its parent.
+                if level < MAX_VALUE_DEPTH as usize
+                    && (64..MAX_VALUE_NODES as usize).contains(&xs.len())
+                    && xs.iter().all(|item| matches!(item, Value::Number(_)))
+                {
+                    out.nodes += xs.len() as u64;
+                    out.depth = 1;
+                } else {
+                    for item in xs.iter() {
+                        out.add(measure(item, level + 1, seen, pc)?, pc)?
+                    }
                 }
-                if out.nodes >= 64 {
+                // Revisiting a unique child requires revisiting a shared ancestor.
+                // The ancestor's cached size already accounts for the child.
+                if out.nodes >= 64 && exact_plan::Items::strong_count(xs) > 1 {
                     seen.insert(xs.addr(), out);
                 }
             }

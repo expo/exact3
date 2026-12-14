@@ -60,8 +60,8 @@ impl CoreLayoutDriver {
                 let first = self
                     .nodes
                     .get(&slot_key(slot))
-                    .and_then(|meta| meta.first_line.as_ref());
-                if let Some(first) = first.map(|cell| cell.get()) {
+                    .and_then(|meta| meta.measured.as_ref());
+                if let Some(first) = first.map(|leaf| leaf.first_line.get()) {
                     if self.nodes.find(&slot_key(slot)).unwrap().first_baseline != first {
                         self.save_meta(slot);
                         self.nodes.find_mut(&slot_key(slot)).unwrap().first_baseline = first;

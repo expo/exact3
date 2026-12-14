@@ -1377,3 +1377,56 @@ component Row
         assert_eq!(refused, if seed { 2 } else { 0 }, "seed={seed}");
     }
 }
+
+#[test]
+fn retained_leaf_fields_only_retire_when_the_property_changes() {
+    let p = compile(
+        r#"component App
+  state tick = 0
+  state label = "before"
+  action advance
+    tick = tick + 1
+  action rename
+    label = "after"
+  view
+    column
+      for i in range(4) key=i
+        text `${tick}-${i}` height=20 aria-label=(i == 1 ? label : "fixed")
+"#,
+    );
+    let mut s = crate::boot(&p, 1, Default::default()).unwrap();
+    fn links(s: &mut Session) -> &mut rows::Fns {
+        let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
+        &mut region.rows.as_mut().unwrap().0.fns
+    }
+    let check = |s: &Session, tick: u32, changed: &str| {
+        let scene = s.reader();
+        let order = scene.child_order(scene.node_at(0).unwrap().id);
+        assert_eq!(order.len(), 4);
+        for i in 0..4 {
+            let row = scene.get(order.get(i).unwrap()).unwrap();
+            assert_eq!(row.text, format!("{tick}-{i}").as_str());
+            assert_eq!(
+                row.properties.string(StringProperty::Label).unwrap(),
+                if i == 1 { changed } else { "fixed" }
+            );
+        }
+    };
+    check(&s, 0, "before");
+    for (action, tick, label) in [(0, 1, "before"), (1, 1, "after"), (0, 2, "after")] {
+        links(&mut s).rendered = if action == 0 {
+            |patch| rows::check_retirements(patch, 4, 0)
+        } else {
+            |patch| rows::check_retirements(patch, 1, 1)
+        };
+        if action == 1 {
+            let refused = s.action_with(ActionsId(action), &[], |_, _| {
+                Err(CoreFault::BudgetExceeded)
+            });
+            assert!(refused.is_err());
+            check(&s, 1, "before");
+        }
+        s.action(ActionsId(action), &[]).unwrap();
+        check(&s, tick, label);
+    }
+}

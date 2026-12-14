@@ -57,7 +57,6 @@ pub use inline::{
     driver_grid_tier2, driver_rows_buttons_tier2, driver_rows_tier2,
 };
 pub use leaf::with_typography;
-#[cfg(test)]
 use leaf::CoreLeaf;
 pub use math::{with_math, MathResolver};
 use modal::{refused, viewport_style};
@@ -217,23 +216,20 @@ struct NodeMeta {
     baseline: LayoutUnit,
     interior: Option<Box<LayoutInterior>>,
     participates: bool,
-    /// The cell its measured leaf writes its first line's baseline to at each
-    /// measurement, kept or not.
-    first_line: Option<Rc<Cell<i32>>>,
-    /// That baseline as of the last layout of this box a flush read: a measurement of
-    /// a turn that is rolled back moves the cell and not this.
+    /// The leaf keeps the latest measurement, including speculative work.
+    measured: Option<Rc<CoreLeaf>>,
+    /// The first baseline read at the last flush. Rollback restores this value.
     first_baseline: i32,
     leaf_stale: bool,
     last_delta: Option<LayoutDelta>,
 }
 
-/// A box made for a slot: its key, a root's viewport, its shared style and the cell
-/// its measured leaf writes its first line to.
+/// A slot's key, root viewport, shared style and optional measurement record.
 type NewBox = (
     NodeKey,
     Option<NodeKey>,
     Rc<ComputedStyle>,
-    Option<Rc<Cell<i32>>>,
+    Option<Rc<CoreLeaf>>,
 );
 
 struct DriverJob(Option<LayoutSession>);
@@ -373,7 +369,13 @@ impl CoreLayoutDriver {
             }
             for _ in 0..32 {
                 let Some(item) = self.undo.pop() else { break };
-                drop(item);
+                if let DriverUndo::Text {
+                    measured: Some(old),
+                    ..
+                } = item
+                {
+                    self.undo.leaves.keep(old);
+                }
             }
         }
         self.txn_active = false;
@@ -451,82 +453,6 @@ impl CoreLayoutDriver {
         self.undo.settle();
         self.poll_releases();
         self.rollback_count.take().map(|n| n as u64)
-    }
-
-    fn undo_one(&mut self, item: DriverUndo) {
-        match item {
-            DriverUndo::Insert {
-                slot,
-                key,
-                was_root,
-                was_abs,
-            } => {
-                self.nodes.remove(&slot_key(slot));
-                if let Some(k) = key {
-                    self.key_to_slot.remove(&k);
-                }
-                if was_root {
-                    self.roots.retain(|&r| r != slot);
-                }
-                if was_abs {
-                    self.abs_nodes.remove(&slot);
-                }
-            }
-            DriverUndo::Meta { slot, old } => {
-                self.nodes.insert(slot_key(slot), old);
-            }
-            DriverUndo::Remove {
-                slot,
-                old,
-                root_at,
-                was_abs,
-                old_button,
-            } => {
-                if let Some(k) = old.key {
-                    self.key_to_slot.insert(k, slot);
-                    if let (Some(b), Some(entry)) = (&self.buttons, old_button) {
-                        b.borrow_mut().insert(k, entry);
-                    }
-                }
-                self.nodes.insert(slot_key(slot), old);
-                if let Some(at) = root_at.filter(|_| !self.roots.contains(&slot)) {
-                    self.roots.insert(at.min(self.roots.len()), slot);
-                }
-                if was_abs {
-                    self.abs_nodes.insert(slot);
-                }
-            }
-            DriverUndo::RootAdded(slot) => {
-                self.roots.retain(|&r| r != slot);
-            }
-            DriverUndo::RootRemoved { slot, at } => {
-                if !self.roots.contains(&slot) {
-                    self.roots.insert(at.min(self.roots.len()), slot);
-                }
-            }
-            DriverUndo::AbsAdded(slot) => {
-                self.abs_nodes.remove(&slot);
-            }
-            DriverUndo::AbsRemoved(slot) => {
-                self.abs_nodes.insert(slot);
-            }
-            DriverUndo::Keyed(key) => {
-                self.key_to_slot.remove(&key);
-            }
-            DriverUndo::ButtonChanged { key, old } => {
-                if let Some(b) = &self.buttons {
-                    let mut m = b.borrow_mut();
-                    match old {
-                        Some(v) => {
-                            m.insert(key, v);
-                        }
-                        None => {
-                            m.remove(&key);
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// Each checkpoint can reclaim one batch. Any remainder stays with the session.
@@ -676,7 +602,7 @@ impl CoreLayoutDriver {
             // AppKit's push cell adds 24 pt to the rounded title width.
             // The signed window checks this allowance against cellSize.
             let chrome_x = if style.appearance == 2 { 0 } else { 24 * 64 };
-            let leaf = leaf::CoreLeaf::with_natural(
+            let base = self.undo.leaves.allocate(CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
                 None,
@@ -685,16 +611,15 @@ impl CoreLayoutDriver {
                 Some(chrome_x),
                 self.measurer.clone(),
                 self.asked.clone(),
-            );
-            let cell = leaf.first_line.clone();
+            ));
             let leaf: Rc<dyn MeasureLeaf> = match self.typography {
-                Some(attach) => attach(leaf, style),
-                None => Rc::new(leaf),
+                Some(attach) => attach(base.clone(), style),
+                None => base.clone(),
             };
             self.save_meta(id);
             self.job.txn_set_leaf(key, Some(leaf));
             if let Some(meta) = self.nodes.find_mut(&slot_key(id)) {
-                meta.first_line = Some(cell);
+                meta.measured = Some(base);
                 meta.leaf_stale = false;
             }
             self.releafed.push(id);
@@ -729,18 +654,18 @@ impl CoreLayoutDriver {
             (parent.is_none() || modal).then(|| self.job.txn_insert(None, viewport_style(space)));
         let host = if modal { viewport } else { parent.or(viewport) };
         let key = self.job.txn_insert_shared(host, box_style.clone());
-        let mut first_line = None;
+        let mut measured = None;
         if self.uses_measured_leaf(kind, style) {
-            let (leaf, cell) = self.make_leaf(id, kind, style, text);
+            let (leaf, base) = self.make_leaf(id, kind, style, text);
             self.job.txn_set_leaf(key, Some(leaf));
-            first_line = Some(cell);
+            measured = Some(base);
         } else {
             self.sync_inline_text(key, kind, style, text);
         }
         if kind == LayoutKind::ButtonBox {
             self.update_button_registration(key, kind, &box_style);
         }
-        Ok((key, viewport, shared, first_line))
+        Ok((key, viewport, shared, measured))
     }
 
     /// A caption that leaves its button becomes a box of the solvers: a root in a
@@ -757,7 +682,7 @@ impl CoreLayoutDriver {
         let (kind, style, text) = (meta.kind, meta.style.clone(), meta.text.clone());
         let space = meta.root_space().unwrap_or_default();
         self.save_meta(slot);
-        let (key, viewport, shared, first_line) =
+        let (key, viewport, shared, measured) =
             self.new_box(slot, kind, &style, &text, parent, space)?;
         self.key_to_slot.insert(key, slot);
         if self.txn_active {
@@ -766,7 +691,7 @@ impl CoreLayoutDriver {
         let is_leaf = self.uses_measured_leaf(kind, &style);
         let meta = self.nodes.find_mut(&slot_key(slot)).unwrap();
         (meta.key, meta.is_caption, meta.style) = (Some(key), false, shared);
-        meta.first_line = first_line;
+        meta.measured = measured;
         if is_leaf {
             self.releafed.push(slot);
         }
@@ -1044,7 +969,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 baseline: LayoutUnit::ZERO,
                 interior: None,
                 participates: false,
-                first_line: None,
+                measured: None,
                 first_baseline: 0,
                 leaf_stale: false,
                 last_delta: None,
@@ -1076,7 +1001,7 @@ impl LayoutDriver for CoreLayoutDriver {
         if parent.is_none() {
             self.set_viewport_space(space);
         }
-        let (key, viewport, shared, first_line) =
+        let (key, viewport, shared, measured) =
             self.new_box(id, kind, style, &text, parent_key, space)?;
         let was_root = viewport.is_some();
         if was_root {
@@ -1100,7 +1025,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 baseline: LayoutUnit::ZERO,
                 interior: None,
                 participates: false,
-                first_line,
+                measured,
                 first_baseline: 0,
                 leaf_stale: false,
                 last_delta: None,
@@ -1301,17 +1226,17 @@ impl LayoutDriver for CoreLayoutDriver {
         self.update_button_registration(key, kind, &box_style);
         self.job.txn_set_shared_style(key, box_style);
         self.clear_inline_on_kind(id, key, kind, &style);
-        let first_line = if self.uses_measured_leaf(kind, &style) {
-            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
+        let measured = if self.uses_measured_leaf(kind, &style) {
+            let (leaf, base) = self.make_leaf(id, kind, &style, &text);
             self.job.txn_set_leaf(key, Some(leaf));
-            Some(cell)
+            Some(base)
         } else {
             self.job.txn_set_leaf(key, None);
             self.sync_slot_inline_text(id)?;
             None
         };
         let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
-        meta.first_line = first_line;
+        meta.measured = measured;
         meta.leaf_stale = false;
         self.releafed.push(id);
         self.table_on_kind(id, old_kind, kind);

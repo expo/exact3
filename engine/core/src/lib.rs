@@ -30,13 +30,13 @@ pub mod vm;
 pub mod window;
 pub mod window2d;
 
-use alloc::{collections::TryReserveError, string::String, vec::Vec};
+use alloc::{collections::TryReserveError, vec::Vec};
 use door::{CapabilityRecord, Completion, CompletionDoor, DoorVerdict};
 use journal::{
     DedupStamp, Limits, PreAdmissionReserve, Revision, TurnRecord, TurnScratch, Watermark, Write,
 };
 use scene_delta::{
-    owned_text, CoreCounters, Pending, PublishedRevision, ReaderProjection, Scene, Text, TextNode,
+    CoreCounters, Pending, PublishedRevision, ReaderProjection, Scene, Text, TextNode,
 };
 use shared::Pool;
 pub use slot::SlotId;
@@ -108,7 +108,7 @@ pub struct CoreSession {
     arena: SlotAllocator,
     nodes: PagedColumn<(Text, scene_delta::Properties)>,
     properties: scene_delta::PropertyStorage,
-    texts: Pool<String>,
+    texts: Pool<scene_delta::StoredText>,
     scene: Scene,
     scratch: TurnScratch,
     /// An offset in scratch.writes, or REMOVED_TEXT for an unmounted slot.
@@ -1274,7 +1274,7 @@ impl CoreSession {
             return Ok(text.clone());
         }
         self.scratch.text_memos.try_reserve(1)?;
-        let text = Text(self.texts.put(owned_text(s)?)?);
+        let text = Text(self.texts.put(scene_delta::StoredText::new(s)?)?);
         self.scratch.text_memos.push(text.clone());
         Ok(text)
     }

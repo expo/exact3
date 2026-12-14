@@ -64,6 +64,38 @@ impl Patch {
 }
 
 impl Rows {
+    /// The region's charge once the turn is decided: every superseded charge (an occurrence
+    /// removed or rendered again, a nested region turned) is deducted before the candidate
+    /// total is checked against the limit, once.
+    pub(super) fn charged(
+        &self,
+        patch: &mut Patch,
+        inserted: &[(String, Kept)],
+    ) -> Result<(), Failure> {
+        let (mut gone, mut fresh) = (0usize, 0usize);
+        for (id, kept) in &patch.kept {
+            gone += self.get(id).map_or(0, |k| k.bytes);
+            fresh += kept.as_ref().map_or(0, |k| k.bytes);
+        }
+        fresh += inserted.iter().map(|(_, k)| k.bytes).sum::<usize>();
+        for (id, k, nested) in &patch.nested {
+            gone += self.kept[self.at[id.as_str()]].nested[*k].rows.bytes;
+            fresh += nested.bytes;
+        }
+        let kept = self
+            .bytes
+            .checked_sub(gone)
+            .ok_or(CoreFault::IntegerOverflow)?;
+        let total = kept.checked_add(fresh).ok_or(CoreFault::IntegerOverflow)?;
+        if total > self.limit {
+            return Err(Trap::ValueTooLarge { pc: 0 }
+                .at(exact_core_eval::ReadSite::Region(self.region))
+                .into());
+        }
+        patch.bytes = total;
+        Ok(())
+    }
+
     /// Stage everything `patch` changes, before the commit.
     pub(crate) fn prepare_install(&self, patch: &mut Patch, previous: &Instances<Value>) {
         if patch.kept.is_empty()
@@ -324,6 +356,54 @@ impl Rows {
                     self.kept[i] = kept;
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn changed_text_keeps_only_matching_occurrence_records() {
+    let source = r#"component App
+  state first = "aa"
+  state second = "bb"
+  state flip = false
+  action rename
+    first = "cc"
+  action swap
+    flip = true
+  action grow
+    second = "long"
+  action shrink
+    second = "zz"
+  view
+    column
+      for i in range(4) key=i
+        text (flip && i == 2 ? second : first)
+"#;
+    let p = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&p, 1, Default::default()).unwrap();
+    fn count(patch: &dyn Any, rendered: usize, replacements: usize) -> usize {
+        let patch = patch.downcast_ref::<Patch>().unwrap();
+        assert_eq!(patch.rendered, rendered);
+        assert_eq!(patch.kept.len(), replacements);
+        if replacements == 0 {
+            assert_eq!(patch.kept.capacity(), 0);
+        }
+        patch.rendered
+    }
+    for (step, expected) in ["cc", "bb", "long", "zz"].into_iter().enumerate() {
+        let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
+        region.rows.as_mut().unwrap().0.fns.rendered = match step {
+            0 => |patch| count(patch, 4, 0),
+            1 => |patch| count(patch, 4, 1),
+            _ => |patch| count(patch, 1, 1),
+        };
+        s.action(ActionsId(step as u32), &[]).unwrap();
+        let scene = s.reader();
+        let order = scene.child_order(scene.node_at(0).unwrap().id);
+        assert_eq!(order.len(), 4);
+        for i in 0..4 {
+            let row = scene.get(order.get(i).unwrap()).unwrap();
+            assert_eq!(row.text, if i == 2 { expected } else { "cc" });
         }
     }
 }

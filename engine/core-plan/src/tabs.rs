@@ -33,7 +33,7 @@ use exact_core::scene_delta::{Field, StringProperty};
 use exact_core::{SlotId, Turn};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template::gated::{self, Gate, Stand};
-use exact_core_regions::template::{Forest, Hook, Keyed, Rendered, Sole, SoleSite};
+use exact_core_regions::template::{Forest, Hook, Occurrence, Rendered, Sole, SoleSite};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId, Value};
 
 /// The region link with the tab panels: the plan's program wrapped with its panels, its
@@ -629,13 +629,14 @@ fn occurrence(
     previous: &Instances<Value>,
     writes: &LocalWrites<Value>,
     live: &mut Instances<Value>,
-    keyed: &Keyed,
+    keyed: Occurrence<'_>,
     index: usize,
     hook: &mut Hook<'_>,
-) -> Result<Rendered, Trap> {
+    r: &mut Rendered,
+) -> Result<(), Trap> {
     let Some(tabbed) = program.downcast_ref::<Tabbed>() else {
         return forest(program)?.occurrence(
-            region, path, context, p, scope, previous, writes, live, keyed, index, hook,
+            region, path, context, p, scope, previous, writes, live, keyed, index, hook, r,
         );
     };
     let mut gate = Waiting {
@@ -651,8 +652,8 @@ fn occurrence(
         waiting: Vec::new(),
     });
     let mut keep: Hook<'_> = holes.as_mut().map(|h| h as &mut dyn Sole);
-    let r = gated::occurrence(
-        forest, at, context, p, scope, ours, live, item, &mut gate, &mut keep,
+    gated::occurrence(
+        forest, at, context, p, scope, ours, live, item, &mut gate, &mut keep, r,
     )?;
     let (holes, waiting) = holes.map(|h| (h.sites, h.waiting)).unwrap_or_default();
     let row = hook.as_deref().is_some_and(Sole::collects_panel_facts);
@@ -660,7 +661,7 @@ fn occurrence(
         gate.sites.extend(waiting);
         let facts = facts_of(&r.nodes, tabbed, gate.sites, &holes);
         let mut seen = tabbed.seen.borrow_mut();
-        let entry = |facts| (path.to_owned(), keyed.identity.clone(), facts);
+        let entry = |facts| (path.to_owned(), keyed.identity.to_owned(), facts);
         match (seen.as_mut(), hook.as_deref_mut().filter(|_| row)) {
             (Some(seen), Some(hook)) => {
                 seen.push(entry(facts.clone()));
@@ -671,7 +672,7 @@ fn occurrence(
             (None, None) => {}
         }
     }
-    Ok(r)
+    Ok(())
 }
 
 /// Kept rows with the facts the selection reads of each kept occurrence, by its address,

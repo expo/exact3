@@ -14,7 +14,7 @@ use crate::vocab::no_std_prelude::*;
 use exact_core::keyed::tree::{place, Node, Placed};
 use exact_core_eval::equivalent;
 use exact_core_regions::template::{
-    Enclosing, Forest, Fresh, Keyed, Occurrences, Rendered, Sole, SoleSite,
+    Enclosing, Forest, Fresh, Keyed, Occurrence, Occurrences, Rendered, Sole, SoleSite,
 };
 
 /// A keyed region kept inside an occurrence: the path of the node it fills, the frames
@@ -446,10 +446,11 @@ impl Program<'_> {
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
-        keyed: &Keyed,
+        keyed: Occurrence<'_>,
         index: usize,
         nest: bool,
-    ) -> Result<(Rendered, Vec<Nested>), Trap> {
+        r: &mut Rendered,
+    ) -> Result<Vec<Nested>, Trap> {
         let (region, path, context) = at;
         let mut hook = Nest {
             program: self,
@@ -460,7 +461,7 @@ impl Program<'_> {
         };
         let mut sole: exact_core_regions::template::Hook<'_> =
             (nest || self.hook.is_some()).then_some(&mut hook as _);
-        let mut r = (self.links.occurrence)(
+        (self.links.occurrence)(
             self.program,
             p,
             region,
@@ -473,12 +474,13 @@ impl Program<'_> {
             keyed,
             index,
             &mut sole,
+            r,
         )?;
         drop(sole);
         if let Some(theme) = self.theme {
             (theme.rows)(p, &mut r.nodes);
         }
-        Ok((r, hook.found))
+        Ok(hook.found)
     }
 
     /// Render every occurrence, as a whole render does, and keep each; the rows' slots
@@ -522,9 +524,20 @@ impl Program<'_> {
         let mut nodes = Vec::new();
         // The node count every occurrence places, while they agree.
         let mut widths: Option<Option<usize>> = None;
+        let mut r = Rendered::default();
         for (index, keyed) in items.keyed {
-            let (r, nested) =
-                self.render(p, at, scope, previous, writes, live, &keyed, index, nest)?;
+            let nested = self.render(
+                p,
+                at,
+                scope,
+                previous,
+                writes,
+                live,
+                keyed.as_occurrence(),
+                index,
+                nest,
+                &mut r,
+            )?;
             rows.bytes = charge(rows.bytes, r.bytes)
                 .map_err(|e| e.at(exact_core_eval::ReadSite::Region(rows.region)))?;
             let width = r.nodes.len();
@@ -532,7 +545,7 @@ impl Program<'_> {
                 None => Some(Some(width)),
                 Some(w) => Some(w.filter(|&w| w == width)),
             };
-            nodes.extend(r.nodes);
+            nodes.append(&mut r.nodes);
             rows.readers_add(&keyed.identity, &r.reads);
             rows.inner_add(&keyed.identity, &nested);
             rows.duplicates |= keyed.identity.starts_with('d');
@@ -541,7 +554,7 @@ impl Program<'_> {
                 identity: keyed.identity,
                 key: keyed.key,
                 item: keyed.item,
-                reads: r.reads,
+                reads: core::mem::take(&mut r.reads),
                 key_bytes: keyed.bytes,
                 own: keyed.own,
                 bytes: r.bytes,
@@ -580,6 +593,14 @@ pub(super) fn identical(a: &Value, b: &Value) -> bool {
 
 impl Kept {
     /// The occurrence as its key last ran.
+    fn as_occurrence(&self) -> Occurrence<'_> {
+        Occurrence {
+            identity: &self.identity,
+            item: &self.item,
+            bytes: self.key_bytes,
+        }
+    }
+
     fn keyed(&self) -> Keyed {
         Keyed {
             identity: self.identity.clone(),
@@ -752,6 +773,9 @@ impl Rows {
                 None
             }
         });
+        let bindings_only = !subject_changed && inner.is_empty();
+        let mut full = 0;
+        let mut scheduled = Vec::new();
         if !subject_changed || items.is_some() {
             let items = items.unwrap_or_default();
             // Direct binding-level fast path: when the subject did not change, there are no
@@ -869,30 +893,40 @@ impl Rows {
                     }
                 }
             }
-            if all_readers_dirty {
-                for &cell in changed {
-                    dirty.extend(self.readers.ids(cell));
-                }
-            }
-            let mut ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
-            for index in items.keys().copied() {
-                ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
-            }
-            for id in ids {
-                let index = self.at[id];
-                let kept = &self.kept[index];
-                let item = items.get(&index);
-                let keyed = Keyed {
-                    identity: id.into(),
-                    key: kept.key.clone(),
-                    item: item.unwrap_or(&kept.item).clone(),
-                    bytes: kept.key_bytes,
-                    own: kept.own && item.is_none(),
-                };
-                if item.is_some() || dirty.contains(id) {
-                    render.push((keyed, index));
+            // An unchanged subject supplies both the identities and the order.
+            // A window hook still needs the list of replaced occurrences.
+            if bindings_only && program.hook.is_none() {
+                if all_readers_dirty || dirty.len() == self.kept.len() {
+                    full = self.kept.len();
                 } else {
-                    stay(keyed, index, &mut staying);
+                    scheduled.extend(dirty.into_iter().map(|id| (None, self.at[id], false)));
+                }
+            } else {
+                if all_readers_dirty {
+                    for &cell in changed {
+                        dirty.extend(self.readers.ids(cell));
+                    }
+                }
+                let mut ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
+                for index in items.keys().copied() {
+                    ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
+                }
+                for id in ids {
+                    let index = self.at[id];
+                    let kept = &self.kept[index];
+                    let item = items.get(&index);
+                    let keyed = Keyed {
+                        identity: id.into(),
+                        key: kept.key.clone(),
+                        item: item.unwrap_or(&kept.item).clone(),
+                        bytes: kept.key_bytes,
+                        own: kept.own && item.is_none(),
+                    };
+                    if item.is_some() || dirty.contains(id) {
+                        render.push((keyed, index));
+                    } else {
+                        stay(keyed, index, &mut staying);
+                    }
                 }
             }
         } else {
@@ -1029,26 +1063,39 @@ impl Rows {
                 .sum();
             hook.borrow().release_outer(bytes);
         }
-        let mut ordered: Vec<_> = render
-            .into_iter()
-            .map(|(keyed, index)| (keyed, index, false))
-            .chain(
-                staying
-                    .into_values()
-                    .map(|(keyed, index)| (keyed, index, true)),
-            )
-            .collect();
-        ordered.sort_unstable_by_key(|(_, index, _)| *index);
+        scheduled.extend(
+            render
+                .into_iter()
+                .map(|(keyed, index)| (Some(keyed), index, false)),
+        );
+        scheduled.extend(
+            staying
+                .into_values()
+                .map(|(keyed, index)| (Some(keyed), index, true)),
+        );
+        scheduled.sort_unstable_by_key(|(_, index, _)| *index);
         // Inserted occurrences are placed in index order among the order edits; changed
         // ones are updated in place by slot.
         let mut edits: Vec<Placed<Value>> = first;
         let mut inserted: Vec<(String, Kept)> = Vec::new();
         let mut updated = Vec::new();
+        let count = full + scheduled.len();
+        if bindings_only && width == 1 {
+            updated.reserve_exact(count);
+        }
         let mut moves = order_edits.into_iter().peekable();
         #[cfg(test)]
         let mut eager = self.bytes;
-        for (keyed, index, nested_only) in ordered {
-            let old = self.get_at(index, &keyed.identity);
+        let mut r = Rendered::default();
+        let work = (0..full).map(|i| (None, i, false)).chain(scheduled);
+        for (source, index, nested_only) in work {
+            let (keyed, old) = match &source {
+                Some(k) => (k.as_occurrence(), self.get_at(index, &k.identity)),
+                None => {
+                    let kept = &self.kept[index];
+                    (kept.as_occurrence(), Some(kept))
+                }
+            };
             if nested_only {
                 if self.turn_nested(
                     program,
@@ -1057,8 +1104,8 @@ impl Rows {
                     scope,
                     changed,
                     previous,
-                    &inner[keyed.identity.as_str()],
-                    &keyed.identity,
+                    &inner[keyed.identity],
+                    keyed.identity,
                     &mut patch,
                 )? {
                     continue;
@@ -1072,16 +1119,20 @@ impl Rows {
                 hook.borrow().before_kept(p, slot, scope, turn)?;
             }
             let at = (self.region, self.path.as_str(), &self.context);
-            let (r, nested) = program.render(
+            if bindings_only && program.hook.is_none() && width == 1 {
+                r.budget.spare_key = turn.take_leaf_key_buffer(updated.len());
+            }
+            let nested = program.render(
                 p,
                 at,
                 scope,
                 previous,
                 writes,
                 &mut patch.live,
-                &keyed,
+                keyed,
                 index,
                 self.nest,
+                &mut r,
             )?;
             #[cfg(test)]
             {
@@ -1116,42 +1167,72 @@ impl Rows {
                     return Ok(None);
                 }
             }
-            patch.replaced.push(prefix(&self.path, &keyed.identity));
-            let mut kept = Kept {
-                identity: keyed.identity.clone(),
-                key: keyed.key,
-                item: keyed.item,
-                reads: r.reads,
-                key_bytes: keyed.bytes,
-                own: keyed.own,
-                bytes: r.bytes,
-                slots: Vec::new(),
-                nested,
+            // Prefixes apply only to captured frames and sites. Slot fields
+            // still retire independently when the rendered values change.
+            if previous.len() != 0 {
+                patch.replaced.push(prefix(&self.path, keyed.identity));
+            }
+            let standing = bindings_only
+                && program.hook.is_none()
+                && nested.is_empty()
+                && old.is_some_and(|old| {
+                    old.nested.is_empty() && old.bytes == r.bytes && old.reads == r.reads
+                });
+            let keep = || {
+                let keyed = source.unwrap_or_else(|| self.kept[index].keyed());
+                let kept = Kept {
+                    identity: keyed.identity.clone(),
+                    key: keyed.key,
+                    item: keyed.item,
+                    reads: core::mem::take(&mut r.reads),
+                    key_bytes: keyed.bytes,
+                    own: keyed.own,
+                    bytes: r.bytes,
+                    slots: Vec::new(),
+                    nested,
+                };
+                (keyed.identity, kept)
             };
             match old {
                 Some(old) => {
                     let before = patch.dropped.len();
-                    for (&id, node) in old.slots.iter().zip(r.nodes) {
-                        subtree(turn, id, &mut patch.dropped);
+                    for (&id, mut node) in old.slots.iter().zip(r.nodes.drain(..)) {
+                        // An unchanged leaf can keep its accepted field entry. A
+                        // window hook still needs to see every retiring slot.
+                        if program.hook.is_none()
+                            && node.children.is_empty()
+                            && turn.collection(id).is_none()
+                            && node.fields_match(previous, id, crate::held)
+                        {
+                            r.budget.discard_fields(&mut node);
+                        } else {
+                            subtree(turn, id, &mut patch.dropped);
+                        }
                         updated.push(Placed::Update { id, node });
                     }
                     if let Some(hook) = program.hook {
                         hook.borrow().retiring(&patch.dropped[before..]);
                     }
-                    kept.slots = old.slots.clone();
-                    patch.kept.push((keyed.identity, Some(kept)));
+                    if !standing {
+                        if bindings_only && patch.kept.is_empty() {
+                            patch.kept.reserve_exact(count);
+                        }
+                        let (identity, mut kept) = keep();
+                        kept.slots = old.slots.clone();
+                        patch.kept.push((identity, Some(kept)));
+                    }
                 }
                 None => {
                     while moves.peek().is_some_and(|(at, _)| *at < index) {
                         edits.push(moves.next().unwrap().1);
                     }
-                    for node in r.nodes {
+                    for node in r.nodes.drain(..) {
                         edits.push(Placed::Insert {
                             at: index as u32,
                             node,
                         });
                     }
-                    inserted.push((keyed.identity, kept));
+                    inserted.push(keep());
                 }
             }
         }
@@ -1176,118 +1257,6 @@ impl Rows {
         }
         Ok(Some(patch))
     }
-
-    /// The region's charge once the turn is decided: every superseded charge (an occurrence
-    /// removed or rendered again, a nested region turned) is deducted before the candidate
-    /// total is checked against the limit, once.
-    fn charged(&self, patch: &mut Patch, inserted: &[(String, Kept)]) -> Result<(), Failure> {
-        let (mut gone, mut fresh) = (0usize, 0usize);
-        for (id, kept) in &patch.kept {
-            gone += self.get(id).map_or(0, |k| k.bytes);
-            fresh += kept.as_ref().map_or(0, |k| k.bytes);
-        }
-        fresh += inserted.iter().map(|(_, k)| k.bytes).sum::<usize>();
-        for (id, k, nested) in &patch.nested {
-            gone += self.kept[self.at[id.as_str()]].nested[*k].rows.bytes;
-            fresh += nested.bytes;
-        }
-        let kept = self
-            .bytes
-            .checked_sub(gone)
-            .ok_or(CoreFault::IntegerOverflow)?;
-        let total = kept.checked_add(fresh).ok_or(CoreFault::IntegerOverflow)?;
-        if total > self.limit {
-            return Err(Trap::ValueTooLarge { pc: 0 }
-                .at(exact_core_eval::ReadSite::Region(self.region))
-                .into());
-        }
-        patch.bytes = total;
-        Ok(())
-    }
-
-    /// The order edits that take the kept order to `items`' (one row per occurrence): the
-    /// removals and the moved rows taken to the end, which apply first, then each moved row
-    /// with the index it is placed at. Rows on a longest increasing run of old positions
-    /// stay where they are.
-    #[allow(clippy::type_complexity)]
-    fn structure(
-        &self,
-        turn: &Turn<'_>,
-        items: &[Keyed],
-        patch: &mut Patch,
-    ) -> (Vec<Placed<Value>>, Vec<(usize, Placed<Value>)>) {
-        let survivors: Vec<Option<usize>> = items
-            .iter()
-            .map(|k| self.at.get(k.identity.as_str()).copied())
-            .collect();
-        let mut kept_old = vec![false; self.kept.len()];
-        for &j in survivors.iter().flatten() {
-            kept_old[j] = true;
-        }
-        let (mut edits, mut placed) = (Vec::new(), Vec::new());
-        let mut len = self.kept.len();
-        for (j, kept) in self.kept.iter().enumerate() {
-            if !kept_old[j] {
-                let id = &kept.identity;
-                for &slot in &kept.slots {
-                    subtree(turn, slot, &mut patch.dropped);
-                    edits.push(Placed::Delete(slot));
-                }
-                len -= 1;
-                patch.replaced.push(prefix(&self.path, id));
-                patch.kept.push((id.clone(), None));
-            }
-        }
-        let steady = increasing(&survivors);
-        let slot = |j: usize| self.kept[j].slots[0];
-        for (i, s) in survivors.iter().enumerate() {
-            if let (Some(j), false) = (s, steady[i]) {
-                edits.push(Placed::Move {
-                    id: slot(*j),
-                    to: len as u32 - 1,
-                });
-            }
-        }
-        for (i, s) in survivors.iter().enumerate() {
-            if let (Some(j), false) = (s, steady[i]) {
-                placed.push((
-                    i,
-                    Placed::Move {
-                        id: slot(*j),
-                        to: i as u32,
-                    },
-                ));
-            }
-        }
-        patch.order = Some(items.iter().map(|k| k.identity.clone()).collect());
-        (edits, placed)
-    }
-}
-
-/// For each entry, whether it lies on one longest strictly increasing run of the present
-/// values, found by patience sorting.
-fn increasing(values: &[Option<usize>]) -> Vec<bool> {
-    let mut tails: Vec<usize> = Vec::new();
-    let mut back = vec![usize::MAX; values.len()];
-    for (i, v) in values.iter().enumerate() {
-        let Some(v) = *v else { continue };
-        let at = tails.partition_point(|&t| values[t].unwrap() < v);
-        if at > 0 {
-            back[i] = tails[at - 1];
-        }
-        if at == tails.len() {
-            tails.push(i);
-        } else {
-            tails[at] = i;
-        }
-    }
-    let mut on = vec![false; values.len()];
-    let mut at = tails.last().copied();
-    while let Some(i) = at {
-        on[i] = true;
-        at = (back[i] != usize::MAX).then_some(back[i]);
-    }
-    on
 }
 
 #[cfg(test)]
@@ -1470,4 +1439,12 @@ fn ordered_readers(index: &readers::Readers) -> BTreeMap<usize, BTreeSet<&str>> 
         .cells()
         .map(|cell| (cell, index.ids(cell).collect()))
         .collect()
+}
+
+#[cfg(test)]
+pub(super) fn check_retirements(patch: &dyn Any, rendered: usize, retired: usize) -> usize {
+    let patch = patch.downcast_ref::<Patch>().unwrap();
+    assert_eq!(patch.rendered, rendered);
+    assert_eq!(patch.dropped.len(), retired);
+    patch.rendered
 }

@@ -16,8 +16,57 @@ use alloc::{string::String, vec::Vec};
 use core::cell::Cell;
 use core::{cell::RefCell, fmt};
 
+/// Small immutable text shared by the retained scene and layout. The byte
+/// count keeps embedded zeroes distinct from padding.
+#[derive(Clone, Default)]
+pub struct ShortText {
+    len: u8,
+    bytes: [u8; 14],
+}
+
+impl ShortText {
+    pub fn new(s: &str) -> Option<Self> {
+        let mut value = Self::default();
+        value
+            .bytes
+            .get_mut(..s.len())?
+            .copy_from_slice(s.as_bytes());
+        value.len = s.len() as u8;
+        Some(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len as usize]).expect("copied from a string")
+    }
+}
+
+pub(crate) enum StoredText {
+    Short(ShortText),
+    Long(String),
+}
+
+impl StoredText {
+    pub(crate) fn new(s: &str) -> Result<Self, CoreFault> {
+        Ok(match ShortText::new(s) {
+            Some(value) => Self::Short(value),
+            None => Self::Long(owned_text(s)?),
+        })
+    }
+}
+
+impl core::ops::Deref for StoredText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Short(text) => text.as_str(),
+            Self::Long(text) => text,
+        }
+    }
+}
+
 #[derive(Clone)]
-pub struct Text(pub(crate) Handle<String>);
+pub struct Text(pub(crate) Handle<StoredText>);
 impl Text {
     pub fn try_string(&self) -> Result<String, CoreFault> {
         self.0.read(|s| owned_text(s))
@@ -29,7 +78,7 @@ impl Text {
         self.0.read(|s| s.starts_with(prefix))
     }
     fn len(&self) -> usize {
-        self.0.read(String::len)
+        self.0.read(|s| s.len())
     }
 }
 pub(crate) fn owned_text(s: &str) -> Result<String, CoreFault> {
@@ -40,13 +89,13 @@ pub(crate) fn owned_text(s: &str) -> Result<String, CoreFault> {
 }
 impl PartialEq for Text {
     fn eq(&self, other: &Self) -> bool {
-        self.0.identical(&other.0) || self.0.read(|a| other.0.read(|b| a == b))
+        self.0.identical(&other.0) || self.0.read(|a| other.0.read(|b| **a == **b))
     }
 }
 impl Eq for Text {}
 impl PartialEq<&str> for Text {
     fn eq(&self, other: &&str) -> bool {
-        self.0.read(|s| s == *other)
+        self.0.read(|s| &**s == *other)
     }
 }
 impl fmt::Debug for Text {
@@ -1325,6 +1374,18 @@ impl crate::CoreSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_and_owned_text_preserve_every_byte() {
+        use core::mem::size_of;
+        #[cfg(target_pointer_width = "64")]
+        assert!(size_of::<Option<StoredText>>() <= size_of::<Option<String>>());
+        for s in ["", "0\0", "0", "a\n東京", "0123456789🚀", "01234567890🚀"] {
+            let text = StoredText::new(s).unwrap();
+            assert_eq!(matches!(text, StoredText::Short(_)), s.len() <= 14);
+            assert_eq!(&*text, s);
+        }
+    }
 
     #[test]
     fn originals_belong_only_to_unpublished_updates() {

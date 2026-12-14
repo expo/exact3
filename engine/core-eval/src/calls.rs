@@ -39,7 +39,7 @@ impl Args<'_> {
     }
     fn step(&mut self, n: usize) -> Result<(), Trap> {
         *self.steps = self.steps.saturating_add(n);
-        if *self.steps > 65536 {
+        if *self.steps > super::LIST_STEPS {
             Err(Trap::IterationLimit { pc: self.pc })
         } else {
             Ok(())

@@ -156,6 +156,43 @@ fn duplicate_handles_and_transactional_refusal() {
 }
 
 #[test]
+fn edited_labels_keep_their_contents_after_receipt_and_refusal() {
+    for positioned in [false, true] {
+        let (mut s, parent) = mount(positioned);
+        apply(&mut s, parent, vec![insert(0, 7)]);
+        let id = s
+            .collection(parent)
+            .unwrap()
+            .order()
+            .select_logical(0)
+            .unwrap();
+        s.turn(|turn| turn.set_local_count(parent, id, 12)).unwrap();
+        for text in ["01234567890🚀", "漢\n字", "a\0b", ""] {
+            let update = |label: &str| KeyedEdit::Update {
+                id,
+                fields: vec![Scalar::U32(7), Scalar::Utf8(label.into())],
+            };
+            apply(&mut s, parent, vec![update(text)]);
+            let expected = if positioned {
+                format!("{text} at 0 (12)")
+            } else {
+                text.to_owned()
+            };
+            let changed = receipt(&s, parent, vec![update("rejected")]);
+            let result = s.turn(|turn| {
+                turn.apply_keyed(changed)?;
+                Err::<(), _>(CoreFault::InvalidPlan)
+            });
+            assert!(result.is_err());
+            assert_eq!(s.reader().get(id).unwrap().text, expected.as_str());
+            let row = s.collection(parent).unwrap().row(id).unwrap();
+            assert_eq!(row.fields()[1], Scalar::Utf8(text.into()));
+            assert_eq!(row.local_count, 12);
+        }
+    }
+}
+
+#[test]
 fn deletion_runs_stop_at_a_move_and_leave_later_positions_current() {
     let (mut s, p) = mount(true);
     apply(&mut s, p, (0..8).map(|i| insert(i, i)).collect());
@@ -591,4 +628,152 @@ fn a_replacement_counts_the_rows_it_reads_before_its_order_breaks() {
         );
         println!("{n} rows: repeated {repeated} reads and {} keys; last key changed {reads} reads and {keys} keys", 3 * n);
     }
+}
+
+#[test]
+fn leaf_updates_validate_the_whole_group_and_keep_the_previous_reader() {
+    use exact_core::{
+        keyed::{
+            text::{role, Row},
+            tree::{attach, place, Node, Placed},
+        },
+        layout_seam::{Constraints, LayoutKind},
+        style_ir::StyleSite,
+        CoreSession, Turn,
+    };
+    let label = |key: &str, value: &str| Node {
+        row: Row {
+            key: key.into(),
+            text: Some(value.to_owned()),
+            test_id: Some(value.to_owned()),
+        },
+        declaration: 1,
+        kind: LayoutKind::Text,
+        fields: vec![],
+        children: vec![],
+    };
+    let edit = |t: &mut Turn<'_>, parent, edits| {
+        place(
+            t,
+            parent,
+            edits,
+            &Default::default(),
+            &mut Default::default(),
+            String::as_str,
+            PartialEq::eq,
+            |_, _, _, _| unreachable!(),
+        )
+    };
+    let mut s = CoreSession::new(19);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let (parent, id) = s
+        .turn(|t| {
+            let p = t.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::new(64000, 64000),
+                StyleSite::default(),
+            )?;
+            attach(t, p)?;
+            let ids = edit(
+                t,
+                p,
+                vec![Placed::Insert {
+                    at: 0,
+                    node: label("k", "old"),
+                }],
+            )?;
+            Ok((p, ids[0]))
+        })
+        .unwrap();
+    settle(&mut s);
+    let version = s.collection(parent).unwrap().base().version;
+    let before = s.reader();
+    let held = s.collection(parent).unwrap().clone();
+    let updates = |key: &str| {
+        vec![
+            Placed::Update {
+                id,
+                node: label("k", "middle"),
+            },
+            Placed::Update {
+                id,
+                node: label(key, "last"),
+            },
+        ]
+    };
+    assert_eq!(
+        s.turn(|t| edit(t, parent, updates("wrong"))),
+        Err(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::StaleBase
+        )))
+    );
+    assert!(s
+        .turn(|t| {
+            edit(t, parent, updates("k"))?;
+            Err::<(), _>(CoreFault::InvalidPlan)
+        })
+        .is_err());
+    assert_eq!(s.collection(parent).unwrap().base().version, version);
+    assert_eq!(role(&s, parent, id), Some((true, Some("old"))));
+    assert_eq!(s.reader().get(id).unwrap().text, "old");
+    assert!(s.take_revision().is_none());
+    assert!(s
+        .turn(|t| edit(t, parent, updates("k")))
+        .unwrap()
+        .is_empty());
+    assert_eq!(s.collection(parent).unwrap().base().version, version + 1);
+    assert_eq!(role(&s, parent, id), Some((true, Some("last"))));
+    assert_eq!(before.get(id).unwrap().text, "old");
+    assert_eq!(s.reader().get(id).unwrap().text, "last");
+
+    // An unchanged row leaves the base alone. The last update in a group
+    // may also restore the original value after a different intermediate one.
+    let repeated = || Placed::Update {
+        id,
+        node: label("k", "last"),
+    };
+    s.turn(|t| edit(t, parent, vec![repeated()])).unwrap();
+    assert_eq!(s.collection(parent).unwrap().base().version, version + 1);
+    for mixed in [false, true] {
+        let mut edits = vec![Placed::Update {
+            id,
+            node: label("k", "temporary"),
+        }];
+        if mixed {
+            edits.push(Placed::Move { id, to: 0 });
+        }
+        edits.push(repeated());
+        s.turn(|t| edit(t, parent, edits)).unwrap();
+        assert_eq!(role(&s, parent, id), Some((true, Some("last"))));
+        assert_eq!(s.reader().get(id).unwrap().text, "last");
+    }
+
+    let current = s.collection(parent).unwrap().clone();
+    let change = |value| {
+        vec![Placed::Update {
+            id,
+            node: label("k", value),
+        }]
+    };
+    assert_eq!(
+        s.turn(|t| {
+            edit(t, parent, change("trial"))?;
+            edit(t, parent, change("trial again"))?;
+            Err::<(), _>(CoreFault::InvalidPlan)
+        }),
+        Err(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::InvalidPlan
+        )))
+    );
+    assert_eq!(role(&s, parent, id), Some((true, Some("last"))));
+    assert_eq!(s.reader().get(id).unwrap().text, "last");
+    s.turn(|t| edit(t, parent, change("new"))).unwrap();
+    assert_eq!(role(&s, parent, id), Some((true, Some("new"))));
+    assert_eq!(held.row(id).unwrap().text_role(), Some((true, Some("old"))));
+    assert_eq!(
+        current.row(id).unwrap().text_role(),
+        Some((true, Some("last")))
+    );
 }

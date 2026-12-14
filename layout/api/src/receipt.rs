@@ -204,6 +204,22 @@ impl ReceiptDiffJob {
             finished: false,
         }
     }
+    pub(crate) fn unchanged_leaf(
+        a: &Fragment,
+        b: &Fragment,
+        live: &PatchedLive,
+        above: &Pages<u32>,
+    ) -> bool {
+        a.children.is_empty()
+            && b.children.is_empty()
+            && key(a) == key(b)
+            && !live.contains_key(&a.node)
+            && !above.contains_key(&a.node)
+            && a.scroll.is_none()
+            && b.scroll.is_none()
+            && Geometry::from(a) == Geometry::from(b)
+    }
+
     /// Compare against the current boundary replacements, borrowing them in place.
     pub(crate) async fn diff_with_patches(
         arena: &FragmentArena,
@@ -213,6 +229,23 @@ impl ReceiptDiffJob {
         above: &Pages<u32>,
         slices: &LayoutCheckpoints,
     ) -> (LayoutReceipt, Vec<NodeKey>) {
+        // An isolated leaf has the same root placement in both versions. Keep
+        // the new root even when there is no scene operation to publish.
+        if let Some(old) = base {
+            let unchanged =
+                arena.with_pair(old, root, |a, b| Self::unchanged_leaf(a, b, live, above));
+            if unchanged {
+                slices.charge().await;
+                return (
+                    LayoutReceipt {
+                        base_root: base,
+                        new_root: root,
+                        ops: Vec::new(),
+                    },
+                    Vec::new(),
+                );
+            }
+        }
         let mut diff = Self::new(arena, base, root);
         let mut consumed = Vec::new();
         let mut patches = (!live.is_empty()).then_some(DiffOverrides {
@@ -768,6 +801,26 @@ pub fn fresh_walk(arena: &FragmentArena, root: FragmentId) -> SceneModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leaf_needs_matching_geometry_and_no_pending_patch() {
+        let arena = FragmentArena::default();
+        let id = fragment(&arena, 2, &[]);
+        let label = arena.get(id);
+        let mut live = PatchedLive::default();
+        let mut above = Pages::default();
+        let quiet = ReceiptDiffJob::unchanged_leaf;
+        assert!(quiet(&label, &label, &live, &above));
+        let mut padded = (*label).clone();
+        padded.padding.left = LayoutUnit::from_raw(64);
+        assert!(!quiet(&label, &padded, &live, &above));
+        above.insert(label.node, 1);
+        assert!(!quiet(&label, &label, &live, &above));
+        above.remove(&label.node);
+        live.insert(label.node, (id, vec![]));
+        assert!(!quiet(&label, &label, &live, &above));
+        arena.release(id);
+    }
 
     /// A leaf on a page of its own, which a table keyed by scene key indexes sparsely.
     fn fragment(arena: &FragmentArena, index: u32, children: &[FragmentId]) -> FragmentId {

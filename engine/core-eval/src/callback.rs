@@ -1,6 +1,6 @@
 //! Inline list callbacks retain the caller's operand stack. The instruction
 //! loop resumes at the innermost callback boundary.
-use super::{bounds, Frame, Step, Trap};
+use super::{bounds, expressions, Frame, Handler, Step, Trap, LIST_STEPS};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -79,7 +79,7 @@ fn enter<const FILTER: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         out: if FILTER {
             Vec::new()
         } else {
-            Vec::with_capacity(items.len().min(65536))
+            Vec::with_capacity(items.len().min(LIST_STEPS))
         },
         items: value,
         caller: core::mem::take(&mut f.stack),
@@ -92,7 +92,7 @@ fn enter<const FILTER: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
 fn begin(f: &mut Frame<'_>) -> Result<(), Trap> {
     let c = f.callbacks.last().unwrap();
     f.fuel.lists += 1;
-    if f.fuel.lists > 65536 {
+    if f.fuel.lists > LIST_STEPS {
         return Err(Trap::IterationLimit { pc: c.pc });
     }
     let Value::List(items) = &c.items else {
@@ -145,5 +145,99 @@ fn resume<const FILTER: bool>(f: &mut Frame<'_>, pc: usize) -> Result<(), Trap> 
     } else {
         Value::list(c.out)
     });
+    Ok(())
+}
+
+/// Select a single arithmetic operation between an item and a scalar.
+/// The scalar must leave exactly one value without reading the item or
+/// consuming the caller's stack. No scope reads, calls or branches move.
+pub(crate) fn projection(
+    bytes: &[u8],
+    body: &[(Step, &'static str)],
+) -> Option<(Handler, &'static str)> {
+    let ((op, _), args) = body.split_last()?;
+    let opcode = |s: &Step| Opcode::from_wire(bytes[s.pc]);
+    let valid = |item: &Step, scalar: &[(Step, &'static str)]| {
+        if opcode(item) != Some(Opcode::LoadLocal) {
+            return false;
+        }
+        let mut depth = 0;
+        for (s, _) in scalar {
+            match opcode(s) {
+                Some(Opcode::Number) => depth += 1,
+                Some(Opcode::LoadLocal) if s.operand < item.operand => depth += 1,
+                Some(Opcode::Neg) if depth > 0 => (),
+                Some(Opcode::Add | Opcode::Sub | Opcode::Mul | Opcode::Div | Opcode::Rem)
+                    if depth >= 2 =>
+                {
+                    depth -= 1
+                }
+                _ => return false,
+            }
+        }
+        depth == 1
+    };
+    let ((first, _), right) = args.split_first()?;
+    let ((last, _), left) = args.split_last()?;
+    if valid(first, right) {
+        expressions::select_projection(opcode(op)?, true)
+    } else if valid(last, left) {
+        expressions::select_projection(opcode(op)?, false)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn project<const LEFT: bool>(
+    f: &mut Frame<'_>,
+    s: &Step,
+    op: Opcode,
+    binary: fn(f64, f64) -> f64,
+) -> Result<(), Trap> {
+    let end = s.operand as usize;
+    let Some((terminal, args)) = f.steps.get(f.next..end).and_then(|body| body.split_last()) else {
+        return map(f, s);
+    };
+    let parts = if LEFT {
+        args.split_first()
+    } else {
+        args.split_last()
+    };
+    let Some((item, scalar)) = parts else {
+        return map(f, s);
+    };
+    let Some(Value::List(items)) = f.stack.last() else {
+        return map(f, s);
+    };
+    let n = items.len();
+    // The ordinary callback determines the first refusal if fuel runs out.
+    if n == 0
+        || item.operand as usize != f.locals.len()
+        || n > LIST_STEPS.saturating_sub(f.fuel.lists)
+        || f.callbacks.last().is_some_and(|parent| end > parent.end)
+    {
+        return map(f, s);
+    }
+    for term in scalar {
+        (term.run)(f, term)?;
+    }
+    let mismatch = || terminal.mismatch(op);
+    let constant = f.pop(s.pc)?.as_number().ok_or_else(mismatch)?;
+    let Value::List(items) = f.pop(s.pc)? else {
+        return Err(mismatch());
+    };
+    // One number per charged step always fits the container extent.
+    let mut out = Vec::with_capacity(n);
+    for item in &items {
+        let x = item.as_number().ok_or_else(mismatch)?;
+        out.push(Value::Number(if LEFT {
+            binary(x, constant)
+        } else {
+            binary(constant, x)
+        }));
+    }
+    f.fuel.lists += n;
+    f.stack.push(Value::list(out));
+    f.next = end;
     Ok(())
 }

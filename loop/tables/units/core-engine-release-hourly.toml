@@ -45,5 +45,7 @@ paths = [
     "text/engine",
     "text/tables",
     "tools/browser/cargo.rs",
+    "web/tests/workloads/dashboard.contract",
+    "web/tests/workloads/inbox.contract",
 ]
 reason = "Apply the same format-6 files and host script through the optimized adapter."

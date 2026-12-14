@@ -260,6 +260,29 @@ impl LayoutJob {
                     self.restore_epoch_if_live(p, ep);
                 }
             }
+            TxnUndo::LeafSource { key, old_epoch } => {
+                self.state.leaf_memos.remove(&key);
+                self.tree.leaves.as_mut().unwrap().restore(key, true);
+                self.tree.set_epoch(key, old_epoch);
+                self.tree.bump_natural_gen();
+            }
+            TxnUndo::LeafAnswer {
+                key,
+                old,
+                run_serial,
+            } => {
+                let obs = self.state.caches.observation_mut(&key).unwrap();
+                let [(_, super::ObservedAnswer::Layout { fragment, .. })] =
+                    obs.questions.as_mut_slice()
+                else {
+                    unreachable!("later changes to this observation were undone first")
+                };
+                self.state.arena.release(core::mem::replace(fragment, old));
+                self.state.arena.retain(old);
+                self.state.arena.release(obs.accepted.replace(old).unwrap());
+                obs.run_serial = run_serial;
+                obs.pending_matched = 0;
+            }
             TxnUndo::Epoch { key, old_epoch } => self.restore_epoch_if_live(key, old_epoch),
             TxnUndo::Reparent {
                 key,

@@ -81,7 +81,7 @@ impl CoreLayoutDriver {
         for (slot, n) in nodes {
             // The leaf's own cell holds its last measurement, kept or not: the box's
             // record holds the one a flush read.
-            let first_line = n.first_line.as_ref().map(alloc::rc::Rc::as_ptr);
+            let first_line = n.measured.as_ref().map(alloc::rc::Rc::as_ptr);
             let first_line = (first_line, n.first_baseline);
             let _ = writeln!(
                 out,

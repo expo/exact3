@@ -4,8 +4,8 @@
 //! need a panel gate or component call render with their parent. List windows
 //! keep their own renderer. Only products with the panel link use this traversal.
 use super::{
-    address, within_tracking, CallerScope, Enclosing, Forest, Fresh, Hook, Keyed, Link, Rendered,
-    ScopePath, Sole,
+    address, within_tracking, CallerScope, Enclosing, Forest, Fresh, Hook, Link, Occurrence,
+    Rendered, ScopePath, Sole,
 };
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -103,60 +103,39 @@ pub fn occurrence<G: Gate>(
     scope: &mut dyn Scope,
     (previous, writes): (&Instances<Value>, &LocalWrites<Value>),
     live: &mut Instances<Value>,
-    (keyed, index): (&Keyed, usize),
+    (keyed, index): (Occurrence<'_>, usize),
     gate: &mut G,
     hook: &mut Hook<'_>,
-) -> Result<Rendered, Trap> {
-    let earlier = scope.reads().map(core::mem::take);
-    let mut walk = Walk {
-        forest,
-        p,
-        previous,
-        writes,
-        gate,
-        charged: 0,
-        track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
-        keep: hook.as_deref_mut(),
-        inside: 0,
-    };
-    let mut rows = Vec::new();
-    let frame = Enclosing {
-        region,
-        value: Some(keyed.item.clone()),
-        index: Some(index),
-        context: context.clone(),
-        lazy: None,
-    };
-    let at = (region, 0, path, keyed.identity.as_str());
-    let result = (|| {
-        if let Some(keep) = walk.keep.as_deref_mut() {
-            keep.charge_outer(p, keyed.bytes)?;
-        }
-        walk.arm(
-            at,
-            frame,
-            scope,
-            context,
-            live,
-            &mut rows,
-            ScopePath::default(),
-        )
-    })();
-    let reads = match (scope.reads(), earlier) {
-        (Some(now), Some(mut earlier)) => {
-            let mine = core::mem::take(now);
-            earlier.extend(mine.iter().copied());
-            *now = earlier;
-            mine
-        }
-        _ => Default::default(),
-    };
-    result.map_err(|e| e.at(ReadSite::Region(region)))?;
-    Ok(Rendered {
-        nodes: rows,
-        reads,
-        bytes: walk.charged + keyed.bytes,
-    })
+    output: &mut Rendered,
+) -> Result<(), Trap> {
+    output
+        .capture(scope, |scope, rows, _| {
+            let mut walk = Walk {
+                forest,
+                p,
+                previous,
+                writes,
+                gate,
+                charged: 0,
+                track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
+                keep: hook.as_deref_mut(),
+                inside: 0,
+            };
+            let frame = Enclosing {
+                region,
+                value: Some(keyed.item.clone()),
+                index: Some(index),
+                context: context.clone(),
+                lazy: None,
+            };
+            let at = (region, 0, path, keyed.identity);
+            if let Some(keep) = walk.keep.as_deref_mut() {
+                keep.charge_outer(p, keyed.bytes)?;
+            }
+            walk.arm(at, frame, scope, context, live, rows, ScopePath::default())?;
+            Ok(walk.charged + keyed.bytes)
+        })
+        .map_err(|e| e.at(ReadSite::Region(region)))
 }
 
 impl<G: Gate> Walk<'_, '_, G> {

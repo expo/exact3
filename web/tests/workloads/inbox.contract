@@ -1,0 +1,178 @@
+routes nav:
+  tab home "/"
+  tab other "/other"
+  notfound
+
+type Thread = {
+  id: number,
+  sender: string,
+  subject: string,
+  unread: bool,
+}
+
+fn sender(i: number) -> string = match ["Operations", "Travel", "Research", "Logistics", "Facilities"].at(i % 5) { case some(s) => s, case none => "" }
+fn topic(i: number) -> string = match ["Visit schedule", "Invoice", "Field report", "Agenda", "Team update"].at(floor(i / 3) % 5) { case some(s) => s, case none => "" }
+fn thread(i: number) -> Thread = Thread(id=i, sender=sender(i), subject=topic(i) + " #" + i.toString(), unread=i % 3 == 0)
+
+component App:
+  state box = 0
+  state start = 0
+  state cursor = 0
+  state mode = "List"
+  state query = ""
+  state archived: number[2000] = []
+  state previous: number[2000] = []
+  state checked: number[200] = []
+  state delivered = 0
+  state runs = 0
+  state revision = 0
+  state locked = false
+  derive first = box * 50000 + start
+  derive page = range(200).map(i => thread(first + i))
+  derive incoming = range(delivered).map(i => thread(100000 + delivered - 1 - i))
+  derive windowRows = delivered > 0 && first == 0 ? incoming.concat(page).slice(0, 200) : page
+  derive rows = archived.length == 0 ? windowRows : windowRows.filter(t => !archived.includes(t.id))
+  derive visible = mode == "Search" && query != "" ? rows.filter(t => t.subject.toLowerCase().includes(query.toLowerCase())) : rows
+  derive active = match rows.at(cursor) { case some(t) => t.id, case none => -1 }
+  derive name = box == 0 ? "Inbox" : "Updates"
+  derive catalogue = range(127).map(i => i == 0 ? "Archive" : i == 1 ? "Undo" : i == 2 ? "Switch folder" : "Apply label " + i.toString())
+  derive matches = mode == "Commands" ? catalogue.filter(c => c.toLowerCase().includes(query.toLowerCase())) : []
+  derive winner = match matches.at(0) { case some(c) => c, case none => "" }
+  state label = ""
+
+  action returnToList:
+    mode = "List"
+    query = ""
+    focus("home")
+  action change(folder: number, offset: number):
+    box = folder
+    start = offset
+    cursor = 0
+    checked = []
+    returnToList()
+  action open(kind: string):
+    query = ""
+    mode = kind
+    focus("query")
+  action select(i: number):
+    cursor = rows.filter(t => (t.id >= 100000 && (i < 100000 || t.id > i)) || (t.id < 100000 && i < 100000 && t.id < i)).length
+    returnToList()
+  action archive:
+    if active >= 0 && !locked:
+      previous = archived
+      archived = archived.concat(checked.length == 0 ? [active] : checked)
+      checked = []
+      cursor = 0
+    returnToList()
+  action undo:
+    archived = previous
+    checked = []
+    cursor = 0
+    returnToList()
+  action execute:
+    if winner != "":
+      runs = runs + 1
+      if winner == "Archive":
+        archive()
+      elif winner == "Undo":
+        undo()
+      elif winner == "Switch folder":
+        change(1 - box, 0)
+      else:
+        label = winner
+        returnToList()
+  action onKey(k: string):
+    if k == "Escape":
+      returnToList()
+    elif mode == "Commands" && k == "Enter":
+      execute()
+    elif mode == "List":
+      if k == "j" && cursor + 1 < rows.length:
+        cursor = cursor + 1
+      elif k == "k" && cursor > 0:
+        cursor = cursor - 1
+      elif k == "x" && active >= 0:
+        checked = checked.includes(active) ? checked.filter(id => id != active) : checked.concat([active])
+      elif k == "a":
+        checked = rows.map(t => t.id)
+      elif k == "e" && !locked:
+        archive()
+      elif k == "z":
+        undo()
+      elif k == "End":
+        change(box, 49800)
+      elif k == "Home":
+        change(box, 0)
+      elif k == "t":
+        revision = revision + 1
+      elif k == "d":
+        locked = !locked
+  action released(k: string):
+    if mode == "List":
+      if k == "/":
+        open("Search")
+      elif k == "p":
+        open("Commands")
+  action edit(s: string):
+    query = s
+  action receive:
+    if first == 0 && delivered < 100:
+      if cursor < rows.length - 1:
+        cursor = cursor + 1
+      delivered = delivered + 1
+  view:
+    column width="100%" height="100%" keydown=onKey keyup=released background-color="#f4f6fa" color="#192c48" testId="mail":
+      row height=56 padding="0 12px" gap=10 align-items="center" background-color="#182f46" color="#ffffff":
+        button id="home" autofocus=true press=returnToList testId="home" appearance="none" color="#ffffff" font-size=18 font-weight=700:
+          text (mode == "List" ? name : mode) testId="mode"
+        text "#" color="#96c5d9" font-size=13
+        text (active.toString()) testId="cursor" flex=1 font-size=14
+        button press=change(1 - box, 0) testId="switch" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#2b506b" color="#ffffff":
+          text (box == 0 ? "Updates" : "Inbox")
+        button press=open("Commands") testId="palette" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#2b506b" color="#ffffff":
+          text "Actions"
+      row height=44 padding="0 10px" gap=8 align-items="center":
+        button press=open("Search") testId="search" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#dce8f5" color="#183c61":
+          text "Search"
+        button press=archive disabled=locked testId="archive" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#dce8f5" color="#183c61":
+          text "Archive"
+        button press=undo testId="undo" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#dce8f5" color="#183c61":
+          text "Undo"
+        text checked.length.toString() testId="checked"
+        text "selected" color="#536981"
+      if mode != "List":
+        row height=46 padding="0px 12px" align-items="center" gap=8:
+          input id="query"
+            value=query
+            input=edit
+            aria-label="Filter"
+            placeholder="Filter"
+            testId="query"
+            flex=1
+          if mode == "Commands":
+            button press=execute testId="winner" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#dce8f5" color="#183c61":
+              text winner
+          button press=returnToList testId="dismiss" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#dce8f5" color="#183c61":
+            text "Done"
+      row height=32 padding="0 12px" align-items="center" gap=6 background-color="#e1eaf3" font-size=13:
+        text visible.length.toString() testId="count" font-weight=700
+        text "threads" flex=1
+        text label testId="label"
+        text runs.toString() testId="runs"
+        text (runs == 1 ? "run" : "runs")
+        text (revision == 0 ? "" : "v" + revision.toString()) testId="revision"
+        button press=receive testId="receive" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#e1eaf3" color="#116297":
+          text `+${delivered} new`
+      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=36 listStyle="none" testId="rows":
+        for t in visible key=t.id:
+          button press=select(t.id) appearance="none" display="block" text-align="left" aria-label=t.subject height=36 width="100%" box-sizing="border-box" background-color=(t.id == active ? "#c7e3fc" : t.id % 2 == 0 ? "#ffffff" : "#f7f9fc") testId=`thread-${t.id}`:
+            row height=36 width="100%" gap=8 padding="0 12px" align-items="center" box-sizing="border-box" font-size=14:
+              text (checked.includes(t.id) ? "✓" : t.unread ? "●" : "○") color="#1675b3" width=16
+              text t.sender font-weight=(t.unread ? 700 : 400) width=92
+              text t.subject flex=1 font-weight=(t.unread ? 700 : 400)
+      row height=44 gap=10 align-items="center" padding="0 12px":
+        button press=change(box, start - 200) disabled=(start == 0) testId="prev" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#dce8f5" color="#183c61":
+          text "Prev"
+        text `${first + 1}–${first + 200} / 100000` flex=1 font-size=13
+        button press=change(box, start + 200) disabled=(start == 49800) testId="next" appearance="none" padding="6px 9px" border-radius=7 font-size=13 font-weight=600 background-color="#dce8f5" color="#183c61":
+          text "Next"

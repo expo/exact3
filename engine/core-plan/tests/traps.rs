@@ -592,3 +592,192 @@ fn transfer_html_escapes_text_and_both_kinds_of_quoted_attribute_once() {
     .unwrap_err();
     assert!(matches!(error, Trap::TypeMismatch { pc: 3, .. }));
 }
+
+#[test]
+fn numeric_maps_select_only_a_single_item_and_a_pure_scalar() {
+    let p = plan();
+    for (op, name) in [
+        (Opcode::Add, "add"),
+        (Opcode::Sub, "sub"),
+        (Opcode::Mul, "mul"),
+        (Opcode::Div, "div"),
+        (Opcode::Rem, "rem"),
+    ] {
+        for left in [true, false] {
+            let mut a = Asm::new();
+            let end = a.label();
+            a.number(3.)
+                .bind_local()
+                .load_param(0)
+                .each_item(Opcode::Map, end);
+            if left {
+                a.load_local(1);
+            }
+            a.load_local(0)
+                .number(5.)
+                .simple(Opcode::Sub)
+                .simple(Opcode::Neg);
+            if !left {
+                a.load_local(1);
+            }
+            a.simple(op).place(end).drop_local();
+            let code = a.finish();
+            let linked = exact_core_eval::linked_body(&code).unwrap();
+            assert!(
+                linked.contains(&format!("project_{name}::<{left}>")),
+                "{linked}"
+            );
+            for input in [
+                Value::list(vec![
+                    Value::Number(-0.),
+                    Value::Number(8.),
+                    Value::Number(-7.25),
+                ]),
+                Value::list(vec![]),
+                Value::list(vec![Value::Number(1.), Value::Bool(false)]),
+                Value::Unit,
+            ] {
+                let params = [input];
+                let actual = eval_code(&p, &params, &[], &code, None);
+                let expected = eval_code(&p, &params, &[], &code, Some((Opcode::Map, Opcode::Map)));
+                match (actual, expected) {
+                    (Ok(a), Ok(b)) => assert!(exact_core_eval::equivalent(
+                        &exact_core_eval::one_nan(a),
+                        &exact_core_eval::one_nan(b)
+                    )),
+                    (a, b) => assert_eq!(a, b),
+                }
+            }
+        }
+    }
+    for invalid in [Opcode::LoadLocal, Opcode::LoadParam, Opcode::Add] {
+        let mut a = Asm::new();
+        let end = a.label();
+        a.load_param(0).each_item(Opcode::Map, end);
+        if invalid == Opcode::Add {
+            a.simple(invalid);
+        } else {
+            a.op(invalid, &[Arg::U16(0)]);
+        }
+        a.load_local(0).simple(Opcode::Add).place(end);
+        let linked = exact_core_eval::linked_body(&a.finish()).unwrap();
+        assert!(!linked.contains("project_"), "{linked}");
+    }
+}
+
+#[test]
+fn projections_do_not_hoist_the_item_or_skip_a_failure_before_exhaustion() {
+    let p = plan();
+    // The higher local is the index. Its lower sibling varies on every invocation.
+    let result = eval(&p, &[], &[], |a| {
+        let end = a.label();
+        a.number(8.)
+            .number(4.)
+            .list(2)
+            .each_item(Opcode::Map, end)
+            .load_local(0)
+            .load_local(1)
+            .simple(Opcode::Sub)
+            .place(end);
+    });
+    assert_eq!(
+        result.unwrap(),
+        Value::list(vec![Value::Number(8.), Value::Number(3.)])
+    );
+
+    // A bad first item wins over a later iteration limit.
+    let items = Value::list(vec![Value::Bool(false); 65_537]);
+    let trap = eval(&p, &[items], &[], |a| {
+        let end = a.label();
+        a.load_param(0)
+            .each_item(Opcode::Map, end)
+            .load_local(0)
+            .number(2.)
+            .simple(Opcode::Mul)
+            .place(end);
+    })
+    .unwrap_err();
+    assert_eq!(trap, "TypeMismatch { pc: 20, op: Mul }");
+}
+
+#[test]
+fn nested_number_maps_keep_the_original_work_limit_and_fault_location() {
+    let p = plan();
+    let rows = |count| {
+        move |a: &mut Asm| {
+            let outer = a.label();
+            let inner = a.label();
+            a.number(count)
+                .call(Stdlib::Range)
+                .each_item(Opcode::Map, outer)
+                .number(100.)
+                .call(Stdlib::Range)
+                .each_item(Opcode::Map, inner)
+                .load_local(0)
+                .number(100.)
+                .simple(Opcode::Mul)
+                .load_local(2)
+                .simple(Opcode::Add)
+                .place(inner)
+                .place(outer);
+        }
+    };
+    let Value::List(items) = eval(&p, &[], &[], rows(100.)).unwrap() else {
+        panic!()
+    };
+    let Value::List(last) = &items[99] else {
+        panic!()
+    };
+    assert_eq!(last[99], Value::Number(9999.));
+    let trap = eval(&p, &[], &[], rows(1000.)).unwrap_err();
+    assert!(trap.starts_with("IterationLimit"), "{trap}");
+    for count in [32768., 32769.] {
+        let result = eval(&p, &[], &[], |a| {
+            let end = a.label();
+            a.number(count)
+                .call(Stdlib::Range)
+                .each_item(Opcode::Map, end)
+                .number(1.)
+                .load_local(0)
+                .simple(Opcode::Add)
+                .place(end);
+        });
+        assert_eq!(result.is_ok(), count == 32768.);
+    }
+}
+
+#[test]
+fn numeric_rows_count_every_occurrence_and_check_mixed_and_deep_tails() {
+    let p = plan();
+    let wrap = |v: Value| {
+        eval(&p, &[v], &[], |a| {
+            a.load_param(0).list(1);
+        })
+    };
+    let row = Value::list(vec![Value::Number(1.); 64]);
+    let mut nested = row.clone();
+    for _ in 0..62 {
+        nested = Value::list(vec![nested]);
+    }
+    wrap(nested.clone()).unwrap();
+    assert_eq!(
+        wrap(Value::list(vec![nested])).unwrap_err(),
+        "ValueTooDeep { pc: 3 }"
+    );
+
+    let mut repeated = row;
+    for _ in 0..18 {
+        repeated = Value::list(vec![repeated.clone(), repeated]);
+    }
+    assert_eq!(wrap(repeated).unwrap_err(), "ValueTooLarge { pc: 3 }");
+
+    let mut mixed = vec![Value::Number(0.); 99];
+    mixed.push(Value::str(
+        &"x".repeat(exact_plan::strings::MAX_STRING / 2 + 1),
+    ));
+    let shared = Value::list(mixed);
+    assert_eq!(
+        wrap(Value::list(vec![shared.clone(), shared])).unwrap_err(),
+        "ValueTooLarge { pc: 3 }"
+    );
+}

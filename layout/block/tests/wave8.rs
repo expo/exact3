@@ -207,6 +207,67 @@ fn fixed_width_resize_firewall_reuses_sidebar_across_viewports() {
     assert_eq!(s1, s3);
 }
 
+#[test]
+fn rolling_back_held_leaf_answers_restores_the_observed_source_and_fragment() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let leaf = tree.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Block,
+            leaf_sizing: LeafSizing::BlockText,
+            ..Default::default()
+        },
+    );
+    let original: Rc<dyn MeasureLeaf> = Rc::new(FixedTextLeaf {
+        chars: 12,
+        line_h: 20,
+    });
+    tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(original.clone()))
+        .unwrap();
+    let mut job = new_session(tree);
+    let (base, _) = txn_run(&mut job, root, 400, Solver::Block);
+    let first = job.accepted_fragment(leaf).unwrap();
+    let epoch = job.tree().epoch(leaf);
+    // Roll back the common path alone, then after a new layout, then after removal.
+    for edits in 1..=4 {
+        job.begin_txn();
+        let mut previous = first;
+        for chars in [18, 24, 240].into_iter().take(edits) {
+            job.txn_set_leaf(leaf, Some(Rc::new(FixedTextLeaf { chars, line_h: 20 })));
+            let (updated, _) = txn_run(&mut job, root, 400, Solver::Block);
+            assert_eq!(updated == base, chars < 240);
+            let current = job.accepted_fragment(leaf).unwrap();
+            assert_ne!(current, previous);
+            previous = current;
+        }
+        if edits == 4 {
+            job.txn_remove_begin(leaf);
+            while !job.txn_remove_step() {}
+            txn_run(&mut job, root, 400, Solver::Block);
+        }
+        while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+        assert_eq!(job.tree().epoch(leaf), epoch);
+        assert_eq!(job.accepted_root(), Some(base));
+        assert_eq!(job.accepted_fragment(leaf), Some(first));
+        assert!(Rc::ptr_eq(
+            job.tree().measured_leaf(leaf).unwrap(),
+            &original
+        ));
+    }
+    // The restored answer must still participate in subsequent revalidation.
+    job.begin_txn();
+    job.txn_set_leaf(
+        leaf,
+        Some(Rc::new(FixedTextLeaf {
+            chars: 260,
+            line_h: 20,
+        })),
+    );
+    assert_ne!(txn_run(&mut job, root, 400, Solver::Block).0, base);
+    while !job.commit_txn(&mut Budget::new(1)) {}
+}
+
 /// Wave 8D (D1): Block bookmark resume + 4-condition margin-strut early stop +
 /// `simple_inline` chunk-shared patch match fresh cold layout canonically on
 /// same-height edit, height-growing edit, and margin-changing edit.

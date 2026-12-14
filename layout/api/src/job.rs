@@ -5,6 +5,7 @@ use crate::incremental::finished;
 use crate::no_std_prelude::*;
 use crate::*;
 mod cold;
+mod measured;
 mod shaping;
 use crate::no_std_collections::HashMap;
 use alloc::{
@@ -736,6 +737,51 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
     }
 
+    #[inline]
+    fn validate_question(
+        &self,
+        node: NodeKey,
+        kind: &QuestionKind,
+        root: bool,
+    ) -> Result<(), LayoutRefusal> {
+        if !self.tree.contains(node) {
+            return Err(LayoutRefusal::UnknownNode);
+        }
+        if root && self.tree.has_unread_keywords(node) {
+            return Err(LayoutRefusal::MisplacedFlexItemKeywords);
+        }
+        let writing = match kind {
+            QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.writing,
+            QuestionKind::Intrinsic(input) => input.writing,
+        };
+        if writing.mode.is_unsupported() {
+            return Err(LayoutRefusal::UnsupportedWritingMode);
+        }
+        self.tree.check_subtree(node)
+    }
+
+    #[inline]
+    fn normalize_box(
+        &self,
+        node: NodeKey,
+        solver: Solver,
+        space: &ConstraintSpace,
+    ) -> ConstraintSpace {
+        let deps = self.tree.deps(node);
+        // The grid's row sizing reads the minimum offer even without a percentage.
+        let grid_reads;
+        let deps = if solver == Solver::Grid && space.available[1] == Available::MinContent {
+            grid_reads = SubtreeDeps {
+                available_block: 1,
+                ..*deps
+            };
+            &grid_reads
+        } else {
+            deps
+        };
+        space.normalize_for(deps, self.tree.hints(node))
+    }
+
     #[inline(never)]
     pub(crate) fn ask(
         &mut self,
@@ -743,20 +789,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         mut q: Question,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
-        if !self.tree.contains(q.node) {
-            return Err(LayoutRefusal::UnknownNode);
-        }
-        if work.stack.is_empty() && self.tree.has_unread_keywords(q.node) {
-            return Err(LayoutRefusal::MisplacedFlexItemKeywords);
-        }
-        let writing = match &q.kind {
-            QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.writing,
-            QuestionKind::Intrinsic(input) => input.writing,
-        };
-        if writing.mode.is_unsupported() {
-            return Err(LayoutRefusal::UnsupportedWritingMode);
-        }
-        self.tree.check_subtree(q.node)?;
+        self.validate_question(q.node, &q.kind, work.stack.is_empty())?;
         // A column container and the block flow it measures at the same
         // node answer different questions, including on a cache hit.
         if q.solver == Solver::Block
@@ -788,20 +821,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         let epoch = self.retire_patched(q.node);
         let input = match &mut q.kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => {
-                let deps = self.tree.deps(q.node);
-                // The grid's row sizing reads the minimum offer even without a percentage.
-                let grid_reads;
-                let deps =
-                    if q.solver == Solver::Grid && space.available[1] == Available::MinContent {
-                        grid_reads = SubtreeDeps {
-                            available_block: 1,
-                            ..*deps
-                        };
-                        &grid_reads
-                    } else {
-                        deps
-                    };
-                let norm = space.normalize_for(deps, self.tree.hints(q.node));
+                let norm = self.normalize_box(q.node, q.solver, space);
                 let hash = crate::space::fast_hash(&norm);
                 if let Some(cache) = self.state.caches.get(&q.node) {
                     if let Some(id) = self.state.arena.lookup_space_hashed(&norm, hash) {
@@ -891,31 +911,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 return Err(LayoutRefusal::UnlinkedSolver("measured leaf"));
             };
             if let Some(budget) = budget.filter(|b| b.remaining > 0) {
-                budget.charge(1);
-                let key = match input {
-                    CacheInput::Box(_, s, e) => Some((s, e)),
-                    _ => None,
-                };
-                let ctx = StepContext {
-                    prior: None,
-                    tree: &self.tree,
-                    arena: &self.state.arena,
-                    node: q.node,
-                    key,
-                    child: None,
-                    child_proof: None,
-                    provisional: None,
-                    shaping: &[],
-                    inline_cache: None,
-                };
-                let res = (leaf.answer)(
-                    &q.kind,
-                    source.map(Rc::as_ref),
-                    &ctx,
-                    epoch,
-                    &mut self.state.leaf_memos,
-                    budget,
-                );
+                let res = self.measure_inline(leaf, q.node, &q.kind, input, epoch, budget);
                 match res {
                     Ok(answer) => {
                         self.finish_inline_answer(work, caller, q.node, q.solver, input, answer);

@@ -97,6 +97,7 @@ impl List {
         let (children, reads, bytes) = match child {
             Child::Space(..) => (vec![], Default::default(), 0),
             Child::Row(i) => {
+                let mut r = exact_core_regions::template::Rendered::default();
                 let mut render = |scope: &mut dyn Scope| {
                     (program.links.occurrence)(
                         program.program,
@@ -108,14 +109,15 @@ impl List {
                         previous,
                         writes,
                         live,
-                        self.row(i),
+                        self.row(i).as_occurrence(),
                         i,
                         &mut Some(&mut window),
+                        &mut r,
                     )
                 };
                 // A measurement can outlive its mounted row. Remember enclosing reads
                 // on the staged list even after the reading row leaves the window.
-                let mut r = if !self.site.frames.is_empty() && !self.row_enclosing.get() {
+                if !self.site.frames.is_empty() && !self.row_enclosing.get() {
                     window_inputs(
                         &self.site.context,
                         scope,

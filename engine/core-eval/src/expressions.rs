@@ -98,17 +98,39 @@ fn arithmetic(
     f.stack.push(Value::Number(binary(a, b)));
     Ok(())
 }
-pub fn add(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    arithmetic(f, s, Opcode::Add, |a, b| a + b)
+// A projected operation uses the scalar operation with identical operand order.
+macro_rules! numeric {
+    ($($opcode:ident => $run:ident, $project:ident, $binary:expr;)+) => {
+        $(
+            pub fn $run(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+                arithmetic(f, s, Opcode::$opcode, $binary)
+            }
+
+            pub fn $project<const LEFT: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+                callback::project::<LEFT>(f, s, Opcode::$opcode, $binary)
+            }
+        )+
+        pub(crate) fn select_projection(op: Opcode, left: bool) -> Option<(Handler, &'static str)> {
+            match (op, left) {
+                $(
+                    (Opcode::$opcode, true) => Some(($project::<true>, concat!("op::", stringify!($project), "::<true>"))),
+                    (Opcode::$opcode, false) => Some(($project::<false>, concat!("op::", stringify!($project), "::<false>"))),
+                )+
+                _ => None,
+            }
+        }
+    };
 }
-pub fn mul(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    arithmetic(f, s, Opcode::Mul, |a, b| a * b)
+
+numeric! {
+    Add => add, project_add, |a, b| a + b;
+    Sub => sub, project_sub, |a, b| a - b;
+    Mul => mul, project_mul, |a, b| a * b;
+    // IEEE division and remainder preserve non-finite values until a boundary checks them.
+    Div => div, project_div, |a, b| a / b;
+    Rem => rem, project_rem, rem_f64;
 }
-/// IEEE division, as the current engine divides: a zero divisor gives an infinity or
-/// NaN, which the state and argument boundaries refuse as non-finite.
-pub fn div(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    arithmetic(f, s, Opcode::Div, |a, b| a / b)
-}
+
 pub fn neg(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let n = f.pop(s.pc)?.as_number().ok_or(s.mismatch(Opcode::Neg))?;
     f.stack.push(Value::Number(-n));
@@ -187,14 +209,14 @@ fn collect(
     f: &mut Frame<'_>,
     pc: usize,
     count: usize,
-    build: fn(Vec<Value>) -> Value,
+    build: fn(exact_plan::Items) -> Value,
 ) -> Result<(), Trap> {
     let at = f
         .stack
         .len()
         .checked_sub(count)
         .ok_or(Trap::StackUnderflow { pc })?;
-    let value = build(f.stack.split_off(at));
+    let value = build(f.stack.drain(at..).into());
     bounds::check(&value, pc)?;
     f.stack.push(value);
     Ok(())
@@ -202,10 +224,10 @@ fn collect(
 pub fn record(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let ty = f.plan.types.get(s.operand as usize);
     let n = ty.ok_or(Trap::Malformed { pc: s.pc })?.fields.len as usize;
-    collect(f, s.pc, n, Value::record)
+    collect(f, s.pc, n, Value::Record)
 }
 pub fn list(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    collect(f, s.pc, s.operand as usize, Value::list)
+    collect(f, s.pc, s.operand as usize, Value::List)
 }
 
 pub fn greater(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -237,17 +259,7 @@ pub fn unwrap(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     f.stack.push(value);
     Ok(())
 }
-/// IEEE subtraction, as the current engine and the reference subtract.
-pub fn sub(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    arithmetic(f, s, Opcode::Sub, |a, b| a - b)
-}
-/// The remainder of C's `fmod`, exact and with the dividend's sign: a zero divisor or an
-/// infinite dividend gives NaN, which the state and argument boundaries refuse as
-/// non-finite.
-pub fn rem(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    arithmetic(f, s, Opcode::Rem, rem_f64)
-}
-
+/// Preserve the sign of the dividend for an exact zero remainder.
 pub(crate) fn rem_f64(a: f64, b: f64) -> f64 {
     const EXACT: f64 = 9_007_199_254_740_992.0;
     if a.abs() < EXACT && b.abs() < EXACT && b != 0.0 {

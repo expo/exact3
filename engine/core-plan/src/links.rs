@@ -321,21 +321,21 @@ pub type RegionOccurrences =
         &mut dyn exact_core_eval::Scope,
         &dyn exact_core_regions::template::Kept,
     ) -> Result<exact_core_regions::template::Occurrences, exact_core_eval::Trap>;
-pub type RegionOccurrence =
-    fn(
-        &dyn core::any::Any,
-        &Plan,
-        u32,
-        &str,
-        &exact_core::keyed::instances::Context<exact_plan::Value>,
-        &mut dyn exact_core_eval::Scope,
-        &exact_core::keyed::instances::Instances<exact_plan::Value>,
-        &exact_core::keyed::instances::LocalWrites<exact_plan::Value>,
-        &mut exact_core::keyed::instances::Instances<exact_plan::Value>,
-        &exact_core_regions::template::Keyed,
-        usize,
-        &mut exact_core_regions::template::Hook<'_>,
-    ) -> Result<exact_core_regions::template::Rendered, exact_core_eval::Trap>;
+pub type RegionOccurrence = fn(
+    &dyn core::any::Any,
+    &Plan,
+    u32,
+    &str,
+    &exact_core::keyed::instances::Context<exact_plan::Value>,
+    &mut dyn exact_core_eval::Scope,
+    &exact_core::keyed::instances::Instances<exact_plan::Value>,
+    &exact_core::keyed::instances::LocalWrites<exact_plan::Value>,
+    &mut exact_core::keyed::instances::Instances<exact_plan::Value>,
+    exact_core_regions::template::Occurrence<'_>,
+    usize,
+    &mut exact_core_regions::template::Hook<'_>,
+    &mut exact_core_regions::template::Rendered,
+) -> Result<(), exact_core_eval::Trap>;
 
 pub(crate) fn forest(
     program: &dyn core::any::Any,
@@ -416,9 +416,10 @@ pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
                      live,
                      keyed,
                      index,
-                     hook| {
+                     hook,
+                     output| {
             forest(program)?.occurrence(
-                region, path, context, p, scope, previous, writes, live, keyed, index, hook,
+                region, path, context, p, scope, previous, writes, live, keyed, index, hook, output,
             )
         },
     }),

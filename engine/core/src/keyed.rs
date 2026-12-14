@@ -238,23 +238,31 @@ impl KeyedCollection {
             Ok(())
         }
     }
-    fn validate(&self, receipt: &KeyedReceipt) -> Result<(), CoreFault> {
-        if self.base != receipt.base {
+    fn check_update<'a>(
+        &self,
+        fields: &[Scalar],
+        live: impl FnOnce() -> Result<&'a KeyedRow, CoreFault>,
+    ) -> Result<(), CoreFault> {
+        self.check(fields)?;
+        if live()?.fields[self.schema.key_field] != fields[self.schema.key_field] {
             return Err(CoreFault::StaleBase);
         }
+        Ok(())
+    }
+    fn validate(&self, edits: &[KeyedEdit]) -> Result<(), CoreFault> {
         // Each row the receipt deletes, with the edit that deletes it, in one list whose
         // room is asked for: a refused allocation is the turn's verdict.
         let deletes = |edit: &&KeyedEdit| matches!(edit, KeyedEdit::Delete(_));
         let mut deleted = Vec::new();
-        deleted.try_reserve_exact(receipt.edits.iter().filter(deletes).count())?;
-        for (at, edit) in receipt.edits.iter().enumerate() {
+        deleted.try_reserve_exact(edits.iter().filter(deletes).count())?;
+        for (at, edit) in edits.iter().enumerate() {
             if let KeyedEdit::Delete(id) = edit {
                 deleted.push((*id, at));
             }
         }
         deleted.sort_unstable();
         let mut len = self.order.len();
-        for (at, edit) in receipt.edits.iter().enumerate() {
+        for (at, edit) in edits.iter().enumerate() {
             // A row is live to an edit until an earlier edit deletes it.
             let live = |id: &SlotId| {
                 let first = deleted.partition_point(|(row, _)| row < id);
@@ -272,10 +280,7 @@ impl KeyedCollection {
                     len = len.checked_add(1).ok_or(CoreFault::IntegerOverflow)?;
                 }
                 KeyedEdit::Update { id, fields } => {
-                    self.check(fields)?;
-                    if live(id)?.fields[self.schema.key_field] != fields[self.schema.key_field] {
-                        return Err(CoreFault::StaleBase);
-                    }
+                    self.check_update(fields, || live(id))?;
                 }
                 KeyedEdit::Delete(id) => {
                     live(id)?;
@@ -303,6 +308,7 @@ impl KeyedCollection {
         }
         Ok(())
     }
+    // Inserts and updates keep the receipt alive until the text is staged.
     fn label<'a>(
         &self,
         fields: &'a [Scalar],
@@ -482,28 +488,68 @@ impl Turn<'_> {
         self.apply_keyed(receipt)
     }
     pub fn apply_keyed(&mut self, receipt: KeyedReceipt) -> Result<(), CoreFault> {
-        let p = receipt.base.parent;
+        self.apply_receipt(
+            receipt.base,
+            receipt.edits,
+            KeyedCollection::validate,
+            Self::apply_edits,
+        )
+    }
+
+    fn apply_receipt<E>(
+        &mut self,
+        base: ReceiptBase,
+        edits: Vec<E>,
+        validate: impl FnOnce(&KeyedCollection, &[E]) -> Result<(), CoreFault>,
+        apply: impl FnOnce(&mut Self, SlotId, Vec<E>) -> Result<(), CoreFault>,
+    ) -> Result<(), CoreFault> {
+        let p = base.parent;
         self.stage(|s| {
             if !s.arena.contains(p) {
                 return Err(CoreFault::StaleBase);
             }
-            s.keyed
-                .get(p)
-                .ok_or(CoreFault::StaleBase)?
-                .validate(&receipt)?;
+            let c = s.keyed.get(p).ok_or(CoreFault::StaleBase)?;
+            if c.base != base {
+                return Err(CoreFault::StaleBase);
+            }
+            validate(c, &edits)?;
             s.scratch.journal.before_keyed(&s.keyed)?;
-            s.keyed.edit(p).base.version = receipt
-                .base
+            s.keyed.edit(p).base.version = base
                 .version
                 .checked_add(1)
                 .ok_or(CoreFault::IntegerOverflow)?;
             Ok(())
         })?;
-        let result = self.apply_edits(p, receipt.edits);
+        let result = apply(self, p, edits);
         if let Err(e) = result {
             self.fault = Some(e)
         }
         result
+    }
+
+    fn update_leaves(
+        &mut self,
+        base: ReceiptBase,
+        updates: Vec<(SlotId, Rc<[Scalar]>)>,
+    ) -> Result<(), CoreFault> {
+        self.apply_receipt(
+            base,
+            updates,
+            |c, updates| {
+                for (id, fields) in updates {
+                    c.check_update(fields, || c.row(*id).ok_or(CoreFault::StaleBase))?;
+                }
+                Ok(())
+            },
+            |turn, parent, updates| {
+                for (id, fields) in updates {
+                    if let Some(old) = turn.update_row(parent, id, fields)? {
+                        turn.session.scratch.leaf_rows.keep(old);
+                    }
+                }
+                Ok(())
+            },
+        )
     }
     fn retire_row(&mut self, id: SlotId, handled_parent: Option<SlotId>) -> Result<(), CoreFault> {
         self.session.scratch.writes.try_reserve(1)?;
@@ -524,6 +570,36 @@ impl Turn<'_> {
             }
         }
         self.session.unmount_node(id, handled_parent)
+    }
+
+    fn update_row(
+        &mut self,
+        p: SlotId,
+        id: SlotId,
+        fields: impl core::ops::Deref<Target = [Scalar]> + Into<Rc<[Scalar]>>,
+    ) -> Result<Option<Rc<[Scalar]>>, CoreFault> {
+        let c = self.session.keyed.get(p).unwrap();
+        let row = c.row(id).ok_or(CoreFault::StaleBase)?;
+        if row.fields.as_ref() == &*fields {
+            return Ok(None);
+        }
+        let renamed = c.binding.named_text && row.fields[2..] != fields[2..];
+        if row.fields[c.binding.text_field as usize] != fields[c.binding.text_field as usize] {
+            let pos = row.position;
+            let text = c.label(&fields, pos, row.local_count)?;
+            self.set_text(id, &text)?;
+        }
+        if renamed {
+            self.stage_row_name(id, &fields)?;
+        }
+        let c = self.session.keyed.edit(p);
+        let row = c.rows.get_mut(id.bits()).unwrap();
+        let old = core::mem::replace(&mut row.fields, fields.into());
+        #[cfg(debug_assertions)]
+        {
+            c.visits += 1;
+        }
+        Ok(Some(old))
     }
 
     fn apply_edits(&mut self, p: SlotId, edits: Vec<KeyedEdit>) -> Result<(), CoreFault> {
@@ -585,27 +661,7 @@ impl Turn<'_> {
                     positions = at + 1..n + 1;
                 }
                 KeyedEdit::Update { id, fields } => {
-                    let row = c.row(id).ok_or(CoreFault::StaleBase)?;
-                    if row.fields.as_ref() == fields {
-                        continue;
-                    }
-                    let renamed = c.binding.named_text && row.fields[2..] != fields[2..];
-                    if row.fields[c.binding.text_field as usize]
-                        != fields[c.binding.text_field as usize]
-                    {
-                        let pos = row.position;
-                        let text = c.label(&fields, pos, row.local_count)?;
-                        self.set_text(id, &text)?;
-                    }
-                    if renamed {
-                        self.stage_row_name(id, &fields)?;
-                    }
-                    let c = self.session.keyed.edit(p);
-                    c.rows.get_mut(id.bits()).unwrap().fields = fields.into();
-                    #[cfg(debug_assertions)]
-                    {
-                        c.visits += 1;
-                    }
+                    self.update_row(p, id, fields)?;
                 }
                 KeyedEdit::Delete(id) => {
                     let key =

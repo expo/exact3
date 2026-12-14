@@ -288,3 +288,58 @@ fn filtering_reads_the_predicate_once_per_original_item() {
         assert_eq!(bound(inputs.reads), Err((2 * n, n)));
     }
 }
+
+#[test]
+fn an_invariant_operand_runs_once_for_the_whole_map() {
+    use exact_plan::{asm::Asm, Stdlib};
+
+    struct Reads(usize);
+    impl Scope for Reads {
+        fn slot(&mut self, _: SlotsId, _: usize) -> Result<Value, Trap> {
+            self.0 += 1;
+            Ok(Value::Number(0.))
+        }
+        fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
+            None
+        }
+        fn cut(&self, region: Option<u32>) -> Option<u16> {
+            region.is_none().then_some(0)
+        }
+    }
+
+    let mut body = Asm::new();
+    let end = body.label();
+    body.number(128.)
+        .call(Stdlib::Range)
+        .each_item(Opcode::Map, end)
+        .number(0.)
+        .load_local(0)
+        .simple(Opcode::Add)
+        .place(end);
+    let plan = plan();
+    let mut steps = lower(&body.finish()).unwrap();
+    // Count dispatches by replacing the lowered zero with a read of the same value.
+    steps[3].run = exact_core_eval::op::load_slot;
+    let mut reads = Reads(0);
+    let projected = run(&steps, &plan, &mut reads).unwrap();
+    assert_eq!(reads.0, 1);
+
+    steps[2].run = exact_core_eval::op::map;
+    reads.0 = 0;
+    assert_eq!(run(&steps, &plan, &mut reads).unwrap(), projected);
+    assert_eq!(reads.0, 128);
+}
+
+#[test]
+fn consecutive_expressions_never_share_operands() {
+    let p = plan();
+    let mut stack = exact_core_eval::OperandStack::default();
+    let mut eval = |wire: &[u8]| stack.run(&lower(wire).unwrap(), &p, &mut Snapshot);
+    let number = [vec![Opcode::Number as u8], 7_f64.to_le_bytes().to_vec()].concat();
+    for end in [Opcode::Neg, Opcode::Return] {
+        let mut wire = number.clone();
+        wire.extend([Opcode::Unit as u8, end as u8]);
+        assert_eq!(eval(&wire), run(&lower(&wire).unwrap(), &p, &mut Snapshot));
+        assert_eq!(eval(&[Opcode::Return as u8]), Ok(Value::Unit));
+    }
+}

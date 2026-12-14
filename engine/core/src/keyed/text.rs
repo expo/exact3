@@ -30,19 +30,30 @@ const ROW: RowSchema = RowSchema {
     key_field: 0,
 };
 impl<V> Row<V> {
+    pub(super) fn write_fields(self, text: fn(&V) -> &str, fields: &mut [Scalar]) {
+        fn assign(field: &mut Scalar, value: &str) {
+            if let Scalar::Utf8(buffer) = field {
+                buffer.clear();
+                buffer.push_str(value);
+            } else {
+                *field = Scalar::Utf8(value.into());
+            }
+        }
+        fields[0] = Scalar::Utf8(self.key);
+        assign(&mut fields[1], self.text.as_ref().map_or("", text));
+        fields[2] = Scalar::Bool(self.test_id.is_some());
+        assign(&mut fields[3], self.test_id.as_ref().map_or("", text));
+        fields[4] = Scalar::Bool(self.text.is_some());
+    }
+
     pub(super) fn fields<const N: usize>(
         self,
         text: fn(&V) -> &str,
         extra: [Scalar; N],
     ) -> Vec<Scalar> {
         let mut fields = Vec::with_capacity(ROW.desc.fields.len() + N);
-        fields.extend([
-            Scalar::Utf8(self.key),
-            Scalar::Utf8(self.text.as_ref().map_or("", text).into()),
-            Scalar::Bool(self.test_id.is_some()),
-            Scalar::Utf8(self.test_id.as_ref().map_or("", text).into()),
-            Scalar::Bool(self.text.is_some()),
-        ]);
+        fields.resize_with(ROW.desc.fields.len(), || Scalar::Null);
+        self.write_fields(text, &mut fields);
         fields.extend(extra);
         fields
     }

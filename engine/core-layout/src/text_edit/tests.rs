@@ -47,7 +47,7 @@ fn drive(text: &str, previous: Option<&DriverText>, grid: bool) -> (Option<Drive
                 }
             }
             Poll::Ready(value) => {
-                if let Some(data) = value.as_ref().and_then(|value| value.0.as_ref()) {
+                if let Some(data) = value.as_ref().and_then(|value| value.data()) {
                     assert!(data.value.len() - bytes <= BYTES_PER_EDIT);
                     assert!(data.lengths.len() - entries <= 128);
                 }
@@ -56,6 +56,44 @@ fn drive(text: &str, previous: Option<&DriverText>, grid: bool) -> (Option<Drive
         }
     }
     unreachable!()
+}
+
+#[test]
+fn short_edits_keep_utf8_and_promote_to_grid_summaries() {
+    assert!(core::mem::size_of::<DriverText>() <= 16);
+    let font = font_size(LayoutKind::Text, &ComputedStyle::default());
+    let slices = LayoutCheckpoints::default();
+    let mut previous = DriverText::default();
+    for text in ["0123456789🚀", "01234567890🚀", "漢\n字", "a\0b", ""] {
+        let (value, polls) = drive(text, Some(&previous), false);
+        let value = value.unwrap();
+        assert_eq!(polls, 1);
+        assert_eq!(&*value, text);
+        assert_eq!(value.data().is_none(), text.len() <= 14);
+        assert!(drive(text, Some(&value), false).0.is_none());
+        {
+            let mut job = std::pin::pin!(value.summarize(&slices));
+            let mut budget = Budget::new(2);
+            if !text.is_empty() {
+                assert!(slices.poll(job.as_mut(), &mut budget).is_pending());
+            }
+            let Poll::Ready(result) = slices.poll(job.as_mut(), &mut budget) else {
+                panic!("summary did not finish after the copy and compaction polls");
+            };
+            let result = result.unwrap();
+            assert_eq!(result.is_none(), text.is_empty());
+            if let Some(grid) = result {
+                assert_eq!(&*grid, text);
+                assert_eq!(
+                    grid.measure(&TextSource::default(), plain(font), 390)
+                        .unwrap()
+                        .unwrap(),
+                    MONOSPACE.receipt(text, plain(font), 390).unwrap().0
+                );
+            }
+        }
+        previous = value;
+    }
 }
 
 #[test]
@@ -99,7 +137,7 @@ fn distinct_line_lengths_compact_in_parts_and_measure_as_the_grid() {
         let start = std::time::Instant::now();
         let (value, polls) = drive(&text, None, true);
         let value = value.unwrap();
-        assert_eq!(value.0.as_ref().unwrap().lengths.len(), distinct + 1);
+        assert_eq!(value.data().unwrap().lengths.len(), distinct + 1);
         assert_eq!(
             polls,
             text.len().div_ceil(4096) + (distinct + 1).div_ceil(128)
@@ -148,10 +186,10 @@ fn a_linked_platform_measurer_keeps_no_grid_summary() {
     assert!(replies.get() > 0);
     let kept = &driver.nodes.find(&slot_key(slot)).unwrap().text;
     assert_eq!(&**kept, text);
-    assert!(kept.0.as_ref().unwrap().lengths.is_empty());
+    assert!(kept.data().unwrap().lengths.is_empty());
     let (value, polls) = drive(&text, None, source.uses_default_grid());
     assert_eq!(polls, text.len().div_ceil(4096));
-    assert!(value.unwrap().0.unwrap().lengths.is_empty());
+    assert!(value.unwrap().data().unwrap().lengths.is_empty());
 }
 
 #[test]
@@ -206,7 +244,7 @@ fn multiline_fields_build_no_line_length_histogram() {
         let check = |driver: &CoreLayoutDriver, expected: &str| {
             let text = &driver.nodes.find(&slot_key(id)).unwrap().text;
             assert_eq!(&**text, expected);
-            assert_eq!(text.0.as_ref().unwrap().lengths.is_empty(), fields);
+            assert_eq!(text.data().unwrap().lengths.is_empty(), fields);
         };
         let check_pending = |driver: &CoreLayoutDriver| {
             if let Some(copy) = &driver.text_edit.as_ref().unwrap().copy {
@@ -287,7 +325,7 @@ fn caption_copy_and_promotion(rows: usize) {
     let meta = driver.nodes.find(&slot_key(caption)).unwrap();
     assert!(meta.is_caption);
     assert_eq!(&*meta.text, after);
-    assert!(meta.text.0.as_ref().unwrap().lengths.is_empty());
+    assert!(meta.text.data().unwrap().lengths.is_empty());
 
     use std::pin::pin;
     let source = TextSource::default();
@@ -316,7 +354,7 @@ fn caption_copy_and_promotion(rows: usize) {
     let kept = driver.nodes.find(&slot_key(caption)).unwrap();
     assert!(kept.is_caption);
     assert_eq!(&*kept.text, after);
-    assert!(kept.text.0.as_ref().unwrap().lengths.is_empty());
+    assert!(kept.text.data().unwrap().lengths.is_empty());
 
     driver.begin();
     while !driver.unmount(button).unwrap() {}
@@ -428,12 +466,12 @@ fn fixed(width: i32, m: Measurement) -> LeafMetrics {
 
 /// The same summary over an empty string: a leaf that reads its string answers for "".
 fn summary_only(text: &DriverText) -> DriverText {
-    let data = text.0.as_ref().unwrap();
-    DriverText(Some(Rc::new(TextData {
+    let data = text.data().unwrap();
+    DriverText::Shared(Rc::new(TextData {
         value: String::new(),
         lengths: data.lengths.clone(),
         collapsed: data.collapsed,
-    })))
+    }))
 }
 
 #[test]
@@ -444,7 +482,7 @@ fn a_styled_leaf_at_the_product_limit_measures_from_its_summary() {
         let text = styled_text(bytes);
         let (value, polls) = drive(&text, None, true);
         let value = value.unwrap();
-        let data = value.0.as_ref().unwrap();
+        let data = value.data().unwrap();
         assert_eq!(data.lengths.len(), 5);
         // One poll per part, shorter where a part would split a wide character, and one
         // that compacts the five entries.
@@ -472,15 +510,129 @@ fn a_styled_leaf_at_the_product_limit_measures_from_its_summary() {
 #[test]
 fn the_summary_check_refuses_a_leaf_that_reads_its_string() {
     let text = styled_text(1 << 17);
-    let unsummarized = DriverText(Some(Rc::new(TextData {
+    let unsummarized = DriverText::Shared(Rc::new(TextData {
         value: String::new(),
         lengths: Box::new([]),
         collapsed: 0,
-    })));
+    }));
     let answers = styled_answers(&unsummarized, &text);
     // Every combination is refused: at least its intrinsic sizes differ.
     for each in answers.chunks(5) {
         assert!(each.iter().any(|(got, want)| got != want));
         assert_ne!(each[4].0, each[4].1);
     }
+}
+
+#[test]
+fn rollback_restores_text_and_line_after_measuring_and_unmounting() {
+    let id = SlotId::initial(1);
+    let source = TextSource::default();
+    let mut driver = inspectable_driver();
+    driver.begin();
+    let constraints = Some(Constraints::new(390 * 64, 640 * 64));
+    let style = ComputedStyle::default();
+    while !driver
+        .mount(id, None, LayoutKind::Text, &style, "original", constraints)
+        .unwrap()
+    {}
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    while !driver.commit() {}
+    // A deferred fixed-size label still needs a fresh measurement after rollback.
+    driver.nodes.find_mut(&slot_key(id)).unwrap().leaf_stale = true;
+    let original = driver.nodes.find(&slot_key(id)).unwrap();
+    let line = original.measured.clone().unwrap();
+    let original_baseline = original.first_baseline;
+    for unmount in [false, true] {
+        driver.begin();
+        for text in [
+            "second",
+            "a longer label that spans several lines\nand wraps",
+            "last",
+        ] {
+            while !driver.set_text(id, text).unwrap() {}
+            driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+            let meta = driver.nodes.find(&slot_key(id)).unwrap();
+            assert_eq!(&*meta.text, text);
+            assert!(!Rc::ptr_eq(meta.measured.as_ref().unwrap(), &line));
+        }
+        if unmount {
+            while !driver.unmount(id).unwrap() {}
+        }
+        while driver.rollback().is_none() {}
+        let restored = driver.nodes.find(&slot_key(id)).unwrap();
+        assert_eq!(&*restored.text, "original");
+        assert!(restored.leaf_stale);
+        assert_eq!(restored.first_baseline, original_baseline);
+        assert!(Rc::ptr_eq(restored.measured.as_ref().unwrap(), &line));
+    }
+}
+
+#[test]
+fn only_committed_private_leaves_can_supply_fresh_measurements() {
+    use exact_layout::MeasureLeaf;
+    let id = SlotId::initial(1);
+    let source = TextSource::default();
+    let mut driver = inspectable_driver();
+    let current = |driver: &CoreLayoutDriver| {
+        driver
+            .nodes
+            .find(&slot_key(id))
+            .unwrap()
+            .measured
+            .clone()
+            .unwrap()
+    };
+    let edit = |driver: &mut CoreLayoutDriver, text: &str| {
+        driver.begin();
+        while !driver.set_text(id, text).unwrap() {}
+        driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    };
+    driver.begin();
+    let space = Some(Constraints::new(120 * 64, 640 * 64));
+    while !driver
+        .mount(
+            id,
+            None,
+            LayoutKind::Text,
+            &ComputedStyle::default(),
+            "a",
+            space,
+        )
+        .unwrap()
+    {}
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    while !driver.commit() {}
+    let first = current(&driver);
+    let storage = Rc::as_ptr(&first);
+    let narrow = [Some(LayoutUnit::from_raw(120 * 64)), None];
+    let natural = first.measure([None; 2]).unwrap();
+    let one_line = first.measure(narrow).unwrap();
+    drop(first);
+
+    edit(&mut driver, "kept");
+    let held = current(&driver);
+    assert_ne!(Rc::as_ptr(&held), storage);
+    while !driver.commit() {}
+    let kept = held.measure([None; 2]).unwrap();
+    // The hostless grid replaces the source with a summary during flush.
+    // Inspect both measurement caches on the reused record before that step.
+    driver.begin();
+    while !driver
+        .set_text(id, "a much longer label\nwith three\nlines")
+        .unwrap()
+    {}
+    let replacement = current(&driver);
+    assert_eq!(Rc::as_ptr(&replacement), storage);
+    assert!(replacement.measure([None; 2]).unwrap().size[0] > natural.size[0]);
+    assert!(replacement.measure(narrow).unwrap().size[1] > one_line.size[1]);
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    while driver.rollback().is_none() {}
+    assert!(Rc::ptr_eq(&current(&driver), &held));
+    assert_eq!(held.measure([None; 2]).unwrap(), kept);
+    for text in ["one", "two", "three"] {
+        edit(&mut driver, text);
+        assert!(!Rc::ptr_eq(&current(&driver), &held));
+        while !driver.commit() {}
+    }
+    assert_eq!(held.measure([None; 2]).unwrap(), kept);
 }

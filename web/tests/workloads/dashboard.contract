@@ -1,0 +1,24 @@
+routes nav
+  tab home "/"
+  tab other "/other"
+  notfound
+
+component App
+  state feed = "0"
+  derive tick = match parseNumber(feed) { case some(n) => n, case none => -1 }
+  state samples = 0
+  state clicks = 0
+  action update(value: string)
+    feed = value
+    samples = samples + 1
+  action mark
+    clicks = clicks + 1
+  view
+    main
+      input value=feed input=update aria-label="Tick" testId="feed"
+      button press=mark testId="mark"
+        text "Mark"
+      text `${clicks}` testId="clicks"
+      text `${tick},${samples}` testId="receipt"
+      for i in range(8) key=i
+        text `${tick + i}` testId=`quote-${i}`

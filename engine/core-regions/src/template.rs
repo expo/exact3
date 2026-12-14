@@ -3,6 +3,7 @@ use super::{Budget, Region};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
@@ -63,6 +64,25 @@ pub struct Keyed {
     pub item: Value,
     pub bytes: usize,
     pub own: bool,
+}
+
+/// The inputs to one body. A binding change can borrow them from the
+/// accepted occurrence even when the render must replace its read set.
+#[derive(Clone, Copy)]
+pub struct Occurrence<'a> {
+    pub identity: &'a str,
+    pub item: &'a Value,
+    pub bytes: usize,
+}
+
+impl Keyed {
+    pub fn as_occurrence(&self) -> Occurrence<'_> {
+        Occurrence {
+            identity: &self.identity,
+            item: &self.item,
+            bytes: self.bytes,
+        }
+    }
 }
 
 /// What an earlier render kept of a keyed region's occurrences, by index.
@@ -399,13 +419,34 @@ pub fn window_inputs<T>(
 /// The frame address of the occurrence keyed `key` of the region at `path`: the path, the
 /// key's length and the key, with a colon after each of the first two.
 pub fn address(path: &str, key: &str) -> String {
-    let mut out = String::with_capacity(path.len() + key.len() + 6);
+    address_in(String::new(), path, key)
+}
+
+fn address_in(mut out: String, path: &str, key: &str) -> String {
+    out.clear();
+    out.reserve_exact(path.len() + key.len() + 6);
     out.push_str(path);
     out.push(':');
     push_decimal(&mut out, key.len());
     out.push(':');
     out.push_str(key);
     out
+}
+
+/// The last child can extend an arm's owned address. A node keeps its own
+/// address, and earlier siblings still need the same prefix.
+fn child_path(prefix: &mut Cow<'_, str>, position: usize, siblings: usize) -> String {
+    let mut path = match prefix {
+        Cow::Owned(path) if position + 1 == siblings => core::mem::take(path),
+        _ => {
+            let mut path = String::with_capacity(prefix.len() + 4);
+            path.push_str(prefix);
+            path
+        }
+    };
+    path.push('/');
+    push_decimal(&mut path, position);
+    path
 }
 
 /// Enclosing identities in order. An identity may contain path delimiters.
@@ -441,12 +482,54 @@ fn push_decimal(out: &mut String, mut n: usize) {
     out.extend(digits[at..].iter().map(|&d| char::from(d)));
 }
 
-/// One occurrence rendered on its own.
+/// Reused after each occurrence hands its nodes and dependencies to placement.
+#[derive(Default)]
 pub struct Rendered {
+    pub budget: Budget,
     pub nodes: Vec<Node<Value>>,
     pub reads: alloc::collections::BTreeSet<usize>,
     pub bytes: usize,
 }
+
+impl Budget {
+    /// Reuse the storage only after placement has established that all
+    /// the fields of this leaf still match their published values.
+    pub fn discard_fields(&mut self, node: &mut Node<Value>) {
+        node.fields.clear();
+        if node.fields.capacity() > self.fields.capacity() {
+            self.fields = core::mem::take(&mut node.fields);
+        }
+    }
+}
+
+impl Rendered {
+    fn capture(
+        &mut self,
+        scope: &mut dyn Scope,
+        render: impl FnOnce(&mut dyn Scope, &mut Vec<Node<Value>>, &mut Budget) -> Result<usize, Trap>,
+    ) -> Result<(), Trap> {
+        self.nodes.clear();
+        // Removing the sole read leaves the set's first allocation available
+        // to the next occurrence. Never seed it with a sibling's dependencies.
+        if self.reads.len() == 1 {
+            self.reads.pop_last();
+        } else if !self.reads.is_empty() {
+            self.reads.clear();
+        }
+        if let Some(outer) = scope.reads() {
+            core::mem::swap(outer, &mut self.reads);
+        }
+        self.budget.bytes = 0;
+        let result = render(scope, &mut self.nodes, &mut self.budget);
+        if let Some(outer) = scope.reads() {
+            core::mem::swap(outer, &mut self.reads);
+            outer.extend(self.reads.iter().copied());
+        }
+        self.bytes = result?;
+        Ok(())
+    }
+}
+
 /// The single keyed collection occupies this interval among its parent's children.
 /// Synthetic `component_defs` carrier regions are excluded, while static `component_uses`
 /// (`u.arm.is_none()`) enter the common interval so component-only and mixed plans mount
@@ -700,10 +783,10 @@ impl Forest {
     ) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap> {
         let mut live = Instances::default();
         let mut rows = Vec::new();
-        let mut budget = Budget(0);
+        let mut budget = Budget::default();
         self.append(
             self.tree.root,
-            "",
+            Cow::Borrowed(""),
             p,
             scope,
             &Context::default(),
@@ -739,7 +822,7 @@ impl Forest {
         let Some(arm) = p.regions[i].arms.iter().nth(at.branch) else {
             return Ok(());
         };
-        let prefix = address(at.path, at.key);
+        let prefix = address_in(core::mem::take(&mut budget.spare_key), at.path, at.key);
         budget.charge(prefix.len(), &self.regions[i].subject)?;
         if let Some(keep) = hook.as_deref_mut() {
             keep.charge_outer(p, prefix.len())?;
@@ -786,7 +869,7 @@ impl Forest {
         });
         self.append(
             Group::Arm(arm.0),
-            &prefix,
+            Cow::Owned(prefix),
             p,
             frame,
             &context,
@@ -860,7 +943,10 @@ impl Forest {
                 region,
                 kept,
                 len,
-                Budget(bytes),
+                Budget {
+                    bytes,
+                    ..Budget::default()
+                },
                 &mut |_| Ok(()),
             )
             .map_err(|e| e.at(ReadSite::Region(region)))
@@ -1038,63 +1124,51 @@ impl Forest {
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
-        keyed: &Keyed,
+        keyed: Occurrence<'_>,
         index: usize,
         hook: &mut Hook<'_>,
-    ) -> Result<Rendered, Trap> {
-        let earlier = scope.reads().map(core::mem::take);
-        let mut frame = super::Item {
-            context: context.clone(),
-            ..super::Item::row(scope, Some(region), &keyed.item, index)
-        };
-        let mut rows = Vec::new();
-        let mut budget = Budget(0);
-        let at = Arm {
-            region,
-            branch: 0,
-            path,
-            key: &keyed.identity,
-        };
-        let result = (|| {
-            if let Some(keep) = hook.as_deref_mut() {
-                keep.charge_outer(p, keyed.bytes)?;
-            }
-            self.arm(
-                at,
-                p,
-                &mut frame,
-                context,
-                previous,
-                writes,
-                live,
-                &mut rows,
-                &mut budget,
-                hook,
-                ScopePath::default(),
-            )
-        })();
-        let reads = match (scope.reads(), earlier) {
-            (Some(now), Some(mut earlier)) => {
-                let mine = core::mem::take(now);
-                earlier.extend(mine.iter().copied());
-                *now = earlier;
-                mine
-            }
-            _ => Default::default(),
-        };
-        result.map_err(|e| e.at(ReadSite::Region(region)))?;
-        Ok(Rendered {
-            nodes: rows,
-            reads,
-            bytes: budget.0 + keyed.bytes,
-        })
+        output: &mut Rendered,
+    ) -> Result<(), Trap> {
+        output
+            .capture(scope, |scope, rows, budget| {
+                let mut frame = super::Item {
+                    context: context.clone(),
+                    ..super::Item::row(scope, Some(region), keyed.item, index)
+                };
+
+                let at = Arm {
+                    region,
+                    branch: 0,
+                    path,
+                    key: keyed.identity,
+                };
+
+                if let Some(keep) = hook.as_deref_mut() {
+                    keep.charge_outer(p, keyed.bytes)?;
+                }
+                self.arm(
+                    at,
+                    p,
+                    &mut frame,
+                    context,
+                    previous,
+                    writes,
+                    live,
+                    rows,
+                    budget,
+                    hook,
+                    ScopePath::default(),
+                )?;
+                Ok(budget.bytes + keyed.bytes)
+            })
+            .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn append(
         &self,
         at: Group,
-        prefix: &str,
+        mut prefix: Cow<'_, str>,
         p: &Plan,
         scope: &mut dyn Scope,
         context: &Context<Value>,
@@ -1106,11 +1180,9 @@ impl Forest {
         hook: &mut Hook<'_>,
         slots: ScopePath<'_>,
     ) -> Result<(), Trap> {
-        for (position, (_, site)) in self.tree.children(at).iter().enumerate() {
-            let mut path = String::with_capacity(prefix.len() + 4);
-            path.push_str(prefix);
-            path.push('/');
-            push_decimal(&mut path, position);
+        let children = self.tree.children(at);
+        for (position, (_, site)) in children.iter().enumerate() {
+            let path = child_path(&mut prefix, position, children.len());
             match site {
                 Site::Node(id) => {
                     if !p.node(NodesId(*id)).handlers.is_empty() {
@@ -1121,37 +1193,39 @@ impl Forest {
                         keep.charge_outer(p, path.len())?;
                     }
                     let mut last_expr: Option<(exact_plan::Code, Option<Value>)> = None;
-                    let mut node =
-                        self.nodes
-                            .evaluate(*id, path.clone(), |field, (id, body)| {
-                                let expr = p.binding(*id).expr;
-                                let value = if !field.unsets_on_refusal()
-                                    && last_expr.as_ref().is_some_and(|(e, _)| *e == expr)
-                                {
-                                    Ok(last_expr.as_ref().unwrap().1.clone())
-                                } else if field.unsets_on_refusal() {
-                                    super::text(body, p, scope, budget)
-                                } else {
-                                    // The row caches the field as it is published: its
-                                    // NaNs are the one NaN (LLP 1190 C10).
-                                    run(body, p, scope).and_then(|v| {
-                                        budget.charge(v.text_len(), body)?;
-                                        let v = Some(exact_core_eval::one_nan(v));
-                                        last_expr = Some((expr, v.clone()));
-                                        Ok(v)
-                                    })
-                                };
-                                value
-                                    .and_then(|value| {
-                                        if let (Some(keep), Some(value)) =
-                                            (hook.as_deref_mut(), &value)
-                                        {
-                                            keep.charge_outer(p, value.text_len())?;
-                                        }
-                                        Ok(value)
-                                    })
-                                    .map_err(|e| e.at(ReadSite::Binding(*id)))
-                            })?;
+                    let mut node = self.nodes.evaluate_into(
+                        *id,
+                        path,
+                        core::mem::take(&mut budget.fields),
+                        |field, (id, body)| {
+                            let expr = p.binding(*id).expr;
+                            let value = if !field.unsets_on_refusal()
+                                && last_expr.as_ref().is_some_and(|(e, _)| *e == expr)
+                            {
+                                Ok(last_expr.as_ref().unwrap().1.clone())
+                            } else if field.unsets_on_refusal() {
+                                super::text(body, p, scope, budget)
+                            } else {
+                                // The row caches the field as it is published: its
+                                // NaNs are the one NaN (LLP 1190 C10).
+                                budget.stack.run(body, p, scope).and_then(|v| {
+                                    budget.charge(v.text_len(), body)?;
+                                    let v = Some(exact_core_eval::one_nan(v));
+                                    last_expr = Some((expr, v.clone()));
+                                    Ok(v)
+                                })
+                            };
+                            value
+                                .and_then(|value| {
+                                    if let (Some(keep), Some(value)) = (hook.as_deref_mut(), &value)
+                                    {
+                                        keep.charge_outer(p, value.text_len())?;
+                                    }
+                                    Ok(value)
+                                })
+                                .map_err(|e| e.at(ReadSite::Binding(*id)))
+                        },
+                    )?;
                     let sole = hook.as_deref_mut().and_then(|h| {
                         let region = self.sole(Group::Node(*id))?;
                         h.keeps(p, region, slots.call.is_some())
@@ -1159,7 +1233,7 @@ impl Forest {
                     });
                     match sole {
                         Some((region, sole)) => {
-                            let site = slots.site(region, path, context);
+                            let site = slots.site(region, node.row.key.clone(), context);
                             let (children, bytes) =
                                 sole.render(self, site, p, scope, writes, live)?;
                             budget
@@ -1169,7 +1243,7 @@ impl Forest {
                         }
                         None => self.append(
                             Group::Node(*id),
-                            &path,
+                            Cow::Borrowed(&node.row.key),
                             p,
                             scope,
                             context,
@@ -1221,7 +1295,7 @@ impl Forest {
                     let child = call.frame.context.clone();
                     self.append(
                         call.body,
-                        &call.path,
+                        Cow::Owned(call.path),
                         p,
                         &mut call.frame,
                         &child,
@@ -1247,7 +1321,7 @@ impl Forest {
                         };
                         self.append(
                             Group::Arm(fill_arm),
-                            &slot_path,
+                            Cow::Owned(slot_path),
                             p,
                             &mut caller,
                             context,
@@ -1334,11 +1408,33 @@ mod tests {
         ] {
             let formatted = format!("{path}:{}:{key}", key.len());
             assert_eq!(super::address(path, key), formatted);
+            let mut spare = String::with_capacity(128);
+            spare.push_str("previous/0");
+            let storage = spare.as_ptr();
+            let reused = super::address_in(spare, path, key);
+            assert_eq!(reused, formatted);
+            assert_eq!(reused.as_ptr(), storage);
         }
         for n in [0, 9, 10, 99, 100, 12_345, usize::MAX] {
             let mut written = String::new();
             super::push_decimal(&mut written, n);
             assert_eq!(written, n.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_last_child_takes_the_owned_address() {
+    let parent = address("feed", "ø:2");
+    let mut borrowed = Cow::Borrowed(parent.as_str());
+    assert_eq!(child_path(&mut borrowed, 0, 1), "feed:4:ø:2/0");
+    assert_eq!(borrowed, parent);
+    let mut arm: Cow<'_, str> = Cow::Owned(parent);
+    let storage = arm.as_ptr();
+    for i in 0..12 {
+        let path = child_path(&mut arm, i, 12);
+        assert_eq!(path, format!("feed:4:ø:2/{i}"));
+        assert_eq!(path.as_ptr() == storage, i == 11);
     }
 }

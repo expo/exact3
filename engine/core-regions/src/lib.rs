@@ -359,11 +359,17 @@ impl Scope for ComponentFrame<'_> {
 }
 
 /// The bytes every row of one candidate materializes, together.
-struct Budget(usize);
+#[derive(Default)]
+pub struct Budget {
+    pub spare_key: String,
+    fields: Vec<(exact_core::scene_delta::Field, Option<Value>)>,
+    bytes: usize,
+    stack: exact_core_eval::OperandStack,
+}
 impl Budget {
     fn charge(&mut self, bytes: usize, body: &[Step]) -> Result<(), Trap> {
-        self.0 = self.0.saturating_add(bytes);
-        if self.0 > exact_plan::strings::MAX_STRING {
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes > exact_plan::strings::MAX_STRING {
             return Err(Trap::ValueTooLarge {
                 pc: body.last().map_or(0, |s| s.pc),
             });
@@ -378,7 +384,7 @@ fn text(
     scope: &mut dyn Scope,
     budget: &mut Budget,
 ) -> Result<Option<Value>, Trap> {
-    let value = match run(body, plan, scope) {
+    let value = match budget.stack.run(body, plan, scope) {
         Err(e) if e.refused() => return Ok(None),
         value => value?,
     };
@@ -631,7 +637,7 @@ impl Region {
             let delta = new_len - old_len;
             // Pure append: `0..old_len` stand unchanged, `old_len..new_len` are fresh.
             if let Some(first) = kept.stands(0, &items[0]) {
-                let mut budget = Budget(0);
+                let mut budget = Budget::default();
                 budget.charge(first, key)?;
                 let mut all_stand = true;
                 for (i, item) in items[1..old_len].iter().enumerate() {
@@ -667,7 +673,7 @@ impl Region {
                     kept_bytes = kept_bytes.saturating_add(bytes);
                 }
                 if all_stand {
-                    let mut budget = Budget(0);
+                    let mut budget = Budget::default();
                     let mut keyed = Vec::with_capacity(delta);
                     let mut seen: Option<alloc::collections::BTreeSet<String>> =
                         (delta > 8).then(Default::default);
@@ -716,7 +722,7 @@ impl Region {
         } else {
             // Pure pop_back: `0..new_len` stand unchanged.
             if let Some(first) = kept.stands(0, &items[0]) {
-                let mut budget = Budget(0);
+                let mut budget = Budget::default();
                 budget.charge(first, key)?;
                 let mut all_stand = true;
                 for (i, item) in items[1..].iter().enumerate() {
@@ -737,7 +743,7 @@ impl Region {
             // Pure pop_front: `delta..old_len` stand unchanged at `0..new_len`.
             let delta = old_len - new_len;
             if let Some(first) = kept.stands(delta, &items[0]) {
-                let mut budget = Budget(0);
+                let mut budget = Budget::default();
                 budget.charge(first, key)?;
                 let mut all_stand = true;
                 for (i, item) in items[1..].iter().enumerate() {
@@ -774,7 +780,7 @@ impl Region {
         // The typed keys of the items before the first that differs from the kept order,
         // each the identity kept at its index.
         let mut repeats: Option<BTreeMap<String, usize>> = None;
-        let mut budget = Budget(0);
+        let mut budget = Budget::default();
         for (index, value) in items.iter().enumerate() {
             if repeats.is_none() {
                 if let Some(bytes) = kept.stands(index, value) {

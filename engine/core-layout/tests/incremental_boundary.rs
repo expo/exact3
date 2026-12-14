@@ -794,3 +794,126 @@ fn a_column_resumed_over_600_held_rows_is_the_same_polled_a_unit_and_whole_and_r
         assert_eq!(job.state_text(), before);
     }
 }
+
+#[test]
+fn equal_geometry_replaces_the_held_answer_in_the_measurement_poll() {
+    let (mut job, root, rows) = build_list(10);
+    let label = rows[3].1;
+    let at = |w| [(root, root_space(w, 640), Solver::Flex)];
+    let roots = at(320);
+    let old = job.accepted_fragment(label).unwrap();
+    for commit in [false, true] {
+        job.begin_txn();
+        job.txn_set_leaf(label, Some(text_of(30)));
+        let slices = LayoutCheckpoints::default();
+        let (polls, result) = {
+            let mut task = job.txn_revalidate_roots(&roots, &slices);
+            (1..=50)
+                .find_map(|n| match slices.poll(task.as_mut(), &mut Budget::new(1)) {
+                    std::task::Poll::Ready(result) => Some((n, result.unwrap())),
+                    std::task::Poll::Pending => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(result.short_circuits, 1, "{result:?}");
+        assert!(result.receipts.is_empty());
+        let now = job.accepted_fragment(label).unwrap();
+        assert_ne!(now, old);
+        assert_eq!(job.arena().get(now).key.1, job.tree().epoch(label));
+        // The root, dirty list and node each take one poll before the solver runs.
+        assert_eq!(polls, 3 + result.spent as usize, "{result:?}");
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(result.peak_question_slots, 2, "{result:?}");
+            assert_eq!(result.box_cursors, 0, "{result:?}");
+        }
+        if commit {
+            assert!(job.commit_txn(&mut Budget::new(u32::MAX)));
+        } else {
+            job.rollback_txn(&mut Budget::new(u32::MAX)).unwrap();
+            assert_eq!(job.accepted_fragment(label), Some(old));
+        }
+    }
+    job.begin_txn();
+    let mut style = job.tree().style(root).clone();
+    style.size[0] = LengthValue::Px(160.);
+    job.txn_set_style(root, style);
+    let narrow = at(160);
+    let resized = revalidate(&mut job, &narrow, 1).unwrap();
+    assert_eq!(resized.full_roots, 1);
+    let wrapped = job.arena().get(job.accepted_fragment(label).unwrap());
+    assert_eq!(wrapped.size.height.raw(), 32 * 64);
+}
+
+#[test]
+fn dropping_a_partly_answered_boundary_releases_only_the_solved_fragments() {
+    let (mut job, root, rows) = build_list(10);
+    let roots = [(root, root_space(320, 640), Solver::Flex)];
+    let before = job.state_text();
+    let arena = job.arena().clone();
+
+    // Stop between a measurement and a layout, between leaves and after both.
+    for limit in 0..32 {
+        job.begin_txn();
+        for &(_, label) in &rows[2..4] {
+            job.txn_set_leaf(label, Some(text_of(30)));
+        }
+        let complete = {
+            let slices = LayoutCheckpoints::default();
+            let mut task = job.txn_revalidate_roots(&roots, &slices);
+            (0..limit).any(|_| {
+                if let std::task::Poll::Ready(result) =
+                    slices.poll(task.as_mut(), &mut Budget::new(1))
+                {
+                    assert_eq!(result.unwrap().short_circuits, 2);
+                    return true;
+                }
+                false
+            })
+        };
+        while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+        // Cached fragments for a retired epoch can still have legitimate owners.
+        // The job snapshot checks each reference against those owners.
+        assert_eq!(job.state_text(), before, "after {limit} polls");
+        if complete {
+            let owner = job.retire();
+            while !owner.step(&mut Budget::new(1)) {}
+            assert_eq!(arena.fragment_count(), 0);
+            return;
+        }
+    }
+    panic!("two isolated leaves did not finish");
+}
+
+#[test]
+fn a_refused_leaf_restores_the_previous_answers_on_rollback() {
+    struct BadSize;
+    impl MeasureLeaf for BadSize {
+        fn measure(&self, _: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            Ok(LeafMetrics::fixed([LayoutUnit::from_raw(-1); 2]))
+        }
+    }
+
+    let (mut job, root, rows) = build_list(10);
+    let roots = [(root, root_space(320, 640), Solver::Flex)];
+    let before = job.state_text();
+    let arena = job.arena().clone();
+    job.begin_txn();
+    // At equal depth the larger key runs first. Replace both its answers
+    // before the second label returns an invalid size.
+    job.txn_set_leaf(rows[3].1, Some(text_of(30)));
+    job.txn_set_leaf(rows[2].1, Some(Rc::new(BadSize)));
+    assert_eq!(
+        revalidate(&mut job, &roots, 1).unwrap_err(),
+        LayoutRefusal::Leaf(LeafFailure::InvalidReply)
+    );
+    assert_eq!(
+        arena.get(job.accepted_fragment(rows[3].1).unwrap()).key.1,
+        job.tree().epoch(rows[3].1)
+    );
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!(job.state_text(), before);
+    let owner = job.retire();
+    while !owner.step(&mut Budget::new(1)) {}
+    assert_eq!(arena.fragment_count(), 0);
+}

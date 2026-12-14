@@ -27,6 +27,7 @@ pub(crate) enum Undo {
     Binding(u64, Vec<CellId>),
     Demand(CellId, TouchStamp),
     Layout(u32, TouchStamp),
+    LayoutText(SlotId, Text),
     LayoutPage(u32),
     Body(crate::style_ir::BodyFont),
     Named(u32),
@@ -215,8 +216,12 @@ impl TxnJournal {
     }
     #[cfg(test)]
     pub(crate) fn drop_layout_records(&mut self) {
-        self.records
-            .retain(|r| !matches!(r, Undo::Layout(..) | Undo::LayoutPage(_)));
+        self.records.retain(|r| {
+            !matches!(
+                r,
+                Undo::Layout(..) | Undo::LayoutText(..) | Undo::LayoutPage(_)
+            )
+        });
     }
     #[cfg(test)]
     pub(crate) fn drop_style_records(&mut self) {
@@ -265,6 +270,19 @@ impl TxnJournal {
         self.node_marks
             .get(slot)
             .is_some_and(|m| m.turn == self.stamp.turn)
+    }
+    /// A complete row saved since this watermark already owns the old text.
+    /// Consecutive text edits can share one inverse within that same scope.
+    pub(crate) fn before_layout_text(&mut self, id: SlotId, text: &Text) -> Result<(), CoreFault> {
+        if self.layout_marks.get(id.slot) == Some(&self.stamp)
+            || self.records.len() > self.stamp.watermark
+                && matches!(self.records.last(), Some(Undo::LayoutText(slot, _)) if *slot == id)
+        {
+            return Ok(());
+        }
+        self.reserve_one()?;
+        self.record(Undo::LayoutText(id, text.clone()));
+        Ok(())
     }
     pub(crate) fn before_layout(
         &mut self,
@@ -377,6 +395,7 @@ impl TxnJournal {
                         .get_mut(slot)
                         .ok_or(CoreFault::OutOfBounds)? = previous;
                 }
+                Undo::LayoutText(id, text) => session.layout.rollback_text(id, text)?,
                 Undo::LayoutPage(slot) => session.layout.rollback_page(slot)?,
                 Undo::Body(old) => session.layout.body = old,
                 Undo::Insets(old) => session.layout.restore_insets(old),
@@ -445,6 +464,7 @@ pub(crate) struct TurnScratch {
     pub document: Option<SlotId>,
     pub timers: Vec<CapabilityRecord>,
     pub splices: Vec<crate::scene_delta::SpliceBatch>,
+    pub leaf_rows: crate::keyed::tree::LeafRows,
     pub writes: Vec<Write>,
     pub text_memos: Vec<Text>,
     pub effects: Vec<u64>,

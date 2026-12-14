@@ -320,3 +320,6 @@ fn editing_a_label_after_a_list_rebind_does_not_copy_host_numbers() {
     println!("edit after 32 rows: {short}, 1024 rows: {long}");
     assert!(long <= short + 8);
 }
+
+#[path = "support/dashboard.rs"]
+mod dashboard;

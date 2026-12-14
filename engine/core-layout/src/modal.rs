@@ -341,7 +341,10 @@ impl CoreLayoutDriver {
             meta.size = geometry.size;
             meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
             meta.interior = box_interior(geometry, meta.kind).map(Box::new);
-            meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
+            meta.first_baseline = meta
+                .measured
+                .as_ref()
+                .map_or(0, |leaf| leaf.first_line.get());
         }
         if let Some(geometry) = geometry {
             self.record_inline_lines(slot, geometry.lines);

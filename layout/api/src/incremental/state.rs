@@ -186,10 +186,12 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         retiring: _, // Walked or dropped before the turn ends.
         removing: _, // Complete before any other call.
         isolated: _, // Discarded before revalidation returns.
+        scratch_questions,
         scratch_heap,
         scratch_queued,
         scratch_solved,
     } = txn;
+    assert!(scratch_questions.is_empty());
     let _ = writeln!(
         out,
         "turn active {active} begun {turn_begun} dirty {} {} undo {} suspended repair {} recycled {} saved {} {} {} {legacy_saved} removed {removed_on_commit:?} retired {retired:?} scratch {} {} {}",

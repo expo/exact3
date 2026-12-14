@@ -126,6 +126,7 @@ impl Rows {
     ) -> Result<bool, Failure> {
         let (mut edits, mut fresh, mut gone, mut done) =
             (Vec::new(), Instances::default(), Vec::new(), Vec::new());
+        let mut r = Rendered::default();
         for id in ids {
             let index = if let Some(run_patch) = &patch.runs {
                 run_patch.index_of(id, &self.at)
@@ -176,12 +177,13 @@ impl Rows {
                 previous,
                 writes,
                 &mut fresh,
-                &keyed,
+                keyed.as_occurrence(),
                 index,
                 &mut sole,
+                &mut r,
             );
             drop(sole);
-            let mut r = rendered.map_err(Failure::Trap)?;
+            rendered.map_err(Failure::Trap)?;
             if let Some(theme) = program.theme {
                 (theme.rows)(p, &mut r.nodes);
             }
@@ -199,7 +201,7 @@ impl Rows {
                 return Ok(false);
             }
             let slots = kept.slots.clone();
-            for (&slot, node) in slots.iter().zip(r.nodes) {
+            for (&slot, node) in slots.iter().zip(r.nodes.drain(..)) {
                 slots_under(turn, slot, &mut gone);
                 edits.push(Placed::Update { id: slot, node });
             }
@@ -207,7 +209,7 @@ impl Rows {
                 identity: id.clone(),
                 key: keyed.key,
                 item: keyed.item,
-                reads: r.reads,
+                reads: core::mem::take(&mut r.reads),
                 key_bytes: keyed.bytes,
                 own: keyed.own,
                 bytes: r.bytes,

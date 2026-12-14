@@ -34,6 +34,12 @@ pub struct RevalidationResult {
     pub child_questions: u32,
     #[cfg(debug_assertions)]
     pub measured_leaf_questions: u32,
+    /// Peak temporary question and answer slots at one successful boundary.
+    #[cfg(debug_assertions)]
+    pub peak_question_slots: usize,
+    /// Isolated box questions that acquired the general solver cursor.
+    #[cfg(debug_assertions)]
+    pub box_cursors: u32,
 }
 
 impl RevalidationResult {
@@ -58,6 +64,15 @@ pub(crate) enum TxnUndo {
         key: NodeKey,
         snapshot: Box<crate::style::NodeFieldsSnapshot>,
         parent_epoch: Option<(NodeKey, Epoch)>,
+    },
+    LeafSource {
+        key: NodeKey,
+        old_epoch: Epoch,
+    },
+    LeafAnswer {
+        key: NodeKey,
+        run_serial: u64,
+        old: FragmentId,
     },
     Epoch {
         key: NodeKey,
@@ -132,6 +147,7 @@ impl TxnUndo {
             TxnUndo::PatchedLive {
                 old: Some((f, _)), ..
             } => arena.release(f),
+            TxnUndo::LeafAnswer { old, .. } => arena.release(old),
             TxnUndo::AcceptedLegacy(Some(f)) => arena.release(f),
             _ => {}
         }
@@ -235,6 +251,8 @@ pub(crate) struct TxnState {
     /// A change that goes up a chain adds a box a level: the table grows a page at a
     /// time, and no poll moves what it holds.
     pub(crate) isolated: crate::pages::Pages<(FragmentId, u64)>,
+    // An observation holds at most six questions. Only the empty buffer crosses turns.
+    scratch_questions: Vec<(Solver, ObservedAnswer)>,
     scratch_heap: BinaryHeap<(usize, NodeKey)>,
     scratch_queued: NodeMarks,
     scratch_solved: NodeMarks,
@@ -704,20 +722,31 @@ impl LayoutJob {
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         self.ensure_txn_turn();
-        self.save_fields(key, true);
         // Replacing a source can withdraw the guarantee under which flex reused
         // its natural answer as final. Its parent must establish a new contract.
         let contract_changed = self
             .tree
             .measured_leaf(key)
             .zip(source.as_ref())
-            .is_some_and(|(a, b)| a.natural_block_is_final() != b.natural_block_is_final());
+            .map(|(a, b)| a.natural_block_is_final() != b.natural_block_is_final());
+        if contract_changed == Some(false) {
+            if self.state.txn.active && !self.state.txn.inserted(key) {
+                let saved = self.tree.leaves.as_mut().unwrap().save(key);
+                debug_assert!(saved);
+                self.state.txn.undo.push(TxnUndo::LeafSource {
+                    key,
+                    old_epoch: self.tree.epoch(key),
+                });
+            }
+        } else {
+            self.save_fields(key, true);
+        }
         let added = source.is_some();
         let local_only = self.tree.replace_measured_leaf_local(key, source);
         self.state.txn.mark_dirty(key);
         if !local_only {
             self.changed_leaf_membership(key, added);
-        } else if contract_changed {
+        } else if contract_changed == Some(true) {
             if let Some(p) = self.tree.parent(key) {
                 self.state.bookmarks.remove(&self.state.arena, &p);
                 self.touch_local_with_undo(p);
@@ -945,6 +974,10 @@ impl LayoutJob {
         counts: &mut RevalidationResult,
     ) -> Result<FrameAnswer, LayoutRefusal> {
         self.state.last_root_run_serial = 0;
+        #[cfg(debug_assertions)]
+        if !matches!(kind, QuestionKind::Intrinsic(_)) {
+            counts.box_cursors += 1;
+        }
         let mut work = self.state.work();
         work.preserve_layout_root = true;
         work.record_observations = true;

@@ -199,3 +199,89 @@ impl exact_core_regions::template::Kept for Recurring<'_> {
         self.0.at.get(id).copied()
     }
 }
+
+impl Rows {
+    /// The order edits that take the kept order to `items`' (one row per occurrence): the
+    /// removals and the moved rows taken to the end, which apply first, then each moved row
+    /// with the index it is placed at. Rows on a longest increasing run of old positions
+    /// stay where they are.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn structure(
+        &self,
+        turn: &Turn<'_>,
+        items: &[Keyed],
+        patch: &mut Patch,
+    ) -> (Vec<Placed<Value>>, Vec<(usize, Placed<Value>)>) {
+        let survivors: Vec<Option<usize>> = items
+            .iter()
+            .map(|k| self.at.get(k.identity.as_str()).copied())
+            .collect();
+        let mut kept_old = vec![false; self.kept.len()];
+        for &j in survivors.iter().flatten() {
+            kept_old[j] = true;
+        }
+        let (mut edits, mut placed) = (Vec::new(), Vec::new());
+        let mut len = self.kept.len();
+        for (j, kept) in self.kept.iter().enumerate() {
+            if !kept_old[j] {
+                let id = &kept.identity;
+                for &slot in &kept.slots {
+                    subtree(turn, slot, &mut patch.dropped);
+                    edits.push(Placed::Delete(slot));
+                }
+                len -= 1;
+                patch.replaced.push(prefix(&self.path, id));
+                patch.kept.push((id.clone(), None));
+            }
+        }
+        let steady = increasing(&survivors);
+        let slot = |j: usize| self.kept[j].slots[0];
+        for (i, s) in survivors.iter().enumerate() {
+            if let (Some(j), false) = (s, steady[i]) {
+                edits.push(Placed::Move {
+                    id: slot(*j),
+                    to: len as u32 - 1,
+                });
+            }
+        }
+        for (i, s) in survivors.iter().enumerate() {
+            if let (Some(j), false) = (s, steady[i]) {
+                placed.push((
+                    i,
+                    Placed::Move {
+                        id: slot(*j),
+                        to: i as u32,
+                    },
+                ));
+            }
+        }
+        patch.order = Some(items.iter().map(|k| k.identity.clone()).collect());
+        (edits, placed)
+    }
+}
+
+/// For each entry, whether it lies on one longest strictly increasing run of the present
+/// values, found by patience sorting.
+fn increasing(values: &[Option<usize>]) -> Vec<bool> {
+    let mut tails: Vec<usize> = Vec::new();
+    let mut back = vec![usize::MAX; values.len()];
+    for (i, v) in values.iter().enumerate() {
+        let Some(v) = *v else { continue };
+        let at = tails.partition_point(|&t| values[t].unwrap() < v);
+        if at > 0 {
+            back[i] = tails[at - 1];
+        }
+        if at == tails.len() {
+            tails.push(i);
+        } else {
+            tails[at] = i;
+        }
+    }
+    let mut on = vec![false; values.len()];
+    let mut at = tails.last().copied();
+    while let Some(i) = at {
+        on[i] = true;
+        at = (back[i] != usize::MAX).then_some(back[i]);
+    }
+    on
+}

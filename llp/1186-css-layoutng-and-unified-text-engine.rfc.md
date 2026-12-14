@@ -275,6 +275,13 @@ Block and flex ask `exact_layout_block::positioned::PositionedBox` for a descend
 
 ### Host-measured content
 
+The solver and driver share the same record for a measured leaf. The
+first line's baseline lives with its measurements. The driver keeps the
+last published baseline separately. Typography and styled runs wrap
+the shared record when needed. A label edit saves the previous text,
+record and deferred measurement flag for undo. A later geometry change
+still saves the whole box.
+
 A measured leaf carries an immutable host measurement source for its epoch. The
 host posts a source citing the node's epoch it measured against; a post citing an
 older epoch is refused, so a late write cannot replace newer metrics, and reposting
