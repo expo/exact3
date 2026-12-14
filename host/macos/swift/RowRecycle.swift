@@ -183,8 +183,26 @@ extension SessionView {
   private var indices: [Key: Int] = [:]
   private var slots: [Slot?] = []
   private var vacant: [Int] = []
+  private static let smallLimit = 64 * 1024
   private var bytes = 0
+  private var smallBytes = 0
   private var next = 0
+  private var recent: [Int] = []
+  private var oldest = 0
+
+  // Remember one-off previews without retaining their text or pixels.
+  // A collision can admit a preview early. Only a full key can return pixels.
+  private func seenRecently(_ key: Key) -> Bool {
+    let fingerprint = key.hashValue
+    if recent.contains(fingerprint) { return true }
+    if recent.count < 64 {
+      recent.append(fingerprint)
+    } else {
+      recent[oldest] = fingerprint
+      oldest = (oldest + 1) % recent.count
+    }
+    return false
+  }
 
   func image(
     _ label: MacLabel, _ ink: CGColor, _ size: CGSize, _ scale: CGFloat, _ space: CGColorSpace,
@@ -197,19 +215,27 @@ extension SessionView {
     }
     guard let image = draw() else { return nil }
     let cost = image.bytesPerRow * image.height
-    guard cost <= 64 * 1024 else { return image }
+    let small = cost <= Self.smallLimit
+    if !small {
+      guard scale >= 2, cost <= 128 * 1024, seenRecently(key) else { return image }
+    }
+    let smallCost = small ? cost : 0
 
     // A larger image may need several smaller slots to leave. Keep the
     // clock moving across vacant slots and give repeated labels one pass.
-    while bytes + cost > 2 * 1024 * 1024 || indices.count >= 128 {
+    let smallBudget = 2 * 1024 * 1024 - smallCost
+    while smallBytes > smallBudget || bytes + cost > 5 * 1024 * 1024 || indices.count >= 128 {
       let index = next
       next = (next + 1) % slots.count
       guard let old = slots[index] else { continue }
+      let oldCost = old.image.bytesPerRow * old.image.height
+      if smallBytes > smallBudget && oldCost > Self.smallLimit { continue }
       if old.reused {
         slots[index]!.reused = false
         continue
       }
-      bytes -= old.image.bytesPerRow * old.image.height
+      bytes -= oldCost
+      if oldCost <= Self.smallLimit { smallBytes -= oldCost }
       indices.removeValue(forKey: old.key)
       slots[index] = nil
       vacant.append(index)
@@ -219,6 +245,7 @@ extension SessionView {
     slots[index] = Slot(key: key, image: image)
     indices[key] = index
     bytes += cost
+    smallBytes += smallCost
     return image
   }
 }

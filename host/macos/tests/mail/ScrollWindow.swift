@@ -152,19 +152,19 @@ private final class LabelLayer: CALayer {
 
 @MainActor private func checkRowImageBudget() {
   let view = SceneTextView(frame: .zero)
-  let cache = MacRowImages()
+  var cache = MacRowImages()
   let space = CGColorSpaceCreateDeviceRGB()
   let ink = NSColor.black.cgColor
-  func lookup(_ index: Int, hit: Bool) {
+  func lookup(_ index: Int, hit: Bool, scale: CGFloat = 1, rows: Int? = nil) {
     view.configure(
       text: String(index), font: .systemFont(ofSize: 13), lightInk: 0, darkInk: 0, hasInk: false,
       alignment: .left, decoration: 0, spacing: 0, lineHeight: nil, clamp: 1, ellipsis: false,
       whitespace: 0)
     // Padding takes half of each row. Count the full stride.
-    let height = index == 64 ? 128 : 64
+    let height = rows ?? (index == 64 ? 128 : 64)
     let size = CGSize(width: 64, height: height)
     var drew = false
-    let image = cache.image(view.label!, ink, size, 1, space) {
+    let image = cache.image(view.label!, ink, size, scale, space) {
       drew = true
       return CGContext(
         data: nil, width: 64, height: height, bitsPerComponent: 8, bytesPerRow: 512,
@@ -181,6 +181,41 @@ private final class LabelLayer: CALayer {
   for index in [0, 3, 64] { lookup(index, hit: true) }
   // Looking up 1 first could evict 2 and mask an undercharged insertion.
   for index in [2, 1] { lookup(index, hit: false) }
+
+  // A single pass through large previews must leave the small labels alone.
+  cache = MacRowImages()
+  lookup(100, hit: false)
+  for index in 0...64 { lookup(index, hit: false, scale: 2, rows: 256) }
+  lookup(100, hit: true)
+  lookup(0, hit: false, scale: 2, rows: 256)
+  lookup(0, hit: false, scale: 2, rows: 256)
+  lookup(0, hit: true, scale: 2, rows: 256)
+  for _ in 0..<3 {
+    lookup(0, hit: false, rows: 256)
+    lookup(0, hit: false, scale: 2, rows: 257)
+  }
+
+  func admitPreview(_ index: Int) {
+    for _ in 0..<2 { lookup(index, hit: false, scale: 2, rows: 256) }
+  }
+
+  // Small labels cannot borrow the extra space or evict a preview to meet their own limit.
+  cache = MacRowImages()
+  admitPreview(0)
+  for index in 1...33 { lookup(index, hit: false, rows: 128) }
+  lookup(0, hit: true, scale: 2, rows: 256)
+  lookup(1, hit: false, rows: 128)
+
+  // The 5 MiB limit includes both 1 MiB of small labels and 4 MiB of previews.
+  cache = MacRowImages()
+  for index in 0..<16 { lookup(index, hit: false, rows: 128) }
+  for index in 16..<48 { admitPreview(index) }
+  lookup(0, hit: true, rows: 128)
+  lookup(16, hit: true, scale: 2, rows: 256)
+  admitPreview(48)
+  lookup(48, hit: true, scale: 2, rows: 256)
+  for index in [0, 3] { lookup(index, hit: true, rows: 128) }
+  for index in [2, 1] { lookup(index, hit: false, rows: 128) }
 }
 
 @MainActor private func checkRowReset(_ host: SessionView) {
