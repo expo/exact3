@@ -312,6 +312,34 @@ impl Instance {
     }
 }
 
+/// Borrowed handles for a runtime graphics binding. Valid only until device
+/// destruction or loss. The backend owns queue submission. Retire objects
+/// created from the binding before recovering or destroying the device.
+#[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
+pub struct VulkanBinding {
+    pub instance: vk::Instance,
+    pub physical_device: vk::PhysicalDevice,
+    pub device: vk::Device,
+    pub queue_family_index: u32,
+    pub queue_index: u32,
+}
+
+#[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
+impl crate::VulkanDevice {
+    /// Identify the device and graphics queue on which an external host can lend images.
+    /// Reacquire the binding after device recovery.
+    pub fn binding(&self) -> std::result::Result<VulkanBinding, String> {
+        self.surface_live()?;
+        Ok(VulkanBinding {
+            instance: self.cx.instance.raw.handle(),
+            physical_device: self.cx.physical,
+            device: self.cx.raw.handle(),
+            queue_family_index: self.cx.family,
+            queue_index: 0,
+        })
+    }
+}
+
 pub(super) struct Context {
     raw: ash::Device,
     instance: Rc<Instance>,

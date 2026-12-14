@@ -1,5 +1,5 @@
 //! Optional creation hooks for runtimes that mandate a physical device (LLP 1187.003).
-use super::{Adapter, Context, Instance};
+use super::{Adapter, Context, Instance, VulkanBinding};
 use crate::{VulkanDevice, presentation_mode::Plain};
 use ash::{Entry, vk};
 use exact_gpu_device::Capabilities;
@@ -53,16 +53,6 @@ pub unsafe trait VulkanProvider {
     ) -> Result<vk::Device, String>;
 }
 
-/// Borrowed handles for a runtime graphics binding. Valid only until device
-/// destruction or loss. The backend retains exclusive ownership of the queue.
-pub struct VulkanBinding {
-    pub instance: vk::Instance,
-    pub physical_device: vk::PhysicalDevice,
-    pub device: vk::Device,
-    pub queue_family_index: u32,
-    pub queue_index: u32,
-}
-
 impl VulkanDevice {
     /// Open one offscreen queue on the mandatory adapter. Recreate the binding
     /// together with its runtime session on device loss.
@@ -80,20 +70,11 @@ impl VulkanDevice {
         let timeline = !provider.requires_fences();
         let adapter = Adapter::probe::<Plain>(&instance, physical, timeline)?;
         adapter.profile.grant(requested)?;
-        let family = adapter.family;
         let (cx, _) =
             Context::on_adapter::<Plain>(instance, adapter, requested, &[], Some(provider))?;
-        let binding = VulkanBinding {
-            instance: cx.instance.raw.handle(),
-            physical_device: physical,
-            device: cx.raw.handle(),
-            queue_family_index: family,
-            queue_index: 0,
-        };
-        Ok((
-            Self::from_context(cx, requested, validation, timeline)?,
-            binding,
-        ))
+        let device = Self::from_context(cx, requested, validation, timeline)?;
+        let binding = device.binding()?;
+        Ok((device, binding))
     }
 }
 

@@ -62,7 +62,12 @@ fn presents_on_the_runtime_selected_queue_with_fences() {
 }
 
 fn check_pixels_and_retirement(mut device: VulkanDevice) {
+    let binding = device.binding().unwrap();
     let cx = device.cx.clone();
+    assert_eq!(binding.device, cx.raw.handle());
+    assert_eq!(binding.physical_device, cx.physical);
+    assert_eq!(binding.queue_family_index, cx.family);
+    assert_eq!(binding.queue_index, 0);
     let format = vk::Format::R8G8B8A8_SRGB;
     let size = Size {
         width: 2,

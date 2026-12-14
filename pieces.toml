@@ -1632,6 +1632,7 @@ grow = [
     [99, "LLP 1187.003 D1: optional runtime creation hooks with mandatory Vulkan adapter selection."],
     [153, "LLP 1187.003 D2: draw shared textures into borrowed color attachments and retire views on completion."],
     [109, "Select runtime creation and borrowed presentation independently, validate runtime extensions, and allow fence-based completion (LLP 1187.003)."],
+    [7, "Expose the graphics binding to a host that borrows images on an ordinary Vulkan device (LLP 1187.003 D2)."],
 ]
 
 [[piece]]

@@ -24,10 +24,12 @@ mod convert;
 mod encode;
 mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
+#[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
+pub use ffi::VulkanBinding;
 #[cfg(target_os = "android")]
 pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
 #[cfg(feature = "runtime-creation")]
-pub use ffi::provider::{VulkanBinding, VulkanProvider};
+pub use ffi::provider::VulkanProvider;
 pub use ffi::{VulkanAdapter, clock::monotonic_ns};
 mod generation;
 mod hazards;
