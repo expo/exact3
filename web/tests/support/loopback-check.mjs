@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {resolve, sep} from 'node:path';
 
 const root = resolve(import.meta.dir, '../../..');
 const calls = /\bBun\s*\.\s*(?:serve|listen)\s*\(|\.\s*listen\s*\(/g;
@@ -14,7 +14,7 @@ const exceptions = new Map([
   // The request hostname selects the fixture and keeps fixture origins distinct.
   ['web/tests/control-differential/drive.mjs', /^http:\/\/\$\{host\}:\$\{server\.port\}/],
   // The request hostname selects the publication while its canonical paths stay intact.
-  ['web/tests/idref-browser.test.mjs', /^http:\/\/\$\{out\.split\('\/'\)\.at\(-1\)\}\.localhost:/],
+  ['web/tests/idref-browser.test.mjs', /^http:\/\/\$\{basename\(out\)\}\.localhost:/],
   // A separate origin gives each generated case its own storage and history.
   ['web/tests/routed-turn-differential/browser.mjs', /^http:\/\/\$\{name\}\.turn\.localhost:/],
   // The departure test crosses sites while the fixture serves both documents.
@@ -58,7 +58,7 @@ assert.deepEqual(findings('seed.mjs', seededSource).map(result => result.split('
 const sources = ['web/tests', 'tools/browser'].flatMap(directory =>
   [...new Bun.Glob(`${directory}/**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}`).scanSync({cwd: root, onlyFiles: true})]);
 const results = sources.sort().filter(file => resolve(root, file) !== import.meta.path)
-  .flatMap(file => findings(file, readFileSync(resolve(root, file), 'utf8')));
+  .flatMap(file => findings(file.split(sep).join('/'), readFileSync(resolve(root, file), 'utf8')));
 for (const result of results) console.error(result);
 console.log(`Test loopback addresses: ${results.length} findings across ${sources.length - 1} source files.`);
 if (results.length) process.exitCode = 1;

@@ -2,7 +2,7 @@ import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {brotliCompressSync, constants} from 'node:zlib';
-import {join, resolve} from 'node:path';
+import {basename, join, resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
 import attributes from './fixtures/idref-attributes.json';
@@ -67,7 +67,7 @@ async function evaluate(expression) {
 }
 
 async function open(out, {path = '/', cold = false, ready = 'true'} = {}) {
-  const address = `http://${out.split('/').at(-1)}.localhost:${server.port}${path}${cold ? '?cold' : ''}`;
+  const address = `http://${basename(out)}.localhost:${server.port}${path}${cold ? '?cold' : ''}`;
   await send('Page.navigate', {url:address});
   await fixtureReady({evaluate}, address,
     `location.href===${JSON.stringify(address)}&&document.readyState==='complete'&&(${ready})`);
