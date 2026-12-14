@@ -609,8 +609,8 @@
         "skips-descendants"
       ],
       "infrastructure": false,
-      "find": "    where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n      #if SCROLL || NOTES\n",
-      "replace": "    where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n      if seeded(\"skips-descendants\") && !touched.contains(id) { continue }\n      #if SCROLL || NOTES\n"
+      "find": "      where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n        #if SCROLL || NOTES\n",
+      "replace": "      where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n        if seeded(\"skips-descendants\") && !touched.contains(id) { continue }\n        #if SCROLL || NOTES\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -618,8 +618,8 @@
         "skips-sibling-outlet-order"
       ],
       "infrastructure": false,
-      "find": "      #if NAVIGATION && NATIVE_HINTS\n        if !whole && (orderSet.contains(id) || tailSet.contains(id)),\n          let outlet = navigation[id]?.view, let parent = outlet.superview\n",
-      "replace": "      #if NAVIGATION && NATIVE_HINTS\n        if !whole && (orderSet.contains(id) || tailSet.contains(id))\n          && !seeded(\"skips-sibling-outlet-order\"),\n          let outlet = navigation[id]?.view, let parent = outlet.superview\n"
+      "find": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id)),\n            let outlet = navigation[id]?.view, let parent = outlet.superview\n",
+      "replace": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id))\n            && !seeded(\"skips-sibling-outlet-order\"),\n            let outlet = navigation[id]?.view, let parent = outlet.superview\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -915,8 +915,8 @@
         "chrome-scroll"
       ],
       "infrastructure": false,
-      "find": "      }\n      c.setContentScrollView(scroll, for: .top)\n",
-      "replace": "      }\n      c.setContentScrollView(seeded(\"chrome-scroll\") ? nil : scroll, for: .top)\n"
+      "find": "      }\n      c.setContentScrollView(scroll ?? nativeRootScrollView(self, views[entry.node]), for: .top)\n",
+      "replace": "      }\n      c.setContentScrollView(seeded(\"chrome-scroll\") ? nil : scroll ?? nativeRootScrollView(self, views[entry.node]), for: .top)\n"
     },
     {
       "file": "Chrome.swift",
@@ -1801,8 +1801,8 @@
         "image-full-colour-tint"
       ],
       "infrastructure": false,
-      "find": "      case .success(let loaded):\n        self.image = loaded.image\n        #if COLOUR_SCOPES\n",
-      "replace": "      case .success(let loaded):\n        self.image =\n          self.seeded(\"image-full-colour-tint\")\n          ? loaded.image.withRenderingMode(.alwaysTemplate) : loaded.image\n        #if COLOUR_SCOPES\n"
+      "find": "        self.image = loaded.image\n        #if COLOUR_SCOPES\n",
+      "replace": "        self.image =\n          self.seeded(\"image-full-colour-tint\")\n          ? loaded.image.withRenderingMode(.alwaysTemplate) : loaded.image\n        #if COLOUR_SCOPES\n"
     },
     {
       "file": "ImageView.swift",
@@ -1885,8 +1885,8 @@
         "resets-tab-stack"
       ],
       "infrastructure": false,
-      "find": "    for (outlet, group) in groups {\n      for entry in group {\n        stacks[outlet, default: []].append(modalEntryController(entry))\n      }\n    }\n",
-      "replace": "    for (outlet, group) in groups {\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      for entry in group {\n        stacks[outlet, default: []].append(modalEntryController(entry, forcesBackTitle: true))\n      }\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
+      "find": "      prepareTabStack(self, outlet, group)\n      for entry in group {\n        stacks[outlet, default: []].append(modalEntryController(entry))\n      }\n    }\n",
+      "replace": "      prepareTabStack(self, outlet, group)\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      for entry in group {\n        stacks[outlet, default: []].append(modalEntryController(entry, forcesBackTitle: true))\n      }\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
     },
     {
       "file": "Navigation.swift",

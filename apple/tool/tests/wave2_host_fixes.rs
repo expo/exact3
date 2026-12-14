@@ -188,6 +188,7 @@ enum SceneTable { case effect }
 enum SceneFlag { static let disabled: UInt32 = 1 << 0 }
 struct ExactSceneEffect { var opacity: Float = 1; var interactive: UInt32 = 1; var disabled_styled: UInt32 = 0 }
 struct ExactSceneNode { var flags: UInt32 = 0 }
+func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 
 final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]

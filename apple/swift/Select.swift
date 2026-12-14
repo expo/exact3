@@ -28,7 +28,8 @@ extension SessionView {
         options.append((label: label.isEmpty ? value : label, value: value))
       }
     }
-    let chosen = options.first(where: { $0.value == current })?.label
+    let chosen =
+      options.first(where: { $0.value == current })?.label
       ?? (current.isEmpty ? options.first?.label ?? "" : current)
     select.setTitle(chosen, for: .normal)
     let size = snapshot.font(id)

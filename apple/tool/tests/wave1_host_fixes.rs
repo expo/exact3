@@ -168,6 +168,7 @@ enum SceneTable { case paintorder, cliprect, slop, textcolour, paint }
 enum SceneFlag {
   static let pressable: UInt32 = 1 << 0
   static let editable: UInt32 = 1 << 1
+  static let scrolls: UInt32 = 1 << 3
 }
 struct ExactSceneNode {
   var node: UInt32
