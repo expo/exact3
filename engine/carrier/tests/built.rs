@@ -9,11 +9,26 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn app() -> PathBuf {
-    let dir = PathBuf::from(format!("/tmp/exact-carrier-built-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("exact-carrier-built-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain/data");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(data.canonicalize().unwrap(), dir.join("data")).unwrap();
+    // Directory junctions work without the Windows symlink privilege.
+    #[cfg(windows)]
+    assert!(Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "New-Item -ItemType Junction -Path data -Target $env:CALTRAIN_DATA -ErrorAction Stop"
+        ])
+        .env("CALTRAIN_DATA", data)
+        .current_dir(&dir)
+        .status()
+        .unwrap()
+        .success());
     dir
 }
 
@@ -50,12 +65,13 @@ fn caltrains_carrier_builds_once_and_answers() {
 
 #[test]
 fn an_app_without_a_data_crate_is_refused_with_the_fix() {
-    let dir = PathBuf::from(format!("/tmp/exact-carrier-none-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("exact-carrier-none-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let refused = built(&dir).unwrap_err();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        refused.contains("data/Cargo.toml") && refused.contains("impl DataSource for"),
+        refused.contains(dir.join("data").join("Cargo.toml").to_str().unwrap())
+            && refused.contains("impl DataSource for"),
         "{refused}"
     );
 }

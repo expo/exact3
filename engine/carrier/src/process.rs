@@ -2,11 +2,10 @@
 //! own, and its end heard once.
 use crate::{Answered, Asked, MARK};
 use std::io::{BufRead, BufReader, Write};
-use std::net::Shutdown;
-use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc};
+#[cfg(unix)]
+use std::{net::Shutdown, os::fd::OwnedFd, os::unix::net::UnixStream};
 
 /// What the session hears from a carrier.
 #[derive(Debug, PartialEq)]
@@ -22,6 +21,7 @@ pub enum Heard {
 /// A running carrier. Dropping it ends the process.
 pub struct Carrier {
     child: Child,
+    #[cfg(unix)]
     input: UnixStream,
     ask: mpsc::Sender<Asked>,
 }
@@ -32,12 +32,22 @@ impl Carrier {
         mut command: Command,
         heard: impl Fn(Heard) + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        let (input, stdin) = UnixStream::pair().map_err(|e| e.to_string())?;
-        let mut writer = input.try_clone().map_err(|e| e.to_string())?;
-        command.stdin(OwnedFd::from(stdin)).stdout(Stdio::piped());
+        // Keep a half-close on Unix so interrupt can wake a blocked writer.
+        #[cfg(unix)]
+        let (input, mut writer) = {
+            let (input, stdin) = UnixStream::pair().map_err(|e| e.to_string())?;
+            let writer = input.try_clone().map_err(|e| e.to_string())?;
+            command.stdin(OwnedFd::from(stdin));
+            (input, writer)
+        };
+        #[cfg(not(unix))]
+        command.stdin(Stdio::piped());
         let mut child = command
+            .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| format!("the carrier did not start: {e}"))?;
+        #[cfg(not(unix))]
+        let mut writer = child.stdin.take().expect("piped input");
         let output = child.stdout.take().expect("piped output");
         let (ask, requests) = mpsc::channel::<Asked>();
         let heard = Arc::new(heard);
@@ -70,7 +80,12 @@ impl Carrier {
             }
             heard(Heard::Ended("its output closed".into()));
         });
-        Ok(Self { child, input, ask })
+        Ok(Self {
+            child,
+            #[cfg(unix)]
+            input,
+            ask,
+        })
     }
 
     /// Queue a call on this carrier's writer without waiting for standard input.
@@ -82,6 +97,7 @@ impl Carrier {
 
     /// Stop the process while leaving the reader to report answers already written.
     pub fn interrupt(&mut self) {
+        #[cfg(unix)]
         let _ = self.input.shutdown(Shutdown::Write);
         let _ = self.child.kill();
     }

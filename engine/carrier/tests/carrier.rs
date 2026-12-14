@@ -164,7 +164,11 @@ fn a_carrier_that_dies_is_heard_ending_once() {
     ask(&mut carrier, 1, "abort", vec![]);
     assert_eq!(next(&heard), Heard::Ended("its output closed".into()));
     let status = carrier.end();
+    #[cfg(unix)]
     assert!(status.contains("signal"), "{status}");
+    // Windows reports abort as a fast-fail exit.
+    #[cfg(windows)]
+    assert_eq!(status, "exit code: 0xc0000409");
     assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
 }
 

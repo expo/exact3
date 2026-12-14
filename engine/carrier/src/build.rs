@@ -55,7 +55,7 @@ fn build(app: &Path, drawing: bool) -> Result<PathBuf, String> {
         let root_manifest =
             std::fs::read_to_string(tree.join("Cargo.toml")).map_err(|e| e.to_string())?;
         let carrier = tree.join("engine/carrier");
-        let (data_path, carrier_path) = (data.display(), carrier.display());
+        let (data_path, carrier_path) = (manifest_path(&data)?, manifest_path(&carrier)?);
         write(
             "Cargo.toml",
             &format!(
@@ -122,7 +122,7 @@ fn build_cached(
     dir: &Path,
     compile: impl FnOnce(&Path, &Path) -> Result<PathBuf, String>,
 ) -> Result<PathBuf, String> {
-    let exe = dir.join("carrier");
+    let exe = dir.join(format!("carrier{}", std::env::consts::EXE_SUFFIX));
     if exe.is_file() {
         return Ok(exe);
     }
@@ -211,6 +211,12 @@ fn source(lib: &str) -> Result<String, String> {
     }
 }
 
+/// Escape paths inside the generated manifest's TOML basic strings.
+fn manifest_path(path: &Path) -> Result<String, String> {
+    let quoted = serde_json::to_string(path).map_err(|e| e.to_string())?;
+    Ok(quoted[1..quoted.len() - 1].to_owned())
+}
+
 /// The tree's `[patch.crates-io]` section, if any, with its paths made absolute,
 /// so that the carrier compiles the crates the session did.
 pub fn patches(manifest: &str, tree: &Path) -> Result<String, String> {
@@ -226,7 +232,7 @@ pub fn patches(manifest: &str, tree: &Path) -> Result<String, String> {
     }
     let section = manifest.split(header).nth(1).unwrap_or_default();
     let section = section.split("\n[").next().unwrap_or_default();
-    let tree = format!("path = \"{}/", tree.display());
+    let tree = format!("path = \"{}/", manifest_path(tree)?);
     Ok(format!("{header}{}\n", section.replace("path = \"", &tree)))
 }
 
