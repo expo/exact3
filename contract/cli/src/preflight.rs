@@ -772,8 +772,7 @@ impl<'a> Issues<'a> {
         known: impl Iterator<Item = &'b str> + Clone,
         pointer: &str,
     ) {
-        let nearest = contract_syntax::suggestion(name, known.clone())
-            .or_else(|| known.min_by_key(|key| distance(name, key)));
+        let nearest = contract_syntax::suggestion(name, known);
         let remedy = nearest.map_or_else(
             || format!("Remove unknown key `{name}`."),
             |nearest| format!("Replace unknown key `{name}` with `{nearest}` or remove it."),
@@ -793,19 +792,4 @@ fn nonempty(value: &Value) -> Option<&str> {
 
 pub(crate) fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
-}
-
-fn distance(name: &str, candidate: &str) -> usize {
-    let candidate: Vec<_> = candidate.chars().collect();
-    let mut row: Vec<_> = (0..=candidate.len()).collect();
-    for (index, letter) in name.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = index + 1;
-        for (i, &other) in candidate.iter().enumerate() {
-            let above = row[i + 1];
-            row[i + 1] = (diagonal + usize::from(letter != other)).min(1 + above.min(row[i]));
-            diagonal = above;
-        }
-    }
-    row[candidate.len()]
 }

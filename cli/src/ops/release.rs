@@ -914,7 +914,7 @@ pub fn migrate(request: &Request) -> Outcome {
     let mut checklist: Vec<String> = general.into_iter().map(String::from).collect();
     if from_exact2 {
         let project = request.cwd.join(request.target.as_deref().unwrap_or("."));
-        if let Err(error) = migration_sources(&project, &mut checklist) {
+        if let Err(error) = migration_checklist(&project, &mut checklist) {
             return Outcome::refused(vec![Diagnostic::new(
                 ids::CHECK_FINDING,
                 format!("Cannot inspect {}: {error}", project.display()),
@@ -933,8 +933,11 @@ pub fn migrate(request: &Request) -> Outcome {
     )
 }
 
-fn migration_sources(project: &Path, checklist: &mut Vec<String>) -> std::io::Result<()> {
+fn migration_checklist(project: &Path, checklist: &mut Vec<String>) -> std::io::Result<()> {
     let policy = contract::WorkspacePolicy::new(project, 16 * 1024 * 1024, usize::MAX)?;
+    for issue in contract::Manifest::authored_diagnostics(&policy) {
+        checklist.push(format!("app.json#{}: {}", issue.pointer, issue.remedy));
+    }
     let (_, files, truncated) = policy.list_contract_files(None, usize::MAX, 128, usize::MAX)?;
     let mut session = contract::CompileSession::with_workspace_policy(policy.clone());
     for file in files {

@@ -60,6 +60,18 @@ pub(crate) type Inspected = (
     Vec<u8>,
 );
 
+fn read_manifest(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    root: &Path,
+    path: &Path,
+) -> Result<Option<Vec<u8>>, String> {
+    match crate::workspace_policy::read_app_bytes(policy, root, path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Read or repair the manifest: {error}")),
+    }
+}
+
 impl Manifest {
     pub(crate) fn event_streams(
         &self,
@@ -240,6 +252,17 @@ impl Manifest {
         }
     }
 
+    /// Checks the workspace's authored app.json, even when a generated shell is current.
+    pub fn authored_diagnostics(
+        policy: &crate::WorkspacePolicy,
+    ) -> Vec<crate::PreflightDiagnostic> {
+        let root = policy.root();
+        let path = root.join("app.json");
+        let mut active = crate::workspace_policy::ActivePolicy::from_policy(policy);
+        let input = read_manifest(Some(&mut active), root, &path);
+        Self::inspect_bytes(root, path, input).2
+    }
+
     pub(crate) fn inspect(app_dir: &Path) -> Inspected {
         Self::inspect_in(app_dir, None)
     }
@@ -250,15 +273,7 @@ impl Manifest {
     ) -> Inspected {
         let authored = app_dir.join("app.json");
         let generated = app_dir.join(".shells/app.json");
-        let mut read = |path: &Path| {
-            let bytes =
-                crate::workspace_policy::read_app_bytes(policy.as_deref_mut(), app_dir, path);
-            match bytes {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(format!("Read or repair the manifest: {error}")),
-            }
-        };
+        let mut read = |path: &Path| read_manifest(policy.as_deref_mut(), app_dir, path);
         let mut input = read(&authored);
         let current = generated.is_file()
             && input.as_ref().is_ok_and(|bytes| {

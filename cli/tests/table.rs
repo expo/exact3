@@ -6,6 +6,7 @@ mod support;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
+use sha2::{Digest, Sha256};
 use support::{generated, validate, Scratch, GOVERNED_DOC};
 
 type Files<'a> = &'a [(&'a str, &'a [u8])];
@@ -20,9 +21,24 @@ fn run(line: &str, files: &[(&str, &[u8])]) -> (Envelope, Scratch) {
 fn migration_checklist_inspects_the_named_project_without_writing() {
     let old = b"shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hello\"\n";
     let copy = b"type Entry = { id: string }\ncomponent App:\n  state entry = Entry(id=\"a\")\n  derive next = Entry(entry, id=\"b\")\n  view:\n    text next.id\n";
+    let manifest = br#"{
+        "app": {"id": "example.diary", "name": "Diary"},
+        "intents": {"tools": {"log": {
+            "title": "Log",
+            "apple": {"systemImage": "pencil", "openOnFailure": true, "tool": "log"},
+            "parameters": {"meal": {"title": "Meal", "prompt": "Which meal?"}}
+        }}}
+    }"#;
+    let digest = format!("{:x}", Sha256::digest(manifest));
     let (out, dir) = run(
         "exact migrate port --from-exact2",
         &[
+            ("port/app.json", manifest),
+            ("port/.shells/app-source.sha256", digest.as_bytes()),
+            (
+                "port/.shells/app.json",
+                br#"{"app":{"id":"example.diary","name":"Diary"}}"#,
+            ),
             ("port/views/welcome.contract", old),
             ("port/copy.contract", copy),
             ("port/broken.contract", b"component :\n"),
@@ -40,6 +56,32 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         .map(|s| s.as_str().unwrap())
         .collect::<Vec<_>>()
         .join("\n");
+    let manifest_steps: Vec<_> = steps
+        .lines()
+        .filter(|s| s.starts_with("app.json"))
+        .collect();
+    assert_eq!(manifest_steps.len(), 4, "{steps}");
+    assert!(
+        manifest_steps.iter().all(|step| !step.contains("Replace")),
+        "{steps}"
+    );
+    for pointer in [
+        "apple/openOnFailure",
+        "apple/systemImage",
+        "apple/tool",
+        "parameters/meal/prompt",
+    ] {
+        assert!(
+            manifest_steps
+                .iter()
+                .any(|s| s.starts_with(&format!("app.json#/intents/tools/log/{pointer}: "))),
+            "{steps}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(dir.0.join("port/app.json")).unwrap(),
+        manifest
+    );
     assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
     assert!(steps.contains("broken.contract:1:"), "{steps}");
     assert!(steps.contains("copy.contract: ready"), "{steps}");

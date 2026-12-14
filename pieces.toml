@@ -389,6 +389,7 @@ grow = [
   [-25, "Share packed-core optional part installation across CLI operations."],
   [1, "Preview typed record-copy repairs with the project import policy (LLP 1249)."],
   [42, "Serve live web edits on Windows, report unavailable session commands and normalize source paths across developer hosts (LLP 1209.002 D1)."],
+  [3, "Include authored manifest diagnostics in the Exact 2 migration checklist (LLP 1209.008 D4)."],
 ]
 
 [[piece]]
