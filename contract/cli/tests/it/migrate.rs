@@ -199,8 +199,12 @@ fn a_multiline_match_ends_before_the_next_action() {
       case some(_) => x,
       case none => 1 },"#,
     );
-    for input in [src, &nested] {
-        let control = contract::migrate_source(&input.replace("0 })", "0\n  })")).unwrap();
+    let unwrapped = |s: &str| {
+        s.replace("(n == 0 ? 2 : match", "match")
+            .replace("0 })", "0 }")
+    };
+    for input in [src, &nested, &unwrapped(src), &unwrapped(&nested)] {
+        let control = contract::migrate_source(&input.replace("0 }", "0\n  }")).unwrap();
         let after = contract::migrate_source(input).unwrap();
         assert_eq!(contract::migrate_source(&after).unwrap(), after);
         assert_eq!(

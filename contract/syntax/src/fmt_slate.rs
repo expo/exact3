@@ -236,7 +236,8 @@ fn rewrite_declarations_and_blocks_slate(
         let indent = raw_line.len() - raw_line.trim_start().len();
 
         // Inside multi-line `(...)` or `[...]`: preserve verbatim, tracking delimiter depth.
-        if paren_depth > 0 || bracket_depth > 0 {
+        let in_expression = matches!(brace_stack.last(), Some((_, BraceKind::KeepBraced)));
+        if (paren_depth > 0 || bracket_depth > 0) && !in_expression {
             let (dp, db) = line_paren_bracket_delta(code_part);
             paren_depth = (paren_depth + dp).max(0);
             bracket_depth = (bracket_depth + db).max(0);
@@ -386,21 +387,23 @@ fn rewrite_declarations_and_blocks_slate(
             || (code_trimmed.contains("=> match ") && code_trimmed.ends_with('{'))
             || ends_with_record_update_open_brace(code_trimmed)
             || is_inline_match_expr
-            || brace_stack
-                .last()
-                .is_some_and(|&(_, k)| k == BraceKind::KeepBraced)
+            || in_expression
         {
-            if code_trimmed.starts_with('}') {
-                brace_stack.pop();
+            // A case can end with several closing braces. The lexer keeps
+            // braces in string and template literals inside their tokens.
+            for token in scan_raw(code_part) {
+                match token.text(code_part) {
+                    "{" => brace_stack.push((indent, BraceKind::KeepBraced)),
+                    "}" if matches!(brace_stack.last(), Some((_, BraceKind::KeepBraced))) => {
+                        brace_stack.pop();
+                    }
+                    "(" => paren_depth += 1,
+                    ")" => paren_depth = (paren_depth - 1).max(0),
+                    "[" => bracket_depth += 1,
+                    "]" => bracket_depth = (bracket_depth - 1).max(0),
+                    _ => {}
+                }
             }
-            let (dp, db) = line_paren_bracket_delta(code_part);
-            // Inside (...) or [...] the whole expression stays verbatim, including
-            // any match or record braces that close on the last expression line.
-            if dp <= 0 && db <= 0 && code_trimmed.ends_with('{') {
-                brace_stack.push((indent, BraceKind::KeepBraced));
-            }
-            paren_depth = (paren_depth + dp).max(0);
-            bracket_depth = (bracket_depth + db).max(0);
             out.push_str(raw_line);
             out.push('\n');
             i += 1;
