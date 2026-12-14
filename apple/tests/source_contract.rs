@@ -824,6 +824,7 @@ for u in [
   "http://localhost@evil.example/a",
   "http://127.0.0.1@evil.example/a",
   "http://[::1].evil.example/a",
+  "http://[::2]/a",
   "http://[::1]@evil.example/a",
   "http://localhost:8080@evil.example/a",
   "http://127.0.0.1\\@evil.example/a",

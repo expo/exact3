@@ -266,6 +266,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       }
       if scheme == "https" { return true }
       if allowArbitraryLoads { return true }
+      // Foundation can retain the brackets around an IPv6 literal
+      if host == "[::1]" { return true }
       var normalized = host.lowercased()
       while normalized.last == "." { normalized.removeLast() }
       return normalized == "localhost" || normalized == "127.0.0.1" || normalized == "::1"
