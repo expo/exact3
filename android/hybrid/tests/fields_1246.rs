@@ -124,6 +124,14 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
         "EditorInfo.IME_NULL",
         "EditorInfo.IME_ACTION_UNSPECIFIED",
         "PLACEHOLDER_COLOURED_BIT",
+        "fieldWidthPx = binding.view.sceneWidthPx",
+        "lp.width = FrameLayout.LayoutParams.MATCH_PARENT",
+        "if (sceneWidthPx > 0)",
+        "binding.view.sceneWidthPx = wPx",
+        "lp.width = FrameLayout.LayoutParams.WRAP_CONTENT",
+        "binding.view.sceneWidthPx = FrameLayout.LayoutParams.MATCH_PARENT",
+        "MeasureSpec.makeMeasureSpec(sceneWidthPx, MeasureSpec.EXACTLY)",
+        "super.onMeasure(width, heightMeasureSpec)",
     ] {
         assert!(
             host.contains(needle),

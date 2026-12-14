@@ -82,6 +82,19 @@ internal class ExactFieldHost(
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     internal class ExactEditText(context: Context) : EditText(context) {
+        var sceneWidthPx = FrameLayout.LayoutParams.MATCH_PARENT
+
+        // WRAP_CONTENT lets TextView defer line layout across consecutive assignments.
+        // Measure at the scene width even when the field extends beyond its parent.
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = if (sceneWidthPx > 0) {
+                MeasureSpec.makeMeasureSpec(sceneWidthPx, MeasureSpec.EXACTLY)
+            } else {
+                widthMeasureSpec
+            }
+            super.onMeasure(width, heightMeasureSpec)
+        }
+
         var onCompositionChanged: (() -> Unit)? = null
         var axHidden: Boolean = false
         private var imeBatchDepth: Int = 0
@@ -145,7 +158,6 @@ internal class ExactFieldHost(
         var generation: Int = Int.MIN_VALUE
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
-        var widthPx: Int = -1
         var heightPx: Int = -1
         var bgColor: Int = 0
         var radiusPx: Float = -1f
@@ -389,7 +401,7 @@ internal class ExactFieldHost(
                     outgoingRootId = outId,
                     fieldLeftPx = binding.leftPx,
                     fieldTopPx = binding.topPx,
-                    fieldWidthPx = binding.widthPx,
+                    fieldWidthPx = binding.view.sceneWidthPx,
                     fieldHeightPx = binding.heightPx,
                     density = density,
                     outClip = scratch,
@@ -442,10 +454,10 @@ internal class ExactFieldHost(
     ) {
         val hPx = (heightDp * density).roundToInt().coerceAtLeast(1)
         val tPx = (topDp * density).roundToInt()
-        if (binding.leftPx != 0 || binding.topPx != tPx || binding.widthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
+        if (binding.leftPx != 0 || binding.topPx != tPx || binding.view.sceneWidthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
             binding.leftPx = 0
             binding.topPx = tPx
-            binding.widthPx = FrameLayout.LayoutParams.MATCH_PARENT
+            binding.view.sceneWidthPx = FrameLayout.LayoutParams.MATCH_PARENT
             binding.heightPx = hPx
             val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
                 ?: FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hPx)
@@ -775,14 +787,14 @@ internal class ExactFieldHost(
         val hPx = (height * density).roundToInt().coerceAtLeast(1)
         val lPx = (absX * density).roundToInt()
         val tPx = (absY * density).roundToInt()
-        if (binding.leftPx != lPx || binding.topPx != tPx || binding.widthPx != wPx || binding.heightPx != hPx) {
+        if (binding.leftPx != lPx || binding.topPx != tPx || binding.view.sceneWidthPx != wPx || binding.heightPx != hPx) {
             binding.leftPx = lPx
             binding.topPx = tPx
-            binding.widthPx = wPx
+            binding.view.sceneWidthPx = wPx
             binding.heightPx = hPx
             val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
                 ?: FrameLayout.LayoutParams(wPx, hPx)
-            lp.width = wPx
+            lp.width = FrameLayout.LayoutParams.WRAP_CONTENT
             lp.height = hPx
             lp.leftMargin = lPx
             lp.topMargin = tPx
