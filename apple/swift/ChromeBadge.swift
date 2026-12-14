@@ -99,7 +99,7 @@ private struct BarFace: Equatable {
 @MainActor
 private final class BarBadge {
   private static let token = NSObject()
-  static var key: UnsafeRawPointer { UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque()) }
+  static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
   let title: String?
   let image: UIImage?
   var face: BarFace

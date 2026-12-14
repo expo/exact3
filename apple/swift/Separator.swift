@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 private final class SeparatorAdjustment {
   static let token = NSObject()
-  static var key: UnsafeRawPointer { UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque()) }
+  static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
   weak var session: SessionView?
   weak var view: UIView?
