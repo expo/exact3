@@ -254,7 +254,7 @@ pub fn run(request: &Request) -> Outcome {
             let admission_host = match host {
                 "macos" => AdmissionHost::AppKit,
                 "ios" => AdmissionHost::UIKit,
-                "android" => AdmissionHost::Portable,
+                "android" => AdmissionHost::AndroidCanvas,
                 _ => AdmissionHost::CURRENT,
             };
             let admission = links.admit_on(admission_host, &plan, |id, key| {

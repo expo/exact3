@@ -251,7 +251,7 @@ impl Links {
                 })
                 .or_else(|| {
                     (SELECT & self.property_mask & HOST_COMMANDS != 0
-                        && ((host != AdmissionHost::Portable && key == "command.share")
+                        && ((matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && key == "command.share")
                             || ((appkit || uikit) && key == "command.scrollIntoView")
                             || (uikit && key == "command.scrollBy")
                             || (appkit && key.strip_prefix("command.").is_some_and(appkit_command))))

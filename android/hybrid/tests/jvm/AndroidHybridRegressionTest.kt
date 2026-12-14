@@ -311,15 +311,18 @@ object AndroidHybridRegressionTest {
         }
         scene.nodes[1] = root
         scene.nodes[2] = child
-        fun translate(tx: Float, percent: Float) {
+        fun translate(tx: Float, percent: Float, angle: Float? = null, count: Int = 1) {
             val delta = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
             delta.putLong(1).putInt(1).put(0.toByte()).put(ByteArray(32))
-            delta.putInt(0x45585446).put(0.toByte()).putInt(0).putInt(1).putInt(2)
+            delta.putInt(0x45585446).put((if (angle == null) 0 else 2).toByte()).putInt(0).putInt(count).putInt(2)
             delta.putFloat(tx).putFloat(0f).putFloat(percent).putFloat(0f).putFloat(0f)
+            if (angle != null) delta.putFloat(angle)
             scene.applyDelta(delta.bytes())
         }
         val sample = GestureController.TransformState().apply { tx = 3f }
-        fun hit(x: Float) = hitTestScene(scene, 1, { if (it == 2) sample else null }, x, 5f).pressableId
+        fun hit(x: Float, y: Float = 5f) = hitTestScene(scene, 1, {
+            scene.transforms.visual(it, if (it == 2) sample else null)
+        }, x, y).pressableId
         translate(40f, 50f)
         check(hit(8f) == 0 && hit(54f) == 2 && hit(52f) == 0)
         root.clipEnabled = true
@@ -332,6 +335,20 @@ object AndroidHybridRegressionTest {
         requireThrows("nonfinite translation") { translate(Float.NaN, 0f) }
         translate(0f, 0f)
         check(hit(8f) == 2 && hit(54f) == 0)
+        child.width = 40f
+        child.height = 10f
+        translate(0f, 0f, -90f)
+        val target = hit(23f, 17f)
+        check(target == 2 && hit(7f) == 0)
+        check(ExactCanvasView.shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 23f, 17f, 2f))
+        check(!ExactCanvasView.shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 30f, 17f, 2f))
+        check(!child.canCull(scene, scene.transforms.visual(child.id, sample)))
+        requireThrows("truncated translation") { translate(0f, 0f, count = 2) }
+        requireThrows("truncated rotation") { translate(0f, 0f, -90f, count = 2) }
+        requireThrows("nonfinite rotation") { translate(0f, 0f, Float.NaN) }
+        check(hit(23f, 17f) == 2)
+        translate(0f, 0f)
+        check(hit(23f, 17f) == 0 && hit(7f) == 2)
     }
 
     private fun testCanvasMotion() {

@@ -136,4 +136,4 @@ internal fun SceneState.readGestureStyles(buf: ByteBuffer) {
 }
 
 internal fun SceneNode.canCull(scene: SceneState, sample: GestureController.TransformState?) =
-    (sample == null || sample.scale <= 1f) && id !in scene.gestureAncestors
+    (sample == null || (sample.scale <= 1f && sample.rotateDeg == 0f)) && id !in scene.gestureAncestors

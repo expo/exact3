@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 
 /**
  * Session-scoped `Table::Transform` (`EXTF`) state and decoder compiled into Android APKs
- * declaring `translate` bindings (`--has-transforms == 1`, `P9`, `P12`).
+ * declaring translation or planar rotation (`--has-transforms == 1`, `P9`, `P12`).
  */
 internal class ExactTransforms {
     private class Entry(
@@ -13,9 +13,11 @@ internal class ExactTransforms {
         val txPct: Float,
         val tyPct: Float,
         val tz: Float,
+        val angle: Float,
     ) {
+        val rotated = if (angle != 0f) GestureController.TransformState() else null
         val isNonZero: Boolean
-            get() = tx != 0f || ty != 0f || txPct != 0f || tyPct != 0f || tz != 0f
+            get() = tx != 0f || ty != 0f || txPct != 0f || tyPct != 0f || tz != 0f || angle != 0f
     }
 
     private val entries = HashMap<Int, Entry>(16)
@@ -40,6 +42,18 @@ internal class ExactTransforms {
         return if (v.isFinite()) v else 0f
     }
 
+    fun visual(id: Int, base: GestureController.TransformState?): GestureController.TransformState? {
+        val entry = entries[id] ?: return base
+        val out = entry.rotated ?: return base
+        out.tx = base?.tx ?: 0f
+        out.ty = base?.ty ?: 0f
+        out.scale = base?.scale ?: 1f
+        out.rotateDeg = entry.angle + (base?.rotateDeg ?: 0f)
+        out.opacity = base?.opacity ?: 1f
+        out.heightOverride = base?.heightOverride ?: Float.NaN
+        return out
+    }
+
     fun forEachNodeId(fn: (Int) -> Unit) {
         for (id in entries.keys) fn(id)
     }
@@ -52,7 +66,10 @@ internal class ExactTransforms {
             return false
         }
         check(buf.remaining() >= 9) { "truncated EXTF transform tail header" }
-        val whole = buf.get().toInt() != 0
+        val flags = buf.get().toInt()
+        check(flags in 0..3) { "unknown EXTF flags" }
+        val whole = flags and 1 != 0
+        val angles = flags and 2 != 0
         val remCount = buf.int
         check(remCount >= 0 && remCount <= buf.remaining() / 4) {
             "truncated EXTF removals: count=$remCount remaining=${buf.remaining()}"
@@ -60,7 +77,7 @@ internal class ExactTransforms {
         val removed = IntArray(remCount) { buf.int }
         check(buf.remaining() >= 4) { "truncated EXTF upsert count" }
         val upsertCount = buf.int
-        check(upsertCount >= 0 && upsertCount <= buf.remaining() / 24) {
+        check(upsertCount >= 0 && upsertCount <= buf.remaining() / (if (angles) 28 else 24)) {
             "truncated EXTF upserts: count=$upsertCount remaining=${buf.remaining()}"
         }
         val upsertIds = IntArray(upsertCount)
@@ -72,7 +89,7 @@ internal class ExactTransforms {
             val txPct = readFinite(buf)
             val tyPct = readFinite(buf)
             val tz = readFinite(buf)
-            upsertEntries[i] = Entry(tx, ty, txPct, tyPct, tz)
+            upsertEntries[i] = Entry(tx, ty, txPct, tyPct, tz, if (angles) readFinite(buf) else 0f)
         }
         var topologyChanged = false
         if (whole && entries.isNotEmpty()) {

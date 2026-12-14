@@ -13,15 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 4-byte magic (`"EXTF"`) identifying the trailing `Table::Transform` table in a delta frame.
 pub const TRANSFORM_TAIL_MAGIC: u32 = 0x4558_5446;
 
-/// Decoded `EXTF` transform tail (`[tx, ty, tx_pct, ty_pct, tz]`).
+/// Decoded `EXTF` transform tail (translation columns followed by signed planar degrees).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransformTail {
     pub whole: bool,
     pub removals: Vec<u32>,
-    pub upserts: Vec<(u32, [f32; 5])>,
+    pub upserts: Vec<(u32, [f32; 6])>,
 }
 
-/// Encode incremental or whole `Table::Transform` rows (`tx, ty, tx_pct, ty_pct, tz`) into `buf`.
+/// Encode incremental or whole `Table::Transform` rows into `buf`.
 #[cfg(exact_transforms)]
 pub(crate) fn encode_transform_tail(
     buf: &mut Vec<u8>,
@@ -31,20 +31,21 @@ pub(crate) fn encode_transform_tail(
     node_entries: &[(u32, u8)],
     live_transforms: &mut BTreeSet<u32>,
 ) {
-    let mut upserts: BTreeMap<u32, [f32; 5]> = BTreeMap::new();
+    let mut upserts: BTreeMap<u32, [f32; 6]> = BTreeMap::new();
     let mut removals: BTreeSet<u32> = BTreeSet::new();
-    let non_zero = |tr: &Transform| {
-        tr.tx != 0.0 || tr.ty != 0.0 || tr.tx_pct != 0.0 || tr.ty_pct != 0.0 || tr.tz != 0.0
+    let values = |tr: &Transform| {
+        let angle = if tr.axis_z < 0. { -tr.angle } else { tr.angle };
+        [tr.tx, tr.ty, tr.tx_pct, tr.ty_pct, tr.tz, angle % 360.]
     };
-    let vals_of = |tr: &Transform| [tr.tx, tr.ty, tr.tx_pct, tr.ty_pct, tr.tz];
 
     if whole {
         live_transforms.clear();
         for &(id, _) in node_entries {
             if let Some((tr, _)) = snapshot.row::<Transform>(id) {
-                if non_zero(tr) {
+                let row = values(tr);
+                if row != [0.; 6] {
                     live_transforms.insert(id);
-                    upserts.insert(id, vals_of(tr));
+                    upserts.insert(id, row);
                 }
             }
         }
@@ -53,14 +54,15 @@ pub(crate) fn encode_transform_tail(
         }
     } else {
         if let Some(rev) = rev {
-            for row in &rev.transforms {
-                if let Some((tr, _)) = snapshot.row::<Transform>(row.node) {
-                    if non_zero(tr) {
-                        live_transforms.insert(row.node);
+            for changed in &rev.transforms {
+                if let Some((tr, _)) = snapshot.row::<Transform>(changed.node) {
+                    let row = values(tr);
+                    if row != [0.; 6] {
+                        live_transforms.insert(changed.node);
                     } else {
-                        live_transforms.remove(&row.node);
+                        live_transforms.remove(&changed.node);
                     }
-                    upserts.insert(row.node, vals_of(tr));
+                    upserts.insert(changed.node, row);
                 }
             }
             for r in &rev.removals {
@@ -78,10 +80,11 @@ pub(crate) fn encode_transform_tail(
                 && (mask == crate::delta::MASK_ALL || !live_transforms.contains(&id))
             {
                 if let Some((tr, _)) = snapshot.row::<Transform>(id) {
-                    if non_zero(tr) {
+                    let row = values(tr);
+                    if row != [0.; 6] {
                         live_transforms.insert(id);
                         removals.remove(&id);
-                        upserts.insert(id, vals_of(tr));
+                        upserts.insert(id, row);
                     }
                 }
             }
@@ -92,19 +95,19 @@ pub(crate) fn encode_transform_tail(
     }
 
     buf.extend_from_slice(&TRANSFORM_TAIL_MAGIC.to_le_bytes());
-    buf.push(u8::from(whole));
+    // A translation-only frame keeps its five-column wire layout.
+    let angles = upserts.values().any(|row| row[5] != 0.);
+    buf.push(u8::from(whole) | (u8::from(angles) << 1));
     buf.extend_from_slice(&(removals.len() as u32).to_le_bytes());
     for id in removals {
         buf.extend_from_slice(&id.to_le_bytes());
     }
     buf.extend_from_slice(&(upserts.len() as u32).to_le_bytes());
-    for (id, [tx, ty, tx_pct, ty_pct, tz]) in upserts {
+    for (id, row) in upserts {
         buf.extend_from_slice(&id.to_le_bytes());
-        buf.extend_from_slice(&tx.to_le_bytes());
-        buf.extend_from_slice(&ty.to_le_bytes());
-        buf.extend_from_slice(&tx_pct.to_le_bytes());
-        buf.extend_from_slice(&ty_pct.to_le_bytes());
-        buf.extend_from_slice(&tz.to_le_bytes());
+        for value in &row[..if angles { 6 } else { 5 }] {
+            buf.extend_from_slice(&value.to_le_bytes());
+        }
     }
 }
 
@@ -128,7 +131,12 @@ pub fn decode_transform_tail(bytes: &[u8]) -> Option<TransformTail> {
     if take_u32(&mut at)? != TRANSFORM_TAIL_MAGIC {
         return None;
     }
-    let whole = take_u8(&mut at)? != 0;
+    let flags = take_u8(&mut at)?;
+    if flags > 3 {
+        return None;
+    }
+    let whole = flags & 1 != 0;
+    let angles = flags & 2 != 0;
     let rem_count = take_u32(&mut at)? as usize;
     let mut removals = Vec::with_capacity(rem_count.min(bytes.len() / 4));
     for _ in 0..rem_count {
@@ -144,6 +152,7 @@ pub fn decode_transform_tail(bytes: &[u8]) -> Option<TransformTail> {
             take_f32(&mut at)?,
             take_f32(&mut at)?,
             take_f32(&mut at)?,
+            if angles { take_f32(&mut at)? } else { 0. },
         ];
         if !vals.iter().all(|v| v.is_finite()) {
             return None;

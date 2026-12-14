@@ -99,6 +99,29 @@ component Login
         panic!("button `{label}` not found");
     }
 
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn the_canvas_receives_the_signed_planar_angle_only_when_visible() {
+        let plan = contract::compile("component App:\n  view:\n    column:\n      text \"Turn\" rotate=\"0 0 -1 45deg\"\n      text \"Still\" rotate=\"2turn\"\n").unwrap();
+        assert!(exact_core_link::plan_uses_android_transforms(&plan));
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let tail = extract_extf(session.take_delta().unwrap()).unwrap();
+        assert!(tail.whole);
+        assert_eq!(tail.upserts.len(), 1);
+        assert_eq!(tail.upserts[0].1, [0., 0., 0., 0., 0., -45.]);
+        let still =
+            contract::compile("component App:\n  view:\n    text \"Still\" rotate=\"2turn\"\n")
+                .unwrap();
+        assert!(!exact_core_link::plan_uses_android_transforms(&still));
+    }
+
     #[test]
     fn translate_emits_extf_and_external_href_resolves_live_owner_state_without_exhr_mirror() {
         let plan = contract::compile(TRANSFORM_HREF_APP).expect("compile transform/href contract");
@@ -414,7 +437,6 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     );
     assert!(build_sh.contains("Java_exact_android_HrefNative_*;"));
     assert!(build_sh.contains("proguard-hrefs.pro"));
-    assert!(tf_real.contains("upsertCount <= buf.remaining() / 24"));
     assert!(canvas_kt.contains("scene.transforms.dx(child) + (cgt?.tx ?: 0f)"));
     assert!(hit_kt.contains("val offX = root.x + colX + scene.transforms.dx(root)"));
     assert!(video_kt.contains("+ scene.transforms.dx(child)"));

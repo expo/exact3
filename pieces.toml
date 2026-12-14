@@ -2711,6 +2711,7 @@ grow = [
   [192, "Project incoming visits and captured column bounds into the Android Back preview and fence commits (LLP 1212.003 D3)."],
   [-38, "Read coverage from the scene entry index without building synthetic revisions (LLP 1212.003 D3)."],
   [17, "Validate displayed Android presses after preceding edits through the shared native input path (LLP 1246.000 D3)."],
+  [6, "Preserve planar angles through Android paint, hit testing and press feedback (LLP 1258.003)."],
 ]
 
 [[piece]]

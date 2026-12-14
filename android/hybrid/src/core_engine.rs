@@ -115,10 +115,8 @@ fn from_plan(
         return Err("inline SVG requires --cfg exact_vectors on Android".into());
     }
     #[cfg(all(not(exact_core_product), not(all(exact_native, exact_transforms))))]
-    if exact_core_link::plan_uses_standalone_translate(plan) {
-        return Err(
-            "Android translations require --cfg exact_native --cfg exact_transforms".into(),
-        );
+    if exact_core_link::plan_uses_android_transforms(plan) {
+        return Err("Android transforms require --cfg exact_native --cfg exact_transforms".into());
     }
     #[cfg(all(not(exact_core_product), not(all(exact_native, exact_hrefs))))]
     if exact_core_link::plan_uses_hrefs(plan) {

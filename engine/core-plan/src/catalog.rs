@@ -25,6 +25,7 @@ pub enum AdmissionHost {
     Portable,
     UIKit,
     AppKit,
+    AndroidCanvas,
 }
 
 impl AdmissionHost {
@@ -35,6 +36,8 @@ impl AdmissionHost {
 
     pub const CURRENT: Self = if cfg!(exact_host_appkit) {
         Self::AppKit
+    } else if cfg!(exact_android_canvas) {
+        Self::AndroidCanvas
     } else if cfg!(target_os = "ios") {
         Self::UIKit
     } else {

@@ -33,6 +33,8 @@ internal class PressRipple(private val view: View, private val density: Float) {
     private var hasRadius = false
     private var touchX = 0f
     private var touchY = 0f
+    private var rotation = 0f
+    private var scale = 1f
     private var colour = 0
     private var startMs = UNSET_MS
     private var releaseMs = UNSET_MS
@@ -56,9 +58,12 @@ internal class PressRipple(private val view: View, private val density: Float) {
         height: Float,
         corners: FloatArray,
         content: Int,
+        transform: GestureController.TransformState?,
         inScroller: Boolean,
     ) {
         cancel()
+        rotation = transform?.rotateDeg ?: 0f
+        scale = transform?.scale ?: 1f
         touchX = x
         touchY = y
         rect.set(left, top, left + width, top + height)
@@ -133,6 +138,8 @@ internal class PressRipple(private val view: View, private val density: Float) {
         val alpha = (255 * PRESSED_OPACITY * opacity).roundToInt().coerceIn(0, 255)
         paint.color = (alpha shl 24) or (colour and 0x00FFFFFF)
         val save = canvas.save()
+        if (rotation != 0f) canvas.rotate(rotation, rect.centerX(), rect.centerY())
+        if (scale != 1f) canvas.scale(scale, scale, rect.centerX(), rect.centerY())
         if (hasRadius) {
             path.rewind()
             path.addRoundRect(rect, radii, Path.Direction.CW)

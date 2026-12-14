@@ -820,7 +820,44 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         .and_then(|s| Some((s.offsets?, s.parse, Default::default())));
     let filters = host == AdmissionHost::UIKit
         && rules.contains_key(&(BindingKind::Style, exact_schema::StyleId::Filter as u16));
+    #[cfg(not(exact_core_no_std))]
+    let android_rotation = host == AdmissionHost::AndroidCanvas
+        && rules.contains_key(&(BindingKind::Style, exact_schema::StyleId::Rotate as u16));
     for (i, n) in p.nodes.iter().enumerate() {
+        #[cfg(not(exact_core_no_std))]
+        if android_rotation {
+            use crate::vocab::NodeType;
+            for id in n.bindings.iter() {
+                let b = p.binding(id);
+                if b.kind == BindingKind::Style
+                    && matches!(
+                        exact_schema::StyleId::from_bit(b.id.into()),
+                        Some(exact_schema::StyleId::Rotate | exact_schema::StyleId::RotateAxis)
+                    )
+                {
+                    let angle = presentation::planar_rotation(p, &b);
+                    let painted_leaf = children[i] == 0
+                        && matches!(
+                            NodeType::from_wire(n.node_type),
+                            Some(
+                                NodeType::Text
+                                    | NodeType::Image
+                                    | NodeType::View
+                                    | NodeType::Pressable
+                            )
+                        );
+                    if !angle.is_some_and(|a| a % 360. == 0. || painted_leaf) {
+                        let key = if b.id == exact_schema::StyleId::Rotate as u16 {
+                            "value.style.rotate"
+                        } else {
+                            "value.style.rotate_axis"
+                        };
+                        site(AdmissionSite::Binding(id), key);
+                        mapped(key.into(), 1);
+                    }
+                }
+            }
+        }
         if filters {
             for id in n.bindings.iter().filter(|id| {
                 let b = p.binding(*id);

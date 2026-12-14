@@ -257,7 +257,7 @@ fi
 if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
-rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
+rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
@@ -361,7 +361,7 @@ fi
 # image nodes, and Tier-2 inline drivers when the plan uses them): a plain host build
 # links no native table and the product refuses every plan with a native property at
 # boot. Each selection builds in its own directory, apart from the other host builds' flags.
-link_cfg="--cfg exact_native"
+link_cfg="--cfg exact_android_canvas --cfg exact_native"
 if [ -n "$vector_cfg" ]; then link_cfg="$link_cfg $vector_cfg"; fi
 if [ "$has_images" = "1" ]; then
     link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"

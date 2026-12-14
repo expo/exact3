@@ -99,6 +99,34 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
 }
 
 #[test]
+fn android_check_locates_rotation_outside_the_canvas_presenter() {
+    let source = br#"component App:
+  view:
+    column:
+      text "Turn" rotate="45deg"
+      text "Reverse" rotate="0 0 -1 30deg"
+      text "Tilt" rotate="x 30deg"
+      input aria-label="Name" rotate="45deg"
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    for key in ["style.rotate", "style.rotate_axis"] {
+        assert!(
+            !out.findings
+                .iter()
+                .any(|f| f.actual.as_deref() == Some(key)),
+            "{:?}",
+            out.findings
+        );
+    }
+    for key in ["value.style.rotate", "value.style.rotate_axis"] {
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 6), ("app.contract", 7)]
+        );
+    }
+}
+
+#[test]
 fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let app = br#"component App:
   state x = 0

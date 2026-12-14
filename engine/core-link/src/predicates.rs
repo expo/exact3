@@ -673,6 +673,15 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
     })
 }
 
+/// Select the Android transform table when a painted node reads a translation or planar angle.
+pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
+    plan_uses_standalone_translate(plan)
+        || plan.bindings.iter().any(|b| {
+            exact_core_plan::presentation::planar_rotation(plan, &b)
+                .is_some_and(|angle| angle % 360. != 0.)
+        })
+}
+
 /// Whether `p` declares any active `-exact-scroll-edge-effect` binding (`LLP 1172.002` E7, `P9` opt-in).
 pub fn plan_uses_scroll_edge(p: &Plan) -> bool {
     use exact_kernel_style::generated::{SafeAreaEdges, ScrollEdgeEffect, StyleId};

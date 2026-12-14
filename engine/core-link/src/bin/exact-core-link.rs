@@ -16,7 +16,7 @@ fn main() {
                 "--has-images" => exact_core_link::plan_uses_images(&plan),
                 "--has-clock" => !exact_core_plan::never_wakes(&plan),
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
-                "--has-transforms" => exact_core_link::plan_uses_standalone_translate(&plan),
+                "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-hrefs" => exact_core_link::plan_uses_hrefs(&plan),
                 "--has-app-sources" => exact_core_plan::has_app_sources(&plan),
                 "--has-vectors" => exact_core_link::plan_uses_vectors(&plan),

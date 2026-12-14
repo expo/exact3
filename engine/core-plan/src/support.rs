@@ -93,7 +93,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         _ if rotation(key)
             && !matches!(
                 host,
-                crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
+                crate::AdmissionHost::UIKit
+                    | crate::AdmissionHost::AppKit
+                    | crate::AdmissionHost::AndroidCanvas
             ) =>
         {
             None

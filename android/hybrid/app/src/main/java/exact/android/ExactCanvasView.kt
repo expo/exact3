@@ -85,10 +85,6 @@ class ExactCanvasView(
     private var downTargetId: Int = 0
     private var downTargetGen: Int = 0
     private var downTargetRev: Long = 0L
-    private var downTargetLeftPx: Float = 0f
-    private var downTargetTopPx: Float = 0f
-    private var downTargetRightPx: Float = 0f
-    private var downTargetBottomPx: Float = 0f
     private var downX: Float = 0f
     private var downY: Float = 0f
     private var lastX: Float = 0f
@@ -1052,10 +1048,6 @@ class ExactCanvasView(
                 downTargetId = hits.pressableId
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
-                downTargetLeftPx = hits.pressableX * density
-                downTargetTopPx = hits.pressableY * density
-                downTargetRightPx = (hits.pressableX + hits.pressableW) * density
-                downTargetBottomPx = (hits.pressableY + hits.pressableH) * density
                 activeScrollId = hits.scrollId
                 downHit = hits
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 && hits.gestureChain().isEmpty()) {
@@ -1073,14 +1065,15 @@ class ExactCanvasView(
                     rippleCorners[2] = pressed.radiusBR * density
                     rippleCorners[3] = pressed.radiusBL * density
                     ripple.press(
-                        event.x,
-                        event.y,
-                        downTargetLeftPx,
-                        downTargetTopPx,
+                        hits.pressableTouchX * density,
+                        hits.pressableTouchY * density,
+                        hits.pressableX * density,
+                        hits.pressableY * density,
                         hits.pressableW * density,
                         hits.pressableH * density,
                         rippleCorners,
                         primitives.contentColour(scene, pressed, ink()),
+                        transform = gestures.transformFor(downTargetId),
                         inScroller = activeScrollId != 0,
                     )
                 }
@@ -1122,17 +1115,6 @@ class ExactCanvasView(
                         activeScrollAxis = lock.axis
                     }
                     dragging = true
-                    cancelActivePress()
-                } else if (downTargetId != 0 && !isPointInsideTargetWithSlop(
-                        event.x,
-                        event.y,
-                        downTargetLeftPx,
-                        downTargetTopPx,
-                        downTargetRightPx,
-                        downTargetBottomPx,
-                        touchSlop.toFloat(),
-                    )
-                ) {
                     cancelActivePress()
                 }
                 if (dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE) {
@@ -1234,10 +1216,6 @@ class ExactCanvasView(
                         downY = downY,
                         upX = event.x,
                         upY = event.y,
-                        targetLeftPx = downTargetLeftPx,
-                        targetTopPx = downTargetTopPx,
-                        targetRightPx = downTargetRightPx,
-                        targetBottomPx = downTargetBottomPx,
                         touchSlopPx = touchSlop.toFloat(),
                     )
                 ) {
@@ -1360,19 +1338,6 @@ class ExactCanvasView(
             return y < quietLo || y > quietHi
         }
 
-        fun isPointInsideTargetWithSlop(
-            xPx: Float,
-            yPx: Float,
-            leftPx: Float,
-            topPx: Float,
-            rightPx: Float,
-            bottomPx: Float,
-            slopPx: Float,
-        ): Boolean = xPx >= leftPx - slopPx &&
-            xPx <= rightPx + slopPx &&
-            yPx >= topPx - slopPx &&
-            yPx <= bottomPx + slopPx
-
         /** Walks ancestors up to [rootOverride] (if set) so covered routes and hidden dialog roots end the wave. */
         fun isRippleTargetLive(
             scene: SceneState,
@@ -1412,17 +1377,11 @@ class ExactCanvasView(
             downY: Float,
             upX: Float,
             upY: Float,
-            targetLeftPx: Float,
-            targetTopPx: Float,
-            targetRightPx: Float,
-            targetBottomPx: Float,
             touchSlopPx: Float,
         ): Boolean {
             if (dragging || downTargetId == 0) return false
+            // The down point passed the transformed hit test. Motion within slop stays a tap.
             if (exceededTouchSlop(abs(upX - downX), abs(upY - downY), touchSlopPx)) return false
-            if (!isPointInsideTargetWithSlop(upX, upY, targetLeftPx, targetTopPx, targetRightPx, targetBottomPx, touchSlopPx)) {
-                return false
-            }
             val live = scene.nodes[downTargetId] ?: return false
             return !live.inert && !live.isDisabled && !live.isPointerNone && live.isPressable && live.generation == downTargetGen
         }

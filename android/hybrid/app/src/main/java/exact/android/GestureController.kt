@@ -211,8 +211,16 @@ class GestureController(
     fun hasGestures(): Boolean = registrations.isNotEmpty() || hasReorderLists() || reorderActive || liftedActive
 
     fun transformFor(nodeId: Int): TransformState? {
-        if (transforms.isEmpty() && scales.isEmpty() && reorderSiblingOffsets.isEmpty()) return null
+        if (transforms.isEmpty() && scales.isEmpty() && reorderSiblingOffsets.isEmpty()) {
+            return scene.transforms.visual(nodeId, null)
+        }
         val direct = registrations[nodeId]?.kind == 0
+        val sample = dynamicTransform(nodeId, direct)
+        // A direct gesture already observes the authored angle through the engine.
+        return if (direct && sample != null) sample else scene.transforms.visual(nodeId, sample)
+    }
+
+    private fun dynamicTransform(nodeId: Int, direct: Boolean): TransformState? {
         val photo = photos[nodeId]
         val sheet = sheets[nodeId]
         val base = when {
@@ -433,8 +441,11 @@ class GestureController(
         for ((id, slot) in scales) {
             if (Native.gestureSampleTransform(handle, scaleKey(id), now, tmp6)) active = true
             slot.sample.readSample(tmp6)
-            slot.sample.tx = slot.style.tx
-            slot.sample.ty = slot.style.ty
+            // The scene applies authored translation before the scale sample.
+            if (!scene.transforms.hasTransform(id)) {
+                slot.sample.tx = slot.style.tx
+                slot.sample.ty = slot.style.ty
+            }
         }
         return active
     }

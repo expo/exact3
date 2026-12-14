@@ -8,12 +8,25 @@ internal data class CanvasHitResult(
     var pressableGen: Int = 0,
     var pressableX: Float = 0f,
     var pressableY: Float = 0f,
+    var pressableTouchX: Float = 0f,
+    var pressableTouchY: Float = 0f,
     var pressableW: Float = 0f,
     var pressableH: Float = 0f,
     var scrollId: Int = 0,
     val scrollables: ArrayList<Int> = ArrayList(4),
     val gestures: ArrayList<Int> = ArrayList(4),
 ) {
+    fun press(node: SceneNode, sx: Float, sy: Float, nx: Float, ny: Float, height: Float) {
+        pressableId = node.id
+        pressableGen = node.generation
+        pressableX = sx
+        pressableY = sy
+        pressableTouchX = sx + nx
+        pressableTouchY = sy + ny
+        pressableW = node.width
+        pressableH = height
+    }
+
     private var axes = 3
     private data class Candidate(val id: Int, val generation: Int, val axes: Int)
     private val candidates = ArrayList<Candidate>(2)
@@ -157,12 +170,7 @@ private fun hitTestNode(
             if (!node.inert) {
                 out.include(node)
                 if (inside && out.pressableId == 0 && node.isPressable && !node.isDisabled && !node.isPointerNone) {
-                    out.pressableId = node.id
-                    out.pressableGen = node.generation
-                    out.pressableX = sx
-                    out.pressableY = sy
-                    out.pressableW = node.width
-                    out.pressableH = effH
+                    out.press(node, sx, sy, nx, ny, effH)
                 }
             }
             return true
@@ -173,12 +181,7 @@ private fun hitTestNode(
         node.bgColor == 0 && (!node.isPressable || node.isDisabled) && (node.motion?.touch ?: 0) == 0) return false
     out.include(node)
     if (node.isPressable && !node.isDisabled && !node.isPointerNone && out.pressableId == 0) {
-        out.pressableId = node.id
-        out.pressableGen = node.generation
-        out.pressableX = sx
-        out.pressableY = sy
-        out.pressableW = node.width
-        out.pressableH = effH
+        out.press(node, sx, sy, nx, ny, effH)
         return true
     }
     return true
