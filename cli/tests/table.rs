@@ -127,6 +127,49 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
 }
 
 #[test]
+fn android_motion_requires_a_leaf_after_mounting() {
+    let source = br#"component App:
+  state shown = true
+  view:
+    column:
+      view rotate="30deg" -exact-layout-transition="200ms ease"
+      view rotate="30deg" -exact-layout-transition="200ms ease":
+        if shown:
+          input aria-label="Conditional field"
+      view rotate="30deg" -exact-layout-transition="200ms ease":
+        for label in ["Repeated field"] key=label:
+          input aria-label=label
+      view rotate="30deg" -exact-layout-transition="200ms ease":
+        Editor()
+      Shell():
+        if shown:
+          input aria-label="Slotted field"
+      view rotate="0deg" -exact-layout-transition="none":
+        Editor()
+component Shell:
+  slot
+  view:
+    view rotate="30deg" -exact-layout-transition="200ms ease":
+      children
+component Editor:
+  view:
+    input aria-label="Component field"
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    for key in [
+        "value.style.rotate",
+        "value.style.rotate_axis",
+        "value.style.layout_transition",
+    ] {
+        assert_eq!(
+            finding_sites(&out, key),
+            [6, 9, 12, 22].map(|line| ("app.contract", line)),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let app = br#"component App:
   state x = 0

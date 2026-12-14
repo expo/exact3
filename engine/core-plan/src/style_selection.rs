@@ -341,13 +341,7 @@ pub(super) fn centered_caption<'a>(
     let button = NodesId(button as u32);
     let text = NodesId(text as u32);
     let caption = p.node(text);
-    let inserts = |parent| parent == Some(button) || parent == Some(text);
-    if caption.parent != Some(button)
-        || caption.node_type != NodeType::Text as u8
-        || p.regions.iter().any(|r| inserts(r.parent))
-        || p.component_uses.iter().any(|u| inserts(u.parent))
-        || p.component_slots.iter().any(|s| inserts(s.parent))
-    {
+    if caption.parent != Some(button) || caption.node_type != NodeType::Text as u8 {
         return false;
     }
     let mut aligned = false;
