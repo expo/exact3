@@ -2719,6 +2719,7 @@ grow = [
   [6, "Preserve planar angles through Android paint, hit testing and press feedback (LLP 1258.003)."],
   [6, "Carry both control points of a cubic scale transition to Android motion (LLP 1215.005.001)."],
   [44, "Borrow Android text on measurement hits and retain recent labels in the bounded session table (LLP 1172.001 E13)."],
+  [294, "Sample committed layout boxes for painting, touch and accessibility in apps that select Android layout motion (LLP 1172.012 E4)."],
 ]
 
 [[piece]]

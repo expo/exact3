@@ -383,7 +383,7 @@ object AndroidHybridRegressionTest {
         requireThrows("bad pan") { apply(3, touch = 7) }
         requireThrows("bad scale") { apply(3, scale = Float.NaN) }
         apply(3, bezier = listOf(0.25f, -1f, 0.75f, 2f))
-        check(handle.motion?.curve == 6)
+        check(handle.motion?.timing?.curve == 6)
         requireThrows("cubic x out of range") { apply(3, bezier = listOf(-1f, 0f, 1f, 0f)) }
         requireThrows("nonfinite cubic y") { apply(3, bezier = listOf(0f, 0f, 1f, Float.NaN)) }
         apply(3, 24, 1)
@@ -432,6 +432,22 @@ object AndroidHybridRegressionTest {
         check(outer().pressableId == 2)
         clip.clipEnabled = true
         check(outer().pressableId == 0)
+
+        clip.clipEnabled = false
+        photo.layoutSample = doubleArrayOf(20.0, 5.0, 40.0, 20.0)
+        fun shownHit(x: Float) = hitTestScene(scene, clip.id, { null }, x, 12f).pressableId
+        check(shownHit(30f) == photo.id && shownHit(90f) == 0)
+        check(photo.x == 0f && photo.width == 230f)
+        val timed = CanvasTiming(4, 1f, 0f, 0f, 0f, 0f, 0f)
+        val updates = ArrayList<CanvasTiming?>()
+        timed.updateLayout(true, false, true, updates::add)
+        timed.updateLayout(false, true, true, updates::add)
+        timed.copy(duration = 0f).updateLayout(false, true, true, updates::add)
+        timed.updateLayout(false, true, false, updates::add)
+        timed.updateLayout(false, false, false, updates::add)
+        check(updates == listOf(timed, null, null))
+        photo.layoutSample = null
+        check(shownHit(90f) == photo.id)
     }
 
     private fun testReparentedGesture() {

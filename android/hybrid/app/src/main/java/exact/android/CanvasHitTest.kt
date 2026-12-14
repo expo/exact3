@@ -23,7 +23,7 @@ internal data class CanvasHitResult(
         pressableY = sy
         pressableTouchX = sx + nx
         pressableTouchY = sy + ny
-        pressableW = node.width
+        pressableW = node.shownWidth
         pressableH = height
     }
 
@@ -84,8 +84,8 @@ internal fun hitTestScene(
         val root = scene.nodes[renderRootOverride]
         if (root != null) {
             val colX = scene.columnOf(renderRootOverride)?.colX ?: 0f
-            val offX = root.x + colX + scene.transforms.dx(root)
-            val offY = root.y + scene.transforms.dy(root)
+            val offX = root.shownX + colX + scene.transforms.dx(root)
+            val offY = root.shownY + scene.transforms.dy(root)
             hitTestNode(
                 scene,
                 transformFor,
@@ -123,17 +123,17 @@ private fun hitTestNode(
     if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f) return false
     if (node.inert && !hasActiveModal) return false
     val gt = transformFor(node.id)
-    val effH = gt.heightOr(node.height)
+    val effH = gt.heightOr(node.shownHeight)
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
     val nx: Float
     val ny: Float
     val sx: Float
     val sy: Float
-    val dxNode = node.x + scene.transforms.dx(node)
-    val dyNode = node.y + scene.transforms.dy(node)
+    val dxNode = node.shownX + scene.transforms.dx(node)
+    val dyNode = node.shownY + scene.transforms.dy(node)
     if (gt != null && gt.hasNonIdentity()) {
-        val cx = node.width * 0.5f
+        val cx = node.shownWidth * 0.5f
         val cy = effH * 0.5f
         val dx = localX - (dxNode + colX + gt.tx + cx)
         val dy = localY - (dyNode + gt.ty + cy)
@@ -152,7 +152,7 @@ private fun hitTestNode(
         sy = screenOffsetY + dyNode
     }
     if (effH <= 0f) return false
-    val inside = nx >= 0f && ny >= 0f && nx <= node.width && ny <= effH
+    val inside = nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH
     if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false
     if (column != null && nx > column.colW) return false
 

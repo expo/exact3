@@ -17,6 +17,9 @@
     public static native <methods>;
     public static <methods>;
 }
+-keep class exact.android.LayoutNative {
+    public static native <methods>;
+}
 -keep class exact.android.DialogNative {
     public static native <methods>;
     public static <methods>;

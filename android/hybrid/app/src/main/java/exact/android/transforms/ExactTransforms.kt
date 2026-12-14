@@ -32,13 +32,13 @@ internal class ExactTransforms {
 
     fun dx(node: SceneNode): Float {
         val e = entries[node.id] ?: return 0f
-        val v = e.tx + node.width * e.txPct * 0.01f
+        val v = e.tx + node.shownWidth * e.txPct * 0.01f
         return if (v.isFinite()) v else 0f
     }
 
     fun dy(node: SceneNode): Float {
         val e = entries[node.id] ?: return 0f
-        val v = e.ty + node.height * e.tyPct * 0.01f
+        val v = e.ty + node.shownHeight * e.tyPct * 0.01f
         return if (v.isFinite()) v else 0f
     }
 

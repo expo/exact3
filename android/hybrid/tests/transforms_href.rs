@@ -438,7 +438,7 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     assert!(build_sh.contains("Java_exact_android_HrefNative_*;"));
     assert!(build_sh.contains("proguard-hrefs.pro"));
     assert!(canvas_kt.contains("scene.transforms.dx(child) + (cgt?.tx ?: 0f)"));
-    assert!(hit_kt.contains("val offX = root.x + colX + scene.transforms.dx(root)"));
+    assert!(hit_kt.contains("val offX = root.shownX + colX + scene.transforms.dx(root)"));
     assert!(video_kt.contains("+ scene.transforms.dx(child)"));
     assert!(build_sh.contains("--has-transforms"));
     assert!(build_sh.contains("--has-hrefs"));

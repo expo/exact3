@@ -63,6 +63,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
   'cfg(exact_transforms)',
+  'cfg(exact_layout_motion)',
   'cfg(exact_android_canvas)',
   'cfg(exact_hrefs)',
   'cfg(exact_back_fence)',

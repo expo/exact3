@@ -217,6 +217,49 @@ pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
             || (selects(binding) && Presentation::default().style(plan, binding).is_some()))
 }
 
+fn layout_policy(plan: &Plan, binding: &BindingsRow) -> Option<Presentation> {
+    if binding.kind != BindingKind::Style || binding.id != StyleId::LayoutTransition as u16 {
+        return None;
+    }
+    let mut policy = Presentation::default();
+    policy.style(plan, binding)?;
+    Some(policy)
+}
+
+/// A layout declaration that can move a box selects the Android presenter.
+pub fn uses_layout_motion(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| layout_policy(plan, &b).is_some_and(|p| p.transitions & 16 != 0))
+}
+
+pub(crate) fn android_motion_refusal(
+    plan: &Plan,
+    b: &BindingsRow,
+    painted_leaf: bool,
+) -> Option<&'static str> {
+    if b.kind != BindingKind::Style {
+        return None;
+    }
+    let style = StyleId::from_bit(b.id.into())?;
+    match style {
+        StyleId::LayoutTransition => layout_policy(plan, b)
+            .is_none_or(|p| !painted_leaf && p.transitions & 16 != 0)
+            .then_some("value.style.layout_transition"),
+        StyleId::Rotate | StyleId::RotateAxis => {
+            if planar_rotation(plan, b).is_some_and(|angle| angle % 360. == 0. || painted_leaf) {
+                return None;
+            }
+            Some(if style == StyleId::Rotate {
+                "value.style.rotate"
+            } else {
+                "value.style.rotate_axis"
+            })
+        }
+        _ => None,
+    }
+}
+
 /// AppKit plays layout, scale, opacity, translation and background color on native layers.
 pub(crate) fn appkit_transition(plan: &Plan, binding: &BindingsRow) -> bool {
     let mut policy = Presentation::default();

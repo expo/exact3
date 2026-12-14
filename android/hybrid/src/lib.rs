@@ -31,6 +31,8 @@ pub mod http;
 #[cfg(target_os = "android")]
 mod jni;
 mod jni_measure;
+#[cfg(any(test, exact_layout_motion))]
+mod layout_motion;
 #[cfg(exact_native)]
 mod material;
 mod measure;

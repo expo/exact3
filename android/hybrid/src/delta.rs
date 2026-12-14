@@ -1364,18 +1364,35 @@ fn encode_motion(
         for value in [t.map_or(0.0, |t| t.tx), t.map_or(0.0, |t| t.ty), scale] {
             push_f32(buf, value);
         }
-        push_u32(buf, u32::from(timing.is_some()));
-        push_u32(buf, curve.curve);
-        push_f32(buf, curve.duration);
-        push_f32(buf, curve.delay);
-        if curve.curve == 6 {
-            for value in [curve.x1, curve.y1, curve.x2, curve.y2] {
-                push_f32(buf, value);
-            }
-        } else {
-            for value in [curve.stiffness, curve.damping, curve.mass] {
-                push_f32(buf, value);
-            }
+        #[cfg(exact_layout_motion)]
+        let layout = t
+            .filter(|t| t.transitions & 16 != 0)
+            .map(|t| t.layout_timing);
+        #[cfg(not(exact_layout_motion))]
+        let layout: Option<exact_scene::TransitionTiming> = None;
+        push_u32(
+            buf,
+            u32::from(timing.is_some()) | (u32::from(layout.is_some()) << 1),
+        );
+        encode_timing(buf, curve);
+        if let Some(curve) = layout {
+            encode_timing(buf, curve);
+        }
+    }
+}
+
+#[cfg(exact_native)]
+fn encode_timing(buf: &mut Vec<u8>, curve: exact_scene::TransitionTiming) {
+    push_u32(buf, curve.curve);
+    push_f32(buf, curve.duration);
+    push_f32(buf, curve.delay);
+    if curve.curve == 6 {
+        for value in [curve.x1, curve.y1, curve.x2, curve.y2] {
+            push_f32(buf, value);
+        }
+    } else {
+        for value in [curve.stiffness, curve.damping, curve.mass] {
+            push_f32(buf, value);
         }
     }
 }

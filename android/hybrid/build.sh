@@ -217,10 +217,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
-    --has-images --has-clock --has-app-sources --has-video --has-transforms --has-hrefs --has-vectors --has-fonts \
+    --has-images --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion --has-hrefs --has-vectors --has-fonts \
     --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs \
     "$stage/assets/app.plan" > "$stage/plan-flags"
-read -r has_images has_clock has_ibc has_video has_transforms has_hrefs has_vectors has_fonts \
+read -r has_images has_clock has_ibc has_video has_transforms has_layout_motion has_hrefs has_vectors has_fonts \
     has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs < "$stage/plan-flags"
 rm -f "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
 if [ "$has_ibc" = "1" ]; then
@@ -284,6 +284,9 @@ if [ "$has_colour_roles" = "1" ]; then
 else
     rustflags="--cfg exact_no_scene_colours $rustflags"
 fi
+if [ "$has_layout_motion" = "1" ]; then
+    rustflags="--cfg exact_layout_motion $rustflags"
+fi
 if [ "$has_transforms" = "1" ]; then
     rustflags="--cfg exact_transforms $rustflags"
 fi
@@ -316,6 +319,9 @@ jni_map_file="$root/target/android/jni.map"
 if [ "$has_dialogs" = "1" ]; then
     jni_map_file="$root/target/android/jni-dialogs.map"
 fi
+if [ "$has_layout_motion" = "1" ]; then
+    jni_map_file="${jni_map_file%.map}-layout.map"
+fi
 if [ "$has_ibc" = "1" ]; then
     jni_map_file="${jni_map_file%.map}-ibc.map"
 fi
@@ -329,6 +335,9 @@ fi
     echo "{"
     echo "  global:"
     echo "    Java_exact_android_Native_*;"
+    if [ "$has_layout_motion" = "1" ]; then
+        echo "    Java_exact_android_LayoutNative_*;"
+    fi
     if [ "$has_dialogs" = "1" ]; then
         echo "    Java_exact_android_DialogNative_*;"
     fi
@@ -525,6 +534,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_colour_roles" = "1" ] && [ "$base" = "ExactDynamicPaletteStub.kt" ]; then
         continue
     fi
+    if [ "$has_layout_motion" = "1" ] && [ "$base" = "LayoutMotionStub.kt" ]; then
+        continue
+    fi
     if [ "$has_transforms" = "1" ] && [ "$base" = "ExactTransformsStub.kt" ]; then
         continue
     fi
@@ -556,6 +568,9 @@ if [ "$has_video" = "1" ]; then
 fi
 if [ "$has_ibc" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+fi
+if [ "$has_layout_motion" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/layout/LayoutMotion.kt"
 fi
 if [ "$has_transforms" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/transforms/ExactTransforms.kt"

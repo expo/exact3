@@ -101,7 +101,12 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             None
         }
         "style.transition" if !uikit && !appkit => Some(Metadata),
-        "style.layout_transition" | "style.background_image" if !uikit && !appkit => None,
+        "style.layout_transition"
+            if !uikit && !appkit && host != crate::AdmissionHost::AndroidCanvas =>
+        {
+            None
+        }
+        "style.background_image" if !uikit && !appkit => None,
         _ => lookup(key),
     }
 }

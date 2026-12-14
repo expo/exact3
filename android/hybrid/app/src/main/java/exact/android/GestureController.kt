@@ -384,7 +384,7 @@ class GestureController(
             val m = node.motion ?: continue
             val old = scales[id]
             if (old?.style == m) continue
-            val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.curve >= 0) 1f else null
+            val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f else null
             start?.let { setScale(scaleKey(id), it, null, now) }
             setScale(scaleKey(id), m.scale, m, now)
             scales[id] = ScaleSlot(node.generation, m, old?.sample ?: TransformState())
@@ -401,9 +401,10 @@ class GestureController(
 
     private fun setScale(key: Long, scale: Float, m: CanvasMotion?, now: Double) {
         val animate = Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
-        check(Native.gestureSetScale(handle, key, scale.toDouble(), if (animate) m?.curve ?: -1 else -1,
-            m?.duration?.toDouble() ?: 0.0, m?.delay?.toDouble() ?: 0.0, m?.p1?.toDouble() ?: 0.0,
-            m?.p2?.toDouble() ?: 0.0, m?.p3?.toDouble() ?: 0.0, m?.p4?.toDouble() ?: 0.0, now))
+        val timing = m?.timing?.takeIf { animate }
+        check(Native.gestureSetScale(handle, key, scale.toDouble(), timing?.curve ?: -1,
+            timing?.duration?.toDouble() ?: 0.0, timing?.delay?.toDouble() ?: 0.0, timing?.p1?.toDouble() ?: 0.0,
+            timing?.p2?.toDouble() ?: 0.0, timing?.p3?.toDouble() ?: 0.0, timing?.p4?.toDouble() ?: 0.0, now))
     }
 
     private fun syncTarget(id: Int, binding: MotionBinding, now: Double) {

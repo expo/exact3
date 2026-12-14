@@ -293,6 +293,10 @@ internal class ExactDialogHost(
         onSurfaceActivityChanged()
     }
 
+    fun layoutFrame() {
+        for (held in presented.values) held.sheetCanvas?.layoutFrame()
+    }
+
     fun invalidateCanvases() {
         for (held in presented.values) {
             held.sheetCanvas?.invalidate()

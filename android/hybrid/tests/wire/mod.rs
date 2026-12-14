@@ -236,9 +236,12 @@ impl Mirror {
             r.take(4);
             let count = r.u32() as usize;
             for _ in 0..count {
-                r.take(32);
-                let curve = r.u32();
-                r.take(if curve == 6 { 24 } else { 20 });
+                r.take(28);
+                let timing = r.u32();
+                for _ in 0..(1 + (timing >> 1)) {
+                    let curve = r.u32();
+                    r.take(if curve == 6 { 24 } else { 20 });
+                }
             }
         }
         let gestures = r.u32() as usize;

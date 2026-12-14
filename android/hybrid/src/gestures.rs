@@ -11,6 +11,43 @@ use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
+pub(crate) fn android_transition(
+    property: TransitionProperty,
+    curve: i32,
+    duration: f64,
+    delay: f64,
+    parameters: [f64; 4],
+) -> Option<Transition> {
+    use exact_motion::{Easing, SpringConfig};
+    let timing = match curve {
+        -1 | 0 => TimingFunction::Easing(Easing::Linear),
+        1 => TimingFunction::Easing(Easing::Ease),
+        2 => TimingFunction::Easing(Easing::EaseIn),
+        3 => TimingFunction::Easing(Easing::EaseOut),
+        4 => TimingFunction::Easing(Easing::EaseInOut),
+        5 => TimingFunction::Spring(SpringConfig {
+            stiffness: parameters[0],
+            damping: parameters[1],
+            mass: parameters[2],
+        }),
+        6 => {
+            let [x1, y1, x2, y2] = parameters;
+            TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
+        }
+        _ => return None,
+    };
+    Some(Transition {
+        property,
+        duration: if curve == 5 || curve < 0 {
+            0.0
+        } else {
+            duration
+        },
+        delay: if curve < 0 { 0.0 } else { delay },
+        timing,
+    })
+}
+
 /// Scroll arbitration bitmask constants shared with `GestureController.kt`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
 pub const SCROLL_REQUIRE_FAILURE: u32 = 1 << 1;
@@ -129,33 +166,14 @@ impl HybridGestureSession {
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
-        use exact_motion::{Easing, SpringConfig};
-        let timing = match curve {
-            -1 | 0 => TimingFunction::Easing(Easing::Linear),
-            1 => TimingFunction::Easing(Easing::Ease),
-            2 => TimingFunction::Easing(Easing::EaseIn),
-            3 => TimingFunction::Easing(Easing::EaseOut),
-            4 => TimingFunction::Easing(Easing::EaseInOut),
-            5 => TimingFunction::Spring(SpringConfig {
-                stiffness: parameters[0],
-                damping: parameters[1],
-                mass: parameters[2],
-            }),
-            6 => {
-                let [x1, y1, x2, y2] = parameters;
-                TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
-            }
-            _ => return false,
-        };
-        let transition = Transition {
-            property: TransitionProperty::Property(Property::Scale),
-            duration: if curve == 5 || curve < 0 {
-                0.0
-            } else {
-                duration
-            },
-            delay: if curve < 0 { 0.0 } else { delay },
-            timing,
+        let Some(transition) = android_transition(
+            TransitionProperty::Property(Property::Scale),
+            curve,
+            duration,
+            delay,
+            parameters,
+        ) else {
+            return false;
         };
         let ok = self.engine.advance(now.max(self.engine.now())).is_ok()
             && self

@@ -601,7 +601,7 @@ internal class CanvasAccessibility(
             val root = scene.nodes[onlyRoot]
             if (root != null && !scene.isEffectivelyAxHidden(onlyRoot)) {
                 val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
-                val shifted = Matrix().apply { preTranslate(-root.x - colX - scene.transforms.dx(root), -root.y - scene.transforms.dy(root)) }
+                val shifted = Matrix().apply { preTranslate(-root.shownX - colX - scene.transforms.dx(root), -root.shownY - scene.transforms.dy(root)) }
                 collectAx(root, shifted, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal, allowDialogRoot = true)
             }
         } else {
@@ -737,14 +737,14 @@ internal class CanvasAccessibility(
         val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
         if (effAlpha <= 0f) return
         val column = scene.columnOf(node.id)
-        val h = gt.heightOr(node.height)
+        val h = gt.heightOr(node.shownHeight)
         val nodeMatrix = Matrix(parentMatrix)
-        nodeMatrix.preTranslate(node.x + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f), node.y + scene.transforms.dy(node) + (gt?.ty ?: 0f))
+        nodeMatrix.preTranslate(node.shownX + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f), node.shownY + scene.transforms.dy(node) + (gt?.ty ?: 0f))
         if (gt != null) {
-            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, node.width * 0.5f, h * 0.5f)
-            if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, node.width * 0.5f, h * 0.5f)
+            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, node.shownWidth * 0.5f, h * 0.5f)
+            if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, node.shownWidth * 0.5f, h * 0.5f)
         }
-        val box = RectF(0f, 0f, node.width, h)
+        val box = RectF(0f, 0f, node.shownWidth, h)
         nodeMatrix.mapRect(box)
         val l = (box.left * density).roundToInt()
         val t = (box.top * density).roundToInt()
@@ -1259,8 +1259,8 @@ internal class CanvasAccessibility(
                     root,
                     xDp,
                     yDp,
-                    -root.x - colX - scene.transforms.dx(root),
-                    -root.y - scene.transforms.dy(root),
+                    -root.shownX - colX - scene.transforms.dx(root),
+                    -root.shownY - scene.transforms.dy(root),
                     0f,
                     0f,
                     viewW,
@@ -1320,10 +1320,10 @@ internal class CanvasAccessibility(
             val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
             if (effAlpha <= 0f) return HOST_VIEW_ID
             val column = scene.columnOf(node.id)
-            val h = gt.heightOr(node.height)
-            val l = originX + node.x + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f)
-            val t = originY + node.y + scene.transforms.dy(node) + (gt?.ty ?: 0f)
-            val r = l + node.width
+            val h = gt.heightOr(node.shownHeight)
+            val l = originX + node.shownX + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f)
+            val t = originY + node.shownY + scene.transforms.dy(node) + (gt?.ty ?: 0f)
+            val r = l + node.shownWidth
             val b = t + h
             var ownL = clipL
             var ownT = clipT

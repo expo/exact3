@@ -9,13 +9,27 @@ internal const val PHOTO_HANDLE = 24
 internal data class CanvasMotion(
     val kind: Int, val depth: Int, val touch: Int,
     val tx: Float, val ty: Float, val scale: Float,
-    val curve: Int, val duration: Float, val delay: Float,
-    // A spring carries stiffness, damping and mass. A cubic carries x1, y1, x2 and y2.
-    val p1: Float, val p2: Float, val p3: Float, val p4: Float,
+    val timing: CanvasTiming?,
 ) {
-    val hasScale get() = scale != 1f || curve >= 0
+    val hasScale get() = scale != 1f || timing != null
     val hasTransform get() = hasScale || tx != 0f || ty != 0f
     val empty get() = kind == 0 && touch == 0 && !hasTransform
+}
+
+internal data class CanvasTiming(val curve: Int, val duration: Float, val delay: Float,
+    val p1: Float, val p2: Float, val p3: Float, val p4: Float)
+
+internal fun ByteBuffer.readTiming(): CanvasTiming {
+    val curve = int
+    check(curve in 0..6 && remaining() >= if (curve == 6) 24 else 20) { "Invalid motion timing" }
+    val timing = CanvasTiming(curve, float, float, float, float, float, if (curve == 6) float else 0f)
+    with(timing) {
+        check(duration.isFinite() && duration >= 0 && delay.isFinite())
+        check(p1.isFinite() && p2.isFinite() && p3.isFinite() && p4.isFinite())
+        check(curve != 5 || (p1 > 0 && p2 >= 0 && p3 > 0 && delay >= 0))
+        check(curve != 6 || (p1 in 0f..1f && p3 in 0f..1f))
+    }
+    return timing
 }
 
 internal val SceneNode.hasGesture get() = gestureSpec.isNotEmpty() || motion?.kind == HEIGHT_HANDLE
@@ -39,16 +53,10 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val ty = buf.float
         val scale = buf.float
         val timed = buf.int
-        val curve = buf.int
-        check(tx.isFinite() && ty.isFinite() && scale.isFinite())
-        check(timed in 0..1 && curve in 0..6)
-        check(buf.remaining() >= if (curve == 6) 24 else 20) { "Truncated scale timing" }
-        val m = CanvasMotion(kind, depth, touch, tx, ty, scale, if (timed == 1) curve else -1,
-            buf.float, buf.float, buf.float, buf.float, buf.float, if (curve == 6) buf.float else 0f)
-        check(m.duration.isFinite() && m.duration >= 0 && m.delay.isFinite())
-        check(m.p1.isFinite() && m.p2.isFinite() && m.p3.isFinite() && m.p4.isFinite())
-        check(m.curve != 5 || (m.p1 > 0 && m.p2 >= 0 && m.p3 > 0 && m.delay >= 0))
-        check(m.curve != 6 || (m.p1 in 0f..1f && m.p3 in 0f..1f))
+        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && timed in 0..3)
+        val timing = buf.readTiming()
+        val m = CanvasMotion(kind, depth, touch, tx, ty, scale, timing.takeIf { timed and 1 != 0 })
+        layoutMotion.read(node, buf, timed and 2 != 0)
         val next = m.takeUnless { it.empty }
         if (next != node.motion) {
             node.motion = next

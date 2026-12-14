@@ -127,6 +127,7 @@ class SceneNode(var id: Int) {
     var parentId: Int = 0
     var x: Float = 0f
     var y: Float = 0f
+    internal var layoutSample: DoubleArray? = null
     var width: Float = 0f
     var height: Float = 0f
 
@@ -248,6 +249,7 @@ class SceneNode(var id: Int) {
     val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
 
     fun reset(newId: Int) {
+        layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
         x = 0f; y = 0f; width = 0f; height = 0f
@@ -284,6 +286,7 @@ private class SavedScroll(
 )
 
 class SceneState {
+    internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     var revision: Long = 0L
     var generation: Int = 0
@@ -387,12 +390,15 @@ class SceneState {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
+        if (hardReset) layoutMotion.clear()
     }
 
     fun applyDelta(bytes: ByteArray) {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         revision = buf.long
-        generation = buf.int
+        val incomingGeneration = buf.int
+        if (generation != incomingGeneration) layoutMotion.clear()
+        generation = incomingGeneration
         val whole = buf.get().toInt() != 0
 
         val rootCount = buf.int
@@ -444,6 +450,7 @@ class SceneState {
             for (id in removedIds) {
                 val old = nodes.remove(id)
                 vectorRemoveHook?.invoke(id)
+                layoutMotion.remove(id)
                 if (transforms.removeNode(id)) gesturesChanged = true
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
@@ -737,6 +744,7 @@ class SceneState {
                     axTopologyChanged = true
                 }
             }
+            if (mask and MASK_GEOM != 0 && !isNew) layoutMotion.geometry(node, oldGen, oldParent, oldX, oldY, oldW, oldH)
             if (oldParent != node.parentId) parentsChanged = true
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
@@ -1081,6 +1089,7 @@ class SceneState {
         vectorTailHook?.invoke(buf) { nid -> markEnclosingRowDirty(nid) }
         if (transforms.applyTail(buf, this)) rebuildGestureAncestors()
         dialogTailHook?.invoke(buf)
+        if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
     }
 
@@ -1096,6 +1105,7 @@ class SceneState {
         gestureAncestors.clear()
         for (gid in gestureNodeIds) markAncestors(gid)
         transforms.forEachNodeId { markAncestors(it) }
+        layoutMotion.forEachNode { markAncestors(it) }
         for (id in motionIds) {
             val m = nodes[id]?.motion ?: continue
             if (m.hasTransform || m.kind != 0) markAncestors(id)
@@ -1245,7 +1255,7 @@ class SceneState {
                 val child = nodes[children[i]] ?: continue
                 if (child.isCovered || child.isDialogRoot || child.kind == KIND_FIELD || child.isEditable) continue
                 if (caption != null) {
-                    if (child.width != 0f || child.height != 0f || child.opacity <= 0f) continue
+                    if (child.shownWidth != 0f || child.shownHeight != 0f || child.opacity <= 0f) continue
                 } else {
                     if (child.inert || child.isAxHidden) continue
                     if (skipNestedLive && (child.isAxLive || child.isAxLiveOff)) continue
@@ -1336,7 +1346,7 @@ class SceneState {
             val rootNode = nodes[rootOverride] ?: return false
             if (chain[topIdx] != rootOverride) return false
             val rootColX = columnOf(rootOverride)?.colX ?: 0f
-            parentMatrix.preTranslate(-rootNode.x - rootColX - transforms.dx(rootNode), -rootNode.y - transforms.dy(rootNode))
+            parentMatrix.preTranslate(-rootNode.shownX - rootColX - transforms.dx(rootNode), -rootNode.shownY - transforms.dy(rootNode))
         }
         for (i in topIdx downTo 0) {
             val childId = chain[i]
@@ -1365,13 +1375,13 @@ class SceneState {
             }
             val cur = nodes[childId] ?: return false
             val gt = transformFor(childId)
-            val curH = gt.heightOr(cur.height)
+            val curH = gt.heightOr(cur.shownHeight)
             parentAlpha *= cur.opacity * (gt?.opacity ?: 1f)
             if (parentAlpha <= 0f) return false
-            parentMatrix.preTranslate(cur.x + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f), cur.y + transforms.dy(cur) + (gt?.ty ?: 0f))
+            parentMatrix.preTranslate(cur.shownX + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f), cur.shownY + transforms.dy(cur) + (gt?.ty ?: 0f))
             if (gt != null) {
-                if (gt.rotateDeg != 0f) parentMatrix.preRotate(gt.rotateDeg, cur.width * 0.5f, curH * 0.5f)
-                if (gt.scale != 1f) parentMatrix.preScale(gt.scale, gt.scale, cur.width * 0.5f, curH * 0.5f)
+                if (gt.rotateDeg != 0f) parentMatrix.preRotate(gt.rotateDeg, cur.shownWidth * 0.5f, curH * 0.5f)
+                if (gt.scale != 1f) parentMatrix.preScale(gt.scale, gt.scale, cur.shownWidth * 0.5f, curH * 0.5f)
             }
             if (cur.isScrollable && (cur.scrollX != 0f || cur.scrollY != 0f)) {
                 parentMatrix.preTranslate(-cur.scrollX, -cur.scrollY)
@@ -1428,8 +1438,8 @@ class SceneState {
         if (!solid && (n.children.isEmpty() || !canDescend)) return false
         val gt = transformFor(id)
         val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
-        val effH = gt.heightOr(n.height)
-        if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
+        val effH = gt.heightOr(n.shownHeight)
+        if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.shownWidth <= 0f || effH <= 0f) return false
         val column = columnOf(id)
         val nodeMatrix = if (depth < matrices.size) {
             matrices[depth]?.apply { set(parentMatrix) }
@@ -1437,19 +1447,19 @@ class SceneState {
         } else {
             Matrix(parentMatrix)
         }
-        nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + transforms.dx(n) + (gt?.tx ?: 0f), n.y + transforms.dy(n) + (gt?.ty ?: 0f))
+        nodeMatrix.preTranslate(n.shownX + (column?.colX ?: 0f) + transforms.dx(n) + (gt?.tx ?: 0f), n.shownY + transforms.dy(n) + (gt?.ty ?: 0f))
         if (gt != null) {
-            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.width * 0.5f, effH * 0.5f)
-            if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, n.width * 0.5f, effH * 0.5f)
+            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.shownWidth * 0.5f, effH * 0.5f)
+            if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, n.shownWidth * 0.5f, effH * 0.5f)
         }
         if (column != null &&
             !rectInsideLocalBox(nodeMatrix, 0f, 0f, column.colW, maxOf(effH, viewHeightDp), l, t, r, b, 0f)
         ) {
             return false
         }
-        if (solid && effAlpha >= OPAQUE_OPACITY_THRESHOLD && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
+        if (solid && effAlpha >= OPAQUE_OPACITY_THRESHOLD && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.shownWidth, effH, l, t, r, b, 1f)) return true
         if (!canDescend) return false
-        if (n.isScrollable && !rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 0f)) {
+        if (n.isScrollable && !rectInsideLocalBox(nodeMatrix, 0f, 0f, n.shownWidth, effH, l, t, r, b, 0f)) {
             return false
         }
         if (!n.isScrollable && n.clipEnabled &&

@@ -104,6 +104,11 @@ class ExactCanvasView(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
+    internal fun layoutFrame() {
+        invalidate()
+        ax.onVisibilityGeometryChanged()
+    }
+
     internal fun syncGesturesFromScene() {
         if (lastGesturesVersion != scene.gesturesVersion) {
             lastGesturesVersion = scene.gesturesVersion
@@ -576,7 +581,7 @@ class ExactCanvasView(
                 if (root != null) {
                     val save = canvas.save()
                     val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
-                    canvas.translate(-(root.x + colX + scene.transforms.dx(root)) * density, -(root.y + scene.transforms.dy(root)) * density)
+                    canvas.translate(-(root.shownX + colX + scene.transforms.dx(root)) * density, -(root.shownY + scene.transforms.dy(root)) * density)
                     drawNode(canvas, root, canCache = false, cacheDepth = 0, allowDialogRoot = true)
                     canvas.restoreToCount(save)
                 }
@@ -634,10 +639,10 @@ class ExactCanvasView(
             if (child.radiusTL > 0f || child.radiusTR > 0f || child.radiusBR > 0f || child.radiusBL > 0f) {
                 continue
             }
-            if (child.x <= 0.5f &&
-                child.y <= 0.5f &&
-                child.x + child.width >= node.width - 0.5f &&
-                child.y + child.height >= node.height - 0.5f
+            if (child.shownX <= 0.5f &&
+                child.shownY <= 0.5f &&
+                child.shownX + child.shownWidth >= node.shownWidth - 0.5f &&
+                child.shownY + child.shownHeight >= node.shownHeight - 0.5f
             ) {
                 return true
             }
@@ -670,10 +675,10 @@ class ExactCanvasView(
         val gt = gestures.transformFor(node.id)
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
-        val xPx = (node.x + scene.transforms.dx(node)) * density + colOffsetXPx
-        val yPx = (node.y + scene.transforms.dy(node)) * density
-        val wPx = node.width * density
-        val effHeightDp = gt.heightOr(node.height)
+        val xPx = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
+        val yPx = (node.shownY + scene.transforms.dy(node)) * density
+        val wPx = node.shownWidth * density
+        val effHeightDp = gt.heightOr(node.shownHeight)
         val hPx = effHeightDp * density
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty()) return
         val colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
@@ -865,7 +870,9 @@ class ExactCanvasView(
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
             } else {
-                val bmp = images.getOrFetch(node.imageUrl, ceil(wPx).toInt(), ceil(hPx).toInt(), node.objectFit)
+                val requestW = if (node.animatingLayout) node.width * density else wPx
+                val requestH = if (node.animatingLayout) node.height * density else hPx
+                val bmp = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), node.objectFit)
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }
@@ -877,12 +884,20 @@ class ExactCanvasView(
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
+            // Shape at the committed width once. Only the visible bounds change on a frame.
+            val textWidth = node.width * density
+            val clipped = node.animatingLayout
+            if (clipped) {
+                canvas.save()
+                canvas.clipRect(0f, 0f, wPx, hPx)
+            }
             if (!scene.tier2.draw(canvas, node, density, isDarkMode)) {
                 when {
-                    INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, wPx, ink())
-                    node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, wPx, ink())
+                    INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
+                    node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, textWidth, ink())
                 }
             }
+            if (clipped) canvas.restore()
         }
 
         if (node.isScrollable) {
@@ -892,7 +907,7 @@ class ExactCanvasView(
             val scrollY = node.scrollY
             canvas.translate(-(scrollX * density).roundToInt().toFloat(), -(scrollY * density).roundToInt().toFloat())
             val visLeft = scrollX - 64f
-            val visRight = scrollX + node.width + 64f
+            val visRight = scrollX + node.shownWidth + 64f
             val visTop = scrollY - 64f
             val visBottom = scrollY + hPx / density + 64f
             for (cid in node.children) {
@@ -901,18 +916,18 @@ class ExactCanvasView(
                 val cgt = gestures.transformFor(child.id)
                 val cdx = scene.transforms.dx(child) + (cgt?.tx ?: 0f)
                 val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
-                val ch = cgt.heightOr(child.height)
-                if (child.canCull(scene, cgt) && (child.x + cdx + child.width < visLeft ||
-                    child.x + cdx > visRight || child.y + cdy + ch < visTop || child.y + cdy > visBottom)) continue
+                val ch = cgt.heightOr(child.shownHeight)
+                if (child.canCull(scene, cgt) && (child.shownX + cdx + child.shownWidth < visLeft ||
+                    child.shownX + cdx > visRight || child.shownY + cdy + ch < visTop || child.shownY + cdy > visBottom)) continue
                 drawNode(
                     canvas,
                     child,
                     canCache = true,
                     cacheDepth = 0,
-                    clipLeftDp = visLeft - (child.x + cdx),
-                    clipRightDp = visRight - (child.x + cdx),
-                    clipTopDp = visTop - (child.y + cdy),
-                    clipBottomDp = visBottom - (child.y + cdy),
+                    clipLeftDp = visLeft - (child.shownX + cdx),
+                    clipRightDp = visRight - (child.shownX + cdx),
+                    clipTopDp = visTop - (child.shownY + cdy),
+                    clipBottomDp = visBottom - (child.shownY + cdy),
                     suppressVideoPunch = suppressVideoPunch,
                 )
             }
@@ -970,18 +985,18 @@ class ExactCanvasView(
                 val cgt = gestures.transformFor(child.id)
                 val cdx = scene.transforms.dx(child) + (cgt?.tx ?: 0f)
                 val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
-                val ch = cgt.heightOr(child.height)
-                if (child.canCull(scene, cgt) && ((cullX && (child.x + cdx + child.width < clipLeftDp || child.x + cdx > clipRightDp)) ||
-                    (cullY && (child.y + cdy + ch < clipTopDp || child.y + cdy > clipBottomDp)))) continue
+                val ch = cgt.heightOr(child.shownHeight)
+                if (child.canCull(scene, cgt) && ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
+                    (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))) continue
                 drawNode(
                     canvas,
                     child,
                     canCache = childrenCanCache,
                     cacheDepth = childCacheDepth,
-                    clipLeftDp = if (cullX) clipLeftDp - (child.x + cdx) else Float.NEGATIVE_INFINITY,
-                    clipRightDp = if (cullX) clipRightDp - (child.x + cdx) else Float.POSITIVE_INFINITY,
-                    clipTopDp = if (cullY) clipTopDp - (child.y + cdy) else Float.NEGATIVE_INFINITY,
-                    clipBottomDp = if (cullY) clipBottomDp - (child.y + cdy) else Float.POSITIVE_INFINITY,
+                    clipLeftDp = if (cullX) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,
+                    clipRightDp = if (cullX) clipRightDp - (child.shownX + cdx) else Float.POSITIVE_INFINITY,
+                    clipTopDp = if (cullY) clipTopDp - (child.shownY + cdy) else Float.NEGATIVE_INFINITY,
+                    clipBottomDp = if (cullY) clipBottomDp - (child.shownY + cdy) else Float.POSITIVE_INFINITY,
                     suppressVideoPunch = suppressVideoPunch,
                 )
             }
@@ -1445,11 +1460,11 @@ class ExactCanvasView(
             val direction = if (forward) 1f else -1f
             return when (accessibilityScrollAxis(node, forward, axis)) {
                 SCROLL_AXIS_Y -> {
-                    val page = (node.height * 0.8f).coerceAtLeast(1f)
+                    val page = (node.shownHeight * 0.8f).coerceAtLeast(1f)
                     ScrollStepResult(node.scrollX, (node.scrollY + direction * page).coerceIn(0f, node.maxScrollY))
                 }
                 SCROLL_AXIS_X -> {
-                    val page = (node.width * 0.8f).coerceAtLeast(1f)
+                    val page = (node.shownWidth * 0.8f).coerceAtLeast(1f)
                     ScrollStepResult((node.scrollX + direction * page).coerceIn(0f, node.maxScrollX), node.scrollY)
                 }
                 else -> null

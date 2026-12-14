@@ -10,6 +10,8 @@ use std::ptr;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;
 mod gestures;
+#[cfg(exact_layout_motion)]
+mod layout;
 mod raw;
 use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]

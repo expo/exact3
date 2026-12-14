@@ -114,6 +114,10 @@ fn from_plan(
     if exact_core_link::plan_uses_vectors(plan) {
         return Err("inline SVG requires --cfg exact_vectors on Android".into());
     }
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_layout_motion))))]
+    if exact_core_plan::presentation::uses_layout_motion(plan) {
+        return Err("Android layout transitions require the layout motion presenter".into());
+    }
     #[cfg(all(not(exact_core_product), not(all(exact_native, exact_transforms))))]
     if exact_core_link::plan_uses_android_transforms(plan) {
         return Err("Android transforms require --cfg exact_native --cfg exact_transforms".into());

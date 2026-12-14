@@ -294,6 +294,10 @@ class ExactActivity : Activity() {
                 if (::videoHost.isInitialized) videoHost.sync()
             },
         )
+        scene.layoutMotion.onFrame {
+            canvasView.layoutFrame()
+            if (::dialogHost.isInitialized) dialogHost.layoutFrame()
+        }
         canvasView.isDarkMode = darkMode
         canvasView.isAnnouncementSurfaceActive = {
             activityResumed && (!::dialogHost.isInitialized || !dialogHost.hasOpenDialog())
@@ -1280,6 +1284,7 @@ class ExactActivity : Activity() {
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
+        scene.layoutMotion.clear()
         deadlineWake.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
         if (::videoHost.isInitialized) videoHost.onDestroy()
