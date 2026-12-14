@@ -1366,14 +1366,16 @@ fn encode_motion(
         }
         push_u32(buf, u32::from(timing.is_some()));
         push_u32(buf, curve.curve);
-        for value in [
-            curve.duration,
-            curve.delay,
-            curve.stiffness,
-            curve.damping,
-            curve.mass,
-        ] {
-            push_f32(buf, value);
+        push_f32(buf, curve.duration);
+        push_f32(buf, curve.delay);
+        if curve.curve == 6 {
+            for value in [curve.x1, curve.y1, curve.x2, curve.y2] {
+                push_f32(buf, value);
+            }
+        } else {
+            for value in [curve.stiffness, curve.damping, curve.mass] {
+                push_f32(buf, value);
+            }
         }
     }
 }

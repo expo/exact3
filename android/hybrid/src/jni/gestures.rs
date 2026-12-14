@@ -479,9 +479,10 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureSetScale(
     curve: JInt,
     duration: JDouble,
     delay: JDouble,
-    stiffness: JDouble,
-    damping: JDouble,
-    mass: JDouble,
+    p1: JDouble,
+    p2: JDouble,
+    p3: JDouble,
+    p4: JDouble,
     now: JDouble,
 ) -> JBoolean {
     if handle == 0 {
@@ -494,9 +495,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureSetScale(
         curve,
         duration,
         delay,
-        stiffness,
-        damping,
-        mass,
+        [p1, p2, p3, p4],
         now,
     ) as JBoolean
 }

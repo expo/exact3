@@ -365,18 +365,27 @@ object AndroidHybridRegressionTest {
         val handle = node(3, 170f, 75f, 2)
         clip.children = intArrayOf(2)
         photo.children = intArrayOf(3)
-        fun apply(id: Int, kind: Int = 0, depth: Int = 0, touch: Int = 0, scale: Float = 1f) {
+        fun apply(id: Int, kind: Int = 0, depth: Int = 0, touch: Int = 0, scale: Float = 1f,
+                  bezier: List<Float>? = null) {
             val buf = ByteBuffer.allocate(160).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1).putInt(1).put(0.toByte()).put(ByteArray(16))
             buf.putInt(0x4e544f4d).putInt(1)
             buf.putInt(id).putInt(kind).putInt(depth).putInt(touch)
-            buf.putFloat(0f).putFloat(0f).putFloat(scale).put(ByteArray(28))
+            buf.putFloat(0f).putFloat(0f).putFloat(scale)
+            if (bezier == null) buf.put(ByteArray(28)) else {
+                buf.putInt(1).putInt(6).putFloat(1f).putFloat(0f)
+                for (value in bezier) buf.putFloat(value)
+            }
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.array().copyOf(buf.position()))
         }
         requireThrows("negative depth") { apply(3, 12, -1) }
         requireThrows("bad pan") { apply(3, touch = 7) }
         requireThrows("bad scale") { apply(3, scale = Float.NaN) }
+        apply(3, bezier = listOf(0.25f, -1f, 0.75f, 2f))
+        check(handle.motion?.curve == 6)
+        requireThrows("cubic x out of range") { apply(3, bezier = listOf(-1f, 0f, 1f, 0f)) }
+        requireThrows("nonfinite cubic y") { apply(3, bezier = listOf(0f, 0f, 1f, Float.NaN)) }
         apply(3, 24, 1)
         val route = checkNotNull(scene.motionBinding(handle, 0))
         check(route.target == photo.id)

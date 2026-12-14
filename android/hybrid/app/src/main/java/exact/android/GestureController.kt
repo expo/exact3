@@ -402,8 +402,8 @@ class GestureController(
     private fun setScale(key: Long, scale: Float, m: CanvasMotion?, now: Double) {
         val animate = Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
         check(Native.gestureSetScale(handle, key, scale.toDouble(), if (animate) m?.curve ?: -1 else -1,
-            m?.duration?.toDouble() ?: 0.0, m?.delay?.toDouble() ?: 0.0, m?.stiffness?.toDouble() ?: 0.0,
-            m?.damping?.toDouble() ?: 0.0, m?.mass?.toDouble() ?: 0.0, now))
+            m?.duration?.toDouble() ?: 0.0, m?.delay?.toDouble() ?: 0.0, m?.p1?.toDouble() ?: 0.0,
+            m?.p2?.toDouble() ?: 0.0, m?.p3?.toDouble() ?: 0.0, m?.p4?.toDouble() ?: 0.0, now))
     }
 
     private fun syncTarget(id: Int, binding: MotionBinding, now: Double) {

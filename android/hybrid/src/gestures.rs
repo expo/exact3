@@ -126,9 +126,7 @@ impl HybridGestureSession {
         curve: i32,
         duration: f64,
         delay: f64,
-        stiffness: f64,
-        damping: f64,
-        mass: f64,
+        parameters: [f64; 4],
         now: f64,
     ) -> bool {
         use exact_motion::{Easing, SpringConfig};
@@ -139,10 +137,14 @@ impl HybridGestureSession {
             3 => TimingFunction::Easing(Easing::EaseOut),
             4 => TimingFunction::Easing(Easing::EaseInOut),
             5 => TimingFunction::Spring(SpringConfig {
-                stiffness,
-                damping,
-                mass,
+                stiffness: parameters[0],
+                damping: parameters[1],
+                mass: parameters[2],
             }),
+            6 => {
+                let [x1, y1, x2, y2] = parameters;
+                TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
+            }
             _ => return false,
         };
         let transition = Transition {
@@ -793,7 +795,7 @@ mod tests {
     fn ordinary_scale_interrupts_without_a_recognizer() {
         let mut s = HybridGestureSession::new(8.0);
         let set = |s: &mut HybridGestureSession, value, curve, now| {
-            assert!(s.set_scale(4, value, curve, 0.15, 0., 0., 0., 0., now))
+            assert!(s.set_scale(4, value, curve, 0.15, 0., [0.; 4], now))
         };
         set(&mut s, 1., 1, 0.);
         set(&mut s, 1.25, 1, 0.01);
@@ -803,8 +805,11 @@ mod tests {
         assert!((s.sample_transform(4, 0.08).0[2] - mid[2]).abs() < 1e-5);
         let (end, active) = s.sample_transform(4, 1.);
         assert!(!active && end[2] == 1.);
-        set(&mut s, 1.25, -1, 1.);
-        assert_eq!(s.sample_transform(4, 1.).0[2], 1.25);
+        assert!(s.set_scale(4, 2., 6, 1., 0., [0.25, 0., 0.75, 0.], 1.));
+        let (cubic, active) = s.sample_transform(4, 1.5);
+        assert!(active && (cubic[2] - 1.125).abs() < 1e-5);
+        set(&mut s, 1.25, -1, 1.5);
+        assert_eq!(s.sample_transform(4, 1.5).0[2], 1.25);
         s.detach_node(4);
         assert_eq!(s.sample_transform(4, 1.).0[2], 1.);
     }
