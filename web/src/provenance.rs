@@ -1,6 +1,6 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
-use exact_diag::Range;
+use exact_diag::{Diagnostic, Range};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -122,18 +122,21 @@ fn source<'a>(map: &'a contract::SourceMap, file: &Path) -> Result<&'a str, Stri
         })
 }
 
-fn display<'a>(file: &'a Path, app: &Path) -> Result<std::borrow::Cow<'a, str>, String> {
-    Ok(if file.to_str().is_some_and(|s| s.starts_with("exact:")) {
-        file.to_string_lossy()
-    } else {
-        let path = file
-            .strip_prefix(app.parent().unwrap_or(app))
-            .map_err(|_| format!("Source {} lies outside the app tree", file.display()))?
-            .to_string_lossy();
-        #[cfg(windows)]
-        let path = path.replace(std::path::MAIN_SEPARATOR, "/").into();
-        path
-    })
+pub(crate) fn key(file: &Path) -> Cow<'_, str> {
+    let name = file.to_string_lossy();
+    if cfg!(windows) && name.contains(std::path::MAIN_SEPARATOR) {
+        return name.replace(std::path::MAIN_SEPARATOR, "/").into();
+    }
+    name
+}
+
+fn display<'a>(file: &'a Path, app: &Path) -> Result<Cow<'a, str>, String> {
+    if file.to_str().is_some_and(|s| s.starts_with("exact:")) {
+        return Ok(file.to_string_lossy());
+    }
+    file.strip_prefix(app.parent().unwrap_or(app))
+        .map(key)
+        .map_err(|_| format!("Source {} lies outside the app tree", file.display()))
 }
 
 /// Each projected document uses the same compiler snapshot for every node.
@@ -311,10 +314,7 @@ pub(crate) fn sites(
 }
 
 /// An input's name within the app directory, which holds every static input.
-pub(crate) fn input<'a>(
-    app: &Path,
-    path: &'a Path,
-) -> Result<&'a Path, Box<exact_diag::Diagnostic>> {
+pub(crate) fn input<'a>(app: &Path, path: &'a Path) -> Result<&'a Path, Box<Diagnostic>> {
     path.strip_prefix(app).map_err(|_| {
         crate::diagnostic::refusal(
             crate::diagnostic::INPUT,
@@ -328,7 +328,7 @@ pub(crate) fn input<'a>(
     })
 }
 
-pub(crate) fn read_input(path: &Path, name: &str) -> Result<Vec<u8>, Box<exact_diag::Diagnostic>> {
+pub(crate) fn read_input(path: &Path, name: &str) -> Result<Vec<u8>, Box<Diagnostic>> {
     std::fs::read(path).map_err(|e| {
         crate::diagnostic::refusal(
             crate::diagnostic::IO,

@@ -3,6 +3,15 @@
 use super::*;
 use crate::{build, regressions_tests::fixture};
 
+#[test]
+fn nested_inputs_use_their_publication_names() {
+    let nested = Path::new("assets").join("one.svg");
+    assert_eq!(key(&nested), "assets/one.svg");
+    assert_eq!(key(Path::new("app.contract")), "app.contract");
+    #[cfg(unix)]
+    assert_ne!(key(Path::new(r"assets\one.svg")), key(&nested));
+}
+
 /// A one-line declaration, one over three lines, and one nested with a child of its own.
 const SOURCE: &str = "component App\n  view\n    column testId=\"outer\"\n      text \"one\"\n      text \"three\"\n        testId=\"three\"\n        aria-label=\"Three lines\"\n      column\n        text \"inner\"\n";
 

@@ -89,7 +89,7 @@ impl Drawings {
                 })?;
             let served = module::check(&bytes, pages, &layout)
                 .map_err(|error| format!("Drawer {name}: {error}"))?;
-            inputs.insert(relative.to_string_lossy().into_owned(), bytes);
+            inputs.insert(crate::provenance::key(relative).into_owned(), bytes);
             modules.insert(name, served.bytes);
             drawings.insert(
                 name.to_owned(),

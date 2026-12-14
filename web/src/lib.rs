@@ -504,7 +504,7 @@ fn prepare_inner(
         {
             editable_inputs.insert(name);
         }
-        let name = name.to_string_lossy().into_owned();
+        let name = provenance::key(name).into_owned();
         if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
             let bytes = match compiled_text.get(path) {
                 Some(text) => text.as_bytes().to_vec(),
@@ -518,7 +518,7 @@ fn prepare_inner(
         if !compiled_text.contains_key(path.as_path()) {
             editable_inputs.remove(name);
         }
-        let name = name.to_string_lossy().into_owned();
+        let name = provenance::key(name).into_owned();
         if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
             let bytes = provenance::read_input(path, input.key())?;
             input.insert(bytes);
@@ -681,7 +681,7 @@ fn prepare_inner(
     motion::Motion::init(&app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(|why| refusal(INPUT, why, motion::WASM_FIX))?;
     media::Media::init(&mut plan, census);
-    editable_inputs.retain(|name| !external_inputs.contains_key(name.to_string_lossy().as_ref()));
+    editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
