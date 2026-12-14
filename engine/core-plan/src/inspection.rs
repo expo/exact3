@@ -921,6 +921,14 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped("layout.control-metrics".into(), 1);
         }
         for h in n.handlers.iter().map(|id| p.handler(id)) {
+            if h.event == exact_plan::EventKind::Drop
+                && !n.bindings.iter().map(|id| p.binding(id)).any(|b| {
+                    b.kind == BindingKind::Prop
+                        && catalog::name(catalog::PROPS, b.id) == Some("dropAccept")
+                })
+            {
+                mapped("handlers.drop-target".into(), 1);
+            }
             if h.event == exact_plan::EventKind::Submit
                 && lookup("handlers.event.submit").is_some()
                 && name != Some("NativeView")

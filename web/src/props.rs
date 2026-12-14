@@ -145,6 +145,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::Autocapitalize => Attribute("autocapitalize", Printer::String, Target::Input),
         P::Autocorrect => Attribute("autocorrect", Printer::String, Target::Input),
         P::Spellcheck => Attribute("spellcheck", Printer::String, Target::Input),
+        P::DropAccept | P::DropReject => NotYet("local drops require browser drag delivery"),
         P::Draggable | P::TransferText | P::TransferHtml | P::TransferType | P::TransferData =>
             NotYet("link transfers require browser drag delivery"),
         P::Springload =>

@@ -313,6 +313,7 @@ grow = [
   [9, "Resolve computed symbols through the plan icon table when publishing static and live SVGs."],
   [2, "Refuse link transfers until browser delivery is available (LLP 1263.003 D1)."],
   [1, "Refuse source actions without a browser transfer implementation (LLP 1263.003 D1)."],
+  [1, "Refuse local drop destinations without browser delivery (LLP 1263.003 D1)."],
 ]
 
 [[piece]]
@@ -576,6 +577,8 @@ grow = [
   [37, "Parse and validate normalized URL hosts for Apple EXLS launch-sidecar cleartext admission instead of textual prefixes (LLP 1240.002 D3)."],
   [117, "Merge 304 response policy headers, enforce disk budget across short sessions, saturate cache duration arithmetic, and compute SWR deadlines independently from Age in Apple ImageDiskCache."],
   [29, "Bound the worker text held for previews without evicting short labels (LLP 1250.001 D1)."],
+  [-4, "Remove the separate worker line break test for Mac labels (LLP 1250.001 D1)."],
+  [-10, "Delegate clamped Mac label metrics to the host in place of the worker line and frame switch (LLP 1250.001 D1)."],
   [3040, "Add Apple off-main CoreEngine worker (apple/inputs/worker.rs, apple/worker/CoreTextMeasure.swift), styled RowRaster with 100% pressable/PaintOrder/RTL admission, velocity-adaptive 1x motion rasterization, bucketed ImageIO thumbnail caching, SceneScroll focus pruning, and quiet-band/row-pairing fast paths (LLP 1250.000-1250.002)."],
   [243, "Handle object-fit none and scale-down intrinsic sizing in SceneVideoView, refuse Canvas+material early in standalone build, and add resident preflight tests."],
   [1, "Enable both Cargo 1.100+ cargo::context and legacy cargo::util::context debug targets in apple/tool resident Cargo config log filter."],
@@ -864,6 +867,7 @@ grow = [
   [17, "Decode a held link offer once for either Apple host (LLP 1263.003 D1)."],
   [56, "Order an overlapping control before an app-owned surface when UIKit hits the control (LLP 1172.015 and LLP 1245.000 S3)."],
   [63, "Route native link drag actions through the current session and generation (LLP 1263.003 D1)."],
+  [160, "Select local UIKit drop interactions and share Apple policy checks (LLP 1263.003 D1)."],
 ]
 
 [[piece]]
@@ -1267,6 +1271,7 @@ grow = [
   [33, "Compile touch-down cues and publish them for interactive UIKit nodes."],
   [32, "Carry a live draggable link offer in the native scene (LLP 1263.003 D1)."],
   [61, "Publish link drag listeners and deliver bound actions to the mounted source (LLP 1263.003 D1)."],
+  [102, "Recheck the live membership before dispatching a typed drop (LLP 1263.003 D1)."],
 ]
 
 [[piece]]
@@ -2700,6 +2705,9 @@ grow = [
   [16, "Compare and hash Mac labels by the UTF-8 bytes drawn by Core Text (LLP 1252 section 11)."],
   [2, "Test a one-line Mac title for overflow before shaping its full text (LLP 1252 section 11)."],
   [12, "Find native line breaks in Mac previews without spaces (LLP 1252 section 11)."],
+  [29, "Bound Mac preview layout and truncation at complete paragraphs (LLP 1252 section 11)."],
+  [16, "Keep explicit breaks and bound clipped Mac titles in both sessions (LLP 1252 section 11)."],
+  [31, "Share clamped Mac title width and visible glyph metrics between both session types (LLP 1252 section 11)."],
   [28, "Scan Mac labels for mandatory breaks in both measurement paths (LLP 1252 section 11)."],
   [73, "Size the Mac preview by width and reuse its layout for measurement (LLP 1252 section 11)."],
   [155, "Recheck AppKit spring destinations through control reuse (LLP 1263.003 D2)."],
@@ -2725,6 +2733,7 @@ grow = [
   [3, "Clear Mac row appearance and accessibility once and preserve default visibility during recycling (LLP 1252 D3)."],
   [129, "Lift the current AppKit link at the original window hit and retain the offer across navigation (LLP 1263.003 D1, LLP 1252 D3)."],
   [23, "Drive link drag actions from the AppKit tracking session (LLP 1263.003 D1)."],
+  [79, "Resolve typed drops through the AppKit window hit and spring links (LLP 1263.003 D1)."],
 ]
 
 [[piece]]

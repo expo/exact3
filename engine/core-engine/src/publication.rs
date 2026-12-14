@@ -1039,6 +1039,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         let flags = crate::submit::native_flags(self, site, &row.properties, flags);
         #[cfg(exact_native)]
+        crate::native::publish_drop(node, &row.properties, sides);
+        #[cfg(exact_native)]
         let (flags, implicit_role) = match row
             .properties
             .owned(StringProperty::Href)

@@ -547,7 +547,7 @@ class SceneBoxView: NSView {
     }
     guard !maskClipped, !pointerEventsNone, expandedHitBounds.contains(local),
       isPressable || listensHover || pointerTarget.hits || headerFace.pinned
-        || (listensContextMenu && appContextClick(self)), !isDisabled
+        || (listensContextMenu && appContextClick(self)) || isLocalDropHit(self), !isDisabled
     else { return nil }
     return self
   }

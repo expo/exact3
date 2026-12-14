@@ -64,6 +64,7 @@ fn canonical_type_expr(value: &Expr) -> Option<Expr> {
 
 pub(crate) fn check_link_interactions(
     tag: &str,
+    kind: NodeType,
     attrs: &[contract_syntax::Attr],
 ) -> Result<(), LowerError> {
     if let Some(a) = attrs.iter().find(|a| {
@@ -81,6 +82,39 @@ pub(crate) fn check_link_interactions(
                 "lower-attr-tag",
                 "use draggable and dataTransfer together on a link with an href",
                 a.span,
+            );
+        }
+    }
+    if let Some(first) = attrs
+        .iter()
+        .find(|a| matches!(a.name.as_str(), "dropAccept" | "dropReject"))
+    {
+        if !matches!(
+            kind,
+            NodeType::View | NodeType::Pressable | NodeType::ScrollView | NodeType::List
+        ) {
+            return err(
+                "lower-attr-tag",
+                "put dropAccept on a container, link, scroll view or list",
+                first.span,
+            );
+        }
+        let count = |name: &str| attrs.iter().filter(|a| a.name == name).count();
+        if count("drop") != 1 || count("dropAccept") != 1 || count("dropReject") > 1 {
+            return err(
+                "lower-attr-tag",
+                "use dropAccept with one drop handler and at most one dropReject list",
+                first.span,
+            );
+        }
+        let accept = attrs.iter().find(|a| a.name == "dropAccept").unwrap();
+        if !matches!(&accept.value, Expr::Str(t, _) if t.strip_prefix("x-exact/").is_some_and(|s|
+            !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))))
+        {
+            return err(
+                "lower-attr-value",
+                "use one literal local type such as x-exact/landmark",
+                accept.span,
             );
         }
     }

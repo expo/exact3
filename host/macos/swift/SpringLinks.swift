@@ -125,6 +125,20 @@ final class AppSceneControl: SceneControlView, NSSpringLoadingDestination {
     if activeSequence == info.draggingSequenceNumber { clearSpring() }
   }
 
+  // The spring destination registers its own dragged types and can receive
+  // the drop instead of the window beneath it.
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    draggingUpdated(sender)
+  }
+
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    enclosingSessionView()?.draggingUpdated(sender) ?? []
+  }
+
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    enclosingSessionView()?.performDragOperation(sender) ?? false
+  }
+
   override func draggingEnded(_ sender: NSDraggingInfo) {
     springLoadingExited(sender)
     super.draggingEnded(sender)

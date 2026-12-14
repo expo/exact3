@@ -330,6 +330,7 @@ admission! {
         ("handlers.event.contextmenu", Metadata),
         ("handlers.event.dragstart", Metadata),
         ("handlers.event.dragend", Metadata),
+        ("handlers.event.drop", Metadata),
         ("handlers.event.load", Metadata),
         ("handlers.event.message", Metadata),
         ("handlers.event.heightrelease", Metadata),

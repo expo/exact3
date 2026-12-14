@@ -875,7 +875,11 @@ struct StyleCornerClipMain {
     s.nodes[2] = ExactSceneNode(node: 2, flags: 0, frame: box.frame)
     s.clips[2] = ExactSceneClipRect(x: 0, y: 0, width: 120, height: 80)
     s.paints[2] = uniformPaint
+    // The applier styles a box before assigning its first frame.
+    let frame = box.frame
+    box.frame = .zero
     host.style(2)
+    box.frame = frame
 
     guard let boxMask = box.layer.mask as? CAShapeLayer, let boxPath = boxMask.path else {
       check(false, "rounded clipped SceneBox must install a CAShapeLayer clip mask")

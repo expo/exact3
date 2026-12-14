@@ -458,6 +458,29 @@ impl Lowerer<'_> {
                 let value = rewritten.as_ref().unwrap_or(&a.value);
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                if prop == PropId::DropReject {
+                    if !matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+                    {
+                        return err(
+                            "lower-attr-type",
+                            "dropReject takes a list of strings",
+                            a.span,
+                        );
+                    }
+                    // Each id owns its terminator so [] and [""] stay distinct.
+                    let end = asm.label();
+                    asm.each_item(exact_plan::Opcode::Map, end);
+                    let base = crate::next_local(&mut depth, a.span)?;
+                    crate::next_local(&mut depth, a.span)?;
+                    asm.load_local(base);
+                    asm.call(exact_plan::Stdlib::EncodeURIComponent);
+                    asm.str(self.b.str("\n"));
+                    asm.simple(exact_plan::Opcode::Concat);
+                    asm.place(end);
+                    asm.str(self.b.str(""));
+                    asm.call(exact_plan::Stdlib::Join);
+                    ty = Ty::String;
+                }
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
                 if prop == exact_kernel_style::PropId::MidiInputs
                     && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))

@@ -20,6 +20,7 @@ paths = [
     "apple/image-pipeline/ImagePixels.swift",
     "apple/image-pipeline/SymbolPaint.swift",
     "apple/swift/LinkOffer.swift",
+    "apple/swift/LocalDrop.swift",
     "apple/swift/Clock.c",
     "apple/tool/src/build/core_product.rs",
     "apple/tool/src/build/scene_headers.rs",

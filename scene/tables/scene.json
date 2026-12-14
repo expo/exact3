@@ -3673,6 +3673,35 @@
       }
     },
     {
+      "name": "DropTarget",
+      "rows": "drop_targets",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "type_end",
+          "u32"
+        ],
+        [
+          "payload",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
       "name": "PressCue",
       "rows": "press_cues",
       "feature": "native",
@@ -4553,8 +4582,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 84,
-  "admission_version": 85,
+  "native_version": 86,
+  "admission_version": 87,
   "field_traits": {
     "content": [
       [
@@ -4975,6 +5004,10 @@
     [
       "drag-end",
       31
+    ],
+    [
+      "local-drop",
+      32
     ]
   ],
   "native_field_events": [],
@@ -5145,8 +5178,8 @@
   },
   "vector_version": 147,
   "typography_vector_version": 148,
-  "native_vector_version": 169,
-  "admission_vector_version": 170,
+  "native_vector_version": 171,
+  "admission_vector_version": 172,
   "vector_kinds": [
     {
       "name": "Svg",

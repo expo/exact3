@@ -1425,8 +1425,12 @@ normal and nowrap text, a carriage return or CRLF between words
 becomes one space. Pre-line keeps the break and trims the spaces
 around it. Pre and pre-wrap keep spacing and convert line endings to
 LF. Return the original string when its UTF-8 bytes need no changes.
-The font fixture compares label text and dimensions with equivalent
-spaces and line breaks in direct and worker sessions.
+Measure pre and nowrap at intrinsic width. Clip each line at the
+available edge. Pre starts a new line only at an explicit break.
+Nowrap displays one line. Include clipping in the bitmap key so a
+change between pre-wrap and pre redraws identical text. The list font
+windows compare the second line with a standalone line after a long
+first line and check that switching back restores the wrapped pixels.
 
 After whitespace handling, compare and hash the exact UTF-8 bytes
 for label updates, row bitmaps and measured text (LLP 1250.001 D1).
@@ -1469,21 +1473,29 @@ has at least 128 UTF-16 units per budgeted line. Estimate 2.75 units
 per em of available width from the first font, rounding up to between
 64 and 512 units per line. A fixed allowance can run out of text in a
 wide reading pane. Skip the trial if each unit has at least an em of
-space. Cap the prefix at half the text and cut before the last space
-in the second half of that range. If there is no such space, ask the
+space. Cap the prefix at half the text. If the prefix contains at
+least three more line feeds than the clamp, stop at that many breaks.
+This leaves two context lines and evidence of overflow even when
+each paragraph fits on one line. Otherwise cut before the last space
+in the second half of the range. If there is no such space, ask the
 platform line break tokenizer for the start of the token at the limit.
 Accept only a break within the same half of the range. This allows
 Japanese, Chinese and Korean text without spaces to use a short trial.
 An unbroken word still requires the full string. The two list font
 tests compare the visible line ranges and advances with a full frame.
 
-The estimate decides only how much text to try. Keep the trial frame
-only if two complete lines beyond the clamp fit before the cut and
-the framed text contains a letter without right-to-left runs, direction
-controls or paragraph breaks.
-Otherwise use the full string. The mail test checks the shaped range for
-medium and long previews, wide labels, unbroken words, neutral prefixes
-and right-to-left paragraphs.
+The estimate decides only how much text to try. For wrapped text keep
+the trial frame only if two complete lines beyond the clamp fit before
+the cut.
+A line feed or paragraph separator ends the paragraph and fixes its
+direction. If the last visible paragraph continues beyond the frame,
+check its direction independently of earlier paragraphs. Require a letter
+and no right-to-left runs, direction controls or line breaks in that
+portion. A Unicode line separator does not end the paragraph. Use the
+full string when the direction is uncertain. The mail test checks the
+shaped range for medium and long previews, wide labels, unbroken words,
+neutral prefixes and right-to-left paragraphs. Both list font windows
+compare the visible lines and their positions with a full frame.
 
 For a single run with zero spacing, a finite offer of at least one
 point and a positive clamp, both Mac measurement paths can use a
@@ -1501,13 +1513,36 @@ twice the offer after subtracting trailing whitespace on each line,
 reuse that frame for the visible metrics. Otherwise check the fit
 as for a one-line title.
 
+For a clipped single line aligned left or naturally, the same proof
+of overflow and stable left-to-right direction allows drawing the
+prefix. Keep the full width for centered and right-aligned lines.
+For a one-line ellipsis, use wrapped lines to bound the tail supplied
+to AppKit. Only the first line is visible.
+
+Direct and worker sessions share Core Text measurement for nonempty
+single runs. A wrapping label clamped to one line without mandatory
+breaks keeps its intrinsic advance up to the available width. If it
+overflows, use the full offer. A word break can fall short of the
+room AppKit needs to tighten the title and place the ellipsis.
+
+Measure height and baseline from the visible lines. A fallback font in
+the first line can change both, while one beyond the clamp must change
+neither. For one-line titles, try a frame first if the first 64 UTF-8
+bytes contain non-ASCII text. This bounds the cost of choosing which
+measurement to try. On the line path reuse an overflowing line only
+when it has one glyph run. For mixed runs use the visible frame.
+Both label width windows compare metrics with Core Text for fitting
+and truncated titles, fixed and natural heights, letter spacing,
+preserved breaks and fallback fonts before and after the clamp.
+
 When the last visible line overflows and the author requests an ellipsis,
 let AppKit tighten spacing unless the author sets nonzero letter spacing.
-Give it at least two more shaped lines and two line widths of advances
-excluding trailing whitespace before cutting at a Core Text line boundary.
-Keep the full tail when there is too little context, no letter, an explicit
-direction control or a right-to-left run in the candidate. Later words can
-set the direction of a numeric prefix. Preserve the full accessibility
+Give it at least two more shaped lines. Cut at a Core Text line boundary
+once the paragraph ends or two line widths of advances accumulate,
+excluding trailing whitespace. In a continuing paragraph keep the full
+tail when there is too little context, no letter, an explicit direction
+control or a right-to-left run in the candidate. Later words can set the
+direction of a numeric prefix. Preserve the full accessibility
 label and cache key. Fieldbook uses ellipses for titles, previews and tags.
 
 The Ibex3 mail test compares twelve cached bitmaps with native string
@@ -1739,6 +1774,81 @@ The preview digests matched. In a separate comparison within each
 of the 1× and 2× Macs, 1,152 label bitmaps matched and the direct and
 worker paths each preserved their metrics on 1,344 inputs. These
 included combining marks, emoji, punctuation and mixed directions.
+
+### Paragraphs in two-line previews on the M5 MacBook Air, 2026-12-13
+
+Eight pairs of signed offscreen builds alternated order. Each launch
+configured and drew seven batches of 20 distinct labels per case.
+Exclude the first batch from timing. Measure main-thread CPU through
+drawing for the remaining 48 batches per case and build. Each preview
+used 280 by 34 points, 13-point system text, a 16-point line height,
+preserved line breaks and a tail ellipsis.
+
+| Message of roughly 4,500 UTF-16 units | Prior median / p95 (ms) | Paragraph cutoff median / p95 (ms) |
+| --- | ---: | ---: |
+| One paragraph | 4.08 / 6.82 | 3.94 / 4.56 |
+| Greeting followed by one long paragraph | 16.21 / 22.42 | 3.85 / 4.47 |
+| Repeated short English paragraphs | 29.29 / 36.65 | 1.93 / 2.54 |
+| Repeated short Arabic and numeric paragraphs | 290.03 / 374.30 | 4.61 / 5.60 |
+
+The median fell in every pair for each multiline case. The repeated
+paragraphs stress layout of hidden text. These timings exclude display
+and input. All 16 launches produced the same digest over 560 bitmaps.
+At each of 1× and 2×, a separate comparison matched 864 bitmaps and
+preserved width, height and baseline bits for 1,152 inputs per path.
+Compare each of the worker and direct paths with its own prior output.
+
+### Clamped label measurements on the M5 MacBook Air, 2026-12-13
+
+Across 1,152 inputs the two paths disagreed on 148 widths, 24 heights
+and 288 baselines. Some labels had more than one difference. Sharing
+the measurement reduced the number of differing inputs from 392 to
+zero on both the M5 Air and the M5 Ultra. The comparison varied
+message, width, spacing, clamp, line height and whitespace. The label
+width windows separately compare both paths with Core Text.
+
+Twelve pairs of signed background launches alternated order on the Air.
+Each launch timed seven batches of 100 distinct labels per workload,
+discarding the first. Measure CPU inside the worker measurer on one
+thread, including cache misses and excluding drawing and presentation.
+
+| Median ms per 100 labels | Prior | Shared |
+| --- | ---: | ---: |
+| Short | 0.277 | 0.281 |
+| Truncated | 1.167 | 1.184 |
+| Long title | 5.192 | 5.199 |
+| Mixed Arabic and Latin title | 2.881 | 3.383 |
+| Two-line preview | 6.928 | 6.918 |
+
+Mixed titles took longer in all twelve pairs. With 13-point system
+text and a visible Arabic fallback, the measured line needed 17 points
+of natural height. The nominal font alone gave it 16.
+
+### Line breaks and clipping on the M5 MacBook Air, 2026-12-13
+
+Compare width, height and baseline for 16 strings at four widths,
+three clamps, two spacings, two line heights and five whitespace
+modes. Of 3,840 offers, the direct and worker sessions disagreed on
+1,064 before sharing all single-run measurements and none afterward.
+The two width windows also check each path against Core Text.
+
+Eight pairs of signed background launches alternated order. Each
+launch drew seven batches of 20 labels at 280 by 34 points with
+13-point system text and 16-point line height. Discard the first batch.
+The medians measure main-thread CPU to update the layers offscreen.
+
+| Median ms per 20 labels | Prior | Shared |
+| --- | ---: | ---: |
+| Long title with ellipsis | 3.293 | 3.327 |
+| Long clipped title | 1.412 | 1.445 |
+| Two explicit lines, pre | 0.871 | 0.805 |
+| Same text, pre-wrap | 0.858 | 0.857 |
+| Short label | 0.469 | 0.478 |
+
+The long titles contained 120 repetitions of a short sentence.
+Clipping cost more in all eight pairs. Pre took less time in all
+eight. Only clipped titles and pre changed pixels. In two more pairs
+all five sets of bitmaps matched full-string clipping at double scale.
 
 ### Writing Ibex3 replies on the M5 MacBook Air, 2026-12-13
 

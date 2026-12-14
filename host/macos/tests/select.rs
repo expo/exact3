@@ -101,5 +101,28 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         assert_eq!(links.contains("NSSpringLoadingDestination"), dwell);
         assert_eq!(links.contains("NSDraggingSource"), lift);
         assert_eq!(links.contains("struct LinkOffer"), lift);
+        assert!(!links.contains("as? LinkSource"));
     }
+}
+
+#[test]
+fn local_drop_loads_without_a_field() {
+    let config = MacosAppConfig::defaults_for("apple-navigation");
+    let plan = contract::compile(r#"
+component App:
+  state value = ""
+  action accept(e: DragEvent):
+    value = e.items.map((it) => it.data).join(",")
+  view:
+    column:
+      link href="/items" draggable=true dataTransfer=DataTransfer(text="Peak", type="x-exact/item", data="42"):
+        text "Peak"
+      view dropAccept="x-exact/item" drop=accept:
+        text value
+"#).unwrap();
+    let selected = select_for_plan(&plan, &config, true);
+    assert!(!selected.field);
+    let (_, links) = emit_links(&selected);
+    assert!(links.contains("as? LinkSource"));
+    assert!(links.contains("registerForDraggedTypes"));
 }

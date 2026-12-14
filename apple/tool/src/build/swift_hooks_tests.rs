@@ -1213,7 +1213,38 @@ fn draggable_link_is_opt_in() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("UIDragInteractionDelegate"), expected);
+        assert!(!links.contains("UIDropInteractionDelegate"));
     }
+}
+
+#[test]
+fn local_drop_requires_a_destination_and_a_source() {
+    let source = include_str!("../../tests/gestures/spring-links/app.contract");
+    let plan = contract::compile(source).unwrap();
+    let hooks = SwiftHooks {
+        hrefs: crate::selection::hrefs(&plan),
+        drag_links: crate::selection::drag_links(&plan),
+        local_drops: crate::selection::local_drops(&plan),
+        appearance: true,
+        ..Default::default()
+    };
+    let mut links = String::new();
+    hooks.emit(&mut links);
+    assert!(links.contains("UIDropInteractionDelegate"));
+    assert!(links.contains("func localDropHit("));
+    let without_offer = contract::compile(
+        r#"component App:
+  state count = 0
+  action add(e: DragEvent):
+    count = count + 1
+  view:
+    view dropAccept="x-exact/landmark" drop=add:
+      link href="/detail":
+        text `Count ${count}`
+"#,
+    )
+    .unwrap();
+    assert!(!crate::selection::local_drops(&without_offer));
 }
 
 #[test]

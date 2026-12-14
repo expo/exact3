@@ -265,6 +265,7 @@ final class Observe: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.spring-links-core.release")
     for (name, card) in [
       ("Plain", false), ("Plain", true), ("Collections", false), ("Collections", true),
+      ("Tiles", true), ("Tiles corner", true), ("Tiles rejected", true),
     ] {
       app.launch()
       defer { app.terminate() }
@@ -274,17 +275,22 @@ final class Observe: XCTestCase {
       XCTAssertEqual(field.frame.minY, sourceEdge + 16, accuracy: 0.5)
       XCTAssertEqual(field.value as? String, "Landmark")
 
+      let rejected = name == "Tiles rejected"
       let start: XCUICoordinate
       if card {
-        start = app.links["Card"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start = app.links[rejected ? "Existing" : "Card"].coordinate(
+          withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
       } else {
         start = field.coordinate(withNormalizedOffset: .zero)
           .withOffset(CGVector(dx: 34, dy: field.frame.height / 2))
         start.doubleTap()
       }
-      let link = app.links[name]
+      let corner = name == "Tiles corner" || rejected
+      let tiles = name.hasPrefix("Tiles")
+      let link = app.links[tiles ? "Tiles" : name]
       XCTAssertTrue(link.isHittable)
-      let center = link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      let center = link.coordinate(
+        withNormalizedOffset: CGVector(dx: corner ? 0.94 : 0.5, dy: tiles ? 0.35 : 0.5))
       let held = center.screenPoint
       start.press(forDuration: 0.8, thenDragTo: center, withVelocity: 280, thenHoldForDuration: 2.5)
 
@@ -295,6 +301,27 @@ final class Observe: XCTestCase {
         if card {
           XCTAssertTrue(app.staticTexts["Card phases SE"].waitForExistence(timeout: 5))
         }
+      } else if tiles {
+        let label = app.staticTexts["Round tile"].frame
+        let tile = CGRect(
+          origin: label.origin, size: CGSize(width: label.width, height: label.width))
+        XCTAssertTrue(tile.contains(held))
+        XCTAssertEqual(CGPath(ellipseIn: tile, transform: nil).contains(held), !corner)
+        XCTAssertTrue(app.staticTexts["Tile phases SE"].waitForExistence(timeout: 5))
+        if rejected {
+          XCTAssertTrue(app.staticTexts["Receiver None"].exists)
+          XCTAssertTrue(app.staticTexts["Location 0 0"].exists)
+          continue
+        }
+        let receiver = corner ? "Receiver Rear" : "Receiver Front"
+        XCTAssertTrue(app.staticTexts[receiver].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Members 42"].waitForExistence(timeout: 5))
+        let location = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Location '"))
+          .firstMatch
+        let values = location.label.split(separator: " ").compactMap { Double($0) }
+        guard values.count == 2 else { return XCTFail("Missing drop coordinates") }
+        XCTAssertEqual(values[0], held.x, accuracy: 1)
+        XCTAssertEqual(values[1], app.navigationBars["My tiles"].frame.maxY, accuracy: 0.5)
       } else {
         XCTAssertTrue(app.staticTexts["Opened 1"].waitForExistence(timeout: 5))
         let detailEdge = app.navigationBars["Detail"].frame.maxY

@@ -1164,6 +1164,10 @@ pub fn navigation_chrome(plan: &exact_plan::Plan) -> bool {
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate))
 }
+pub fn local_drops(plan: &exact_plan::Plan) -> bool {
+    native_property(plan, &[PropId::DropAccept]) && drag_links(plan)
+}
+
 pub fn drag_links(plan: &exact_plan::Plan) -> bool {
     native_property(plan, &[PropId::TransferText])
 }
