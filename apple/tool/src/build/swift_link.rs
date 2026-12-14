@@ -345,6 +345,11 @@ pub(super) fn compile_and_link(
         "-import-objc-header",
     ]);
     args.push(ctx.out.join("Bridge.h").display().to_string());
+    let swift_threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 12))
+        .unwrap_or(4)
+        .to_string();
+    args.extend(["-num-threads".into(), swift_threads]);
     source_paths(&mut args, ctx.out, ctx.sdk);
     if ctx.clipboard_writer {
         super::clipboard::attach(ctx, &mut args)?;

@@ -924,13 +924,94 @@ fn archive_command(
     Ok((cargo, args))
 }
 
+fn archive_cache_key(args: &[String], links_source: Option<&str>) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"core-archive-v1\0");
+    if let Ok(salt) = std::env::var("EXACT_ARCHIVE_CACHE_SALT") {
+        hash.update(salt.as_bytes());
+        hash.update(b"\0");
+    }
+    let rustc_out = std::process::Command::new("rustc")
+        .args(["--version", "--verbose"])
+        .output()
+        .ok()?;
+    if !rustc_out.status.success() {
+        return None;
+    }
+    hash.update(&rustc_out.stdout);
+    hash.update(b"\0");
+    let head = std::process::Command::new("git")
+        .args(["-C", &root().to_string_lossy(), "rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| o.stdout);
+    if let Some(head) = head {
+        hash.update(&head);
+        hash.update(b"\0");
+    } else if let Ok(lock) = fs::read(root().join("Cargo.lock")) {
+        hash.update(&lock);
+        hash.update(b"\0");
+    } else {
+        return None;
+    }
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "--target-dir" {
+            skip_next = true;
+            continue;
+        }
+        if arg.starts_with("env.EXACT_CORE_LINKS=")
+            || arg.starts_with("build.rustc-wrapper=")
+            || arg.starts_with("build.target-dir=")
+        {
+            continue;
+        }
+        hash.update(arg.as_bytes());
+        hash.update(b"\0");
+    }
+    if let Some(source) = links_source {
+        hash.update(source.as_bytes());
+    }
+    let hex = format!("{:x}", hash.finalize());
+    Some(hex[..24].to_owned())
+}
+
 fn archive(out: &Path, plan: &CoreArchivePlan, links_source: Option<&str>) -> Result<PathBuf> {
     let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let (cargo, args) = archive_command(out, plan, links_source)?;
+    let cache_entry = std::env::var_os("EXACT_ARCHIVE_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .and_then(|dir| {
+            let key = archive_cache_key(&args, links_source)?;
+            Some((PathBuf::from(dir), format!("{key}-lib{library}.a")))
+        });
+    if let Some((ref dir, ref name)) = cache_entry {
+        let cached = dir.join(name);
+        if fs::metadata(&cached).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            let local = out.join(format!("lib{library}.a"));
+            fs::copy(&cached, &local).map_err(|e| e.to_string())?;
+            return Ok(local);
+        }
+    }
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
-    artifact_archive(&messages, library)
-        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
+    let built = artifact_archive(&messages, library)
+        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))?;
+    if let Some((ref dir, ref name)) = cache_entry {
+        if fs::create_dir_all(dir).is_ok() {
+            let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+            if fs::copy(&built, &tmp).is_ok() {
+                let _ = fs::rename(&tmp, dir.join(name));
+            }
+        }
+    }
+    Ok(built)
 }
 
 /// The chosen static library, where Cargo's own messages say it wrote it.
