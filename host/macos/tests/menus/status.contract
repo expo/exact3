@@ -3,6 +3,12 @@ component App:
   state muted = false
   state show = true
   state locked = false
+  state confirms = 0
+  state closes = 0
+  action confirm:
+    confirms = confirms + 1
+  action closed:
+    closes = closes + 1
   action putAway:
     hideWindow()
   action bringBack:
@@ -38,3 +44,9 @@ component App:
         text "Lock"
       text((pinned ? "Yes" : "No"), testId="state")
       text((muted ? "Muted" : "Live"), testId="sound")
+      button commandfor="review" command="show-modal" testId="review":
+        text "Review"
+      dialog id="review" role="alertdialog" aria-label="Confirm change?" close=closed testId="alert":
+        button commandfor="review" command="close" press=confirm disabled=locked:
+          text (show ? "Confirm" : "Publish")
+      text `${confirms}/${closes}` testId="counts"

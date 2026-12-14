@@ -2760,6 +2760,7 @@ grow = [
   [4, "Separate active Mac drags from the destination kept for momentum (LLP 1252 D3)."],
   [47, "Match AppKit row children in order with one index for mismatched siblings (LLP 1252 D3)."],
   [3, "Decide Mac popover reopens before changing the presented stack or focus (LLP 1258.001 D2)."],
+  [33, "Keep Mac alert responses with the opening and action that AppKit presented (LLP 1258.001 D2.2)."],
 ]
 
 [[piece]]

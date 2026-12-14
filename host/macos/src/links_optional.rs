@@ -833,7 +833,7 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
       let enabled = (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub)
       actions.append(
         MacDialogActionSpec(
-          node: sub, title: label.isEmpty ? "OK" : label, enabled: enabled,
+          node: sub, generation: sn.generation, title: label.isEmpty ? "OK" : label, enabled: enabled,
           destructive: destructive))
     }
   }

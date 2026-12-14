@@ -124,6 +124,45 @@ extension ExactMacAppDelegate {
     dialogs.showDialog(popover, invoker: newTray)
     precondition(dialogs.openDialogIds == [popover])
     dialogs.dismissDialog(popover, notifyClose: true)
+    let alert = find("alert")
+    let counts = find("counts")
+    press("review")
+    let first = dialogs.openAlerts[alert]!
+    dialogs.dismissDialog(alert, notifyClose: false)
+    press("review")
+    let reopened = dialogs.openAlerts[alert]!
+    precondition(first !== reopened && first.target.generation == reopened.target.generation)
+    dialogs.finishAlert(first, .cancel)
+    precondition(dialogs.openAlerts[alert] === reopened && scene.text(counts) == "0/0")
+    dialogs.finishAlert(first, .alertFirstButtonReturn)
+    guard dialogs.openAlerts[alert] === reopened, scene.text(counts) == "0/0" else {
+      fatalError("an old alert response reached the reopened alert")
+    }
+    precondition(!dialogs.ownsAlert(first) && dialogs.ownsAlert(reopened))
+    dialogs.finishAlert(reopened, .alertFirstButtonReturn)
+    dialogs.finishAlert(reopened, .alertFirstButtonReturn)
+    guard dialogs.openDialogIds.isEmpty, scene.text(counts) == "1/1" else {
+      fatalError("expected one activation and one close, got \(scene.text(counts))")
+    }
+    press("review")
+    dialogs.finishAlert(dialogs.openAlerts[alert]!, .cancel)
+    precondition(dialogs.openDialogIds.isEmpty && scene.text(counts) == "1/2")
+    press("review")
+    let disabled = dialogs.openAlerts[alert]!
+    press("lock")
+    dialogs.finishAlert(disabled, .alertFirstButtonReturn)
+    guard dialogs.openDialogIds.isEmpty, scene.text(counts) == "1/3" else {
+      fatalError("a disabled alert action ran or left a closed alert on the stack")
+    }
+    press("lock")
+    press("review")
+    let renamed = dialogs.openAlerts[alert]!
+    press("toggle")
+    dialogs.finishAlert(renamed, .alertFirstButtonReturn)
+    guard dialogs.openDialogIds.isEmpty, scene.text(counts) == "1/4" else {
+      fatalError("an old alert button activated a different command")
+    }
+    press("toggle")
     window.close()
     guard host.retired, current.items.isEmpty else { fatalError("leaked status items") }
   }
