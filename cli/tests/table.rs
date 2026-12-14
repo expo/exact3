@@ -1021,6 +1021,46 @@ component App:
 }
 
 #[test]
+fn native_checks_use_the_compiled_entries_own_app() {
+    let entry = b"component Entry:\n  action copy:\n    copyText(\"Note\")\n  view:\n    button \"Copy\" press=copy\n";
+    let home = b"component App:\n  view:\n    text \"Home\"\n";
+    let granted =
+        br#"{"app":{"id":"org.example.outer","name":"Outer"},"grants":["clipboard.write"]}"#;
+    let plain = br#"{"app":{"id":"org.example.inner","name":"Inner"}}"#;
+    let scratch = Scratch::new(&[
+        ("app.contract", home),
+        ("app.json", granted),
+        ("screens/entry.contract", entry),
+        ("screens/app.json", plain),
+        ("inner/app.contract", home),
+        ("inner/app.json", plain),
+        ("inner/screens/entry.contract", entry),
+        ("inner/screens/app.json", granted),
+    ]);
+    for host in ["ios", "macos", "android"] {
+        for (path, allowed) in [
+            ("screens/entry.contract", true),
+            ("inner/screens/entry.contract", false),
+        ] {
+            let args = ["check", host, path].map(String::from);
+            let result = exact_cli::run(&args, &scratch.0);
+            if allowed {
+                assert_eq!(result.exit_code, 0, "{host} {path}: {:?}", result.findings);
+            } else {
+                let grant = result
+                    .findings
+                    .iter()
+                    .find(|d| d.message.contains("clipboard.write"))
+                    .unwrap_or_else(|| panic!("{host} {path}: {:?}", result.findings));
+                let range = grant.range.as_ref().unwrap();
+                assert_eq!(range.file, path);
+                assert_eq!(&entry[range.start..range.end], b"copyText");
+            }
+        }
+    }
+}
+
+#[test]
 fn ios_style_findings_locate_only_refused_declarations() {
     let app = br#"component App:
   view:

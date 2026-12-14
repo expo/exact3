@@ -225,7 +225,7 @@ pub fn run(request: &Request) -> Outcome {
         findings.push(diagnostic);
     }
     if let Some((host, plan, map, is_origin)) = admission_plan {
-        let app_dir = path.parent().unwrap_or(&request.cwd);
+        let app_dir = map.compiled_app_root();
         let ctx = admit::AdmissionContext {
             plan: &plan,
             map: &map,

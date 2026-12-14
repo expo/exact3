@@ -209,6 +209,11 @@ impl SourceMap {
         }
     }
 
+    /// The app directory the compiler used for the manifest and local resources.
+    pub fn compiled_app_root(&self) -> &Path {
+        &self.graph_base.app_root
+    }
+
     /// Resolve the source graph from this compilation's already-loaded sources and design
     /// without re-lexing or re-parsing Contract files (`LLP 1243.001` D3).
     pub fn source_graph(&self) -> crate::SourceGraph {

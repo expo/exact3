@@ -61,7 +61,7 @@ pub struct GraphBase {
     pub(super) errors: Vec<CompileError>,
     /// The app's directory, which the library's files are read by (LLP 1139 D0: a private package's,
     /// only where its design is, so read with the designs).
-    pub(super) app_root: PathBuf,
+    pub(crate) app_root: PathBuf,
 }
 
 impl GraphBase {
