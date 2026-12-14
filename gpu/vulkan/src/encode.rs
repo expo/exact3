@@ -47,7 +47,10 @@ impl<'a> Recording<'a> {
         belt: &mut Belt,
         passes: &mut legacy::Passes<'_>,
         present_drawer: &mut Option<ffi::PresentDrawer>,
-        mut borrowed: Option<(ffi::borrowed::Target, &preflight::Formats)>,
+        #[cfg(feature = "borrowed-presentation")] mut borrowed: Option<(
+            ffi::borrowed::Target,
+            &preflight::Formats,
+        )>,
         mut timestamps: Option<&mut timestamps::Submission>,
         count: &mut Counters,
     ) -> Result<(), (u32, ffi::Error)> {
@@ -313,7 +316,7 @@ impl<'a> Recording<'a> {
                             self.access.flush(encoder, count);
                             let drawer =
                                 drawer_for(encoder, present_drawer).map_err(|e| fail(e.into()))?;
-                            drawer
+                            let lease = drawer
                                 .draw(
                                     encoder,
                                     src.raw.raw(),
@@ -322,9 +325,9 @@ impl<'a> Recording<'a> {
                                     crate::convert::format(picture.format),
                                     picture.extent,
                                     picture.rotation,
-                                    &mut self.present_held,
                                 )
                                 .map_err(|e| fail(e.into()))?;
+                            self.present_held.push(lease);
                         } else {
                             self.access.image(
                                 texture.index,
@@ -380,6 +383,7 @@ impl<'a> Recording<'a> {
                         false,
                     );
                     self.access.flush(encoder, count);
+                    #[cfg(feature = "borrowed-presentation")]
                     if let Some((target, formats)) = borrowed.take() {
                         let format = crate::convert::format(image.desc.format);
                         if !formats

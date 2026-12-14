@@ -122,6 +122,7 @@ impl Drop for SetLease {
 pub(crate) struct PresentTransient {
     _src_view: Owned<vk::ImageView>,
     _framebuffer: Option<Owned<vk::Framebuffer>>,
+    #[cfg(feature = "borrowed-presentation")]
     pub(super) destination: Option<Owned<vk::ImageView>>,
     _set_lease: SetLease,
 }
@@ -377,8 +378,7 @@ impl PresentDrawer {
         dst_format: vk::Format,
         dst_extent: Size,
         rotation: PresentRotation,
-        held: &mut Vec<PresentTransient>,
-    ) -> Result<()> {
+    ) -> Result<PresentTransient> {
         let cx = &encoder.cx;
         let (legacy_rp, pipeline) = self.ensure_pipeline(cx, dst_format)?;
         let src_view = cx.color_view(src_image, src_format)?;
@@ -492,13 +492,13 @@ impl PresentDrawer {
             }
         }
 
-        held.push(PresentTransient {
+        Ok(PresentTransient {
             _src_view: src_view,
             _framebuffer: framebuffer,
+            #[cfg(feature = "borrowed-presentation")]
             destination: None,
             _set_lease: set_lease,
-        });
-        Ok(())
+        })
     }
 }
 

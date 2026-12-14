@@ -13,6 +13,16 @@ use std::rc::Rc;
 /// ownership with the default allocator. Retain no pointers into the calls.
 /// Returned objects must remain valid independently of the provider.
 pub unsafe trait VulkanProvider {
+    /// Instance extensions required by the runtime when it creates the device.
+    fn instance_extensions(&self) -> &[&std::ffi::CStr] {
+        &[]
+    }
+
+    /// Use fences when the runtime supplies its own timeline feature structure.
+    fn requires_fences(&self) -> bool {
+        false
+    }
+
     /// Choose a version between Vulkan 1.1 and the backend/loader ceiling.
     fn api_version(&self, ceiling: u32) -> Result<u32, String>;
 
@@ -70,7 +80,8 @@ impl VulkanDevice {
         if !adapters.contains(&physical) {
             return Err("runtime selected an adapter outside this Vulkan instance".into());
         }
-        let adapter = Adapter::probe::<Plain>(&instance, physical, true)?;
+        let timeline = !provider.requires_fences();
+        let adapter = Adapter::probe::<Plain>(&instance, physical, timeline)?;
         adapter.profile.grant(requested)?;
         let family = adapter.family;
         let (cx, _) =
@@ -83,10 +94,18 @@ impl VulkanDevice {
             queue_index: 0,
         };
         Ok((
-            Self::from_context(cx, requested, validation, true)?,
+            Self::from_context(cx, requested, validation, timeline)?,
             binding,
         ))
     }
+}
+
+pub(super) fn checked_version(provider: &dyn VulkanProvider, ceiling: u32) -> Result<u32, String> {
+    let selected = provider.api_version(ceiling)?;
+    if !(vk::API_VERSION_1_1..=ceiling).contains(&selected) {
+        return Err("runtime Vulkan version outside the supported range".into());
+    }
+    Ok(selected)
 }
 
 #[cfg(test)]

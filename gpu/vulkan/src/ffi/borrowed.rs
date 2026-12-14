@@ -20,8 +20,8 @@ impl VulkanDevice {
     /// exactly this size and format. Mip and layer zero must be exclusively
     /// acquired for the graphics queue, with prior contents discardable.
     /// Synchronize subsequent access with that queue. Keep the image alive
-    /// through drain_images, including on error. On success the final layout
-    /// is COLOR_ATTACHMENT_OPTIMAL.
+    /// until [Self::drain_images] succeeds, including after a failed submission.
+    /// On success the final layout is COLOR_ATTACHMENT_OPTIMAL.
     pub unsafe fn submit_to_image(
         &mut self,
         id: SubmissionId,
@@ -40,15 +40,7 @@ impl VulkanDevice {
         {
             return Err("provide a nonempty RGBA8 or BGRA8 sRGB color attachment".into());
         }
-        let mut targets = frame.commands.iter().filter_map(|c| match c {
-            Command::Present { target } => Some(target),
-            _ => None,
-        });
-        if !matches!(targets.next(), Some(PresentTarget::SharedTexture(_)))
-            || targets.next().is_some()
-        {
-            return Err("present exactly one shared texture to the borrowed image".into());
-        }
+        check_presentation(frame)?;
         let serial = self.serial;
         self.run(
             id,
@@ -83,6 +75,17 @@ impl VulkanDevice {
     }
 }
 
+fn check_presentation(frame: &Frame) -> Result<(), String> {
+    let mut targets = frame.commands.iter().filter_map(|c| match c {
+        Command::Present { target } => Some(target),
+        _ => None,
+    });
+    match (targets.next(), targets.next()) {
+        (Some(PresentTarget::SharedTexture(_)), None) => Ok(()),
+        _ => Err("present exactly one shared texture to the borrowed image".into()),
+    }
+}
+
 impl Target {
     pub(crate) fn draw(
         self,
@@ -109,7 +112,7 @@ impl Target {
                     .layer_count(1),
             );
         let barriers = encoder.barrier(&[], &[attachment]);
-        drawer.draw(
+        let mut lease = drawer.draw(
             encoder,
             src,
             format,
@@ -117,11 +120,9 @@ impl Target {
             self.format,
             self.size,
             PresentRotation::Deg0,
-            held,
         )?;
-        held.last_mut()
-            .expect("draw retains one descriptor lease")
-            .destination = Some(view);
+        lease.destination = Some(view);
+        held.push(lease);
         Ok(barriers)
     }
 }

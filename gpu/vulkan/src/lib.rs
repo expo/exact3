@@ -26,6 +26,7 @@ mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
 #[cfg(target_os = "android")]
 pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
+#[cfg(feature = "runtime-creation")]
 pub use ffi::provider::{VulkanBinding, VulkanProvider};
 pub use ffi::{VulkanAdapter, clock::monotonic_ns};
 mod generation;
@@ -568,7 +569,7 @@ impl<M: Mode> GraphicsQueue<M> {
         id: SubmissionId,
         frame: &Frame,
         work: encode::Work,
-        target: Option<ffi::borrowed::Target>,
+        #[cfg(feature = "borrowed-presentation")] target: Option<ffi::borrowed::Target>,
         staged: &Objects,
         pass_delta: &mut legacy::Cache,
     ) -> Result<present::Presentation, (Refusal, bool)> {
@@ -668,6 +669,7 @@ impl<M: Mode> GraphicsQueue<M> {
             &mut self.belt,
             &mut passes,
             &mut self.present_drawer,
+            #[cfg(feature = "borrowed-presentation")]
             target.map(|target| (target, &self.formats)),
             ts_sub.as_mut(),
             &mut self.counters,
@@ -755,7 +757,7 @@ impl<M: Mode> GraphicsQueue<M> {
         &mut self,
         id: SubmissionId,
         frame: &Frame,
-        target: Option<ffi::borrowed::Target>,
+        #[cfg(feature = "borrowed-presentation")] target: Option<ffi::borrowed::Target>,
     ) -> Result<(), Refusal> {
         self.heed();
         let changes = self.check(frame)?;
@@ -794,7 +796,15 @@ impl<M: Mode> GraphicsQueue<M> {
             shown && (windows_only || self.surfaces.contains_key(&id.0))
         });
         if work != encode::Work::None {
-            match self.submit_work(id, frame, work, target, &staged, &mut pass_delta) {
+            match self.submit_work(
+                id,
+                frame,
+                work,
+                #[cfg(feature = "borrowed-presentation")]
+                target,
+                &staged,
+                &mut pass_delta,
+            ) {
                 Ok(b) => batch = b,
                 Err((refusal, submitted)) => {
                     if submitted {
@@ -816,6 +826,7 @@ impl<M: Mode> GraphicsQueue<M> {
                     id,
                     &empty,
                     encode::Work::Commands,
+                    #[cfg(feature = "borrowed-presentation")]
                     None,
                     &staged,
                     &mut pass_delta,
@@ -899,7 +910,12 @@ impl<M: Mode> Device for GraphicsQueue<M> {
     fn submit(&mut self, submission: SubmissionId, frame: &Frame) {
         #[cfg(test)]
         self.cx.laps.mark();
-        if let Err(refusal) = self.run(submission, frame, None) {
+        if let Err(refusal) = self.run(
+            submission,
+            frame,
+            #[cfg(feature = "borrowed-presentation")]
+            None,
+        ) {
             self.reply(submission, ReplyBody::Refused(refusal));
         }
         lap!(self.cx, Commit);

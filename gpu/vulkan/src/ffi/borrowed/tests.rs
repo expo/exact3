@@ -45,7 +45,12 @@ fn source() -> Frame {
 #[test]
 #[ignore = "requires a Vulkan driver"]
 fn presents_into_borrowed_srgb_and_retires_views() {
-    let mut device = VulkanDevice::new(Capabilities::default()).unwrap();
+    let mut device = if std::env::var_os("EXACT_VULKAN_VALIDATION").is_some() {
+        VulkanDevice::with_validation(Capabilities::default())
+    } else {
+        VulkanDevice::new(Capabilities::default())
+    }
+    .unwrap();
     let cx = device.cx.clone();
     let format = vk::Format::R8G8B8A8_SRGB;
     let size = Size {
@@ -146,4 +151,24 @@ fn presents_into_borrowed_srgb_and_retires_views() {
             "sRGB pixel {pixel:?}"
         );
     }
+    drop((encoder, output, image, cx));
+    let messages = device.close_with_validation_messages().unwrap();
+    assert!(messages.is_empty(), "{messages:#?}");
+}
+
+#[test]
+fn borrowed_submission_requires_one_shared_presentation() {
+    let mut frame = source();
+    assert!(check_presentation(&frame).is_ok());
+    let shared = frame.commands.pop().unwrap();
+    assert!(check_presentation(&frame).is_err());
+    frame.commands.push(Command::Present {
+        target: PresentTarget::Surface {
+            surface: SurfaceId(1),
+            texture: Handle::new(0, 1),
+        },
+    });
+    assert!(check_presentation(&frame).is_err());
+    frame.commands.push(shared);
+    assert!(check_presentation(&frame).is_err());
 }

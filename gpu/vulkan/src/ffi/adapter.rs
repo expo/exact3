@@ -214,7 +214,7 @@ impl Adapter {
         &self,
         instance: &Instance,
         requested: Capabilities,
-        provider: Option<&dyn VulkanProvider>,
+        #[cfg(feature = "runtime-creation")] provider: Option<&dyn VulkanProvider>,
     ) -> std::result::Result<(ash::Device, vk::Queue), String> {
         let p = self.profile;
         debug_assert!(p.grant(requested).is_ok(), "granted before ranking");
@@ -328,18 +328,25 @@ impl Adapter {
         }
         // SAFETY: All requested features, extensions and the queue were reported by this adapter.
         let made = unsafe {
-            let raw = if let Some(provider) = provider {
-                let handle = provider.create_device(&instance._entry, self.physical, &info)?;
-                if handle == vk::Device::null() {
-                    return Err("runtime returned a null Vulkan device".into());
-                }
-                ash::Device::load(instance.raw.fp_v1_0(), handle)
-            } else {
+            let create = || {
                 instance
                     .raw
                     .create_device(self.physical, &info, None)
-                    .map_err(|e| format!("create Vulkan device: {e:?}"))?
+                    .map_err(|e| format!("create Vulkan device: {e:?}"))
             };
+            #[cfg(feature = "runtime-creation")]
+            let create = || {
+                if let Some(provider) = provider {
+                    let handle = provider.create_device(&instance._entry, self.physical, &info)?;
+                    if handle == vk::Device::null() {
+                        return Err("runtime returned a null Vulkan device".into());
+                    }
+                    Ok(ash::Device::load(instance.raw.fp_v1_0(), handle))
+                } else {
+                    create()
+                }
+            };
+            let raw = create()?;
             let queue = raw.get_device_queue(self.family, 0);
             (raw, queue)
         };
