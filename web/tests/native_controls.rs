@@ -64,6 +64,28 @@ fn publish(name: &str, source: &str, development: bool) -> String {
     html
 }
 #[test]
+fn native_focus_outlines_use_the_browser_state() {
+    let source = r##"style Ring:
+  :focus-visible:
+    outline="2px solid #3377ff"
+    outline-offset=1
+
+component App:
+  view:
+    column:
+      input type="checkbox" id="preview" aria-label="Preview" style=Ring
+      input type="range" aria-label="Gain" style=Ring
+      select aria-label="Mode" style=Ring:
+        option "Alpha" value="a"
+        option "Beta" value="b"
+      input type="checkbox" aria-label="Default"
+"##;
+    let html = publish("focus-outlines", source, false);
+    assert!(html.contains(":focus-visible"));
+    assert!(!html.contains("<script"));
+}
+
+#[test]
 fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
     let source = r#"component App:
   state count = 0

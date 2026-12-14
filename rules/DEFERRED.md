@@ -117,6 +117,9 @@ Without one of the two, a reviewer refuses the change.
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
 
+- **Web editor controls** (owner waiver, LLP 1172.011). The web host may draw authored keyboard
+  outlines on native checkboxes, ranges and selects, position opt-in tooltips on resize and
+  dispatch opt-in shortcuts for collapsed toolbars.
 - **Sandboxed web previews** (owner waiver, LLP 1241). Editors may embed separately hosted
   preview documents and receive readiness messages from the current document in each frame.
 

@@ -70,6 +70,7 @@ const ACTIVE_ROWS: [(&str, &[exact_kernel_style::StyleId]); 5] = [
 /// Nodes whose platform state handling restricts authored parts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StateTarget {
+    NativeFocusOutline,
     NativeControl,
     NativeButton,
     ListRow,
@@ -479,8 +480,7 @@ fn press_row(row: &Attr, base: &[Attr]) -> Result<Attr, LowerError> {
 
 impl Lowerer<'_> {
     /// Fold `expanded`'s state parts; `None` when it has none. `target` is
-    /// which states the platform alone handles (all on other native controls,
-    /// non-press states on a native button or list row); `implied`
+    /// which state parts the node admits; `implied`
     /// the rows the node takes when its author writes none (a link's text
     /// colour), a base a state's row falls back to; `class_len` how many of
     /// `expanded` are its sheet's and class's.
@@ -512,11 +512,25 @@ impl Lowerer<'_> {
             return Ok(None);
         };
         if let Some(target) = target {
-            if let Some((_, row, _)) = parts
-                .iter()
-                .find(|(state, ..)| target == StateTarget::NativeControl || *state != "active")
-            {
+            if let Some((_, row, _)) = parts.iter().find(|(state, row, _)| match target {
+                StateTarget::NativeFocusOutline => {
+                    *state != "focus-visible"
+                        || !matches!(
+                            row.name.as_str(),
+                            "outline"
+                                | "outline-width"
+                                | "outline-style"
+                                | "outline-color"
+                                | "outline-offset"
+                        )
+                }
+                StateTarget::NativeControl => true,
+                StateTarget::NativeButton | StateTarget::ListRow => *state != "active",
+            }) {
                 let why = match target {
+                    StateTarget::NativeFocusOutline => {
+                        "a native control that accepts only a keyboard focus outline"
+                    }
                     StateTarget::NativeControl => "a native control",
                     StateTarget::NativeButton => {
                         "a native button, whose non-press states are the platform's"

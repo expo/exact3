@@ -97,6 +97,53 @@ test('static input readonly is a native property',async()=>{await page('readonly
 
 import './native-control-repairs-browser.test.mjs';
 
+test('native focus outlines follow keyboard modality and preserve native input', async () => {
+  await page('focus-outlines', async (evaluate, send) => {
+    const paint = selector => evaluate(`(() => {
+      const node = document.querySelector(${JSON.stringify(selector)});
+      const style = getComputedStyle(node);
+      return [node === document.activeElement, node.matches(':focus-visible'),
+        style.outlineWidth, style.outlineStyle, style.outlineOffset, style.outlineColor];
+    })()`);
+    const ring = [true, true, '2px', 'solid', '1px', 'rgb(51, 119, 255)'];
+    const checkbox = '#preview', range = 'input[type=range]';
+    await key(send, 'Tab', 'Tab', 9);
+    expect(await paint(checkbox)).toEqual(ring);
+    await key(send, ' ', 'Space', 32);
+    expect(await evaluate("document.querySelector('#preview').checked")).toBe(true);
+    await key(send, 'Tab', 'Tab', 9);
+    expect(await paint(range)).toEqual(ring);
+    expect((await paint(checkbox))[3]).not.toBe('solid');
+    const before = await evaluate("document.querySelector('input[type=range]').valueAsNumber");
+    await key(send, 'ArrowRight', 'ArrowRight', 39);
+    expect(await evaluate("document.querySelector('input[type=range]').valueAsNumber")).toBe(before + 1);
+    await key(send, 'Tab', 'Tab', 9);
+    expect(await paint('select')).toEqual(ring);
+    await selectByTyping(evaluate, send, 'b', 'b');
+    await key(send, 'Tab', 'Tab', 9);
+    const native = await paint('input[aria-label=Default]');
+    expect(native.slice(0, 2)).toEqual([true, true]);
+    expect(native.slice(2)).not.toEqual(ring.slice(2));
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', {type, key:'Tab', code:'Tab', windowsVirtualKeyCode:9, modifiers:8});
+    }
+    expect(await paint('select')).toEqual(ring);
+    await send('Emulation.setEmulatedMedia', {features:[{name:'forced-colors',value:'active'}]});
+    expect(await evaluate("matchMedia('(forced-colors:active)').matches")).toBe(true);
+    expect((await paint('select')).slice(0, 5)).toEqual(ring.slice(0, 5));
+    await evaluate(`{
+      const label = document.createElement('label');
+      label.htmlFor = 'preview';
+      label.textContent = 'Preview';
+      document.body.append(label);
+    }`);
+    await pointer(evaluate, send, 'label');
+    expect(await evaluate("document.querySelector('#preview').checked")).toBe(false);
+    const clicked = await paint(checkbox);
+    expect(clicked[3] === 'solid').toBe(clicked[1]);
+  });
+});
+
 test('press feedback is delivered on the primary down before the action', async () => {
   await page('press-haptic', async (evaluate, send) => {
     await evaluate(`{

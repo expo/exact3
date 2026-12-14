@@ -97,3 +97,5 @@ Use `clip-path="inset(50%)"` to clip a whole box while preserving its layout siz
 | `outline` | `outline-style` |
 | `text-decoration` | `text-decoration-line` |
 | `text-wrap` | `text-wrap-style` |
+
+For a keyboard ring on a native select, checkbox or range, set `outline="2px solid #3377ff"` and `outline-offset=1` in a style’s `:focus-visible:` block. The browser decides when the ring appears.

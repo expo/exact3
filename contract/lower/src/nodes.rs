@@ -475,6 +475,8 @@ impl Lowerer<'_> {
         // @ref LLP 1121 D8 — the state parts, folded or recorded.
         let target = if native_button {
             Some(crate::states::StateTarget::NativeButton)
+        } else if matches!(control, Some("select" | "checkbox" | "range")) {
+            Some(crate::states::StateTarget::NativeFocusOutline)
         } else if control.is_some() || t.node_type == NodeType::Control {
             Some(crate::states::StateTarget::NativeControl)
         } else if self.row_depth == 1 {
