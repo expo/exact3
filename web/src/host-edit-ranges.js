@@ -158,12 +158,11 @@ r.sessionHost.setTokens=function(styles,sites,edit,css,dialSites){
   }
 };
 function hostInspectRange({file,site}){
-  const next={...site,source:hostShiftRange(site.source,file)};
-  if(site.instance){
+/*mounted-caller{*/  if(site.instance){
     const call=site.instance;
-    next.instance={...call,source:hostShiftRange(call.source,call.file)};
+    site={...site,instance:{...call,source:hostShiftRange(call.source,call.file)}};
   }
-  return {file,site:next};
+/*}else{*//*}mounted-caller*/  return {file,site:{...site,source:hostShiftRange(site.source,file)}};
 }
 r.sessionHost.inspect=function(id){
   return hostInspectRange(hostReadInspect.call(this,id));

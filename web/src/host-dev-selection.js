@@ -50,10 +50,6 @@ function hostMountedSite({file,site},id){
   return {file,site:{...site,instance:{use_id:id,file:call.file,source:{file:0,start,end}}}};
 }
 Object.assign(r.sessionHost,{
-  inspectSite(node,entry){
-    const id=hostSites.at(-1)?.uses&&this.mounted([+node.dataset.site],[node])[0].use_id;
-    return hostMountedSite(entry,id);
-  },
   readSelected(expected,property){
     if(hostSelectionPending())throw Error('The server children differ from the development rows; open the page first');
     const node=hostSelectedNode;

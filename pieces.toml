@@ -318,6 +318,7 @@ grow = [
   [1, "Refuse picture and file delivery in the browser (LLP 1263.003 D1)."],
   [4, "Include mounted plan node numbers in live inspection sessions (LLP 1172.025)."],
   [60, "Read row keys and the mounted shared caller from the same browser occurrence path."],
+  [8, "Select the mounted caller reader only for development publications with shared uses."],
 ]
 
 [[piece]]
