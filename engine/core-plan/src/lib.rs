@@ -233,16 +233,14 @@ impl Links {
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
         move |key| {
-            support::lookup_for(key, uikit, appkit)
+            support::lookup_for(key, uikit, host)
                 .filter(|rule| {
                     (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if matches!(exact_schema::StyleId::from_bit(u32::from(*id)), Some(exact_schema::StyleId::PressHaptic | exact_schema::StyleId::Filter))))
                         && (appkit || uikit || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| {
-                    (host == AdmissionHost::UIKit
-                        && (matches!(key, "style.rotate" | "style.rotate_axis")
-                            || (key == "command.copyText" && self.property_mask & CLIPBOARD_WRITER != 0)))
+                    (host == AdmissionHost::UIKit && key == "command.copyText" && self.property_mask & CLIPBOARD_WRITER != 0)
                         .then_some(Lower::Metadata)
                 })
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))

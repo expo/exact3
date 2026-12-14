@@ -223,10 +223,19 @@ pub(crate) fn appkit_transition(plan: &Plan, binding: &BindingsRow) -> bool {
     policy.style(plan, binding).is_some() && policy.transitions & !(64 | 16 | 0b111) == 0
 }
 
-/// A gesture node uses its gesture row for transforms. Its affine matrix has no x or y axis rotation.
-pub fn carries_on_gesture(plan: &Plan, binding: &BindingsRow) -> bool {
+/// Signed degrees that an affine presenter can apply around the z axis.
+pub fn planar_rotation(plan: &Plan, binding: &BindingsRow) -> Option<f32> {
+    if binding.kind != BindingKind::Style
+        || !matches!(
+            StyleId::from_bit(binding.id.into()),
+            Some(StyleId::Rotate | StyleId::RotateAxis)
+        )
+    {
+        return None;
+    }
     let mut policy = Presentation::default();
-    policy.style(plan, binding).is_some() && policy.planar_rotation().is_some()
+    policy.style(plan, binding)?;
+    policy.planar_rotation()
 }
 
 fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {

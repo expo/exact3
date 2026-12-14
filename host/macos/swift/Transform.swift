@@ -1,18 +1,29 @@
 extension ExactSceneTransform {
-  func offsetX(_ width: CGFloat) -> CGFloat {
-    CGFloat(tx) + width * (CGFloat(tx_pct) * 0.01 + (1 - CGFloat(scale)) / 2)
+  var planarAngle: CGFloat {
+    CGFloat(axis_z < 0 ? -angle : angle).remainder(dividingBy: 360)
   }
 
-  func offsetY(_ height: CGFloat) -> CGFloat {
-    CGFloat(ty) + height * (CGFloat(ty_pct) * 0.01 + (1 - CGFloat(scale)) / 2)
+  func rotatedHalf(_ size: CGSize) -> CGPoint {
+    let half = CGPoint(x: size.width / 2, y: size.height / 2)
+    guard angle != 0 else { return half }
+    return half.applying(CGAffineTransform(rotationAngle: planarAngle * .pi / 180))
+  }
+
+  // AppKit rotates about the frame origin. Keep the transformed centre on
+  // the translated layout centre for placement, split columns and animation.
+  func offset(_ size: CGSize) -> CGPoint {
+    let half = rotatedHalf(size)
+    return CGPoint(
+      x: CGFloat(tx) + size.width * (CGFloat(tx_pct) * 0.01 + 0.5) - CGFloat(scale) * half.x,
+      y: CGFloat(ty) + size.height * (CGFloat(ty_pct) * 0.01 + 0.5) - CGFloat(scale) * half.y)
   }
 }
 
-func macRouteTransform(_ snapshot: Snapshot, _ id: UInt32, _ width: CGFloat) -> (
+func macRouteTransform(_ snapshot: Snapshot, _ id: UInt32, _ size: CGSize) -> (
   hidden: Bool, x: CGFloat
 ) {
   guard let row: ExactSceneTransform = snapshot.row(id, .transform) else { return (false, 0) }
-  return (row.scale == 0, row.offsetX(width))
+  return (row.scale == 0, row.offset(size).x)
 }
 
 // Consult the old snapshot before replacing it. Only a collapsed subtree
@@ -51,21 +62,25 @@ func macRouteTransform(_ snapshot: Snapshot, _ id: UInt32, _ width: CGFloat) -> 
       view.isHidden = true
       return true
     }
-    angle = scale < 0 ? 180 : 0
-    frame.origin.x += row.offsetX(layout.width)
-    frame.origin.y += row.offsetY(layout.height)
+    angle = row.planarAngle + (scale < 0 ? 180 : 0)
+    let offset = row.offset(layout.size)
+    frame.origin.x += offset.x
+    frame.origin.y += offset.y
     frame.size.width *= abs(scale)
     frame.size.height *= abs(scale)
   }
   // AppKit converts drawing, input and accessibility through the same bounds.
   // Restore the logical size when a transform disappears or a row is recycled.
-  guard view.frameRotation != angle || view.frame != frame || view.bounds.size != layout.size else {
+  // AppKit reads the angle back from its affine matrix.
+  let difference = (view.frameRotation - angle).remainder(dividingBy: 360)
+  let rotated = abs(difference) > 16 * max(abs(angle), 1).ulp
+  guard rotated || view.frame != frame || view.bounds.size != layout.size else {
     return false
   }
   if view.bounds.size != layout.size && !view.bounds.isEmpty {
     MacTransitions.settleScale(view)
   }
-  if view.frameRotation != angle { view.frameRotation = angle }
+  if rotated { view.frameRotation = angle }
   if view.frame != frame { view.frame = frame }
   if view.bounds.size != layout.size { view.setBoundsSize(layout.size) }
   return true

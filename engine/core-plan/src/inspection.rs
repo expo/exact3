@@ -482,8 +482,15 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
         #[cfg(not(exact_core_no_std))]
         if host == AdmissionHost::AppKit
-            && matches!(key.as_str(), "style.transition" | "style.layout_transition")
-            && !presentation::appkit_transition(p, &b)
+            && match key.as_str() {
+                "style.transition" | "style.layout_transition" => {
+                    !presentation::appkit_transition(p, &b)
+                }
+                "style.rotate" | "style.rotate_axis" => {
+                    presentation::planar_rotation(p, &b).is_none()
+                }
+                _ => false,
+            }
         {
             mapped(format!("value.{key}"), 1);
         }

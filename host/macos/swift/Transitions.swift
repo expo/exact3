@@ -94,8 +94,10 @@
     if row.transitions & 17 == 17, let layer = view.layer,
       layer.animation(forKey: "exact.transform.scale.x") != nil, let live = layer.presentation()
     {
-      let delta = (CGFloat(row.scale) - live.affineTransform().a) / 2
-      correction = CGPoint(x: view.bounds.width * delta, y: view.bounds.height * delta)
+      let matrix = live.affineTransform()
+      let delta = CGFloat(row.scale) - hypot(matrix.a, matrix.b)
+      let half = row.rotatedHalf(view.bounds.size)
+      correction = CGPoint(x: half.x * delta, y: half.y * delta)
     }
     prior[id] = Before(
       view: view, generation: node.generation, row: row, opacity: view.alphaValue,
@@ -187,12 +189,10 @@
         } else {
           // Layout is the box before the authored transform. Moving an
           // ancestor changes neither these local coordinates nor their clock.
-          let x =
-            old.position.x - layer.position.x - old.row.offsetX(old.size.width)
-            + row.offsetX(old.size.width)
-          let y =
-            old.position.y - layer.position.y - old.row.offsetY(old.size.height)
-            + row.offsetY(old.size.height)
+          let before = old.row.offset(old.size)
+          let after = row.offset(old.size)
+          let x = old.position.x - layer.position.x - before.x + after.x
+          let y = old.position.y - layer.position.y - before.y + after.y
           update(
             "position.x", x, 0, timing, relativeTo: old.position.x + old.correction.x, layout: true)
           update(
@@ -206,14 +206,15 @@
         update("transform.scale.y", CGFloat(old.row.scale), CGFloat(row.scale), row.scale_timing)
         let timing = row.scale_timing
         if old.row.scale != row.scale || timing.duration + timing.delay <= 0 {
-          let delta = CGFloat(row.scale - old.row.scale) / 2
+          let delta = CGFloat(row.scale - old.row.scale)
+          let half = row.rotatedHalf(size)
           let pivot = row.transitions & 32 != 0
           let x =
             pivot
-            ? old.row.offsetX(old.size.width) - row.offsetX(old.size.width) : size.width * delta
+            ? old.row.offset(old.size).x - row.offset(old.size).x : half.x * delta
           let y =
             pivot
-            ? old.row.offsetY(old.size.height) - row.offsetY(old.size.height) : size.height * delta
+            ? old.row.offset(old.size).y - row.offset(old.size).y : half.y * delta
           update(
             "position.x", x, 0, timing, relativeTo: old.position.x,
             correction: layout ? old.correction.x : nil)

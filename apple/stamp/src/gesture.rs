@@ -24,7 +24,7 @@ pub fn needs_gesture_bridge(plan: &Plan) -> bool {
 pub fn presentation_style(plan: &Plan, b: &BindingsRow, gesture: bool) -> bool {
     match StyleId::from_bit(b.id.into()) {
         Some(StyleId::Rotate | StyleId::RotateAxis) if gesture => {
-            presentation::carries_on_gesture(plan, b)
+            presentation::planar_rotation(plan, b).is_some()
         }
         Some(StyleId::LayoutTransition) if gesture => false,
         _ => presentation::carries(plan, b),

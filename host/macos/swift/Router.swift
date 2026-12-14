@@ -86,7 +86,7 @@ extension SessionView {
     }
     for e in entries where e.node != 0 {
       guard let view = views[e.node] else { continue }
-      let transform = macRouteTransform(snapshot, e.node, view.bounds.width)
+      let transform = macRouteTransform(snapshot, e.node, view.bounds.size)
       let hide = !active.contains(e.node) || transform.hidden
       if view.isHidden != hide {
         view.isHidden = hide

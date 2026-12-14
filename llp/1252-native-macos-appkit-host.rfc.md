@@ -220,7 +220,7 @@ For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws t
 
 Paint a linear background (LLP 1263.001 D2) on the box's native fill during `updateLayer`. Use the box's effective appearance and corner geometry. Resize in the existing display pass. Clear the layer on reuse or removal. Sample a rendered box at three heights on both delivery paths.
 
-#### Scale and translation
+#### Scale, rotation and translation
 
 Core resolves the pivot against the layout box and includes the correction
 in the scene translation. AppKit places the view in its parent using the
@@ -231,6 +231,8 @@ same placement pass without measuring the contents again. In a split
 outlet, add the horizontal transform to the column origin. Read the
 logical width from the bounds so repeated updates never accumulate
 a previous offset.
+
+A literal rotation around the z axis turns the view around its layout centre. AppKit rotates around the frame origin, so placement adds the difference between the original and rotated half-size. Split columns and transitions use the same offset. The transformed view supplies native hit testing.
 
 A negative uniform scale turns both axes by half a turn. Hide a zero-scale
 subtree to keep it out of hit testing. Consult the previous scene when

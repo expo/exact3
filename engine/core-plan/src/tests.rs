@@ -469,13 +469,13 @@ component App:
             .filter(|f| exact_core_eval::calls::handler(*f).is_some())
             .map(|f| format!("stdlib.{}", f.name())),
     );
-    let ios_keys = [
+    let apple_keys = [
         "handlers.event.pan",
         "handlers.event.pancancel",
         "style.rotate",
         "style.rotate_axis",
     ];
-    keys.extend(ios_keys.map(String::from));
+    keys.extend(apple_keys.map(String::from));
     for host in [
         AdmissionHost::AppKit,
         AdmissionHost::UIKit,
@@ -492,7 +492,7 @@ component App:
         }
         let mut expected = positive.clone();
         if host == AdmissionHost::UIKit {
-            expected.extend(ios_keys.map(String::from));
+            expected.extend(apple_keys.map(String::from));
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
             assert!(matches!(
                 lookup("style.layout_transition"),
@@ -500,8 +500,7 @@ component App:
             ));
         } else {
             if host == AdmissionHost::AppKit {
-                expected.insert("handlers.event.pan".into());
-                expected.insert("handlers.event.pancancel".into());
+                expected.extend(apple_keys.map(String::from));
                 assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
                 assert!(matches!(
                     lookup("style.layout_transition"),

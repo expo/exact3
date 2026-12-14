@@ -133,6 +133,10 @@ fn mac_scale_pivot_uses_the_native_transform_and_only_links_when_needed() {
     for (style, expected) in [
         (r#"scale=(small ? 0.5 : 1) transform-origin="0 0""#, true),
         ("scale=1", false),
+        (r#"rotate="45deg""#, true),
+        (r#"rotate="0deg""#, false),
+        (r#"rotate="2turn""#, false),
+        (r#"rotate="0 0 -1 90deg""#, true),
         (r#"scale=0.5"#, true),
         (r#"translate="10% 5%""#, true),
         (
@@ -160,6 +164,17 @@ fn mac_scale_pivot_uses_the_native_transform_and_only_links_when_needed() {
             }
         }
     }
+    let out_of_plane =
+        contract::compile("component App:\n  view:\n    text \"Tilt\" rotate=\"x 45deg\"\n")
+            .unwrap();
+    let admission = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
+        .admit_appkit(&out_of_plane)
+        .unwrap();
+    assert!(
+        admission.missing.contains_key("value.style.rotate_axis"),
+        "{:?}",
+        admission.missing
+    );
 }
 
 #[test]
