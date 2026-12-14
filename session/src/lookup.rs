@@ -15,44 +15,43 @@ pub(super) fn site(
     r: &Request,
     client: &Client,
     subject: &selection::Subject,
-) -> Result<(String, Site, Option<crate::authored::Sources>), Diagnostic> {
-    match r.host {
-        Some("web") if r.target.is_some() => match on(
-            client,
-            "web",
-            Record::PublishedSite(subject.address.clone()),
-        )? {
-            Hosted::PublishedSite {
-                file,
-                site,
-                source_revision,
-            } => {
-                let sources = selection::snapshot(&r.cwd, &file, &source_revision)?;
-                Ok((file, site, Some(sources)))
-            }
-            other => Err(super::other(other)),
-        },
-        Some(host) => match on(client, host, subject.host_read(None))? {
-            Hosted::Inspected { file, site } => Ok((file, site, None)),
-            other => Err(super::other(other)),
-        },
-        None => {
-            if r.target.is_some() {
-                let (file, site, revision) = ask(
-                    client,
-                    Op::PublishedSite(subject.address.clone()),
-                    pick!(Answer::PublishedSite, site => site),
-                )?
-                .map_err(|error| explained(ids::SESSION_NO_TARGET, error))?;
-                let sources = selection::snapshot(&r.cwd, &file, &revision)?;
-                return Ok((file, site, Some(sources)));
-            }
-            match subject.engine_read(client, None)? {
-                Hosted::Inspected { file, site } => Ok((file, site, None)),
-                other => Err(super::other(other)),
+) -> Result<(String, Site, crate::authored::Sources), Diagnostic> {
+    let selected = subject.source(&r.cwd)?;
+    let (file, site, revision) = match r.host {
+        Some(host) if host.split('#').next() == Some("web") && r.target.is_some() => {
+            match on(client, host, Record::PublishedSite(subject.address.clone()))? {
+                Hosted::PublishedSite {
+                    file,
+                    site,
+                    source_revision,
+                } => (file, site, Some(source_revision)),
+                answer => return Err(other(answer)),
             }
         }
-    }
+        Some(host) => match on(client, host, subject.host_read(None))? {
+            Hosted::Inspected { file, site } => (file, site, None),
+            answer => return Err(other(answer)),
+        },
+        None if r.target.is_some() => {
+            let (file, site, revision) = ask(
+                client,
+                Op::PublishedSite(subject.address.clone()),
+                pick!(Answer::PublishedSite, site => site),
+            )?
+            .map_err(|error| explained(ids::SESSION_NO_TARGET, error))?;
+            (file, site, Some(revision))
+        }
+        None => match subject.engine_read(client, None)? {
+            Hosted::Inspected { file, site } => (file, site, None),
+            answer => return Err(other(answer)),
+        },
+    };
+    let sources = match (selected, revision) {
+        (Some(sources), _) => sources,
+        (_, Some(revision)) => selection::snapshot(&r.cwd, &file, &revision)?,
+        _ => crate::authored::Sources::read(&r.cwd).map_err(failure)?,
+    };
+    Ok((file, site, sources))
 }
 
 fn place(path: &str, range: [u32; 2], position: [u32; 4]) -> Value {
@@ -65,8 +64,6 @@ fn place(path: &str, range: [u32; 2], position: [u32; 4]) -> Value {
 pub fn provenance(request: &Request) -> Outcome {
     run(request, |r, client| {
         let subject = selection::subject(r, client)?;
-        subject.check_source(&r.cwd)?;
-        let (nodes, table) = development(r, None, None)?;
         let mut parts = subject.address.rsplitn(3, ':');
         let parsed = (|| {
             Some((
@@ -75,27 +72,24 @@ pub fn provenance(request: &Request) -> Outcome {
                 parts.next()?,
             ))
         })();
-        let nodes = match parsed {
-            Some((col, line, file)) => table.nodes_at(file, line, col),
-            None => {
-                let (file, site, _) = site(r, client, &subject)?;
-                (0..nodes)
-                    .filter_map(|id| {
-                        let at = table.get(0, id as u64)?;
-                        (at.path == file && at.range == [site.source.start, site.source.end])
-                            .then_some((id as u64, at))
-                    })
-                    .collect()
-            }
-        };
+        let nodes =
+            match parsed {
+                Some((col, line, file)) => {
+                    let table = development(r, None, None)?;
+                    table.nodes_at(file, line, col).into_iter().map(|(id, at)| {
+                    json!({"node":id,"place":place(&at.path,at.range,at.position)})
+                }).collect::<Vec<_>>()
+                }
+                None => {
+                    let (file, site, sources) = site(r, client, &subject)?;
+                    let mounted = mounted_declaration(r, &file, &site, &sources)?;
+                    vec![json!({"node":mounted.id,"place":mounted.place})]
+                }
+            };
         if nodes.is_empty() {
             return Err(explained(ids::SESSION_NO_TARGET,
                 format!("`{}` produced no node; choose a declaration's source position or a rendered test id", subject.label)));
         }
-        let nodes: Vec<_> = nodes
-            .into_iter()
-            .map(|(id, at)| json!({"node":id,"place":place(&at.path,at.range,at.position)}))
-            .collect();
         let text = serde_json::to_string_pretty(&nodes).expect("nodes serialize");
         Ok(Outcome::new(
             json!({"checkpoint":client.checkpoint(),"subject":subject.label,"nodes":nodes}),
@@ -104,18 +98,15 @@ pub fn provenance(request: &Request) -> Outcome {
     })
 }
 
-/// The count of the app's plan nodes and its development side table, compiled from the source
-/// as it is now.
 fn development(
     r: &Request,
     sources: Option<&crate::authored::Sources>,
     session: Option<&mut contract::CompileSession>,
-) -> Result<(usize, contract::DevelopmentTable), Diagnostic> {
+) -> Result<contract::DevelopmentTable, Diagnostic> {
     let (plan, map) = mapped(r, sources, session)?;
     let bytes = plan.encode();
     let table = map.development_table(&bytes, &r.cwd).map_err(failure)?;
-    let table = contract::SourceMap::read_development_table(&table, &bytes).map_err(failure)?;
-    Ok((plan.nodes.len(), table))
+    contract::SourceMap::read_development_table(&table, &bytes).map_err(failure)
 }
 
 fn mapped(
@@ -196,7 +187,7 @@ fn web_lookup(
         if let Some((path, text)) = sources.app_design().map_err(failure)? {
             session.set_design_overlay(Some((path.to_owned(), text.into())));
         }
-        let (_, table) = development(r, Some(&sources), Some(&mut session))?;
+        let table = development(r, Some(&sources), Some(&mut session))?;
         if sources.revision() != revision()?.revision() {
             return Err(failure(
                 "the app's source changed during lookup; reopen the page and retry",
@@ -317,14 +308,20 @@ pub(super) struct Inspection {
     pub instance: Option<Value>,
 }
 
-pub(super) fn inspection(
+struct MountedDeclaration {
+    id: usize,
+    place: Value,
+    instance: Option<Value>,
+    map: contract::SourceMap,
+    plan_bytes: Vec<u8>,
+}
+
+fn mounted_declaration(
     r: &Request,
-    client: &Client,
     file: &str,
     site: &Site,
-    subject: &selection::Subject,
     sources: &crate::authored::Sources,
-) -> Result<Inspection, Diagnostic> {
+) -> Result<MountedDeclaration, Diagnostic> {
     let verify = ios(r.host) && site.instance.is_some();
     let changed = || {
         failure(format!(
@@ -340,8 +337,6 @@ pub(super) fn inspection(
     let (plan, map) = mapped(r, Some(sources), None)?;
     let bytes = plan.encode();
     let table = map.development_table(&bytes, &r.cwd).map_err(failure)?;
-    let rows: Value =
-        serde_json::from_str(&map.json(&bytes)).map_err(|e| internal(&e.to_string()))?;
     let table = contract::SourceMap::read_development_table(&table, &bytes).map_err(failure)?;
     // A same-length source edit keeps every extent: only the digest tells the two apart.
     if (verify || site.contract_revision.is_some())
@@ -400,7 +395,27 @@ pub(super) fn inspection(
         }
         found
     };
-    let node = &rows["nodes"][id as usize];
+    Ok(MountedDeclaration {
+        id: id as usize,
+        place: place(file, at.range, at.position),
+        instance: caller.map(|(_, at)| at),
+        map,
+        plan_bytes: bytes,
+    })
+}
+
+pub(super) fn inspection(
+    r: &Request,
+    client: &Client,
+    file: &str,
+    site: &Site,
+    subject: &selection::Subject,
+    sources: &crate::authored::Sources,
+) -> Result<Inspection, Diagnostic> {
+    let mounted = mounted_declaration(r, file, site, sources)?;
+    let rows: Value = serde_json::from_str(&mounted.map.json(&mounted.plan_bytes))
+        .map_err(|e| internal(&e.to_string()))?;
+    let node = &rows["nodes"][mounted.id];
     let mut chain = node["chain"]
         .as_array()
         .expect("map node has a call chain")
@@ -483,13 +498,13 @@ pub(super) fn inspection(
         styles.push(json!({"property":property,"value":value,"origin":origin}));
     }
     Ok(Inspection {
-        place: place(file, at.range, at.position),
+        place: mounted.place,
         component: node["component"]
             .as_str()
             .expect("map node has a component")
             .into(),
         chain,
         styles,
-        instance: caller.map(|(_, at)| at),
+        instance: mounted.instance,
     })
 }

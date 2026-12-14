@@ -886,13 +886,7 @@ pub fn wait(request: &Request) -> Outcome {
 pub fn inspect(request: &Request) -> Outcome {
     run(request, |r, client| {
         let subject = selection::subject(r, client)?;
-        let selected_sources = subject.source(&r.cwd)?;
-        let (file, site, published_sources) = lookup::site(r, client, &subject)?;
-        let sources = match selected_sources.or(published_sources) {
-            Some(sources) => sources,
-            None => crate::authored::Sources::read(&r.cwd)
-                .map_err(|reason| explained(ids::SESSION_REFUSED, reason))?,
-        };
+        let (file, site, sources) = lookup::site(r, client, &subject)?;
         let source = sources.text(&file).ok_or_else(|| {
             explained(
                 ids::SESSION_REFUSED,

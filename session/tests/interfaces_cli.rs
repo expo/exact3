@@ -768,9 +768,22 @@ component Head:
     )
     .unwrap();
     assert_eq!(exact(app, &["open", "/"]).unwrap()["verdict"], "pass");
-    let inspected =
-        ["one", "second-one", "two", "second-two"].map(|id| exact(app, &["inspect", id]));
+    let ids = ["one", "second-one", "two", "second-two"];
+    let inspected = ids.map(|id| exact(app, &["inspect", id]));
+    let sites = ids.map(|id| exact(app, &["provenance", id]));
+    let declaration = exact(app, &["provenance", "app.contract:19:6"]);
     assert_eq!(exact(app, &["close"]).unwrap()["verdict"], "pass");
+    let declaration = declaration.unwrap();
+    let expanded = declaration["result"]["nodes"].as_array().unwrap();
+    assert_eq!(expanded.len(), 2);
+    for (reply, expected) in sites.into_iter().zip(expanded.iter().cycle()) {
+        let reply = reply.unwrap();
+        assert_eq!(
+            reply["result"]["nodes"],
+            serde_json::json!([expected]),
+            "{reply}"
+        );
+    }
     for (reply, (inner, outer)) in inspected
         .into_iter()
         .zip([(12, 4), (13, 4), (12, 5), (13, 5)])

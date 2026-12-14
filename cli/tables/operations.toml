@@ -909,8 +909,8 @@ verb = "provenance"
 summary = "Look up the compiler nodes at a source place or test id."
 description = """
 A file:line:col answers the smallest declarations containing the position,
-including their inner lines. A rendered test id answers its declaration through
-inspect's side table. Node numbers are plan sites; repeated instances share one.
+including every copy expanded at the same source range. A rendered test id answers
+the plan node that produced it. Repeated instances of one plan node share its number.
 A place producing nothing is refused as session.no-target. With no target, read the selected declaration."""
 handler = "exact_session::cli::provenance"
 hosts = ["web", "ios"]

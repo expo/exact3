@@ -1886,8 +1886,8 @@ exact provenance: Look up the compiler nodes at a source place or test id.
 Usage: exact provenance [host] [place-or-test-id]
 
 A file:line:col answers the smallest declarations containing the position,
-including their inner lines. A rendered test id answers its declaration through
-inspect's side table. Node numbers are plan sites; repeated instances share one.
+including every copy expanded at the same source range. A rendered test id answers
+the plan node that produced it. Repeated instances of one plan node share its number.
 A place producing nothing is refused as session.no-target. With no target, read the selected declaration.
 
 Hosts: web, ios; or none, for the session's engine.

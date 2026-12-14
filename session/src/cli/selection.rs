@@ -268,7 +268,6 @@ mod tests {
             if let Some(edited) = edited {
                 std::fs::write(app.path().join("app.contract"), edited).unwrap();
             }
-            let sources = sources.expect("a named hostless read snapshots its sources");
             super::super::lookup::inspection(&request, &client, &file, &site, &subject, &sources)
         };
         let result = inspect(None).unwrap();
