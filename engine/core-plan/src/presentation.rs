@@ -323,11 +323,13 @@ pub fn resolve(plan: &Plan) -> Policies {
                 .any(|id| plan.handler(id).event == event)
         };
         if hears(EventKind::Pan) {
-            row.touch |= if hears(EventKind::Panrelease) {
-                4 | 8
-            } else {
-                4
-            };
+            row.touch |= 4;
+            if hears(EventKind::Panrelease) {
+                row.touch |= 8;
+            }
+            if hears(EventKind::Pancancel) {
+                row.touch |= 16;
+            }
         }
         if selection {
             row.selection = crate::style_selection::selection_boundary(plan, &node);

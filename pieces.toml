@@ -327,6 +327,7 @@ grow = [
   [35, "Install the evaluator and managed compiler when a published plan selects app Rust data."],
   [5, "Select the verified linker from the same managed compiler as rustc."],
   [109, "Deliver layout pan movement and release through DOM pointer events and share velocity sampling with height drags."],
+  [3, "Select the authored cancellation handler for an interrupted browser layout pan."],
 ]
 
 [[piece]]

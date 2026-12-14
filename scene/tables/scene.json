@@ -4790,8 +4790,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 92,
-  "admission_version": 93,
+  "native_version": 94,
+  "admission_version": 95,
   "field_traits": {
     "content": [
       [
@@ -5232,6 +5232,10 @@
     [
       "local-drop-previewed",
       36
+    ],
+    [
+      "pan-cancel",
+      37
     ]
   ],
   "native_field_events": [],
@@ -5403,8 +5407,8 @@
   },
   "vector_version": 147,
   "typography_vector_version": 148,
-  "native_vector_version": 177,
-  "admission_vector_version": 178,
+  "native_vector_version": 179,
+  "admission_vector_version": 180,
   "vector_kinds": [
     {
       "name": "Svg",

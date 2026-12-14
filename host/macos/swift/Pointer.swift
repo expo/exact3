@@ -163,7 +163,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     send(host, c, kind, payload)
   }
 
-  private func pan(_ host: SessionView, _ c: Contact, ending: Bool = false) {
+  private func pan(
+    _ host: SessionView, _ c: Contact, ending: Bool = false, interrupted: Bool = false
+  ) {
     guard c.panning, live(c, host)?.pointerTarget.touch == c.touch else { return }
     let p = c.last.locationInWindow
     if p != c.delivered {
@@ -171,7 +173,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       c.delivered = p
       send(host, c, .pan, "\(p.x - previous.x),\(previous.y - p.y)")
     }
-    if ending, c.touch & 8 != 0, live(c, host)?.pointerTarget.touch == c.touch {
+    guard ending, live(c, host)?.pointerTarget.touch == c.touch else { return }
+    if interrupted && c.touch & 16 != 0 {
+      send(host, c, .pancancel, "")
+    } else if c.touch & 8 != 0 {
       send(host, c, .panrelease, "\(c.velocity.x),\(c.velocity.y)")
     }
   }
@@ -229,7 +234,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     guard let c = held else { return }
     cancel()
     if let release { c.record(release) } else { c.velocity = .zero }
-    pan(host, c, ending: true)
+    pan(host, c, ending: true, interrupted: release == nil)
     if c.owner?.pointerTarget.up == true { post(host, c, .pointerup) }
   }
 

@@ -486,6 +486,7 @@ pub fn uses(plan: &Plan) -> Uses {
             // platform measures none (LLP 1057 §10.6; LLP 1047 stage 3).
             EventKind::Swiperight
             | EventKind::Swipeleft
+            | EventKind::Pancancel
             | EventKind::Panrelease
             | EventKind::Detentrelease
             | EventKind::Longpress => uses = uses.with(Capability::Motion),

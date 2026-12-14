@@ -10,7 +10,7 @@ use contract_syntax::Expr;
 
 /// Every DOM/host event handler attribute recognized across `contract-types`,
 /// `contract-analyze`, and `contract-lower` (`LLP 1223.002` D4, `P15`).
-pub const HANDLERS: [&str; 93] = [
+pub const HANDLERS: [&str; 94] = [
     "press",
     "change",
     "input",
@@ -90,6 +90,7 @@ pub const HANDLERS: [&str; 93] = [
     "pan",
     // A pan that began ended (LLP 1057 §10.6 phase 2): release velocity.
     "panrelease",
+    "pancancel",
     "loadedmetadata",
     "durationchange",
     "fullscreenchange",

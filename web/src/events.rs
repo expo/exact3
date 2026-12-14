@@ -96,6 +96,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::MediaError, attachment: Attachment::Listener }),
         E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Pancancel => Disposition::Lowered(Lowered { dom: "pancancel", inline: false, carried: Carried::None, attachment: Attachment::LayoutPan }),
         E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::PanRelease, attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Refused("select needs its own web delivery mechanism"),
         E::Refresh => Disposition::Refused("refresh needs its own web delivery mechanism"),

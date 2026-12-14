@@ -50,6 +50,7 @@ pub fn is_gesture_commit(event: exact_plan::EventKind) -> bool {
             | EventKind::Transformgeometry
             | EventKind::Longpress
             | EventKind::Dblclick
+            | EventKind::Pancancel
             | EventKind::Panrelease
             | EventKind::Reorderdrop
     )
@@ -60,11 +61,17 @@ pub(super) fn emit_pan(out: &mut String, layout_pan: bool) {
     if layout_pan {
         out.push_str(
             r#"  if policy & 4 != 0, let generation = host.snapshot?.node(node)?.generation {
-    return LayoutPan { [weak host] release, point in
+    return LayoutPan { [weak host] sample in
       guard let host, let target = host.snapshot?.nativeTarget(node),
             target.target.generation == generation else { return }
-      host.nativeInput(target, release ? .panrelease : .pan,
-                       value: "\(point.x),\(point.y)", reportError: false)
+      switch sample {
+      case .move(let point):
+        host.nativeInput(target, .pan, value: "\(point.x),\(point.y)", reportError: false)
+      case .release(let velocity):
+        host.nativeInput(target, .panrelease, value: "\(velocity.x),\(velocity.y)", reportError: false)
+      case .cancel:
+        host.nativeInput(target, .pancancel, value: "", reportError: false)
+      }
     }
   }
 "#,

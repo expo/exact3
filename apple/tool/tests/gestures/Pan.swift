@@ -2,8 +2,13 @@
   @MainActor static func main() {
     var moves: [CGPoint] = []
     var releases: [CGPoint] = []
-    let gate = LayoutPan { release, point in
-      if release { releases.append(point) } else { moves.append(point) }
+    var cancellations = 0
+    let gate = LayoutPan { sample in
+      switch sample {
+      case .move(let point): moves.append(point)
+      case .release(let point): releases.append(point)
+      case .cancel: cancellations += 1
+      }
     }
     gate.policy = 3 | 4 | 8
     let scroll = UIScrollView()
@@ -41,9 +46,17 @@
     precondition(moves.last == CGPoint(x: 5.75, y: -3))
     precondition(releases == [CGPoint(x: -612, y: 2), .zero, .zero])
     gate.reset()
+    gate.policy = 4 | 8 | 16
+    sample(.failed, 0, 0)
+    precondition(cancellations == 0)
+    sample(.began, 0, 0)
+    sample(.cancelled, 0, 30)
+    sample(.ended, 0, 30)
+    precondition(cancellations == 1 && releases.count == 3 && moves.count == 5)
+    gate.reset()
     let childHandle = UIView()
     handle.addSubview(childHandle)
-    let child = LayoutPan { _, _ in }
+    let child = LayoutPan { _ in }
     childHandle.addGestureRecognizer(child)
     precondition(gate.gestureRecognizer(gate, shouldRequireFailureOf: child))
     precondition(!child.gestureRecognizer(child, shouldRequireFailureOf: gate))

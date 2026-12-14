@@ -670,3 +670,13 @@ pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError>
     }
     Ok(())
 }
+
+pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
+    if let Some(cancel) = attrs.iter().find(|a| a.name == "pancancel") {
+        if !attrs.iter().any(|a| a.name == "pan") || attrs.iter().any(|a| a.name == "gesture") {
+            return err("lower-layout-pan-cancel",
+                "`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.", cancel.span);
+        }
+    }
+    Ok(())
+}

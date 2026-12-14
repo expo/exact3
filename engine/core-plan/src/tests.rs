@@ -469,7 +469,12 @@ component App:
             .filter(|f| exact_core_eval::calls::handler(*f).is_some())
             .map(|f| format!("stdlib.{}", f.name())),
     );
-    let ios_keys = ["handlers.event.pan", "style.rotate", "style.rotate_axis"];
+    let ios_keys = [
+        "handlers.event.pan",
+        "handlers.event.pancancel",
+        "style.rotate",
+        "style.rotate_axis",
+    ];
     keys.extend(ios_keys.map(String::from));
     for host in [
         AdmissionHost::AppKit,
@@ -496,6 +501,7 @@ component App:
         } else {
             if host == AdmissionHost::AppKit {
                 expected.insert("handlers.event.pan".into());
+                expected.insert("handlers.event.pancancel".into());
                 assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
                 assert!(matches!(
                     lookup("style.layout_transition"),

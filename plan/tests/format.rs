@@ -563,6 +563,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Dragstart,
         EventKind::Dragend,
         EventKind::Dragover,
+        EventKind::Pancancel,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -1258,17 +1259,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// Format-7 (`LLP 1248` D4) replaces Format-6's dense all-tables encoding and
-/// 4-tier digest matrix with a single core ABI digest (`FORMAT_DIGEST`),
-/// `header_mask`-first conditional header + optional `EXT_FEATURES` per-table
-/// negotiation, `pool_mask`, sparse ascending `(table_id:8, row_count:24)`
-/// directory, and fail-closed `Plan::decode_admitted::<ADMITTED>`. Every
-/// plan-reading host (Apple, Android, web, Linux, Windows, terminal) moves
-/// together when the standard library adds escapeHtml (LLP 1263.003 D1).
+/// Format 7 uses a core ABI digest, a conditional header and per-table feature
+/// negotiation (LLP 1248 D4). Adding the cancellation event changes the core
+/// digest for all plan readers and writers (LLP 1215.003 D1).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x29a2a0c9d645aecd,
+        FORMAT_DIGEST, 0x9b9df4f7f2bff7fe,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

@@ -1048,6 +1048,9 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
   state dx = 0
   state dy = 0
   state speed = 0
+  state cancelled = 0
+  action restore:
+    cancelled = cancelled + 1
   action move(x: number, y: number):
     dx = dx + x
     dy = dy + y
@@ -1055,7 +1058,7 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
     speed = x - y
   view:
     column:
-      view testId="drag" pan=move panrelease=lift touch-action="pan-y" height=50
+      view testId="drag" pan=move panrelease=lift pancancel=restore touch-action="pan-y" height=50
       view testId="free" pan=move height=50
       view testId="blocked" pan=move inert=true height=50
       view testId="scroll" touch-action="pan-x" height=50
@@ -1081,7 +1084,7 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
     let policy = |id| snap.row::<Transform>(id).unwrap().0.touch_action;
     assert_eq!(
         [policy(drag), policy(free), policy(scroll)],
-        [3 | 4 | 8, 4, 2]
+        [3 | 4 | 8 | 16, 4, 2]
     );
     let pan = NativeEvent::named("pan").unwrap();
     let mut send = |node, kind, value: &str| {
@@ -1108,13 +1111,24 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
         send(drag, NativeEvent::PanRelease, "678.5,-11"),
         Verdict::Accepted
     );
+    assert_eq!(send(drag, NativeEvent::PanCancel, ""), Verdict::Accepted);
+    assert_eq!(
+        send(drag, NativeEvent::PanCancel, "0,0"),
+        Verdict::AppRefused
+    );
+    assert_eq!(send(free, NativeEvent::PanCancel, ""), Verdict::Dropped);
     assert_eq!(send(free, NativeEvent::PanRelease, "1,2"), Verdict::Dropped);
     assert_eq!(send(scroll, pan, "1,2"), Verdict::Dropped);
     assert_eq!(send(blocked, pan, "1,2"), Verdict::Dropped);
     for invalid in ["1", "1,2,3", "NaN,0", "0,inf", "1e40,0", "0,-1e40"] {
         assert_eq!(send(drag, pan, invalid), Verdict::AppRefused, "{invalid}");
     }
-    for (slot, expected) in [("dx", -7.75), ("dy", 2.), ("speed", 689.5)] {
+    for (slot, expected) in [
+        ("dx", -7.75),
+        ("dy", 2.),
+        ("speed", 689.5),
+        ("cancelled", 1.),
+    ] {
         assert_eq!(
             engine.slot_by_name(slot),
             Some(&exact_plan::Value::Number(expected))

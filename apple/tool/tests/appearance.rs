@@ -230,8 +230,8 @@ typealias SceneScrollBase = SceneTapScroll
 func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
     if policy & 4 != 0 {
-        return LayoutPan { [weak host] release, point in
-            if !release { host?.moves.append(point.x) }
+        return LayoutPan { [weak host] sample in
+            if case .move(let point) = sample { host?.moves.append(point.x) }
         }
     }
     return ScrollPolicyPan(target: nil, action: nil)

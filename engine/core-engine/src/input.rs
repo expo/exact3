@@ -706,6 +706,7 @@ where
                     | exact_scene::NativeEvent::DoubleTap
                     | exact_scene::NativeEvent::LongPress
                     | exact_scene::NativeEvent::Pan
+                    | exact_scene::NativeEvent::PanCancel
                     | exact_scene::NativeEvent::PanRelease),
                 value,
                 ..

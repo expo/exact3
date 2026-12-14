@@ -128,6 +128,7 @@ pub(super) fn parse_core_gesture_commit(
             ]);
             Some((event, vec![record]))
         }
+        NativeEvent::PanCancel => value.is_empty().then(|| (EventKind::Pancancel, Vec::new())),
         NativeEvent::Pan | NativeEvent::PanRelease => {
             let nums = parse_n(value, 2)?;
             let event = if kind == NativeEvent::Pan {

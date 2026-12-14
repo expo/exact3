@@ -25,6 +25,9 @@ component App:
     panX = panX + dx
     panY = panY + dy
     motionLog = motionLog + "M"
+  action interrupted:
+    motionLog = motionLog + "K"
+    velocity = "0/0"
   action lift(vx: number, vy: number):
     velocity = vx.toString() + "/" + vy.toString()
     motionLog = motionLog + "R"
@@ -70,7 +73,7 @@ component App:
       row width=420 height=40:
         column width=(40 + panX) height=40
         column pan=shift panrelease=lift width=50 height=40 testId="thumb"
-        button "Slide" press=tapped pan=shift panrelease=lift touch-action="pan-y" width=120 height=40 testId="slider"
+        button "Slide" press=tapped pan=shift panrelease=lift pancancel=interrupted touch-action="pan-y" width=120 height=40 testId="slider"
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"
       list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=`m${i}`:

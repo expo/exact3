@@ -888,6 +888,7 @@ impl Lowerer<'_> {
             }
         }
         crate::attrs::check_owner_clearance(expanded)?;
+        crate::attrs::check_layout_pan(expanded)?;
         // @ref LLP 1057.003 C6 — a transform drag needs both halves:
         // the page's geometry and the release. A handle with one is
         // never admitted by any host, so it would sit inert, unsaid.

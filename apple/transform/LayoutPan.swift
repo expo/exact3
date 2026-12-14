@@ -2,12 +2,18 @@ import UIKit
 
 @MainActor
 final class LayoutPan: ScrollPolicyPan {
-  private var deliver: ((Bool, CGPoint) -> Void)?
+  enum Sample {
+    case move(CGPoint)
+    case release(CGPoint)
+    case cancel
+  }
+
+  private var deliver: ((Sample) -> Void)?
   private var previous: CGPoint?
   private var contact: CGPoint?
   private weak var touchedView: UIView?
 
-  init(deliver: @escaping (Bool, CGPoint) -> Void) {
+  init(deliver: @escaping (Sample) -> Void) {
     self.deliver = deliver
     super.init(target: nil, action: nil)
     #if !os(tvOS)
@@ -59,10 +65,12 @@ final class LayoutPan: ScrollPolicyPan {
     let finished = cancelled || phase == .ended
     previous = finished ? nil : point
     if !cancelled && point != last {
-      deliver?(false, CGPoint(x: point.x - last.x, y: point.y - last.y))
+      deliver?(.move(CGPoint(x: point.x - last.x, y: point.y - last.y)))
     }
-    if finished && policy & 8 != 0 {
-      deliver?(true, cancelled ? .zero : velocity)
+    if cancelled && policy & 16 != 0 {
+      deliver?(.cancel)
+    } else if finished && policy & 8 != 0 {
+      deliver?(.release(cancelled ? .zero : velocity))
     }
   }
 

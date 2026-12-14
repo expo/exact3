@@ -433,6 +433,7 @@ where
                     exact_scene::NativeEvent::DoubleTap => EventKind::Dblclick,
                     exact_scene::NativeEvent::LongPress => EventKind::Longpress,
                     exact_scene::NativeEvent::Pan => EventKind::Pan,
+                    exact_scene::NativeEvent::PanCancel => EventKind::Pancancel,
                     exact_scene::NativeEvent::PanRelease => EventKind::Panrelease,
                     exact_scene::NativeEvent::ReorderDrop => EventKind::Reorderdrop,
                     exact_scene::NativeEvent::Focus => EventKind::Focus,

@@ -1402,7 +1402,7 @@ test('height handles bind to their named ancestor in each mounted row', async ()
   }
 }, 30000);
 
-test('layout pan sends incremental window movement and one release to the touched row', async () => {
+for (const optIn of [false, true]) test(`layout pan sends movement to the touched row, cancellation handler=${optIn}`, async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-layout-pan-'));
   let browser, server;
   try {
@@ -1420,11 +1420,13 @@ test('layout pan sends incremental window movement and one release to the touche
     releases = releases + 1
     vx = dx
     vy = dy
+  action restore:
+    y = 10
   action parent(dx: number, dy: number):
     outer = outer + 1
   view:
     column pan=parent width=140:
-      column pan=move panrelease=finish testId="handle" width=80 height=60 touch-action="none":
+      column pan=move panrelease=finish ${optIn ? 'pancancel=restore ' : ''}testId="handle" width=80 height=60 touch-action="none":
         box width=80 height=60
       text \`\${x}|\${y}|\${releases}|\${vx}|\${vy}|\${outer}\` testId="receipt"
 `, false);
@@ -1453,10 +1455,10 @@ test('layout pan sends incremental window movement and one release to the touche
     await fixtureReady(page, 'second touch movement before release',
       `${byId('receipt')}.textContent.startsWith('19|121|1|')`);
     await touch('cancel', 0, 40);
-    expect(await receipt()).toEqual([19,121,2,0,0,0]);
+    expect(await receipt()).toEqual(optIn ? [19,10,1,vx,vy,0] : [19,121,2,0,0,0]);
     await touch('down', 0, 50);
     await touch('up', 0, 55);
-    expect(await receipt()).toEqual([19,121,2,0,0,0]);
+    expect(await receipt()).toEqual(optIn ? [19,10,1,vx,vy,0] : [19,121,2,0,0,0]);
     expect(page.errors).toEqual([]);
     expect(html).not.toContain('/exact-motion.mjs');
     expect(existsSync(resolve(dir, 'layout-pan/out/motion.wasm'))).toBe(false);

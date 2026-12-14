@@ -245,7 +245,7 @@ impl Links {
                             || (key == "command.copyText" && self.property_mask & CLIPBOARD_WRITER != 0)))
                         .then_some(Lower::Metadata)
                 })
-                .or_else(|| ((uikit || appkit) && key == "handlers.event.pan").then_some(Lower::Metadata))
+                .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
                 .or_else(|| {
                     (appkit && matches!(key,
                         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup"))

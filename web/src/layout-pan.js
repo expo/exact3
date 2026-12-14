@@ -45,7 +45,9 @@ function attachLayoutPan(node, type, run) {
       if (began && eligible()) handlers.panrelease?.({detail:[vx, vy], stopPropagation() {}});
     }
     function cancel() {
-      if (close()) release(0, 0);
+      if (!close() || !began || !eligible()) return;
+      if (handlers.pancancel) handlers.pancancel({stopPropagation() {}});
+      else release(0, 0);
     }
     function sample(event) {
       if (event.pointerId !== pointer || !event.isTrusted) return;
