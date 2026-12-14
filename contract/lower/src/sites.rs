@@ -97,6 +97,8 @@ pub struct Sites {
     pub(crate) sequences: Vec<Span>,
     /// Authored property and event tokens used by host diagnostics.
     pub binding_spans: Option<BindingSpans>,
+    /// Authored translation calls that contribute keys to the locale tables.
+    pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
@@ -369,6 +371,7 @@ impl Sites {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()
             }),
+            translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
                 CaptureSites::Admission | CaptureSites::Publication { .. }

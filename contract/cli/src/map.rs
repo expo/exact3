@@ -518,6 +518,15 @@ impl SourceMap {
         Some((self.sources.path(span), span))
     }
 
+    /// Authored calls to the built-in translation function in the lowered plan.
+    pub fn translation_calls(&self) -> impl Iterator<Item = (&Path, Span)> {
+        self.sites
+            .translations
+            .iter()
+            .flatten()
+            .map(|&span| (self.sources.path(span), span))
+    }
+
     /// The assignment identified by action index and relative StoreSlot offset.
     pub fn write(&self, pc: u64) -> Option<(&std::path::Path, (Span, Span))> {
         let (_, span) = self.sites.writes.iter().find(|(at, _)| *at == pc)?;

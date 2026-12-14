@@ -154,6 +154,28 @@ fn ranges_for_key(
     sources: &BTreeMap<&Path, &str>,
     key: &str,
 ) -> Vec<(String, Range)> {
+    if matches!(key, "stdlib.t" | "table.texts") {
+        return ctx
+            .map
+            .translation_calls()
+            .filter_map(|(file, span)| span_to_range(ctx.cwd, sources, file, span))
+            .collect();
+    }
+    if matches!(key, "header.locale" | "table.locales") {
+        let directory = ctx.map.compiled_app_root().join("strings");
+        return ctx
+            .plan
+            .locales
+            .iter()
+            .map(|table| {
+                // The catalog filename declares the locale, including for a data-only catalog.
+                let path = directory.join(format!("{}.json", ctx.plan.str(table.name)));
+                let file = rel_display(ctx.cwd, &path.to_string_lossy());
+                let range = Range::in_text(&file, "", 0, 0);
+                (file, range)
+            })
+            .collect();
+    }
     if let Some((index, name)) = host_style(key) {
         return host_style_range(ctx, sources, index, name)
             .into_iter()

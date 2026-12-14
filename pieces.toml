@@ -394,6 +394,7 @@ grow = [
   [3, "Include authored manifest diagnostics in the Exact 2 migration checklist (LLP 1209.008 D4)."],
   [10, "Locate Android clipboard grant refusals at the Contract call site."],
   [13, "Locate clipboard grant failures at the native action entries that require the writer."],
+  [21, "Locate unsupported translation calls and locale catalogs in host admission findings."],
 ]
 
 [[piece]]

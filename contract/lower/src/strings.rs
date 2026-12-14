@@ -40,6 +40,9 @@ impl<'a> Lowerer<'a> {
         }
         asm.list(crate::expr::members(2 * (args.len() - 1), span)?);
         asm.call(Stdlib::T);
+        if let Some(sites) = self.sites.as_mut().and_then(|s| s.translations.as_mut()) {
+            sites.insert(span);
+        }
         Ok(Ty::String)
     }
 

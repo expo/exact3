@@ -880,6 +880,72 @@ fn apple_collection_preflight_selects_the_standalone_product() {
 }
 
 #[test]
+fn locale_admission_points_to_the_translation_calls_and_catalog_files() {
+    let source = r#"use Caption from "./ui/caption.contract"
+component App:
+  view:
+    column:
+      text t("note")
+      text "t is a translation function"
+      Caption()
+      Caption()
+"#;
+    let child = "component Caption:\n  view:\n    text t(\"save\")\n";
+    let scratch = Scratch::new(&[
+        ("app.contract", source.as_bytes()),
+        ("ui/caption.contract", child.as_bytes()),
+        ("strings/en.json", br#"{"note":"Note","save":"Save"}"#),
+        (
+            "strings/fr.json",
+            br#"{"note":"Note","save":"Enregistrer"}"#,
+        ),
+    ]);
+    let check = || exact_cli::run(&["check".into(), "--strict".into()], &scratch.0);
+    let result = check();
+    let sites = |key: &str| {
+        let finding = result
+            .findings
+            .iter()
+            .find(|d| d.actual.as_deref() == Some(key))
+            .unwrap();
+        finding
+            .range
+            .iter()
+            .chain(finding.related.iter().map(|r| &r.range))
+            .map(|r| (r.file.as_str(), r.line, r.column))
+            .collect::<Vec<_>>()
+    };
+    for key in ["stdlib.t", "table.texts"] {
+        assert_eq!(
+            sites(key),
+            [("app.contract", 5, 12), ("ui/caption.contract", 3, 10)],
+            "{key}"
+        );
+    }
+    for key in ["header.locale", "table.locales"] {
+        assert_eq!(
+            sites(key),
+            [("strings/en.json", 1, 1), ("strings/fr.json", 1, 1)],
+            "{key}"
+        );
+    }
+    std::fs::write(
+        scratch.0.join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let data_only = check();
+    assert!(data_only
+        .findings
+        .iter()
+        .any(|d| d.actual.as_deref() == Some("table.locales") && d.related.len() == 1));
+    assert!(!data_only
+        .findings
+        .iter()
+        .any(|d| matches!(d.actual.as_deref(), Some("stdlib.t" | "table.texts"))));
+}
+
+#[test]
 fn list_admission_locates_only_refused_styles_and_lists() {
     let source = r#"component App:
   view:
