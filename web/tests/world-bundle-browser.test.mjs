@@ -5,14 +5,15 @@ import {join} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
 
-test.each(['plain', 'viewport', 'viewport list'])('a %s page owns the startup, messages and retirement of its bundled game', async kind=>{
+test.each(['plain', 'viewport', 'viewport list', 'late'])('a %s page owns the startup, messages and retirement of its bundled game', async kind=>{
   const tmp=mkdtempSync(join(tmpdir(),'exact-world-'));
   let browser, server;
   try {
-    const bundle=join(tmp,'preview'), out=join(tmp,'site');
+    const bundle=join(tmp,'preview'), late=kind==='late';
+    let out=join(tmp,'site');
     mkdirSync(bundle);
     writeFileSync(join(bundle,'bridge.json'),JSON.stringify({
-      files:['bridge.json','embed.mjs'],
+      files:['bridge.json','embed.mjs',...(late?['game.wasm']:[])],
       messagesIn:{edit:{record:[['patch',{record:[['value','I32']]}],['file','Str']]},zoom:'F32'}
     }));
     writeFileSync(join(bundle,'embed.mjs'),`
@@ -26,6 +27,7 @@ test.each(['plain', 'viewport', 'viewport list'])('a %s page owns the startup, m
         canvas.width=options.renderScale*320;canvas.height=options.renderScale*180;
         mounts.push(state);
         return {ready,
+          onFrame(listener){state.frame=listener;},
           async renderScale({renderScale}){
             state.scales.push(renderScale);
             const box=canvas.getBoundingClientRect();
@@ -40,8 +42,8 @@ test.each(['plain', 'viewport', 'viewport list'])('a %s page owns the startup, m
           }};
       }
     `);
-    writeFileSync(join(tmp,'app.json'),JSON.stringify({name:'World',app:{id:'dev.exact.world',name:'World'},web_shortcuts:{},web_worlds:{world:{dir:'preview'}}}));
-    const viewport=kind!=='plain', grouped=kind==='viewport list';
+    writeFileSync(join(tmp,'app.json'),JSON.stringify({name:'World',app:{id:'dev.exact.world',name:'World'},web_shortcuts:{},web_worlds:{world:{dir:'preview',wait_for_bundle:late}}}));
+    const viewport=kind.startsWith('viewport'), grouped=kind==='viewport list';
     writeFileSync(join(tmp,'app.contract'),`type Display = {
   devicePixelRatio: number,
 }
@@ -101,7 +103,8 @@ component App:
       text event testId="event"
       text errorText testId="error"
 `);
-    const built=Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',tmp,'--out',out,'--json']);
+    const build=()=>Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',tmp,'--out',out,'--json',...(late?['--dev']:[])]);
+    const built=build();
     expect(built.exitCode,built.stdout.toString()+built.stderr.toString()).toBe(0);
     if(kind==='plain'){
       const contract=join(tmp,'app.contract'), original=readFileSync(contract,'utf8');
@@ -118,8 +121,11 @@ component App:
       }
       writeFileSync(contract,original);
     }
+    let firstMarker;
+    const requested=new Promise(resolve=>{firstMarker=resolve;});
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){
       const path=new URL(req.url).pathname;
+      if(path.startsWith('/worlds/ready/'))firstMarker(path);
       return new Response(Bun.file(join(out,path==='/'?'index.html':path)),{headers:{'Content-Type':path.endsWith('.mjs')?'text/javascript':'text/html'}});
     }});
     browser=await cdpBrowser();
@@ -131,6 +137,18 @@ component App:
     };
     const wait=(name,signal)=>fixtureReady({evaluate},name,signal);
     await browser.cdp.send('Page.navigate',{url:server.url.href},sessionId);
+    if(late){
+      const marker=await requested;
+      expect(JSON.parse(readFileSync(join(out,marker),'utf8'))).toBeNull();
+      await evaluate("document.querySelector('[data-testid=toggle]').click()");
+      writeFileSync(join(bundle,'game.wasm'),new Uint8Array([0,97,115,109]));
+      out=join(tmp,'ready-site');
+      const ready=build();
+      expect(ready.exitCode,ready.stdout.toString()).toBe(0);
+      expect(JSON.parse(readFileSync(join(out,marker),'utf8'))).toMatch(/^[a-f0-9]{64}$/);
+      expect(await evaluate('window.mounts?.length??0')).toBe(0);
+      await evaluate("document.querySelector('[data-testid=toggle]').click()");
+    }
     await wait('first mount','window.mounts?.length===1');
     expect(await evaluate("const id=n=>document.querySelector('[data-testid='+n+']'); mounts[0].options.seed")).toBe(7);
     if(viewport)expect(await evaluate("Number(id('ratio').textContent)===devicePixelRatio")).toBe(true);
@@ -154,6 +172,10 @@ component App:
     await wait('ready HUD',"!mounts[1].canvas.parentElement.inert && id('count').textContent==='3'");
     expect(await evaluate("[mounts[1].canvas.getBoundingClientRect().width,mounts[1].scales,id('error').textContent]")).toEqual([0,[],'']);
     await evaluate("hide(false)");
+    if(late){
+      await evaluate("document.addEventListener('exactgameframe',e=>window.lastFrame=e.detail);mounts[1].frame({fps:60})");
+      expect(await evaluate('lastFrame')).toEqual({fps:60});
+    }
     await wait('scale changed during startup','mounts[1].scales.length===1');
     expect(await evaluate(`const backing=mounts[1].canvas, wrapper=backing.parentElement;
       backing.focus(); [backing.matches(':focus-visible'), getComputedStyle(wrapper).boxShadow.includes('rgb(51, 102, 153)')]`)).toEqual([true,true]);

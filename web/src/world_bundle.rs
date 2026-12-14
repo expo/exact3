@@ -47,7 +47,7 @@ pub(super) fn select(
         site,
         options,
         scale,
-        delivery: publish(app, dir, inputs, assets)?,
+        delivery: publish(app, dir, row["wait_for_bundle"] == true, inputs, assets)?,
     }))
 }
 
@@ -88,6 +88,7 @@ fn options(
 pub(super) fn publish(
     app: &Path,
     dir: &str,
+    late: bool,
     inputs: &mut Files,
     assets: &mut Files,
 ) -> Result<Delivery, String> {
@@ -108,37 +109,51 @@ pub(super) fn publish(
     }
     let bridge: Bridge =
         serde_json::from_slice(&manifest).map_err(|e| format!("{dir}/bridge.json: {e}"))?;
-    let mut files = BTreeMap::new();
-    for name in bridge.files {
-        if files.contains_key(&name) {
-            return Err(format!("bridge.json lists {name} twice"));
-        }
-        let bytes = if name == "bridge.json" {
-            manifest.clone()
-        } else {
-            let (parent, leaf) = bundle
-                .parent(&name, false)
-                .map_err(|e| format!("{name}: {e}"))?;
-            parent
-                .read(&leaf)
-                .map_err(|e| format!("{dir}/{name}: {e}"))?
-        };
-        files.insert(name, bytes);
-    }
-    if !files.contains_key("embed.mjs") {
+    if !bridge.files.iter().any(|name| name == "embed.mjs") {
         return Err("bridge.json must list embed.mjs".into());
     }
-    let prefix = format!(
-        "worlds/{}",
-        crate::witness::canonical_artifact_digest(&files)
-    );
-    inputs.insert(format!("{dir}/bridge.json"), manifest);
-    for (name, bytes) in files {
-        inputs.insert(format!("{dir}/{name}"), bytes.clone());
-        assets.insert(format!("{prefix}/{name}"), bytes);
+    let mut files = Files::new();
+    let mut names = std::collections::BTreeSet::new();
+    let mut pending = false;
+    for name in bridge.files {
+        if !names.insert(name.clone()) {
+            return Err(format!("bridge.json lists {name} twice"));
+        }
+        let read = bundle.parent(&name, false).and_then(|(parent, leaf)| {
+            if name == "bridge.json" {
+                Ok(manifest.clone())
+            } else {
+                parent.read(&leaf)
+            }
+        });
+        match read {
+            Ok(bytes) => {
+                inputs.insert(format!("{dir}/{name}"), bytes.clone());
+                files.insert(name, bytes);
+            }
+            Err(e) if late && e.kind() == std::io::ErrorKind::NotFound => pending = true,
+            Err(e) => return Err(format!("{dir}/{name}: {e}")),
+        }
     }
+    let address = (!pending).then(|| crate::witness::canonical_artifact_digest(&files));
+    let mut url = String::new();
+    if late {
+        let declaration = Files::from([(dir.to_string(), manifest.clone())]);
+        let key = crate::witness::canonical_artifact_digest(&declaration);
+        let marker = format!("worlds/ready/{key}.json");
+        assets.insert(marker.clone(), serde_json::to_vec(&address).unwrap());
+        url = format!("/{marker}");
+    }
+    if let Some(address) = address {
+        let prefix = format!("worlds/{address}");
+        for (name, bytes) in files {
+            assets.insert(format!("{prefix}/{name}"), bytes);
+        }
+        url = format!("/{prefix}/embed.mjs");
+    }
+    inputs.insert(format!("{dir}/bridge.json"), manifest);
     Ok(Delivery {
-        url: format!("/{prefix}/embed.mjs"),
+        url,
         messages: bridge.messages,
     })
 }
@@ -169,7 +184,7 @@ mod tests {
         };
         let stage = || {
             let (mut inputs, mut assets) = (Files::new(), Files::new());
-            let url = publish(app.path(), "preview", &mut inputs, &mut assets)?;
+            let url = publish(app.path(), "preview", false, &mut inputs, &mut assets)?;
             Ok::<_, String>((url.url, inputs, assets))
         };
         manifest(&["embed.mjs", "chunks/game.mjs", "bridge.json"]);
@@ -184,6 +199,22 @@ mod tests {
         assert!(!inputs.contains_key("preview/unused"));
         fs::write(dir.join("chunks/game.mjs"), b"second").unwrap();
         assert_ne!(stage().unwrap().0, url);
+        fs::remove_file(dir.join("chunks/game.mjs")).unwrap();
+        assert!(stage().is_err());
+        let late = || {
+            let mut assets = Files::new();
+            let delivery = publish(app.path(), "preview", true, &mut Files::new(), &mut assets)?;
+            Ok::<_, String>((delivery.url, assets))
+        };
+        let (marker, pending) = late().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[&marker[1..]], b"null");
+        fs::write(dir.join("chunks/game.mjs"), b"ready").unwrap();
+        let (ready, assets) = late().unwrap();
+        let digest: String = serde_json::from_slice(&assets[&marker[1..]]).unwrap();
+        assert_eq!(ready, format!("/worlds/{digest}/embed.mjs"));
+        manifest(&["absent", "embed.mjs", "../app.json"]);
+        assert!(late().unwrap_err().contains("../app.json"));
         manifest(&["embed.mjs", "../app.json"]);
         assert!(stage().unwrap_err().contains("../app.json"));
         manifest(&["chunks/game.mjs"]);

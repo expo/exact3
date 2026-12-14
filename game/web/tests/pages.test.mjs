@@ -77,6 +77,7 @@ describe('a description is refused before anything compiles', () => {
         ['frame rate', good.replace('  keys:', '  frameRate: true, keys:'), null],
         ['rate disabled', good.replace('  keys:', '  frameRate: false, keys:'), null],
         ['rate as text', good.replace('  keys:', "  frameRate: 'false', keys:"), /frameRate.*boolean/],
+        ['devices with a whole-game embed', good.replace("'simple'", "'whole'").replace("keys: { Space: 'gust' }", "devices: true, embed: { html: 'hud.html', command: 'control' }"), null],
         ['read-only embed', good.replace('  keys:', "  embed: { html: 'web/embed.html' },\n  keys:"), null],
         ['non-string command', good.replace('  keys:', "  embed: { html: 'web/embed.html', command: 3 },\n  keys:"), /embed is invalid/],
         ['no tier', good.replace(" tier: 'simple',", ''), /page\.mjs has no tier; fix: add tier: simple \| sound \| capabilities \| whole/],

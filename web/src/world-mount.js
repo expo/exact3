@@ -30,6 +30,28 @@ function gameStatus(name,pending,error){
   canvas._gameScale=value;
   gameHandles.get(canvas._worldId)?.rescale?.();
 }/*}else{*//*}scale*/
+/*late{*/async function gameModule(url,state) {
+  if(!url.endsWith('.json'))return import(url);
+  const controller=state.wait=new AbortController(), signal=controller.signal;
+  let delay=250;
+  while(true){
+    const response=await fetch(url,{signal,cache:'no-store',mode:'same-origin',redirect:'error'});
+    if(!response.ok)throw Error('Game availability returned HTTP '+response.status);
+    const address=await response.json();
+    if(address!==null){
+      if(typeof address!=='string'||!/^[a-f0-9]{64}$/.test(address))throw Error('Invalid game content address');
+      signal.throwIfAborted();
+      return import('/worlds/'+address+'/embed.mjs');
+    }
+    await new Promise((resolve,reject)=>{
+      signal.throwIfAborted();
+      const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},delay);
+      function cancel(){clearTimeout(timer);reject(signal.reason);}
+      signal.addEventListener('abort',cancel,{once:true});
+    });
+    delay=Math.min(2000,delay*2);
+  }
+}/*}else{*//*}late*/
 function gameOpen(id,name){
   if(gameHandles.has(id))return;
   const canvas=worldMounted.get(id);
@@ -53,7 +75,7 @@ function gameOpen(id,name){
     /*send{*/state.refused=report;/*}else{*//*}send*/
     try{
       gameStatus(name,true,null);
-      const {mount}=await import(gameBundles.get(name));
+      const {mount}=await /*late{*/gameModule(gameBundles.get(name),state)/*}else{*/import(gameBundles.get(name))/*}late*/;
       if(!current())return;
       /*scale{*/let sentScale=canvas._gameScale;/*}else{*//*}scale*/
       /*shortcuts{*/wrapper.addEventListener('keydown',r._claimShortcut);
@@ -94,6 +116,9 @@ function gameOpen(id,name){
       state.handle=handle;
       if(await handle.ready&&current()){
         state.ready=true;
+        /*frames{*/handle.onFrame?.(report=>{
+          if(current())canvas.dispatchEvent(new CustomEvent('exactgameframe',{detail:report,bubbles:true}));
+        })?.catch(report);/*}else{*//*}frames*/
         /*scale{*/if(sentScale!==undefined){
           let busy=false;
           const hasSize=()=>{
@@ -142,6 +167,7 @@ function gameOpen(id,name){
 function gameClose(id){
   const state=gameHandles.get(id);
   gameHandles.delete(id);
+  /*late{*/state.wait?.abort();/*}else{*//*}late*/
   /*scale{*/state.scaleObserver?.disconnect();/*}else{*//*}scale*/
   /*metrics{*/state.sizeObserver?.disconnect();/*}else{*//*}metrics*/
   /*shortcuts{*/state.releaseShortcuts?.();/*}else{*//*}shortcuts*/

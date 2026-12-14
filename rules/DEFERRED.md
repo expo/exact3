@@ -120,6 +120,9 @@ Without one of the two, a reviewer refuses the change.
 - **Web editor controls** (owner waiver, LLP 1172.011). The web host may draw authored keyboard
   outlines on native checkboxes, ranges and selects, position opt-in tooltips on resize and
   dispatch opt-in shortcuts for collapsed toolbars.
+- **Late web game mounts** (owner waiver, LLP 1183.011 B4). A mounted surface may wait for
+  its separately built, devices-enabled game. The declared app-local manifest and
+  content-addressed publication still govern every file it loads.
 - **Sandboxed web previews** (owner waiver, LLP 1241). Editors may embed separately hosted
   preview documents and receive readiness messages from the current document in each frame.
 

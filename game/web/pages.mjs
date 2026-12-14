@@ -36,11 +36,11 @@ export function gamesOf(members) {
 }
 export const games = gamesOf(members);
 /** A bridge accepts a text command. A page with no bridge can still mount its assets. */
-export function embedSource(source, command, messagesIn, bridge) {
+export function embedSource(source, command, messagesIn, bridge, frameRate = false) {
   const shape = typeof command === 'string' && Object.hasOwn(messagesIn ?? {}, command) && messagesIn[command];
   assert(bridge ? shape === 'Str' || (Number.isInteger(shape?.str) && shape.str > 0) : command === undefined,
     `embed.command "${command}" must name a text input in the game's schema`);
-  return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null));
+  return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null)).replace('/*embedFrames*/false', String(!!frameRate));
 }
 /** `--game` names a game in the tree or the directory of a description. */
 export async function selectGame(argv) {
@@ -80,7 +80,7 @@ export async function readPage(dir) {
   const file = `${dir}/page.mjs`, text = await readFile(file, 'utf8'), page = (await import(resolve(file))).default ?? {};
   for (const [field, form] of Object.entries(FIELDS)) assert(page[field] !== undefined || (field === 'keys' && page.devices), `${file} has no ${field}; fix: add ${field}: ${form}`);
   if (page.frameRate !== undefined) assert(typeof page.frameRate === 'boolean', `${file}'s frameRate must be boolean. Set frameRate to true to offer game.onFrame on the delivered page.`);
-  if (page.devices !== undefined) assert(page.devices === true && page.tier === 'whole' && page.keys === undefined && page.store === undefined && page.embed === undefined, `${file} plays by its game's own bindings (devices), which the whole-game tier alone has and which replace the table of keys; fix: write devices: true with tier: 'whole' and no keys (a store or an embedding beside them is not built yet)`);
+  if (page.devices !== undefined) assert(page.devices === true && page.tier === 'whole' && page.keys === undefined && page.store === undefined, `${file} plays by its game's own bindings (devices), which the whole-game tier alone has and which replace the table of keys; fix: write devices: true with tier: 'whole' and no keys or store`);
   assert(typeof page.tier === 'string' && Object.hasOwn(TIERS, page.tier), `${file} names the tier ${JSON.stringify(page.tier)}; fix: name one of ${Object.keys(TIERS).join(', ')}`);
   const manifest = `${dir}/Cargo.toml`, toml = await Bun.file(manifest).exists() && Bun.TOML.parse(await readFile(manifest, 'utf8')), beside = toml && toml.package?.name;
   assert(page.package === beside, `${file} names the package ${page.package}, and the crate beside it (${manifest}) is ${beside || 'absent'}; fix: put page.mjs beside its game's Cargo.toml and name that crate's [package].name`);

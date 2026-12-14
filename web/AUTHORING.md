@@ -81,6 +81,10 @@ Put the game’s built directory inside the app and declare the name used by the
 
 The directory must contain the game builder’s `bridge.json`, `embed.mjs` and the files listed in the manifest. The publisher copies those files together under a content address. Changing any listed file changes the import URL. A standalone live page runs the app-local bundle as supplied.
 
+To open an editor during a game build, add `"wait_for_bundle": true` beside `dir`. Put the game’s declared `bridge.json` in that directory before publishing the editor. When the game finishes, publish the app again to a fresh output directory and serve that publication at the same origin. An open editor picks up the completed game without a reload. Deploy the content-addressed files before their `worlds/ready/` entry. Changing the manifest’s input shapes or file list requires reloading the editor.
+
+A whole-game page may combine `devices: true` and `embed` in `page.mjs`. The game receives its device bindings while the Contract page retains its shortcuts and HUD. In a development build, listen for the bubbling `exactgameframe` event on the backing canvas to read a supported game’s frame report in `event.detail`.
+
 ```contract
 type Count = {
   count: number,

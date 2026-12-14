@@ -388,7 +388,7 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
 }
 
 /// Runtime JS bridge exposing `globalThis.exact.{views,surfaceRecord,gpu,pendingSurfaces,pendingPosts}`.
-pub(crate) fn runtime(plan: &Plan) -> String {
+pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
     if !plan.facts.worlds.enabled() {
         return String::new();
     }
@@ -413,6 +413,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             crate::routes::select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
         let mount =
             crate::routes::select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
+        let mount = crate::routes::select_template(
+            &mount,
+            "late",
+            bundles.values().any(|b| b.url.ends_with(".json")),
+        );
+        let mount = crate::routes::select_template(&mount, "frames", development);
         let sending = crate::commands::selected(plan).game_message;
         js.push_str(&crate::routes::select_template(&mount, "send", sending));
         if sending {
@@ -454,7 +460,7 @@ mod tests {
         let mut plan = Plan::new(&compiled);
         plan.facts.worlds = Worlds::read(manifest.get("worlds"), &compiled).unwrap();
         assert!(plan.facts.worlds.enabled());
-        assert!(!runtime(&plan).contains("data-world-cursor"));
+        assert!(!runtime(&plan, false).contains("data-world-cursor"));
         assert!(resource(&plan, &plan.resources[0]));
         let full = crate::mutation::full_transaction();
         assert!(wire(&plan, full.clone()).is_ok());

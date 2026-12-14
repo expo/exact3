@@ -51,7 +51,7 @@ test('the host and shipped script source stay within their ceilings', async () =
   // Page render scale controls (`maxPixelRatio`, `renderScale`, live `renderScale(...)`) add 19 host lines. Named messages, cancellation and live scale add 12 embed lines.
   // Unlocked wheel input accounts for the same four shared lines as in build.mjs.
   // Virtual controls add 73 lines to device-seams.mjs (LLP 1183.008 F5).
-  const ceiling = { host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8, shipped: 1314 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 33 + 17 + 3 + 6 + 69 + 2 + 256 + 19 + 12 + 4 + 73 + 8 };
+  const ceiling = { host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8, shipped: 1314 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 33 + 17 + 3 + 6 + 69 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 };
   const accept = (host, shipped) => assert(host <= ceiling.host && shipped <= ceiling.shipped, `host ${host}/${ceiling.host}; shipped ${shipped}/${ceiling.shipped}`);
   accept(host, shipped);
   assert.throws(() => accept(ceiling.host + 1, shipped), /host/);

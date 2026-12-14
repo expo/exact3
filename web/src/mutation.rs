@@ -689,7 +689,7 @@ pub(crate) fn script(
         runtime
     };
     js.push_str(&crate::app_data::esm::runtime(plan));
-    js.push_str(&crate::world::runtime(plan));
+    js.push_str(&crate::world::runtime(plan, development));
     js.push_str(&crate::modules::runtime(plan, census));
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan));
