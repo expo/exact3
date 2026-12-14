@@ -1290,6 +1290,7 @@ grow = [
   [79, "Publish independent list edits in native windows with dialogs and context menus (LLP 1250.003 D1)."],
   [102, "Select and resolve live px terms on linked pane and window calculations (LLP 1263.000 D4)."],
   [5, "Share side tables across created rows and bound staging space per node (LLP 1250.003 D1)."],
+  [4, "Link item alignment and pass it to the existing grid solver (LLP 1190 C7)."],
   [3, "Carry the mounted plan node in development inspection replies (LLP 1172.025)."],
 ]
 
@@ -2267,6 +2268,7 @@ grow = [
   [46, "Resolve each changed run of keyed style declarations once before the next field or child (LLP 1190 C4)."],
   [18, "Retire a declared row in child order and clear its rendered children together (LLP 1190 C3)."],
   [22, "Carry the linked calculation and its finite px term in one size operand (LLP 1263.000 D4)."],
+  [13, "Validate item alignment and track changes in computed layout (LLP 1190 C7)."],
 ]
 
 [[piece]]

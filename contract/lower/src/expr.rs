@@ -425,21 +425,21 @@ fn compile_template(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
-    // Component expansion can make every interpolated string literal.
-    // Reuse should then cost the same as spelling the final text once.
-    if parts.iter().all(|part| {
-        matches!(
-            part,
-            TemplatePart::Text(_) | TemplatePart::Expr(Expr::Str(..))
-        )
+    // Expanded component props can leave a wholly literal template. Use
+    // the evaluator's number spelling so it links as the same static text.
+    if parts.iter().all(|part| match part {
+        TemplatePart::Text(_) | TemplatePart::Expr(Expr::Str(..)) => true,
+        TemplatePart::Expr(Expr::Number(n, _)) => n.is_finite(),
+        _ => false,
     }) {
-        let text: String = parts
-            .iter()
-            .map(|part| match part {
-                TemplatePart::Text(text) | TemplatePart::Expr(Expr::Str(text, _)) => text.as_str(),
+        let mut text = String::new();
+        for part in parts {
+            match part {
+                TemplatePart::Text(s) | TemplatePart::Expr(Expr::Str(s, _)) => text.push_str(s),
+                TemplatePart::Expr(Expr::Number(n, _)) => exact_num::push_js(*n, &mut text),
                 _ => unreachable!(),
-            })
-            .collect();
+            }
+        }
         asm.str(l.b.str(&text));
         return Ok(Ty::String);
     }

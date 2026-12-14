@@ -211,6 +211,7 @@ pub fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool {
                 | P::WRAP
                 | P::ALIGN
                 | P::ALIGN_SELF
+                | P::JUSTIFY_ITEMS
                 | P::ALIGN_CONTENT
                 | P::JUSTIFY
                 | P::POSITION

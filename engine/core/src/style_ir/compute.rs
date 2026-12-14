@@ -424,3 +424,40 @@ mod tests {
         assert_eq!(s.computed_style(node_fs).unwrap().font_size, expected_units);
     }
 }
+
+impl ComputedStyle {
+    pub fn justify_items(&self) -> Option<u16> {
+        match self.extension(StylePropId::JUSTIFY_ITEMS) {
+            Some(StyleValue::Keyword(code)) => Some(code),
+            _ => None,
+        }
+    }
+
+    pub fn grid_columns(&self) -> Option<u32> {
+        match self.extension(StylePropId::GRID_COLUMNS) {
+            Some(StyleValue::GridColumns(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn grid_column(&self) -> Option<[u32; 2]> {
+        match self.extension(StylePropId::GRID_COLUMN) {
+            Some(StyleValue::GridPlacement(pair)) => Some(pair),
+            _ => None,
+        }
+    }
+
+    pub fn grid_row(&self) -> Option<[u32; 2]> {
+        match self.extension(StylePropId::GRID_ROW) {
+            Some(StyleValue::GridPlacement(pair)) => Some(pair),
+            _ => None,
+        }
+    }
+
+    pub fn grid_rem(&self) -> f32 {
+        match self.extension(GRID_REM) {
+            Some(StyleValue::Points(bits)) => f32::from_bits(bits),
+            _ => 16.,
+        }
+    }
+}

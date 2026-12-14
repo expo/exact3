@@ -342,7 +342,7 @@ pub fn value_in(
         .iter()
         .position(|&word| word == s)
         .map(|i| V::Keyword(i as u16)),
-        (P::ALIGN_SELF, Literal::Str(s)) => [
+        (P::ALIGN_SELF | P::JUSTIFY_ITEMS, Literal::Str(s)) => [
             "auto",
             "normal",
             "start",
@@ -355,6 +355,7 @@ pub fn value_in(
         ]
         .iter()
         .position(|&v| v == s)
+        .filter(|&i| property == P::ALIGN_SELF || i != 0)
         .map(|v| V::Keyword(v as u16)),
         (P::OVERFLOW_X | P::OVERFLOW_Y, Literal::Str(s)) => {
             ["visible", "hidden", "scroll", "auto", "clip"]

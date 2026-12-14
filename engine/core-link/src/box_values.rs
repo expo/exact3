@@ -28,6 +28,7 @@ pub(super) fn supports(p: P) -> bool {
                 | P::WRAP
                 | P::ALIGN
                 | P::ALIGN_SELF
+                | P::JUSTIFY_ITEMS
                 | P::ALIGN_CONTENT
                 | P::JUSTIFY
                 | P::DISPLAY

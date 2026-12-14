@@ -255,6 +255,58 @@ fn route_font_size_tracks_the_selected_tab_and_the_host_body() {
 }
 
 #[test]
+fn adaptive_grid_uses_available_width_and_centers_capped_cards() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/adaptive-grid.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/adaptive-grid.plan"
+    )))
+    .unwrap();
+    fn check(mut engine: impl EnvViewport) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(&mut engine, &mut scene);
+        let mut sample = ViewportSample::from_viewport(VIEWPORT);
+        for (left, toggle, x, large, small) in [
+            (0., false, 0., 188., 188.),
+            (60., false, 5., 320., 158.),
+            (60., true, 0., 320., 158.),
+            (60., true, 5., 320., 158.),
+            (86., false, 0., 304., 145.),
+            (0., false, 0., 188., 188.),
+        ] {
+            if toggle {
+                let node = find(&mut engine, "toggle");
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            } else if sample.safe_area.left != left {
+                sample.safe_area.left = left;
+                assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+            }
+            drain_scene(&mut engine, &mut scene);
+            for (id, offset, size) in [("large", x, large), ("small", 0., small)] {
+                let card = &scene.item(find(&mut engine, id)).unwrap().node;
+                assert_eq!(
+                    (card.x, card.width, card.height),
+                    (offset, size, size),
+                    "{id} left={left}"
+                );
+            }
+        }
+    }
+    check(CoreEngine::new(&plan, 7, measured()).unwrap());
+    check(
+        CoreEngine::<
+            { LINKS.data.is_some() },
+            { edits(&LINKS) },
+            { routes(&LINKS) },
+            { LINKS.selection() },
+        >::product(&plan, 7, measured(), LINKS)
+        .unwrap(),
+    );
+}
+
+#[test]
 fn pull_offset_keeps_live_host_inputs_in_a_mounted_product() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/photo-pull.with.rs"));
     let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/photo-pull.plan"))).unwrap();

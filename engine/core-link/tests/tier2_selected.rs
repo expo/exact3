@@ -594,3 +594,60 @@ fn pull_offset_accepts_one_finite_css_number_only() {
     assert_eq!(term("calc(50cqw - 2px)"), None);
     assert_eq!(term("calc(50cqh - 2em)"), None);
 }
+
+#[test]
+fn grid_minimum_from_a_numeric_prop_links_each_static_use() {
+    let plan = contract::compile(
+        r#"
+component App
+  view
+    column
+      Cards(min=160)
+      Cards(min=140.5)
+
+component Cards
+  props
+    min: number
+  view
+    view display="grid" grid-template-columns=`repeat(auto-fill, minmax(${min}px, 1fr))` gap=14
+      column width=40 height=32
+"#,
+    )
+    .unwrap();
+    let mut words = vec![];
+    for b in plan.bindings.iter().filter(|b| {
+        b.kind == exact_plan::BindingKind::Style
+            && b.id == exact_kernel_style::StyleId::GridTemplateColumns as u16
+    }) {
+        words.extend(exact_core_plan::grid_templates::<true>(&plan, &b).map(|(_, word)| word));
+    }
+    words.sort();
+    assert_eq!(
+        words,
+        [
+            "repeat(auto-fill, minmax(140.5px, 1fr))",
+            "repeat(auto-fill, minmax(160px, 1fr))"
+        ]
+    );
+    let links = exact_core_link::emit(&plan).unwrap();
+    assert!(links.contains("AutoFill("));
+}
+
+#[test]
+fn item_alignment_shares_center_but_only_align_self_allows_auto() {
+    use exact_core::style_ir::{
+        literal::{value, Literal},
+        StylePropId as P, StyleValue as V,
+    };
+    assert_eq!(
+        value(P::ALIGN_SELF, Literal::Str("auto")),
+        Some(V::Keyword(0))
+    );
+    assert_eq!(value(P::JUSTIFY_ITEMS, Literal::Str("auto")), None);
+    assert_eq!(
+        value(P::JUSTIFY_ITEMS, Literal::Str("center")),
+        Some(V::Keyword(4))
+    );
+    assert!(!P::JUSTIFY_ITEMS.scroll_spacing());
+    assert!(!P::JUSTIFY_ITEMS.scroll_margin());
+}
