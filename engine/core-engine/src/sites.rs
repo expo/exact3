@@ -59,6 +59,7 @@ impl DevelopmentSites {
                 index
             });
         Some(Site {
+            declaration: Some(declaration),
             source: Source {
                 file: index as u32,
                 start: range[0],

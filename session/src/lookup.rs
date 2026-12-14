@@ -111,6 +111,18 @@ fn development(
     sources: Option<&crate::authored::Sources>,
     session: Option<&mut contract::CompileSession>,
 ) -> Result<(usize, contract::DevelopmentTable), Diagnostic> {
+    let (plan, map) = mapped(r, sources, session)?;
+    let bytes = plan.encode();
+    let table = map.development_table(&bytes, &r.cwd).map_err(failure)?;
+    let table = contract::SourceMap::read_development_table(&table, &bytes).map_err(failure)?;
+    Ok((plan.nodes.len(), table))
+}
+
+fn mapped(
+    r: &Request,
+    sources: Option<&crate::authored::Sources>,
+    session: Option<&mut contract::CompileSession>,
+) -> Result<(exact_plan::Plan, contract::SourceMap), Diagnostic> {
     let entry = sources
         .map_or(r.cwd.as_path(), |sources| sources.root())
         .join("app.contract");
@@ -122,7 +134,7 @@ fn development(
             &mut own
         }
     };
-    let (plan, map) = if r.host == Some("web") {
+    if r.host.and_then(|host| host.split('#').next()) == Some("web") {
         session
             .compile_path_mapped_with_omissions(&entry, true)
             .map_err(|errors| {
@@ -139,11 +151,7 @@ fn development(
             Some(sources) => sources.public_error(error),
             None => error.to_string(),
         })
-    })?;
-    let bytes = plan.encode();
-    let table = map.development_table(&bytes, &r.cwd).map_err(failure)?;
-    let table = contract::SourceMap::read_development_table(&table, &bytes).map_err(failure)?;
-    Ok((plan.nodes.len(), table))
+    })
 }
 
 /// Parse an authored position, leaving omitted columns for the carrier's source.
@@ -300,6 +308,15 @@ pub fn lookup(request: &Request) -> Outcome {
     })
 }
 
+#[derive(Debug)]
+pub(super) struct Inspection {
+    pub place: Value,
+    pub component: String,
+    pub chain: Vec<Value>,
+    pub styles: Vec<Value>,
+    pub instance: Option<Value>,
+}
+
 pub(super) fn inspection(
     r: &Request,
     client: &Client,
@@ -307,7 +324,7 @@ pub(super) fn inspection(
     site: &Site,
     subject: &selection::Subject,
     sources: &crate::authored::Sources,
-) -> Result<(Value, Vec<Value>, Option<Value>), Diagnostic> {
+) -> Result<Inspection, Diagnostic> {
     let verify = ios(r.host) && site.instance.is_some();
     let changed = || {
         failure(format!(
@@ -320,14 +337,12 @@ pub(super) fn inspection(
             return Err(changed());
         }
     }
-    let (plan, map) = contract::compile_path_mapped(&sources.root().join("app.contract"))
-        .map_err(|error| failure(sources.public_error(error)))?;
+    let (plan, map) = mapped(r, Some(sources), None)?;
     let bytes = plan.encode();
     let table = map.development_table(&bytes, &r.cwd).map_err(failure)?;
     let rows: Value =
         serde_json::from_str(&map.json(&bytes)).map_err(|e| internal(&e.to_string()))?;
-    let table =
-        contract::SourceMap::read_development_table(&table, &plan.encode()).map_err(failure)?;
+    let table = contract::SourceMap::read_development_table(&table, &bytes).map_err(failure)?;
     // A same-length source edit keeps every extent: only the digest tells the two apart.
     if (verify || site.contract_revision.is_some())
         && table.contract_revision() != site.contract_revision.as_deref()
@@ -364,17 +379,38 @@ pub(super) fn inspection(
         })
         .transpose()?;
     let definition = caller.as_ref().map(|(def, _)| *def);
-    let (id, at) = (0..plan.nodes.len())
-        .find_map(|id| {
-            let at = table.get(0, id as u64)?;
-            (at.path == file
-                && at.range == [site.source.start, site.source.end]
-                && definition.is_none_or(|def| map.node_component(id) == Some(def)))
-            .then_some((id, at))
-        })
-        .ok_or_else(|| {
-            failure("the source differs from the inspected publication; reopen the app")
-        })?;
+    let matches = |id: u64, at: &contract::DevelopmentLocation| {
+        at.path == file
+            && at.range == [site.source.start, site.source.end]
+            && definition.is_none_or(|def| map.node_component(id as usize) == Some(def))
+    };
+    let (id, at) = if let Some(id) = site.declaration.map(u64::from) {
+        let at = table
+            .get(0, id)
+            .filter(|at| matches(id, at))
+            .ok_or_else(changed)?;
+        (id, at)
+    } else {
+        let mut candidates = table.node_locations().filter(|&(id, at)| matches(id, at));
+        let found = candidates.next().ok_or_else(changed)?;
+        if candidates.next().is_some() {
+            return Err(failure(
+                "multiple plan nodes share this declaration; rebuild the development host",
+            ));
+        }
+        found
+    };
+    let node = &rows["nodes"][id as usize];
+    let mut chain = node["chain"]
+        .as_array()
+        .expect("map node has a call chain")
+        .clone();
+    for call in &mut chain {
+        let path = call["file"].as_str().expect("map call has a source file");
+        call["file"] = json!(sources
+            .name_at(Path::new(path))
+            .ok_or_else(|| failure("the component call has no public source name"))?);
+    }
     let params = contract::forma_params::params_of(&r.cwd.join("app.contract"));
     let text = std::fs::read_to_string(r.cwd.join("app.forma")).ok();
     let designs = contract::forma_levels::Designs::read(
@@ -384,11 +420,7 @@ pub(super) fn inspection(
         &contract_lower::forma_vocab(),
     );
     let mut styles = vec![];
-    for binding in rows["nodes"][id]["bindings"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    for binding in node["bindings"].as_array().into_iter().flatten() {
         let property = binding["row"].as_str().unwrap_or_default();
         // These are the style observations the host contract currently reads.
         if !["text_color", "row_gap"].contains(&property) {
@@ -450,9 +482,14 @@ pub(super) fn inspection(
         };
         styles.push(json!({"property":property,"value":value,"origin":origin}));
     }
-    Ok((
-        place(file, at.range, at.position),
+    Ok(Inspection {
+        place: place(file, at.range, at.position),
+        component: node["component"]
+            .as_str()
+            .expect("map node has a component")
+            .into(),
+        chain,
         styles,
-        caller.map(|(_, at)| at),
-    ))
+        instance: caller.map(|(_, at)| at),
+    })
 }

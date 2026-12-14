@@ -271,8 +271,8 @@ mod tests {
             let sources = sources.expect("a named hostless read snapshots its sources");
             super::super::lookup::inspection(&request, &client, &file, &site, &subject, &sources)
         };
-        let (_, styles, _) = inspect(None).unwrap();
-        assert_eq!(styles[0]["property"], "row_gap");
+        let result = inspect(None).unwrap();
+        assert_eq!(result.styles[0]["property"], "row_gap");
         let edited = source.replace("gap=8", "top=8");
         assert_eq!(edited.len(), source.len());
         let refused = inspect(Some(&edited)).unwrap_err();

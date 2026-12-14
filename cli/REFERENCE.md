@@ -2081,8 +2081,8 @@ exact inspect: Print where a node was declared and the tokens its style read.
 
 Usage: exact inspect [host] [test-id]
 
-The declaration, the instance's use site for a compiled component, and the
-style tokens it reads. The text_color and row_gap observations include the
+The declaring component, its inlined calls from inner to outer, the use site
+of a shared instance, and the style tokens the node reads. The text_color and row_gap observations include the
 presented value and origin. Omit the target to inspect the held selection.
 
 Hosts: web, ios; or none, for the session's engine.
@@ -2100,8 +2100,44 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "chain": {
+      "description": "Inlined calls from the node outwards, ending at the enclosing shared definition or app.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "col": {
+            "type": "integer"
+          },
+          "component": {
+            "type": "string"
+          },
+          "end_col": {
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "component",
+          "file",
+          "line",
+          "col",
+          "end_col"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "checkpoint": {
       "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "type": "string"
+    },
+    "component": {
+      "description": "The component that declares the node.",
       "type": "string"
     },
     "file": {
@@ -2277,6 +2313,8 @@ Its result, when it passes:
     "file",
     "text",
     "tokens",
+    "component",
+    "chain",
     "place",
     "styles"
   ],

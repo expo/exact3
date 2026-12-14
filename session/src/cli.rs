@@ -908,14 +908,27 @@ pub fn inspect(request: &Request) -> Outcome {
         })?;
         let token = |(p, t): &(String, String)| json!({ "property": p, "token": t });
         let tokens: Vec<Value> = site.tokens.iter().map(token).collect();
-        let (place, styles, instance) =
-            lookup::inspection(r, client, &file, &site, &subject, &sources)?;
-        let mut shown = format!("{file}: {text}\n{:?}\n", site.tokens);
+        let inspected = lookup::inspection(r, client, &file, &site, &subject, &sources)?;
+        use std::fmt::Write as _;
+        let mut shown = format!(
+            "{} at {file}: {text}\n{:?}\n",
+            inspected.component, site.tokens
+        );
+        for call in &inspected.chain {
+            let _ = writeln!(
+                shown,
+                "Called from {} at {}:{}:{}",
+                call["component"].as_str().unwrap(),
+                call["file"].as_str().unwrap(),
+                call["line"],
+                call["col"]
+            );
+        }
         let mut result = json!({
-            "checkpoint": client.checkpoint(), "target": subject.label, "file": file, "text": text, "tokens": tokens, "place": place, "styles": styles,
+            "checkpoint": client.checkpoint(), "target": subject.label, "file": file, "text": text, "tokens": tokens,
+            "place": inspected.place, "component": inspected.component, "chain": inspected.chain, "styles": inspected.styles,
         });
-        if let Some(instance) = instance {
-            use std::fmt::Write as _;
+        if let Some(instance) = inspected.instance {
             let _ = writeln!(
                 shown,
                 "Instance at {}:{}:{}",

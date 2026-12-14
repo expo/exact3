@@ -28,6 +28,7 @@ fn inspect(host: &mut dyn Host, id: &str) -> Value {
         file,
         site:
             exact_session_host::Site {
+                declaration: Some(_),
                 source,
                 tokens,
                 contract_revision: None,

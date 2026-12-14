@@ -918,6 +918,7 @@ grow = [
     [68, "Serve authored HTTP fixtures by URL prefix and method and retain the requests for test assertions."],
     [130, "Read hostless box measurements from one settled scene and apply authored viewport sizes and comparisons."],
     [5, "Name the page resource when a state wait reads its tail status (LLP 1262)."],
+    [48, "Resolve inlined component calls against the mounted plan node and show their public source locations (LLP 1172.025)."],
 ]
 
 [[piece]]
@@ -1285,6 +1286,7 @@ grow = [
   [28, "Publish photo paths and names together on the drag offer (LLP 1263.003 D1)."],
   [79, "Publish independent list edits in native windows with dialogs and context menus (LLP 1250.003 D1)."],
   [102, "Select and resolve live px terms on linked pane and window calculations (LLP 1263.000 D4)."],
+  [3, "Carry the mounted plan node in development inspection replies (LLP 1172.025)."],
 ]
 
 [[piece]]

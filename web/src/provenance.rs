@@ -249,7 +249,7 @@ pub(crate) fn sites(
                 .ok_or("A node has no development site; rebuild the mapped plan")?;
             let mut site = serde_json::json!({"file":at.path,"position":at.position,
             "origins":style_origins(&table,plan,id as u64),
-            "site":{"source":{"file":0,"start":at.range[0],"end":at.range[1]},"tokens":[]}});
+            "site":{"declaration":id,"source":{"file":0,"start":at.range[0],"end":at.range[1]},"tokens":[]}});
             let css = node
                 .bindings
                 .iter()

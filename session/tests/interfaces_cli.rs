@@ -733,3 +733,57 @@ fn inspect_reports_a_linked_badges_literal_style_and_caller() {
     );
     assert_eq!(style["origin"]["place"]["line"], 6, "{inspect}");
 }
+
+#[test]
+fn inspect_distinguishes_inline_calls_in_each_shared_instance() {
+    let scratch = Scratch::new("inspect-inline");
+    let app = &scratch.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.exact.calls","name":"Calls"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  view:
+    column:
+      Card(title="one")
+      Card(title="two")
+
+component Card:
+  props:
+    title: string
+  view:
+    column:
+      Head(label=title)
+      Head(label=`second-${title}`)
+
+component Head:
+  props:
+    label: string
+  view:
+    text label testId=label role="heading" aria-level=2
+"#,
+    )
+    .unwrap();
+    assert_eq!(exact(app, &["open", "/"]).unwrap()["verdict"], "pass");
+    let inspected =
+        ["one", "second-one", "two", "second-two"].map(|id| exact(app, &["inspect", id]));
+    assert_eq!(exact(app, &["close"]).unwrap()["verdict"], "pass");
+    for (reply, (inner, outer)) in inspected
+        .into_iter()
+        .zip([(12, 4), (13, 4), (12, 5), (13, 5)])
+    {
+        let reply = reply.unwrap();
+        let node = &reply["result"];
+        assert_eq!(node["place"]["line"], 19, "{reply}");
+        assert_eq!(node["component"], "Head", "{reply}");
+        assert_eq!(node["chain"].as_array().unwrap().len(), 1);
+        let call = &node["chain"][0];
+        assert_eq!(call["component"], "Card");
+        assert_eq!(call["file"], "app.contract");
+        assert_eq!(call["line"], inner);
+        assert_eq!(node["instance"]["line"], outer);
+    }
+}
