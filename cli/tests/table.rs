@@ -791,7 +791,7 @@ fn module_refusals_locate_only_the_calls_that_contribute_to_each_key() {
     let entry = r#"// A clipboard action for café notes.
 use readText, writeText as copy, writeHtml, ClipboardText from "@exact/clipboard"
 use status, Availability from "instrument"
-use DismissButton from "./dismiss.contract"
+use CopyButton from "./copy.contract"
 component App:
   resource availability = status() as shape Availability
   mutation pasted as shape ClipboardText
@@ -803,24 +803,23 @@ component App:
     column:
       button "Paste" press=paste
       button "Copy" press=save
-      DismissButton()
-      DismissButton()
+      CopyButton()
+      CopyButton()
 "#;
-    let child = r#"use readText from "@exact/clipboard"
-use dismiss from "@exact/keyboard"
-component DismissButton:
-  action hide:
-    dismiss()
+    let child = r#"use readText, writeText from "@exact/clipboard"
+component CopyButton:
+  action save:
+    writeText(text="child")
   view:
-    button "Hide" press=hide
+    button "Copy child" press=save
 "#;
     let files = [
         ("app.contract", entry.as_bytes()),
-        ("dismiss.contract", child.as_bytes()),
+        ("copy.contract", child.as_bytes()),
         ("package.json", br#"{"dependencies":{"instrument":"1.0.0"}}"#),
         ("node_modules/instrument/package.json", br#"{"name":"instrument","version":"1.0.0","exports":"./exact.json"}"#),
         ("node_modules/instrument/exact.json", br#"{"kind":"interface","name":"instrument","version":"1.0.0","shapes":{"Availability":{"label":"string"}},"names":[{"source":"status","answers":"Availability"}]}"#),
-        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","@exact/keyboard","instrument"],"grants":["clipboard.write","clipboard.read"]}"#.as_slice()),
+        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","instrument"],"grants":["clipboard.write","clipboard.read"]}"#.as_slice()),
     ];
     let call = |file, source: &str, name: &str| {
         let start = source.find(&format!("{name}(")).unwrap();
@@ -828,13 +827,13 @@ component DismissButton:
     };
     let read = call("app.contract", entry, "readText");
     let write = call("app.contract", entry, "copy");
-    let dismiss = call("dismiss.contract", child, "dismiss");
+    let child_write = call("copy.contract", child, "writeText");
     let at = entry.find("resource availability").unwrap();
     let resource = ("app.contract", at, at + "resource".len());
     for host in ["--strict", "ios", "macos", "android"] {
         let (out, _) = run(&format!("exact check {host} app.contract"), &files);
         for (key, expected) in [
-            ("modules.send", &[read, write, dismiss][..]),
+            ("modules.send", &[read, write, child_write][..]),
             ("send.modules", &[read][..]),
             ("resource.modules", &[resource][..]),
             ("completion.modules", &[resource, read][..]),
@@ -883,6 +882,71 @@ fn ios_distinguishes_a_photo_handle_from_a_release_only_gesture() {
     let gesture = r#"gesture="photo-transform()""#;
     let release = check(&format!(" {gesture} transformrelease=receive"));
     assert_eq!(release.verdict, Verdict::Pass);
+}
+
+#[test]
+fn macos_check_recognizes_native_scroll_padding_and_margins() {
+    let files: Files = &[(
+        "app.contract",
+        br#"component App:
+  view:
+    main width="100%" height="100%" viewport-fit="cover":
+      scroll width="100%" height=220 scroll-padding-top=12 scroll-padding-bottom=16:
+        view height=500
+        text "End" scroll-margin-bottom=8
+"#,
+    )];
+    let (check, _) = run("exact check macos --strict", files);
+    assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_checks_keyboard_overlay_support_for_the_window_host() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"name":"Input","id":"example.input"},"packages":["@exact/keyboard"],"host":{"ios":{}}}"#),
+        ("app.contract", br#"use dismiss from "@exact/keyboard"
+
+component App:
+  action hide:
+    dismiss()
+  view:
+    button "Hide" press=hide
+"#),
+    ];
+    let (check, app) = run("exact check macos --strict", files);
+    contract::compile_path_ported_for_target(&app.0.join("app.contract"), "ios").unwrap();
+    let err = exact_macos::build::compile_app_plan(&app.0)
+        .err()
+        .expect("accepted an unsupported keyboard overlay on macOS");
+    assert!(err.contains("contract-module-target-unsupported"), "{err}");
+    assert!(
+        err.contains("@exact/keyboard") && err.contains("macos"),
+        "{err}"
+    );
+    assert_eq!(check.verdict, Verdict::Findings, "{:?}", check.findings);
+    assert!(
+        check
+            .findings
+            .iter()
+            .any(|f| f.message.contains("@exact/keyboard") && f.message.contains("macos")),
+        "{:?}",
+        check.findings
+    );
+
+    let plain: Files = &[(
+        "app.contract",
+        br#"component App:
+  state query = ""
+  action edit(value: string):
+    query = value
+  view:
+    input value=query input=edit aria-label="Search"
+"#,
+    )];
+    let (check, app) = run("exact check macos", plain);
+    assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
+    exact_macos::build::compile_app_plan(&app.0).unwrap();
 }
 
 #[cfg(target_os = "macos")]

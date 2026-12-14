@@ -109,11 +109,7 @@ pub fn run(request: &Request) -> Outcome {
         Some(host @ ("ios" | "macos" | "android" | "preview")) if report.ok => {
             let mut session = contract::CompileSession::new();
             session.set_contract_overlay(&path, report.files[&report.file].as_str());
-            let platform = match host {
-                "preview" => None,
-                "macos" => Some("ios"),
-                host => Some(host),
-            };
+            let platform = (host != "preview").then_some(host);
             let compiled = session.check_target(&path, platform, &mut report.files);
             match compiled {
                 Ok(ported) => match ported {
@@ -266,10 +262,10 @@ pub fn run(request: &Request) -> Outcome {
             } else {
                 exact_core_link::dynamic_images(column)
             };
-            let admission_host = if host == "ios" && !preview {
-                exact_core_plan::AdmissionHost::UIKit
-            } else {
-                exact_core_plan::AdmissionHost::CURRENT
+            let admission_host = match host {
+                "ios" => exact_core_plan::AdmissionHost::UIKit,
+                "macos" => exact_core_plan::AdmissionHost::AppKit,
+                _ => exact_core_plan::AdmissionHost::CURRENT,
             };
             let admission = links.admit_on(admission_host, &plan, |id, key| {
                 admission_sites

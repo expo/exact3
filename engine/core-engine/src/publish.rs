@@ -273,7 +273,8 @@ where
                                     #[cfg(target_os = "android")]
                                     let _ = (held, rev);
                                 },
-                                |last_mut, _, _| {
+                                |last_mut, rows, _| {
+                                    built.retain_native_rows(rows);
                                     built.install(core, &mut numbers, last_mut, pushed)?;
                                     sites.update_stacking_inputs(
                                         last_mut,

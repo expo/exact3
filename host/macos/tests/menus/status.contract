@@ -5,6 +5,15 @@ component App:
   state locked = false
   state confirms = 0
   state closes = 0
+  state warning = false
+  action warn:
+    warning = !warning
+  action reopen:
+    close("editor")
+    showModal("editor")
+  action flash:
+    showModal("editor")
+    close("editor")
   action confirm:
     confirms = confirms + 1
   action closed:
@@ -50,3 +59,15 @@ component App:
         button commandfor="review" command="close" press=confirm disabled=locked:
           text (show ? "Confirm" : "Publish")
       text `${confirms}/${closes}` testId="counts"
+      button press=flash testId="flash":
+        text "Open then close"
+      button press=warn testId="warn":
+        text "Change presentation"
+      dialog id="editor" role=(warning ? "alertdialog" : "dialog") aria-label="Edit item" close=closed testId="editor":
+        button press=reopen testId="reopen":
+          text "Reopen"
+        button commandfor="editor" command="close":
+          text "Close"
+      column id="options" popover="auto" role=(warning ? "alertdialog" : "menu") testId="options":
+        button popovertarget="options" popovertargetaction="hide":
+          text "Hide"

@@ -71,20 +71,16 @@ where
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        for args in session.drain_named_commands("showModal") {
+        let commands =
+            session.drain_matching_commands(|name| matches!(name, "showModal" | "close"));
+        for (name, args) in commands {
             if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
-                self.view
-                    .dialogs
-                    .pending_ids
-                    .push((DialogAction::ShowModal, id.to_owned()));
-            }
-        }
-        for args in session.drain_named_commands("close") {
-            if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
-                self.view
-                    .dialogs
-                    .pending_ids
-                    .push((DialogAction::Close, id.to_owned()));
+                let action = if name == "showModal" {
+                    DialogAction::ShowModal
+                } else {
+                    DialogAction::Close
+                };
+                self.view.dialogs.pending_ids.push((action, id.to_owned()));
             }
         }
     }
@@ -122,17 +118,23 @@ where
                 }
             }
         }
+        let dialogs = &mut self.view.dialogs;
         for (action, id) in commands {
             if let Some(&target) = by_id.get(&id) {
-                if action == DialogAction::Close && !self.view.dialogs.presented.contains(&target) {
-                    continue;
-                }
-                self.view
-                    .dialogs
-                    .pending
-                    .push(DialogCommand { target, action });
+                dialogs.pending.push(DialogCommand { target, action });
             }
         }
+        // The host reports its stack after acknowledgement. A close in this
+        // batch already sees the effect of every preceding command.
+        let mut open: std::collections::BTreeSet<_> = dialogs.presented.iter().copied().collect();
+        dialogs.pending.retain(|command| {
+            if command.action == DialogAction::Close {
+                open.remove(&command.target)
+            } else {
+                open.insert(command.target);
+                true
+            }
+        });
     }
 
     /// Resolve and take any queued native dialog commands for a companion publisher.

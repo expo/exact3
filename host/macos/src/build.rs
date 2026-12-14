@@ -40,7 +40,7 @@ pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Ve
             entry.display()
         ));
     }
-    match contract::compile_path_ported_for_target(&entry, "ios")
+    match contract::compile_path_ported_for_target(&entry, "macos")
         .map_err(|errs| format!("compile {}: {errs:?}", entry.display()))?
     {
         contract::PortCompiled::Ordinary(plan, _) => {

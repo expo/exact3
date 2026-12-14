@@ -66,6 +66,7 @@ fn created_rows_do_not_reserve_a_set_of_side_tables_per_node() {
 }
 
 /// A structural revision's rows, held beside the last projection until it is published.
+#[cfg_attr(all(test, exact_native), derive(Default))]
 pub(crate) struct Built {
     numbers: StagedNumbers,
     splices: Vec<Splice>,
@@ -105,6 +106,50 @@ pub(crate) struct Built {
 
 use exact_core::scene_delta::TextNode;
 use exact_scene::Node;
+
+#[cfg(all(test, exact_native))]
+#[test]
+fn structural_rows_keep_their_storage_through_native_publication() {
+    let mut built = Built::default();
+    let fresh = built.fresh_rows.get_or_insert_with(Box::default);
+    fresh.texts.insert(2, (Default::default(), "Inbox".into()));
+    let address = fresh.texts[&2].1.as_ptr();
+    built
+        .rows
+        .labels
+        .insert(1, (Default::default(), "Unread".into()));
+    let (_, rows, _) = built.native_change();
+    assert_eq!(rows.labels[&1].1, "Unread");
+    assert_eq!(rows.texts[&2].1.as_ptr(), address, "copied the new text");
+    let copy = rows.clone();
+    assert_ne!(copy.texts[&2].1.as_ptr(), address);
+    built.retain_native_rows(rows);
+    assert_eq!(built.fresh_rows.unwrap().texts[&2].1.as_ptr(), address);
+}
+
+#[test]
+fn structural_rows_move_whole_tables_into_empty_destinations() {
+    let mut rows = Sides::default();
+    for n in 1..=64 {
+        rows.texts.insert(n, (Default::default(), "Subject".into()));
+    }
+    rows.labels.insert(1, (Default::default(), "Unread".into()));
+    let mut held = Sides::default();
+    held.labels.insert(1, (Default::default(), "Read".into()));
+    held.labels.insert(2, (Default::default(), "Draft".into()));
+    let addresses = |s: &Sides| {
+        s.texts
+            .values()
+            .map(core::ptr::from_ref)
+            .collect::<Vec<_>>()
+    };
+    let original = addresses(&rows);
+    assert_ne!(addresses(&rows.clone()), original);
+    crate::carried::merge_sides(&mut held, rows);
+    assert_eq!(held.labels[&1].1, "Unread");
+    assert_eq!(held.labels[&2].1, "Draft");
+    assert_eq!(addresses(&held), original, "rebuilt the text table");
+}
 
 impl Splice {
     fn new(at: usize, end: usize, depth: usize, parts: Vec<Part>) -> Self {
@@ -249,6 +294,15 @@ impl Built {
         self.build_delta_parts()
     }
 
+    /// The native producer returns the upserts after validation. They contain
+    /// every created row. Upserts for rebuilt nodes agree with their full rows.
+    #[cfg(exact_native)]
+    pub(crate) fn retain_native_rows(&mut self, rows: Sides) {
+        if let Some(fresh) = self.fresh_rows.as_deref_mut() {
+            *fresh = rows;
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     fn build_delta_parts(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
         let mut keys: Vec<((usize, usize, usize), Option<usize>, usize)> = (self.fresh_places())
@@ -260,8 +314,12 @@ impl Built {
         }
         keys.sort_unstable_by_key(|k| k.0);
         let mut rows = core::mem::take(&mut self.rows);
-        if let Some(fresh) = self.fresh_rows.as_deref() {
-            crate::carried::merge_sides(&mut rows, fresh.clone());
+        if let Some(fresh) = self.fresh_rows.as_deref_mut() {
+            #[cfg(exact_native)]
+            let created = core::mem::take(fresh);
+            #[cfg(not(exact_native))]
+            let created = fresh.clone();
+            crate::carried::merge_sides(&mut rows, created);
         }
         let items = (keys.iter())
             .map(|&(_, held, f)| match held {

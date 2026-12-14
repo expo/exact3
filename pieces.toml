@@ -370,6 +370,7 @@ grow = [
   [31, "Locate each refused module operation at the calls and resources that use it."],
   [-1, "Resolve UIKit refusals through the authored property or style binding"],
   [5, "Use UIKit admission when checking a Contract for iOS (LLP 1172.012)."],
+  [-4, "Share the requested package target and use AppKit plan admission for macOS checks (LLP 1252 D2)."],
 ]
 
 [[piece]]
@@ -1296,6 +1297,7 @@ grow = [
   [17, "Retain unrelated dialogs and install resolved menus on accepted splices (LLP 1250.003 D1)."],
   [-3, "Keep the identity and item of each created node in splice order (LLP 1250.003 D1)."],
   [3, "Carry the mounted plan node in development inspection replies (LLP 1172.025)."],
+  [62, "Move native side tables through publication and check storage reuse on install (LLP 1250.003 D1)."],
 ]
 
 [[piece]]
@@ -2771,6 +2773,8 @@ grow = [
   [47, "Match AppKit row children in order with one index for mismatched siblings (LLP 1252 D3)."],
   [3, "Decide Mac popover reopens before changing the presented stack or focus (LLP 1258.001 D2)."],
   [33, "Keep Mac alert responses with the opening and action that AppKit presented (LLP 1258.001 D2.2)."],
+  [-16, "Share Mac dialog cleanup and release replaced presentations before placing views (LLP 1258.001 D2)."],
+  [6, "Bind a Mac dialog button press to the opening that received it (LLP 1258.001 D2)."],
 ]
 
 [[piece]]

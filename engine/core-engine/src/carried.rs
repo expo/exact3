@@ -816,8 +816,16 @@ pub(super) fn merge_sides(dst: &mut exact_scene::Sides, src: exact_scene::Sides)
     struct Merge<'a>(&'a mut exact_scene::Sides, exact_scene::Sides);
     impl exact_scene::Visit for Merge<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
-            let rows = core::mem::take(R::of_mut(&mut self.1));
-            R::of_mut(self.0).extend(rows);
+            let rows = R::of_mut(&mut self.1);
+            if rows.is_empty() {
+                return;
+            }
+            let held = R::of_mut(self.0);
+            if held.is_empty() {
+                *held = core::mem::take(rows);
+            } else {
+                held.extend(core::mem::take(rows));
+            }
         }
     }
     exact_scene::each_side(&mut Merge(dst, src));

@@ -108,6 +108,9 @@ extension SessionView {
     accessibilityRoots += try snapshot.apply(revision)
     let changedRoots = routeRoots.update(self, snapshot, revision)
     refreshShownAuthority(session!, snapshot)
+    if macosHasDialogs {
+      syncAppDialogs(self, snapshot)
+    }
 
     if let session, macosHasTestIdentifiers {
       collectTestIdentifiers(session, &identifierCursor, &testIdSlots, &testIds)
@@ -301,9 +304,6 @@ extension SessionView {
     }
     if macosHasRouter {
       syncEntryVisibility(in: snapshot)
-    }
-    if macosHasDialogs {
-      syncAppDialogs(self, snapshot)
     }
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched, removed: removed,
@@ -995,7 +995,7 @@ private func mapAppKitRole(_ role: SceneRole, pressable: Bool) -> NSAccessibilit
   case .checkbox: return .checkBox
   case .radio: return .radioButton
   case .link: return .link
-  case .main, .region, .group: return .group
+  case .main, .region, .group, .dialog: return .group
   default: return pressable ? .button : .group
   }
 }

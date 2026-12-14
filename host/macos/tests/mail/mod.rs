@@ -867,3 +867,56 @@ fn exercise_spring_drop(worker: bool) {
         include_str!("SpringWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "exercises the native clip view in a covering window"]
+fn collection_sides_on_appkit() {
+    exercise_collection_sides(true);
+}
+
+#[test]
+#[ignore = "exercises the native clip view on the main thread"]
+fn collection_sides_on_main() {
+    exercise_collection_sides(false);
+}
+
+fn exercise_collection_sides(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "Collection",
+        r#"
+routes nav:
+  home "/"
+  index "/index"
+component App:
+  state rows = range(80)
+  view:
+    main navigationKey=`${top(nav).id}` viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "index":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            list virtualized=true listStyle="none" width=280 height=240 estimated-item-height=48:
+              for i in rows key=i:
+                row height=48:
+                  text `Collection ${i}`
+        else:
+          column navigationKey=`${e.id}` navigationScroll="photos" position="absolute" inset=0 navigationBar="auto":
+            header:
+              h1 "Collection"
+            scroll id="photos" testId="port" flex=1 min-height=0:
+              column padding-left=26 padding-right=26:
+                Cards(min=160)
+                view height=1200
+
+component Cards:
+  props:
+    min: number
+  view:
+    view display="grid" grid-template-columns=`repeat(auto-fill, minmax(${min}px, 1fr))` gap=14 justify-items="center":
+      view width="100%" max-width=320 aspect-ratio=1 background-color="blue" testId="first"
+      view width="100%" max-width=320 aspect-ratio=1 background-color="red" testId="second"
+      view width="100%" max-width=320 aspect-ratio=1 background-color="green" testId="third"
+"#,
+        include_str!("CollectionWindow.swift"),
+    );
+}

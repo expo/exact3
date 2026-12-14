@@ -335,6 +335,63 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn dialog_commands_follow_action_order_across_closes_and_reopens() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::{
+        DialogAction::{Close, ShowModal},
+        DialogCommands,
+    };
+
+    let plan = contract::compile(
+        r#"component App
+  action cycle
+    close("editor")
+    showModal("editor")
+    showModal("other")
+    close("other")
+    close("other")
+  view
+    column
+      button press=cycle testId="cycle"
+        text "Reopen"
+      dialog id="editor" testId="editor"
+        text "Edit"
+      dialog id="other" testId="other"
+        text "Details"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    assert!(host.engine.select_dialog_commands().unwrap());
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let editor = host.node("editor");
+    let other = host.node("other");
+    for open in [true, false] {
+        host.engine.set_presented_dialogs(if open {
+            std::slice::from_ref(&editor)
+        } else {
+            &[]
+        });
+        host.apply(&Op::Press("cycle"));
+        let revision = host.engine.take_revision().unwrap().unwrap();
+        host.scene.apply(&revision).unwrap();
+        let h = revision.header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        let commands = host.engine.acknowledge_dialogs(ack).unwrap();
+        let expected = [
+            (editor, Close),
+            (editor, ShowModal),
+            (other, ShowModal),
+            (other, Close),
+        ];
+        let actual: Vec<_> = commands.iter().map(|c| (c.target, c.action)).collect();
+        assert_eq!(actual, expected[usize::from(!open)..]);
+    }
+}
+
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]
 fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {

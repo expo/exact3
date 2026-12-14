@@ -256,6 +256,7 @@
     {
       "name": "dialog",
       "uikit": null,
+      "appkit": "",
       "name_from": "author",
       "control": false
     },
