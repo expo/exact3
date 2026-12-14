@@ -12,6 +12,13 @@ final class SceneImageView: UIImageView {
       return super.point(inside: point, with: event)
     }
   #endif
+  // A hatch can opt into an entrance effect for an empty image view. Refitting
+  // an existing image for a different window size keeps its current pixels.
+  var firstImageAnimation: CAAnimation? {
+    didSet {
+      if firstImageAnimation == nil { layer.removeAnimation(forKey: "exact.firstImage") }
+    }
+  }
   private weak var loader: ImageLoader?
   private var interest: (URL, UUID)?
   private var assetInterest: (NSString, UUID)?
@@ -63,6 +70,7 @@ final class SceneImageView: UIImageView {
   /// and natural-size callback are dropped by identity.
   func resetRecycledImage() {
     recycledImage = true
+    firstImageAnimation = nil
     frame = .zero
     cancelImage()
     source = ""
@@ -102,6 +110,7 @@ final class SceneImageView: UIImageView {
   func cancelImage() {
     cancelImageRequest()
     (deferredLazyLoad, deferredLazySize) = (false, nil)
+    if firstImageAnimation != nil { layer.removeAnimation(forKey: "exact.firstImage") }
     (source, image, pixels, natural) = ("", nil, .zero, .zero)
   }
   #if NAVIGATION
@@ -236,6 +245,9 @@ final class SceneImageView: UIImageView {
       self.assetInterest = nil
       switch result {
       case .success(let loaded):
+        if self.image == nil, self.window != nil, let animation = self.firstImageAnimation {
+          self.layer.add(animation, forKey: "exact.firstImage")
+        }
         self.image = loaded.image
         #if COLOUR_SCOPES
           self.applyImageTint()
