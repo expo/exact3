@@ -68,7 +68,64 @@ extension ExactMacAppDelegate {
     press("flip", "order", "Restore")
     send("S")
     send("I", focus: "inbox")
+    func checkScrolls(_ exposed: Bool, _ title: String) {
+      let elements = host.accessibilityChildren() ?? []
+      for (name, label) in [("messages", title), ("preview", "Preview")] {
+        guard let id = find(name), let view = host.views[id] as? SceneScrollView,
+          !view.isHiddenOrHasHiddenAncestor, host.snapshot?.isAccessibilityHidden(id) == !exposed
+        else { fatalError("missing scroll ancestry for \(name)") }
+        let matches = elements.filter { ($0 as AnyObject) === view }
+        guard matches.count == (exposed ? 1 : 0), view.isAccessibilityElement() == exposed else {
+          fatalError("wrong scroll exposure for \(name), expected \(exposed)")
+        }
+        if exposed {
+          guard view.accessibilityLabel() == label, view.accessibilityIdentifier() == name,
+            view.accessibilityChildren()?.isEmpty == false
+          else { fatalError("missing \(label) or children in \(name)") }
+        } else {
+          let leaked = elements.contains { ($0 as? NSView)?.isDescendant(of: view) == true }
+          guard !leaked, view.accessibilityChildren()?.isEmpty != false,
+            view.accessibilityChildrenInNavigationOrder()?.isEmpty != false,
+            view.accessibilityVisibleChildren()?.isEmpty != false,
+            view.accessibilityContents()?.isEmpty != false,
+            view.accessibilityHorizontalScrollBar() == nil,
+            view.accessibilityVerticalScrollBar() == nil
+          else { fatalError("exposed hidden children in \(name)") }
+        }
+      }
+    }
+    guard let period = find("period"), let group = host.views[period],
+      let strip = MacTabStrip.inGroup(group)
+    else { fatalError("missing native Period strip") }
+    func checkStrip(_ exposed: Bool) {
+      guard MacTabStrip.inGroup(group) === strip, !strip.isHiddenOrHasHiddenAncestor,
+        strip.isEnabled, strip.acceptsFirstResponder, host.views[find("today")!]?.isHidden == true,
+        host.views[find("week")!]?.isHidden == true
+      else { fatalError("hiding Period from accessibility changed its presentation") }
+      let elements = host.accessibilityChildren() ?? []
+      let matches = elements.filter {
+        ($0 as AnyObject) === strip || ($0 as AnyObject) === strip.cell
+      }
+      guard matches.count == (exposed ? 1 : 0) else {
+        fatalError("Period accessibility exposure expected \(exposed) but found \(matches.count)")
+      }
+      if exposed {
+        guard let element = matches.first as? NSAccessibilityProtocol,
+          element.accessibilityLabel() == "Period", element.accessibilityIdentifier() == "period",
+          element.accessibilityChildren()?.compactMap({
+            ($0 as? NSAccessibilityProtocol)?.accessibilityLabel()
+          }) == ["Today", "Week"]
+        else { fatalError("missing accessible Period name, identifier or choices") }
+      } else {
+        guard group.accessibilityChildren()?.isEmpty != false,
+          strip.accessibilityChildren()?.isEmpty != false,
+          strip.accessibilityChildrenInNavigationOrder()?.isEmpty != false
+        else { fatalError("exposed hidden Period choices") }
+      }
+    }
     func checkElements(_ exposed: Bool) {
+      checkStrip(exposed)
+      checkScrolls(exposed, "Search results")
       let elements = host.accessibilityChildren() ?? []
       for name in [
         "details", "caption", "decoration", "detail-field", "mark", "flag", "size", "notes",
@@ -96,18 +153,51 @@ extension ExactMacAppDelegate {
         }
       }
     }
+    guard let messages = find("messages"), let list = host.views[messages] as? SceneScrollView
+    else { fatalError("missing message list") }
+    func checkMessages(_ index: Int) {
+      var rows: [String] = []
+      until("accessible message \(index)") {
+        rows = (list.accessibilityChildren() ?? []).compactMap {
+          ($0 as? SceneTextView)?.accessibilityLabel()
+        }
+        return rows.contains("Message \(index)")
+      }
+      let numbers = rows.compactMap { Int($0.dropFirst("Message ".count)) }
+      guard numbers.count == rows.count, numbers == Set(numbers).sorted(),
+        !numbers.contains(index == 0 ? 79 : 0)
+      else { fatalError("wrong accessible message order \(numbers)") }
+    }
     checkElements(true)
+    checkMessages(0)
+    precondition(window.makeFirstResponder(strip))
     press("pause", "enabled", "Resume")
     checkElements(false)
+    guard window.firstResponder === strip else { fatalError("hiding Period moved keyboard focus") }
+    let arrow = "\u{f703}"
+    window.sendEvent(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: arrow, charactersIgnoringModifiers: arrow, isARepeat: false,
+        keyCode: 124)!)
+    until("Week") { strip.selectedSegment == 1 && host.activeFocusedMacNodeId() == find("week") }
+    precondition(
+      scriptAppScroll(host, messages, list.mainAxis().maximum)
+        && scriptAppScrollSettle(host, messages))
     send("I")
+    checkElements(false)
     press("pause", "enabled", "Pause")
     checkElements(true)
+    precondition(strip.selectedSegment == 1)
+    checkMessages(79)
     send("S")
     press("show", "palette", "Close")
     send("P")
     press("show", "palette", "Open")
     send("S")
     press("flip", "order", "Swap")
+    checkScrolls(true, "Inbox")
     send("I")
     guard text("log") == expected else {
       fatalError("expected key owners \(expected), got \(text("log"))")

@@ -178,6 +178,13 @@ fn caption_window(output: &str, routes: &str, root: &str) {
             button press=toggle testId="large":
               text "Export High-Resolution Archive" font-size=22 font-weight=800
           row:
+            button press=toggle testId="split":
+              text (open ? "  " : "  Archive  ") font-size=12 font-weight=400 color="red"
+              image "symbol:sf/tray" font-size=16
+              text "  Mail  " font-size=21 font-weight=700 color="blue"
+            button press=toggle testId="spelling" aria-label=(open ? "j\u{{30c}}" : "\u{{1f0}}"):
+              text (open ? "j\u{{30c}}" : "\u{{1f0}}")
+          row:
             button press=toggle testId="largeMissing":
               image "symbol:sf/exact.unavailable" font-size=14
               text "Export High-Resolution Archive" font-size=22 font-weight=800
@@ -229,7 +236,8 @@ fn appkit_symbol_captions_on_worker() {
           row width="100%" height=40:
             button press=toggle testId=`button-${i}`:
               image "symbol:sf/map.fill" font-size=18
-              text (open ? "Clear trail" : "Trail") font-size=14
+              text (open ? "  Clear " : "") font-size=16
+              text (open ? " trail " : " Trail ") font-size=14
       scroll height=100 testId="other" scrollend=settled(11):
         view height=600 flex-shrink=0
 "#,

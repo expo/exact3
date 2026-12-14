@@ -264,6 +264,7 @@ pub(super) struct SwiftHooks {
     pub hrefs: bool,
     pub spring_links: bool,
     pub drag_links: bool,
+    pub local_drops: bool,
     pub images: bool,
     pub image_load: bool,
     pub image_edges: bool,

@@ -1356,3 +1356,84 @@ component App:
         assert!(contract::compile(&invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn local_card_drop_reads_live_membership_and_window_point() {
+    let source = r#"
+component App:
+  state members: string[] = ["old", "a\nb", "É"]
+  state received = ""
+  action add(c: string, e: DragEvent):
+    members = members.concat(e.items.map((it) => it.data))
+    received = `${c}/${e.items.map((it) => it.type).join("")}/${e.items.map((it) => it.data).join("")}/${e.clientX}/${e.offsetY}`
+  view:
+    column:
+      view dropAccept="x-exact/landmark" dropReject=members drop=add("places") testId="tile":
+        text "Places"
+      text `${received}/${members.length}` testId="result"
+"#;
+    let _plan = contract::compile(source).unwrap();
+    for leaf in ["input", "text"] {
+        let bad = source
+            .replace("view dropAccept", &format!("{leaf} dropAccept"))
+            .replace(":\n        text \"Places\"", "");
+        let error = contract::compile(&bad).err().unwrap();
+        assert_eq!(error.id, "lower-attr-tag", "{error:?}");
+        assert!(error.message.contains("dropAccept"), "{error:?}");
+    }
+    for bad in [
+        source.replace("dropReject=members", "dropReject=true"),
+        source.replace("dropAccept=\"x-exact/landmark\"", ""),
+        source.replace("x-exact/landmark", "text/plain"),
+        source.replace("drop=add(\"places\")", ""),
+    ] {
+        assert!(contract::compile(&bad).is_err(), "{bad}");
+    }
+    #[cfg(exact_native)]
+    {
+        let (mut h, _) = host(&_plan);
+        let id = h.node("tile");
+        let (row, policy) = h.scene.row::<exact_scene::DropTarget>(id).unwrap();
+        assert_eq!(&policy[..row.type_end as usize], "x-exact/landmark");
+        assert!(policy.ends_with("old\na%0Ab\n%C3%89\n"), "{policy:?}");
+        let revision = h.scene.header.revision;
+        let generation = h.scene.item(id).unwrap().node.generation;
+        let post = |kind: &str, x: &str, data: &str, generation| Event::Shown {
+            revision,
+            generation,
+            input: Box::new(Event::Native {
+                target: exact_scene::Target::new(revision, id, generation),
+                kind: exact_scene::NativeEvent::LocalDrop,
+                request: 0,
+                value: format!("{kind}\n{x}\n74\n8\n12.5\n{data}"),
+            }),
+        };
+        let t = "x-exact/landmark";
+        assert!(h
+            .engine
+            .admit_shown_input(post(t, "9", "stale", generation + 1), true)
+            .is_err());
+        for (kind, x, data) in [
+            ("x-exact/place", "9", "wrong"),
+            (t, "NaN", "bad"),
+            (t, "9", "old"),
+            (t, "9", "a\nb"),
+            (t, "9", "É"),
+            (t, "17.25", "山\n42"),
+            (t, "21", "山\n42"),
+        ] {
+            let event = h
+                .engine
+                .admit_shown_input(post(kind, x, data, generation), true)
+                .unwrap();
+            assert_eq!(h.engine.post(event), Verdict::Queued);
+            h.engine.run();
+        }
+        h.apply(&Op::Present);
+        let result = h.node("result");
+        assert_eq!(
+            h.scene.row::<exact_scene::Text>(result).unwrap().1,
+            "places/x-exact/landmark/山\n42/17.25/12.5/4"
+        );
+    }
+}

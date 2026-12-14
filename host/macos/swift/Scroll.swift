@@ -161,6 +161,8 @@ final class SceneScrollView: NSScrollView {
   fileprivate var listRowCount = 0
   private var roundedMask: CAShapeLayer?
   private var observers: [NSObjectProtocol] = []
+  private var axHidden = false
+  private var axLabel = ""
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     self.nodeId = nodeId
@@ -192,6 +194,43 @@ final class SceneScrollView: NSScrollView {
   }
 
   override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
+  func syncAccessibility(label: String, identifier: String, hidden: Bool) {
+    if axHidden != hidden {
+      axHidden = hidden
+      setAccessibilityElement(!hidden)
+    }
+    if !axLabel.utf8.elementsEqual(label.utf8) {
+      axLabel = label
+      setAccessibilityLabel(label.isEmpty ? nil : label)
+    }
+    setAccessibilityIdentifier(identifier)
+  }
+
+  // An ignored scroll area can still expose its document and native scrollers.
+  override func accessibilityChildren() -> [Any]? {
+    axHidden ? [] : super.accessibilityChildren()
+  }
+
+  override func accessibilityVisibleChildren() -> [Any]? {
+    axHidden ? [] : super.accessibilityVisibleChildren()
+  }
+
+  override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
+    axHidden ? [] : super.accessibilityChildrenInNavigationOrder()
+  }
+
+  override func accessibilityContents() -> [Any]? {
+    axHidden ? [] : super.accessibilityContents()
+  }
+
+  override func accessibilityHorizontalScrollBar() -> Any? {
+    axHidden ? nil : super.accessibilityHorizontalScrollBar()
+  }
+
+  override func accessibilityVerticalScrollBar() -> Any? {
+    axHidden ? nil : super.accessibilityVerticalScrollBar()
+  }
 
   func setIndicators(hidden: Bool, thin: Bool) {
     if hasVerticalScroller == hidden { hasVerticalScroller = !hidden }
@@ -662,7 +701,7 @@ final class SceneScrollView: NSScrollView {
     isLiveScrolling = false
     isKnobDragging = false
     wheelState = MacWheelState()
-    setAccessibilityIdentifier("")
+    syncAccessibility(label: "", identifier: "", hidden: false)
     appearance = nil
     setNavigationInsets(primary: false, creditLimit: NSEdgeInsets())
     if contentView.bounds.origin != .zero {

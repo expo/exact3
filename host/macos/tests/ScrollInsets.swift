@@ -796,7 +796,11 @@ MainActor.assumeIsolated {
   RunLoop.main.run(until: Date().addingTimeInterval(0.2))
   precondition(host.changes == [108], "only the resting offset is due")
   following.revealPosition(CGPoint(x: 0, y: 144))
+  following.syncAccessibility(label: "Archive", identifier: "folder", hidden: true)
+  precondition(!following.isAccessibilityElement())
   following.resetForRecycle(oldId: 8, newId: 9, host: host)
+  precondition(following.isAccessibilityElement() && following.accessibilityLabel() == nil)
+  precondition(following.accessibilityIdentifier() == "")
   host.views.removeValue(forKey: 8)
   host.views[9] = following
   host.flushMacScrollReports()

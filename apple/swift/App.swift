@@ -408,7 +408,11 @@ final class ScreenController: LaunchScreen {
 #endif
 #if NAVIGATION || ALERTS
   final class SceneContent: UIView {
-    weak var host: SessionView?
+    weak var host: SessionView? {
+      didSet {
+        if let host { bindLinkDestination(host, self) }
+      }
+    }
     #if APPEARANCE
       override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         sceneHit(self, point, event)

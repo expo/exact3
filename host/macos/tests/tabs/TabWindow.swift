@@ -86,6 +86,7 @@ extension ExactMacAppDelegate {
     let openFrame = open.frame
     open.frame.origin.y += 4
     syncMacTabs(host, scene, [open.nodeId])
+    precondition(window.firstResponder === control)
     precondition(filter.superview == nil && !all.isHidden && !open.isHidden)
     precondition(all.accessibilityPerformPress())
     checkChoice(all, true)
@@ -103,6 +104,7 @@ extension ExactMacAppDelegate {
     else { fatalError("selection did not follow the active controls") }
     open.frame = openFrame
     syncMacTabs(host, scene, [open.nodeId])
+    precondition(window.firstResponder === control)
     let filters = segments(in: group)
     precondition(filters.count == 1 && filters[0].selectedSegment == 1)
     precondition(all.isHidden && open.isHidden)
@@ -146,9 +148,19 @@ extension ExactMacAppDelegate {
     host.views[ids[0]]!.frame.origin.y += 8
     syncMacTabs(host, scene, [ids[0]])
     precondition(segments(in: sections).isEmpty && ids.allSatisfy { !host.views[$0]!.isHidden })
+    guard window.firstResponder === host.views[ids[2]], host.activeFocusedMacNodeId() == ids[2]
+    else {
+      fatalError("lost Stock focus on wrap: \(String(describing: window.firstResponder))")
+    }
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(host.nextKeyView === host.views[ids[0]])
     host.views[ids[0]]!.frame = original
     syncMacTabs(host, scene, [ids[0]])
-    precondition(segments(in: sections).first?.selectedSegment == 2)
+    guard let joined = segments(in: sections).first, joined.selectedSegment == 2,
+      window.firstResponder === joined, host.activeFocusedMacNodeId() == ids[2]
+    else { fatalError("lost Stock focus when tabs rejoined") }
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(host.nextKeyView === joined && joined.nextKeyView === filters[0])
     let rejected = host.views[ids[1]] as! SceneControlView
     rejected.isDisabled = true
     syncMacTabs(host, scene, [ids[1]])

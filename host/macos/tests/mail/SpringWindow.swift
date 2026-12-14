@@ -9,7 +9,7 @@ private final class HeldDrag: NSObject, NSDraggingInfo {
   let draggingSequenceNumber = 7
   let draggingSourceOperationMask: NSDragOperation = .copy
   let springLoadingHighlight: NSSpringLoadingHighlight = .none
-  let draggingSource: Any? = nil
+  var draggingSource: Any?
   let draggedImageLocation = NSPoint.zero
   let draggedImage: NSImage? = nil
   var draggingFormation: NSDraggingFormation = .default
@@ -91,6 +91,49 @@ extension ExactMacAppDelegate {
     actions.begin()
     actions.begin()
     until("one drag start") { find("lift").flatMap { host.snapshot?.text($0) } == "0S" }
+    let tile = host.views[find("tile")!]!
+    let center = tile.convert(NSPoint(x: tile.bounds.midX, y: tile.bounds.midY), to: nil)
+    let transfer = HeldDrag(window, at: center)
+    transfer.draggingSource = source
+    defer { transfer.draggingPasteboard.releaseGlobally() }
+    guard host.contentHit(at: center)?.isDescendant(of: tile) != true,
+      host.draggingUpdated(transfer) == .copy, host.performDragOperation(transfer),
+      host.contentHit(at: center)?.isDescendant(of: tile) != true
+    else { fatalError("a plain tile must take the drop and pass through ordinary clicks") }
+    until("plain tile") { find("tile-id").flatMap { host.snapshot?.text($0) } == "0" }
+    let nest = host.views[find("nest")!] as! NSScrollView
+    let viewport = nest.convert(nest.bounds, to: host)
+    let inner = HeldDrag(
+      window, at: host.convert(NSPoint(x: viewport.midX, y: viewport.minY + 10), to: nil))
+    inner.draggingSource = source
+    defer { inner.draggingPasteboard.releaseGlobally() }
+    guard host.draggingUpdated(inner) == .copy, host.performDragOperation(inner) else {
+      fatalError("scroll receiver missed its item")
+    }
+    until("nested scroll receiver") {
+      guard let text = find("nested").flatMap({ host.snapshot?.text($0) }),
+        text.hasPrefix("0/"), let edge = Double(text.dropFirst(2))
+      else { return false }
+      return abs(edge - viewport.minY) <= 0.5
+    }
+    guard find("tile-id").flatMap({ host.snapshot?.text($0) }) == "0" else {
+      fatalError("a drop on the inner scroll view reached the outer tile")
+    }
+    let local = HeldDrag(window, at: point)
+    local.draggingSource = source
+    defer { local.draggingPasteboard.releaseGlobally() }
+    guard link.draggingEntered(local) == .copy, link.performDragOperation(local) else {
+      fatalError("typed drop missed the opening safe edge")
+    }
+    until("one local item at the safe edge") {
+      guard let text = find("bucket").flatMap({ host.snapshot?.text($0) }),
+        text.hasPrefix("0/"), let edge = Double(text.dropFirst(2))
+      else { return false }
+      return abs(edge - openingTop) <= 0.5
+    }
+    guard link.draggingUpdated(local).isEmpty, !link.performDragOperation(local) else {
+      fatalError("an existing member was admitted again")
+    }
     let drag = HeldDrag(window, at: point)
     guard link.registeredDraggedTypes.contains(.string),
       link.springLoadingEntered(drag).contains(.enabled),

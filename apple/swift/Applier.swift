@@ -333,6 +333,7 @@ final class SessionView: UIView {
     self.identity = identity
     super.init(frame: frame)
     (backgroundColor, viewport) = (.systemBackground, frame.size)
+    bindLinkDestination(self, self)
     #if !CANVAS
       if defersAppSession(SessionView.self) { return }
       do {

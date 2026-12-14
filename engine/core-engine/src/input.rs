@@ -468,6 +468,34 @@ where
             #[cfg(exact_native)]
             Event::Native {
                 target,
+                kind: exact_scene::NativeEvent::LocalDrop,
+                request,
+                value,
+            } => {
+                if *request != 0 {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = self.live_native_slot(*target, true) else {
+                    return Verdict::Dropped;
+                };
+                let session = self.session.as_ref().expect("mounted target");
+                let event = exact_plan::EventKind::Drop;
+                if session.handler(id, event).is_none() {
+                    return Verdict::Dropped;
+                }
+                // An earlier action can add the same member before this drop drains.
+                let Some(payload) = session
+                    .reader()
+                    .get(id)
+                    .and_then(|row| crate::native::local_drop(&row.properties, value))
+                else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event, Some(payload), writes)
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
                 kind:
                     kind @ (exact_scene::NativeEvent::DragStart | exact_scene::NativeEvent::DragEnd),
                 request,

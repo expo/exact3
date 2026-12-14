@@ -18,7 +18,7 @@ class SceneBoxView: NSView {
   var axIdentifier: String = ""
   var axEnabled: Bool = true
   var axHidden: Bool = false
-  private var lastAxHash: Int = 0
+  private var hasAccessibilityState = false
   private var borderLayers: [CALayer] = []
   private var fillLayer: CALayer?
   private var clipMaskLayer: CAShapeLayer?
@@ -77,7 +77,7 @@ class SceneBoxView: NSView {
     listensKey = false
     listensContextMenu = false
     hitSlop = NSEdgeInsets()
-    lastAxHash = 0
+    hasAccessibilityState = false
     axRole = .group
     axLabel = ""
     axIdentifier = ""
@@ -453,15 +453,12 @@ class SceneBoxView: NSView {
     role: NSAccessibility.Role, label: String, identifier: String, enabled: Bool,
     hidden: Bool = false
   ) {
-    var hasher = Hasher()
-    hasher.combine(role.rawValue)
-    hasher.combine(label)
-    hasher.combine(identifier)
-    hasher.combine(enabled)
-    hasher.combine(hidden)
-    let h = hasher.finalize()
-    if h == lastAxHash { return }
-    lastAxHash = h
+    if hasAccessibilityState, axRole == role, axEnabled == enabled, axHidden == hidden,
+      axLabel.utf8.elementsEqual(label.utf8), axIdentifier.utf8.elementsEqual(identifier.utf8)
+    {
+      return
+    }
+    hasAccessibilityState = true
     axRole = role
     axLabel = label
     axIdentifier = identifier
@@ -550,7 +547,7 @@ class SceneBoxView: NSView {
     }
     guard !maskClipped, !pointerEventsNone, expandedHitBounds.contains(local),
       isPressable || listensHover || pointerTarget.hits || headerFace.pinned
-        || (listensContextMenu && appContextClick(self)), !isDisabled
+        || (listensContextMenu && appContextClick(self)) || isLocalDropHit(self), !isDisabled
     else { return nil }
     return self
   }
@@ -605,7 +602,8 @@ class SceneControlView: SceneBoxView {
     let selected = drawBezel && isAccessibilitySelected()
     let bordered = drawBezel && !selected
     if let face, face.selectedBezel == selected, face.cell.isBordered == bordered,
-      face.cell.isHighlighted == pressed, face.cell.font == font, face.cell.title == title,
+      face.cell.isHighlighted == pressed, face.cell.font == font,
+      face.cell.title?.utf8.elementsEqual(title.utf8) == true,
       face.titleInk?.light == ink?.light, face.titleInk?.dark == ink?.dark
     {
       return face

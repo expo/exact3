@@ -7,6 +7,17 @@ component App:
   state edits = 0
   state received = ""
   state phases = ""
+  state members: string[] = []
+  state dropEdge = 0
+  state tile = ""
+  state nested = ""
+  action place(e: DragEvent):
+    tile = tile + e.items.map((it) => it.data).join(",")
+  action land(e: DragEvent):
+    nested = `${e.items.map((it) => it.data).join(",")}/${e.clientY - e.offsetY}`
+  action collect(row: number, e: DragEvent):
+    members = members.concat(e.items.map((it) => it.data))
+    dropEdge = e.clientY - e.offsetY
   action mark(i: number, phase: string):
     phases = phases + `${i}${phase}`
   action accept(s: string):
@@ -26,9 +37,15 @@ component App:
               list virtualized=true listStyle="none" width=240 height=240 estimated-item-height=96:
                 for i in rows key=`r${i}`:
                   row height=96:
-                    link href="/detail" springload=true draggable=true dataTransfer=DataTransfer(text="Landmark", html="<b>Landmark</b>", type="x-exact/landmark", data=`${i}`) dragstart=mark(i, "S") dragend=mark(i, "E") testId=`link-${i}` width=240 height=96:
+                    link href="/detail" springload=true dropAccept="x-exact/landmark" dropReject=members drop=collect(i) draggable=true dataTransfer=DataTransfer(text="Landmark", html="<b>Landmark</b>", type="x-exact/landmark", data=`${i}`) dragstart=mark(i, "S") dragend=mark(i, "E") testId=`link-${i}` width=240 height=96:
                       text `Collection ${i}`
+              row testId="tile" width=240 height=64 dropAccept="x-exact/landmark" drop=place:
+                scroll testId="nest" width=96 height=48 dropAccept="x-exact/landmark" drop=land:
+                  text "Nested" height=120
+                text tile testId="tile-id"
+              text nested testId="nested"
               text phases testId="lift"
+              text `${members.join(",")}/${dropEdge}` testId="bucket"
         if e.name == "detail":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
             header:

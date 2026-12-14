@@ -69,6 +69,7 @@ private func sceneHitChild(
     guard cssCanReceive(hit) else { return nil }
   #endif
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
+  if panSurface && resolvingLocalDrop(hit) { return hit }
   if (!panSurface && scrollSurface == nil)
     || sequence(first: hit, next: \.superview).prefix(while: { $0 !== view }).contains(where: {
       $0 is UIControl
@@ -111,6 +112,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
     }
   }
   if let scrollSurface { return scrollSurface }
+  if let drop = localDropHit(view, clipped: clipped) { return inside && drop ? view : nil }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
       let host = hover.host, let node = host.snapshot?.node(UInt32(clamping: view.tag))
@@ -205,15 +207,19 @@ extension SessionView {
     #endif
     let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     suppressLayerActions(mask)
+    // A box is styled before mount gives it its new bounds. Use the size
+    // from the same publication as the clip and paint, even on first mount.
+    var bounds = view.bounds
+    if view is SceneBox, let node = snapshot?.node(id) { bounds.size = node.frame.size }
     (mask.frame, mask.path) = (
-      view.bounds,
+      bounds,
       CGPath(
         rect: CGRect(
           x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height)),
         transform: nil)
     )
     if rounded, let p = painted {
-      mask.path = roundedClipPath(p, in: r, size: view.bounds.size)
+      mask.path = roundedClipPath(p, in: r, size: bounds.size)
     }
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     if view.layer.mask !== mask { view.layer.mask = mask }
@@ -642,3 +648,5 @@ private func refreshMotionAppearanceHook<T: UIView>(_: T) {}
 @inline(__always)
 private func notifyScrollRebalanceImages<T: UIView>(_: T) {}
 @inline(__always) private func paragraphOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) private func localDropHit<T: UIView>(_: T, clipped: Bool) -> Bool? { nil }
+@inline(__always) private func resolvingLocalDrop<T: UIView>(_: T) -> Bool { false }

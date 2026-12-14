@@ -52,8 +52,10 @@ extension ExactMacAppDelegate {
     check(0)
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
+    checkWrapping(in: scroll.flippedDoc)
     checkSpelling(in: scroll.flippedDoc)
     checkPreviewBreaks()
+    checkParagraphPreviews()
     checkTitleFit()
     for (name, reference, expected) in [
       ("normal", "space", "One Two"), ("nowrap", "space", "One Two"),
@@ -127,6 +129,105 @@ extension ExactMacAppDelegate {
             == CTLineGetTypographicBounds(b, nil, nil, nil))
       }
     }
+  }
+
+  @MainActor private func checkParagraphPreviews() {
+    let paragraph = String(repeating: "Review the next release with the team. ", count: 120)
+    let numbers = String(repeating: "123.456 ", count: 440) + "متابعة"
+    let lines = String(repeating: "Hi\n\nTomorrow\n", count: 240)
+    let brief = String(repeating: "Quick note\n\nThank you\n", count: 240)
+    for (message, clamp, budget): (String, Int, Int?) in [
+      (brief, 2, 44), (lines, 1, 26), (lines, 3, 26),
+      ("Hello\n" + paragraph, 2, 256), ("العنوان\n" + paragraph, 2, 256),
+      ("١٢٣\nمتابعة\n" + numbers, 2, 256), ("١٢٣\u{2029}متابعة\u{2029}" + numbers, 2, 256),
+      ("Hello\n" + numbers, 2, nil), ("Hello\u{2028}" + numbers, 2, nil),
+    ] {
+      let text = NSAttributedString(
+        string: message, attributes: [.font: NSFont.systemFont(ofSize: 13)])
+      let (full, fullHeight) = macTextFrame(text, width: 280, clamp: 0)
+      let (preview, height) = macTextFrame(text, width: 280, clamp: clamp)
+      let expected = CTFrameGetLines(full) as! [CTLine]
+      let actual = CTFrameGetLines(preview) as! [CTLine]
+      let shaped = CTFrameGetStringRange(preview).length
+      let end = macTruncationEnd(actual, from: clamp - 1, width: 280, text: message as NSString)
+      if let budget {
+        guard shaped <= budget, end <= budget else {
+          fatalError(
+            "expected at most \(budget) units for \(clamp) lines, shaped \(shaped), tail \(end)")
+        }
+      } else {
+        precondition(shaped == text.length && end == text.length, "cut off direction context")
+      }
+      precondition(actual.count > clamp)
+      let hidden = CTLineGetStringRange(actual[clamp])
+      precondition(end >= hidden.location + hidden.length)
+      for i in 0..<clamp {
+        let a = actual[i]
+        let b = expected[i]
+        let range = CTLineGetStringRange(a)
+        let reference = CTLineGetStringRange(b)
+        precondition(range.location == reference.location && range.length == reference.length)
+        precondition(
+          CTLineGetTypographicBounds(a, nil, nil, nil)
+            == CTLineGetTypographicBounds(b, nil, nil, nil))
+        var p = CGPoint.zero
+        var q = CGPoint.zero
+        CTFrameGetLineOrigins(preview, CFRange(location: i, length: 1), &p)
+        CTFrameGetLineOrigins(full, CFRange(location: i, length: 1), &q)
+        precondition(p.x == q.x && height - p.y == fullHeight - q.y)
+      }
+    }
+  }
+
+  @MainActor private func checkWrapping(in document: NSView) {
+    let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: 40, height: 32))
+    document.addSubview(view)
+    defer { view.removeFromSuperview() }
+    func draw(
+      _ text: String, _ mode: SceneKernelWhiteSpace, ellipsis: Bool = false, height: CGFloat? = 16
+    ) -> Data {
+      view.configure(
+        text: text, font: .systemFont(ofSize: 13), lightInk: 0x0000_00ff, darkInk: 0x0000_00ff,
+        hasInk: true, alignment: .left, decoration: 0, spacing: 0, lineHeight: height,
+        clamp: ellipsis ? 1 : 0, ellipsis: ellipsis, whitespace: mode.rawValue)
+      view.updateLayer()
+      let image = view.layer!.contents as! CGImage
+      precondition(view.accessibilityLabel() == text)
+      return image.dataProvider!.data! as Data
+    }
+    let first = "The first line extends beyond the column."
+    let message = first + "\nOK"
+    let wrapped = draw(message, .prewrap)
+    let clipped = draw(message, .pre)
+    guard clipped != wrapped else { fatalError("pre wrapped the long first line") }
+    let second = draw("\nOK", .prewrap)
+    precondition(clipped.count == second.count)
+    let half = second.count / 2
+    guard second.suffix(half).contains(where: { $0 != 0 }),
+      clipped.suffix(half) == second.suffix(half)
+    else { fatalError("missing second preformatted line") }
+    precondition(draw(message, .prewrap) == wrapped)
+    precondition(draw(first, .nowrap).prefix(half) == clipped.prefix(half))
+    let title = String(repeating: first + " ", count: 100) + "Done"
+    for tail in ["", "مرحبا", "漢字", "🛠️"] {
+      guard draw(title + tail, .nowrap) == draw(title + tail, .pre),
+        draw(title + tail, .nowrap, height: nil) == draw(title + tail, .pre, height: nil)
+      else {
+        fatalError("clipping changed visible glyphs before \(tail)")
+      }
+    }
+    precondition(draw(title, .nowrap, ellipsis: true) == draw(title, .normal, ellipsis: true))
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byClipping
+    style.alignment = .left
+    let label = NSAttributedString(
+      string: title,
+      attributes: [.font: NSFont.systemFont(ofSize: 13), .paragraphStyle: style])
+    let full = macTextFrame(label, width: 40, clamp: 1).0
+    precondition(CTFrameGetStringRange(full).length == label.length)
+    let frame = macTextFrame(label, width: 40, clamp: 1, leadingClip: true).0
+    let units = CTFrameGetStringRange(frame).length
+    guard units <= 192 else { fatalError("shaped \(units) units for a clipped title") }
   }
 
   @MainActor private func checkSpelling(in document: NSView) {

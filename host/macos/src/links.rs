@@ -33,14 +33,11 @@ pub(crate) fn emit_with_updates(
 func workerLabelText(_ owner: WorkerCoreTextMeasurer, _ text: String, _ whitespace: UInt32) -> String? {
   normalizeMacWhitespace(text, whitespace: whitespace)
 }
-func workerNeedsTextFrame(_: WorkerCoreTextMeasurer, _ text: String) -> Bool {
-  macNeedsTextFrame(text, tabs: false)
-}
-func workerLineForFit(
-  _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int,
-  _ lineHeight: CGFloat?
-) -> MacTextFit {
-  macTextFit(text as NSAttributedString, width: width, clamp: clamp, lineHeight: lineHeight)
+func workerSingleLabel(
+  _: WorkerCoreTextMeasurer, _ text: String, _ font: CTFont, _ spacing: Float,
+  _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?
+) -> ExactSceneMetrics? {
+  measureMacLabel(text, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight)
 }
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int
@@ -808,6 +805,9 @@ func macWhitespaceIsPreLine(_ raw: UInt32) -> Bool {
 func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool {
   raw == SceneKernelWhiteSpace.nowrap.rawValue
 }
+func macWhitespaceWraps(_ raw: UInt32) -> Bool {
+  !macWhitespaceIsNowrap(raw) && raw != SceneKernelWhiteSpace.pre.rawValue
+}
 "#,
         );
     } else {
@@ -821,6 +821,7 @@ func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool {
 @inline(__always) func macWhitespaceIsPre(_ raw: UInt32) -> Bool { false }
 @inline(__always) func macWhitespaceIsPreLine(_ raw: UInt32) -> Bool { false }
 @inline(__always) func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool { false }
+@inline(__always) func macWhitespaceWraps(_ raw: UInt32) -> Bool { true }
 "#,
         );
     }

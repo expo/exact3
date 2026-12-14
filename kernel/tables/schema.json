@@ -319,6 +319,8 @@
     {"id": 321, "name": "transferHtml", "kind": "str"},
     {"id": 322, "name": "transferType", "kind": "str"},
     {"id": 323, "name": "transferData", "kind": "str"},
+    {"id": 324, "name": "dropAccept", "kind": "str"},
+    {"id": 325, "name": "dropReject", "kind": "str"},
     {"id": 310, "name": "loading", "kind": "str", "image_hint": [["lazy", "eager"], "inert: native hosts have no image network priority yet"]},
     {"id": 311, "name": "fetchpriority", "kind": "str", "image_hint": [["high", "low", "auto"], "inert: native hosts have no image network priority yet"]},
     {

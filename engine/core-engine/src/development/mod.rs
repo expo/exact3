@@ -440,6 +440,7 @@ where
                     exact_scene::NativeEvent::Contextmenu => EventKind::Contextmenu,
                     exact_scene::NativeEvent::DragStart => EventKind::Dragstart,
                     exact_scene::NativeEvent::DragEnd => EventKind::Dragend,
+                    exact_scene::NativeEvent::LocalDrop => EventKind::Drop,
                     exact_scene::NativeEvent::ControlInput => EventKind::Input,
                     exact_scene::NativeEvent::ControlChange => EventKind::Change,
                     exact_scene::NativeEvent::Load => EventKind::Load,
