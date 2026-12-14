@@ -220,7 +220,8 @@ impl std::fmt::Display for BuildError {
 
 fn compile_presented_app(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Vec<u8>>), BuildError> {
     let (plan, map, envelope) = compile_mapped_app(app_dir).map_err(BuildError::Admission)?;
-    let (refusals, _) = crate::admit::presentation_refusals(&plan);
+    let (mut refusals, _) = crate::admit::presentation_refusals(&plan);
+    refusals.extend(crate::admit::check_clipboard(&plan, app_dir, envelope.is_some()).err());
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
             plan,
@@ -681,7 +682,20 @@ fn build_compiled(
         &strings(&["--sdk", "macosx", "swiftc", "-help-hidden"]),
     )
     .map_err(|e| format!("query macOS Swift compiler: {e:?}"))?;
+    let mut clipboard_args = Vec::new();
+    if selected.archive_plan.clipboard_writer {
+        exact_apple_tool::build::clipboard::attach(
+            &work_dir,
+            &sdk,
+            &swift_triple,
+            &work_dir,
+            &mut clipboard_args,
+        )
+        .map_err(|e| format!("compile macOS clipboard adapter: {e:?}"))?;
+        swift_sources.push(ws.join("apple/clipboard/ClipboardCommands.swift"));
+    }
     let mut swift_args = driver.clone();
+    swift_args.extend_from_slice(&clipboard_args);
     swift_args.extend(strings(&[
         "-parse-as-library",
         "-swift-version",
@@ -710,6 +724,7 @@ fn build_compiled(
         run_swift(&swift_args, &work_dir)
             .map_err(|e| format!("compile macOS Swift release object: {e:?}"))?;
         swift_args = driver;
+        swift_args.extend(clipboard_args);
         swift_args.push(swift_obj.display().to_string());
     }
     swift_args.extend(strings(&[
@@ -1017,6 +1032,7 @@ pub fn build_or_stamp_dev_host_generation(
     let has_worlds = app_has_worlds(&app_dir)?;
     // These capabilities need a per-app archive or generated bindings (LLP 1258.002 D2).
     if needs_tier2
+        || exact_core_plan::clipboard_writer_required(plan)
         || crate::reader::selected(plan)
         || origin_envelope.is_some()
         || has_worlds

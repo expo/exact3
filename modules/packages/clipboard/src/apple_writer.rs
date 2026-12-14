@@ -24,14 +24,13 @@ pub extern "C" fn exact_clipboard_writer_open(
     if granted {
         grants.allow_capability("clipboard.write");
     }
-    let Ok(mut door) = ModuleDoor::new(
-        session,
-        generation,
-        Target::Ios,
-        vec![schema()],
-        grants,
-        false,
-    ) else {
+    let target = if cfg!(target_os = "macos") {
+        Target::Macos
+    } else {
+        Target::Ios
+    };
+    let Ok(mut door) = ModuleDoor::new(session, generation, target, vec![schema()], grants, false)
+    else {
         return std::ptr::null_mut();
     };
     if door

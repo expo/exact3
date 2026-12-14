@@ -469,7 +469,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
             || test_identifiers,
         ibex_carrier,
         worker_haptics: false,
-        clipboard_writer: false,
+        clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         mac_store: config.store.then(|| "store.rs".into()),
         mac_store_sources: if config.store && config.store_sources.is_empty() {

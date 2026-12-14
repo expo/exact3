@@ -168,21 +168,22 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     }
     #if os(tvOS)
       throw Self.noPasteboard
-    #elseif canImport(UIKit)
+    #else
       let name = pasteboardName
       try await MainActor.run {
         guard !Task.isCancelled, canWriteText() else {
           throw ModuleCallError.custom(
             code: "FOREGROUND_REQUIRED", message: "writeText requires a mounted foreground session")
         }
-        try Self.board(name).string = text
-      }
-    #elseif canImport(AppKit)
-      let name = pasteboardName
-      await MainActor.run {
-        let pasteboard = Self.board(name)
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        #if canImport(UIKit)
+          try Self.board(name).string = text
+        #elseif canImport(AppKit)
+          let pasteboard = Self.board(name)
+          pasteboard.clearContents()
+          guard pasteboard.setString(text, forType: .string) else {
+            throw Self.writeFailed("the pasteboard refused the text")
+          }
+        #endif
       }
     #endif
   }

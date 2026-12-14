@@ -125,6 +125,7 @@ final class SessionView: NSView {
     cancelAppScrollReports(self)
     fieldStorage = nil
     glassBackdrops = MacGlassBackdrops()
+    closeClipboardWriter(self)
     cancelAppClock(self)
     callsStorage = nil
     closeAppTransport(self)
@@ -374,6 +375,7 @@ final class SessionView: NSView {
     guard !retired else { return }
     guard let raw = exact_session_take(session) else {
       drainAppHostCommands(self, session)
+      drainClipboardWrites(self)
       let err = sessionError()
       if err.isEmpty {
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
@@ -405,6 +407,7 @@ final class SessionView: NSView {
       settleMacAccessory(self)
       viewport.applied(self, session, revision)
       acknowledgeAppHostCommands(self, session, &ack)
+      drainClipboardWrites(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)

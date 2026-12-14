@@ -1,4 +1,5 @@
 //! Bounded mail workload for the production AppKit presenter (LLP 1252).
+pub(super) mod clipboard;
 mod load;
 mod network;
 mod store;

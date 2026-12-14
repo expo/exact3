@@ -810,6 +810,7 @@ impl CoreArchivePlan {
             && !self.tier2
             && !self.gestures
             && !self.ibex_carrier
+            && !self.clipboard_writer
             && self.mac_store.is_none()
             && self.catalogue == "rust"
             && self.piece == "session"

@@ -247,9 +247,8 @@ pub fn run(request: &Request) -> Outcome {
                     is_origin && plan.needs_account_classification(),
                 )
             } else {
-                exact_core_link::dynamic_images(column).with_clipboard_writer(
-                    host == "ios" && exact_core_plan::clipboard_writer_required(&plan),
-                )
+                exact_core_link::dynamic_images(column)
+                    .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan))
             };
             let admission_host = match host {
                 "macos" => AdmissionHost::AppKit,

@@ -118,6 +118,29 @@ pub fn admit_plan(
     check_macos_plan(plan, app_dir, is_origin, true)
 }
 
+pub(crate) fn check_clipboard(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+) -> Result<(), MacosAdmissionRefusal> {
+    if !exact_core_plan::clipboard_writer_required(plan) {
+        return Ok(());
+    }
+    let result = if is_origin {
+        Err("copyText requires a standalone AppKit product with the clipboard writer linked".into())
+    } else {
+        contract::Manifest::read(app_dir).and_then(|manifest| {
+            exact_apple_tool::build::clipboard::clipboard_writer(plan, &manifest.json).map(|_| ())
+        })
+    };
+    result.map_err(|message| MacosAdmissionRefusal {
+        key: Some("command.copyText".into()),
+        sites: BTreeSet::new(),
+        message,
+        guidance: None,
+    })
+}
+
 /// Check AppKit presentation even when shared engine diagnostics already explain a link refusal.
 pub fn check_macos_plan(
     plan: &Plan,
@@ -140,6 +163,7 @@ pub fn check_macos_plan(
         }]
     })?;
     let (mut refusals, has_motion_refusal) = presentation_refusals(plan);
+    refusals.extend(check_clipboard(plan, app_dir, is_origin).err());
     if check_links && !is_origin {
         let selected = select_for_plan(plan, &config, false);
         if let Err(err) = exact_core_link::emit_appkit(

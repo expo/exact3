@@ -1426,6 +1426,9 @@ fn build_window_fixture(
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }
+    if selected.archive_plan.clipboard_writer {
+        mail::clipboard::link_named_board(&mut compile, &ws, &work, &root);
+    }
     if selected.webview {
         compile.arg(ws.join("modules/packages/webview/swift/ExactWebView.swift"));
         compile.args(["-framework", "WebKit"]);

@@ -1,7 +1,12 @@
 import ExactClipboardAdapter
 import ExactClipboardFFI
 import ExactModules
-import UIKit
+
+#if canImport(UIKit)
+  import UIKit
+#else
+  import AppKit
+#endif
 
 @MainActor private let writerKey = unsafeBitCast(ClipboardWriter.self, to: UnsafeRawPointer.self)
 
@@ -35,11 +40,16 @@ func drainClipboardWrites(_ view: SessionView) {
       guard let view, view.session != nil, let header = view.snapshot?.header,
         UInt64(header.session) == sessionId, UInt64(header.generation) == generation
       else { return false }
-      var window = view.window
-      #if NAVIGATION
-        window = window ?? view.modals.presentedWindow
+      #if canImport(UIKit)
+        var window = view.window
+        #if NAVIGATION
+          window = window ?? view.modals.presentedWindow
+        #endif
+        return window?.windowScene?.activationState == .foregroundActive
+      #else
+        guard !view.retired, let window = view.window else { return false }
+        return NSApp.isActive && window.isVisible && !window.isMiniaturized
       #endif
-      return window?.windowScene?.activationState == .foregroundActive
     }
     objc_setAssociatedObject(view, writerKey, writer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }

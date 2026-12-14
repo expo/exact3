@@ -1,5 +1,7 @@
 use super::*;
 
+pub use exact_apple_stamp::clipboard_writer;
+
 pub(crate) fn select(
     plan: &exact_plan::Plan,
     manifest: &serde_json::Value,
@@ -20,17 +22,27 @@ pub(super) fn link(
     registry: &mut String,
     sources: &mut Vec<PathBuf>,
 ) {
+    register(prefix, header, registry);
+    sources.push(root().join("apple/clipboard/ClipboardCommands.swift"));
+}
+
+pub fn register(prefix: &str, header: &mut String, registry: &mut String) {
     *header += &format!(
         "void {prefix}take_clipboard(void *, void *, void (*)(void *, const uint8_t *, size_t));\n"
     );
     *registry += &format!("let takeClipboardWrites = {prefix}take_clipboard\n");
-    sources.push(root().join("apple/clipboard/ClipboardCommands.swift"));
 }
 
-pub(super) fn attach(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<String>) -> Result<()> {
+pub fn attach(
+    out: &Path,
+    sdk: &str,
+    triple: &str,
+    swift_cache_root: &Path,
+    args: &mut Vec<String>,
+) -> Result<()> {
     let package = root().join("modules/packages/clipboard/swift");
     let include = package.join("include");
-    let generated = ctx.out.join("ExactClipboardCore.swift");
+    let generated = out.join("ExactClipboardCore.swift");
     let schema = exact_module_schema::codegen::generate_swift6(
         &exact_pkg_clipboard::schema(),
         "core",
@@ -48,8 +60,8 @@ pub(super) fn attach(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<Strin
             vec![generated, package.join("ExactClipboard.swift")],
         ),
     ] {
-        let archive = ctx.out.join(format!("lib{module}.a"));
-        let module_path = ctx.out.join(format!("{module}.swiftmodule"));
+        let archive = out.join(format!("lib{module}.a"));
+        let module_path = out.join(format!("{module}.swiftmodule"));
         let mut command = strings(&[
             "swiftc",
             "-parse-as-library",
@@ -60,13 +72,13 @@ pub(super) fn attach(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<Strin
             "-module-name",
             module,
             "-sdk",
-            ctx.sdk,
+            sdk,
             "-target",
-            ctx.triple,
+            triple,
             "-I",
             &include.display().to_string(),
             "-I",
-            &ctx.out.display().to_string(),
+            &out.display().to_string(),
             "-emit-library",
             "-static",
             "-emit-module",
@@ -75,13 +87,13 @@ pub(super) fn attach(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<Strin
         ]);
         command.extend(sources.iter().map(|s| s.display().to_string()));
         command.extend(["-o".into(), archive.display().to_string()]);
-        run_swift(&command, ctx.swift_cache_root)?;
+        run_swift(&command, swift_cache_root)?;
     }
     args.extend(strings(&[
         "-I",
         &include.display().to_string(),
         "-L",
-        &ctx.out.display().to_string(),
+        &out.display().to_string(),
         "-lExactClipboardAdapter",
         "-lExactModules",
     ]));

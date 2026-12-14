@@ -997,6 +997,18 @@ component App:
             .map(|r| (r.file.as_str(), r.start, r.end))
             .collect();
         assert_eq!(ranges, expected, "{host}");
+        if host == "macos" {
+            assert!(d.message.contains("clipboard.write"), "{}", d.message);
+        }
+    }
+    let mut granted = files.to_vec();
+    granted.push((
+        "app.json",
+        br#"{"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}"#,
+    ));
+    for host in ["macos", "ios"] {
+        let (out, _) = run(&format!("exact check {host} app.contract"), &granted);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 

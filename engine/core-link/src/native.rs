@@ -59,8 +59,8 @@ pub fn emit_appkit(
     native: bool,
     scene_admission: bool,
 ) -> Result<String, String> {
-    let target = native.then_some(NativeTarget {
-        scene_admission: Some(scene_admission),
+    let target = Some(NativeTarget {
+        scene_admission: native.then_some(scene_admission),
         host: AdmissionHost::AppKit,
     });
     emit_for(p, false, with_images, tier2, target, true).map(|(src, _)| src)

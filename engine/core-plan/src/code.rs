@@ -18,7 +18,7 @@ pub(crate) struct Scan {
     pub instructions: usize,
 }
 
-/// The UIKit entry points that can commit a clipboard write. Contract inlines calls
+/// The action entry points that can commit a clipboard write. Contract inlines calls
 /// between actions. Compiled component action arguments retain their target row.
 pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
     if !plan.strings.iter().any(|s| s == "copyText") || plan.module_named("copyText").is_some() {

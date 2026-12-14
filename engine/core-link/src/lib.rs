@@ -498,8 +498,8 @@ fn emit_for(
         base_links.property_mask |= exact_core_plan::IMAGES;
     }
     let host = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
-    let clipboard_writer =
-        host == AdmissionHost::UIKit && exact_core_plan::clipboard_writer_required(p);
+    let clipboard_writer = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && exact_core_plan::clipboard_writer_required(p);
     base_links = base_links.with_clipboard_writer(clipboard_writer);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
@@ -511,13 +511,16 @@ fn emit_for(
     if native_target.and_then(|t| t.scene_admission).is_none() && plan_uses_gradient(p) {
         return Err("linear backgrounds require a native LinearGradient presenter".into());
     }
-    if native_target.is_none() && plan_uses_refresh(p) {
+    let has_presenter = native_target.is_some_and(|target| {
+        target.scene_admission.is_some() || target.host == AdmissionHost::UIKit
+    });
+    if !has_presenter && plan_uses_refresh(p) {
         return Err(
             "pull-to-refresh (`refresh=` / `refreshing=`) requires a native Table::Refresh presenter"
                 .into(),
         );
     }
-    if native_target.is_none() {
+    if !has_presenter {
         if plan_uses_press_feedback(p) {
             return Err(
                 "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"

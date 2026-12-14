@@ -188,9 +188,9 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
             }
             if i.op == exact_plan::Opcode::Command {
                 let name = p.str(i.string.unwrap());
-                // Named actions without a UIKit entry point contribute no host commands.
+                // Named actions without an Apple host entry point contribute no host commands.
                 let dormant_copy = name == "copyText"
-                    && host == AdmissionHost::UIKit
+                    && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
                     && p.module_named(name).is_none()
                     && !*clipboard_writer.get_or_insert_with(|| clipboard_writer_required(p));
                 if !dormant_copy && (!controls() || name == support::ROOT_FONT_COMMAND) {

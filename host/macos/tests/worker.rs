@@ -5,6 +5,21 @@ use exact_macos::{
 use std::path::Path;
 
 #[test]
+fn only_a_callable_copy_action_links_the_clipboard_writer() {
+    let config = MacosAppConfig::defaults_for("Copy");
+    for (button, reachable) in [("text \"Hi\"", false), ("button \"Copy\" press=copy", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action copy:\n    copyText(\"Hi\")\n  view:\n    {button}\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert_eq!(selected.archive_plan.clipboard_writer, reachable);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("let takeClipboardWrites = "), reachable);
+    }
+}
+
+#[test]
 fn pointer_drag_input_is_selected_for_appkit_only() {
     let config = MacosAppConfig::defaults_for("Divider");
     for (binding, expected) in [

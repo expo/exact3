@@ -108,7 +108,7 @@ pub mod account_origin;
 mod ahap;
 mod auth;
 mod canvas;
-pub(crate) mod clipboard;
+pub mod clipboard;
 pub mod delivery;
 pub(crate) mod haptics;
 mod motion;

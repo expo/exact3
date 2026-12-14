@@ -345,7 +345,13 @@ pub(super) fn compile_and_link(
     args.push(ctx.out.join("Bridge.h").display().to_string());
     source_paths(&mut args, ctx.out, ctx.sdk);
     if ctx.clipboard_writer {
-        super::clipboard::attach(ctx, &mut args)?;
+        super::clipboard::attach(
+            ctx.out,
+            ctx.sdk,
+            ctx.triple,
+            ctx.swift_cache_root,
+            &mut args,
+        )?;
     }
     if ctx.native_views {
         native_views::link_frameworks(ctx.app_dir, ctx.sdk_name, ctx.bundle, &mut args)?;
