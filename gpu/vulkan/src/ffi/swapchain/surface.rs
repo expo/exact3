@@ -1,5 +1,4 @@
 //! Surface capability queries, swapchain creation, and Linux desktop window attachment.
-use super::super::*;
 use super::*;
 #[cfg(all(test, feature = "surface-tests"))]
 use crate::surface_boundary::Event;

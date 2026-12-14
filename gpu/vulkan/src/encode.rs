@@ -486,9 +486,7 @@ impl<'a> Recording<'a> {
             let span = self
                 .transfers
                 .reserve(&encoder.cx, belt, len, align, count)?;
-            for dst in self.transfers.write(span).chunks_exact_mut(16) {
-                dst.copy_from_slice(block);
-            }
+            self.transfers.write(span).as_chunks_mut().0.fill(*block);
             self.transfers.prepare(span, encoder, count);
             let area = Rect {
                 x: 0,

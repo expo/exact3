@@ -473,14 +473,12 @@ pub struct Sources {
 
 /// A counter's count, and the nanoseconds it has been enabled and running.
 fn counted(mut counter: &std::fs::File) -> Option<[u64; 3]> {
-    let mut bytes = [0; 24];
-    if std::io::Read::read(&mut counter, &mut bytes).ok()? != bytes.len() {
+    let mut words = [[0; 8]; 3];
+    let bytes = words.as_flattened_mut();
+    if std::io::Read::read(&mut counter, bytes).ok()? != bytes.len() {
         return None;
     }
-    let mut words = bytes.chunks_exact(8);
-    Some(std::array::from_fn(|_| {
-        u64::from_ne_bytes(words.next().unwrap().try_into().unwrap())
-    }))
+    Some(words.map(u64::from_ne_bytes))
 }
 
 /// What is read at a block's start and again after its drain, from files.

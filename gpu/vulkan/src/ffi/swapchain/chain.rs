@@ -1,5 +1,4 @@
 //! Swapchain image acquisition, presentation, and display-timing queries.
-use super::super::*;
 use super::*;
 #[cfg(all(test, feature = "surface-tests"))]
 use crate::surface_boundary::Event;

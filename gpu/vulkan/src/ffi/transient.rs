@@ -18,13 +18,13 @@ pub(crate) fn select_lazily_allocated_type(
     props: &vk::PhysicalDeviceMemoryProperties,
     type_bits: u32,
 ) -> Option<u32> {
-    let count = (props.memory_type_count as usize).min(props.memory_types.len());
+    let count = props.memory_type_count as usize;
     let mut fallback_lazy = None;
-    for i in 0..count {
+    for (i, ty) in props.memory_types.iter().take(count).enumerate() {
         if (type_bits & (1u32 << i)) == 0 {
             continue;
         }
-        let flags = props.memory_types[i].property_flags;
+        let flags = ty.property_flags;
         if flags.contains(vk::MemoryPropertyFlags::LAZILY_ALLOCATED) {
             if flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL) {
                 return Some(i as u32);
