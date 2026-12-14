@@ -82,6 +82,23 @@ internal class ExactFieldHost(
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     internal class ExactEditText(context: Context) : EditText(context) {
+        // A second assignment before draw can defer line layout. Keep the scene
+        // width for measurement and for in-place edits from the keyboard.
+        override fun setText(text: CharSequence?, type: BufferType?) {
+            val params = layoutParams
+            if (params == null || params.width <= 0 || layout == null || !isDirty) {
+                super.setText(text, type)
+                return
+            }
+            val width = params.width
+            params.width = FrameLayout.LayoutParams.WRAP_CONTENT
+            try {
+                super.setText(text, type)
+            } finally {
+                params.width = width
+            }
+        }
+
         var onCompositionChanged: (() -> Unit)? = null
         var axHidden: Boolean = false
         private var imeBatchDepth: Int = 0

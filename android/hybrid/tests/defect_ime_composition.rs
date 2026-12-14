@@ -36,7 +36,7 @@ component App:
   view:
     column width="100%" height="100%" background-color="#f8fafc" padding=24 gap=16:
       text "IME Probe" role="heading" aria-level=1 font-size=22 testId="ime-hdr"
-      input value=draft input=onEdit submit=onSubmit autocapitalize="none" placeholder="Compose" aria-label="Compose field" width=280 height=56 background-color="#ffffff" testId="ime-field"
+      input value=draft input=onEdit submit=onSubmit autocapitalize="none" placeholder="Compose" aria-label="Compose field" width=(draft == "server-reset" ? 168 : 224) height=56 background-color="#ffffff" testId="ime-field"
       button press=preset width=240 height=56 background-color="#e2e8f0" testId="btn-preset":
         text "Server Reset"
       text `State | v=${draft} | n=${edits} | sub=${submitted} | sn=${submits}` font-size=16 testId="ime-state"
@@ -152,6 +152,17 @@ struct AxNode {
 }
 
 impl AxNode {
+    // Field geometry rounds each dimension to pixels independently.
+    fn assert_field_width(&self, heights: i32) {
+        let (left, top, right, bottom) = self.bounds;
+        let height = bottom - top;
+        let error = (right - left - heights * height).abs();
+        assert!(
+            height > 0 && error <= (heights + 1) / 2,
+            "expected field width of {heights} heights, got {self:?}"
+        );
+    }
+
     fn center(&self) -> (i32, i32) {
         (
             (self.bounds.0 + self.bounds.2) / 2,
@@ -498,6 +509,8 @@ fn android_real_ime_composition_and_seeded_regressions() {
         "native editable input must mount a real android.widget.EditText"
     );
 
+    field.assert_field_width(4);
+
     // 4. Tap the native EditText and confirm the Android platform IME binds to ExactEditText.
     let (fx, fy) = field.center();
     tap(&serial, fx, fy);
@@ -531,6 +544,9 @@ fn android_real_ime_composition_and_seeded_regressions() {
     .unwrap_or_else(|last| {
         panic!("hello edit did not reconcile between EditText and engine state: {last:#?}")
     });
+    find_by_id(&after_hello, "ime-field")
+        .unwrap()
+        .assert_field_width(4);
     let state_hello = &find_by_id(&after_hello, "ime-state").unwrap().text;
     assert!(
         state_hello.ends_with("| sub= | sn=0"),
@@ -560,13 +576,17 @@ fn android_real_ime_composition_and_seeded_regressions() {
     let (rx, ry) = reset_btn.center();
     tap(&serial, rx, ry);
 
-    let _after_reset = wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
+    let after_reset = wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
         find_by_id(nodes, "ime-field").is_some_and(|n| n.text == "server-reset")
             && find_by_id(nodes, "ime-state").is_some_and(|n| n.text.contains("v=server-reset |"))
     })
     .unwrap_or_else(|last| {
         panic!("authoritative server-reset did not update focused EditText: {last:#?}")
     });
+
+    find_by_id(&after_reset, "ime-field")
+        .unwrap()
+        .assert_field_width(3);
 
     // 7. Verify Android E9 composition reconciliation and refuse all three seeded IME regressions.
     run_e9_composition_journey(CompositionSeed::None)

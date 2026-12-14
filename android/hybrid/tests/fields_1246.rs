@@ -124,6 +124,11 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
         "EditorInfo.IME_NULL",
         "EditorInfo.IME_ACTION_UNSPECIFIED",
         "PLACEHOLDER_COLOURED_BIT",
+        "lp.width = wPx",
+        "lp.width = FrameLayout.LayoutParams.MATCH_PARENT",
+        "params.width <= 0 || layout == null || !isDirty",
+        "params.width = FrameLayout.LayoutParams.WRAP_CONTENT",
+        "params.width = width",
     ] {
         assert!(
             host.contains(needle),
