@@ -4,7 +4,8 @@
 
 /// Copies `text` as kept into `out` while it fits; the bytes kept.
 #[cfg(any(not(exact_baked_shaders), test))]
-const fn keep(text: &[u8], out: &mut [u8]) -> usize {
+pub(crate) const fn keep(text: &str, out: &mut [u8]) -> usize {
+    let text = text.as_bytes();
     let (mut at, mut n) = (0, 0);
     while at < text.len() {
         let mut end = at;
@@ -19,7 +20,7 @@ const fn keep(text: &[u8], out: &mut [u8]) -> usize {
         while first < last && text[first] == b' ' {
             first += 1;
         }
-        while last > first && text[last - 1] == b' ' {
+        while last > first && matches!(text[last - 1], b' ' | b'\r') {
             last -= 1;
         }
         if first < last {
@@ -39,17 +40,11 @@ const fn keep(text: &[u8], out: &mut [u8]) -> usize {
     n
 }
 
-/// How many bytes of `text` are kept.
-#[cfg(any(not(exact_baked_shaders), test))]
-pub(crate) const fn kept_len(text: &str) -> usize {
-    keep(text.as_bytes(), &mut [])
-}
-
-/// `text` as kept, in its `kept_len` bytes.
+/// `text` as kept, in its exact number of bytes.
 #[cfg(any(not(exact_baked_shaders), test))]
 pub(crate) const fn kept<const N: usize>(text: &str) -> [u8; N] {
     let mut out = [0; N];
-    keep(text.as_bytes(), &mut out);
+    keep(text, &mut out);
     out
 }
 
@@ -58,7 +53,7 @@ pub(crate) const fn kept<const N: usize>(text: &str) -> [u8; N] {
 macro_rules! shader {
     ($path:literal) => {{
         const SOURCE: &str = include_str!($path);
-        const BYTES: [u8; crate::text::kept_len(SOURCE)] = crate::text::kept(SOURCE);
+        const BYTES: [u8; crate::text::keep(SOURCE, &mut [])] = crate::text::kept(SOURCE);
         match core::str::from_utf8(&BYTES) {
             Ok(text) => text,
             Err(_) => panic!("a shader's text is UTF-8"),
@@ -72,3 +67,6 @@ macro_rules! shader {
     };
 }
 pub(crate) use shader;
+
+#[cfg(test)]
+mod tests;
