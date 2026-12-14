@@ -18,16 +18,13 @@ pub(crate) struct Scan {
     pub instructions: usize,
 }
 
-/// The action entry points that can commit a clipboard write. Contract inlines calls
-/// between actions. Compiled component action arguments retain their target row.
-pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
-    if !plan.strings.iter().any(|s| s == "copyText") || plan.module_named("copyText").is_some() {
-        return false;
-    }
+/// Distinct action bodies that native hosts can invoke. Contract inlines calls
+/// between actions. Component action arguments retain their target row.
+pub fn native_action_entries(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {
     let mut seen = alloc::collections::BTreeSet::new();
-    let mut scan = Scan::default();
-    let mut actions = plan
-        .handlers
+    plan.handlers
         .iter()
         .map(|h| h.action)
         .chain(plan.component_use_actions.iter().map(|a| a.target))
@@ -35,11 +32,17 @@ pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
         .chain(plan.timers.iter().map(|t| t.action))
         .chain(plan.tools.iter().map(|t| t.action))
         .chain(plan.sequences.iter().filter_map(|s| s.ended))
-        .chain(plan.mutations.iter().filter_map(|m| m.then));
-    actions.any(|action| {
-        if !seen.insert(action) {
-            return false;
-        }
+        .chain(plan.mutations.iter().filter_map(|m| m.then))
+        .filter(move |action| seen.insert(*action))
+}
+
+/// Whether a built-in clipboard write can be committed by this product.
+pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
+    if !plan.strings.iter().any(|s| s == "copyText") || plan.module_named("copyText").is_some() {
+        return false;
+    }
+    let mut scan = Scan::default();
+    native_action_entries(plan).any(|action| {
         let (bytes, _) = plan.read_code(plan.code(plan.action(action).body));
         let mut writes = false;
         scan.walk(bytes, |ins| {

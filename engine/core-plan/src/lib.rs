@@ -18,7 +18,10 @@ pub use catalog::IMAGE_NODES;
 /// The suffix of the census and ledger recorded for the selected admission catalogue.
 pub use catalog::{AdmissionHost, CATALOGUE};
 pub mod baked;
-pub use code::{clipboard_writer_required, derive_evaluation_order, resource_evaluation_order};
+pub use code::{
+    clipboard_writer_required, derive_evaluation_order, native_action_entries,
+    resource_evaluation_order,
+};
 mod code;
 pub use code::{
     binding_closed_values, binding_literal_value, closed_string_words, closed_values, closed_words,

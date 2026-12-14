@@ -393,6 +393,7 @@ grow = [
   [42, "Serve live web edits on Windows, report unavailable session commands and normalize source paths across developer hosts (LLP 1209.002 D1)."],
   [3, "Include authored manifest diagnostics in the Exact 2 migration checklist (LLP 1209.008 D4)."],
   [10, "Locate Android clipboard grant refusals at the Contract call site."],
+  [13, "Locate clipboard grant failures at the native action entries that require the writer."],
 ]
 
 [[piece]]
