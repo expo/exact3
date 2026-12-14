@@ -329,6 +329,7 @@ grow = [
   [109, "Deliver layout pan movement and release through DOM pointer events and share velocity sampling with height drags."],
   [3, "Select the authored cancellation handler for an interrupted browser layout pan."],
   [285, "Admit sandboxed web previews and deliver frame-scoped load and readiness events from the declared origin (LLP 1241)."],
+  [52, "Follow resized tooltip anchors and resolve declared shortcuts for collapsed controls (LLP 1172.011)."],
 ]
 
 [[piece]]

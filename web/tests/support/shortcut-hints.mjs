@@ -99,3 +99,66 @@ export async function shortcutHints(build, visit) {
     expect((await tip.boundingBox()).height).toBeGreaterThan(small.height);
   });
 }
+
+export async function followingHints(build, visit) {
+  const manifest = {name:'Hints', app:{id:'dev.exact.hints',name:'Hints'}, web_tooltips:{
+    focus_delay_ms:100, hover_delay_ms:380, follow_on_resize:true, pointer_center_max_width:160,
+    placement:'below', viewport_inset:6, dismiss_on_keydown:true,
+  }};
+  const {result,out} = build('following-hints', source.replace('Use the preview controls to zoom in or out. '.repeat(12), 'Fit graph'), false, {'app.json':JSON.stringify(manifest)});
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  await visit(readFileSync(join(out,'index.html'),'utf8'), async (page, url) => {
+    await page.setViewportSize({width:800,height:600});
+    await page.goto(url.href);
+    await page.addStyleTag({content:'button[aria-controls]{width:160px;margin-left:15vw;padding:0;border:0}'});
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now()+1000));
+    const tip = page.locator('[role=tooltip]:popover-open');
+    const center = async (anchor, offset) => {
+      const box = await tip.boundingBox(), target = await anchor.boundingBox();
+      expect(Math.abs(box.x + box.width / 2 - (target.x + (offset ?? target.width / 2)))).toBeLessThan(1);
+      expect(box.y).toBeGreaterThanOrEqual(target.y + target.height);
+      expect(box.x).toBeGreaterThanOrEqual(6);
+    };
+    for (const modal of [false,true]) {
+      const anchor = modal ? page.getByTestId('zoom') : page.getByRole('button',{name:'Read help'});
+      if (modal) await page.getByRole('button',{name:'Open'}).press('Enter');
+      else {
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+      }
+      await page.clock.runFor(99);
+      expect(await tip.count()).toBe(0);
+      await page.clock.runFor(1);
+      await center(anchor);
+      await page.evaluate(() => {
+        window.resized = new Promise(resolve => window.addEventListener('resize', () => resolve(true), {once:true}));
+      });
+      await page.setViewportSize({width:modal ? 760 : 720,height:600});
+      await page.evaluate(() => window.resized);
+      expect(await anchor.evaluate(n=>document.activeElement===n)).toBe(true);
+      await center(anchor);
+      if (modal) {
+        await page.keyboard.press('Escape');
+        expect(await page.locator('dialog:modal').count()).toBe(0);
+        expect(await tip.count()).toBe(0);
+      } else {
+        await anchor.evaluate(n=>n.blur());
+        for (const width of [160,161]) {
+          await anchor.evaluate((n,width)=>n.style.width=width+'px',width);
+          const box = await anchor.boundingBox();
+          await page.mouse.move(box.x+10,box.y+box.height/2);
+          await page.clock.runFor(379);
+          expect(await tip.count()).toBe(0);
+          await page.clock.runFor(1);
+          await center(anchor,width===160 ? undefined : 10);
+          await page.mouse.move(1,599);
+        }
+        await anchor.hover();
+        await page.clock.runFor(380);
+        await anchor.evaluate(n=>n.remove());
+        expect(await tip.count()).toBe(0);
+      }
+    }
+  });
+}

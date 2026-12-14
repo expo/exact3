@@ -1,4 +1,7 @@
 component App:
+  state expanded = false
+  action expand:
+    expanded = !expanded
   state played = 0
   state edited = 0
   state stepped = 0
@@ -18,6 +21,11 @@ component App:
       button "Search" aria-keyshortcuts="Control+k Meta+k" press=edit
       button "Undo" aria-keyshortcuts="Control+z Meta+z" press=edit
       button "Step" aria-keyshortcuts="ArrowRight" press=step
+      button "Toggle toolbar" press=expand
+      column display=(expanded ? "flex" : "none") testId="collapsed":
+        button "Other step" aria-keyshortcuts="." press=edit
+        button "Next" id="next-frame" aria-keyshortcuts=". ," press=step
+        button "Previous" id="back-frame" aria-keyshortcuts="p" disabled=true press=step
       text played.toString() testId="played"
       text edited.toString() testId="edited"
       text stepped.toString() testId="stepped"

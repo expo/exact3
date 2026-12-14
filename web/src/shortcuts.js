@@ -27,15 +27,22 @@ function claim(event) {
       (event.key === 'Enter' || event.key === ' ' && native.localName !== 'a')) return;
   const modal = target.closest('dialog:modal') ?? document.activeElement?.closest('dialog:modal');
   if (!modal && document.querySelector('dialog:modal')) return;
+  let hidden;
+  function activate(button, chord) {
+    event.preventDefault();
+    if (!event.repeat || policy.repeat.includes(chord)) button.click();
+  }
   for (const button of (modal ?? root).querySelectorAll('button[aria-keyshortcuts]')) {
     const chord = button.getAttribute('aria-keyshortcuts').split(/\s+/).find(chord => matches(chord, event));
     if (!chord || field && !policy.in_editors.includes(chord) || !root.contains(button) ||
-        button.matches(':disabled,[aria-disabled=true]') || button.closest('[inert]') ||
-        !button.getClientRects().length || getComputedStyle(button).visibility !== 'visible') continue;
-    event.preventDefault();
-    if (!event.repeat || policy.repeat.includes(chord)) button.click();
-    return;
+        button.matches(':disabled,[aria-disabled=true]') || button.closest('[inert]')) continue;
+    if (button.getClientRects().length && getComputedStyle(button).visibility === 'visible') {
+      return activate(button, chord);
+    }
+    if (!hidden && policy.when_hidden?.includes(button.id) &&
+        !button.closest('dialog:not([open]),[popover]:not(:popover-open)')) hidden = [button, chord];
   }
+  if (hidden) activate(...hidden);
 }
 root._claimShortcut = claim;
 document.addEventListener('keydown', claim);

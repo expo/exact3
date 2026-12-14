@@ -325,7 +325,11 @@
         "dismiss_on_keydown": {"type":"boolean"},
         "placement": {"enum":["above","below"]},
         "viewport_inset": {"type":"integer","minimum":0,"maximum":65535},
-        "show_shortcuts": {"type":"boolean"}
+        "show_shortcuts": {"type":"boolean"},
+        "focus_delay_ms": {"type":"integer","minimum":0,"maximum":65535},
+        "hover_delay_ms": {"type":"integer","minimum":0,"maximum":65535},
+        "pointer_center_max_width": {"type":"integer","minimum":0,"maximum":65535},
+        "follow_on_resize": {"type":"boolean"}
       },
       "x-ios-impact": "metadata-only"
     },
@@ -345,7 +349,8 @@
       "additionalProperties": false,
       "properties": {
         "in_editors": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
-        "repeat": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true}
+        "repeat": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+        "when_hidden": {"description":"Button IDs eligible for their own shortcuts while hidden in the active scope.","type":"array","items":{"type":"string","minLength":1},"uniqueItems":true}
       },
       "x-ios-impact": "metadata-only"
     },

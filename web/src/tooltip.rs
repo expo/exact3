@@ -16,6 +16,10 @@ pub(crate) struct Policy {
     placement: Placement,
     viewport_inset: u16,
     show_shortcuts: bool,
+    focus_delay_ms: Option<u16>,
+    hover_delay_ms: Option<u16>,
+    pointer_center_max_width: u16,
+    follow_on_resize: bool,
 }
 
 impl Policy {
@@ -43,6 +47,21 @@ impl Policy {
         let source = select_template(include_str!("tooltip.js"), "chord", self.show_shortcuts);
         let source = select_template(&source, "keydown", self.dismiss_on_keydown);
         let source = select_template(&source, "below", matches!(self.placement, Placement::Below));
+        let source = select_template(&source, "follow", self.follow_on_resize);
+        let source = select_template(&source, "center", self.pointer_center_max_width > 0);
+        let source = source
+            .replace(
+                "/*focus*/180",
+                &self.focus_delay_ms.unwrap_or(180).to_string(),
+            )
+            .replace(
+                "/*hover*/380",
+                &self.hover_delay_ms.unwrap_or(380).to_string(),
+            )
+            .replace(
+                "/*centerWidth*/0",
+                &self.pointer_center_max_width.to_string(),
+            );
         page.html.push_str("<script>");
         page.html
             .push_str(&source.replace("/*inset*/0", &self.viewport_inset.to_string()));

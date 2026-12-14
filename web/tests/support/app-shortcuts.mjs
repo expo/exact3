@@ -6,7 +6,7 @@ export async function appShortcuts(build, visit, engine, dev) {
   const contract = readFileSync(new URL('../fixtures/shortcuts/app.contract', import.meta.url), 'utf8');
   const manifest = {
     name: 'Shortcuts', app: {id:'dev.exact.shortcuts',name:'Shortcuts'},
-    web_shortcuts: {in_editors:['Control+k','Meta+k'], repeat:['ArrowRight']},
+    web_shortcuts: {in_editors:['Control+k','Meta+k'], repeat:['ArrowRight','.',','], when_hidden:['next-frame','back-frame']},
   };
   const {result,out} = build('shortcuts-'+engine+'-'+dev, contract, dev, {'app.json': JSON.stringify(manifest)});
   expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
@@ -52,8 +52,26 @@ export async function appShortcuts(build, visit, engine, dev) {
     });
     expect(ignored).toEqual([false,true]);
     expect(await values()).toEqual([3,3,2]);
+    for (const chord of ['.', ',']) {
+      await page.keyboard.down(chord);
+      await page.keyboard.down(chord);
+      await page.keyboard.up(chord);
+    }
+    await page.keyboard.press('p');
+    expect(await values()).toEqual([3,3,6]);
+    await field.focus();
+    await page.keyboard.press('.');
+    expect(await values()).toEqual([3,3,6]);
+    await field.evaluate(n => n.blur());
+    await page.getByRole('button',{name:'Toggle toolbar'}).click();
+    await page.keyboard.press(',');
+    expect(await values()).toEqual([3,3,7]);
+    await page.keyboard.press('.');
+    expect(await values()).toEqual([3,4,7]);
+    await page.getByRole('button',{name:'Toggle toolbar'}).click();
     await page.getByRole('button',{name:'Dialog'}).click();
     await page.keyboard.press('Space');
-    expect(await values()).toEqual([3,4,2]);
+    await page.keyboard.press('.');
+    expect(await values()).toEqual([3,5,7]);
   });
 }

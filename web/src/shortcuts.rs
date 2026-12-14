@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Policy {
     in_editors: Vec<String>,
     repeat: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    when_hidden: Vec<String>,
 }
 
 pub(crate) fn read(manifest: &serde_json::Value, plan: &Plan) -> Result<Option<Policy>, String> {

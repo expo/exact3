@@ -31,16 +31,55 @@
     return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&
       anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);
   }
+  function restoreLimits(entry) {
+    for (const [property, previous, limit] of entry?.limits ?? []) {
+      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;
+    }
+    if (entry) entry.limits = undefined;
+  }
   function dismiss() {
     clearTimeout(timer);
     observer.disconnect();
     if (current?.tip.matches(':popover-open')) current.tip.hidePopover();
     /*chord{*/current?.tip.removeAttribute('data-tooltip-shortcut');/*}else{*//*}chord*/
-    for (const [property, previous, limit] of current?.limits ?? []) {
-      if (current.tip.style[property] === limit) current.tip.style[property] = previous;
-    }
+    restoreLimits(current);
+    /*follow{*/resizeObserver?.disconnect();/*}else{*//*}follow*/
     current = undefined;
   }
+  function position(entry) {
+    const {anchor, tip} = entry;
+    const rect = anchor.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const width = viewport?.width ?? document.documentElement.clientWidth;
+    const height = viewport?.height ?? document.documentElement.clientHeight;
+    const inset = Math.min(/*inset*/0, width / 2, height / 2);
+    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;
+    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;
+    let size = tip.getBoundingClientRect();
+    for (const [dimension, property, available] of [
+      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],
+    ]) {
+      if (size[dimension] <= available) continue;
+      const limit = available + 'px';
+      (entry.limits ??= []).push([property, tip.style[property], limit]);
+      tip.style[property] = limit;
+      size = tip.getBoundingClientRect();
+    }
+    const above = rect.top - size.height - 6, below = rect.bottom + 6;
+    const y = /*below{*/below + size.height <= bottom ? below : above/*}else{*/above >= top ? above : below/*}below*/;
+    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (/*center{*/rect.width <= /*centerWidth*/0 ? 0.5 : /*}else{*//*}center*/entry.fraction) * rect.width - size.width / 2)) + 'px';
+    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';
+  }
+  /*follow{*/let resizeObserver;
+  function follow() {
+    if (!current) return;
+    const {anchor, keyboard, tip} = current;
+    if (!valid(current) || !anchor.matches(keyboard ? ':focus-visible' : ':hover')) return dismiss();
+    if (tip.matches(':popover-open')) {
+      restoreLimits(current);
+      position(current);
+    }
+  }/*}else{*//*}follow*/
   function arm(event, keyboard) {
     const anchor = event.target.closest?.('[aria-controls],[aria-describedby]');
     if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;
@@ -50,38 +89,21 @@
     if (!tip || typeof tip.showPopover !== 'function') return;
     const rect = anchor.getBoundingClientRect();
     const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-    const entry = {anchor, tip, keyboard, dialog: anchor.closest('dialog')};
+    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};
     current = entry;
     timer = setTimeout(() => {
       if (!valid(entry)) return dismiss();
-      const rect = anchor.getBoundingClientRect();
       /*chord{*/if (anchor.getAttribute('aria-controls')?.split(/\s+/).includes(tip.id)) {
         const label = shortcutLabel(anchor);
         if (label) tip.setAttribute('data-tooltip-shortcut',label);
       }/*}else{*//*}chord*/
       tip.showPopover();
-      const viewport = window.visualViewport;
-      const width = viewport?.width ?? document.documentElement.clientWidth;
-      const height = viewport?.height ?? document.documentElement.clientHeight;
-      const inset = Math.min(/*inset*/0, width / 2, height / 2);
-      const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;
-      const right = left + width - 2 * inset, bottom = top + height - 2 * inset;
-      let size = tip.getBoundingClientRect();
-      for (const [dimension, property, available] of [
-        ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],
-      ]) {
-        if (size[dimension] <= available) continue;
-        const limit = available + 'px';
-        (entry.limits ??= []).push([property, tip.style[property], limit]);
-        tip.style[property] = limit;
-        size = tip.getBoundingClientRect();
-      }
-      const above = rect.top - size.height - 6, below = rect.bottom + 6;
-      const y = /*below{*/below + size.height <= bottom ? below : above/*}else{*/above >= top ? above : below/*}below*/;
-      tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + fraction * rect.width - size.width / 2)) + 'px';
-      tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';
+      position(entry);
+      /*follow{*/resizeObserver = new ResizeObserver(follow);
+      resizeObserver.observe(anchor);
+      if (anchor.parentElement) resizeObserver.observe(anchor.parentElement);/*}else{*//*}follow*/
       observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-controls','aria-describedby','id','open','popover','role','hidden']});
-    }, keyboard ? 180 : 380);
+    }, keyboard ? /*focus*/180 : /*hover*/380);
   }
   function leave(event, keyboard) {
     if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&
@@ -98,6 +120,8 @@
     if (current.tip.matches(':popover-open')) event.preventDefault();
     dismiss();/*}keydown*/
   }, true);
-  for (const type of ['blur', 'resize', 'pagehide']) window.addEventListener(type, dismiss);
+  for (const type of ['blur', 'pagehide']) window.addEventListener(type, dismiss);
+  window.addEventListener('resize', /*follow{*/follow/*}else{*/dismiss/*}follow*/);
+  /*follow{*/window.visualViewport?.addEventListener('resize', follow);/*}else{*//*}follow*/
   window.addEventListener('scroll', dismiss);
 }

@@ -9,7 +9,7 @@ import { fixtureReady } from './support/browser.mjs';
 import { once } from './support/differential.mjs';
 
 import { tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
-import { shortcutHints } from './support/shortcut-hints.mjs';
+import { followingHints, shortcutHints } from './support/shortcut-hints.mjs';
 import { componentPercent, functionIcons } from './support/component-values.mjs';
 import { appShortcuts } from './support/app-shortcuts.mjs';
 
@@ -568,6 +568,7 @@ for (const engine of ['chromium', 'firefox']) for (const dev of [false, true]) {
   }, 15000);
 }
 
+test('opt-in tooltips follow focused controls and center small pointer targets', () => followingHints(build, visit));
 test('a visual shortcut hint leaves focus and dialog Escape with the control', () => shortcutHints(build, visit));
 test('keyed tooltips wrap to the authored width and open only for live content', () =>
   visit(publish('keyed-tooltip-content', tooltipFixture(), false), tooltipContent));
