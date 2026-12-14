@@ -60,6 +60,15 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   }
   private static let placeholderVisitBit: UInt64 = 1 << 63
 
+  func makePrimaryNavigationController(outlet: UInt32) -> UINavigationController {
+    let nav = makeNavigationController(outlet: outlet)
+    nav.delegate = self
+    #if !BACK_GUARDS
+      nav.interactivePopGestureRecognizer?.isEnabled = false
+    #endif
+    return nav
+  }
+
   private func makeNavigationController(outlet: UInt32) -> UINavigationController {
     #if BACK_GUARDS && RESIDENT
       return usesBackGuards
@@ -129,6 +138,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     let groups = entryGroups()
     var stacks: [UInt32: [UIViewController]] = [:]
     for (outlet, group) in groups {
+      prepareTabStack(self, outlet, group)
       for entry in group {
         stacks[outlet, default: []].append(modalEntryController(entry))
       }
@@ -173,12 +183,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     for (outlet, stack) in stacks.sorted(by: {
       (snapshot.all.firstIndex(of: $0.key) ?? 0) < (snapshot.all.firstIndex(of: $1.key) ?? 0)
     }) {
-      let nav = navigation[outlet] ?? makeNavigationController(outlet: outlet)
+      let nav = navigation[outlet] ?? makePrimaryNavigationController(outlet: outlet)
       if navigation[outlet] == nil {
-        nav.delegate = self
-        #if !BACK_GUARDS
-          nav.interactivePopGestureRecognizer?.isEnabled = false
-        #endif
         var responder: UIResponder? = self
         while responder != nil && !(responder is UIViewController) { responder = responder?.next }
         if let owner = responder as? UIViewController { owner.addChild(nav) }
@@ -538,7 +544,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       controller.view = content
       #if NAV_CHROME
         // UIKit computes the initial safe area when the controller joins the stack
-        applyTitle(to: controller, node: entry.node, chrome: chrome(entry.node))
+        let bar = chrome(entry.node)
+        applyTitle(to: controller, node: entry.node, chrome: bar)
+        // UIKit takes both navigation items into the push transition
+        if let snapshot {
+          applyChromeBarItems(controller, routeNode: entry.node, chrome: bar, in: snapshot)
+        }
       #endif
       controllers[entry.visit] = controller
       return controller
@@ -850,6 +861,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     runPosted()
   }
 }
+@inline(__always)
+private func prepareTabStack<T: UIView>(_: T, _: UInt32, _: [ExactSceneEntry]) {}
 @inline(__always)
 private func tabBarOwnsOutletHook<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always)

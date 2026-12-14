@@ -147,7 +147,7 @@ extension SessionView {
       item.accessibilityIdentifier = next
     }
   }
-  private func applyChromeBarItems(
+  func applyChromeBarItems(
     _ controller: UIViewController, routeNode: UInt32, chrome: ExactSceneChrome?, in s: Snapshot
   ) {
     let cache = ChromeBarCache.ensure(on: self)
@@ -252,7 +252,7 @@ extension SessionView {
       let scroll = r.flatMap {
         $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
       }
-      c.setContentScrollView(scroll, for: .top)
+      c.setContentScrollView(scroll ?? nativeRootScrollView(self, views[entry.node]), for: .top)
       let edge = r?.mode == 2 ? UINavigationBarAppearance() : nil
       edge?.configureWithTransparentBackground()
       c.navigationItem.scrollEdgeAppearance = edge
@@ -308,3 +308,5 @@ extension SessionView {
 private func tabBarContentRectHook<T: UIView>(_: T) -> CGRect? { nil }
 @inline(__always)
 private func scheduleModalBoundsSyncHook<T: UIView>(_: T) {}
+
+@MainActor private func nativeRootScrollView<T: UIView>(_: T, _: UIView?) -> UIScrollView? { nil }

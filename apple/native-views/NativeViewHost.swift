@@ -547,3 +547,15 @@ extension SessionView {
     NativeViewHost.detach(from: self)
   }
 }
+
+// A native list directly under the route is the screen's scroll view.
+// Leave ambiguous layouts to the explicit navigationScroll binding.
+@MainActor func nativeRootScrollView(_ session: SessionView, _ root: UIView?) -> UIScrollView? {
+  var candidate: UIScrollView?
+  for case let container as SceneNativeViewContainer in root?.subviews ?? [] {
+    guard let scroll = container.instance?.view as? UIScrollView else { continue }
+    if candidate != nil { return nil }
+    candidate = scroll
+  }
+  return candidate
+}

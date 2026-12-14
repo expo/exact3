@@ -15,8 +15,8 @@ private final class TabBarHostAssocKey {
 ///   right-edge floating vertical tab rail adaptation on unfolded iPhone Duo, and hosts dynamic
 ///   interactive Contract views inside `UITabBarController.bottomAccessory` (`UITabAccessory`).
 /// - On iOS 16–17: uses `UITabBarController.viewControllers` with `UITabBarItem`s.
-/// - Let UIKit select an enabled tab in the touch transaction. The authored press
-///   publishes the destination, and syncTabs writes only a different selection.
+/// - UIKit selects realized tabs in the touch transaction. A lazy tab becomes
+///   selectable when the authored press first supplies its navigation stack.
 /// - Mirrors `testId` onto `UITab.accessibilityIdentifier` / `UITabBarItem.accessibilityIdentifier`
 ///   and exposes the visible `tabBar` in `SessionView.rootAccessibility` (`app.tabBars.buttons[id]`).
 @MainActor
@@ -313,7 +313,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     guard let idx = tabBarController.tabs.firstIndex(where: { $0 === tab }),
       idx < currentItems.count
     else { return false }
-    return dispatchTabPress(currentItems[idx])
+    return dispatchTabPress(at: idx)
   }
 
   func tabBarController(
@@ -323,17 +323,24 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     guard let idx = slotControllers.firstIndex(where: { $0 === viewController }),
       idx < currentItems.count
     else { return false }
-    return dispatchTabPress(currentItems[idx])
+    return dispatchTabPress(at: idx)
   }
 
   // MARK: - Private helpers
 
-  private func dispatchTabPress(_ item: ItemSpec) -> Bool {
+  private func dispatchTabPress(at index: Int) -> Bool {
+    let item = currentItems[index]
     guard !item.disabled, let session = sessionView, let snapshot = session.snapshot,
       let node = snapshot.node(item.node)
     else { return false }
     session.dispatchPress(node.node, generation: node.generation, snapshot: snapshot)
-    return true
+    // A lazy panel has no controller until the first route arrives. Select it
+    // with that revision, so UIKit never transitions to an empty destination.
+    #if NAVIGATION && NATIVE_HINTS
+      return !slotControllers[index].children.isEmpty
+    #else
+      return true
+    #endif
   }
 
   private func findTabBar(in snapshot: Snapshot) -> ExactSceneTabBar? {
@@ -599,6 +606,35 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     }
     return slotControllers.first
   }
+
+  #if NAVIGATION && NATIVE_HINTS
+    // Keep each realized stack in its UIKit tab. Only the selected stack projects
+    // the outlet, so a tab change never removes the outgoing hierarchy.
+    func prepareStack(_ outlet: UInt32, entries: [ExactSceneEntry]) {
+      guard outlet == outletNode, let session = sessionView, let scene = session.snapshot,
+        let bar: ExactSceneTabBar = scene.row(barNode, .tabbar), bar.outlet == outlet,
+        Int(bar.item_count) == slotControllers.count,
+        slotControllers.indices.contains(Int(bar.selected_index)),
+        session.splitColumnCount(outlet) <= 1,
+        entries.allSatisfy({ $0.presented_stack != 0 && $0.column == 0 })
+      else { return }
+      let slot = slotControllers[Int(bar.selected_index)]
+      if adoptedNav?.parent === slot { return }
+      let nav: UINavigationController
+      if let existing = slot.children.first as? UINavigationController {
+        nav = existing
+      } else {
+        nav = session.makePrimaryNavigationController(outlet: outlet)
+        slot.addChild(nav)
+        nav.view.frame = slot.view.bounds
+        nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        slot.view.addSubview(nav.view)
+        nav.didMove(toParent: slot)
+      }
+      adoptedNav = nav
+      session.navigation[outletNode] = nav
+    }
+  #endif
 
   private func adoptOutletNav(outlet: UInt32, tbc: UITabBarController, on session: SessionView) {
     #if NAVIGATION
@@ -881,3 +917,11 @@ extension SessionView {
     TabBarHost.detach(from: self)
   }
 }
+
+#if NAVIGATION && NATIVE_HINTS
+  @MainActor func prepareTabStack(
+    _ session: SessionView, _ outlet: UInt32, _ entries: [ExactSceneEntry]
+  ) {
+    TabBarHost.attached(to: session)?.prepareStack(outlet, entries: entries)
+  }
+#endif
