@@ -70,13 +70,25 @@ pub(super) fn host_runtime(
     runtime.push_str(include_str!("host-edit.js"));
     runtime.push_str(include_str!("host-dev.js"));
     runtime.push_str(selection);
-    runtime.push_str(include_str!("host-dev-style.js"));
+    let components = !plan.component_uses.is_empty();
+    let callers = |template| {
+        crate::routes::select_template(
+            template,
+            "mounted-caller",
+            components && census.session_selection,
+        )
+    };
+    runtime.push_str(&callers(include_str!("host-dev-style.js")));
     runtime.push_str(if census.session_selection {
         "  mounted:(sites,elements=[...r.querySelectorAll('[data-site]')])=>elements."
     } else {
         "  mounted:sites=>[...r.querySelectorAll('[data-site]')]."
     });
-    runtime.push_str(include_str!("host-dev-mount.js"));
+    runtime.push_str(&crate::routes::select_template(
+        include_str!("host-dev-mount.js"),
+        "component-frames",
+        components,
+    ));
     runtime.push_str(&host_reply(include_str!("host-dev-end.js"), reply_cause)?);
     if census.session_selection {
         runtime.push_str(include_str!("host-dev-selection.js"));
@@ -124,7 +136,7 @@ pub(super) fn host_runtime(
         .as_ref()
         .is_some_and(|paint| paint.install_ranges)
     {
-        runtime.push_str(include_str!("host-edit-ranges.js"));
+        runtime.push_str(&callers(include_str!("host-edit-ranges.js")));
         if census.editable_button_layout {
             runtime.push_str(include_str!("host-edit-layout.js"));
         }

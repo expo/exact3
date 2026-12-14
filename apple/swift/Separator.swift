@@ -29,8 +29,8 @@ private final class SeparatorAdjustment {
       !view.isHidden, view.isAccessibilityElement,
       node.flags & (SceneFlag.fieldKey | SceneFlag.focusable | SceneFlag.disabled)
         == (SceneFlag.fieldKey | SceneFlag.focusable),
-      session.accessState(id) & (SceneState.valued | SceneState.hidden | SceneState.displayNone)
-        == SceneState.valued,
+      session.accessState(id) & SceneState.valued != 0,
+      !session.accessPathHidden(id, in: snap, covered: coveredSearchRoots(session)),
       let target = snap.nativeTarget(id)
     else { return }
     let vertical = session.accessState(id) & SceneState.vertical != 0

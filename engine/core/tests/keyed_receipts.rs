@@ -1,5 +1,80 @@
 use exact_core::{order_tree::CountedOrderTree, SlotId};
 
+#[cfg(debug_assertions)]
+#[test]
+fn order_walk_stops_at_the_logical_and_rendered_limits() {
+    use exact_core::CoreFault;
+    let mut tree = CountedOrderTree::default();
+    for n in [0, 1, 32, 33, 528] {
+        for i in tree.len()..n {
+            tree.insert_at(i, SlotId::initial(i), i % 3).unwrap();
+        }
+        let before = tree.counters().tree_steps;
+        assert_eq!(tree.select_logical(n), Err(CoreFault::OutOfBounds));
+        assert_eq!(
+            tree.select_rendered(tree.rendered_len()),
+            Err(CoreFault::OutOfBounds)
+        );
+        assert_eq!(tree.counters().tree_steps, before, "length {n}");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn order_walk_selects_the_row_from_the_leaf_it_reached() {
+    let mut tree = CountedOrderTree::default();
+    for n in [6, 33, 528] {
+        for i in tree.len()..n {
+            tree.insert_at(i, SlotId::initial(i), i % 3).unwrap();
+        }
+        let id = SlotId::initial(5);
+        let start = tree.counters().tree_steps;
+        let index = tree.rank_rendered(id).unwrap();
+        let depth = tree.counters().tree_steps - start;
+        let before = tree.counters().tree_steps;
+        assert_eq!(tree.select_rendered(index + 1), Ok((id, 1)));
+        assert_eq!(tree.select_logical(5), Ok(id));
+        assert_eq!(tree.counters().tree_steps - before, 2 * depth);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn order_walk_inserts_directly_in_a_single_leaf() {
+    let mut tree = CountedOrderTree::default();
+    let mut widths = Vec::new();
+    for i in 0..32 {
+        let at = (i * 11) % (i + 1);
+        let expected = widths[..at as usize].iter().sum();
+        let before = tree.counters().tree_steps;
+        assert_eq!(tree.insert_at(at, SlotId::initial(i), i % 4), Ok(expected));
+        assert_eq!(tree.counters().tree_steps, before, "length {i}");
+        widths.insert(at as usize, i % 4);
+    }
+}
+
+#[test]
+fn order_walk_checks_the_slot_and_width_before_editing_a_leaf() {
+    use exact_core::CoreFault::{IntegerOverflow, OutOfBounds, StaleBase};
+    let mut tree = CountedOrderTree::default();
+    let id = SlotId::initial(5);
+    let stale = SlotId {
+        generation: 1,
+        ..id
+    };
+    let marker = SlotId::initial(7);
+    assert_eq!(tree.insert_at(0, id, u32::MAX), Ok(0));
+    assert_eq!(tree.insert_at(2, stale, 1), Err(StaleBase));
+    assert_eq!(tree.insert_at(2, marker, 1), Err(IntegerOverflow));
+    assert_eq!(tree.insert_at(2, marker, 0), Err(OutOfBounds));
+    assert_eq!(tree.remove(stale), Err(StaleBase));
+    assert_eq!(tree.insert_at(0, marker, 0), Ok(0));
+    assert_eq!(tree.select_rendered(u32::MAX - 1), Ok((id, u32::MAX - 1)));
+    assert_eq!(tree.remove(id), Ok((0, u32::MAX)));
+    assert_eq!(tree.rendered_len(), 0);
+    assert_eq!(tree.select_logical(0), Ok(marker));
+}
+
 #[test]
 fn rendered_rank_counts_contributions() {
     let mut tree = CountedOrderTree::default();

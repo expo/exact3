@@ -37,7 +37,7 @@
     if(hostStamp===null&&!hostAdoptionAgrees)throw Error('The server children differ from the development rows; open the page first');
     const node=this.node(id),entry=node&&hostSites[node.dataset.site];
     if(!entry)throw Error('No rendered development site for '+id+'; inspect a mounted test id');
-    return {file:entry.file,site:entry.site};
+    return /*mounted-caller{*/hostMountedSite(entry,this.mounted([+node.dataset.site],[node])[0].use_id)/*}else{*/{file:entry.file,site:entry.site}/*}mounted-caller*/;
   },
   // Lookup returns emitter row keys in lexical order, without duplicate-key ordinals.
   // Scoped identities carry all enclosing [region, key] frames; legacy rows carry one.

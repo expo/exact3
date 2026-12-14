@@ -362,7 +362,6 @@ where
         if declaration == exact_core_plan::lists::VIEW {
             return None;
         }
-        let orig_declaration = declaration;
         let use_id = use_id_for(session.core(), id);
         #[cfg(debug_assertions)]
         if !self.plan().component_uses.is_empty() {
@@ -375,7 +374,7 @@ where
             .map(|snap| snap.node_tokens(node))
             .unwrap_or_default();
         let dev = self.inspect.dev.as_mut()?;
-        let source = dev.at_node(orig_declaration)?;
+        let source = dev.at_node(declaration)?;
         let instance = use_id.and_then(|u| {
             let (path, range) = dev.locations.uses.as_ref()?.get(ComponentUsesId(u))?;
             let path = path.to_path_buf();
@@ -395,6 +394,7 @@ where
             .as_ref()
             .and_then(|_| dev.locations.table.contract_revision().map(str::to_owned));
         Some(Site {
+            declaration: Some(declaration),
             source,
             tokens,
             contract_revision,

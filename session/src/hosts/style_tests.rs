@@ -395,6 +395,7 @@ impl StagedSelection {
         let sources = crate::authored::Sources::read(self.source.parent().unwrap()).unwrap();
         let file = "app.contract".to_string();
         let site = exact_engine_api::Site {
+            declaration: None,
             source: exact_engine_api::Source {
                 file: 0,
                 start: text.find("column ").unwrap() as u32,
@@ -978,6 +979,7 @@ impl SharedInstance {
             .map(|(id, (call, _))| (id, call))
             .expect("the second Badge use");
         let site = exact_engine_api::Site {
+            declaration: None,
             source: body,
             tokens: vec![],
             contract_revision: None,

@@ -298,6 +298,9 @@ pub enum Answered {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
+    /// Mounted plan node ordinal. Expanded copies can share one source extent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<u32>,
     pub source: Source,
     pub tokens: Vec<(String, String)>,
     /// The Contract files captured by the mounted development table.

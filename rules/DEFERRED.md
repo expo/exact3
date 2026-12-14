@@ -114,6 +114,10 @@ Without one of the two, a reviewer refuses the change.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-13)
 
+- **Runtime-directed Vulkan creation and borrowed presentation** (owner waiver,
+  LLP 1187.003). Each operation is a separate opt-in for the external OpenXR
+  host. Exact owns the device and queue, and the host owns the presentation images.
+
 - **UIKit press haptics and foreground blur** (owner waiver, LLP 1172.012).
   The diary port may request feedback at touch-down and blur the contents of a
   view. Ship press haptics first. Each capability is selected by the app.

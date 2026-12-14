@@ -1425,7 +1425,7 @@ mod tests {
         .unwrap();
         let plan = Plan::new(&compiled);
         assert_eq!(windows(&plan).len(), 1);
-        let qualified = |instances| crate::resource::repeat_keys_qualified(&plan, instances);
+        let qualified = |instances| crate::resource::repeat_keys_qualified(&plan, instances, false);
         assert!(qualified(true));
         assert!(!qualified(false));
         assert_eq!(kept_ports(&plan, qualified(true)), Some((true, false)));

@@ -123,14 +123,15 @@ pub enum Placed<V> {
     Update { id: SlotId, node: Node<V> },
 }
 fn take_fields<V>(node: &mut Node<V>, text: fn(&V) -> &str) -> Vec<Scalar> {
-    let mut row = Row {
+    Row {
         key: core::mem::take(&mut node.row.key),
         text: node.row.text.take(),
         test_id: node.row.test_id.take(),
     }
-    .fields(text);
-    row.extend([Scalar::U32(node.declaration), Scalar::U32(node.kind as u32)]);
-    row
+    .fields(
+        text,
+        [Scalar::U32(node.declaration), Scalar::U32(node.kind as u32)],
+    )
 }
 fn scalars<V>(mut node: Node<V>, text: fn(&V) -> &str) -> (Vec<Scalar>, Fields<V>, Vec<Node<V>>) {
     (take_fields(&mut node, text), node.fields, node.children)

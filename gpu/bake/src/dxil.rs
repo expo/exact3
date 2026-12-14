@@ -246,6 +246,9 @@ fn translate(shader: &Shader, index: usize) -> Result<(String, String), String> 
     let options = options(&shader.module)?;
     let pipeline = hlsl::PipelineOptions {
         entry_point: Some((entry.stage, entry.name.clone())),
+        // A baked entry is reused across sample counts. Preserve the pixel-center
+        // position when a multisampled pipeline uses conservative depth.
+        multisampled: true,
     };
     let mut text = String::new();
     let reflection = hlsl::Writer::new(&mut text, &options, &pipeline)
@@ -328,6 +331,16 @@ pub fn translate_dxil(wgsl: &str) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn baked_fragment_depth_preserves_pixel_center_at_any_sample_count() {
+        let source = "@fragment @early_depth_test(greater_equal)
+            fn depth(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 { return p.z; }";
+        let text = translate_dxil(source).unwrap().pop().unwrap();
+        assert!(text.contains("SV_Depth"), "{text}");
+        assert!(!text.contains("SV_DepthGreaterEqual"), "{text}");
+        assert!(!text.contains("centroid"), "{text}");
+    }
 
     const SAMPLED: &str = "@group(1) @binding(3) var t: texture_2d<f32>;
         @group(1) @binding(5) var s: sampler;

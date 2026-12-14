@@ -2,12 +2,12 @@
 # expect: Err(Refused(Fault(AllocationRefused)))
 --- a/engine/core/src/keyed.rs
 +++ b/engine/core/src/keyed.rs
-@@ -287,7 +287,7 @@
+@@ -313,7 +313,7 @@
              return Err(CoreFault::TypeMismatch);
          };
          match self.binding.render_with_position {
--            Some(render) => render(title, count, position),
-+            Some(render) => Ok(render(title, count, position).unwrap_or_default()),
-             None => crate::scene_delta::owned_text(title),
+-            Some(render) => render(title, count, position).map(Cow::Owned),
++            Some(render) => Ok(Cow::Owned(render(title, count, position).unwrap_or_default())),
+             None => Ok(Cow::Borrowed(title)),
          }
      }

@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn row_storage_reserves_the_declared_fields_together() {
+    let node = Node {
+        row: Row {
+            key: String::from("a"),
+            text: Some(String::from("body")),
+            test_id: None,
+        },
+        declaration: 17,
+        kind: LayoutKind::Text,
+        fields: Vec::new(),
+        children: Vec::new(),
+    };
+    let (fields, _, _) = scalars(node.clone(), String::as_str);
+    assert_eq!(matches_row(&fields, &node, String::as_str), Some(true));
+    assert_eq!(fields.capacity(), 7);
+}
+
+#[test]
 fn borrowed_comparison_rejects_each_changed_child_scalar() {
     let node = Node {
         row: Row {

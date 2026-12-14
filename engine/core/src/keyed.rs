@@ -16,7 +16,7 @@ use crate::{
     style_ir::StyleSite,
     CoreFault, CoreSession, SlotId, Turn,
 };
-use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use alloc::{borrow::Cow, rc::Rc, string::String, vec, vec::Vec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scalar {
@@ -303,13 +303,25 @@ impl KeyedCollection {
         }
         Ok(())
     }
-    fn label(&self, fields: &[Scalar], position: u32, count: i64) -> Result<String, CoreFault> {
+    fn label<'a>(
+        &self,
+        fields: &'a [Scalar],
+        position: u32,
+        count: i64,
+    ) -> Result<Cow<'a, str>, CoreFault> {
         let Scalar::Utf8(title) = &fields[self.binding.text_field as usize] else {
             return Err(CoreFault::TypeMismatch);
         };
         match self.binding.render_with_position {
-            Some(render) => render(title, count, position),
-            None => crate::scene_delta::owned_text(title),
+            Some(render) => render(title, count, position).map(Cow::Owned),
+            None => Ok(Cow::Borrowed(title)),
+        }
+    }
+    // A label read from a held row must survive the following collection edit.
+    fn held_label(&self, row: &KeyedRow, position: u32, count: i64) -> Result<String, CoreFault> {
+        match self.label(row.fields(), position, count)? {
+            Cow::Owned(text) => Ok(text),
+            Cow::Borrowed(text) => crate::scene_delta::owned_text(text),
         }
     }
     fn add_key(&mut self, key: &Scalar) -> Result<(), CoreFault> {
@@ -441,7 +453,7 @@ impl Turn<'_> {
         let text = self.stage(|s| {
             let c = s.keyed.get(parent).ok_or(CoreFault::StaleBase)?;
             let row = c.row(id).ok_or(CoreFault::StaleBase)?;
-            let text = c.label(row.fields(), row.position, count)?;
+            let text = c.held_label(row, row.position, count)?;
             s.scratch.journal.before_keyed(&s.keyed)?;
             s.keyed
                 .edit(parent)
@@ -597,9 +609,10 @@ impl Turn<'_> {
                 KeyedEdit::Delete(id) => {
                     let key =
                         c.row(id).ok_or(CoreFault::StaleBase)?.fields[c.schema.key_field].clone();
-                    let at = c.order.rank_logical(id)?;
                     let c = self.session.keyed.edit(p);
-                    c.order.remove_in_turn(id)?;
+                    // Each collection entry contributes one row. Only the parent's
+                    // mixed child order can include zero-width markers.
+                    let (at, _) = c.order.remove_in_turn(id)?;
                     c.drop_key(&key);
                     c.rows.remove(id.bits());
                     #[cfg(debug_assertions)]
@@ -645,7 +658,7 @@ impl Turn<'_> {
                     let c = self.session.keyed.edit(p);
                     let id = c.order.select_logical(pos)?;
                     let row = c.row(id).unwrap();
-                    let text = c.label(row.fields(), pos, row.local_count)?;
+                    let text = c.held_label(row, pos, row.local_count)?;
                     c.rows.get_mut(id.bits()).unwrap().position = pos;
                     #[cfg(debug_assertions)]
                     {

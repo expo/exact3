@@ -323,8 +323,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "        view.accessibilityElementsHidden =\n          (inert() ?? snapshot.inert(id)) || state & SceneState.hidden != 0\n      #endif\n",
-      "replace": "        view.accessibilityElementsHidden =\n          (inert() ?? snapshot.inert(id))\n          || (state & SceneState.hidden != 0 && !seeded(\"hidden-reachable\"))\n      #endif\n"
+      "find": "        view.accessibilityElementsHidden =\n          (inert() ?? snapshot.inert(id)) || hidesAccess(state)\n      #endif\n",
+      "replace": "        view.accessibilityElementsHidden =\n          (inert() ?? snapshot.inert(id))\n          || (hidesAccess(state) && !seeded(\"hidden-reachable\"))\n      #endif\n"
     },
     {
       "file": "Accessibility.swift",
@@ -332,8 +332,8 @@
         "dialog-behind-reachable"
       ],
       "infrastructure": false,
-      "find": "      guard let snapshot = snapshot else { return [] }\n      var modal: Any?\n      func modalScoped(_ elements: [Any]) -> [Any] {\n        guard\n          let top = elements.last(where: { ($0 as? NSObject)?.accessibilityViewIsModal == true })\n",
-      "replace": "      guard let snapshot = snapshot else { return [] }\n      let scoped = !seeded(\"dialog-behind-reachable\")\n      var modal: Any?\n      func modalScoped(_ elements: [Any]) -> [Any] {\n        guard scoped,\n          let top = elements.last(where: { ($0 as? NSObject)?.accessibilityViewIsModal == true })\n"
+      "find": "      var modal: Any?\n      func modalScoped(_ elements: [Any]) -> [Any] {\n        guard\n          let top = elements.last(where: { ($0 as? NSObject)?.accessibilityViewIsModal == true })\n",
+      "replace": "      let scoped = !seeded(\"dialog-behind-reachable\")\n      var modal: Any?\n      func modalScoped(_ elements: [Any]) -> [Any] {\n        guard scoped,\n          let top = elements.last(where: { ($0 as? NSObject)?.accessibilityViewIsModal == true })\n"
     },
     {
       "file": "Accessibility.swift",
@@ -420,8 +420,8 @@
         "status-ignores-exposure"
       ],
       "infrastructure": false,
-      "find": "          guard role == .status || role == .alert, accessExposed(id, in: scene),\n            accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n          else { return nil }\n          var parent = scene.parent(id)\n          while parent >= 0 {\n            let ancestor = UInt32(parent)\n            guard !accessHidden(ancestor), !scene.role(ancestor).control else { return nil }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor) {\n                guard let controller = dialogues.controllers[ancestor],\n                  !(controller is UIAlertController),\n                  controller.presentingViewController != nil, !controller.isBeingDismissed,\n                  controller.viewIfLoaded?.window != nil\n                else { return nil }\n              }\n            #endif\n            parent = scene.parent(ancestor)\n          }\n",
-      "replace": "          guard role == .status || role == .alert,\n            accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n          else { return nil }\n          if !seeded(\"status-ignores-exposure\") {\n            guard accessExposed(id, in: scene) else { return nil }\n            var parent = scene.parent(id)\n            while parent >= 0 {\n              let ancestor = UInt32(parent)\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).control\n              else { return nil }\n              #if ALERTS\n                if nativeDialogOwnsAccessibility(ancestor)\n                  && !seeded(\"announces-closed-dialog-status\")\n                {\n                  guard let controller = dialogues.controllers[ancestor],\n                    !(controller is UIAlertController),\n                    controller.presentingViewController != nil, !controller.isBeingDismissed,\n                    controller.viewIfLoaded?.window != nil\n                  else { return nil }\n                }\n              #endif\n              parent = scene.parent(ancestor)\n            }\n          }\n"
+      "find": "          guard role == .status || role == .alert, accessExposed(id, in: scene),\n            accessState(id) & SceneState.liveOff == 0\n          else { return nil }\n          var parent = scene.parent(id)\n          while parent >= 0 {\n            let ancestor = UInt32(parent)\n            guard covered?.contains(ancestor) != true else { return nil }\n            guard !accessHidden(ancestor), !scene.role(ancestor).control else { return nil }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor) {\n                guard let controller = dialogues.controllers[ancestor],\n                  !(controller is UIAlertController),\n                  controller.presentingViewController != nil, !controller.isBeingDismissed,\n                  controller.viewIfLoaded?.window != nil\n                else { return nil }\n              }\n            #endif\n            parent = scene.parent(ancestor)\n          }\n",
+      "replace": "          guard role == .status || role == .alert,\n            accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n          else { return nil }\n          if !seeded(\"status-ignores-exposure\") {\n            guard accessExposed(id, in: scene) else { return nil }\n            var parent = scene.parent(id)\n            while parent >= 0 {\n              let ancestor = UInt32(parent)\n              guard covered?.contains(ancestor) != true else { return nil }\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).control\n              else { return nil }\n              #if ALERTS\n                if nativeDialogOwnsAccessibility(ancestor)\n                  && !seeded(\"announces-closed-dialog-status\")\n                {\n                  guard let controller = dialogues.controllers[ancestor],\n                    !(controller is UIAlertController),\n                    controller.presentingViewController != nil, !controller.isBeingDismissed,\n                    controller.viewIfLoaded?.window != nil\n                  else { return nil }\n                }\n              #endif\n              parent = scene.parent(ancestor)\n            }\n          }\n"
     },
     {
       "file": "Accessibility.swift",
@@ -452,8 +452,8 @@
       "file": "Accessibility.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "            guard let (generation, text) = status(id), !text.isEmpty,\n              prior[id]?.0 != generation || prior[id]?.1 != text\n            else { return nil }\n",
-      "replace": "            guard let (generation, text) = status(id), !text.isEmpty,\n              repeatStatus || prior[id]?.0 != generation || prior[id]?.1 != text\n            else { return nil }\n"
+      "find": "            guard let (generation, text) = status(id, currentCover), !text.isEmpty,\n              prior[id]?.0 != generation || prior[id]?.1 != text\n            else { return nil }\n",
+      "replace": "            guard let (generation, text) = status(id, currentCover), !text.isEmpty,\n              repeatStatus || prior[id]?.0 != generation || prior[id]?.1 != text\n            else { return nil }\n"
     },
     {
       "file": "Accessibility.swift",

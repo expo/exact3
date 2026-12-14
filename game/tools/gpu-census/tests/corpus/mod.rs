@@ -202,8 +202,7 @@ pub fn join(set: &BTreeSet<String>) -> String {
 }
 pub fn collect() -> Census {
     axes::check(axes::read).unwrap();
-    let mut census = Census::default();
-    games::fixtures(&mut census);
+    let census = games::fixtures();
     assert!(census.0.values().all(|m| !m.variants.is_empty()));
     census
 }

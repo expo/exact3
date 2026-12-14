@@ -136,7 +136,10 @@ pub(crate) fn children(
     view(plan, parent, arm, census, false)
 }
 
-pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool) -> bool {
+pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
+    if session_selection && !plan.component_uses.is_empty() {
+        return true;
+    }
     let joined = crate::routes::joined(plan);
     if joined && !crate::expr::indexed(plan) {
         instances
@@ -162,7 +165,7 @@ pub(crate) fn view(
     scope.guarded_resource = !scope.turns && crate::expr::dataset::guarded_dataset_resources(plan);
     scope.flat = plan.facts.flat_view.get();
     scope.instances = scope.flat && instances;
-    scope.qualified_keys = repeat_keys_qualified(plan, instances);
+    scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
     let split = crate::routes::split::active(plan, census);
     nested(plan, parent, arm, census, &scope, split)
 }

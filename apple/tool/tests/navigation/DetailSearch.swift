@@ -51,6 +51,10 @@ func exact_session_update_owner(
 ) -> Int32 { 0 }
 
 final class SessionView: UIView {
+  var editable = true
+  var fieldValues = [UInt32: String]()
+  var edits = [String]()
+  var cancellations = 0
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
   let owner = UIViewController()
@@ -73,9 +77,117 @@ final class Search: UISearchController {
   }
 }
 
+typealias ExactSceneNode = ExactContentOwnerId
+enum SceneKind: UInt32 { case field = 5 }
+enum SceneFlag { static let disabled: UInt32 = 1, editable: UInt32 = 2 }
+enum SceneTable: UInt32 { case chrome, chromeitem }
+extension ExactContentOwnerId {
+  var flags: UInt32 { SceneFlag.editable }
+  var kind: UInt32 { SceneKind.field.rawValue }
+}
+extension ExactSceneChrome { var bar: UInt32 { 0 } }
+extension ExactSceneChromeItem { var header: UInt32 { 11 } }
+extension Snapshot {
+  func name(_ id: UInt32) -> String { "Search" }
+  func nativeTarget(_ id: UInt32) -> UInt32? { id }
+  func subtree(_ ids: [UInt32]) -> [UInt32] { [12] }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
+}
+struct Revision {
+  struct Removal { let table: UInt32 }
+  var header: (whole: UInt32, unused: UInt32) = (1, 0)
+  var removals: [Removal] = []
+  var chrome_items: [Int] = []
+  var chrome: [Int] = []
+}
+struct ExactSceneNativeDecision {
+  var request: UInt64 = 0
+  var node: UInt32 = 0
+  var generation: UInt32 = 0
+  var allowed: UInt32 = 0
+}
+enum Input { case requestclose }
+func exact_session_native_decision(
+  _ ptr: UnsafeMutableRawPointer, _ answer: inout ExactSceneNativeDecision
+) -> Bool { false }
+
+extension SessionView: UITextFieldDelegate {
+  func remove(_ id: UInt32) { views.removeValue(forKey: id) }
+  func testIdentifier(_ id: UInt32) -> String { "search" }
+  func textInputPermitsEdit(_ input: UITextField, continuingComposition: Bool = false) -> Bool {
+    editable
+  }
+  func fieldFace(_ id: UInt32) {}
+  func textInputDidBegin(_ input: UITextField) {}
+  func textInputDidEnd(_ input: UITextField) {}
+  func textFieldDidChangeSelection(_ field: UITextField) {}
+  func edit(_ field: UITextField) {
+    edits.append(field.text ?? "")
+    fieldValues[UInt32(field.tag)] = field.text
+  }
+  func nativeInput(_ id: UInt32, _ input: Input, request: UInt64) -> Bool {
+    cancellations += 1
+    return true
+  }
+}
+
+@MainActor
+func checkSearchClear() {
+  let host = SessionView()
+  let scene = Snapshot()
+  host.snapshot = scene
+  let source = UIViewController()
+  host.controllers[1] = source
+  host.navigation[1] = UINavigationController(rootViewController: source)
+  var touched = Set<UInt32>()
+  var gates = Set<UInt32>()
+  var geometry = [UInt32]()
+  prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+  let controller = source.navigationItem.searchController!
+  let bar = controller.searchBar
+  let field = bar.searchTextField
+  let events = bar.delegate!
+  func enter(_ word: String) {
+    field.text = word
+    events.searchBar?(bar, textDidChange: word)
+  }
+  func dismiss() {
+    events.searchBarCancelButtonClicked?(bar)
+    enter("")
+    controller.delegate?.didDismissSearchController?(controller)
+  }
+  host.editable = false
+  precondition(field.delegate?.textFieldShouldClear?(field) == false)
+  host.editable = true
+  enter("e")
+  // The sidebar clear button asks for a clear, then cancels presentation
+  // before the bar reports its empty value. A separate Cancel skips the ask.
+  precondition(field.delegate?.textFieldShouldClear?(field) != false)
+  dismiss()
+  precondition(
+    host.edits == ["e", ""] && host.cancellations == 0 && field.text == "",
+    "the sidebar clear button became a cancellable close")
+  enter("a")
+  dismiss()
+  precondition(
+    host.cancellations == 1 && field.text == "a" && host.edits.last == "a",
+    "a separate Cancel lost the retained query")
+  precondition(field.delegate?.textFieldShouldClear?(field) != false)
+  enter("")
+  enter("next")
+  dismiss()
+  precondition(host.cancellations == 2 && field.text == "next", "an old clear swallowed Cancel")
+  let forwarder = field.delegate!
+  scene.generation += 1
+  prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+  precondition(field.delegate !== forwarder && host.views[12] !== field)
+  precondition(forwarder.textFieldShouldClear?(field) == false, "retired field accepted Clear")
+}
+
 @main
 enum Probe {
   @MainActor static func main() {
+    checkSearchClear()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
     let scene = Snapshot()
     host.snapshot = scene
@@ -94,8 +206,10 @@ enum Probe {
     scene.entries.append(detail)
     bind()
     precondition(resultParent(host, 20)?.isHidden == true)
+    precondition(coveredSearchRoots(host) == [20], "hidden results leaked through a detail")
     scene.target = 21
     bind()
+    precondition(coveredSearchRoots(host) == [21], "replacement leaked through a detail")
     precondition(resultParent(host, 21)?.isHidden == true, "replacement covered a push")
     scene.generation += 1
     precondition(replacedSearchRoot(host, scene))
@@ -115,6 +229,7 @@ enum Probe {
     bind()
     revealSearchResults(host, search.searchBar)
     precondition(resultParent(host, 21)?.isHidden == false, "editing did not reveal results")
+    precondition(coveredSearchRoots(host) == [40], "the detail leaked through results")
     let sidebar = UIView(frame: source.view.bounds)
     sidebar.layer.zPosition = 3
     source.view.addSubview(sidebar)
@@ -122,6 +237,7 @@ enum Probe {
     host.layoutEntries()
     let results = resultParent(host, 21)!
     precondition(results.superview === source.view && !results.isHidden)
+    precondition(coveredSearchRoots(host)?.isEmpty == true, "compact results hid their own route")
     precondition(results.layer.zPosition >= sidebar.layer.zPosition, "sidebar covers results")
     precondition(source.view.subviews.last === results)
     sidebar.layer.zPosition = 5

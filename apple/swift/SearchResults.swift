@@ -90,15 +90,18 @@ private final class ResultPane: UIViewController {
     removeFromParent()
   }
 
+  var detail: ExactSceneEntry? {
+    host?.snapshot?.entries.last {
+      $0.outlet == outlet && $0.column == 1 && $0.modal_group == 0
+    }
+  }
+
   func layout(_ frames: [CGRect]) {
     guard let host, let source, let search else {
       detach()
       return
     }
-    let top =
-      host.snapshot?.entries.last(where: {
-        $0.outlet == outlet && $0.column == 1 && $0.modal_group == 0
-      })?.visit ?? 0
+    let top = detail?.visit ?? 0
     if !search.isActive { base = nil } else if base == nil { base = top }
     guard root != 0,
       let owner = frames.count == 2 ? host.hostViewController() : source,
@@ -226,6 +229,23 @@ func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [
 @MainActor
 func resultParent(_ host: SessionView, _ id: UInt32) -> UIView? {
   SearchPanes.installed(host)?.roots[id]?.view
+}
+
+// The session publishes a logical tree that can bypass the native view
+// hiding a result list or the detail underneath it. Read the installed panes
+// once per tree request. In compact layout the route contains its own results.
+@MainActor
+func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? {
+  guard let state = SearchPanes.installed(host), !state.roots.isEmpty else { return nil }
+  var covered = Set<UInt32>()
+  for (id, pane) in state.roots {
+    if pane.parent == nil || pane.viewIfLoaded?.isHidden != false {
+      covered.insert(id)
+    } else if pane.viewIfLoaded?.superview === host, let detail = pane.detail {
+      covered.insert(detail.node)
+    }
+  }
+  return covered
 }
 
 @MainActor

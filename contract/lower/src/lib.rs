@@ -828,7 +828,12 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
-        l.declare_component_defs(&prep.called, &prep.defs, &prep.site_contexts, &ex.instances)?;
+        l.declare_component_defs(
+            &prep.called,
+            &prep.defs,
+            &prep.site_contexts,
+            &ex.body_instances,
+        )?;
     }
     l.nodes(view, None, None, &scope, 0, None)?;
     if !l.errors.is_empty() {

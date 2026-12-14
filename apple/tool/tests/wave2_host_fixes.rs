@@ -1444,7 +1444,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let probe = root.join("apple/tool/tests/navigation/DetailSearch.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
-    compile_swift(&[&source, &probe], &[], &bin);
+    let header = root.join("apple/swift/HeaderSearch.swift");
+    compile_swift(&[&source, &header, &probe], &[], &bin);
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;

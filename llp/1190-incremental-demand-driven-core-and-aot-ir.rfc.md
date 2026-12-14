@@ -170,6 +170,20 @@ levels suffice for a 32-bit count. Iteration allocates nothing, including
 across split blocks and rows with no rendered width. A reconciliation
 reuses one buffer of child slots across the sibling groups it visits.
 
+Check the requested index against the corresponding logical or rendered
+count before descending. Selection returns the handle and offset from
+the leaf it reaches. Removal uses one walk to find the entry and its
+rank in each order. Every collection row contributes one child, so its
+rendered rank also gives its logical position. A mixed child order can
+contain zero-width markers. Within a single leaf, insert at the logical
+index and subtract the trailing widths from the old rendered count.
+
+Reserve the five text fields and, for a declared row, its declaration
+and kind in one allocation. During insertion or update, borrow a plain
+label from the incoming receipt while scene and layout take their
+copies. A position renderer owns its result. A label read from a held
+row must outlive any intervening edit to the collection.
+
 A list window shares one pending stack across its subtree walks. Visit
 children in preorder and assign their mount generations before the
 wrapper's. Assign spacers after the rows. Retire the departed slots

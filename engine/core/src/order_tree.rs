@@ -46,6 +46,11 @@ struct Path {
     depth: usize,
     before: Counts,
 }
+struct Location {
+    leaf: u64,
+    index: usize,
+    before: Counts,
+}
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Target {
     Child(u64),
@@ -144,25 +149,20 @@ impl CountedOrderTree {
     fn edit(&mut self, id: u64) -> Result<RefMut<'_, Block>, CoreFault> {
         self.storage.edit(id)
     }
-    fn locate(&self, handle: SlotId) -> Result<(u64, usize), CoreFault> {
-        let leaf = self
-            .storage
-            .location(handle.slot)
-            .ok_or(CoreFault::StaleBase)?;
-        self.block(leaf)
-            .entries
-            .iter()
-            .position(|e| e.target == Target::Row(handle))
-            .map(|pos| (leaf, pos))
-            .ok_or(CoreFault::StaleBase)
-    }
-    fn ranks(&self, handle: SlotId) -> Result<Counts, CoreFault> {
-        let leaf = self
-            .storage
-            .location(handle.slot)
-            .ok_or(CoreFault::StaleBase)?;
+    fn locate(&self, handle: SlotId) -> Result<Location, CoreFault> {
+        let leaf = if self.storage.single() {
+            self.root
+        } else {
+            self.storage
+                .location(handle.slot)
+                .ok_or(CoreFault::StaleBase)?
+        };
         let (mut id, mut target) = (leaf, Target::Row(handle));
-        let mut c = Counts::default();
+        let mut found = Location {
+            leaf,
+            index: 0,
+            before: Counts::default(),
+        };
         // Each block on the way up is read once: the entry that leads down and the
         // widths before it.
         loop {
@@ -172,10 +172,15 @@ impl CountedOrderTree {
                 None if id == leaf => return Err(CoreFault::StaleBase),
                 None => orphan(),
             };
-            for e in &b.entries[..i] {
-                c.add(e.counts);
+            if id == leaf {
+                found.index = i;
             }
-            let Some(parent) = b.parent else { return Ok(c) };
+            for e in &b.entries[..i] {
+                found.before.add(e.counts);
+            }
+            let Some(parent) = b.parent else {
+                return Ok(found);
+            };
             target = Target::Child(id);
             id = parent;
         }
@@ -186,34 +191,10 @@ impl CountedOrderTree {
         at.unwrap_or_else(|| orphan())
     }
     pub fn rank_rendered(&self, id: SlotId) -> Result<u32, CoreFault> {
-        Ok(self.ranks(id)?.rendered_count)
+        Ok(self.locate(id)?.before.rendered_count)
     }
     pub fn rank_logical(&self, id: SlotId) -> Result<u32, CoreFault> {
-        Ok(self.ranks(id)?.logical_count)
-    }
-    fn seek(&self, mut n: u32, rendered: bool) -> Option<(u64, usize, u32)> {
-        let mut id = self.root;
-        loop {
-            let block = self.block(id);
-            let mut entries = block.entries.iter().enumerate();
-            let (i, e) = entries.find(|(_, e)| {
-                let width = if rendered {
-                    e.counts.rendered_count
-                } else {
-                    e.counts.logical_count
-                };
-                if n < width {
-                    true
-                } else {
-                    n -= width;
-                    false
-                }
-            })?;
-            match e.target {
-                Target::Child(child) => id = child,
-                Target::Row(_) => return Some((id, i, n)),
-            }
-        }
+        Ok(self.locate(id)?.before.logical_count)
     }
     /// The blocks from the root to the row at logical index `n`, each with the entry
     /// taken in it, and the widths of every entry before that row. `None` beyond the
@@ -241,12 +222,38 @@ impl CountedOrderTree {
             }
         }
     }
-    fn select(&self, n: u32, rendered: bool) -> Result<(SlotId, u32), CoreFault> {
-        let (id, i, offset) = self.seek(n, rendered).ok_or(CoreFault::OutOfBounds)?;
-        let Target::Row(h) = self.block(id).entries[i].target else {
-            unreachable!()
+    fn select(&self, mut n: u32, rendered: bool) -> Result<(SlotId, u32), CoreFault> {
+        let len = if rendered {
+            self.rendered_len()
+        } else {
+            self.len()
         };
-        Ok((h, offset))
+        if n >= len {
+            return Err(CoreFault::OutOfBounds);
+        }
+        let mut id = self.root;
+        'descend: loop {
+            let block = self.block(id);
+            for entry in &block.entries {
+                let width = if rendered {
+                    entry.counts.rendered_count
+                } else {
+                    entry.counts.logical_count
+                };
+                if n >= width {
+                    n -= width;
+                    continue;
+                }
+                match entry.target {
+                    Target::Child(child) => {
+                        id = child;
+                        continue 'descend;
+                    }
+                    Target::Row(row) => return Ok((row, n)),
+                }
+            }
+            return Err(CoreFault::OutOfBounds);
+        }
     }
     pub fn select_rendered(&self, n: u32) -> Result<(SlotId, u32), CoreFault> {
         self.select(n, true)
@@ -451,33 +458,26 @@ impl CountedOrderTree {
         // the slot's place first, so each refusal is the one it was.
         let grows = self.len().checked_add(1).is_some()
             && self.rendered_len().checked_add(rendered_width).is_some();
-        let placed_by_locator = !self.storage.single() && grows && index <= self.len();
+        let single = self.storage.single();
+        let placed_by_locator = !single && grows && index <= self.len();
         if !placed_by_locator && self.storage.location(handle.slot).is_some() {
             return Err(CoreFault::StaleBase);
         }
-        self.len()
-            .checked_add(1)
-            .ok_or(CoreFault::IntegerOverflow)?;
-        self.rendered_len()
-            .checked_add(rendered_width)
-            .ok_or(CoreFault::IntegerOverflow)?;
-        // The path to the row the new one goes before, or after at the end, read once: it
-        // names the leaf, the place in it, the blocks above and the rendered width before.
+        if !grows {
+            return Err(CoreFault::IntegerOverflow);
+        }
+        if index > self.len() {
+            return Err(CoreFault::OutOfBounds);
+        }
         let end = index == self.len();
-        let (path, leaf, pos) = if end && index == 0 {
-            (Some(Path::default()), self.root, 0)
+        let (path, leaf, pos) = if single {
+            (Path::default(), self.root, index as usize)
         } else {
-            let path = self.path_to(index - u32::from(end));
-            let last = |p: &Path| p.blocks.get(p.depth.checked_sub(1)?).copied();
-            match path.and_then(|p| Some((last(&p)?, p))) {
-                Some(((leaf, pos), path)) => (Some(path), leaf, pos + usize::from(end)),
-                None => {
-                    let (leaf, pos, _) = self
-                        .seek(index - u32::from(end), false)
-                        .ok_or(CoreFault::OutOfBounds)?;
-                    (None, leaf, pos + usize::from(end))
-                }
-            }
+            let path = self
+                .path_to(index - u32::from(end))
+                .ok_or(CoreFault::OutOfBounds)?;
+            let (leaf, pos) = path.blocks[path.depth - 1];
+            (path, leaf, pos + usize::from(end))
         };
         let counts = Counts {
             logical_count: 1,
@@ -491,11 +491,21 @@ impl CountedOrderTree {
         let target = Target::Row(handle);
         block.entries.insert(pos, Entry { target, counts });
         let fits = block.entries.len() <= FANOUT;
+        // At a single leaf the logical index is the entry offset. A keyed
+        // append often leaves just the zero-width marker after that offset.
+        let suffix = if single && !end {
+            block.entries[pos + 1..]
+                .iter()
+                .map(|e| e.counts.rendered_count)
+                .sum()
+        } else {
+            0
+        };
         drop(block);
-        let Some(path) = path.filter(|_| fits) else {
+        if !fits {
             self.rebalance(leaf)?;
             return self.rank_rendered(handle);
-        };
+        }
         // No block splits, so each block above the leaf counts the row under the child it
         // already holds, as rebalancing recounts it, and no entry changes its block.
         let above = path.blocks.iter().take(path.depth.saturating_sub(1));
@@ -504,8 +514,8 @@ impl CountedOrderTree {
             let entry = block.entries.get_mut(i).ok_or(CoreFault::StaleBase)?;
             entry.counts.add(counts);
         }
-        let rendered = if end {
-            self.rendered_len()
+        let rendered = if single || end {
+            self.rendered_len() - suffix
         } else {
             path.before.rendered_count
         };
@@ -517,14 +527,20 @@ impl CountedOrderTree {
         self.change(|tree| tree.remove_in_turn(h))
     }
     pub(crate) fn remove_in_turn(&mut self, h: SlotId) -> Result<(u32, u32), CoreFault> {
-        let rank = self.rank_rendered(h)?;
-        let (leaf, i) = self.locate(h)?;
-        let e = self.edit(leaf)?.entries.remove(i);
-        if leaf != self.root {
+        let Location {
+            leaf,
+            index,
+            before,
+        } = self.locate(h)?;
+        let e = self.edit(leaf)?.entries.remove(index);
+        if leaf == self.root {
+            self.counts.logical_count -= 1;
+            self.counts.rendered_count -= e.counts.rendered_count;
+        } else {
             self.storage.forget_slot(h.slot)?;
+            self.rebalance(leaf)?;
         }
-        self.rebalance(leaf)?;
-        Ok((rank, e.counts.rendered_count))
+        Ok((before.rendered_count, e.counts.rendered_count))
     }
     pub fn move_to_post_removal(
         &mut self,

@@ -103,6 +103,8 @@ pub struct Expanded {
     /// them; entry 0 is the root (LLP 1035.005 D3). An element's
     /// `instance` and the two vectors below index it.
     pub instances: Vec<Instance>,
+    /// Instance indices in a separately expanded shared body are local to that body.
+    pub body_instances: BTreeMap<String, Vec<Instance>>,
     /// For each of `root.states`, the instance whose component declared it
     /// (0 for the root's own; a lifted `name#N` names its child's).
     pub state_instances: Vec<u32>,
@@ -327,7 +329,7 @@ pub fn expand_selective_sites(
             )
         })
         .collect();
-    let body_errors = vnext::inline_non_compiled_body_uses(
+    let (body_instances, body_errors) = vnext::inline_non_compiled_body_uses(
         &mut called,
         compiled,
         sites,
@@ -337,6 +339,7 @@ pub fn expand_selective_sites(
     );
     let (mut expanded, mut errors) =
         expand_prepared(&called, capture_callers, false, Some(compiled), sites);
+    expanded.body_instances = body_instances;
     ascribe_use_args(&mut expanded.root.view, &prop_tys);
     hygiene(&mut expanded, &called);
     let mut all = called_errors;
@@ -610,6 +613,7 @@ fn expand_prepared(
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
+        body_instances: BTreeMap::new(),
         region_instances: ctx.region_instances,
         state_instances,
         action_instances,

@@ -93,7 +93,9 @@ final class Snapshot {
   var blocked = false
   func inert(_ id: UInt32) -> Bool { blocked }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
-  func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
+  func subtree(_ roots: [UInt32]) -> [UInt32] {
+    roots.flatMap { [$0] + subtree(children($0)) }
+  }
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     if table == .authored { return authoredRows[id] as? T }
@@ -102,7 +104,11 @@ final class Snapshot {
 }
 
 enum SceneNativeEvent { case key }
+@MainActor
+func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? { host.covered }
+
 final class SessionView: UIView {
+  var covered: Set<UInt32>?
   var keys: [String] = []
   func nativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) {
     if id == 7 && event == .key { keys.append(value) }
@@ -176,6 +182,16 @@ struct AccessObsMain {
     let names = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"]
     check(host.keys == names.map { "\($0)\n\($0)\nfalse\nfalse" }, "wrong axis or key payload")
     host.keys.removeAll()
+    scene.parents[7] = 8
+    scene.nodes[8] = ExactSceneNode(node: 8, generation: 1)
+    scene.authoredRows[8] = ExactSceneAuthored(
+      node: 8, role: SceneRole.none.rawValue, state: SceneState.displayNone)
+    up()
+    scene.authoredRows[8] = nil
+    host.covered = [8]
+    down()
+    host.covered = nil
+    check(host.keys.isEmpty, "adjustment reached a hidden subtree")
     scene.nodes[7]?.flags = flags | SceneFlag.disabled
     up()
     scene.nodes[7]?.flags = SceneFlag.fieldKey
@@ -371,6 +387,53 @@ struct AccessObsMain {
     check(
       labels.filter { !$0.isEmpty } == ["Load failed", "Try again", "Retry"],
       "alert children must remain accessible in reading order")
+    // A hidden result group can keep its nodes while the search field stays focused.
+    s.nodes[6] = ExactSceneNode(node: 6, generation: 1)
+    s.parents[1] = 6
+    s.childrenMap[6] = [1]
+    s.authoredRows[6] = ExactSceneAuthored(
+      node: 6, role: SceneRole.none.rawValue, state: SceneState.displayNone)
+    check(
+      host.accessibleTree(6).isEmpty && host.accessibleTree(6, forAutomation: true).isEmpty,
+      "display:none results remained in the accessibility tree")
+    check(
+      host.accessibleTree(1).isEmpty && host.accessibleTree(1, forAutomation: true).isEmpty,
+      "a direct accessibility request bypassed a hidden ancestor")
+    let count = host.postedStatuses.count
+    let hiddenEdit = host.statusProjection(s, edit, moved: [], entries: [], inert: [])
+    s.texts[3] = "Hidden edit"
+    hiddenEdit([])
+    check(host.postedStatuses.count == count, "a hidden descendant interrupted")
+    let reveal = Revision()
+    reveal.removals = [ExactSceneRemoval(key: 6, table: SceneTable.authored.rawValue)]
+    let postReveal = host.statusProjection(s, reveal, moved: [], entries: [], inert: [])
+    s.authoredRows[6] = nil
+    postReveal([])
+    check(
+      host.postedStatuses.count == count + 1
+        && host.postedStatuses.last == "Load failed Hidden edit",
+      "revealing a retained alert must announce its current text once")
+    s.texts[3] = "Try again"
+    check(
+      host.accessibleTree(6, forAutomation: true).compactMap {
+        ($0 as? NSObject)?.accessibilityLabel
+      } == labels,
+      "revealed results did not return to automation")
+    check(
+      !host.accessibleTree(1).isEmpty && !host.accessibleTree(1, forAutomation: true).isEmpty,
+      "a direct accessibility request stayed hidden after reveal")
+    host.covered = [6]
+    let coveredEdit = host.statusProjection(s, edit, moved: [], entries: [], inert: [])
+    s.texts[3] = "Behind a detail"
+    coveredEdit([])
+    check(
+      host.postedStatuses.count == count + 1 && host.accessibleTree(1).isEmpty,
+      "covered results interrupted")
+    host.covered = nil
+    let visibleEdit = host.statusProjection(s, edit, moved: [], entries: [], inert: [])
+    s.texts[3] = "Visible edit"
+    visibleEdit([])
+    check(host.postedStatuses.last == "Load failed Visible edit", "visible result stayed silent")
     let remove = Revision()
     remove.removals = [ExactSceneRemoval(key: 3, table: SceneTable.node.rawValue)]
     let postRemoval = host.statusProjection(s, remove, moved: [], entries: [], inert: [])

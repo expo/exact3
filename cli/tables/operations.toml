@@ -909,8 +909,8 @@ verb = "provenance"
 summary = "Look up the compiler nodes at a source place or test id."
 description = """
 A file:line:col answers the smallest declarations containing the position,
-including their inner lines. A rendered test id answers its declaration through
-inspect's side table. Node numbers are plan sites; repeated instances share one.
+including every copy expanded at the same source range. A rendered test id answers
+the plan node that produced it. Repeated instances of one plan node share its number.
 A place producing nothing is refused as session.no-target. With no target, read the selected declaration."""
 handler = "exact_session::cli::provenance"
 hosts = ["web", "ios"]
@@ -1043,8 +1043,8 @@ output = '''
 verb = "inspect"
 summary = "Print where a node was declared and the tokens its style read."
 description = """
-The declaration, the instance's use site for a compiled component, and the
-style tokens it reads. The text_color and row_gap observations include the
+The declaring component, its inlined calls from inner to outer, the use site
+of a shared instance, and the style tokens the node reads. The text_color and row_gap observations include the
 presented value and origin. Omit the target to inspect the held selection."""
 handler = "exact_session::cli::inspect"
 hosts = ["web", "ios"]
@@ -1065,10 +1065,29 @@ output = '''
     "file",
     "text",
     "tokens",
+    "component",
+    "chain",
     "place",
     "styles"
   ],
   "properties": {
+    "component": {"type": "string", "description": "The component that declares the node."},
+    "chain": {
+      "type": "array",
+      "description": "Inlined calls from the node outwards, ending at the enclosing shared definition or app.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component", "file", "line", "col", "end_col"],
+        "properties": {
+          "component": {"type": "string"},
+          "file": {"type": "string"},
+          "line": {"type": "integer"},
+          "col": {"type": "integer"},
+          "end_col": {"type": "integer"}
+        }
+      }
+    },
     "instance": {
       "description": "Where the inspected instance of a compiled component is used.",
       "type": "object",

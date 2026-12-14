@@ -1,8 +1,31 @@
 import ObjectiveC
 import UIKit
 
-// UIKit retains the text field and its delegate. Use the search bar delegate
-// for edits so the search controller can still manage activation and dismissal.
+// A sidebar clear can produce a cancel callback before the empty edit.
+// Let UIKit decide the clear and forward every other field delegate call.
+private final class SearchClear: NSObject, UISearchTextFieldDelegate {
+  weak var original: UITextFieldDelegate?
+  var pending = false
+
+  @MainActor func textFieldShouldClear(_ field: UITextField) -> Bool {
+    pending = false
+    guard let host = searchFieldOwner(field), host.textInputPermitsEdit(field),
+      original?.textFieldShouldClear?(field) != false, field.delegate === self,
+      searchFieldOwner(field) === host
+    else { return false }
+    pending = field.hasText
+    return true
+  }
+
+  override func responds(to selector: Selector!) -> Bool {
+    super.responds(to: selector) || original?.responds(to: selector) == true
+  }
+
+  override func forwardingTarget(for selector: Selector!) -> Any? {
+    original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+  }
+}
+
 @MainActor
 private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDelegate {
   weak var host: SessionView?
@@ -12,6 +35,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   weak var editor: UISearchTextField?
   private var cancellation: UInt64 = 0
   private var cancelled = false
+  private let clear = SearchClear()
   // UIKit can empty its field before dismissal. Only an unbound field
   // needs a saved draft for a cancelled default action.
   private var draft: String?
@@ -44,7 +68,17 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
 
   static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
 
+  func releaseClearDelegate() {
+    if let editor, editor.delegate === clear { editor.delegate = clear.original }
+    clear.pending = false
+    clear.original = nil
+  }
+
   func bind(_ next: UISearchTextField, _ host: SessionView, _ scene: Snapshot) {
+    let delegate = next.delegate === clear ? clear.original : next.delegate
+    releaseClearDelegate()
+    clear.original = delegate
+    next.delegate = clear
     editor = next
     host.views[id] = next
     next.tag = Int(id)
@@ -79,6 +113,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   }
 
   func searchBarTextDidBeginEditing(_ bar: UISearchBar) {
+    clear.pending = false
     cancelled = false
     cancellation &+= 1
     current(bar)?.textInputDidBegin(bar.searchTextField)
@@ -96,6 +131,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
 
   func searchBar(_ bar: UISearchBar, textDidChange text: String) {
     guard !cancelled, let host = current(bar) else { return }
+    clear.pending = false
     if host.fieldValues[id] == nil, bar.searchTextField.markedTextRange == nil { draft = text }
     observeCommit(bar)
     host.edit(bar.searchTextField)
@@ -103,7 +139,9 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   }
 
   func searchBarCancelButtonClicked(_ bar: UISearchBar) {
-    cancelled = true
+    guard current(bar) != nil else { return }
+    cancelled = !clear.pending
+    clear.pending = false
   }
 
   func didPresentSearchController(_ controller: UISearchController) {
@@ -113,6 +151,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   func didDismissSearchController(_ controller: UISearchController) {
     let bar = controller.searchBar
     guard let host = current(bar) else { return }
+    clear.pending = false
     layoutSearchPanes(host)
     if let value = host.fieldValues[id] ?? draft, bar.searchTextField.markedTextRange == nil {
       bar.text = value
@@ -234,6 +273,7 @@ func prepareHeaderSearch(
         if changed { gates.insert(id) }
         continue
       }
+      old.events.releaseClearDelegate()
       old.events.host = nil
       old.isActive = false
       item.searchController = nil

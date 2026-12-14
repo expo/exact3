@@ -27,6 +27,14 @@ pub(super) struct Adapter {
     reported: (vk::PhysicalDeviceFeatures, vk::Bool32),
 }
 
+impl Instance {
+    pub(super) fn physical_devices(&self) -> std::result::Result<Vec<vk::PhysicalDevice>, String> {
+        // SAFETY: The instance is live during adapter enumeration.
+        unsafe { self.raw.enumerate_physical_devices() }
+            .map_err(|e| format!("enumerate Vulkan adapters: {e:?}"))
+    }
+}
+
 impl Adapter {
     /// Ranks only the adapters that grant every requested capability, so a preferred adapter
     /// lacking one does not hide another that has it.
@@ -35,10 +43,7 @@ impl Adapter {
         timeline: bool,
         requested: Capabilities,
     ) -> std::result::Result<Self, String> {
-        // SAFETY: The instance is live during adapter enumeration.
-        let physicals = unsafe { instance.raw.enumerate_physical_devices() }
-            .map_err(|e| format!("enumerate Vulkan adapters: {e:?}"))?;
-        let candidates = physicals.into_iter().map(|physical| {
+        let candidates = instance.physical_devices()?.into_iter().map(|physical| {
             // SAFETY: The adapter belongs to this live instance.
             let kind = unsafe { instance.raw.get_physical_device_properties(physical) }.device_type;
             let probed = Self::probe::<M>(instance, physical, timeline);
@@ -50,7 +55,7 @@ impl Adapter {
         choose(candidates.collect())
     }
 
-    fn probe<M: crate::Mode>(
+    pub(super) fn probe<M: crate::Mode>(
         instance: &Instance,
         physical: vk::PhysicalDevice,
         timeline: bool,
@@ -214,6 +219,7 @@ impl Adapter {
         &self,
         instance: &Instance,
         requested: Capabilities,
+        #[cfg(feature = "runtime-creation")] provider: Option<&dyn VulkanProvider>,
     ) -> std::result::Result<(ash::Device, vk::Queue), String> {
         let p = self.profile;
         debug_assert!(p.grant(requested).is_ok(), "granted before ranking");
@@ -327,10 +333,25 @@ impl Adapter {
         }
         // SAFETY: All requested features, extensions and the queue were reported by this adapter.
         let made = unsafe {
-            let raw = instance
-                .raw
-                .create_device(self.physical, &info, None)
-                .map_err(|e| format!("create Vulkan device: {e:?}"))?;
+            let create = || {
+                instance
+                    .raw
+                    .create_device(self.physical, &info, None)
+                    .map_err(|e| format!("create Vulkan device: {e:?}"))
+            };
+            #[cfg(feature = "runtime-creation")]
+            let create = || {
+                if let Some(provider) = provider {
+                    let handle = provider.create_device(&instance._entry, self.physical, &info)?;
+                    if handle == vk::Device::null() {
+                        return Err("runtime returned a null Vulkan device".into());
+                    }
+                    Ok(ash::Device::load(instance.raw.fp_v1_0(), handle))
+                } else {
+                    create()
+                }
+            };
+            let raw = create()?;
             let queue = raw.get_device_queue(self.family, 0);
             (raw, queue)
         };

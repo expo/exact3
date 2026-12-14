@@ -211,6 +211,7 @@ pub(crate) fn sites(
     plan: &crate::plan::Plan,
     map: &contract::SourceMap,
     app: &Path,
+    session_selection: bool,
 ) -> Result<(Vec<serde_json::Value>, Selections), String> {
     let encoded = plan.encode();
     let bytes = map.selection_table(&encoded, app)?;
@@ -250,6 +251,9 @@ pub(crate) fn sites(
             let mut site = serde_json::json!({"file":at.path,"position":at.position,
             "origins":style_origins(&table,plan,id as u64),
             "site":{"source":{"file":0,"start":at.range[0],"end":at.range[1]},"tokens":[]}});
+            if session_selection {
+                site["site"]["declaration"] = serde_json::json!(id);
+            }
             let css = node
                 .bindings
                 .iter()
@@ -285,9 +289,24 @@ pub(crate) fn sites(
             Ok(site)
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // Document metadata follows the node ordinals through publication and live edits.
+    let mut document = serde_json::Map::new();
     if !modes.is_empty() {
-        // Keep document metadata beside the site slots, including in live edits.
-        sites.push(serde_json::json!({ "modes": modes }));
+        document.insert("modes".into(), modes.into());
+    }
+    if session_selection && !plan.component_uses.is_empty() {
+        let uses = (0..plan.component_uses.len())
+            .map(|id| {
+                let at = table
+                    .component_use(exact_plan::ComponentUsesId(id as u32))
+                    .ok_or("A component use has no source range; rebuild the mapped plan")?;
+                Ok::<_, String>(serde_json::json!([at.path, at.range[0], at.range[1]]))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        document.insert("uses".into(), uses.into());
+    }
+    if !document.is_empty() {
+        sites.push(document.into());
     }
     Ok((sites, programs))
 }

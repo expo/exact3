@@ -4,7 +4,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { checkUnsafe } from './unsafe.mjs';
 
 const manifest = (name, extra = '') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${extra}`;
@@ -132,7 +132,8 @@ function compile(root) {
   const run = spawnSync('cargo', ['check', '--workspace', '--all-targets', '--offline', '--keep-going', '--message-format', 'short'], {
     cwd: root, encoding: 'utf8', env: { ...process.env, CARGO_TARGET_DIR: join(scratch, 'target') },
   });
-  return { ok: run.status === 0, output: run.stderr.split(root + '/').join('') };
+  const output = run.stderr.replaceAll(sep, '/');
+  return { ok: run.status === 0, output: output.replaceAll(root.replaceAll(sep, '/') + '/', '') };
 }
 
 test('the fixture as written passes the step and the compiler', () => {
