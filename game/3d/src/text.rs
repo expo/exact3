@@ -1,6 +1,5 @@
-//! Shader text as a page carries it: each line of the source without its
-//! comment and the spaces around it, and no empty line. The source keeps its
-//! comments; a page pays for none of them.
+//! A page carries each nonempty line of WGSL without comments or surrounding spaces.
+//! Both LF and CRLF source lines end in one LF in the compacted shader.
 
 /// Copies `text` as kept into `out` while it fits; the bytes kept.
 #[cfg(any(not(exact_baked_shaders), test))]
@@ -19,7 +18,7 @@ const fn keep(text: &[u8], out: &mut [u8]) -> usize {
         while first < last && text[first] == b' ' {
             first += 1;
         }
-        while last > first && text[last - 1] == b' ' {
+        while last > first && matches!(text[last - 1], b' ' | b'\r') {
             last -= 1;
         }
         if first < last {
@@ -72,3 +71,6 @@ macro_rules! shader {
     };
 }
 pub(crate) use shader;
+
+#[cfg(test)]
+mod tests;

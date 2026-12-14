@@ -1841,6 +1841,7 @@ grow = [
   [45, "Reusable finishes and per-solid surface parameters (LLP 1183.007 L7)."],
   [-2, "Plan solid batches from occupied sort keys and drop the registered material class mask (LLP 1183.007 L6)."],
   [24, "Retry waiting models after a slot is freed and report a waiting socket only once."],
+  [2, "Register the shader compaction test for CRLF and LF checkouts."],
 ]
 
 [[piece]]

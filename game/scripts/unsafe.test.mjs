@@ -128,11 +128,25 @@ function write(name, files) {
   return root;
 }
 
+test('Cargo diagnostics name the same fixture on Windows and Unix', () => {
+  for (const [root, diagnostic] of [
+    ['/tmp/fixture', '/tmp/fixture/plain/build.rs:4:13'],
+    [String.raw`C:\temp\fixture`, String.raw`C:\temp\fixture\plain\build.rs:4:13`],
+  ]) {
+    expect(fixtureDiagnostics(root, diagnostic)).toBe('plain/build.rs:4:13');
+  }
+});
+
+function fixtureDiagnostics(root, stderr) {
+  const prefix = root.replaceAll('\\', '/') + '/';
+  return stderr.replaceAll('\\', '/').split(prefix).join('');
+}
+
 function compile(root) {
   const run = spawnSync('cargo', ['check', '--workspace', '--all-targets', '--offline', '--keep-going', '--message-format', 'short'], {
     cwd: root, encoding: 'utf8', env: { ...process.env, CARGO_TARGET_DIR: join(scratch, 'target') },
   });
-  return { ok: run.status === 0, output: run.stderr.split(root + '/').join('') };
+  return { ok: run.status === 0, output: fixtureDiagnostics(root, run.stderr) };
 }
 
 test('the fixture as written passes the step and the compiler', () => {
