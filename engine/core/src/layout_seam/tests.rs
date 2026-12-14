@@ -503,6 +503,17 @@ fn retiring_a_declared_branch_visits_its_children_without_matching_their_keys() 
     let first = rows(&s, roots[0])[0];
     let sibling = s
         .turn(|t| {
+            let layout = &t.session.layout;
+            let before = layout.output_reads.get();
+            assert_eq!(t.declaration(first), Some(0));
+            assert_eq!(t.document_order(first)?, [0, 0]);
+            assert_eq!(
+                layout.output_reads.get(),
+                before,
+                "read style for row identity"
+            );
+            assert_eq!(layout.output(first).unwrap().parent, Some(roots[0]));
+            assert_eq!(layout.output_reads.get(), before + 1);
             t.apply_keyed(KeyedReceipt {
                 base: t.collection(roots[0]).unwrap().base(),
                 edits: vec![KeyedEdit::Move {
@@ -555,7 +566,15 @@ fn retiring_a_declared_branch_visits_its_children_without_matching_their_keys() 
     }
     let before = s.table_work().read().keys_compared;
     s.turn(|t| {
+        let before = t.session.layout.output_reads.get();
         t.apply_keyed(delete)?;
+        assert_eq!(t.declaration(first), None);
+        assert_eq!(t.document_order(first), Err(CoreFault::StaleSlot));
+        assert_eq!(
+            t.session.layout.output_reads.get(),
+            before,
+            "read style for row retirement"
+        );
         let scratch = &t.session.scratch;
         let retired = scratch.writes.iter().filter_map(|w| match w {
             crate::journal::Write::Remove(id) => Some(*id),

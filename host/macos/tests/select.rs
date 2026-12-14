@@ -126,3 +126,34 @@ component App:
     assert!(links.contains("as? LinkSource"));
     assert!(links.contains("registerForDraggedTypes"));
 }
+
+#[test]
+fn mac_scale_pivot_uses_the_native_transform_and_only_links_when_needed() {
+    let config = MacosAppConfig::defaults_for("Cover");
+    for (style, expected) in [
+        (r#"scale=(small ? 0.5 : 1) transform-origin="0 0""#, true),
+        ("scale=1", false),
+        (r#"scale=0.5"#, true),
+        (r#"translate="10% 5%""#, true),
+        ("", false),
+    ] {
+        let source = format!("component App:\n  state small = true\n  view:\n    view width=180 height=120 {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        let admission = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
+            .admit_appkit(&plan)
+            .unwrap();
+        assert!(
+            admission.missing.is_empty(),
+            "{style}: {:?}",
+            admission.missing
+        );
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            let (_, links) = emit_links(&selected);
+            assert_eq!(links.contains("ExactSceneTransform"), expected, "{style}");
+            if expected {
+                assert!(selected.native_hints);
+            }
+        }
+    }
+}

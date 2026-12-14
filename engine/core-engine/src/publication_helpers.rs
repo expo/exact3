@@ -2,6 +2,33 @@
 //! (split from `publication.rs` to stay under the 1,500-line source cap).
 use super::*;
 
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(super) fn repeated_site(&self, declared: exact_plan::NodesId) -> Option<(Kind, Site)> {
+        let read = || {
+            #[cfg(test)]
+            self.repeated_reads.set(self.repeated_reads.get() + 1);
+            Self::kind(
+                &self.plan,
+                Site::with_styles(&self.plan, declared, None, self.clips),
+                None,
+                self.hidden_text,
+            )
+            .ok()
+        };
+        // Only declaration facts are shared. A control's live role and value
+        // still select its kind each time the row is projected.
+        #[cfg(exact_host_appkit)]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            return *self
+                .repeated
+                .borrow_mut()
+                .entry(declared.0)
+                .or_insert_with(read);
+        }
+        read()
+    }
+}
+
 pub(super) fn header_flags<const SELECT: u32>(
     plan: &exact_plan::Plan,
     site: exact_core_plan::Site,

@@ -439,7 +439,7 @@ impl Turn<'_> {
 
 impl CoreSession {
     pub fn repeated_row(&self, id: SlotId) -> Option<&KeyedRow> {
-        let parent = self.layout.output(id)?.parent?;
+        let parent = self.layout.parent(id).ok().flatten()?;
         self.collection(parent)?.row(id)
     }
     pub fn declaration(&self, id: SlotId) -> Option<u32> {

@@ -6,9 +6,7 @@ impl Turn<'_> {
     /// Positions from the root to this node in the turn's candidate child orders.
     pub fn document_order(&self, mut id: SlotId) -> Result<Vec<u32>, CoreFault> {
         let mut order = Vec::new();
-        loop {
-            let node = self.session.layout.output(id).ok_or(CoreFault::StaleSlot)?;
-            let Some(parent) = node.parent else { break };
+        while let Some(parent) = self.session.layout.parent(id)? {
             let children = self
                 .session
                 .keyed
@@ -192,7 +190,7 @@ impl CoreSession {
         id: SlotId,
         retiring_parent: Option<SlotId>,
     ) -> Result<(), CoreFault> {
-        let parent = self.layout.output(id).and_then(|r| r.parent);
+        let parent = self.layout.parent(id).ok().flatten();
         if parent.is_none()
             && self.keyed.parents.get(id.bits()).is_none()
             && self.window(id).is_none()

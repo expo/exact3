@@ -9,6 +9,21 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     emit_video_and_world_links(selected, swift);
     emit_form_control_links(selected, swift);
     emit_box_shadow_links(selected, swift);
+    if selected.transform {
+        swift.push_str(include_str!("../swift/Transform.swift"));
+    } else {
+        swift.push_str(
+            r#"
+@MainActor @inline(__always) func restoreMacScaleVisibility(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {}
+@inline(__always) func macRouteTransform(_ snapshot: Snapshot, _ id: UInt32, _ width: CGFloat) -> (hidden: Bool, x: CGFloat) { (false, 0) }
+@MainActor @inline(__always) func placeMacView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+  guard view.frame != frame else { return false }
+  view.frame = frame
+  return true
+}
+"#,
+        );
+    }
     emit_shortcut_and_context_menu_links(selected, swift);
     emit_multi_window_and_host_command_links(selected, header, swift);
 }

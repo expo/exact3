@@ -1017,7 +1017,15 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
             #[cfg(not(exact_core_no_std))]
             if b.kind == BindingKind::Style && b.id == exact_schema::StyleId::TransformOrigin as u16
             {
-                if !native_tables::uikit_scene(host, links.style_column)
+                // AppKit applies the resolved pivot immediately. A timed scale
+                // must also animate its pivot correction on the same clock.
+                let immediate = host == AdmissionHost::AppKit
+                    && !n.bindings.iter().any(|id| {
+                        let style = p.binding(id);
+                        style.kind == BindingKind::Style
+                            && style.id == exact_schema::StyleId::Transition as u16
+                    });
+                if !(immediate || native_tables::uikit_scene(host, links.style_column))
                     || !presentation::scale_origin(p, &n, &b)
                 {
                     let key = String::from("value.style.transform_origin");

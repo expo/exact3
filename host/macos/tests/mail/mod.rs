@@ -886,12 +886,15 @@ fn exercise_collection_sides(worker: bool) {
         "Collection",
         r#"
 routes nav:
-  home "/"
+  home "/" split width=280 minWidth=800:
+    detail "/detail"
   index "/index"
 component App:
   state rows = range(80)
+  action open:
+    nav = push(nav, "/detail")
   view:
-    main navigationKey=`${top(nav).id}` viewport-fit="cover" width="100%" height="100%":
+    main navigationBack="back" navigationKey=`${top(nav).id}` viewport-fit="cover" width="100%" height="100%":
       for e in stack(nav) key=e.id:
         if e.name == "index":
           column navigationKey=`${e.id}` position="absolute" inset=0:
@@ -899,22 +902,31 @@ component App:
               for i in rows key=i:
                 row height=48:
                   text `Collection ${i}`
-        else:
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 scale=0.5 testId="detail" background-color="purple":
+            text "Detail"
+        if e.name == "home":
           column navigationKey=`${e.id}` navigationScroll="photos" position="absolute" inset=0 navigationBar="auto":
             header:
               h1 "Collection"
             scroll id="photos" testId="port" flex=1 min-height=0:
               column padding-left=26 padding-right=26:
                 Cards(min=160)
+                button "Open" press=open testId="open"
                 view height=1200
 
 component Cards:
   props:
     min: number
+  state step = 0
+  action toggle:
+    step = (step + 1) % 4
   view:
     view display="grid" grid-template-columns=`repeat(auto-fill, minmax(${min}px, 1fr))` gap=14 justify-items="center":
-      view width="100%" max-width=320 aspect-ratio=1 background-color="blue" testId="first"
-      view width="100%" max-width=320 aspect-ratio=1 background-color="red" testId="second"
+      view position="relative" width="100%" max-width=320 aspect-ratio=1 background-color="blue" testId="first":
+        view position="absolute" inset=0 scale=(step == 0 ? 0.5 : step == 1 ? 1 : step == 2 ? -0.5 : 0) transform-origin="0 0" testId="cover" background-color="green":
+          button "Cover" width="100%" height="100%" press=toggle testId="tile" background-color="orange"
+      button "Toggle" press=toggle width="100%" max-width=320 aspect-ratio=1 background-color="red" testId="second"
       view width="100%" max-width=320 aspect-ratio=1 background-color="green" testId="third"
 "#,
         include_str!("CollectionWindow.swift"),

@@ -99,6 +99,7 @@ fn timed_list_reveal_publishes_its_row_before_the_host_command() {
     list id="threads" testId="rows" listStyle="none" virtualized=true estimated-item-height=36 width=320 height=180 scroll-padding-top=72 scroll-padding-bottom=72
       for i in range(200) key=i
         view height=36 testId=`thread-${i}`
+          text `Subject ${i}`
 "#).unwrap();
     let mut host = CoreEngine::new(
         &plan,
@@ -120,6 +121,7 @@ fn timed_list_reveal_publishes_its_row_before_the_host_command() {
         .unwrap()
         .target("thread-199")
         .is_none());
+    let reads = host.view.sites.repeated_reads.get();
     assert_eq!(host.clock_due(Some(10.)), Some(Verdict::Accepted));
     let next = host
         .take_revision()
@@ -150,6 +152,40 @@ fn timed_list_reveal_publishes_its_row_before_the_host_command() {
     assert_ne!(list, id);
     assert!(next.nodes.iter().any(|node| node.node == *id));
     assert!(host.take_host_commands().is_empty());
+    assert_eq!(
+        reads, 2,
+        "read each declaration once across the first window"
+    );
+    assert_eq!(
+        host.view.sites.repeated_reads.get(),
+        reads,
+        "reread declarations after the jump"
+    );
+    // Repeating the projection with a cold cache must read both again.
+    host.view.sites.repeated.get_mut().clear();
+    in_place_equals_rebuild(&mut host);
+    assert_eq!(host.view.sites.repeated_reads.get(), reads + 2);
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn repeated_controls_read_the_role_of_each_mounted_row() {
+    use crate::failure_tests::{Host, Op};
+    use exact_scene::Kind::{Checkbox, Switch};
+    let plan = contract::compile(r#"component App
+  view
+    list listStyle="none" virtualized=true estimated-item-height=36 width=320 height=180
+      for i in range(200) key=i
+        input type="checkbox" checked=false aria-label=`Flag ${i}` role=(i == 0 ? "switch" : "checkbox") testId=`item-${i}` height=36
+"#).unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    for (name, kind) in [("item-0", Switch), ("item-1", Checkbox)] {
+        let id = host.node(name);
+        assert_eq!(host.scene.item(id).unwrap().node.kind, kind as u32);
+    }
+    assert_eq!(host.engine.view.sites.repeated_reads.get(), 1);
 }
 
 #[test]

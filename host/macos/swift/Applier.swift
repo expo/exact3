@@ -105,6 +105,7 @@ extension SessionView {
         }
       }
     }
+    restoreMacScaleVisibility(self, snapshot, revision)
     accessibilityRoots += try snapshot.apply(revision)
     let changedRoots = routeRoots.update(self, snapshot, revision)
     refreshShownAuthority(session!, snapshot)
@@ -272,10 +273,7 @@ extension SessionView {
         focusTopologyChanged = true
         attachedOrMoved = true
       }
-      if view.frame != snapped {
-        view.frame = snapped
-        attachedOrMoved = true
-      }
+      if placeMacView(view, snapped, id, snapshot) { attachedOrMoved = true }
       if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
         applyAppBoxShadow(box, id, snapshot, self)
       }

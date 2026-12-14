@@ -86,14 +86,16 @@ extension SessionView {
     }
     for e in entries where e.node != 0 {
       guard let view = views[e.node] else { continue }
-      let hide = !active.contains(e.node)
+      let transform = macRouteTransform(snapshot, e.node, view.bounds.width)
+      let hide = !active.contains(e.node) || transform.hidden
       if view.isHidden != hide {
         view.isHidden = hide
       }
-      if !hide, let colX = colOffsets[e.node], abs(view.frame.origin.x - colX) > 0.5 {
-        var f = view.frame
-        f.origin.x = colX
-        view.frame = f
+      if !hide, let colX = colOffsets[e.node] {
+        let x = colX + transform.x
+        if abs(view.frame.origin.x - x) > 0.5 {
+          view.setFrameOrigin(NSPoint(x: x, y: view.frame.origin.y))
+        }
       }
     }
   }

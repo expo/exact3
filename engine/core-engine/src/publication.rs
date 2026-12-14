@@ -16,6 +16,9 @@ mod structure;
 pub(super) struct Sites<const SELECT: u32> {
     authored: Vec<(Kind, Site)>,
     clips: Option<&'static exact_core_plan::ClipUnit>,
+    #[cfg(exact_host_appkit)]
+    pub(super) repeated:
+        core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
     #[cfg(exact_native)]
     native: Option<&'static exact_core_plan::native_tables::NativeTables>,
@@ -66,6 +69,8 @@ pub(super) struct Sites<const SELECT: u32> {
     /// drops the copy, still publishing the map it held.
     #[cfg(test)]
     pub copy_stacking: bool,
+    #[cfg(test)]
+    pub repeated_reads: core::cell::Cell<usize>,
     /// Seeds in the structural builder.
     #[cfg(test)]
     pub defects: Defects,
@@ -138,6 +143,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         );
         Ok(Self {
             clips: links.clips,
+            #[cfg(exact_host_appkit)]
+            repeated: Default::default(),
             columns: links.columns,
             #[cfg(exact_native)]
             native: links.native,
@@ -198,6 +205,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             rebuild_siblings: false,
             #[cfg(test)]
             copy_stacking: false,
+            #[cfg(test)]
+            repeated_reads: Default::default(),
             #[cfg(test)]
             defects: Defects::default(),
         })
@@ -309,13 +318,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     },
                 ));
             }
-            Self::kind(
-                &self.plan,
-                Site::with_styles(&self.plan, declared, None, self.clips),
-                None,
-                self.hidden_text,
-            )
-            .ok()
+            self.repeated_site(declared)
         })
     }
 

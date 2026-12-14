@@ -590,6 +590,8 @@ impl LayoutRow {
 const KEPT: usize = 8;
 #[derive(Default)]
 pub struct LayoutSeam {
+    #[cfg(test)]
+    output_reads: core::cell::Cell<usize>,
     token_work: crate::style_ir::TokenWork,
     /// The session's column of the kernel's text-style table, by its index.
     column: u8,
@@ -719,7 +721,12 @@ impl LayoutSeam {
             Default::default()
         }
     }
+    pub(crate) fn parent(&self, id: SlotId) -> Result<Option<SlotId>, CoreFault> {
+        Ok(self.row(id)?.parent)
+    }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
+        #[cfg(test)]
+        self.output_reads.set(self.output_reads.get() + 1);
         self.rows.get(id).map(LayoutRow::output)
     }
     pub fn extended(&self, id: SlotId) -> Option<Extended> {
