@@ -316,6 +316,7 @@ grow = [
   [1, "Refuse local drop destinations without browser delivery (LLP 1263.003 D1)."],
   [2, "Reject link lift styling until browser drag delivery exists (LLP 1263.003 D1)."],
   [1, "Refuse picture and file delivery in the browser (LLP 1263.003 D1)."],
+  [4, "Include mounted plan node numbers in live inspection sessions (LLP 1172.025)."],
 ]
 
 [[piece]]

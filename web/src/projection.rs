@@ -333,7 +333,7 @@ pub(crate) fn project_plan<'p>(
     let plan = &plan;
     if census.development {
         (census.sites, census.selections) =
-            provenance::sites(plan, map, app).map_err(unsupported)?;
+            provenance::sites(plan, map, app, census.session_selection).map_err(unsupported)?;
     }
     let mut page = Page {
         cold_control: Some(false),

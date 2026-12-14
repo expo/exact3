@@ -211,6 +211,7 @@ pub(crate) fn sites(
     plan: &crate::plan::Plan,
     map: &contract::SourceMap,
     app: &Path,
+    session_selection: bool,
 ) -> Result<(Vec<serde_json::Value>, Selections), String> {
     let encoded = plan.encode();
     let bytes = map.selection_table(&encoded, app)?;
@@ -249,7 +250,10 @@ pub(crate) fn sites(
                 .ok_or("A node has no development site; rebuild the mapped plan")?;
             let mut site = serde_json::json!({"file":at.path,"position":at.position,
             "origins":style_origins(&table,plan,id as u64),
-            "site":{"declaration":id,"source":{"file":0,"start":at.range[0],"end":at.range[1]},"tokens":[]}});
+            "site":{"source":{"file":0,"start":at.range[0],"end":at.range[1]},"tokens":[]}});
+            if session_selection {
+                site["site"]["declaration"] = serde_json::json!(id);
+            }
             let css = node
                 .bindings
                 .iter()
