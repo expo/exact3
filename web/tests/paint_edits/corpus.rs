@@ -867,7 +867,6 @@ fn non_paint_token_compares_sixteen_routes_without_storing_candidate_scripts() {
 }
 #[test]
 fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
-    use std::os::unix::fs::PermissionsExt;
     for size in [2_000_000, 20_000_000] {
         let app = tempfile::tempdir().unwrap();
         let source = r#"component App
@@ -899,11 +898,30 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
             retained.asset_work
         );
         assert_eq!(retained.asset_work, (0, 0));
-        let permissions = fs::metadata(&asset).unwrap().permissions();
-        fs::set_permissions(&asset, fs::Permissions::from_mode(0o0)).unwrap();
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            let original = fs::metadata(&asset).unwrap().permissions();
+            fs::set_permissions(&asset, fs::Permissions::from_mode(0o0)).unwrap();
+            original
+        };
+        #[cfg(windows)]
+        let exclusive = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = fs::File::options()
+                .read(true)
+                .share_mode(0)
+                .open(&asset)
+                .unwrap();
+            assert!(fs::File::open(&asset).is_err());
+            file
+        };
         let reused = design.prepare_source_edit(after.clone());
         let fork = design.launch_copy().publish(&app.path().join("fork"));
+        #[cfg(unix)]
         fs::set_permissions(&asset, permissions).unwrap();
+        #[cfg(windows)]
+        drop(exclusive);
         assert!(
             reused.is_ok(),
             "an unchanged asset is fingerprinted without opening it"
@@ -930,13 +948,10 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
             assert_eq!(result.exit_code, 0, "{:?}", result.findings);
             build.out.join(&expected_asset)
         };
-        use std::os::unix::fs::MetadataExt;
         let first = publish("first");
         let next = publish("next");
-        assert_eq!(
-            fs::metadata(first).unwrap().ino(),
-            fs::metadata(next).unwrap().ino()
-        );
+        let identity = |path| exact_filesystem::identity(&fs::File::open(path).unwrap()).unwrap();
+        assert_eq!(identity(first), identity(next));
         bytes.push(1);
         fs::write(&asset, bytes).unwrap();
         assert!(!publish("changed").exists());

@@ -424,6 +424,29 @@ fn project(
     .to_string())
 }
 
+fn build_manifest(root: &Path, directory: &Path) -> PathBuf {
+    // An absolute verbatim Windows path makes Cargo's crate metadata depend on the app location.
+    directory
+        .strip_prefix(root)
+        .unwrap_or(directory)
+        .join("Cargo.toml")
+}
+
+#[test]
+fn generated_manifest_argument_survives_app_relocation() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let relative = Path::new(".exact/web-bake/exact-web-bake/crate/key");
+    let shared = base.join("shared target");
+    for root in [base.join("app"), base.join("moved app")] {
+        assert_eq!(
+            build_manifest(&root, &root.join(relative)),
+            relative.join("Cargo.toml")
+        );
+        assert_eq!(build_manifest(&root, &shared), shared.join("Cargo.toml"));
+    }
+}
+
 fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     match fs::read(path) {
         Ok(current) if current == bytes => return Ok(()),
@@ -432,6 +455,17 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         Err(error) => return Err(error),
     }
     fs::write(path, bytes)
+}
+
+// Cargo publishes the same artifact name for every manifest using this crate name.
+fn lock_artifact(cache: &Path) -> std::io::Result<fs::File> {
+    let lock = fs::File::options()
+        .write(true)
+        .truncate(false)
+        .create(true)
+        .open(cache.join(".lock"))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 pub fn build(
@@ -502,13 +536,7 @@ strip = true
     );
     let cache = target.join("exact-web-bake").join(&crate_name);
     fs::create_dir_all(&cache).map_err(build_error)?;
-    // Cargo publishes the same artifact name for every manifest using this crate name.
-    let lock = fs::File::options()
-        .append(true)
-        .create(true)
-        .open(cache.join(".lock"))
-        .map_err(build_error)?;
-    lock.lock().map_err(build_error)?;
+    let _lock = lock_artifact(&cache).map_err(build_error)?;
     let directory = cache.join(format!("{:x}", Sha256::digest(manifest.as_bytes())));
     fs::create_dir_all(&directory).map_err(build_error)?;
     write_if_changed(&directory.join("Cargo.toml"), manifest.as_bytes()).map_err(build_error)?;
@@ -541,7 +569,7 @@ strip = true
             "wasm32-unknown-unknown",
             "--manifest-path",
         ])
-        .arg(directory.join("Cargo.toml"))
+        .arg(build_manifest(&root, &directory))
         .env("CARGO_TARGET_DIR", &target)
         .env("CARGO_INCREMENTAL", "0")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
@@ -557,4 +585,20 @@ strip = true
         .join(format!("{crate_name}.wasm"));
     work.built();
     fs::read(path).map_err(build_error)
+}
+
+#[test]
+fn seeded_artifact_lock_excludes_a_second_build_until_release() {
+    let cache = tempfile::tempdir().unwrap();
+    let guard = lock_artifact(cache.path()).unwrap();
+    let contender = fs::File::options()
+        .write(true)
+        .open(cache.path().join(".lock"))
+        .unwrap();
+    assert!(matches!(
+        contender.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(guard);
+    contender.try_lock().unwrap();
 }

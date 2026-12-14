@@ -126,9 +126,13 @@ fn display<'a>(file: &'a Path, app: &Path) -> Result<std::borrow::Cow<'a, str>, 
     Ok(if file.to_str().is_some_and(|s| s.starts_with("exact:")) {
         file.to_string_lossy()
     } else {
-        file.strip_prefix(app.parent().unwrap_or(app))
+        let path = file
+            .strip_prefix(app.parent().unwrap_or(app))
             .map_err(|_| format!("Source {} lies outside the app tree", file.display()))?
-            .to_string_lossy()
+            .to_string_lossy();
+        #[cfg(windows)]
+        let path = path.replace(std::path::MAIN_SEPARATOR, "/").into();
+        path
     })
 }
 

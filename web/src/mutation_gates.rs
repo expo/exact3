@@ -277,10 +277,7 @@ if(!head||feed.active!==head||!moduleRow.pending)throw Error('transient module g
                 crate::derive::equality()
             ));
         }
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         assert!(
             output.status.success(),
             "{}",

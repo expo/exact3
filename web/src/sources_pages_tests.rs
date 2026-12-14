@@ -43,10 +43,7 @@ pageAnswer(r,r.active,{failure:['offline','tail','']});
             crate::derive::equality()
         ));
     }
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
+    let output = crate::tests::bun::run(&script);
     assert!(
         output.status.success(),
         "{}",
@@ -148,10 +145,7 @@ component App:
 }
 
 fn check_page_script(script: &str) {
-    let output = std::process::Command::new("bun")
-        .args(["-e", script])
-        .output()
-        .unwrap();
+    let output = crate::tests::bun::run(script);
     assert!(
         output.status.success(),
         "{}",
@@ -375,10 +369,7 @@ appEsmSync();appEsmRelease();
 if(meta.pending||meta.failed||meta.value!==2)throw Error('retry '+JSON.stringify(meta));
 "#;
     let script = format!("{}{check}", esm::runtime(&plan));
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
+    let output = crate::tests::bun::run(&script);
     assert!(
         output.status.success(),
         "{}",
@@ -495,10 +486,7 @@ if(row.count!==1||row.hasMore)throw Error('new head budget');
                 "{{let cause='';try{{(()=>{{{body}{check}}})();}}catch(e){{cause=e.message;}}if(cause!=={expected})throw Error('expected '+{expected}+', got '+cause);}}"
             ));
     }
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
+    let output = crate::tests::bun::run(&script);
     assert!(
         output.status.success(),
         "{}",
@@ -584,10 +572,7 @@ if(cause!=={expected})throw Error('expected '+{expected}+', got '+cause);
 }}"#
         ));
     }
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
+    let output = crate::tests::bun::run(&script);
     assert!(
         output.status.success(),
         "{}",
@@ -692,10 +677,7 @@ if(!wakeQueue||!Number.isFinite(mutations[0].next))throw Error('stranded write, 
         let cases = format!(
             "for(const rejectRecovery of [false,true]){{{journal}{transaction}{failed}{test}}}"
         );
-        let output = std::process::Command::new("bun")
-            .args(["-e", &format!("{clock}{cases}")])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&format!("{clock}{cases}"));
         assert!(
             output.status.success(),
             "{feed}, covered {covered}: {}",
@@ -894,10 +876,7 @@ if(resources[0].count!==2||resources[0].failedMore||resources[0].pendingMore)thr
         row(&plan, &plan.resource_pages[0]).unwrap(),
         esm::resource_row(&plan, &plan.resources[1]).unwrap(),
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
+    let output = crate::tests::bun::run(&script);
     assert!(
         output.status.success(),
         "{}",
@@ -1001,10 +980,7 @@ for(const deferred of [true,false]){
         super::super::helpers(&plan),
         esm::runtime(&plan)
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
+    let output = crate::tests::bun::run(&script);
     assert!(
         output.status.success(),
         "{}",

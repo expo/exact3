@@ -2,6 +2,9 @@ use super::*;
 use exact_op::Verdict;
 use std::path::Path;
 
+#[path = "../tests/support/bun.rs"]
+pub(crate) mod bun;
+
 fn options(app: &Path, out: &Path) -> Build {
     Build {
         app: app.into(),

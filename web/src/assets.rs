@@ -9,28 +9,47 @@ use exact_plan::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    os::unix::fs::MetadataExt,
+    fs, io,
     path::{Path, PathBuf},
 };
 
+pub(crate) type FileKey = (u64, u64, i64, i64);
+
 #[derive(PartialEq, Eq, Clone, Copy)]
-struct Stamp {
-    device: u64,
-    inode: u64,
-    len: u64,
-    seconds: i64,
-    nanos: i64,
+pub(crate) struct Stamp {
+    pub key: FileKey,
+    pub len: u64,
+    pub is_dir: bool,
 }
+
 impl Stamp {
-    fn of(meta: &fs::Metadata) -> Self {
-        Self {
-            device: meta.dev(),
-            inode: meta.ino(),
+    pub fn read(path: &Path, follow: bool) -> io::Result<Self> {
+        #[cfg(unix)]
+        let (meta, key) = {
+            use std::os::unix::fs::MetadataExt;
+            let m = if follow {
+                fs::metadata(path)
+            } else {
+                fs::symlink_metadata(path)
+            }?;
+            let key = (m.dev(), m.ino(), m.mtime(), m.mtime_nsec());
+            (m, key)
+        };
+        #[cfg(windows)]
+        let (meta, key) = {
+            use std::os::windows::fs::MetadataExt;
+            let (m, (volume, index)) = exact_filesystem::metadata_with_identity(path, follow)?;
+            // FILETIME counts 100 ns ticks from 1601. Receipts use Unix seconds and nanoseconds.
+            let ticks = m.last_write_time();
+            let seconds = (ticks / 10_000_000) as i64 - 11_644_473_600;
+            let nanos = (ticks % 10_000_000) as i64 * 100;
+            (m, (volume, index, seconds, nanos))
+        };
+        Ok(Self {
+            key,
             len: meta.len(),
-            seconds: meta.mtime(),
-            nanos: meta.mtime_nsec(),
-        }
+            is_dir: meta.is_dir(),
+        })
     }
 }
 
@@ -56,7 +75,7 @@ impl Fingerprint {
             .emitted
             .as_ref()
             .ok_or_else(|| std::io::Error::other("the asset has no installed artifact"))?;
-        if Stamp::of(&fs::symlink_metadata(&emitted.path)?) != emitted.stamp {
+        if Stamp::read(&emitted.path, false)? != emitted.stamp {
             return Err(std::io::Error::other("the installed asset changed"));
         }
         fs::hard_link(&emitted.path, to)?;
@@ -71,7 +90,7 @@ impl Fingerprint {
     ) -> std::io::Result<()> {
         self.emitted = Some(Emitted {
             path: published,
-            stamp: Stamp::of(&fs::metadata(staged)?),
+            stamp: Stamp::read(staged, true)?,
             brotli,
         });
         Ok(())
@@ -1172,7 +1191,7 @@ pub(crate) fn collect(
         let refused = |error: std::io::Error| {
             format!("Cannot read local asset {name}: {error}; restore its readable bytes")
         };
-        let stamp = Stamp::of(&fs::metadata(&path).map_err(refused)?);
+        let stamp = Stamp::read(&path, true).map_err(refused)?;
         let prior = installed.and_then(|assets| assets.get(name));
         if let Some(previous) = prior.filter(|asset| {
             asset.stamp == stamp && asset.dims.is_some() && (!emit || asset.emitted.is_some())
@@ -1181,7 +1200,7 @@ pub(crate) fn collect(
             continue;
         }
         let bytes = fs::read(&path).map_err(refused)?;
-        if Stamp::of(&fs::metadata(&path).map_err(refused)?) != stamp {
+        if Stamp::read(&path, true).map_err(refused)? != stamp {
             return Err(format!(
                 "Local asset {name} changed while reading it; save the asset and retry"
             ));

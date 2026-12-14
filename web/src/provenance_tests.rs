@@ -31,6 +31,13 @@ fn wrong(table: &Provenance) -> Vec<String> {
     out
 }
 
+#[test]
+fn source_paths_in_a_site_use_slashes_on_every_host() {
+    let app = Path::new("apps").join("shop");
+    let file = app.join("views").join("cart.contract");
+    assert_eq!(display(&file, &app).unwrap(), "shop/views/cart.contract");
+}
+
 fn built() -> Provenance {
     let (_temp, request) = fixture(SOURCE);
     let result = build(&request);

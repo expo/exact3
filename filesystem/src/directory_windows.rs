@@ -125,6 +125,21 @@ fn open_encoded(
     validate(&file)?;
     Ok(file)
 }
+/// Read the identity and attributes of the same file or directory.
+pub fn metadata_with_identity(
+    path: &Path,
+    follow: bool,
+) -> io::Result<(std::fs::Metadata, (u64, u64))> {
+    let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
+    if !follow {
+        flags |= FILE_FLAG_OPEN_REPARSE_POINT;
+    }
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(flags)
+        .open(path)?;
+    Ok((file.metadata()?, identity(&file)?))
+}
 pub fn identity(file: &File) -> io::Result<(u64, u64)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is live and info has the required layout and size.

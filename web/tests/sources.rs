@@ -11,6 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "support/bun.rs"]
+mod bun;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -630,10 +633,7 @@ if (!errors.some(e => e.includes('exact: unhandled resource failure [shape]') &&
 }}
 "#
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &harness])
-        .output()
-        .unwrap();
+    let output = bun::run(&harness);
     assert!(
         output.status.success(),
         "bun check failed: {}",

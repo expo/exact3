@@ -1668,6 +1668,8 @@ grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust fl
   [40, "Select the portable web gesture module and install command parts through a shared core context."],
   [82, "Build selected Rust web data offline with the pinned compiler and prebuilt target plan libraries."],
   [19, "Verify the managed WebAssembly linker for the declared developer host."],
+  [19, "Lock the generated Wasm artifact on Windows and Unix and check contention and release (LLP 1209.002 D1)."],
+  [20, "Keep the generated Cargo manifest argument stable when a packed web app moves (LLP 1209.002 D1)."],
 ]
 
 [[piece]]

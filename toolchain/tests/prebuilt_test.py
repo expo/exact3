@@ -844,8 +844,9 @@ def check_packed_rust(root, release, record, origin, env):
     commands = (release, cache / record["hash"] / "bin/exact", cache / parts["web-bake"]["hash"] / "libexec/exact-web-bake",
                 rust / "bin/cargo", rust / "bin/rustc", rust / "lib/rustlib" / record["target"] / "bin/rust-lld")
     env = dict(env, CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER=str(root / "missing-system-linker"))
-    built_at = None
-    for mode in ("cold", "warm", "edit"):
+    for mode in ("cold", "warm", "relocated", "edit"):
+        if mode == "relocated":
+            app = shutil.copytree(app, root / "moved app", ignore=shutil.ignore_patterns(".exact"))
         if mode == "edit":
             source = app / "rust/src/lib.rs"
             original = source.read_text()
@@ -861,9 +862,13 @@ def check_packed_rust(root, release, record, origin, env):
         assert f'data-testid="data-answer">{answer}</div>' in (site / "answer/index.html").read_text()
         if mode != "edit":
             module, = (app / ".exact/web-bake/wasm32-unknown-unknown/release").glob("exact_bake_*.wasm")
-            if mode == "warm":
+            if mode == "cold":
+                original_wasm = module.read_bytes()
+                built_at = module.stat().st_mtime_ns
+            elif mode == "warm":
                 assert module.stat().st_mtime_ns == built_at
-            built_at = module.stat().st_mtime_ns
+            else:
+                assert module.read_bytes() == original_wasm, "moving the app changed the Wasm"
         if trace is not None:
             assert not any(str(CHECKOUT) in line for line in trace)
             allowed = set(map(str, commands))
