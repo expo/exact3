@@ -19,7 +19,7 @@ function hostSelectionSiteIds(place){
 }
 // The public node number is a DOM ordinal. Index mounted sites when the structure changes.
 const hostSelectionNumbers=new WeakMap(),hostMountedBySite=new Map();
-let hostSelectedNode;
+let hostSelectedNode,hostSelectedUse;
 function hostIndexSelectionNodes(){
   hostMountedBySite.clear();
   r.querySelectorAll('[data-site]').forEach((node,index)=>{
@@ -36,18 +36,36 @@ new MutationObserver(records=>{
     :[...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1)))
     hostIndexSelectionNodes();
 }).observe(r,{subtree:true,childList:true,attributes:true,attributeOldValue:true,attributeFilter:['data-site']});
+function hostUsePlace(id){
+  if(id===undefined)return;
+  const at=hostSites.at(-1)?.uses?.[id];
+  if(!at)throw Error('Missing component use; rebuild the development publication');
+  const [file,start,end]=at;
+  return {file,start,end};
+}
+function hostMountedSite({file,site},id){
+  const call=hostUsePlace(id);
+  if(!call)return {file,site};
+  const {start,end}=call;
+  return {file,site:{...site,instance:{use_id:id,file:call.file,source:{file:0,start,end}}}};
+}
 Object.assign(r.sessionHost,{
+  inspectSite(node,entry){
+    const id=hostSites.at(-1)?.uses&&this.mounted([+node.dataset.site],[node])[0].use_id;
+    return hostMountedSite(entry,id);
+  },
   readSelected(expected,property){
     if(hostSelectionPending())throw Error('The server children differ from the development rows; open the page first');
     const node=hostSelectedNode;
-    if(!hostSelectionOwns(node)||!r.contains(node)||+node.dataset.site!==expected.site||
+    const mount=node&&this.mounted([expected.site],[node])[0];
+    if(!mount||mount.use_id!==hostSelectedUse||!hostSelectionOwns(node)||!r.contains(node)||+node.dataset.site!==expected.site||
         hostSelectionNumbers.get(node)!==expected.node||
-        !hostSameKeys(this.mounted([expected.site],[node])[0].keys,expected.keys))
+        !hostSameKeys(mount.keys,expected.keys))
       throw Error('The selected node changed while reading it; select a mounted declaration');
     if(property!==null)return {style_trace:this.styleTrace('node '+expected.node,property)};
     const entry=hostSites[expected.site];
     if(!entry)throw Error('No authored selection site; rebuild the development publication');
-    return {inspected:hostInspectRange(entry)};
+    return {inspected:hostInspectRange(hostMountedSite(entry,mount.use_id))};
   },
   selectionRevision:()=>({applied:hostApplied,presented:hostPresented}),
   selectionNode({target,site}){
@@ -64,7 +82,8 @@ Object.assign(r.sessionHost,{
     const entryFor=node=>hostSites[node.dataset.site];
     const range=entry=>({...entry.site.source,file:entry.file});
     const mounted=(node,index)=>({...this.mounted([+node.dataset.site],[node])[0],node:index});
-    let place=site&&hostUnshiftPlace(site.place),keys=site?.keys;
+    let place=site&&hostUnshiftPlace(site.place),keys=site?.keys,pickedUse;
+    const caller=site?.call&&hostPlaceKey(hostUnshiftPlace(site.call));
     if(!site){
       const nodes=r.querySelectorAll('[data-site]');
       const pick=(node,index)=>point?node===hit:
@@ -80,15 +99,21 @@ Object.assign(r.sessionHost,{
         candidate=mounted(node,index);
         place=range(entry);
         keys=candidate.keys;
+        pickedUse=candidate.use_id;
       }
       if(!candidate)return {Err:foreign?'foreign_publication':'not_mounted'};
     }
     const candidates=new Map();
-    for(const site of hostSelectionSiteIds(place)){
-      for(const node of hostMountedBySite.get(site)??[]){
+    for(const ordinal of hostSelectionSiteIds(place)){
+      for(const node of hostMountedBySite.get(ordinal)??[]){
         if(!hostSelectionOwns(node)||!visible(node))continue;
         const mount=mounted(node,null);
-        if(hostSameKeys(mount.keys,keys))candidates.set(node,mount);
+        if(!hostSameKeys(mount.keys,keys))continue;
+        if(caller){
+          const call=hostUsePlace(mount.use_id);
+          if(!call||hostPlaceKey(call)!==caller)continue;
+        }else if(mount.use_id!==pickedUse)continue;
+        candidates.set(node,mount);
       }
     }
     let found,selectedNode;
@@ -98,12 +123,13 @@ Object.assign(r.sessionHost,{
       if(candidates.has(parent))continue;
       if(found)return {Err:'ambiguous'};
       selectedNode=node;
-      found={node:mount,...hostInspectRange(entryFor(node))};
+      found={node:mount,...hostInspectRange(hostMountedSite(entryFor(node),mount.use_id))};
     }
     if(!found)return {Err:'not_mounted'};
     const number=hostSelectionNumbers.get(selectedNode);
     if(number===undefined)throw Error('The mounted node has no number; reopen the development publication');
     hostSelectedNode=selectedNode;
+    hostSelectedUse=found.node.use_id;
     found.node.node=number;
     return {Ok:found};
   },

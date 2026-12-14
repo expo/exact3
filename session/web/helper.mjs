@@ -329,7 +329,7 @@ async function selectNode(candidate){
     const live=self.exactSessionDocument===${JSON.stringify(documentId)};
     const located=live?candidate.site?.here:candidate.site?.launched;
     if(located?.Err)return {at,result:{Ok:{selection_stale:located.Err}}};
-    const site=located&&{place:located.Ok,keys:candidate.site.keys};
+    const site=located&&{...located.Ok,keys:candidate.site.keys};
     const reading=host.selectionNode({target:candidate.target,site});
     if(reading.Ok)reading.Ok.source_revision=live?candidate.source_revision:${JSON.stringify(launchRevision)};
     const frame={document:self.exactSessionDocument,entry:navigation.currentEntry?.id,at};

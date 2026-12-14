@@ -43,6 +43,7 @@ pub(crate) fn instances(
     if !plan.facts.flat_view.get() {
         let mut instrument = Census::default();
         instrument.development = census.development;
+        instrument.session_selection = census.session_selection;
         instrument.sites = census.sites.clone();
         for (i, id) in reached.iter().enumerate() {
             if let Some(owner) = plan.slots[*id as usize].owner {

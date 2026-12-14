@@ -167,7 +167,7 @@ pub(crate) fn script(
     let kept_windows = if routed {
         crate::list_window::kept_ports(
             plan,
-            crate::resource::repeat_keys_qualified(plan, instances),
+            crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
         )
     } else {
         None
@@ -1056,7 +1056,7 @@ pub(crate) fn script(
             kinds.contains(&exact_plan::EventKind::Intersect),
             (
                 crate::bindings::scoped(plan),
-                crate::resource::repeat_keys_qualified(plan, instances),
+                crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?);

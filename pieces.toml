@@ -317,6 +317,7 @@ grow = [
   [2, "Reject link lift styling until browser drag delivery exists (LLP 1263.003 D1)."],
   [1, "Refuse picture and file delivery in the browser (LLP 1263.003 D1)."],
   [4, "Include mounted plan node numbers in live inspection sessions (LLP 1172.025)."],
+  [60, "Read row keys and the mounted shared caller from the same browser occurrence path."],
 ]
 
 [[piece]]
@@ -924,6 +925,7 @@ grow = [
     [5, "Name the page resource when a state wait reads its tail status (LLP 1262)."],
     [48, "Resolve inlined component calls against the mounted plan node and show their public source locations (LLP 1172.025)."],
     [8, "Use the same mounted plan node for inspection and provenance lookups (LLP 1172.025)."],
+  [20, "Retain the published caller when resolving a browser selection after source edits."],
 ]
 
 [[piece]]

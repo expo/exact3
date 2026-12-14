@@ -289,9 +289,24 @@ pub(crate) fn sites(
             Ok(site)
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // Document metadata follows the node ordinals through publication and live edits.
+    let mut document = serde_json::Map::new();
     if !modes.is_empty() {
-        // Keep document metadata beside the site slots, including in live edits.
-        sites.push(serde_json::json!({ "modes": modes }));
+        document.insert("modes".into(), modes.into());
+    }
+    if session_selection && !plan.component_uses.is_empty() {
+        let uses = (0..plan.component_uses.len())
+            .map(|id| {
+                let at = table
+                    .component_use(exact_plan::ComponentUsesId(id as u32))
+                    .ok_or("A component use has no source range; rebuild the mapped plan")?;
+                Ok::<_, String>(serde_json::json!([at.path, at.range[0], at.range[1]]))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        document.insert("uses".into(), uses.into());
+    }
+    if !document.is_empty() {
+        sites.push(document.into());
     }
     Ok((sites, programs))
 }

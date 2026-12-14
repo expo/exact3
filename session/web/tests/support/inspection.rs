@@ -268,7 +268,12 @@ fn mounted_keys_follow_emitted_frames_and_refuse_missing_or_reversed_keys() {
         eprintln!("mounted keys seed refused: {mutation}");
     }
     running.probe("document.body.sessionHost.mounted=savedMounted;self.savedKey=document.body.sessionHost.node('title-1').dataset.k;true");
-    for key in ["n3[", "n3[[1,\"no-ordinal\"]]"] {
+    for key in [
+        "n3[",
+        r#"n3[[1,"no-ordinal"]]"#,
+        r#"n3[["u","9"]]"#,
+        r#"n3[["u",-1]]"#,
+    ] {
         running.probe(&format!(
             "document.body.sessionHost.node('title-1').dataset.k={};true",
             json!(key)
@@ -287,6 +292,116 @@ fn mounted_keys_follow_emitted_frames_and_refuse_missing_or_reversed_keys() {
     }
     running.probe("document.body.sessionHost.node('title-1').dataset.k=savedKey;true");
     assert!(reference.send(Record::Close).result.is_ok());
+}
+
+#[test]
+fn shared_component_inspection_reads_the_mounted_caller_and_repeat_keys() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"use Card from "./card.contract"
+component App:
+  view:
+    column:
+      text "Edit" testId="edit" opacity=1
+      Card(label="one")
+      Card(label="two")
+"#;
+    let card = r#"component Card:
+  props:
+    label: string
+  view:
+    column:
+      for item in ["key:u9"] key=item:
+        Head(name=label)
+
+component Head:
+  props:
+    name: string
+  view:
+    text name testId=name role="heading" aria-level=2
+"#;
+    std::fs::write(app.path().join("card.contract"), card).unwrap();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Calls","app":{"id":"dev.exact.calls","name":"Calls"}}"#,
+    )
+    .unwrap();
+    let mut running = Running::app("", app.path());
+    running.host.send(Record::Open("/".into())).result.unwrap();
+    let mut current = source.to_string();
+    for id in ["one", "two"] {
+        let Answered::Inspected { site, file } = running
+            .host
+            .send(Record::Inspect(id.into()))
+            .result
+            .unwrap()
+        else {
+            panic!("inspected node")
+        };
+        let instance = site.instance.expect("the mounted Card caller");
+        assert_eq!(instance.file.as_deref(), Some("app.contract"));
+        assert_eq!(file, "card.contract");
+        let call = &current[instance.source.start as usize..instance.source.end as usize];
+        assert_eq!(call, format!("Card(label=\"{id}\")"));
+        let Answered::Mounted(nodes) = running
+            .host
+            .send(Record::Mounted(vec![u64::from(site.declaration.unwrap())]))
+            .result
+            .unwrap()
+        else {
+            panic!("mounted nodes")
+        };
+        assert_eq!(nodes.len(), 2);
+        let row = nodes
+            .iter()
+            .find(|n| n.test_id.as_deref() == Some(id))
+            .unwrap();
+        assert_eq!(row.use_id, Some(instance.use_id));
+        assert_eq!(row.keys.as_deref().unwrap(), [r#""key:u9""#]);
+        let target = exact_session_host::selection::Target::TestId(id.into());
+        let selected = running
+            .host
+            .send(Record::SelectNode(SelectionCandidate::Target(target)))
+            .result
+            .unwrap();
+        let Answered::SelectionRead(Ok(found)) = selected else {
+            panic!("selection: {selected:?}")
+        };
+        let held = found.identity.unwrap();
+        assert_eq!(held.use_id, row.use_id);
+        if id == "one" {
+            running
+                .host
+                .send(Record::SetStyle {
+                    test_id: "edit".into(),
+                    property: "opacity".into(),
+                    value: "0.625".into(),
+                })
+                .result
+                .unwrap();
+            current = running
+                .host
+                .sources
+                .text("app.contract")
+                .unwrap()
+                .to_owned();
+            assert_ne!(current, source);
+        }
+        let again = running
+            .host
+            .send(Record::SelectNode(SelectionCandidate::Site(held)))
+            .result
+            .unwrap();
+        let Answered::SelectionRead(Ok(found)) = again else {
+            panic!("held selection: {again:?}")
+        };
+        assert_eq!(found.node.test_id.as_deref(), Some(id));
+        let call = found.site.instance.unwrap().source;
+        assert_eq!(
+            &current[call.start as usize..call.end as usize],
+            format!("Card(label=\"{id}\")")
+        );
+    }
 }
 
 #[test]
