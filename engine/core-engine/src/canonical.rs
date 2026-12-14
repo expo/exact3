@@ -49,6 +49,7 @@ impl CoreEngine {
         bytes.push(env.fold.rows);
         bytes.push(u8::from(env.fold.separating));
         bytes.push(u8::from(env.regions.present));
+        bytes.extend_from_slice(&env.display_scale.to_bits().to_le_bytes());
         bytes.extend_from_slice(&env.keyboard_height.to_bits().to_le_bytes());
         bytes.push(u8::from(self.window.rooted));
 

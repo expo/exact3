@@ -15,7 +15,7 @@ impl StyleSite {
         kind: crate::layout_seam::LayoutKind,
         body: BodyFont,
         work: &TokenWork,
-        safe_area: Option<[i32; 4]>,
+        viewport: Option<([i32; 4], f32)>,
     ) -> Result<ComputedStyle, CoreFault> {
         let mut style = ComputedStyle::default();
         style.font_size = body.0.units;
@@ -35,7 +35,7 @@ impl StyleSite {
             if let Some(p) = parent.filter(|p| !p.tokens.is_empty()) {
                 style.tokens = tokens::resolve_tokens(Vec::new(), Some(p), work)?;
             }
-            if safe_area.is_some() {
+            if viewport.is_some() {
                 if !metadata {
                     style.inherits |= INHERITS_INSET_VISIBILITY;
                 }
@@ -72,7 +72,7 @@ impl StyleSite {
                 StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
                 StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
             };
-            if safe_area.is_some() {
+            if viewport.is_some() {
                 let display = winners[usize::from(StylePropId::DISPLAY.0 - 1)]
                     .and_then(|op| resolve(&style, op));
                 let hidden_here = metadata || display == Some(StyleValue::Display(Display::None));
@@ -109,11 +109,23 @@ impl StyleSite {
                     let v = if let StyleValue::Rem(bits) = v {
                         let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
                         StyleValue::Points(resolved.to_bits())
+                    } else if v == StyleValue::Hairline {
+                        if style.inset_hidden {
+                            continue;
+                        }
+                        let (_, scale) = viewport.ok_or(MalformedStyle)?;
+                        insets_read |= u16::from(super::DISPLAY_SCALE_READ);
+                        let pixel = if scale > 0.0 { scale.recip() } else { 1.0 };
+                        if prop.border_width_side().is_some() {
+                            StyleValue::Factor(pixel.to_bits())
+                        } else {
+                            StyleValue::Points(pixel.to_bits())
+                        }
                     } else if let StyleValue::Inset(inset) = v {
                         if style.inset_hidden {
                             continue;
                         }
-                        let sample = safe_area.ok_or(MalformedStyle)?;
+                        let (sample, _) = viewport.ok_or(MalformedStyle)?;
                         insets_read |= 1 << inset.edge;
                         let units = sample[usize::from(inset.edge)]
                             .checked_add(inset.adjustment)
@@ -303,6 +315,19 @@ mod tests {
             })
             .unwrap();
         assert_eq!(s.computed_style(c2).unwrap().font_size, 20 * 64);
+    }
+
+    #[test]
+    fn hairline_identity_survives_style_encoding() {
+        let ir = StyleIr::compile(&[rule(StylePropId::HEIGHT, StyleValue::Hairline)]).unwrap();
+        assert_eq!(
+            StyleIr::decode(&ir.encode().unwrap()).unwrap().rules,
+            ir.rules
+        );
+        assert_ne!(
+            StyleValue::Hairline.edge_scalar(),
+            StyleValue::Factor(1.0f32.to_bits()).edge_scalar()
+        );
     }
 
     #[test]

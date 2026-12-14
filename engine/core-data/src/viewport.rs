@@ -10,6 +10,8 @@ use exact_core::layout_seam::{LayoutEnv, SegmentRect, ViewportFold};
 pub struct Sample {
     pub points: [f32; 2],
     pub safe_area: [f32; 4],
+    /// Physical pixels per layout point, or zero when the host supplies no scale.
+    pub display_scale: f32,
     pub keyboard_height: f32,
     pub fold: ViewportFold,
 }
@@ -25,6 +27,7 @@ impl Sample {
         Self {
             points,
             safe_area: [0.0; 4],
+            display_scale: 0.0,
             keyboard_height: 0.0,
             fold: ViewportFold::continuous(),
         }
@@ -34,6 +37,7 @@ impl Sample {
         Self {
             points: env.viewport,
             safe_area: env.safe_area,
+            display_scale: env.display_scale,
             keyboard_height: env.keyboard_height,
             fold: env.fold,
         }
@@ -104,6 +108,9 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             let value = match plan.str(field.name) {
                 "width" => Value::Number(width.into()),
                 "height" => Value::Number(height.into()),
+                "devicePixelRatio" if sample.display_scale > 0.0 => {
+                    Value::some(Value::Number(sample.display_scale.into()))
+                }
                 "devicePixelRatio" => Value::NONE,
                 "keyboardHeight" => Value::Number(f64::from(sample.keyboard_height)),
                 "safeAreaTop" => Value::Number(f64::from(safe_top)),

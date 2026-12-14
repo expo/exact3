@@ -251,6 +251,8 @@ pub struct LayoutEnv {
     pub regions: LayoutRegions,
     /// Canonical foldable posture, hinge/crease geometry, and segment grid.
     pub fold: ViewportFold,
+    /// Physical pixels per layout point, or zero when the host supplies no scale.
+    pub display_scale: f32,
     /// Software keyboard occlusion height in CSS points (`0.0` when hidden).
     pub keyboard_height: f32,
 }
@@ -262,6 +264,7 @@ impl Default for LayoutEnv {
             viewport: [0.0; 2],
             regions: LayoutRegions::none(),
             fold: ViewportFold::continuous(),
+            display_scale: 0.0,
             keyboard_height: 0.0,
         }
     }
@@ -296,6 +299,14 @@ impl LayoutEnv {
             if !v.is_finite() || v < 0.0 {
                 return Err("viewport dimension must be finite and non-negative");
             }
+        }
+        if !self.display_scale.is_finite()
+            || self.display_scale < 0.0
+            || (self.display_scale != 0.0 && !self.display_scale.recip().is_finite())
+        {
+            return Err(
+                "display scale must give a finite positive pixel length or be zero when unknown",
+            );
         }
         if !self.keyboard_height.is_finite() || self.keyboard_height < 0.0 {
             return Err("keyboard_height must be finite and non-negative");

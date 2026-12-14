@@ -1,18 +1,14 @@
 use super::*;
 use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
 
-/// A session's complete safe-area sample, and the boxes that read each physical edge
-/// behind the link [`enable`] makes. A session whose plan reads no inset holds neither:
-/// its seam and journal reach the reader sets only through this table of functions, so a
-/// product that never enables the sample links none of them.
+/// Hold viewport facts and their reader sets only for sessions that link environment lengths
 pub(super) struct Insets {
     pub values: [i32; 4],
     pub env: LayoutEnv,
     readers: Box<dyn Readers>,
 }
 
-/// The boxes subscribed to each physical edge. Only visible readers subscribe; a box
-/// resolves the retained sample when shown.
+/// Subscribe visible boxes to each safe-area edge or display scale they read. Hidden boxes resolve the retained sample when shown.
 trait Readers {
     /// Subscribe a box to the edges its new style reads and unsubscribe it from those it
     /// no longer reads, entered in the turn's journal first.
@@ -31,7 +27,8 @@ trait Readers {
 }
 
 #[derive(Default)]
-struct Subscribed([BTreeSet<SlotId>; 4]);
+// Four physical edges and the display scale share the same transactional reader index.
+struct Subscribed([BTreeSet<SlotId>; 5]);
 
 impl Readers for Subscribed {
     fn mark(
@@ -143,6 +140,11 @@ impl LayoutSeam {
         let changed = (0..4)
             .filter(|&edge| values[edge] != held.values[edge])
             .fold(0, |edges, edge| edges | 1 << edge);
+        let changed = if held.env.display_scale != env.display_scale {
+            changed | crate::style_ir::DISPLAY_SCALE_READ
+        } else {
+            changed
+        };
         let readers = if changed != 0 {
             held.readers.reading(changed)?
         } else {

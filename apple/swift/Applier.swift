@@ -134,6 +134,7 @@ final class SessionView: UIView {
     paintOrderNodes = Set<UInt32>()
   var accessCustom = Set<UInt32>(), containerAccess = Set<ObjectIdentifier>()
   #if VIEWPORT
+    var viewportScale: CGFloat = 0
     var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
   #endif
   #if SCROLL && VIEWPORT

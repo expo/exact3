@@ -129,6 +129,7 @@ typedef struct {
     float font;
     ExactSafeAreaInsets safe_area;
     ExactLayoutRegions regions;
+    float display_scale;
     float keyboard_height;
     ExactViewportFold fold;
 } ExactViewportSample;

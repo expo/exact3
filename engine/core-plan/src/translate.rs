@@ -208,7 +208,9 @@ fn binding_in<const SELECT: u32>(
                 .and_then(|s| s.metric?(plan, binding, &original, links.style_column?))
                 .or_else(|| styles?(plan, binding, &original))?;
             match decl {
-                crate::Declaration::Set(StyleValue::Inset(_)) if links.styles?.insets.is_none() => {
+                crate::Declaration::Set(StyleValue::Inset(_) | StyleValue::Hairline)
+                    if links.styles?.insets.is_none() =>
+                {
                     None
                 }
                 crate::Declaration::Set(v) => Some(Binding::Linked(id, v)),
@@ -331,6 +333,7 @@ pub(super) fn with_support(
     for b in p.bindings.iter() {
         let resource = match linked_literal(p, &b, links) {
             Some(StyleValue::GridColumns(_)) => "a grid template",
+            Some(StyleValue::Hairline) => "a device pixel",
             Some(StyleValue::Inset(_)) => "a safe-area inset",
             Some(StyleValue::Math(_)) => "a calculated length",
             // The program below measures text with no typography rows.

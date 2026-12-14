@@ -2427,8 +2427,8 @@
         "safe-area-zero"
       ],
       "infrastructure": false,
-      "find": "    guard size != viewport || font != self.font || insets != viewportInsets else { return nil }\n    let sample = ExactSafeAreaInsets(\n      top: Float(insets.top), right: Float(insets.right),\n      bottom: Float(insets.bottom), left: Float(insets.left))\n    func send() -> Int32 {\n",
-      "replace": "    guard size != viewport || font != self.font || insets != viewportInsets else { return nil }\n    var sent = seeded(\"safe-area-zero\") ? UIEdgeInsets.zero : insets\n    #if DEVELOPMENT\n      if seeded(\"safe-area-invalid\"), !publish { sent.top = -1 }\n      if seeded(\"safe-area-mixed-rotation\"), publish,\n        (size.width > size.height) != (viewport.width > viewport.height)\n      {\n        sent = viewportInsets\n      }\n    #endif\n    let sample = ExactSafeAreaInsets(\n      top: Float(sent.top), right: Float(sent.right),\n      bottom: Float(sent.bottom), left: Float(sent.left))\n    func send() -> Int32 {\n"
+      "find": "    else { return nil }\n    let sample = ExactSafeAreaInsets(\n      top: Float(insets.top), right: Float(insets.right),\n      bottom: Float(insets.bottom), left: Float(insets.left))\n    func send() -> Int32 {\n",
+      "replace": "    else { return nil }\n    var sent = seeded(\"safe-area-zero\") ? UIEdgeInsets.zero : insets\n    #if DEVELOPMENT\n      if seeded(\"safe-area-invalid\"), !publish { sent.top = -1 }\n      if seeded(\"safe-area-mixed-rotation\"), publish,\n        (size.width > size.height) != (viewport.width > viewport.height)\n      {\n        sent = viewportInsets\n      }\n    #endif\n    let sample = ExactSafeAreaInsets(\n      top: Float(sent.top), right: Float(sent.right),\n      bottom: Float(sent.bottom), left: Float(sent.left))\n    func send() -> Int32 {\n"
     },
     {
       "file": "Viewport.swift",

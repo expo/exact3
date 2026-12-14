@@ -408,6 +408,16 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_and_splits_1245() {
     .unwrap();
     assert!(crate::selection::fold_env(&segments));
 
+    let hairline = contract::compile(
+        r#"component App:
+  view:
+    box height="-exact-hairline"
+"#,
+    )
+    .unwrap();
+    assert!(crate::selection::viewport(&hairline));
+    assert!(!crate::selection::fold_env(&hairline));
+
     let regions_only = contract::compile(
         "component App\n  view\n    view padding-top=\"env(-exact-layout-margins-inset-top)\"\n      text \"Hi\"\n",
     )

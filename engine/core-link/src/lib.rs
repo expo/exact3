@@ -998,6 +998,10 @@ fn style_entries(
                 Declaration::Set(StyleValue::Calc(c)) => {
                     format!("Set(Calc(exact_core::style_ir::{c:?}))")
                 }
+                Declaration::Set(StyleValue::Hairline) => {
+                    insets = true;
+                    "Set(Hairline)".into()
+                }
                 Declaration::Set(StyleValue::Inset(v)) => {
                     insets = true;
                     format!("Set(Inset(exact_core::style_ir::{v:?}))")

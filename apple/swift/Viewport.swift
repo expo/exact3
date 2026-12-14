@@ -150,14 +150,11 @@ extension SessionView {
     guard size.width > 0, size.height > 0 else {
       return publish ? nil : "lay out a positive viewport before opening"
     }
-    if size == viewport && font == self.font && insets == viewportInsets
-      && foldSampleNeedsReport(self)
-    {
-      // Force the exact seed_patches anchor below to run when fold/region state changed at fixed size.
-      return reportFoldSample(
-        session: session, size: size, font: font, insets: insets, publish: publish)
-    }
-    guard size != viewport || font != self.font || insets != viewportInsets else { return nil }
+    let scale = traitCollection.displayScale
+    guard
+      size != viewport || font != self.font || insets != viewportInsets || scale != viewportScale
+        || foldSampleNeedsReport(self)
+    else { return nil }
     let sample = ExactSafeAreaInsets(
       top: Float(insets.top), right: Float(insets.right),
       bottom: Float(insets.bottom), left: Float(insets.left))
@@ -171,23 +168,8 @@ extension SessionView {
     guard result >= 0 else { return sessionError() }
     viewport = size
     self.font = font
+    viewportScale = scale
     viewportInsets = insets
-    if publish && result > 0 { take() }
-    return nil
-  }
-
-  private func reportFoldSample(
-    session: UnsafeMutableRawPointer,
-    size: CGSize,
-    font: Float,
-    insets: UIEdgeInsets,
-    publish: Bool
-  ) -> String? {
-    let sample = ExactSafeAreaInsets(
-      top: Float(insets.top), right: Float(insets.right),
-      bottom: Float(insets.bottom), left: Float(insets.left))
-    let result = sendViewportSample(self, session, size, font, sample)
-    guard result >= 0 else { return sessionError() }
     if publish && result > 0 { take() }
     return nil
   }
@@ -203,11 +185,19 @@ private func foldSampleNeedsReport<T: UIView>(_: T) -> Bool { false }
 
 @inline(__always)
 private func sendViewportSample<T: UIView>(
-  _: T,
+  _ view: T,
   _ session: UnsafeMutableRawPointer,
   _ size: CGSize,
   _ font: Float,
   _ insets: ExactSafeAreaInsets
 ) -> Int32 {
-  exact_session_resize_with_insets(session, Float(size.width), Float(size.height), font, insets)
+  var sample = ExactViewportSample()
+  sample.width = Float(size.width)
+  sample.height = Float(size.height)
+  sample.font = font
+  sample.safe_area = insets
+  sample.display_scale = Float(view.traitCollection.displayScale)
+  sample.fold.cols = 1
+  sample.fold.rows = 1
+  return exact_session_resize_with_sample(session, &sample)
 }

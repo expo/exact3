@@ -282,6 +282,7 @@ final class FoldHost {
       font: font,
       safe_area: insets,
       regions: regions,
+      display_scale: Float(view.traitCollection.displayScale),
       keyboard_height: kb,
       fold: fold
     )

@@ -191,6 +191,8 @@ pub struct LayoutEnv {
     pub viewport: [f32; 2],
     pub regions: LayoutRegions,
     pub fold: ViewportFold,
+    /// Physical pixels per layout point, or zero when the host supplies no scale.
+    pub display_scale: f32,
     pub keyboard_height: f32,
 }
 
@@ -201,6 +203,7 @@ impl Default for LayoutEnv {
             viewport: [0.0; 2],
             regions: LayoutRegions::none(),
             fold: ViewportFold::continuous(),
+            display_scale: 0.0,
             keyboard_height: 0.0,
         }
     }
@@ -215,6 +218,8 @@ pub struct ViewportSample {
     pub font: f32,
     pub safe_area: SafeAreaInsets,
     pub regions: LayoutRegions,
+    /// Physical pixels per layout point, or zero when the host supplies no scale.
+    pub display_scale: f32,
     pub keyboard_height: f32,
     pub fold: ViewportFold,
 }
@@ -238,6 +243,7 @@ impl ViewportSample {
                 left: 0.0,
             },
             regions: LayoutRegions::none(),
+            display_scale: 0.0,
             keyboard_height: 0.0,
             fold: ViewportFold::continuous(),
         }
@@ -263,6 +269,7 @@ impl ViewportSample {
             viewport: [self.width, self.height],
             regions: self.regions,
             fold: self.fold,
+            display_scale: self.display_scale,
             keyboard_height: self.keyboard_height,
         }
     }
@@ -288,6 +295,14 @@ impl ViewportSample {
                 return Err("safe area insets must be finite and non-negative");
             }
         }
+        if !self.display_scale.is_finite()
+            || self.display_scale < 0.0
+            || (self.display_scale != 0.0 && !self.display_scale.recip().is_finite())
+        {
+            return Err(
+                "display scale must give a finite positive pixel length or be zero when unknown",
+            );
+        }
         if !self.keyboard_height.is_finite() || self.keyboard_height < 0.0 {
             return Err("keyboard_height must be finite and non-negative");
         }
@@ -298,7 +313,7 @@ impl ViewportSample {
 
 /// Optional atomic viewport/environment receiver (`LLP 1245.000` S1).
 ///
-/// Applies `(width, height, font, safe_area, regions, keyboard_height, fold)` in one staged turn
+/// Applies `(width, height, font, safe_area, regions, display_scale, keyboard_height, fold)` in one staged turn
 /// with full rollback on refusal, keeping `exactViewport()`, `env(...)`, and split column rects
 /// consistent without breaking existing `InsetViewport` implementors.
 pub trait EnvViewport: Engine {

@@ -844,7 +844,9 @@ impl LayoutSeam {
                 kind,
                 self.body,
                 &self.token_work,
-                self.insets.as_ref().map(|insets| insets.values),
+                self.insets
+                    .as_ref()
+                    .map(|i| (i.values, i.env.display_scale)),
             )?;
             let cacheable = mount_key.filter(|_| {
                 !style.has_tokens() && parent_style.as_deref().is_none_or(|p| !p.has_tokens())
@@ -1242,7 +1244,9 @@ impl LayoutSeam {
                 row.kind,
                 self.body,
                 &self.token_work,
-                self.insets.as_ref().map(|insets| insets.values),
+                self.insets
+                    .as_ref()
+                    .map(|i| (i.values, i.env.display_scale)),
             )?;
             let (changes, was, relayout) = {
                 let old = row.style.get();

@@ -241,6 +241,11 @@ fn set(
             .map(Declaration::Paint);
     }
     let box_property = super::style_operand(id).filter(|&p| box_values::supports(p));
+    if value.as_str() == Some("-exact-hairline")
+        && box_property.is_some_and(|p| p.hairline_length())
+    {
+        return Some(Declaration::Set(StyleValue::Hairline));
+    }
     if box_property.is_none()
         && !matches!(
             id,

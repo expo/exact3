@@ -901,3 +901,58 @@ component App:
         "absent loading must clear ImageNodeRow::lazy"
     );
 }
+
+#[test]
+fn a_scale_change_resizes_hairlines_at_fixed_viewport_dimensions() {
+    let plan = compile(
+        r#"
+type Screen = { devicePixelRatio: option<number> }
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive density = match screen.devicePixelRatio { case some(n) => n, case none => 0 }
+  view:
+    column:
+      text `${density}` testId="ratio"
+      box testId="line" height="-exact-hairline"
+      box testId="row" border-bottom-width="-exact-hairline" border-bottom-style="solid":
+        box height=12
+      box testId="fixed" height=0.5
+"#,
+    );
+    let mut sample = sample_at(390.0, 844.0);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for scale in [2.0, 3.0, 1.0] {
+        sample.display_scale = scale;
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        let pixel = scale.recip();
+        assert_eq!(node_text(&mut engine, &scene, "ratio"), scale.to_string());
+        let Answered::Node(Some(row)) = engine
+            .sync(Question::Find {
+                test_id: "row".into(),
+            })
+            .unwrap()
+        else {
+            panic!("missing hairline row");
+        };
+        assert_eq!(
+            scene.row::<exact_scene::Paint>(row).unwrap().0.bottom,
+            pixel
+        );
+        for (id, height) in [("line", pixel), ("row", 12.0 + pixel), ("fixed", 0.5)] {
+            let actual = node_frame(&mut engine, &scene, id).3;
+            assert!(
+                (actual - height).abs() <= 1.0 / 128.0,
+                "{id} at {scale}x has height {actual}"
+            );
+        }
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Idle);
+    }
+    let mut bad = sample;
+    bad.display_scale = f32::NAN;
+    assert_eq!(engine.resize_with_sample(bad), Verdict::AppRefused);
+    assert_eq!(engine.viewport_sample(), sample);
+}

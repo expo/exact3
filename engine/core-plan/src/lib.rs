@@ -802,6 +802,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                                     (unit.parse)(p, &b, &v),
                                     Some(Declaration::Set(
                                         exact_core::style_ir::StyleValue::Inset(_)
+                                            | exact_core::style_ir::StyleValue::Hairline
                                     ))
                                 )
                             });

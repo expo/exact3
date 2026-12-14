@@ -48,6 +48,7 @@ pub(super) fn to_core_env(sample: &ViewportSample) -> exact_core::layout_seam::L
         viewport: [sample.width, sample.height],
         regions: to_core_regions(sample.regions),
         fold: to_core_fold(sample.fold),
+        display_scale: sample.display_scale,
         keyboard_height: sample.keyboard_height,
     }
 }
@@ -95,6 +96,7 @@ pub(super) fn from_core_env(env: &exact_core::layout_seam::LayoutEnv, font: f32)
             present: env.regions.present,
             edges: env.regions.edges,
         },
+        display_scale: env.display_scale,
         keyboard_height: env.keyboard_height,
         fold: from_core_fold(env.fold),
     }
@@ -434,6 +436,7 @@ where
         let default_fold = exact_core::layout_seam::ViewportFold::continuous();
         if core_env.regions.present
             || core_env.fold != default_fold
+            || core_env.display_scale != 0.0
             || core_env.keyboard_height != 0.0
             || self.window.env.is_some()
         {

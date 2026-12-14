@@ -78,6 +78,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         ]),
         25 => V::Math(u32::from_le_bytes(bytes(input)?)),
         26 => V::Rem(u32::from_le_bytes(bytes(input)?)),
+        29 => V::Hairline,
         27 => V::GridPlacement([
             u32::from_le_bytes(bytes(input)?),
             u32::from_le_bytes(bytes(input)?),
@@ -197,6 +198,7 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&h.to_le_bytes());
         }
         V::Math(id) => word(25, id),
+        V::Hairline => out.push(29),
         V::Rem(bits) => word(26, bits),
         V::GridPlacement([a, b]) => {
             out.push(27);

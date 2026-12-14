@@ -384,6 +384,7 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
   var viewport = CGSize.zero
   var font: Float = 16
+  var viewportScale: CGFloat = 0
   var viewportInsets = UIEdgeInsets.zero
   var viewportUpdatePending = false
   var contentRect: CGRect { bounds }
@@ -608,6 +609,7 @@ struct FoldHostProbeMain {
     check(probe_sample_calls() == 1, "FoldHost must route through exact_session_resize_with_sample; got \(probe_sample_calls())")
     check(probe_insets_calls() == 0, "FoldHost must bypass legacy resize_with_insets; got \(probe_insets_calls())")
     let sent = probe_last_sample()
+    check(sent.display_scale == Float(view.traitCollection.displayScale), "sample should carry the mounted display scale")
     check(sent.width == 951 && sent.height == 669, "sent dimensions mismatch: \(sent.width)x\(sent.height)")
     if #available(iOS 26.0, *) {
       check(sent.regions.present, "sent ExactViewportSample must carry regions.present = true on iOS 26+")

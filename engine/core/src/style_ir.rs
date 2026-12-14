@@ -158,6 +158,10 @@ impl StylePropId {
                     | Self::LETTER_SPACING
             )
     }
+    pub fn hairline_length(self) -> bool {
+        self.border_width_side().is_some()
+            || (self.font_relative_length() && self != Self::LETTER_SPACING)
+    }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
         if let Em(bits) | Points(bits) = v {
@@ -172,6 +176,9 @@ impl StylePropId {
         if let (Self::FONT_SIZE | Self::SHRINK | Self::FLEX_GROW, Factor(bits)) = (self, v) {
             let factor = f32::from_bits(bits);
             return factor.is_finite() && factor >= 0.;
+        }
+        if v == Hairline {
+            return self.hairline_length();
         }
         if let Inset(inset) = v {
             return inset.edge < 4
@@ -380,6 +387,8 @@ pub enum StyleValue {
     GridColumns(u32),
     Integer(u32),
     Inset(InsetLength),
+    /// One device pixel, resolved from the mounted viewport.
+    Hairline,
     Em(u32),
     Points(u32),
     Ratio([u32; 2]),
@@ -396,6 +405,8 @@ impl StyleValue {
     pub fn edge_scalar(self) -> Option<u32> {
         match self {
             Self::Factor(bits) => Some(bits),
+            // Widths are finite and nonnegative. Reserve a distinct identity for a live pixel across scale changes.
+            Self::Hairline => Some(u32::MAX - 1),
             Self::Keyword(k) => Some(k.into()),
             _ => None,
         }
@@ -1023,6 +1034,7 @@ impl Default for ComputedStyle {
         }
     }
 }
+pub(crate) const DISPLAY_SCALE_READ: u8 = 1 << 4;
 const INSETS_READ: StylePropId = StylePropId(0x7fff);
 const GRID_REM: StylePropId = StylePropId(0x7ffe);
 

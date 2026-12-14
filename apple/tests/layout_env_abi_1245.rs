@@ -63,15 +63,16 @@ fn c_abi_struct_layouts_match_session_h_1245() {
 
     assert_eq!(
         (size_of::<ViewportSample>(), align_of::<ViewportSample>()),
-        (204, 4)
+        (208, 4)
     );
     assert_eq!(offset_of!(ViewportSample, width), 0);
     assert_eq!(offset_of!(ViewportSample, height), 4);
     assert_eq!(offset_of!(ViewportSample, font), 8);
     assert_eq!(offset_of!(ViewportSample, safe_area), 12);
     assert_eq!(offset_of!(ViewportSample, regions), 28);
-    assert_eq!(offset_of!(ViewportSample, keyboard_height), 112);
-    assert_eq!(offset_of!(ViewportSample, fold), 116);
+    assert_eq!(offset_of!(ViewportSample, display_scale), 112);
+    assert_eq!(offset_of!(ViewportSample, keyboard_height), 116);
+    assert_eq!(offset_of!(ViewportSample, fold), 120);
 
     assert_eq!(
         (size_of::<ColumnRectC>(), align_of::<ColumnRectC>()),
@@ -169,7 +170,7 @@ component App:
   view:
     main width="100%" height="100%" position="relative":
       view testId="list" width="env(viewport-segment-width 0 0)" padding-top="env(-exact-layout-margins-inset-top)" height=60 box-sizing="border-box":
-        view testId="inner" height=10
+        view testId="inner" height="-exact-hairline"
       view testId="detail"
         position="absolute"
         left="env(viewport-segment-left 1 0)"
@@ -232,12 +233,14 @@ component NotFound:
             height: 669.0,
             font: 16.0,
         });
+        s.display_scale = 2.0;
         s.safe_area.top = 18.0;
         s.regions = LayoutRegions::none();
         assert_eq!(exact_session_resize_with_sample(session, &s), 1);
         assert!(sync_take(session, snap));
         let inner = find_node(session, "inner");
         assert_eq!((*exact_snapshot_node(snap, inner)).y, 18.0);
+        assert_eq!((*exact_snapshot_node(snap, inner)).height, 0.5);
 
         // 3. Atomic Duo fold + explicit regions + keyboard height at identical 951x669 size.
         let mut duo = s;
@@ -298,6 +301,7 @@ component NotFound:
         assert!(sync_take(session, snap));
         assert_eq!((*exact_snapshot_node(snap, list)).width, 951.0);
         assert_eq!((*exact_snapshot_node(snap, inner)).y, 18.0);
+        assert_eq!((*exact_snapshot_node(snap, inner)).height, 0.5);
         assert_eq!(read_text(snap, facts), "continuous:1x1:0:18:291");
 
         exact_snapshot_free(snap);
