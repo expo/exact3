@@ -62,3 +62,16 @@ component App
 - **Reduced motion:** gate on `exactViewport()`; drive `prefer prefers-reduced-motion reduce`.
   Apple and Android shared-element flights land at once.
 - **Check:** `clock settle` ends it; `screenshot .exact/m.png over 600 every 50` films it.
+
+## Synchronized animations
+
+Equal durations alone let pulses start out of step. On hosts that support clock
+timelines, add `use Activity from "exact:motion"` at the top of the file and
+`animation-timeline=Activity` to each copy of the “Saving…” label. A label that
+appears 400 ms into the 1.6 s loop joins a quarter of the way through. For a
+separate group, declare `timeline Pending` and use `animation-timeline=Pending`.
+
+The iOS target rejects `animation-timeline`. In a native view, capture
+`let start = CACurrentMediaTime()` once for the group. Give each pulse the same
+timing and set `animation.beginTime = layer.convertTime(start, from: nil)` in
+[each layer’s local time](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/AdvancedAnimationTricks/AdvancedAnimationTricks.html).

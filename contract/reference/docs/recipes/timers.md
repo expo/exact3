@@ -70,3 +70,11 @@ test "a countdown ends at zero"
 - `performanceNow()` restarts at launch. Store `time.epochAtZero + performanceNow()` for one that survives a quit ([recipe](timer-that-survives-relaunch.md)).
 
 Deferrable work: `every(5000, tick, wait=scrollend, max=1000)` or `after(800, save, wait=idle)`. `wait=frame` joins the next frame; `wait=update` joins existing frame demand. To coalesce wakes, `tolerance=500` instead of `wait=`. [Options](../reference.md#timer-options).
+
+## Synchronized timers
+
+For countdowns that update together, keep one root `task` active while any countdown
+runs. Read `performanceNow()` once per tick into `now`. Each countdown has its own
+`endsAt` and derives `max(0, endsAt - now)` from the same sample.
+
+For labels that pulse together, [share an animation timeline](motion.md#synchronized-animations).
