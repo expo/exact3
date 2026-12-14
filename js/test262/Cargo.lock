@@ -173,6 +173,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "simdutf8",
  "triomphe",
 ]
 
@@ -219,7 +220,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#1ec0528b8922331e64402e7c0fe683586442eb5b"
+source = "git+https://github.com/expo/ibex3?branch=main#bda6557c3ad1072e32df51899b1ab2e0b24837d7"
 dependencies = [
  "cc",
  "ibex-value",
@@ -228,7 +229,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#1ec0528b8922331e64402e7c0fe683586442eb5b"
+source = "git+https://github.com/expo/ibex3?branch=main#bda6557c3ad1072e32df51899b1ab2e0b24837d7"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -243,7 +244,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#1ec0528b8922331e64402e7c0fe683586442eb5b"
+source = "git+https://github.com/expo/ibex3?branch=main#bda6557c3ad1072e32df51899b1ab2e0b24837d7"
 dependencies = [
  "ibex-value",
  "libc",
@@ -252,12 +253,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#1ec0528b8922331e64402e7c0fe683586442eb5b"
+source = "git+https://github.com/expo/ibex3?branch=main#bda6557c3ad1072e32df51899b1ab2e0b24837d7"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#1ec0528b8922331e64402e7c0fe683586442eb5b"
+source = "git+https://github.com/expo/ibex3?branch=main#bda6557c3ad1072e32df51899b1ab2e0b24837d7"
 dependencies = [
  "cc",
  "ibex-bc",
@@ -803,6 +804,12 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "simdutf8"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "siphasher"
