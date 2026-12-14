@@ -12,8 +12,8 @@
 //!    segments, zero-width separating crease, and horizontal tabletop fold 1×2.
 //! 3. `Viewport.swift` + `FoldHost.swift` `sendViewportSample` hook end-to-end (including
 //!    fixed-size fold refresh via `foldSampleNeedsReport` and default no-op fallback).
-//! 4. Paired W1 negative controls: forgetting `out.present = true` and dropping horizontal
-//!    division handling MUST fail closed.
+//! 4. A configured button lays out its title in the fold spring on iOS 27.1 and later.
+//! 5. Negative controls omit region reporting, horizontal divisions or animated layout.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -478,11 +478,35 @@ struct FoldHostProbeMain {
       "right Duo segment mismatch: \(duo.segments.1)"
     )
 
+    // UIKit keeps the same division frame when the display opens flat.
+    let open = FoldHost.computeFold(
+      bounds: CGRect(x: 0, y: 0, width: 951, height: 669),
+      divisions: [(frame: CGRect(x: 455.5, y: 0, width: 40, height: 669), active: false)],
+      hingeFolded: false
+    )
+    check(open.posture == 0 && !open.separating, "inactive division split the flat display")
+    check(open.cols == duo.cols && open.segments.1.x == duo.segments.1.x,
+          "the division still describes the physical panels")
+
+    // The hinge callback can precede the division change in either direction.
+    let opening = FoldHost.computeFold(
+      bounds: CGRect(x: 0, y: 0, width: 951, height: 669),
+      divisions: [(frame: CGRect(x: 455.5, y: 0, width: 40, height: 669), active: true)],
+      hingeFolded: false
+    )
+    check(opening.posture == open.posture && !opening.separating, "a stale division kept the device folded")
+    let closing = FoldHost.computeFold(
+      bounds: CGRect(x: 0, y: 0, width: 951, height: 669),
+      divisions: [(frame: CGRect(x: 455.5, y: 0, width: 40, height: 669), active: false)],
+      hingeFolded: true
+    )
+    check(closing.posture == duo.posture && closing.separating, "the first partial fold waited for a second callback")
+
     // 3. Zero-width separating crease (width == 0 at x == 450).
     let crease = FoldHost.computeFold(
       bounds: CGRect(x: 0, y: 0, width: 900, height: 680),
       divisions: [(frame: CGRect(x: 450, y: 0, width: 0, height: 680), active: true)],
-      hingeFolded: false
+      hingeFolded: nil
     )
     check(crease.posture == 1 && crease.separating, "zero-width crease must be separating & folded")
     check(crease.cols == 2 && crease.rows == 1 && crease.segment_count == 2, "crease must be 2x1")
@@ -540,6 +564,45 @@ struct FoldHostProbeMain {
     let hostWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
     hostWindow.addSubview(view)
     hostWindow.layoutIfNeeded()
+    let host = FoldHost.ensure(on: view)
+    check(!host.present(open), "initial layout animated")
+    check(host.present(closing), "entering book mode missed the transition")
+    check(!host.present(duo), "the late division restarted the transition")
+    check(host.present(opening), "leaving book mode missed the transition")
+    check(!host.present(open), "a flat layout animated twice")
+    check(!host.present(tabletop), "rotation animated as a hinge change")
+    if #available(iOS 27.1, *) {
+      final class Control: UIButton {
+        var layoutDuration: TimeInterval = 0
+        override func layoutSubviews() {
+          super.layoutSubviews()
+          layoutDuration = UIView.inheritedAnimationDuration
+        }
+      }
+      let control = Control(frame: CGRect(x: 0, y: 0, width: 240, height: 76))
+      var configuration = UIButton.Configuration.filled()
+      configuration.title = "Lock"
+      configuration.image = UIImage(systemName: "lock.fill")
+      configuration.imagePlacement = .top
+      control.configuration = configuration
+      view.addSubview(control)
+      control.layoutIfNeeded()
+      let before = control.titleLabel!.center.x
+      let enabled = UIView.areAnimationsEnabled
+      UIView.setAnimationsEnabled(false)
+      var duration: TimeInterval = 0
+      animateFoldLayout({
+        duration = UIView.inheritedAnimationDuration
+        control.frame.size.width -= 60
+      }, paint: { _ in })
+      check(!UIView.areAnimationsEnabled, "fold animation escaped the mount pass")
+      UIView.setAnimationsEnabled(enabled)
+      check(duration > 0 && control.layoutDuration == duration,
+            "the button laid out outside the fold animation")
+      check(abs(control.titleLabel!.center.x - before + 30) < 1,
+            "the button title did not follow its center")
+      control.removeFromSuperview()
+    }
     let err = view.prepareOpeningViewport()
     check(err == nil, "prepareOpeningViewport failed: \(String(describing: err))")
     check(probe_sample_calls() == 1, "FoldHost must route through exact_session_resize_with_sample; got \(probe_sample_calls())")
@@ -693,6 +756,26 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         assert!(
             stdout.contains("IOS_27_1_APIS_EXECUTED=true"),
             "iPhone Duo (iOS 27.1) must execute #available(iOS 27.1, *) branch"
+        );
+    }
+
+    if stdout.contains("IOS_27_1_APIS_EXECUTED=true") {
+        // Catch a spring that resizes the button but leaves its content outside the animation.
+        let outside = fold_src.replacen("animations: layout)", "animations: {})\n  layout()", 1);
+        assert_ne!(outside, fold_src);
+        let negative = tmp.path().join("s1_fold_host_outside");
+        fs::write(&fold_path, outside).unwrap();
+        compile_with_bridge(
+            tmp.path(),
+            &[&app_path, &fold_path, &vp_path, &harness_path],
+            &["VIEWPORT", "REFERENCE"],
+            &negative,
+        );
+        let result = run_on_sim(&sim, &negative);
+        let reason = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && reason.contains("the button laid out outside"),
+            "expected the control to miss the fold spring when layout runs after the animation block, got {reason}"
         );
     }
 

@@ -432,44 +432,55 @@ extension SessionView {
       }
     }
     let (frameSet, orderSet, tailSet) = (Set(frames), Set(ordered), Set(tailOrdered))
-    orderIndex = [:]
-    orderKeeps.removeAll(keepingCapacity: true)
-    var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
-    for id in mountOrder(ordered + tailOrdered + frames)
-    where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
-      #if SCROLL || NOTES
-        if views[id] is UIScrollView && !(views[id] is UITextView) { scrolls.insert(id) }
-        if let scroll = views[id]?.superview as? UIScrollView, !(scroll is UITextView) {
-          scrolls.insert(UInt32(scroll.tag))
-        }
-      #endif
-      #if NAVIGATION && NATIVE_HINTS
-        if !whole && (orderSet.contains(id) || tailSet.contains(id)),
-          let outlet = navigation[id]?.view, let parent = outlet.superview
-        {
-          worked("ordered", id)
-          parent.bringSubviewToFront(outlet)
-          self.reordered(parent)
-        }
-      #endif
-      let mountedTarget = mount(
-        id, ordering: orderSet.contains(id), tail: tailSet.contains(id),
-        framing: frameSet.contains(id), skipOrder: skipOrder, lastView: &lastView,
-        lastLayer: &lastLayer)
-      #if ACCESSIBILITY_HIDDEN
-        worked("hidden-visit", id)
-        projectHidden(id, nil)
-      #endif
-      #if SCROLL || NOTES
-        if let scroll = mountedTarget as? UIScrollView, !(scroll is UITextView) {
-          scrolls.insert(UInt32(scroll.tag))
-        } else if let scroll = scrollAncestor(id) {
-          scrolls.insert(scroll)
+    applyFoldLayout(self, enabled: prevAnim && !whole) {
+      orderIndex = [:]
+      orderKeeps.removeAll(keepingCapacity: true)
+      var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
+      for id in mountOrder(ordered + tailOrdered + frames)
+      where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
+        #if SCROLL || NOTES
+          if views[id] is UIScrollView && !(views[id] is UITextView) { scrolls.insert(id) }
+          if let scroll = views[id]?.superview as? UIScrollView, !(scroll is UITextView) {
+            scrolls.insert(UInt32(scroll.tag))
+          }
+        #endif
+        #if NAVIGATION && NATIVE_HINTS
+          if !whole && (orderSet.contains(id) || tailSet.contains(id)),
+            let outlet = navigation[id]?.view, let parent = outlet.superview
+          {
+            worked("ordered", id)
+            parent.bringSubviewToFront(outlet)
+            self.reordered(parent)
+          }
+        #endif
+        let mountedTarget = mount(
+          id, ordering: orderSet.contains(id), tail: tailSet.contains(id),
+          framing: frameSet.contains(id), skipOrder: skipOrder, lastView: &lastView,
+          lastLayer: &lastLayer)
+        #if ACCESSIBILITY_HIDDEN
+          worked("hidden-visit", id)
+          projectHidden(id, nil)
+        #endif
+        #if SCROLL || NOTES
+          if let scroll = mountedTarget as? UIScrollView, !(scroll is UITextView) {
+            scrolls.insert(UInt32(scroll.tag))
+          } else if let scroll = scrollAncestor(id) {
+            scrolls.insert(scroll)
+          }
+        #endif
+      }
+      orderIndex = nil
+      orderKeeps.removeAll(keepingCapacity: true)
+    } paint: { animate in
+      #if APPEARANCE
+        for id in frames where !replacedSet.contains(id) {
+          if let paint = layers[id] {
+            animate(paint)
+            paint.sublayers?.forEach(animate)
+          }
         }
       #endif
     }
-    orderIndex = nil
-    orderKeeps.removeAll(keepingCapacity: true)
     var gateSubtrees = snapshot.subtree(movedChildren)
     #if NAVIGATION
       if navChanged {
@@ -1213,3 +1224,8 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func beginFrameBatch<T: UIView>(_: T, _: Revision) -> (() -> Void)? {
   nil
 }
+
+@inline(__always)
+private func applyFoldLayout<T: UIView>(
+  _: T, enabled: Bool, layout: () -> Void, paint: ((CALayer) -> Void) -> Void
+) { layout() }

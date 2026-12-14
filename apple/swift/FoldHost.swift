@@ -15,11 +15,12 @@ final class FoldHost {
   private weak var view: SessionView?
   private var installedInteraction: AnyObject?
   private var lastRegions = ExactLayoutRegions()
-  private var lastFold = FoldHost.continuousFold()
+  private(set) var lastFold = FoldHost.continuousFold()
   private var lastKeyboardHeight: Float = 0
   private var lastVerticalBarEdgeRaw: Int = 0
   private var hasCommittedSample = false
-  private var hingeFolded = false
+  private var hingeFolded: Bool?
+  private var displayedFold: ExactViewportFold?
 
   private static func assocKey() -> UnsafeRawPointer {
     UnsafeRawPointer(Unmanaged.passUnretained(FoldHostAssocKey.token).toOpaque())
@@ -54,12 +55,17 @@ final class FoldHost {
     if #available(iOS 27.1, *) {
       let interaction = UIHingeInteraction { [weak self] _, update in
         guard let self else { return }
-        if let hinge = update.hinge {
-          self.hingeFolded = hinge.status == .partiallyOpen
-        } else {
-          self.hingeFolded = false
+        let folded: Bool?
+        switch update.hinge?.status {
+        case .partiallyOpen: folded = true
+        case .fullyOpen, .closed: folded = false
+        default: folded = nil
         }
-        self.view?.scheduleViewportUpdate()
+        // Only posture enters the layout model. View layout reports geometry changes.
+        if self.hingeFolded != folded {
+          self.hingeFolded = folded
+          self.view?.scheduleViewportUpdate()
+        }
       }
       view.addInteraction(interaction)
       installedInteraction = interaction
@@ -122,7 +128,7 @@ final class FoldHost {
   static func computeFold(
     bounds: CGRect,
     divisions: [(frame: CGRect, active: Bool)],
-    hingeFolded: Bool
+    hingeFolded: Bool?
   ) -> ExactViewportFold {
     let w = max(CGFloat(0), bounds.width)
     let h = max(CGFloat(0), bounds.height)
@@ -156,18 +162,18 @@ final class FoldHost {
     var hingeW: Float = 0
     var hingeY: Float = 0
     var hingeH: Float = 0
-    var separating = false
+    var activeDivision = false
     if let xs = xSplit, xs.start > 0, xs.end < w {
       xSpans = [(0, xs.start), (xs.end, w - xs.end)]
       hingeX = Float(xs.start)
       hingeW = Float(max(0, xs.end - xs.start))
-      separating = true
+      activeDivision = xs.active
     }
     if let ys = ySplit, ys.start > 0, ys.end < h {
       ySpans = [(0, ys.start), (ys.end, h - ys.end)]
       hingeY = Float(ys.start)
       hingeH = Float(max(0, ys.end - ys.start))
-      separating = true
+      activeDivision = activeDivision || ys.active
     }
     let cols = UInt8(xSpans.count)
     let rows = UInt8(ySpans.count)
@@ -175,12 +181,15 @@ final class FoldHost {
     var fold = continuousFold()
     fold.cols = cols
     fold.rows = rows
-    fold.separating = separating
     fold.hinge_x = hingeX
     fold.hinge_w = hingeW
     fold.hinge_y = hingeY
     fold.hinge_h = hingeH
-    fold.posture = (separating || hingeFolded) ? 1 : 0
+    // UIKit can update division activity after the hinge callback. Resolve posture
+    // and pane separation together so routes and content see the same transition.
+    let folded = hingeFolded ?? activeDivision
+    fold.posture = folded ? 1 : 0
+    fold.separating = folded && total > 1
     if total > 1 {
       fold.segment_count = UInt8(total)
       var idx = 0
@@ -202,7 +211,7 @@ final class FoldHost {
     return fold
   }
 
-  static func sampleFold(of view: UIView, hingeFolded: Bool) -> ExactViewportFold {
+  static func sampleFold(of view: UIView, hingeFolded: Bool?) -> ExactViewportFold {
     if #available(iOS 27.1, *) {
       let regions = view.reservedRegions(kind: .division, options: .includeInactive)
       let divisions = regions.map { (frame: $0.frame, active: $0.isActive) }
@@ -287,6 +296,15 @@ final class FoldHost {
     return result
   }
 
+  // Compare presented layouts so coalesced updates and repeated angle samples
+  // can't start a second animation. UIKit owns transitions between displays.
+  func present(_ fold: ExactViewportFold) -> Bool {
+    defer { displayedFold = fold }
+    guard let previous = displayedFold else { return false }
+    return previous.posture != fold.posture && previous.cols == fold.cols
+      && previous.rows == fold.rows && fold.segment_count > 1
+  }
+
   static func columnFrames(
     session: UnsafeMutableRawPointer?,
     activeCols: [UInt32],
@@ -313,5 +331,46 @@ final class FoldHost {
       frames.append(frame)
     }
     return frames
+  }
+}
+
+@MainActor
+func applyFoldLayout(
+  _ view: SessionView, enabled: Bool, layout: () -> Void, paint: ((CALayer) -> Void) -> Void
+) {
+  guard let host = FoldHost.attached(to: view), host.present(host.lastFold),
+    enabled, !UIAccessibility.isReduceMotionEnabled, #available(iOS 27.1, *)
+  else { return layout() }
+
+  animateFoldLayout(layout, paint: paint)
+}
+
+@available(iOS 27.1, *)
+@MainActor
+func animateFoldLayout(_ layout: () -> Void, paint: ((CALayer) -> Void) -> Void) {
+  // Exact assigns frames directly. Set them inside one UIKit spring so each
+  // control can animate its title, image and background with its bounds.
+  let previous = UIView.areAnimationsEnabled
+  UIView.setAnimationsEnabled(true)
+  defer { UIView.setAnimationsEnabled(previous) }
+  let duration = CATransaction.animationDuration()
+  UIView.animate(
+    springDuration: duration,
+    options: [.beginFromCurrentState, .allowUserInteraction],
+    animations: layout)
+
+  // Standalone paint layers suppress implicit actions. Give them the same
+  // spring, starting at the visible position if the hinge reverses.
+  paint { layer in
+    guard let visible = layer.presentation() else { return }
+    func move(_ property: String, from value: Any) {
+      let animation = CASpringAnimation(perceptualDuration: duration, bounce: 0)
+      animation.keyPath = property
+      animation.fromValue = value
+      animation.duration = animation.settlingDuration
+      layer.add(animation, forKey: "exact.fold." + property)
+    }
+    if visible.position != layer.position { move("position", from: visible.position) }
+    if visible.bounds.size != layer.bounds.size { move("bounds.size", from: visible.bounds.size) }
   }
 }
