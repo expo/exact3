@@ -651,8 +651,8 @@ pub(crate) enum NavPlace {
     PanelChild(Vec<String>, Vec<Expr>),
     /// Deeper inside a root, behind a wrapper, outside any route.
     InRoot(Vec<String>, Vec<Expr>),
-    /// Inside a route.
-    InRoute,
+    /// Inside a route, with its literal primary scroller when known.
+    InRoute(Option<std::rc::Rc<str>>),
 }
 
 /// @ref LLP 1116.006 D2 — the attribute marking a box as the split's own placeholder, written as
@@ -765,6 +765,16 @@ impl NavPlace {
             written: crate::IMPLIED,
         };
         Some([&[role][..], attrs].concat())
+    }
+
+    pub(crate) fn primary_scroll(&self, attrs: &[Attr]) -> bool {
+        let Self::InRoute(Some(name)) = self else {
+            return false;
+        };
+        attrs
+            .iter()
+            .rfind(|a| a.name == "id")
+            .is_some_and(|a| matches!(&a.value, Expr::Str(id, _) if id == name.as_ref()))
     }
 
     /// Whether an element here with `attrs` is a route: a child of the
@@ -915,7 +925,7 @@ impl NavPlace {
                         modal.map_or(span, |a| a.span),
                     );
                 }
-                NavPlace::InRoute => {
+                NavPlace::InRoute(_) => {
                     return err(
                         "lower-route-place",
                         format!("this `{tag}` has a `navigationKey` inside another route; a route is a child of the navigation root or of a linked `role=\"tabpanel\"` in it, never of a route, so no host would show it"),
@@ -924,8 +934,7 @@ impl NavPlace {
                 }
                 NavPlace::Outside => return Ok(NavPlace::Outside),
                 _ => {
-                    check_scroll(tag, attrs, children)?;
-                    return Ok(NavPlace::InRoute);
+                    return check_scroll(tag, attrs, children).map(NavPlace::InRoute);
                 }
             };
             return err(
@@ -1101,15 +1110,19 @@ fn may_name(control: &Expr, panel: &Expr) -> bool {
 /// the id, or every one that does is a plain box that never scrolls on y.
 /// Anything the compiler cannot see through — an open id or overflow, a
 /// class, an unexpanded use — is given the benefit.
-fn check_scroll<'a>(tag: &'a str, attrs: &[Attr], children: &'a [Node]) -> Result<(), LowerError> {
+fn check_scroll<'a>(
+    tag: &'a str,
+    attrs: &[Attr],
+    children: &'a [Node],
+) -> Result<Option<std::rc::Rc<str>>, LowerError> {
     let Some(named) = attrs.iter().rev().find(|a| a.name == "navigationScroll") else {
-        return Ok(());
+        return Ok(None);
     };
     let Expr::Str(name, _) = &named.value else {
-        return Ok(());
+        return Ok(None);
     };
     if name.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     // A choice is closed only when both branches have known ids.
     fn matches_id(value: &Expr, name: &str) -> Option<bool> {
@@ -1141,7 +1154,7 @@ fn check_scroll<'a>(tag: &'a str, attrs: &[Attr], children: &'a [Node]) -> Resul
             _ => false,
         })
     {
-        return Ok(());
+        return Ok(Some(std::rc::Rc::from(name.as_str())));
     }
     match still {
         None => err(

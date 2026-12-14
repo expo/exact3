@@ -16,9 +16,10 @@ pub struct Producer {
     pub(crate) walked: Snapshot,
     pub(crate) generation: u32,
     pub(crate) revision: u64,
-    pub(crate) acknowledged: Option<(u64, Tables)>,
+    /// The revision can be based on tables retained by the caller's projection.
+    pub(crate) acknowledged: Option<(u64, Option<Tables>)>,
     /// The revision published since, with the revision itself until it is taken.
-    pub(crate) out: Option<(u64, Tables, Option<Revision>)>,
+    pub(crate) out: Option<(u64, Option<Tables>, Option<Revision>)>,
     /// The newest walk while a revision is in flight.
     pub(crate) pending: Option<Tables>,
 }
@@ -49,7 +50,16 @@ impl Producer {
     /// [`Producer::next`], holding what it takes as [`Producer::snapshot`]. A revision the
     /// snapshot refuses is not taken, so none is in flight and the next walk replaces it.
     pub fn walked(&mut self, tables: Tables) -> Refused<Option<Revision>> {
-        self.offer(tables)?;
+        self.walked_from(None, tables)
+    }
+
+    /// Compare a whole walk with the last projection when the caller owns the base.
+    pub fn walked_from(
+        &mut self,
+        projection: Option<&Tables>,
+        tables: Tables,
+    ) -> Refused<Option<Revision>> {
+        self.offer_from(projection, tables)?;
         if let Some((_, _, Some(r))) = &self.out {
             self.walked.apply(r)?;
         }
@@ -73,6 +83,70 @@ impl Producer {
         self.acknowledged.is_some() && self.out.is_none()
     }
 
+    fn encode_delta(
+        &self,
+        roots: &[u32],
+        items: &[&Item],
+        rows: &Sides,
+        removals: Vec<Removal>,
+    ) -> Refused<Option<Revision>> {
+        if !self.based() {
+            return Err("publish_delta needs an acknowledged base with nothing in flight".into());
+        }
+        let mut row_count = 0usize;
+        struct Count<'a>(&'a Sides, &'a mut usize);
+        impl Visit for Count<'_> {
+            fn side<S: Side>(&mut self) {
+                *self.1 += S::of(self.0).len();
+            }
+        }
+        each_side(&mut Count(rows, &mut row_count));
+        if items.is_empty() && row_count == 0 && removals.is_empty() {
+            return Ok(None);
+        }
+        let base = self.acknowledged.as_ref().map_or(0, |(r, _)| *r);
+        let revision = (self.revision.checked_add(1))
+            .ok_or("revision sequence exhausted; restart the session")?;
+        let header = Header {
+            session: self.session,
+            revision,
+            base,
+            schema: SCHEMA,
+            generation: self.generation,
+            whole: 0,
+            ..<_>::default()
+        };
+        encode(header, roots, items, rows, removals).map(Some)
+    }
+
+    fn commit_delta(&mut self, made: Revision, tables: Option<Tables>) -> Option<Revision> {
+        self.revision = made.header.revision;
+        self.out = Some((self.revision, tables, None));
+        Some(made)
+    }
+
+    /// The projection owns the only base tables after this delta. Validate the
+    /// encoded change before installing it. A later whole walk borrows that base.
+    #[cfg(any(exact_native, test))]
+    pub fn publish_projected_delta<P: AsRef<Tables>>(
+        &mut self,
+        projection: &mut P,
+        items: &[&Item],
+        rows: Sides,
+        removals: Vec<Removal>,
+        attach_replaces: impl FnOnce(&Tables, &mut Revision),
+        install: impl FnOnce(&mut P, Sides, &[Removal]) -> Refusal,
+    ) -> Refused<Option<Revision>> {
+        let held = projection.as_ref();
+        let Some(mut made) = self.encode_delta(&held.roots, items, &rows, removals)? else {
+            return Ok(None);
+        };
+        attach_replaces(held, &mut made);
+        self.walked.apply(&made)?;
+        install(projection, rows, &made.removals)?;
+        Ok(self.commit_delta(made, None))
+    }
+
     /// Publish an already-constructed incremental delta directly against the acknowledged base
     /// without rebuilding full-scene `placed()` maps (`LLP 1250.003` D1).
     /// Callers may invoke `attach_replaces` on the encoded revision before applying it to `walked`
@@ -90,41 +164,16 @@ impl Producer {
         F: FnOnce(&Tables, &mut Revision),
         T: FnOnce() -> Refused<Tables>,
     {
-        if !self.based() {
-            return Err("publish_delta needs an acknowledged base with nothing in flight".into());
-        }
-        let mut row_count = 0usize;
-        struct Count<'a>(&'a Sides, &'a mut usize);
-        impl Visit for Count<'_> {
-            fn side<S: Side>(&mut self) {
-                *self.1 += S::of(self.0).len();
-            }
-        }
-        each_side(&mut Count(rows, &mut row_count));
-        if items.is_empty() && row_count == 0 && removals.is_empty() {
+        let Some(mut made) = self.encode_delta(roots, items, rows, removals)? else {
             return Ok(None);
-        }
-        let base = self.acknowledged.as_ref().map_or(0, |(r, _)| *r);
-        let revision = (self.revision.checked_add(1))
-            .ok_or("revision sequence exhausted; restart the session")?;
-        let header = Header {
-            session: self.session,
-            revision,
-            base,
-            schema: SCHEMA,
-            generation: self.generation,
-            whole: 0,
-            ..<_>::default()
         };
-        let mut made = encode(header, roots, items, rows, removals)?;
-        if let Some((_, held)) = self.acknowledged.as_ref() {
-            attach_replaces(held, &mut made);
-        }
+        attach_replaces(
+            self.acknowledged_tables().ok_or("restore the projected base before publishing")?,
+            &mut made,
+        );
         self.walked.apply(&made)?;
-        let next_tables = build_next_tables()?;
-        self.revision = revision;
-        self.out = Some((revision, next_tables, None));
-        Ok(Some(made))
+        let next = build_next_tables()?;
+        Ok(self.commit_delta(made, Some(next)))
     }
 
     /// Publish an incremental delta and mutate the acknowledged `Tables` in place without
@@ -142,43 +191,17 @@ impl Producer {
         F: FnOnce(&Tables, &mut Revision),
         U: FnOnce(&mut Tables),
     {
-        if !self.based() {
-            return Err("publish_delta needs an acknowledged base with nothing in flight".into());
-        }
-        let mut row_count = 0usize;
-        struct Count<'a>(&'a Sides, &'a mut usize);
-        impl Visit for Count<'_> {
-            fn side<S: Side>(&mut self) {
-                *self.1 += S::of(self.0).len();
-            }
-        }
-        each_side(&mut Count(rows, &mut row_count));
-        if items.is_empty() && row_count == 0 && removals.is_empty() {
+        let Some(mut made) = self.encode_delta(roots, items, rows, removals)? else {
             return Ok(None);
-        }
-        let base = self.acknowledged.as_ref().map_or(0, |(r, _)| *r);
-        let revision = (self.revision.checked_add(1))
-            .ok_or("revision sequence exhausted; restart the session")?;
-        let header = Header {
-            session: self.session,
-            revision,
-            base,
-            schema: SCHEMA,
-            generation: self.generation,
-            whole: 0,
-            ..<_>::default()
         };
-        let mut made = encode(header, roots, items, rows, removals)?;
-        if let Some((_, held)) = self.acknowledged.as_ref() {
-            attach_replaces(held, &mut made);
-        }
+        attach_replaces(
+            self.acknowledged_tables().ok_or("restore the projected base before publishing")?,
+            &mut made,
+        );
         self.walked.apply(&made)?;
-        let mut tables =
-            self.acknowledged.as_mut().map(|(_, t)| core::mem::take(t)).unwrap_or_default();
+        let mut tables = self.take_acknowledged_tables().expect("the checked base");
         update_tables(&mut tables);
-        self.revision = revision;
-        self.out = Some((revision, tables, None));
-        Ok(Some(made))
+        Ok(self.commit_delta(made, Some(tables)))
     }
 
     pub fn publish_delta(
@@ -206,27 +229,49 @@ impl Producer {
         if !self.based() {
             return None;
         }
-        self.acknowledged.as_mut().map(|(_, t)| core::mem::take(t))
+        self.acknowledged.as_mut()?.1.take()
     }
 
     /// Restore `Tables` back to `self.acknowledged` if a direct delta attempt falls back or refuses.
     pub fn restore_acknowledged_tables(&mut self, tables: Tables) {
         if let Some((_, slot)) = self.acknowledged.as_mut() {
-            *slot = tables;
+            *slot = Some(tables);
         }
     }
 
     /// A fresh walk. With a revision in flight it waits for the acknowledgement; otherwise it
     /// is published, replacing a revision not taken. Nothing changed publishes nothing.
     pub fn offer(&mut self, tables: Tables) -> Refusal {
-        match &self.out {
-            Some((_, _, None)) => self.pending = Some(tables),
-            Some((_, t, _)) if *t == tables => {}
-            _ if self.acknowledged.as_ref().is_some_and(|(_, t)| *t == tables) => self.out = None,
+        self.offer_from(None, tables)
+    }
+
+    fn offer_from(&mut self, projection: Option<&Tables>, tables: Tables) -> Refusal {
+        match &mut self.out {
+            Some((_, held, None)) => {
+                // The queued walk can outlive the caller's projection. Keep its base
+                // once, when the first walk arrives behind a projected change.
+                held.get_or_insert_with(|| self.walked.tables());
+                self.pending = Some(tables);
+            }
+            Some((_, Some(t), _)) if *t == tables => {}
             _ => {
-                let made = self.make(&tables)?;
-                self.revision = made.header.revision;
-                self.out = Some((self.revision, tables, Some(made)));
+                let held = match &self.acknowledged {
+                    None => None,
+                    Some((base, owned)) => Some((
+                        *base,
+                        owned
+                            .as_ref()
+                            .or(projection)
+                            .ok_or("supply the last projection for this walk")?,
+                    )),
+                };
+                if held.is_some_and(|(_, t)| *t == tables) {
+                    self.out = None;
+                } else {
+                    let made = self.make(held, &tables)?;
+                    self.revision = made.header.revision;
+                    self.out = Some((self.revision, Some(tables), Some(made)));
+                }
             }
         }
         Ok(())
@@ -260,15 +305,13 @@ impl Producer {
     /// acknowledged revision. Either carries each node and row created or changed against
     /// what the consumer holds (nothing, for a whole snapshot), each node whose parent
     /// changed, each key removed, and the roots.
-    fn make(&self, tables: &Tables) -> Refused<Revision> {
+    fn make(&self, held: Option<(u64, &Tables)>, tables: &Tables) -> Refused<Revision> {
         let revision = (self.revision.checked_add(1))
             .ok_or("revision sequence exhausted; restart the session")?;
         let (session, generation, schema) = (self.session, self.generation, SCHEMA);
-        let nothing = (0, Tables::default());
-        let (&(base, ref last), whole) = match &self.acknowledged {
-            Some(a) => (a, 0),
-            None => (&nothing, 1),
-        };
+        let nothing = Tables::default();
+        let (base, last) = held.unwrap_or((0, &nothing));
+        let whole = u32::from(held.is_none());
         let header =
             Header { session, revision, base, schema, generation, whole, ..<_>::default() };
         let (old, new) = (placed(last), placed(tables));
@@ -341,10 +384,10 @@ impl Producer {
 }
 
 impl Producer {
-    /// The consumer's last acknowledged tables, if any revision has been acknowledged.
+    /// The acknowledged tables when the producer owns them.
     #[doc(hidden)]
     pub fn acknowledged_tables(&self) -> Option<&Tables> {
-        self.acknowledged.as_ref().map(|(_, tables)| tables)
+        self.acknowledged.as_ref()?.1.as_ref()
     }
 
     #[doc(hidden)]

@@ -688,6 +688,8 @@ pub(super) struct DialogEntry {
 /// The dialogs a projection holds, kept by node so a revision updates the rows it changes.
 #[derive(Clone, Default)]
 pub(super) struct Dialogs {
+    #[cfg(test)]
+    pub refuse_rebuild: bool,
     roots: BTreeMap<u32, DialogRoot>,
     ids: BTreeMap<u32, String>,
     /// Each authored id's nodes; a close command resolves to the first.
@@ -856,6 +858,8 @@ impl Dialogs {
         rows: &PublishedRows,
     ) -> Result<(), String> {
         use exact_scene::{Dialog, DialogPart, Invocation};
+        #[cfg(test)]
+        assert!(!self.refuse_rebuild, "rebuilt unrelated dialogs");
         tables.sides.dialogs.clear();
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();

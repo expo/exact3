@@ -414,6 +414,7 @@ grow = [
   [854, "Generate the scene wire format and validate native keyframe data in Rust and Swift (LLP 1172.012 E1)."],
   [1, "Exercise native pointer targets in the full scene fixture used by incremental apply tests (LLP 1172.023.000 R6)."],
   [13, "Share the incoming node index across validation and store only changed parent links (LLP 1172.023.000 R6)."],
+  [32, "Borrow the native projection for complete comparisons and keep a queued walk’s base (LLP 1172.023.000 R7)."],
 ]
 
 [[piece]]
@@ -1291,6 +1292,9 @@ grow = [
   [102, "Select and resolve live px terms on linked pane and window calculations (LLP 1263.000 D4)."],
   [5, "Share side tables across created rows and bound staging space per node (LLP 1250.003 D1)."],
   [4, "Link item alignment and pass it to the existing grid solver (LLP 1190 C7)."],
+  [-18, "Install native changes in a single projection and recover discarded bases on demand (LLP 1250.003 D1)."],
+  [17, "Retain unrelated dialogs and install resolved menus on accepted splices (LLP 1250.003 D1)."],
+  [-3, "Keep the identity and item of each created node in splice order (LLP 1250.003 D1)."],
   [3, "Carry the mounted plan node in development inspection replies (LLP 1172.025)."],
 ]
 

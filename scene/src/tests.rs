@@ -311,6 +311,78 @@ fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
     assert!(!check_distinct(&stripped));
 }
 
+fn projected_change(producer: &mut Producer, base: &mut Box<Tables>, value: &str) -> Revision {
+    let before = producer.snapshot().tables();
+    producer
+        .publish_projected_delta(
+            base,
+            &[],
+            text(value).sides,
+            vec![],
+            |held, _| assert_eq!(*held, before),
+            |projection, rows, removed| {
+                assert!(removed.is_empty());
+                projection.sides = rows;
+                Ok(())
+            },
+        )
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn the_projected_base_survives_an_effect_and_a_return_to_whole_comparison() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut base = Box::new(text("a"));
+    producer.walked(text("a")).unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let bad = Item { node: Node { node: 2, generation: 2, ..Node::default() }, children: vec![] };
+    let refused = producer.publish_projected_delta(
+        &mut base,
+        &[&bad],
+        Sides::default(),
+        vec![],
+        |_, _| {},
+        |_, _, _| panic!("installed a refused change"),
+    );
+    assert!(refused.is_err());
+    assert_eq!(producer.snapshot().tables(), text("a"));
+    assert_eq!(projected_change(&mut producer, &mut base, "b").header.base, 1);
+    producer.acknowledge(&ack(2)).unwrap();
+    assert!(producer.acknowledged_tables().is_none());
+    assert_eq!(producer.effect_revision().unwrap().header.base, 2);
+    producer.acknowledge(&ack(3)).unwrap();
+    assert!(producer.walked(text("c")).is_err());
+    assert!(producer.walked_from(Some(&base), text("b")).unwrap().is_none());
+    let next = producer.walked_from(Some(&base), text("c")).unwrap().unwrap();
+    assert_eq!((next.header.base, next.header.revision), (3, 4));
+    assert_eq!(producer.snapshot().tables(), text("c"));
+    producer.acknowledge(&ack(4)).unwrap();
+    *base = text("c");
+    assert_eq!(projected_change(&mut producer, &mut base, "d").header.base, 4);
+    producer.refused();
+    let whole = producer.walked_from(Some(&base), text("d")).unwrap().unwrap();
+    assert_eq!((whole.header.base, whole.header.whole), (0, 1));
+}
+
+#[test]
+fn queued_walks_coalesce_against_the_projected_revision_in_flight() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut consumer = Snapshot::default();
+    let mut base = Box::new(text("a"));
+    consumer.apply(&producer.walked(text("a")).unwrap().unwrap()).unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    consumer.apply(&projected_change(&mut producer, &mut base, "b")).unwrap();
+    assert!(producer.next(text("c")).unwrap().is_none());
+    assert!(producer.next(text("d")).unwrap().is_none());
+    producer.acknowledge(&ack(2)).unwrap();
+    let change = producer.take().unwrap();
+    assert_eq!((change.header.base, change.header.revision), (2, 3));
+    consumer.apply(&change).unwrap();
+    assert_eq!(consumer.tables(), text("d"));
+    assert!(producer.take().is_none());
+}
+
 #[test]
 fn publish_delta_with_does_not_run_install_callback_when_walked_apply_refuses() {
     let mut producer = Producer::new(1, 1).unwrap();

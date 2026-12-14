@@ -1441,6 +1441,10 @@ impl Staged {
         rows: exact_scene::Sides,
         removals: &[exact_scene::Removal],
     ) {
+        #[cfg(exact_native)]
+        for (node, entry) in self.dialog_updates {
+            last.dialogs.apply(node, entry);
+        }
         for (at, item) in self.items {
             last.tables.items[at].node = item.node;
         }
@@ -1448,29 +1452,6 @@ impl Staged {
             crate::carried::remove_table_key(&mut last.tables.sides, r.table, r.key);
         }
         crate::carried::merge_sides(&mut last.tables.sides, rows);
-    }
-    #[cfg(exact_native)]
-    pub(super) fn install_both(
-        self,
-        last: &mut Projection,
-        producer_tables: &mut exact_scene::Tables,
-        rows: &exact_scene::Sides,
-        removals: &[exact_scene::Removal],
-    ) {
-        for (node, entry) in self.dialog_updates {
-            last.dialogs.apply(node, entry);
-        }
-        for (at, item) in self.items {
-            last.tables.items[at].node = item.node;
-            if at < producer_tables.items.len() {
-                producer_tables.items[at].node = item.node;
-            }
-        }
-        for r in removals {
-            crate::carried::remove_table_key(&mut last.tables.sides, r.table, r.key);
-            crate::carried::remove_table_key(&mut producer_tables.sides, r.table, r.key);
-        }
-        crate::carried::merge_sides_both(&mut last.tables.sides, &mut producer_tables.sides, rows);
     }
 }
 
@@ -1486,6 +1467,13 @@ pub(super) struct Projection {
     pub nav: Option<crate::native::Navigation>,
     #[cfg(exact_native)]
     pub dialogs: crate::native::Dialogs,
+}
+
+#[cfg(exact_native)]
+impl AsRef<Tables> for Projection {
+    fn as_ref(&self) -> &Tables {
+        &self.tables
+    }
 }
 
 #[path = "publication_helpers.rs"]

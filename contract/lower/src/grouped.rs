@@ -269,7 +269,7 @@ pub(crate) fn grouped_choice(attrs: &[Attr], a: &[Attr], b: &[Attr]) -> Result<b
     Ok(first.is_some() && first == style("list", b)?)
 }
 
-fn side_rows(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr> {
+pub(crate) fn side_rows(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr> {
     let mut sheet = Vec::new();
     // Leaving both sides to scroll insets gives full-width rows sideways travel.
     let rows: Vec<_> = attrs.iter().chain(class).flat_map(tags::rows).collect();

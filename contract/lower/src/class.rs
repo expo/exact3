@@ -8,6 +8,17 @@ use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::StyleId;
 
+pub(super) fn omitted_style_rows(
+    attr: &Attr,
+) -> impl Iterator<Item = (StyleId, Span, String)> + '_ {
+    let Expr::Str(name, _) = &attr.value else {
+        unreachable!("an omitted style reads a literal token name")
+    };
+    tags::rows(attr)
+        .into_iter()
+        .map(move |row| (row, attr.span, name.clone()))
+}
+
 impl Lowerer<'_> {
     /// Validate and index every non-parameterized `style` declaration in `file`.
     pub(crate) fn declare_styles(&mut self, file: &contract_syntax::File) {
@@ -130,11 +141,28 @@ pub(crate) fn rows<'s>(
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
     rows_mapped(attrs, style, unwritten, None, None)
 }
+
+// An explicit overflow policy can make a scroll view a horizontal strip.
+// Leave its cross axis to the author, including when a class chooses it.
+fn default_axes(attrs: &[Attr]) -> bool {
+    !attrs
+        .iter()
+        .flat_map(tags::rows)
+        .any(|row| matches!(row, StyleId::OverflowX | StyleId::OverflowY))
+}
+
+pub(crate) fn scroll_sheet(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr> {
+    if !default_axes(attrs) || !default_axes(class) {
+        return Vec::new();
+    }
+    crate::grouped::split(&crate::grouped::side_rows(attrs, class, span)).0
+}
+
 pub(crate) fn rows_mapped<'s>(
     attrs: &[Attr],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     unwritten: &[(StyleId, Expr)],
-    covering_list: Option<&Lowerer<'_>>,
+    covering: Option<(&Lowerer<'_>, &str)>,
     mut choices: Option<&mut std::collections::BTreeMap<String, crate::selection::Choice>>,
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
     let Some(c) = attrs.iter().find(|a| a.name == "class") else {
@@ -166,10 +194,14 @@ pub(crate) fn rows_mapped<'s>(
                 );
             };
             let (sa, sb) = (style(a, yes.span())?, style(b, no.span())?);
-            // Resolve the list sheet on each arm before pairing shorthand
+            // Resolve the side defaults on each arm before pairing shorthand
             // and longhand rows. An omitted side then takes its local inset.
-            let sides = match covering_list {
-                Some(cx) if crate::grouped::grouped_choice(attrs, sa, sb)? => Some((
+            let sides = match covering {
+                Some((cx, tag)) if match tag {
+                    "scroll" => default_axes(attrs) && default_axes(sa) && default_axes(sb),
+                    "list" => crate::grouped::grouped_choice(attrs, sa, sb)?,
+                    _ => false,
+                } => Some((
                     cx.class_with_sides(attrs, sa, c.span)?,
                     cx.class_with_sides(attrs, sb, c.span)?,
                 )),
