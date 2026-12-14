@@ -329,6 +329,16 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "web_previews": {
+      "type": "object",
+      "description": "The dedicated origin for sandboxed web previews with bound URLs or origin-checked readiness messages.",
+      "required": ["origin"],
+      "additionalProperties": false,
+      "properties": {
+        "origin": {"type": "string", "minLength": 1}
+      },
+      "x-ios-impact": "metadata-only"
+    },
     "web_shortcuts": {
       "type": "object",
       "description": "Dispatch visible buttons' aria-keyshortcuts in the current document or modal. Chords listed in in_editors also act in editable fields. Chords listed in repeat may act on repeated keydown.",

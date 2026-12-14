@@ -187,3 +187,30 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 - `content-visibility` (`visible` or `auto`) and `contain-intrinsic-height` (`none` or `auto <n>px`) are written to the web as authored and read by no other host: a native list is the platform's and lays out only what it shows. While a browser skips a row, the row is clipped to its box and sized by the declared length, so a row that paints outside itself, or whose real height differs from the declaration, differs between the web and a native host; the author who writes them answers for that.
 
 The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS emitted for each Contract spelling. Some properties, values and interactions have further limits. For build errors, see the [refusal codes](README.md#refusals).
+
+## Preview another app
+
+A fixed preview needs only its URL, sandbox and title.
+
+```contract
+iframe src="https://preview.example.org/" sandbox="allow-scripts" title="Phone preview" width=320 height=480
+```
+
+For a bound URL or readiness messages, set `web_previews.origin` in `app.json` to the preview server's exact origin, for example `"http://localhost:4911"`. Serve the editor on a different port. Use HTTPS in deployment. An HTTP preview that retains its origin also needs an HTTP editor.
+
+```contract
+iframe src=previewUrl sandbox="allow-scripts allow-same-origin" title="Phone preview" load=loaded message=ready
+```
+
+The preview document replies through the port the editor sends on load. Compare the sender with the configured editor origin and parent window.
+
+```js
+window.addEventListener("message", event => {
+  if (event.origin === editorOrigin && event.source === parent &&
+      event.data === "exact-preview-connect" && event.ports[0]) {
+    event.ports[0].postMessage("ready");
+  }
+});
+```
+
+The Contract `ready` action receives the string from that frame. Navigating to a new URL or removing a frame retires its previous document.

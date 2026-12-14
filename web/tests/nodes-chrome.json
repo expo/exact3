@@ -10,10 +10,6 @@
    "reason": "a drawing surface needs its renderer and lifecycle"
   },
   {
-   "kind": "WebView",
-   "reason": "an embedded document needs its navigation and message policy"
-  },
-  {
    "kind": "SvgFe",
    "reason": "filter primitives need their fe tag and lighting child cases"
   },
@@ -878,6 +874,12 @@
   "generated": "<div id=\"target\"><button type=\"button\" title=\"sample\"></button></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'button',key:'n1'+k,attrs:{title:\"sample\",type:\"button\"},children:[]}]}]",
   "reference": "<div id=\"target\"><button type=\"button\" title=\"sample\"></button></div>",
+  "same": true
+ },
+ "WebView": {
+  "generated": "<div id=\"target\"><iframe referrerpolicy=\"no-referrer\" src=\"https://preview.invalid/\" sandbox=\"\" title=\"sample\"></iframe></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'iframe',key:'n1'+k,attrs:{'referrerpolicy':'no-referrer',title:\"sample\",src:\"https://preview.invalid/\",sandbox:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><iframe src=\"https://preview.invalid/\" sandbox=\"\" referrerpolicy=\"no-referrer\" title=\"sample\"></iframe></div>",
   "same": true
  },
  "Video": {

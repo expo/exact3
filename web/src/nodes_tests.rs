@@ -34,6 +34,7 @@ fn literal(kind: N) -> &'static str {
         N::SvgTSpan => "<tspan></tspan>", N::SvgMarker => "<marker></marker>",
         N::SvgMask => "<mask></mask>", N::SvgPattern => "<pattern></pattern>",
         N::SvgForeignObject => "<foreignObject></foreignObject>", N::SvgFilter => "<filter></filter>",
+        N::WebView => r#"<iframe src="https://preview.invalid/" sandbox="" referrerpolicy="no-referrer"></iframe>"#,
         N::Video => "<video></video>",
         _ => panic!("a newly projected kind needs a literal reference"),
     }
@@ -68,7 +69,9 @@ fn projection(kind: N, property: Option<(P, &str)>, svg: bool) -> (String, Strin
     } else {
         format!("title={value}")
     };
-    let tag = if property.is_some_and(|p| p.0 == P::Closedby) {
+    let tag = if kind == N::WebView {
+        "iframe"
+    } else if property.is_some_and(|p| p.0 == P::Closedby) {
         "dialog"
     } else {
         "view"
@@ -80,7 +83,9 @@ fn projection(kind: N, property: Option<(P, &str)>, svg: bool) -> (String, Strin
     };
     let source = format!(
         "component Case\n  view\n    view id=\"target\"\n      {tag} {authored}{image}{}\n",
-        if kind == N::Control {
+        if kind == N::WebView {
+            r#" src="https://preview.invalid/" sandbox="""#
+        } else if kind == N::Control {
             " type=\"button\""
         } else {
             ""

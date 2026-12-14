@@ -34,7 +34,7 @@ pub(crate) fn escape(text: &str) -> String {
 pub(crate) struct Page {
     pub html: String,
     pub root_mode: String,
-    pub scheme_head: String,
+    pub host_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
     /// The activation was emitted as the body of a route module: it binds its root
@@ -339,7 +339,7 @@ pub(crate) fn project_plan<'p>(
         cold_control: Some(false),
         head: runner.head(),
         root_mode: crate::window_mode::initial(plan, runner),
-        scheme_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
+        host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
         ..Page::default()
     };
     page.cold.routed = plan.router.is_some();
@@ -794,7 +794,9 @@ fn emit_checked(
     } else {
         node.node_type
     };
-    let (tag, namespace) = if let Some(custom_tag) = native_view {
+    let (tag, namespace) = if crate::preview::managed(plan, &plan.node(site)) {
+        ("exact-preview", nodes::HTML)
+    } else if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
     } else {
         nodes::element(plan, kind, node.props).map_err(needs)?

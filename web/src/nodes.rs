@@ -66,7 +66,7 @@ pub(crate) const fn disposition(kind: NodeType) -> Disposition {
         Head => Element("template", HTML),
         NativeView => Behaviour("a native module needs its own web implementation"),
         Canvas => Behaviour("a drawing surface needs its renderer and lifecycle"),
-        WebView => NotYet("an embedded document needs its navigation and message policy"),
+        WebView => Element("iframe", HTML),
         Video => Element("video", HTML),
     }
 }
@@ -299,6 +299,11 @@ pub(crate) fn input_attributes(
     tag: &str,
     mut emit: impl FnMut(&str, &str),
 ) {
+    if tag == "iframe" {
+        emit("referrerpolicy", "no-referrer");
+    } else if tag == "exact-preview" && plan.node(id).node_type == NodeType::WebView as u8 {
+        emit("data-exact-preview", "");
+    }
     crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
         emit(name, "");
@@ -611,6 +616,9 @@ pub(crate) fn plan_element_in(
         })
     {
         return Err(super::props::RASTER_TINT.into());
+    }
+    if crate::preview::managed(plan, node) {
+        return Ok(("exact-preview".into(), HTML));
     }
     if let Some(custom_tag) = plan.facts.modules.view_tag(plan, node) {
         return Ok((custom_tag.into(), HTML));

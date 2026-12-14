@@ -71,3 +71,133 @@ test('a published gesture recognizer follows its conditional or keyed element th
     }
   } finally { await browser?.close(); server?.stop(true);rmSync(app,{recursive:true,force:true}); }
 }, 60000);
+
+test('preview publication checks origin and sandbox before emitting a page', () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-preview-policy-'));
+  try {
+    const cli = webPublisher(process.env.EXACT_BIN);
+    const origin = 'https://preview.example';
+    const manifest = {app:{id:'dev.exact.previews', name:'Editor'}};
+    const cases = [
+      ['src=url sandbox=""', undefined, 'Set web_previews.origin'],
+      ['src="https://preview.example/"', undefined, 'literal sandbox'],
+      ['src="https://preview.example/" sandbox="allow-top-navigation"', undefined, 'sandbox tokens'],
+      ['src=url sandbox="allow-scripts" message=ready', origin, 'readiness messages need'],
+      ['src="https://other.example/" sandbox=""', origin, 'origin declared'],
+      ['src=url sandbox=""', origin + '/path', 'canonical HTTPS'],
+      ['src="http://preview.example/" sandbox=""', undefined, 'absolute HTTPS'],
+      ['src="https://preview.example/" sandbox="allow-scripts" title="Proof"', undefined, null],
+    ];
+    for (const [index, [attrs, expectedOrigin, refusal]] of cases.entries()) {
+      const site = resolve(app, 'out-' + index);
+      writeFileSync(resolve(app, 'app.json'), JSON.stringify({...manifest,
+        ...(expectedOrigin && {web_previews:{origin:expectedOrigin}})}));
+      writeFileSync(resolve(app, 'app.contract'), `component App:
+  state url = "https://preview.example/"
+  state value = ""
+  action ready(payload: string):
+    value = payload
+  view:
+    iframe ${attrs}
+`);
+      const result = Bun.spawnSync([cli,'--static-web','build',app,'--out',site,'--json'], {cwd:root});
+      const record = JSON.parse(result.stdout.toString());
+      if (refusal) {
+        expect(result.exitCode).not.toBe(0);
+        expect(record.findings[0].message).toContain(refusal);
+        expect(existsSync(resolve(site,'index.html'))).toBe(false);
+      } else {
+        expect(result.exitCode, JSON.stringify(record.findings)).toBe(0);
+        const html = readFileSync(resolve(site,'index.html'), 'utf8');
+        expect(html).toContain('frame-src ' + origin);
+        expect(html).toContain('<iframe');
+        expect(html).toContain('title="Proof"');
+        expect(html).toContain('sandbox="allow-scripts"');
+        expect(existsSync(resolve(site,'exact-preview.mjs'))).toBe(false);
+      }
+    }
+  } finally {
+    rmSync(app, {recursive:true, force:true});
+  }
+});
+
+test('two sandboxed previews deliver readiness only from their current documents', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-previews-'));
+  const site = resolve(app, 'out');
+  let browser, editor, preview;
+  try {
+    editor = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
+    }});
+    preview = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(`<!doctype html><script>
+        addEventListener('message', e => {
+          if (e.origin !== ${JSON.stringify(editor.url.origin)} || e.source !== parent ||
+              e.data !== 'exact-preview-connect' || !e.ports[0]) return;
+          const port = e.ports[0];
+          port.postMessage(${JSON.stringify(path)});
+          addEventListener('pagehide', () => port.postMessage('retired'));
+        });
+      </script>`, {headers:{'content-type':'text/html'}});
+    }});
+    const origin = preview.url.origin;
+    const manifest = {name:'Editor', app:{id:'dev.exact.previews',name:'Editor'}, web_previews:{origin}};
+    writeFileSync(resolve(app,'app.json'), JSON.stringify(manifest));
+    writeFileSync(resolve(app,'app.contract'), `component App:
+  state url = "${origin}/one"
+  state first = ""
+  state second = "waiting"
+  state loads = 0
+  action loaded:
+    loads = loads + 1
+  action one(value: string):
+    first = first + "[" + value + "]"
+  action two(value: string):
+    second = value
+  action next:
+    url = "${origin}/next"
+  action leave:
+    url = "${editor.url.origin}/wrong"
+  view:
+    column:
+      iframe src=url sandbox="allow-scripts allow-same-origin allow-forms" title="First" width=320 height=200 load=loaded message=one
+      iframe src="${origin}/two" sandbox="allow-scripts allow-same-origin" title="Second" width=160 height=100 message=two
+      text first testId="first"
+      text second testId="second"
+      text loads testId="loads"
+      button "Next" press=next
+      button "Leave" press=leave
+`);
+    const cli = webPublisher(process.env.EXACT_BIN);
+    const result = Bun.spawnSync([cli,'--static-web','build',app,'--out',site,'--json'], {cwd:root});
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    try {
+      await page.goto(editor.url.href);
+      const state = (id, text) => page.waitForFunction(([id,text]) => document.querySelector('[data-testid="'+id+'"]')?.textContent === text, [id,text], {timeout:5000});
+      await Promise.all([state('first','[/one]'),state('second','/two')]);
+      const frames = page.locator('iframe');
+      expect(await frames.count()).toBe(2);
+      expect(await frames.evaluateAll(frames => frames.map(f => [f.clientWidth, f.clientHeight]))).toEqual([[320,200],[160,100]]);
+      expect(await frames.first().getAttribute('title')).toBe('First');
+      expect(await frames.first().getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms');
+      expect(await page.getByTestId('loads').textContent()).toBe('1');
+      await page.getByRole('button',{name:'Next'}).click();
+      await state('first','[/one][/next]');
+      expect(await page.getByTestId('loads').textContent()).toBe('2');
+      expect(await page.getByTestId('second').textContent()).toBe('/two');
+      await page.getByRole('button',{name:'Leave'}).click();
+      await page.locator('exact-preview').first().locator('iframe').waitFor({state:'detached'});
+      expect(await page.getByTestId('first').textContent()).toBe('[/one][/next]');
+      expect(await page.getByTestId('second').textContent()).toBe('/two');
+    } finally { await page.close(); }
+  } finally {
+    await browser?.close();
+    preview?.stop(true);
+    editor?.stop(true);
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 60000);

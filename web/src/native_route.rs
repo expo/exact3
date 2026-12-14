@@ -148,7 +148,7 @@ impl RouteRecord {
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
                 || !page.request_head.html.is_empty()
-                || !page.scheme_head.is_empty()
+                || page.host_head.contains("<script")
                 || has_viewport_script,
         }
     }

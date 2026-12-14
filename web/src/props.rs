@@ -349,6 +349,8 @@ const DATA_MARKERS: &[&str] = &[
     "control-press",
     "exact-app",
     "exact-gesture",
+    "exact-preview",
+    "preview-origins",
     "exact-inst",
     "exact-world",
     "gesture-slot",
@@ -590,6 +592,13 @@ pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
 }
 
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
+    if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
+        match id {
+            PropId::Src => return Ok(("src", Printer::String)),
+            PropId::Sandbox => return Ok(("sandbox", Printer::String)),
+            _ => {}
+        }
+    }
     match disposition(id) {
         Disposition::List(name, printer)
             if matches!(tag, "div" | "ul" | "ol") && namespace == super::nodes::HTML =>

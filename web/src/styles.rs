@@ -570,7 +570,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::ScrollTimelineAxis | S::ViewTimelineAxis | S::ScrollSnapStop | S::ImageRendering => Print(Keyword),
         S::WrapFlow => Behaviour("absolute exclusions need layout integration; Chrome does not implement wrap-flow"),
         S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),
-        S::Zoom => NotYet("zoom is admitted only on WebView, whose navigation and message policy is not projected"),
+        S::Zoom => NotYet("zoom needs a web preview size and zoom projection"),
         S::OutlineWidth | S::OutlineOffset => Print(Px),
         S::OutlineColor => Print(Color),
         S::VerticalAlign | S::BaselineShift => NotYet("inline image and atom paint rows need the paragraph atom projection"),
