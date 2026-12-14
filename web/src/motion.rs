@@ -12,20 +12,26 @@ use std::{
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
     pub(crate) enabled: bool,
+    wasm: bool,
     photo_geometry: bool,
 }
 
 impl Motion {
     pub(crate) fn detect(plan: &exact_plan::Plan) -> Self {
+        let layout_pan = plan
+            .handlers
+            .iter()
+            .any(|h| matches!(h.event, EventKind::Pan | EventKind::Panrelease));
         let has_event = plan.handlers.iter().any(|h| is_motion_event(h.event));
         let has_prop = plan.bindings.iter().any(|b| {
             b.kind == BindingKind::Prop
                 && (matches!(b.id, x if x == PropId::ReorderFor as u16 || x == PropId::ReorderGroup as u16)
                     || (b.id == PropId::Dataset as u16
-                        && binding_declares_gesture(plan, b.expr)))
+                        && crate::events::binding_declares_gesture(plan, b.expr)))
         });
         Self {
-            enabled: has_event || has_prop,
+            enabled: layout_pan || has_event || has_prop,
+            wasm: has_event || has_prop,
             photo_geometry: plan
                 .handlers
                 .iter()
@@ -40,8 +46,10 @@ impl Motion {
         assets: &mut BTreeMap<String, Vec<u8>>,
         inputs: &mut BTreeMap<String, Vec<u8>>,
     ) -> Result<(), String> {
-        let motion = Self::detect(plan);
-        if !motion.enabled {
+        plan.facts.motion = Self::detect(plan);
+        let motion = &plan.facts.motion;
+        census.motion = motion.clone();
+        if !motion.wasm {
             return Ok(());
         }
         use sha2::Digest;
@@ -54,8 +62,6 @@ impl Motion {
         );
         assets.insert("exact-motion.mjs".into(), module.into_bytes());
         assets.insert("motion.wasm".into(), wasm);
-        plan.facts.motion = motion.clone();
-        census.motion = motion;
         Ok(())
     }
 
@@ -74,32 +80,8 @@ pub(crate) fn is_motion_event(kind: EventKind) -> bool {
             | EventKind::Transformgeometry
             | EventKind::Dblclick
             | EventKind::Longpress
-            | EventKind::Pan
-            | EventKind::Panrelease
             | EventKind::Reorderdrop
     )
-}
-
-/// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
-pub(crate) fn node_has_gesture(plan: &exact_plan::Plan, site: usize) -> bool {
-    plan.node(exact_plan::NodesId(site as u32))
-        .bindings
-        .iter()
-        .map(|id| plan.binding(id))
-        .any(|b| {
-            b.kind == BindingKind::Prop
-                && b.id == PropId::Dataset as u16
-                && binding_declares_gesture(plan, b.expr)
-        })
-}
-
-fn binding_declares_gesture(plan: &exact_plan::Plan, code: exact_plan::Code) -> bool {
-    exact_plan::bytecode::instructions(plan.code(code)).any(|ins| {
-        ins.is_ok_and(|i| {
-            i.op == exact_plan::Opcode::Str
-                && plan.str(exact_plan::StrId(i.args[0] as u32)) == "exact-gesture"
-        })
-    })
 }
 
 pub(crate) const WASM_FIX: &str = "Pin a release that includes the web-motion part, or set EXACT_WEB_MOTION_WASM to a compatible prebuilt exact_web_motion.wasm. In a checkout, install the wasm32-unknown-unknown Rust target and rebuild.";
@@ -203,9 +185,9 @@ fn locate_motion_wasm(_app: &Path, photo: bool) -> Result<Vec<u8>, String> {
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
 pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
 
-/// Inline bootstrap injected only when `plan.facts.motion.enabled()`.
+/// Load the program engine only for documents that run a gesture program.
 pub(crate) fn runtime(plan: &Plan) -> String {
-    if !plan.facts.motion.enabled() {
+    if !plan.facts.motion.wasm {
         return String::new();
     }
     if plan.facts.motion.photo_geometry {

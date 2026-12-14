@@ -1401,3 +1401,68 @@ test('height handles bind to their named ancestor in each mounted row', async ()
     rmSync(dir, {recursive: true, force: true});
   }
 }, 30000);
+
+test('layout pan sends incremental window movement and one release to the touched row', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-layout-pan-'));
+  let browser, server;
+  try {
+    const html = await publish(dir, 'layout-pan', `component App:
+  state x = 0
+  state y = 0
+  state releases = 0
+  state vx = 0
+  state vy = 0
+  state outer = 0
+  action move(dx: number, dy: number):
+    x = x + dx
+    y = y + dy
+  action finish(dx: number, dy: number):
+    releases = releases + 1
+    vx = dx
+    vy = dy
+  action parent(dx: number, dy: number):
+    outer = outer + 1
+  view:
+    column pan=parent width=140:
+      column pan=move panrelease=finish testId="handle" width=80 height=60 touch-action="none":
+        box width=80 height=60
+      text \`\${x}|\${y}|\${releases}|\${vx}|\${vy}|\${outer}\` testId="receipt"
+`, false);
+    server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const asset = resolve(dir, 'layout-pan/out', new URL(request.url).pathname.slice(1) || 'index.html');
+      return new Response(Bun.file(asset));
+    }});
+    browser = await cdpBrowser();
+    const page = await browserPage(browser, server.url.href);
+    const receipt = () => page.evaluate(`${byId('receipt')}.textContent.split('|').map(Number)`);
+    const mouse = input(page, false, 16, 16);
+    await mouse('down', 0, 0);
+    await mouse('move', 12, 10, 7);
+    expect(await receipt()).toEqual([7, 12, 0, 0, 0, 0]);
+    await mouse('move', 22, 20, 16);
+    await mouse('up', 77, 30, 19);
+    const [x,y,releases,vx,vy,outer] = await receipt();
+    expect([x,y,releases,outer]).toEqual([19,77,1,0]);
+    expect(vx).toBeGreaterThan(0);
+    expect(vy).toBeGreaterThan(0);
+    await page.call('Emulation.setTouchEmulationEnabled', {enabled:true});
+    const touch = input(page, true, 16, 16);
+    await touch('down', 0, 0);
+    await touch('move', 32, 16);
+    await touch('move', 44, 28);
+    await fixtureReady(page, 'second touch movement before release',
+      `${byId('receipt')}.textContent.startsWith('19|121|1|')`);
+    await touch('cancel', 0, 40);
+    expect(await receipt()).toEqual([19,121,2,0,0,0]);
+    await touch('down', 0, 50);
+    await touch('up', 0, 55);
+    expect(await receipt()).toEqual([19,121,2,0,0,0]);
+    expect(page.errors).toEqual([]);
+    expect(html).not.toContain('/exact-motion.mjs');
+    expect(existsSync(resolve(dir, 'layout-pan/out/motion.wasm'))).toBe(false);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(dir, {recursive:true, force:true});
+  }
+});

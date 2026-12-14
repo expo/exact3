@@ -905,6 +905,7 @@ pub(crate) fn script(
         .attrs
         .insert_str(0, crate::bindings::data_attr_step(plan));
     row_hooks.settle_cancelled_input = !routed;
+    row_hooks.layout_pan = events::layout_pan(plan);
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.route_blur = crate::routes::commit_blurs(plan);
     row_hooks.unbound_multi_input = !routed

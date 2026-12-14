@@ -326,6 +326,7 @@ grow = [
   [13, "Read the pinned gesture module when publishing from a packed CLI."],
   [35, "Install the evaluator and managed compiler when a published plan selects app Rust data."],
   [5, "Select the verified linker from the same managed compiler as rustc."],
+  [109, "Deliver layout pan movement and release through DOM pointer events and share velocity sampling with height drags."],
 ]
 
 [[piece]]

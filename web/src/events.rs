@@ -41,6 +41,7 @@ pub(crate) enum Attachment {
     Navigation,
     Form,
     HeightDrag,
+    LayoutPan,
     Gesture,
     Reorder,
 }
@@ -95,12 +96,12 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::MediaError, attachment: Attachment::Listener }),
         E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::PanRelease, attachment: Attachment::Gesture }),
+        E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::PanRelease, attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Refused("select needs its own web delivery mechanism"),
         E::Refresh => Disposition::Refused("refresh needs its own web delivery mechanism"),
         E::Input => Disposition::Lowered(Lowered { dom: "input", inline: true, carried: Carried::Text, attachment: Attachment::Listener }),
         E::Cancel => Disposition::Lowered(Lowered { dom: "cancel", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::PanRelease, attachment: Attachment::Gesture }),
+        E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::PanRelease, attachment: Attachment::LayoutPan }),
         E::Pointerdown => Disposition::Lowered(Lowered { dom: "pointerdown", inline: false, carried: Carried::Pointer, attachment: Attachment::Pointer }),
         E::Pointerup => Disposition::Lowered(Lowered { dom: "pointerup", inline: false, carried: Carried::Pointer, attachment: Attachment::Pointer }),
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Pointer, attachment: Attachment::Pointer }),
@@ -302,6 +303,41 @@ pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
         .map(|index| plan.handler(exact_plan::HandlersId(index as u32)).event)
         .collect()
 }
+/// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
+pub(crate) fn node_has_gesture(plan: &exact_plan::Plan, site: usize) -> bool {
+    plan.node(exact_plan::NodesId(site as u32))
+        .bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Dataset as u16
+                && binding_declares_gesture(plan, b.expr)
+        })
+}
+
+pub(crate) fn binding_declares_gesture(plan: &exact_plan::Plan, code: exact_plan::Code) -> bool {
+    exact_plan::bytecode::instructions(plan.code(code)).any(|ins| {
+        ins.is_ok_and(|i| {
+            i.op == exact_plan::Opcode::Str
+                && plan.str(exact_plan::StrId(i.args[0] as u32)) == "exact-gesture"
+        })
+    })
+}
+
+pub(crate) fn layout_pan(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| h.event == EventKind::Pan)
+        || (plan
+            .handlers
+            .iter()
+            .any(|h| h.event == EventKind::Panrelease)
+            && plan.nodes.iter().enumerate().any(|(site, node)| {
+                node.handlers
+                    .iter()
+                    .any(|id| plan.handler(id).event == EventKind::Panrelease)
+                    && !node_has_gesture(plan, site)
+            }))
+}
 pub(crate) fn keyboard(kind: EventKind) -> bool {
     matches!(
         kind,
@@ -358,6 +394,7 @@ fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String {
         false,
         &crate::control_emission::RowHooks {
             retired_events: hover(plan),
+            layout_pan: layout_pan(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             settle_cancelled_input: plan.router.is_none(),
             route_blur: plan.router.is_some(),
@@ -592,6 +629,15 @@ fn runtime_for(
     if hover {
         out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>{{if(e.pointerType!=='touch'||e.type==='pointerleave'&&hover.hot?.node===n)queueHover(n,deliver,e);}};n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
     }
+    if hooks.layout_pan || kinds.contains(&EventKind::Heightrelease) {
+        removal.push_str(include_str!("drag-velocity.js"));
+    }
+    if hooks.layout_pan {
+        removal.push_str(include_str!("layout-pan.js"));
+        out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
+    } else if kinds.contains(&EventKind::Panrelease) {
+        out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");
+    }
     if kinds.contains(&EventKind::Heightrelease) {
         removal.push_str(include_str!("height-drag.js"));
         out.push_str("if(row.event[1]==='HeightDrag'){if(n.dataset.exactGesture!==undefined){n.$heightrelease=(h,v)=>run({stopPropagation(){},height:h,velocity:v});return;}attachHeightDrag(n,run);return;}");
@@ -601,7 +647,7 @@ fn runtime_for(
         .any(|r| matches!(r.attachment, Attachment::Gesture | Attachment::Reorder))
     {
         out.push_str(
-            "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='transformgeometry')n.$tgeometry=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='panrelease')n.$panrelease=h;else if(k==='heightrelease')n.$heightrelease=h;return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}",
+            "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='transformgeometry')n.$tgeometry=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='heightrelease')n.$heightrelease=h;return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}",
         );
     }
     out.push_str(if hooks.text_input {
