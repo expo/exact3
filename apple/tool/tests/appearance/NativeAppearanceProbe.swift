@@ -2,19 +2,29 @@ import Foundation
 import UIKit
 
 enum SceneTable { case effect }
-enum SceneFlag { static let disabled: UInt32 = 1 << 0 }
+enum SceneFlag {
+  static let disabled: UInt32 = 1 << 0
+  static let editable: UInt32 = 1 << 1
+}
 struct ExactSceneEffect {
   var opacity: Float = 1
   var interactive: UInt32 = 1
   var disabled_styled: UInt32 = 0
 }
-struct ExactSceneNode { var flags: UInt32 = 0 }
+struct ExactSceneNode {
+  var flags: UInt32 = 0
+  var generation: UInt32 = 1
+}
 
 final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   var effects: [UInt32: ExactSceneEffect] = [:]
   var inertNodes: Set<UInt32> = []
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  var acceptedEditor: (UInt32, UInt32)?
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    acceptedEditor?.0 == id && acceptedEditor?.1 == generation
+  }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     effects[id] as? T
@@ -91,15 +101,29 @@ struct NativeAppearanceMain {
     // can disable the editor, even when a bound edit touches its appearance.
     let bar = UISearchBar()
     let editor = bar.searchTextField
-    s.nodes[4] = ExactSceneNode()
+    s.nodes[4] = ExactSceneNode(flags: SceneFlag.editable, generation: 7)
+    s.acceptedEditor = (4, 7)
     s.inertNodes.insert(4)
     host.views[4] = editor
+    editor.tag = 4
+    host.addSubview(bar)
+    let child = UIView()
+    editor.addSubview(child)
     host.applyNativeAppearances([4], [])
     check(editor.isUserInteractionEnabled, "header search lost interaction after an edit")
+    check(cssCanReceive(editor) && cssCanReceive(child), "header cover swallowed the search hit")
+    s.effects[4] = ExactSceneEffect(interactive: 0)
+    check(!cssCanReceive(child), "search bypassed pointer-events")
+    s.effects[4] = nil
+    s.acceptedEditor = nil
+    check(!cssCanReceive(child), "search bypassed an unrelated cover")
+    s.acceptedEditor = (4, 7)
     editor.isEnabled = false
+    s.nodes[4]?.flags |= SceneFlag.disabled
     s.inertNodes.remove(4)
     host.applyNativeAppearances([4], [4])
     check(!editor.isEnabled, "appearance overrode the disabled search gate")
+    check(!cssCanReceive(child), "disabled search took the hit")
 
     let ordinary = UITextField()
     s.nodes[5] = ExactSceneNode()

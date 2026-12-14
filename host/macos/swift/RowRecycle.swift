@@ -8,6 +8,21 @@ import QuartzCore
 typealias MacRowRecyclePlan = [(old: UInt32, new: UInt32)]
 typealias MacRecycledViews = [(new: UInt32, view: NSView)]
 
+private struct MacRowShape: Hashable {
+  let kind: UInt32
+  let tier: SceneTier
+  let flags: UInt32
+
+  init?(_ row: ExactSceneNode) {
+    guard let type = SceneKind(rawValue: row.kind), type != .field else { return nil }
+    kind = row.kind
+    tier = type.tier(row.flags)
+    flags =
+      row.flags
+      & (SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover | SceneFlag.fieldMultiline)
+  }
+}
+
 extension SessionView {
   var rowRecycleAllowed: Bool {
     !NSWorkspace.shared.isVoiceOverEnabled && !NSWorkspace.shared.isSwitchControlEnabled
@@ -16,52 +31,84 @@ extension SessionView {
   func prepareMacRowRecycle(_ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32])
     -> MacRowRecyclePlan
   {
-    guard rowRecycleAllowed, revision.header.whole == 0,
-      !revision.replaces.isEmpty, !removed.isEmpty
+    let pairs = revision.replaces
+    guard !pairs.isEmpty, !removed.isEmpty, revision.header.whole == 0, rowRecycleAllowed
     else { return [] }
+    return macRowRecyclePlan(
+      revision.nodes, revision.children, pairs, removed,
+      node: snapshot.node, oldChildren: snapshot.children)
+  }
+
+  func macRowRecyclePlan(
+    _ nodes: UnsafeBufferPointer<ExactSceneNode>, _ children: UnsafeBufferPointer<UInt32>,
+    _ pairs: UnsafeBufferPointer<ExactSceneReplace>, _ removed: [UInt32],
+    node: (UInt32) -> ExactSceneNode?, oldChildren: (UInt32) -> [UInt32]
+  ) -> MacRowRecyclePlan {
     let gone = Set(removed)
     var rows: [UInt32: ExactSceneNode] = [:]
-    rows.reserveCapacity(revision.nodes.count)
-    for n in revision.nodes where rows.updateValue(n, forKey: n.node) != nil { return [] }
-    let shapeFlags: UInt32 =
-      SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover | SceneFlag.fieldMultiline
-    func revChildren(_ n: ExactSceneNode) -> Slice<UnsafeBufferPointer<UInt32>>? {
-      let start = Int(n.children_offset)
-      let end = start + Int(n.children_count)
-      return end <= revision.children.count ? revision.children[start..<end] : nil
-    }
+    rows.reserveCapacity(nodes.count)
+    for n in nodes where rows.updateValue(n, forKey: n.node) != nil { return [] }
     var seenOld = Set<UInt32>()
     var seenNew = Set<UInt32>()
     var result: MacRowRecyclePlan = []
+    result.reserveCapacity(min(gone.count, rows.count))
 
-    func matches(_ old: UInt32, _ new: UInt32) -> ExactSceneNode? {
-      guard !seenOld.contains(old), !seenNew.contains(new), gone.contains(old),
-        let a = snapshot.node(old), let b = rows[new],
-        a.kind == b.kind, a.tier == b.tier, (a.flags ^ b.flags) & shapeFlags == 0
-      else { return nil }
-      if a.kind == SceneKind.field.rawValue { return nil }
-      if let e = snapshot.node(new), !(gone.contains(new) && e.generation != b.generation) {
-        return nil
-      }
-      return b
+    func departing(_ id: UInt32) -> MacRowShape? {
+      guard gone.contains(id), !seenOld.contains(id), let n = node(id) else { return nil }
+      return MacRowShape(n)
     }
 
-    func walk(_ old: UInt32, _ new: UInt32) {
-      guard let b = matches(old, new), let newKids = revChildren(b) else { return }
+    func entering(_ id: UInt32) -> (ExactSceneNode, MacRowShape)? {
+      guard !seenNew.contains(id), let n = rows[id], let shape = MacRowShape(n) else { return nil }
+      if let held = node(id), !(gone.contains(id) && held.generation != n.generation) {
+        return nil
+      }
+      return (n, shape)
+    }
+
+    func adopt(_ old: UInt32, _ new: ExactSceneNode) {
+      let start = Int(new.children_offset)
+      let end = start + Int(new.children_count)
+      guard end <= children.count else { return }
       seenOld.insert(old)
-      seenNew.insert(new)
-      result.append((old, new))
-      let oldKids = snapshot.children(old)
-      var i = 0
-      for y in newKids {
-        if let idx = (i..<oldKids.count).first(where: { matches(oldKids[$0], y) != nil }) {
-          walk(oldKids[idx], y)
-          i = idx + 1
+      seenNew.insert(new.node)
+      result.append((old, new.node))
+      guard start < end else { return }
+      let prior = oldChildren(old)
+      var cursor = 0
+      var indexed = false
+      var positions: [MacRowShape: [Int]] = [:]
+      for id in children[start..<end] {
+        guard cursor < prior.count else { break }
+        guard let (child, shape) = entering(id) else { continue }
+        if !indexed {
+          if departing(prior[cursor]) == shape {
+            adopt(prior[cursor], child)
+            cursor += 1
+            continue
+          }
+          // Only a mismatch needs an index. Pop in sibling order, skipping positions
+          // passed by a match of another shape.
+          for i in (cursor..<prior.count).reversed() {
+            if let key = departing(prior[i]) { positions[key, default: []].append(i) }
+          }
+          indexed = true
+        }
+        while let i = positions[shape]?.popLast() {
+          if i >= cursor && !seenOld.contains(prior[i]) {
+            adopt(prior[i], child)
+            cursor = i + 1
+            break
+          }
         }
       }
     }
 
-    for pair in revision.replaces { walk(pair.from, pair.node) }
+    for pair in pairs {
+      if let (row, shape) = entering(pair.node), departing(pair.from) == shape {
+        adopt(pair.from, row)
+      }
+    }
     return result
   }
 

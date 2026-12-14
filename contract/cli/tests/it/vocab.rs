@@ -480,6 +480,8 @@ fn contextual_attributes_are_refused_elsewhere() {
             "view",
             r#"dataTransfer=DataTransfer(text="lake")"#,
         ),
+        ("dragstart", "view", "dragstart=done"),
+        ("dragend", "view", "dragend=done"),
         (
             "metadata",
             "view",

@@ -2,6 +2,12 @@ component Commands:
   state query = ""
   state flag = false
   state muted = false
+  state called = ""
+  state expanded = false
+  action expand:
+    expanded = !expanded
+  action record(name: string):
+    called = called + name
   action mute:
     muted = !muted
   action toggle:
@@ -50,5 +56,14 @@ component Commands:
           text "Configure"
       button -exact-menu="edit" aria-label="Preview" aria-keyshortcuts="Meta+Alt+Shift+V" press=toggle:
         text "Preview"
+      row height=28:
+        button "Send now" -exact-menu="help" aria-keyshortcuts="Meta+Shift+Z" disabled=muted press=record("S")
+        button "Retry" -exact-menu="edit" aria-keyshortcuts="Meta+Shift+Z" press=record("R")
+        text(called, testId="called")
+      row height=28:
+        button "Expand" testId="expand" press=expand
+        button "Other" aria-keyshortcuts="Meta+J Meta+U" disabled=(!expanded) press=record("O")
+        button "Alternate" display=(expanded ? "flex" : "none") -exact-menu="edit" aria-keyshortcuts="Meta+U" press=record("A")
+        button "Move" -exact-menu="edit" aria-keyshortcuts="Meta+U" press=record("M")
       input(bind=query, aria-label="Search", testId="search", width=180, height=28)
       text (flag ? "Flagged" : "Unflagged")

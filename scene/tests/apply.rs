@@ -50,8 +50,10 @@ fn row_x() -> Tables {
 
 #[test]
 fn a_child_replaced_under_an_unchanged_parent_applies() {
-    let (_, applied) = change(&row_a(), &row_x(), |c| assert!(c.nodes.iter().all(|n| n.node == 4)));
+    let (scene, applied) =
+        change(&row_a(), &row_x(), |c| assert!(c.nodes.iter().all(|n| n.node == 4)));
     assert_eq!(applied, Ok(()));
+    assert_eq!(scene.parent(4), Some(1));
 }
 
 #[test]
@@ -109,6 +111,13 @@ fn a_child_made_a_root_while_its_parent_still_lists_it_is_refused() {
     let (scene, result) = change(&nested(), &lifted, |_| {});
     result.unwrap();
     assert_eq!(scene.roots(), &[1, 3]);
+    assert_eq!(scene.parent(3), None);
+    // Promoting a descendant also breaks the old path from it to the former root.
+    let mut rotated = tables(&[(3, 1, &[1], "c"), (1, 1, &[2], ""), (2, 1, &[], "")]);
+    rotated.roots = vec![3];
+    let (scene, result) = change(&nested(), &rotated, |_| {});
+    result.unwrap();
+    assert_eq!((scene.parent(3), scene.parent(1), scene.parent(2)), (None, Some(3), Some(1)));
     let (_, applied) = change(&nested(), &lifted, |c| c.nodes.retain(|n| n.node != 2));
     assert!(applied.unwrap_err().contains("node 3 is listed more than once"));
     let (_, twice) = change(&nested(), &lifted, |c| {
@@ -204,11 +213,15 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
     assert_eq!(pos("ScrollExtent"), 45);
     assert_eq!(pos("GlyphLines"), 46);
     assert_eq!(pos("PointerTarget"), 50);
-    assert_eq!(pos("ScrollEdge"), 51);
-    assert_eq!(pos("Refresh"), 52);
-    assert_eq!(pos("PressFeedback"), 53);
-    assert_eq!(pos("KeyframeAnim"), 54);
-    assert_eq!(pos("ColourRoles"), 55);
+    assert_eq!(pos("DragOffer"), 51);
+    assert_eq!(pos("DropTarget"), 52);
+    assert_eq!(pos("PressCue"), 53);
+    assert_eq!(pos("ForegroundBlur"), 54);
+    assert_eq!(pos("ScrollEdge"), 55);
+    assert_eq!(pos("Refresh"), 56);
+    assert_eq!(pos("PressFeedback"), 57);
+    assert_eq!(pos("KeyframeAnim"), 58);
+    assert_eq!(pos("ColourRoles"), 59);
 
     let first_sparse = tables
         .iter()
@@ -248,6 +261,10 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
                             "GlyphLines",
                             "ScrollExtent",
                             "PointerTarget",
+                            "DragOffer",
+                            "DropTarget",
+                            "PressCue",
+                            "ForegroundBlur",
                             "ScrollEdge",
                         ] {
                             assert_eq!(

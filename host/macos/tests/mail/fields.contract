@@ -10,6 +10,8 @@ component App:
   state showFilter = false
   state filterText = ""
   state draft = ""
+  state addresses = ""
+  state draftPrompt = ""
   state reviewed = ""
   action resetFields:
     subject = "é"
@@ -21,9 +23,14 @@ component App:
     events = events + "I"
   action review:
     reviewed = draft + "|" + filterText
-  action openFilter:
-    showFilter = true
-    focus("filter")
+  action toggleFilter:
+    if showFilter:
+      showFilter = false
+      addresses = ""
+      draftPrompt = "New message"
+    else:
+      showFilter = true
+      focus("filter")
   state step = 0
   action editQuery(value: string):
     query = value
@@ -95,7 +102,7 @@ component App:
         value=code, change=editCode, focus=entered, blur=exited, aria-label="Code", testId="code", width=320, height=30
       )
       input(type="email", multiple=true, value=copies, change=editCopies, focus=entered, blur=exited, aria-label="Copies", testId="copies", width=320, height=30)
-      button press=openFilter aria-keyshortcuts="Meta+L" testId="open-filter":
+      button press=toggleFilter aria-keyshortcuts="Meta+L" testId="open-filter":
         text "Filter"
       if showFilter:
         input(
@@ -105,7 +112,19 @@ component App:
           aria-label="Filter", testId="filter", width=320, height=30
         )
         text(filterText, testId="filter-value")
-        textarea(value=draft, input=editDraft, blur=exited, aria-label="Draft", testId="draft", width=320, height=60)
+        if draftPrompt == "":
+          input(
+            type="email", multiple=true, bind=addresses, placeholder="To", appearance="none", box-sizing="border-box",
+            padding-left=(addresses == "" ? 9 : 13), padding-right=(addresses == "" ? 9 : 13),
+            border-width=1, border-style="solid", border-color="#555555", border-radius=6,
+            background-color="#eaf2ff", color="#18375a", aria-label="Draft recipients", testId="draft-to", width=320, height=30
+          ):
+            ::placeholder:
+              color="#365ab7"
+        else:
+          input(type="email", multiple=true, bind=addresses, aria-label="Draft recipients", testId="draft-to", width=320, height=30)
+        text(addresses, testId="addresses")
+        textarea(value=draft, placeholder=draftPrompt, input=editDraft, blur=exited, aria-label="Draft", testId="draft", width=320, height=60)
         text(draft, testId="draft-value")
         button press=review aria-keyshortcuts="Meta+J" testId="review" disabled=(filterText == "in語止"):
           text "Review"

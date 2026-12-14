@@ -558,3 +558,39 @@ fn inline_paragraphs_select_android_spans_without_promoting_plain_text() {
     assert!(exact_core_link::plan_uses_android_typography(&styled));
     assert!(!exact_core_link::plan_needs_tier2_text(&styled));
 }
+
+#[test]
+fn pull_offset_preserves_the_selected_container_and_window_math() {
+    let plan = contract::compile(
+        r#"
+component App
+  state pull = 0
+  view
+    column height=`calc(50cqh - env(safe-area-inset-top) / 2 + ${pull}px)`
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_tier2(&plan).unwrap();
+    assert!(links.contains("baked: None"), "{links}");
+    assert!(
+        links.contains("Container(") && links.contains("MathPx("),
+        "{links}"
+    );
+}
+
+#[test]
+fn pull_offset_accepts_one_finite_css_number_only() {
+    let term = |text: &str| {
+        exact_core_plan::math_px(&exact_plan::Value::str(text), "calc(50cqh - ", true)
+            .map(f64::from_le_bytes)
+    };
+    assert_eq!(term("calc(50cqh - 0px)").map(f64::to_bits), Some(0));
+    assert_eq!(term("calc(50cqh - -0px)").map(f64::to_bits), Some(0));
+    assert_eq!(term("calc(50cqh - -.125px)"), Some(0.125));
+    assert_eq!(term("calc(50cqh - 1.234567891e1px)"), Some(-12.34567891));
+    for invalid in ["1.", "NaN", "inf", "1e500", "", "1px + 2", " 12", "1e"] {
+        assert_eq!(term(&format!("calc(50cqh - {invalid}px)")), None);
+    }
+    assert_eq!(term("calc(50cqw - 2px)"), None);
+    assert_eq!(term("calc(50cqh - 2em)"), None);
+}

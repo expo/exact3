@@ -1028,6 +1028,43 @@ fn published_identifiers_come_from_the_taken_worker_revision() {
 }
 
 #[test]
+fn worker_scroll_nodes_follow_replacements_and_flag_changes() {
+    use exact_scene::{flag::SCROLLS, Item, Kind, Node, Producer, Tables};
+
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut live = Default::default();
+    let mut publish = |items: &[(u32, u32, u32)], whole: bool, expected: &[u32]| {
+        if whole {
+            producer.refused();
+        }
+        let tables = Tables {
+            roots: items.iter().map(|row| row.0).collect(),
+            items: items
+                .iter()
+                .map(|&(id, generation, flags)| Item {
+                    node: Node::new(id, generation, Kind::Box as u32, flags, 0., 0., 100., 100.),
+                    children: Vec::new(),
+                })
+                .collect(),
+            ..Tables::default()
+        };
+        let rev = producer.walked(tables).unwrap().unwrap();
+        assert_eq!(rev.header.whole != 0, whole);
+        WorkerCore::record_scroll_nodes_from(&mut live, &rev);
+        producer.acknowledge(&receipt(&rev)).unwrap();
+        assert_eq!(live.iter().copied().collect::<Vec<_>>(), expected);
+    };
+
+    let other = (2, 1, SCROLLS);
+    publish(&[(1, 1, SCROLLS), other], true, &[1, 2]);
+    publish(&[(1, 2, SCROLLS), other], false, &[1, 2]);
+    publish(&[(1, 2, 0), other], false, &[2]);
+    publish(&[(1, 2, SCROLLS), other], false, &[1, 2]);
+    publish(&[other], false, &[2]);
+    publish(&[(3, 1, SCROLLS)], true, &[3]);
+}
+
+#[test]
 fn malformed_range_cannot_replace_pending_worker_scroll() {
     let bytes = contract::compile(
         r#"component App
@@ -1106,7 +1143,7 @@ fn malformed_range_cannot_replace_pending_worker_scroll() {
         exact_worker_free(raw);
         assert!(accepted);
         assert_eq!(invalid, [false; 3]);
-        assert_eq!(last, Some(60.));
+        assert_eq!(last, (!cfg!(exact_host_appkit)).then_some(60.));
         assert!(shown.unwrap().iter().any(|s| s == "60/90"));
     }
 }

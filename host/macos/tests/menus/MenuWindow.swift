@@ -184,13 +184,58 @@ extension ExactMacAppDelegate {
         (handler.shortcutIndex[MacKeyChord.parse("Meta+A")!] == nil) == muted
       else { fatalError("a command state change replaced menu items or left them stale") }
     }
+    // Help follows Edit in AppKit, but Send precedes Retry in the document.
+    let send = menus[7].items.first { $0.title == "Send now" }!
+    let retry = edit.items.first { $0.title == "Retry" }!
+    let redo = edit.items.first { $0.action == #selector(SceneTextAreaView.redo(_:)) }!
+    let redoKey = key("Z", [.command, .shift], 6)
+    func recorded() -> String {
+      let id = host.testIds.first { $0.value == "called" }!.key
+      return host.snapshot!.text(id)
+    }
+    let move = edit.items.first { $0.title == "Move" }!
+    let moveKey = key("u", .command, 32)
+    let expand = host.testIds.first { $0.value == "expand" }!.key
+    func checkOwner(_ winner: NSMenuItem) {
+      let owners = [send, retry, redo].filter { $0.keyEquivalent == "Z" }
+      guard owners.count == 1, owners.first === winner,
+        winner.keyEquivalentModifierMask == .command,
+        send.menu === menus[7], retry.menu === edit
+      else { fatalError("wrong Redo equivalent on the menu bar") }
+    }
+    precondition(handler.dispatchKeyEquivalent(redoKey))
+    precondition(recorded() == "S")
+    guard bar.performKeyEquivalent(with: redoKey), recorded() == "SS" else {
+      fatalError("main menu disagreed with the window for ⇧⌘Z: \(recorded())")
+    }
+    checkOwner(send)
     checkMuted(false)
     choose(mute)
     checkMuted(true)
+    checkOwner(retry)
+    precondition(bar.performKeyEquivalent(with: redoKey) && recorded() == "SSR")
+    precondition(handler.dispatchKeyEquivalent(redoKey) && recorded() == "SSRR")
     precondition(selectAll.keyEquivalent == "a" && forwardItem.keyEquivalent.isEmpty)
     choose(mute)
     checkMuted(false)
     precondition(selectAll.keyEquivalent.isEmpty && forwardItem.keyEquivalent == "a")
+    checkOwner(send)
+    // A shortcut-only owner can claim a second binding without changing the menu items.
+    let alternate = edit.items.first { $0.title == "Alternate" }!
+    func checkAlternate(_ shown: Bool) {
+      guard alternate.isEnabled == shown, handler.validateMenuItem(alternate) == shown,
+        alternate.keyEquivalent.isEmpty, move.keyEquivalent == (shown ? "" : "u")
+      else { fatalError("hidden command changed the owner of ⌘U") }
+    }
+    checkAlternate(false)
+    precondition(host.performAccessiblePress(expand))
+    checkAlternate(true)
+    precondition(move.menu === edit && move.keyEquivalent.isEmpty)
+    precondition(!bar.performKeyEquivalent(with: moveKey))
+    precondition(handler.dispatchKeyEquivalent(moveKey) && recorded() == "SSRRO")
+    precondition(host.performAccessiblePress(expand) && move.keyEquivalent == "u")
+    checkAlternate(false)
+    precondition(bar.performKeyEquivalent(with: moveKey) && recorded() == "SSRROM")
     let preview = edit.items.first { $0.title == "Preview" }!
     let pasteKey = key("V", [.command, .option, .shift], 9)
     func checkPlainPaste(editing: Bool) {
@@ -200,10 +245,21 @@ extension ExactMacAppDelegate {
       else { fatalError("Paste and Match Style shortcut did not follow focus") }
     }
     checkPlainPaste(editing: false)
-    let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 30))
+    let editor = SceneTextAreaView(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 120, height: 30))
     host.addSubview(editor)
     precondition(window.makeFirstResponder(editor))
     checkPlainPaste(editing: true)
+    checkOwner(redo)
+    editor.insertText("draft", replacementRange: editor.selectedRange())
+    editor.breakUndoCoalescing()
+    editor.undo(nil)
+    precondition(editor.string.isEmpty && editor.editorUndo.canRedo)
+    guard !dispatchAppShortcutSpec(host, "Meta+Shift+Z"), recorded() == "SSRROM" else {
+      fatalError("the scripted shortcut ran an app action while editing a draft")
+    }
+    guard !handler.dispatchKeyEquivalent(redoKey), host.performKeyEquivalent(with: redoKey),
+      editor.string == "draft", recorded() == "SSRROM"
+    else { fatalError("a shared shortcut took Redo from the focused draft") }
     // Check the native key equivalent without reading the system pasteboard.
     let pasteTarget = CommandTarget()
     plainPaste.target = pasteTarget
@@ -211,6 +267,7 @@ extension ExactMacAppDelegate {
     plainPaste.target = nil
     choose(mute)
     checkMuted(true)
+    checkOwner(redo)
     choose(mute)
     checkMuted(false)
     precondition(selectAll.keyEquivalent == "a" && forwardItem.keyEquivalent.isEmpty)
@@ -241,8 +298,12 @@ extension ExactMacAppDelegate {
       !bar.performKeyEquivalent(with: letter)
     else { fatalError("field editor lost typed characters to a menu command") }
     checkPlainPaste(editing: true)
+    checkOwner(redo)
+    precondition(!dispatchAppShortcutSpec(host, "e") && !dispatchAppShortcutSpec(host, "Meta+A"))
     guard window.makeFirstResponder(host) else { fatalError("field retained focus") }
     checkPlainPaste(editing: false)
+    checkOwner(send)
+    precondition(dispatchAppShortcutSpec(host, "Meta+Shift+Z") && recorded() == "SSRROMS")
     guard archive.keyEquivalent == "e", archive.keyEquivalentModifierMask.isEmpty else {
       fatalError("archive failed to reclaim its key after field editing")
     }
@@ -334,7 +395,7 @@ extension ExactMacAppDelegate {
     choose(dock(true).items[1])
     precondition(host.snapshot!.order.contains { host.snapshot!.text($0) == "Unflagged" })
     precondition(selectAll.keyEquivalent == "a" && plainPaste.keyEquivalent == "V")
-    precondition(settings().isEmpty)
+    precondition(settings().isEmpty && redo.keyEquivalent == "Z")
     precondition(bar.items.elementsEqual(standard, by: ===))
     for (menu, original) in zip([app, edit, windows], builtIns) {
       precondition(menu.items.elementsEqual(original, by: ===))

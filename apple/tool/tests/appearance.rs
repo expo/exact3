@@ -227,14 +227,17 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
     let probe_swift = r#"import UIKit
 
 typealias SceneScrollBase = SceneTapScroll
-@MainActor func makePolicyPan(_: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
-    ScrollPolicyPan(target: nil, action: nil)
+func bindLinkDestination(_: SessionView, _: UIView) {}
+@MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
+    if policy & 4 != 0 {
+        return LayoutPan { [weak host] release, point in
+            if !release { host?.moves.append(point.x) }
+        }
+    }
+    return ScrollPolicyPan(target: nil, action: nil)
 }
 func syncBoxShadowTransformHook(_: SessionView, _: UInt32, _: CATransform3D) {}
 func reapplyMotionTransformsHook(_: SessionView, _: SceneRevision) {}
-@MainActor func connectPan(_ pan: ScrollPolicyPan, to host: SessionView, node: UInt32) {
-    pan.deliver = { _, _ in }
-}
 
 func nativeSearchField(_ view: UIView?) -> Bool { false }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
@@ -275,6 +278,9 @@ final class Snapshot {
     func text(_ id: UInt32) -> String { "" }
     func font(_ id: UInt32) -> Float? { nil }
     func inert(_ id: UInt32) -> Bool { false }
+    func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+        nodesMap[id]?.generation == generation && !inert(id)
+    }
     func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
     func nativeTarget(_ id: UInt32) -> NativeTarget? {
         nodesMap[id].map { NativeTarget(target: ExactSceneTarget(revision: 1, node: id, generation: $0.generation)) }
@@ -311,6 +317,7 @@ func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 func observeLaunchForeground(_ screen: ScreenController) {}
 
 final class SessionView: UIView {
+    var moves: [CGFloat] = []
     let identity: UInt64
     var snapshot: Snapshot? = Snapshot()
     var views: [UInt32: UIView] = [:]
@@ -545,17 +552,23 @@ final class SessionView: UIView {
         row.touch_action = 4 | 8
         s.transform = row
         presenter.sync(id, on: self)
-        let gate = box.gestureRecognizers?.first as? ScrollPolicyPan
-        check(gate?.deliver != nil, "a layout pan failed to attach")
+        let gate = box.gestureRecognizers?.first as? LayoutPan
+        gate?.track(.began, translation: CGPoint(x: 1, y: 0), velocity: .zero)
+        check(moves == [1], "a layout pan failed to attach")
         row.transitions = 0
         s.transform = row
         presenter.sync(id, on: self)
         check(gate === box.gestureRecognizers?.first, "turning off easing retired a live pan")
+        gate?.track(.changed, translation: CGPoint(x: 3, y: 0), velocity: .zero)
+        check(moves == [1, 2], "turning off easing lost the current contact")
         node.generation = 2
         s.nodesMap[id] = node
         presenter.sync(id, on: self)
-        check(gate?.deliver == nil && gate !== box.gestureRecognizers?.first,
-              "a recycled view retained the prior contact")
+        let next = box.gestureRecognizers?.first as? LayoutPan
+        gate?.track(.began, translation: CGPoint(x: 4, y: 0), velocity: .zero)
+        check(moves == [1, 2] && gate !== next, "a recycled view retained the prior contact")
+        next?.track(.began, translation: CGPoint(x: 5, y: 0), velocity: .zero)
+        check(moves == [1, 2, 5], "a recycled view lost its new pan")
     }
 
     private func runHitChecks() {
@@ -722,6 +735,14 @@ final class SessionView: UIView {
             root().join("apple/swift/Href.swift").display().to_string(),
             root()
                 .join("apple/transform/TransformHost.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/transform/LayoutPan.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/swift/GestureScroll.swift")
                 .display()
                 .to_string(),
             dir.join("Probe.swift").display().to_string(),

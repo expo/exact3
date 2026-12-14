@@ -873,6 +873,7 @@ fn style_entries(
         &METRIC_COLUMNS
     };
     let mut arms = std::collections::BTreeSet::new();
+    let mut sizes = std::collections::BTreeSet::new();
     let mut templates = BTreeSet::new();
     let mut insets = false;
     let mut font_math = false;
@@ -918,6 +919,28 @@ fn style_entries(
             styled = true;
             continue;
         }
+        let mut link_math = |orig_id, insets: &mut bool| {
+            if b.id == exact_kernel_style::StyleId::FontSize as u16 {
+                font_math = true;
+                *insets = true;
+            } else {
+                box_math = true;
+            }
+            let local_id = if let Some(pos) = math_ids.iter().position(|&id| id == orig_id) {
+                (pos + 1) as u32
+            } else {
+                let dim = style::math::dimension(orig_id)?;
+                let start = math_ops.len();
+                let root = style::math::lower_dimension(&dim, &mut math_ops)?;
+                if style::math::reads_env(&math_ops[start..]) {
+                    *insets = true;
+                }
+                math_ids.push(orig_id);
+                math_roots.push(root);
+                math_ids.len() as u32
+            };
+            Some(local_id)
+        };
         let mut render_decl = |d: Declaration| -> Option<String> {
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
@@ -938,26 +961,7 @@ fn style_entries(
                     format!("Set(Inset(exact_core::style_ir::{v:?}))")
                 }
                 Declaration::Set(StyleValue::Math(orig_id)) => {
-                    if b.id == exact_kernel_style::StyleId::FontSize as u16 {
-                        font_math = true;
-                        insets = true;
-                    } else {
-                        box_math = true;
-                    }
-                    let local_id = if let Some(pos) = math_ids.iter().position(|&id| id == orig_id)
-                    {
-                        (pos + 1) as u32
-                    } else {
-                        let dim = style::math::dimension(orig_id)?;
-                        let start = math_ops.len();
-                        let root = style::math::lower_dimension(&dim, &mut math_ops)?;
-                        if style::math::reads_env(&math_ops[start..]) {
-                            insets = true;
-                        }
-                        math_ids.push(orig_id);
-                        math_roots.push(root);
-                        math_ids.len() as u32
-                    };
+                    let local_id = link_math(orig_id, &mut insets)?;
                     format!("Set(Math({local_id}))")
                 }
                 Declaration::Set(v) => format!("Set({v:?})"),
@@ -1158,6 +1162,14 @@ fn style_entries(
                     computed = true;
                     open_scalar = true;
                     style::open_padding(p, &b, parse_fn, &mut arm)?;
+                    if let Some((prefix, subtract, id)) = style::open_size(p, &b, parse_fn) {
+                        table_choices.insert(exact_plan::BindingsId(index as u32));
+                        let root = u16::try_from(link_math(id, &mut insets)?).ok()?;
+                        sizes.insert(format!(
+                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {subtract}) {{ return Some(Set(MathPx({root}, px))); }} }}",
+                            b.id, b.written
+                        ));
+                    }
                     if style_operand(id).is_some_and(|p| {
                         p.border_width_side().is_some() || p.border_style_side().is_some()
                     }) {
@@ -1248,7 +1260,15 @@ fn style_entries(
         writeln!(out, "        {arm}").unwrap();
     }
     if open_scalar {
-        out.push_str("        _ => exact_core_plan::parse_scalar_open(p, b, v), } }, bind: ");
+        if sizes.is_empty() {
+            out.push_str("        _ => exact_core_plan::parse_scalar_open(p, b, v), } }, bind: ");
+        } else {
+            out.push_str("        _ => {\n");
+            for arm in sizes {
+                writeln!(out, "            {arm}").unwrap();
+            }
+            out.push_str("            exact_core_plan::parse_scalar_open(p, b, v) } } }, bind: ");
+        }
     } else {
         out.push_str("        _ => None, } }, bind: ");
     }

@@ -42,5 +42,8 @@ pub fn extract_scene_content(app_swift: &str) -> String {
     let end = rest
         .find("\n#endif")
         .expect("closing #endif for SceneContent");
-    format!("import UIKit\n{}\n", &rest[..end])
+    format!(
+        "import UIKit\nfunc bindLinkDestination(_: SessionView, _: UIView) {{}}\n{}\n",
+        &rest[..end]
+    )
 }

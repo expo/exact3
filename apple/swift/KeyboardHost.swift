@@ -113,30 +113,45 @@ final class KeyboardHost: NSObject {
     if controller.view.window != nil { controller.view.layoutIfNeeded() }
   }
 
-  private func hasEditor(in view: SessionView) -> Bool {
-    if let editor, editor.isFirstResponder, editor.isDescendant(of: view) { return true }
-    // A second field in this session can take focus during presentation
-    // without changing the frame again.
-    editor = Self.firstResponder(in: view)
-    return editor != nil
+  // UIKit may mount a search field or a sheet outside the session's subtree.
+  // Its delegate and mounted identity still name the session that owns edits.
+  static func owns(_ input: UIView, in view: SessionView) -> Bool {
+    guard let window = view.window, input.window === window else { return false }
+    #if FIELD
+      if let host = (input as? any TextInputView)?.textInputHost {
+        guard host === view, let id = UInt32(exactly: input.tag) else { return false }
+        return host.views[id] === input
+      }
+      // A replaced search field can still be attached during the transition.
+      if nativeSearchField(input) { return false }
+    #endif
+    return input.isDescendant(of: view)
+  }
+
+  private func activeEditor(in window: UIWindow) -> UIView? {
+    if let editor, editor.window === window, editor.isFirstResponder { return editor }
+    editor = Self.firstResponder(in: window)
+    return editor
   }
 
   private func selectEditor(in controller: ScreenController, window: UIWindow) -> Bool {
-    for view in controller.sessions where view.window === window && hasEditor(in: view) {
-      owner = view
-      return true
-    }
-    // A partial frame can follow resignation before the offscreen frame.
-    // Retain the recipient for zero without arming a positive update.
-    return false
+    // Retain the recipient of a future dismissal after the editor resigns.
+    guard let input = activeEditor(in: window),
+      let view = controller.sessions.first(where: { Self.owns(input, in: $0) })
+    else { return false }
+    owner = view
+    return true
   }
 
   static func firstResponder(in view: UIView) -> UIView? {
-    if view.isFirstResponder { return view }
+    // A container can forward first-responder status to its editor. Stop at
+    // the text input itself, before reaching its private editing subviews.
+    let focused = view.isFirstResponder
+    if focused && (view is UITextField || view is UITextView) { return view }
     for child in view.subviews {
       if let input = firstResponder(in: child) { return input }
     }
-    return nil
+    return focused ? view : nil
   }
 
   private func cancelPending() {
@@ -151,7 +166,7 @@ final class KeyboardHost: NSObject {
       let controller, let host = controller.viewIfLoaded?.window,
       host.screen === window.screen
     else { return }
-    let target = window === host ? controller.sessions.first { input.isDescendant(of: $0) } : nil
+    let target = window === host ? controller.sessions.first { Self.owns(input, in: $0) } : nil
     if target !== owner { retireEditor() }
     if let target {
       owner = target
@@ -206,7 +221,7 @@ final class KeyboardHost: NSObject {
         self.retireEditor()
       } else {
         self.cancelPending()
-        guard self.hasEditor(in: view) else { return }
+        guard let input = self.activeEditor(in: window), Self.owns(input, in: view) else { return }
       }
       onRest(view)
     }

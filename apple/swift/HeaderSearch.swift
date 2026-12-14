@@ -152,9 +152,30 @@ private final class HeaderSearch: UISearchController {
   let events = SearchEvents()
 }
 
+// A search field placed outside the navigation bar needs its own accessibility entry.
+@MainActor
+func floatingSearchEditor(_ nav: UINavigationController) -> UIView? {
+  guard let search = nav.topViewController?.navigationItem.searchController as? HeaderSearch,
+    let editor = search.events.editor, let root = nav.viewIfLoaded,
+    searchFieldOwner(editor) != nil
+  else { return nil }
+  var current: UIView? = editor
+  while let view = current {
+    if view === nav.navigationBar || view.isHidden || view.accessibilityElementsHidden
+      || view.alpha <= 0.01
+    {
+      return nil
+    }
+    if view === root { return editor }
+    current = view.superview
+  }
+  return nil
+}
+
 @MainActor
 func nativeSearchField(_ view: UIView?) -> Bool {
-  view is UISearchTextField
+  guard let field = view as? UISearchTextField else { return false }
+  return objc_getAssociatedObject(field, SearchEvents.key) != nil
 }
 
 @MainActor

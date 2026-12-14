@@ -3,6 +3,7 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::sides::Diff;
+use crate::snapshot::IdMap;
 use crate::*;
 
 /// Makes each revision against the last one its consumer acknowledged, and publishes nothing
@@ -291,9 +292,9 @@ impl Producer {
 }
 
 /// Each node's record and parent, by id.
-fn placed(t: &Tables) -> BTreeMap<u32, (&Item, Option<u32>)> {
+fn placed(t: &Tables) -> IdMap<u32, (&Item, Option<u32>)> {
     let parents = t.items.iter().flat_map(|i| i.children.iter().map(|&c| (c, i.node.node)));
-    let parents: BTreeMap<u32, u32> = parents.collect();
+    let parents: IdMap<u32, u32> = parents.collect();
     t.items.iter().map(|i| (i.node.node, (i, parents.get(&i.node.node).copied()))).collect()
 }
 

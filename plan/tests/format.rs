@@ -9,9 +9,8 @@ use exact_plan::{
     StackMemberKind, Stdlib, TypeKind, Value, FORMAT_DIGEST,
 };
 
-/// A small but complete plan: a counter slot, a derive, a resource, an
-/// action with a write, a timer, a root node with a text binding, and a
-/// `if` region with two arms.
+/// Exercise state, derivation, a resource, a timed write, a text binding
+/// and both arms of a conditional in one plan.
 fn sample() -> Plan {
     let mut b = PlanBuilder::new(0xdead_beef, 0x1234);
     let number = b.primitive(TypeKind::Number);
@@ -561,6 +560,9 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Scrolldragstart,
         EventKind::Scrolldragend,
         EventKind::Keyboardgeometrychange,
+        EventKind::Dragstart,
+        EventKind::Dragend,
+        EventKind::Dragover,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -1266,7 +1268,7 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x37cd42f77d89ba3c,
+        FORMAT_DIGEST, 0x29a2a0c9d645aecd,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

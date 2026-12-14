@@ -36,6 +36,19 @@ scripts/gate
 
 `scripts/gate` runs the blocking units a change selects within 30 s (`loop/tables/units/`). Longer, cross-platform, and device suites run in `scripts/hourly`.
 
+## Submitting an authoring diary
+
+Open a terminal in the project directory where you recorded the diary. Set the Exact 3 collector for this shell.
+
+```sh
+export EXACT3_FEEDBACK_ENDPOINT=https://expo-authoring-diaries-v2.ccheever-0f6.workers.dev
+```
+
+- For the **active diary**, run `exact feedback preview` to review the items, then `exact feedback send` to submit them.
+- For a **staged diary**, run `exact feedback send --staged SESSION_ID`. An agent can prepare the diary with `exact feedback stage` and give you the session ID it prints. For an existing staged file, the ID is its filename without `.json` in `.exact3/feedback/staged/`.
+
+Confirm the send if prompted. A successful submission prints `Sent feedback diary` followed by a diary ID. A staged or queued result means the diary is still local. To delete a submitted diary, run `exact feedback delete --id DIARY_ID` from the same project directory.
+
 ## Repository layout
 
 - **Engine, layout, text, and scene:** `engine/core*` (the single shipping UI engine), `layout/` (CSS block/flex/grid/columns solvers), `text/` (shaping and typesetting), `scene/`, `painted/`, `vector/`, `motion/`.

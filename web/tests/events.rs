@@ -38,7 +38,10 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 88);
+    assert_eq!(kinds.len(), 91);
+    assert!(admit(E::Dragstart).is_err());
+    assert!(admit(E::Dragend).is_err());
+    assert!(admit(E::Dragover).is_err());
     assert!(admit(E::Keyboardgeometrychange).is_err());
 }
 

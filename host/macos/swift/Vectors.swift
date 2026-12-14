@@ -121,7 +121,6 @@ final class SceneVectorView: NSView {
     defer { CATransaction.commit() }
     for sub in rootLayer.sublayers ?? [] { sub.removeFromSuperlayer() }
     shapeLayers.removeAll(keepingCapacity: true)
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
     for node in rec.nodes {
       let l: CALayer
       if let s = node.shape {
@@ -136,13 +135,12 @@ final class SceneVectorView: NSView {
           shape.lineDashPattern = s.dashes.map { NSNumber(value: Double($0)) }
           shape.lineDashPhase = s.dashOffset
         }
-        shape.contentsScale = scale
         shape.actions = ["fillColor": NSNull(), "strokeColor": NSNull(), "path": NSNull()]
         l = shape
       } else {
         l = CALayer()
-        l.contentsScale = scale
       }
+      l.contentsScale = rootLayer.contentsScale
       l.anchorPoint = .zero
       l.opacity = node.opacity
       if let t = node.transform { l.setAffineTransform(t) }
@@ -194,6 +192,25 @@ final class SceneVectorView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     rootLayer.setAffineTransform(rec.viewBoxTransform(bounds.size))
+    CATransaction.commit()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updateDisplayScale()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    updateDisplayScale()
+  }
+
+  private func updateDisplayScale() {
+    guard let scale = window?.backingScaleFactor, scale != rootLayer.contentsScale else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    rootLayer.contentsScale = scale
+    for layer in shapeLayers { layer.contentsScale = scale }
     CATransaction.commit()
   }
 

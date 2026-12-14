@@ -79,6 +79,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
             u32::from_le_bytes(bytes(input)?),
         ]),
         25 => V::Math(u32::from_le_bytes(bytes(input)?)),
+        31 => V::MathPx(short(input)?, bytes(input)?),
         26 => V::Rem(u32::from_le_bytes(bytes(input)?)),
         27 => V::GridPlacement([
             u32::from_le_bytes(bytes(input)?),
@@ -201,6 +202,11 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&h.to_le_bytes());
         }
         V::Math(id) => word(25, id),
+        V::MathPx(id, bits) => {
+            out.push(31);
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&bits);
+        }
         V::Rem(bits) => word(26, bits),
         V::GridPlacement([a, b]) => {
             out.push(27);
@@ -393,4 +399,19 @@ impl StyleIr {
     pub fn decode_sandboxed(input: &[u8]) -> Result<Self, CoreFault> {
         Self::decode_bounded(input, 16_384, 64)
     }
+}
+
+#[test]
+fn linked_size_round_trips_only_on_sizes_with_a_finite_term() {
+    let size = |id, px: f64| StyleValue::MathPx(id, px.to_le_bytes());
+    let value = size(7, -17.375);
+    let mut encoded = Vec::new();
+    write_value(&mut encoded, value);
+    assert_eq!(read_value(encoded[0], &mut &encoded[1..]), Ok(value));
+    assert!(read_value(encoded[0], &mut &encoded[1..10]).is_err());
+    assert!(StylePropId::HEIGHT.accepts(value));
+    assert!(!StylePropId::PAD_TOP.accepts(value));
+    assert!(!StylePropId::WIDTH.accepts(size(0, 1.)));
+    assert!(!StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
+    assert!(core::mem::size_of::<StyleValue>() <= 12);
 }

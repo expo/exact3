@@ -66,6 +66,7 @@ pub struct SelectedPlan {
     pub nav_chrome: bool,
     pub hrefs: bool,
     pub drag_links: bool,
+    pub local_drops: bool,
     pub spring_links: bool,
     pub material: bool,
     pub box_shadow: bool,
@@ -447,20 +448,36 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         && scroll
         && !no_std
         && (virtual_lists || config.workspace.is_some());
-    let keyboard = key_capture
-        || shortcuts
-        || plan
-            .handlers
+    let listens = |node: &exact_plan::NodesRow| {
+        node.handlers
             .iter()
-            .any(|h| h.event == exact_plan::EventKind::Key);
+            .any(|h| plan.handler(h).event == exact_plan::EventKind::Key)
+    };
+    let mut listeners = plan.nodes.iter().filter(listens);
+    let first = listeners.next();
+    let keyboard = key_capture || shortcuts || first.is_some();
+    let editor_keys = field && key_capture
+        || plan
+            .nodes
+            .iter()
+            .any(|node| node.node_type == NodeType::TextInput as u8 && listens(&node));
     let can_focus = plan_uses_prop(plan, PropId::Autofocus)
         || (host_commands
             && exact_core_plan::any_command(plan, |name, argc| name == "focus" && argc != 0));
     let keyboard_focus = keyboard && can_focus;
     let prepare_editor = keyboard_focus && field && uses_shared_editor(plan);
+    // A handler can remove its editor or change the first eligible listener
+    // without issuing a focus command. Even one template can have many instances.
     let ordered_keys = worker_engine
         && keyboard
-        && (keyboard_focus
+        && (can_focus
+            || editor_keys
+            || (shortcuts && (field || first.is_some()))
+            || listeners.next().is_some()
+            || first.is_some_and(|node| {
+                std::iter::successors(Some(node), |n| n.parent.map(|id| plan.node(id)))
+                    .any(|n| n.arm.is_some())
+            })
             || (host_commands
                 && exact_core_plan::any_command(plan, |name, _| matches!(name, "focus" | "blur"))));
     archive_plan.mac_reader = worker_engine && webview;
@@ -555,6 +572,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         nav_chrome,
         hrefs,
         drag_links: selection::drag_links(plan),
+        local_drops: selection::local_drops(plan),
         spring_links: plan_uses_prop(plan, PropId::Springload),
         material,
         box_shadow,
@@ -562,14 +580,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         pointer,
         field_keys,
         key_capture,
-        editor_keys: field && key_capture
-            || plan.nodes.iter().any(|node| {
-                node.node_type == NodeType::TextInput as u8
-                    && node
-                        .handlers
-                        .iter()
-                        .any(|h| plan.handler(h).event == exact_plan::EventKind::Key)
-            }),
+        editor_keys,
         focus_ring_override,
         video,
         webview,
@@ -662,6 +673,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         nav_chrome: true,
         hrefs: true,
         drag_links: true,
+        local_drops: true,
         spring_links: true,
         material: true,
         box_shadow: true,

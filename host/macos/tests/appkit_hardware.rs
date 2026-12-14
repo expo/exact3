@@ -1427,6 +1427,7 @@ fn build_window_fixture(
         compile.arg(ws.join("apple/transport/Carrier.swift"));
     }
     if selected.worker_engine {
+        compile.args(["-D", "TEST_WORKER_ENGINE"]);
         compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
     }
     if selected.video {

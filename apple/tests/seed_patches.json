@@ -2209,8 +2209,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "    (mask.frame, mask.path) = (\n      view.bounds,\n      CGPath(\n",
-      "replace": "    (mask.frame, mask.path) = (\n      seeded(\"moves-scroll-clip\") ? CGRect(origin: .zero, size: view.bounds.size) : view.bounds,\n      CGPath(\n"
+      "find": "    (mask.frame, mask.path) = (\n      bounds,\n      CGPath(\n",
+      "replace": "    (mask.frame, mask.path) = (\n      seeded(\"moves-scroll-clip\") ? CGRect(origin: .zero, size: bounds.size) : bounds,\n      CGPath(\n"
     },
     {
       "file": "Style.swift",

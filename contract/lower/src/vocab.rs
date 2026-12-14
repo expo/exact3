@@ -15,6 +15,10 @@ use exact_kernel_style::{PropId, StyleCodec, StyleId};
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
 pub fn accepts(prop: PropId) -> Option<&'static str> {
     match prop {
+        PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
+        PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
+        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action"),
+        PropId::DropReject => Some("a list of local item ids excluded by dropAccept"),
         PropId::NavigationDetent => Some("space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),
         PropId::Target => Some("empty, _blank, _self, _parent or _top (HTML's keywords, in any case), or a window's name, which does not start with _ and is not window-<n> (the agent's label for a window without a name)"),
         PropId::ParagraphDirs => Some("ltr, rtl or auto, HTML's dir words: written, one word for every line; bound, one per source line in order, separated by white space, a line past the last word taking the last"),
@@ -151,8 +155,12 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("beforeinput", "plain text `input` or `textarea`"),
     ("name", "`input type=\"radio\"` or `iframe`"),
     ("markup", "`text` or `textarea`"),
+    ("-exact-lift-shape", "a draggable link"),
+    ("-exact-lift-background", "a draggable link"),
     ("draggable", "`link` with `href` and `dataTransfer`"),
     ("dataTransfer", "`link` with `href` and `draggable`"),
+    ("dragstart", "a draggable `link` with `dataTransfer`"),
+    ("dragend", "a draggable `link` with `dataTransfer`"),
     // @ref LLP 1098 D1, D2 — the media session's, `media::check_session`.
     ("metadata", "`audio` or `video`"),
     ("seekbackward", "an `audio` or `video` with `metadata=`"),
@@ -251,11 +259,14 @@ pub fn tag_note(name: &str) -> Option<&'static str> {
 }
 
 /// A link offer binds these public field names to private kernel columns.
-pub const TRANSFER_FIELDS: [(&str, PropId); 4] = [
+pub const TRANSFER_FIELDS: [(&str, PropId); 7] = [
     ("text", PropId::TransferText),
     ("html", PropId::TransferHtml),
     ("type", PropId::TransferType),
     ("data", PropId::TransferData),
+    ("pictures", PropId::TransferPictures),
+    ("files", PropId::TransferFiles),
+    ("names", PropId::TransferNames),
 ];
 
 /// The open set of tags: app modules and declared package views.

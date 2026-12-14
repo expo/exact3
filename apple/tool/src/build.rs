@@ -1113,6 +1113,7 @@ fn build_at(
             hrefs,
             spring_links: resident.is_some() || crate::selection::spring_links(&plan),
             drag_links: resident.is_some() || crate::selection::drag_links(&plan),
+            local_drops: resident.is_some() || crate::selection::local_drops(&plan),
             images,
             image_edges: images && (reloadable || images::uses_edges(&plan)),
             symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
@@ -1256,7 +1257,11 @@ fn build_at(
         images::refresh_assets(
             &bundle,
             app_dir,
-            images || canvas || video || !app_fonts.is_empty(),
+            images
+                || canvas
+                || video
+                || !app_fonts.is_empty()
+                || crate::selection::drag_assets(&plan),
         )?;
         haptics.stage(&bundle)?;
         let stacks_file = bundle.join("font-stacks.json");

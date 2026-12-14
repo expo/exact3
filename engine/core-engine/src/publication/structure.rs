@@ -190,6 +190,40 @@ impl Built {
         }
     }
 
+    /// Every changed parent is rebuilt, so checking the held paths covers
+    /// inserts inside a dialog as well as edits and removals.
+    #[cfg(exact_native)]
+    pub(crate) fn stage_menus(&mut self, last: &Projection, scene: &exact_scene::Snapshot) -> bool {
+        let dialogs = &last.dialogs;
+        if self
+            .removed
+            .iter()
+            .any(|&(_, n, _)| !dialogs.independent(scene, n, None))
+        {
+            return false;
+        }
+        for (node, entry) in &self.dialog_updates {
+            if !dialogs.independent(scene, *node, Some(entry)) {
+                return false;
+            }
+            if let Some(menu) = dialogs.menu_for(*node, entry) {
+                side(&mut self.rows, menu);
+            }
+        }
+        // The per-node diff ran before menu targets were resolved.
+        let menus = &mut self.rows.context_menus;
+        self.removals.retain(|r| {
+            if r.table != Table::ContextMenu as u32 || !menus.contains_key(&r.key) {
+                return true;
+            }
+            if menus.get(&r.key) == last.tables.sides.context_menus.get(&r.key) {
+                menus.remove(&r.key);
+            }
+            false
+        });
+        true
+    }
+
     /// Direct delta parts for `walk_native` when no native chrome/composition overlays apply
     /// (`LLP 1250.003` D1: eliminates double `Tables::clone` and `placed()` full-scene maps).
     #[cfg(exact_native)]
@@ -397,6 +431,37 @@ impl Built {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    #[cfg(exact_tier2_text)]
+    pub(super) fn with_text_ancestors(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        mut updates: Vec<TextNode>,
+    ) -> Vec<TextNode> {
+        let reader = core.reader();
+        let mut extras = Vec::new();
+        for row in &updates {
+            let mut cur = row.layout.and_then(|l| l.parent);
+            while let Some(pid) = cur {
+                if self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
+                    if !updates.iter().any(|u| u.id == pid)
+                        && !extras
+                            .iter()
+                            .any(|u: &exact_core::scene_delta::TextNode| u.id == pid)
+                    {
+                        if let Some(prow) = reader.get(pid) {
+                            extras.push(prow);
+                        }
+                    }
+                    cur = reader.get(pid).and_then(|r| r.layout?.parent);
+                } else {
+                    break;
+                }
+            }
+        }
+        updates.extend(extras);
+        updates
+    }
+
     /// The revision `change` makes against `last`, or `None` for a change only a walk can
     /// publish, which the take then builds from the whole projection and counts: a node
     /// moved to another parent; a changed parent inside another parent's run (moved or

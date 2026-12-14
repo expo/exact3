@@ -28,7 +28,87 @@ pub(super) fn compile_positional_prop(
     Ok(l.b.code(asm))
 }
 
+// A uniform inset and radius can both vary with the card. Bind the two
+// numbers directly so a live update never constructs or parses CSS.
+fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
+    use contract_syntax::TemplatePart;
+    let mut values = Vec::new();
+    let mut shape = String::new();
+    match &a.value {
+        Expr::Str(s, _) if !s.contains('@') => shape.push_str(s),
+        Expr::Template(parts, _) => {
+            for part in parts {
+                match part {
+                    TemplatePart::Text(text) if !text.contains('@') => shape.push_str(text),
+                    TemplatePart::Expr(expr) => {
+                        shape.push('@');
+                        values.push(expr);
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        _ => return None,
+    }
+    let mut values = values.into_iter();
+    let mut pixels = |word: &str| {
+        let raw = if word == "0" {
+            word
+        } else {
+            word.strip_suffix("px")?
+        };
+        if raw == "@" {
+            return values.next().cloned();
+        }
+        let n = raw.parse::<f32>().ok()?;
+        n.is_finite().then_some(Expr::Number(f64::from(n), a.span))
+    };
+    let body = shape.trim().strip_prefix("inset(")?.strip_suffix(')')?;
+    let mut words = body.split_ascii_whitespace();
+    let inset = pixels(words.next()?)?;
+    let radius = match words.next() {
+        None => Expr::Number(0., a.span),
+        Some("round") => pixels(words.next()?)?,
+        _ => return None,
+    };
+    if words.next().is_some() || matches!(radius, Expr::Number(n, _) if n < 0.) {
+        return None;
+    }
+    Some((inset, radius))
+}
+
 impl Lowerer<'_> {
+    fn encode_drag_list(
+        &mut self,
+        field: &str,
+        span: contract_syntax::Span,
+        ty: &Ty,
+        asm: &mut Asm,
+        depth: &mut u16,
+    ) -> Result<(), LowerError> {
+        if !matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+        {
+            return err(
+                "lower-attr-type",
+                format!("{field} takes a list of strings"),
+                span,
+            );
+        }
+        // Each string owns its terminator so [] and [""] stay distinct.
+        let end = asm.label();
+        asm.each_item(exact_plan::Opcode::Map, end);
+        let base = crate::next_local(depth, span)?;
+        crate::next_local(depth, span)?;
+        asm.load_local(base);
+        asm.call(exact_plan::Stdlib::EncodeURIComponent);
+        asm.str(self.b.str("\n"));
+        asm.simple(exact_plan::Opcode::Concat);
+        asm.place(end);
+        asm.str(self.b.str(""));
+        asm.call(exact_plan::Stdlib::Join);
+        Ok(())
+    }
+
     fn bind_transfer(
         &mut self,
         a: &Attr,
@@ -38,7 +118,7 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         use exact_kernel_style::PropId::*;
         const GUIDE: &str =
-            "use DataTransfer(text=...) with optional html and paired type and data strings";
+            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, or DataTransfer(files=..., names=...)";
         let Expr::Call(name, fields, _) = &a.value else {
             return err("lower-attr-value", GUIDE, a.span);
         };
@@ -68,12 +148,25 @@ impl Lowerer<'_> {
                 );
             }
             seen.push(prop);
-            let code = compile_positional_prop(self, &a.name, value, prop, scope, locals)?;
+            let code = if matches!(prop, TransferPictures | TransferFiles | TransferNames) {
+                let (mut asm, mut depth) = (Asm::new(), locals);
+                let ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                self.encode_drag_list(key, *span, &ty, &mut asm, &mut depth)?;
+                self.b.code(asm)
+            } else {
+                compile_positional_prop(self, &a.name, value, prop, scope, locals)?
+            };
             bindings.push(prop_row(prop, code, a.written));
         }
-        if !seen.contains(&TransferText)
-            || seen.contains(&TransferType) != seen.contains(&TransferData)
-        {
+        let files = seen.contains(&TransferFiles) || seen.contains(&TransferNames);
+        let valid = if files {
+            seen.len() == 2 && seen.contains(&TransferFiles) && seen.contains(&TransferNames)
+        } else {
+            seen.contains(&TransferText)
+                && (!seen.contains(&TransferPictures) || seen.contains(&TransferHtml))
+                && seen.contains(&TransferType) == seen.contains(&TransferData)
+        };
+        if !valid {
             return err("lower-attr-value", GUIDE, a.span);
         }
         Ok(())
@@ -432,6 +525,32 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Prop(prop) => {
                 use exact_kernel_style::PropId;
+                if prop == PropId::LiftInset {
+                    let Some((inset, radius)) = lift_geometry(a) else {
+                        return err(
+                            "lower-attr-value",
+                            "use inset(4px) or inset(-12px round 20px)",
+                            a.span,
+                        );
+                    };
+                    for (key, term) in [(prop, inset), (PropId::LiftRadius, radius)] {
+                        let code =
+                            compile_positional_prop(self, &a.name, &term, key, scope, locals)?;
+                        bindings.push(prop_row(key, code, a.written));
+                    }
+                    return Ok(());
+                }
+                if prop == PropId::LiftBackground
+                    && !matches!(&a.value, Expr::Str(s, _) if matches!(s.as_str(),
+                    "auto" | "transparent" | "-exact-background" | "-exact-grouped-background"
+                    | "-exact-secondary-grouped-background" | "-exact-tertiary-grouped-background"))
+                {
+                    return err(
+                        "lower-attr-value",
+                        "use auto, transparent or a supported background role",
+                        a.span,
+                    );
+                }
                 use values::PropSyntax;
                 if matches!(
                     prop,
@@ -458,6 +577,10 @@ impl Lowerer<'_> {
                 let value = rewritten.as_ref().unwrap_or(&a.value);
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                if prop == PropId::DropReject {
+                    self.encode_drag_list(&a.name, a.span, &ty, &mut asm, &mut depth)?;
+                    ty = Ty::String;
+                }
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
                 if prop == exact_kernel_style::PropId::MidiInputs
                     && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))

@@ -438,6 +438,13 @@ where
                     exact_scene::NativeEvent::Focus => EventKind::Focus,
                     exact_scene::NativeEvent::Blur => EventKind::Blur,
                     exact_scene::NativeEvent::Contextmenu => EventKind::Contextmenu,
+                    exact_scene::NativeEvent::DragStart => EventKind::Dragstart,
+                    exact_scene::NativeEvent::DragEnd => EventKind::Dragend,
+                    exact_scene::NativeEvent::LocalDrop
+                    | exact_scene::NativeEvent::LocalDropPreviewed => EventKind::Drop,
+                    exact_scene::NativeEvent::LocalEnter => EventKind::Dragenter,
+                    exact_scene::NativeEvent::LocalOver => EventKind::Dragover,
+                    exact_scene::NativeEvent::LocalLeave => EventKind::Dragleave,
                     exact_scene::NativeEvent::ControlInput => EventKind::Input,
                     exact_scene::NativeEvent::ControlChange => EventKind::Change,
                     exact_scene::NativeEvent::Load => EventKind::Load,

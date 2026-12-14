@@ -27,7 +27,12 @@ extension SessionView {
         focusEditor(argument)
       case 3:
         explicit = true
-        endEditing(false)
+        if let window, window.isKeyWindow, !window.isHidden,
+          let input = KeyboardHost.firstResponder(in: window),
+          KeyboardHost.owns(input, in: self)
+        {
+          _ = input.endEditing(false)
+        }
       default:
         break
       }

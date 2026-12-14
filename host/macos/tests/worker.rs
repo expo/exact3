@@ -169,12 +169,51 @@ fn idle_editor_preparation_requires_keyboard_focus_and_a_shared_editor() {
 
 #[test]
 fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
-    for (binding, child, needed) in [
-        ("", "text \"No keys\"", false),
-        ("keydown=record", "text \"List\"", true),
+    for (binding, child, needed, ordered) in [
+        ("", "text \"No keys\"", false, false),
+        ("keydown=record", "text \"List\"", true, false),
+        ("keydown=record", r#"input bind=query aria-label="Find""#, true, false),
         (
             "",
-            "input autofocus=true bind=query aria-label=\"Find\"",
+            "button press=clear aria-keyshortcuts=\"Meta+K\":\n        text \"Clear\"\n      input bind=query aria-label=\"Find\"",
+            true,
+            true,
+        ),
+        ("", "row keydown=record:\n        text \"List\"", true, false),
+        (
+            "",
+            "for n in rows key=n:\n        column:\n          row keydown=record:\n            text \"Row\"",
+            true,
+            true,
+        ),
+        (
+            "",
+            r#"input autofocus=true bind=query aria-label="Find""#,
+            true,
+            false,
+        ),
+        (
+            "",
+            r#"input bind=query keydown=record aria-label="Find""#,
+            true,
+            true,
+        ),
+        (
+            "keycapture=record",
+            r#"input bind=query aria-label="Find""#,
+            true,
+            true,
+        ),
+        (
+            "keydown=record",
+            "row keydown=record:\n        text \"Second\"",
+            true,
+            true,
+        ),
+        (
+            "keydown=record",
+            "button press=clear aria-keyshortcuts=\"Meta+K\":\n        text \"Choose\"",
+            true,
             true,
         ),
     ] {
@@ -184,6 +223,8 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
   state query = ""
   action record(key: string):
     query = key
+  action clear:
+    query = ""
   view:
     column {binding}:
       {child}
@@ -201,7 +242,12 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             let (_, swift) = emit_links(&selected);
             assert_eq!(selected.worker_engine, worker);
             assert_eq!(swift.contains("openingKeys.hold("), worker && needed);
-            assert!(!swift.contains("exact_worker_key_needs_wake"));
+            assert_eq!(
+                swift.contains("exact_worker_key_needs_wake"),
+                worker && ordered,
+                "{binding} {child}"
+            );
+            assert!(!selected.prepare_editor);
         }
     }
 }

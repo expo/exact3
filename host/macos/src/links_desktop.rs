@@ -408,15 +408,9 @@ func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool
   (host.menuHostStorage as? MacMenuHost)?.dispatchKeyEquivalent(event) ?? false
 }
 func dispatchAppShortcutSpec(_ host: SessionView, _ spec: String) -> Bool {
-  guard let mh = host.menuHostStorage as? MacMenuHost, let chord = MacKeyChord.parse(spec),
-    let nodes = mh.shortcutIndex[chord], let snapshot = host.snapshot
+  guard let menus = host.menuHostStorage as? MacMenuHost, let chord = MacKeyChord.parse(spec)
   else { return false }
-  for id in nodes {
-    guard let node = snapshot.node(id), !snapshot.inert(id), (node.flags & SceneFlag.disabled) == 0
-    else { continue }
-    if host.performAccessiblePress(id) { return true }
-  }
-  return false
+  return menus.dispatchShortcut(chord)
 }
 "#,
         );

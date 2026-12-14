@@ -108,7 +108,12 @@ impl Sites {
             .map_or(0, |a| a.params.len);
         if !matches!(
             kind,
-            EventKind::Navigate | EventKind::Keyboardgeometrychange
+            EventKind::Navigate
+                | EventKind::Keyboardgeometrychange
+                | EventKind::Dragenter
+                | EventKind::Dragover
+                | EventKind::Dragleave
+                | EventKind::Drop
         ) || params.len() < takes as usize
         {
             params.extend(payload);

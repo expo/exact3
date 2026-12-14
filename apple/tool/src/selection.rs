@@ -1164,8 +1164,21 @@ pub fn navigation_chrome(plan: &exact_plan::Plan) -> bool {
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate))
 }
+pub fn local_drops(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::EventKind::{Dragenter, Dragleave, Dragover};
+    native_property(plan, &[PropId::TransferType])
+        && (native_property(plan, &[PropId::DropAccept])
+            || plan
+                .handlers
+                .iter()
+                .any(|h| matches!(h.event, Dragenter | Dragover | Dragleave)))
+}
+
 pub fn drag_links(plan: &exact_plan::Plan) -> bool {
-    native_property(plan, &[PropId::TransferText])
+    native_property(plan, &[PropId::TransferText, PropId::TransferFiles])
+}
+pub fn drag_assets(plan: &exact_plan::Plan) -> bool {
+    native_property(plan, &[PropId::TransferPictures, PropId::TransferFiles])
 }
 pub fn spring_links(plan: &exact_plan::Plan) -> bool {
     native_property(plan, &[PropId::Springload])

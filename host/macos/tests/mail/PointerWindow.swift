@@ -34,6 +34,24 @@ extension ExactMacAppDelegate {
     }
     host.updatePointerTarget(windowPoint: point(283))
     guard host.currentCursor == .resizeLeftRight else { fatalError("missing divider cursor") }
+    until("divider hover") { text("hover") == "in/0" }
+    let motion = NSEvent.mouseEvent(
+      with: .mouseMoved, location: point(283), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 2, clickCount: 0, pressure: 0)!
+    NSCursor.crosshair.push()
+    window.resignKey()
+    host.mouseMoved(with: motion)
+    host.cursorUpdate(with: motion)
+    precondition(host.hoveredNode == nil && NSCursor.current == .crosshair)
+    host.mouseExited(with: motion)
+    guard host.hoveredNode == nil, host.currentCursor == .arrow, NSCursor.current == .crosshair
+    else { fatalError("inactive window kept hover or set another window's cursor") }
+    NSCursor.pop()
+    until("divider exit on window change") { text("hover") == "out/1" }
+    window.becomeKey()
+    host.mouseMoved(with: motion)
+    until("reenter after activation") { text("hover") == "in/1" }
     send(.leftMouseDown, 283)
     until("down") { text("sample") == "mouse/0/1/3" }
     send(.leftMouseDragged, 403, .shift)

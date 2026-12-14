@@ -576,18 +576,49 @@ impl Turn<'_> {
         property: StylePropId,
         value: Option<StyleOperand>,
     ) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            if s.layout
+        let changed = self.stage(|s| {
+            s.layout
                 .edit(id, &mut s.scratch.journal)?
                 .inline
-                .set(property, value)?
-            {
-                s.layout
-                    .restyle(id, &mut s.scratch.journal, &mut s.layout_links.driver)?;
+                .set(property, value)
+        })?;
+        if !changed {
+            return Ok(());
+        }
+        if let Some((target, dirty)) = &mut self.style_run {
+            if *target == id {
+                *dirty = true;
+                return Ok(());
             }
-            Ok(())
+        }
+        self.restyle_box(id)
+    }
+
+    fn restyle_box(&mut self, id: SlotId) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            s.layout
+                .restyle(id, &mut s.scratch.journal, &mut s.layout_links.driver)
         })
     }
+
+    /// Bound declarations are validated and journaled in order. Only the
+    /// resulting cascade can be observed by the following field or child.
+    pub(crate) fn with_style_run(
+        &mut self,
+        id: SlotId,
+        publish: impl FnOnce(&mut Self) -> Result<(), CoreFault>,
+    ) -> Result<(), CoreFault> {
+        let previous = self.style_run.replace((id, false));
+        let result = publish(self);
+        let dirty = self.style_run.is_some_and(|(_, changed)| changed);
+        self.style_run = previous;
+        self.guarded(|_| result)?;
+        if dirty {
+            self.restyle_box(id)?;
+        }
+        Ok(())
+    }
+
     pub fn set_layout_style(&mut self, id: SlotId, site: StyleSite) -> Result<(), CoreFault> {
         self.stage(|s| {
             let r = s.layout.edit(id, &mut s.scratch.journal)?;

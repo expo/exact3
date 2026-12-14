@@ -493,6 +493,27 @@ impl Turn<'_> {
         }
         result
     }
+    fn retire_row(&mut self, id: SlotId, retiring_parent: Option<SlotId>) -> Result<(), CoreFault> {
+        self.session.scratch.writes.try_reserve(1)?;
+        self.session
+            .scratch
+            .writes
+            .push(crate::journal::Write::Remove(id));
+        if let Some(children) = self.collection(id) {
+            if children.binding.declared_kind.is_some() {
+                // Detaching the parent drops the declared collection. Share its order
+                // while retiring descendants without rebuilding or editing that order.
+                let order = children.order.clone();
+                for child in order.iter() {
+                    self.retire_row(child, Some(id))?;
+                }
+            } else {
+                self.replace_keyed(id, Vec::new())?;
+            }
+        }
+        self.session.unmount_node(id, retiring_parent)
+    }
+
     fn apply_edits(&mut self, p: SlotId, edits: Vec<KeyedEdit>) -> Result<(), CoreFault> {
         for edit in edits {
             let c = self.session.keyed.get(p).unwrap();
@@ -585,16 +606,7 @@ impl Turn<'_> {
                     {
                         c.visits += 1;
                     }
-                    // Retire the public mounts in subtree order. Detach children before their parent.
-                    self.session.scratch.writes.try_reserve(1)?;
-                    self.session
-                        .scratch
-                        .writes
-                        .push(crate::journal::Write::Remove(id));
-                    if self.collection(id).is_some() {
-                        self.replace_keyed(id, Vec::new())?;
-                    }
-                    self.session.unmount_node(id)?;
+                    self.retire_row(id, None)?;
                     positions = at..n - 1;
                 }
                 KeyedEdit::Move { id, .. } | KeyedEdit::MoveBefore { id, .. } => {

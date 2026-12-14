@@ -23,6 +23,28 @@ component App:
         "true",
     ),
     (
+        "photo-pull",
+        r#"component App
+  state pull = 0
+  state visible = false
+  action reveal
+    visible = true
+  action stretch
+    pull = 17.375
+  action extend
+    pull = 190
+  view
+    column width=320
+      button testId="show" press=reveal "Show"
+      button testId="pull" press=stretch "Stretch"
+      button testId="extend" press=extend "Extend"
+      if visible
+        column testId="photo" height=`calc(50cqh - env(safe-area-inset-top) / 2 + ${pull}px)` width=`calc(25% + 25cqw - env(safe-area-inset-left) - ${pull}px)`
+"#,
+        "${pull}",
+        "0",
+    ),
+    (
         "responsive-font",
         r#"component App
   view

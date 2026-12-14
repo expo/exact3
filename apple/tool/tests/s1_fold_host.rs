@@ -461,6 +461,7 @@ struct ProbeSnapshot {
 }
 @MainActor func usesOwnerKeyboard(_ view: SessionView) -> Bool { true }
 @MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool { route == 1 }
+func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
   if let c = content as? SceneContent { view.scheduleOwnerReport(c) }
 }

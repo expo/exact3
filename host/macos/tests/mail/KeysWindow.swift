@@ -68,7 +68,64 @@ extension ExactMacAppDelegate {
     press("flip", "order", "Restore")
     send("S")
     send("I", focus: "inbox")
+    func checkScrolls(_ exposed: Bool, _ title: String) {
+      let elements = host.accessibilityChildren() ?? []
+      for (name, label) in [("messages", title), ("preview", "Preview")] {
+        guard let id = find(name), let view = host.views[id] as? SceneScrollView,
+          !view.isHiddenOrHasHiddenAncestor, host.snapshot?.isAccessibilityHidden(id) == !exposed
+        else { fatalError("missing scroll ancestry for \(name)") }
+        let matches = elements.filter { ($0 as AnyObject) === view }
+        guard matches.count == (exposed ? 1 : 0), view.isAccessibilityElement() == exposed else {
+          fatalError("wrong scroll exposure for \(name), expected \(exposed)")
+        }
+        if exposed {
+          guard view.accessibilityLabel() == label, view.accessibilityIdentifier() == name,
+            view.accessibilityChildren()?.isEmpty == false
+          else { fatalError("missing \(label) or children in \(name)") }
+        } else {
+          let leaked = elements.contains { ($0 as? NSView)?.isDescendant(of: view) == true }
+          guard !leaked, view.accessibilityChildren()?.isEmpty != false,
+            view.accessibilityChildrenInNavigationOrder()?.isEmpty != false,
+            view.accessibilityVisibleChildren()?.isEmpty != false,
+            view.accessibilityContents()?.isEmpty != false,
+            view.accessibilityHorizontalScrollBar() == nil,
+            view.accessibilityVerticalScrollBar() == nil
+          else { fatalError("exposed hidden children in \(name)") }
+        }
+      }
+    }
+    guard let period = find("period"), let group = host.views[period],
+      let strip = MacTabStrip.inGroup(group)
+    else { fatalError("missing native Period strip") }
+    func checkStrip(_ exposed: Bool) {
+      guard MacTabStrip.inGroup(group) === strip, !strip.isHiddenOrHasHiddenAncestor,
+        strip.isEnabled, strip.acceptsFirstResponder, host.views[find("today")!]?.isHidden == true,
+        host.views[find("week")!]?.isHidden == true
+      else { fatalError("hiding Period from accessibility changed its presentation") }
+      let elements = host.accessibilityChildren() ?? []
+      let matches = elements.filter {
+        ($0 as AnyObject) === strip || ($0 as AnyObject) === strip.cell
+      }
+      guard matches.count == (exposed ? 1 : 0) else {
+        fatalError("Period accessibility exposure expected \(exposed) but found \(matches.count)")
+      }
+      if exposed {
+        guard let element = matches.first as? NSAccessibilityProtocol,
+          element.accessibilityLabel() == "Period", element.accessibilityIdentifier() == "period",
+          element.accessibilityChildren()?.compactMap({
+            ($0 as? NSAccessibilityProtocol)?.accessibilityLabel()
+          }) == ["Today", "Week"]
+        else { fatalError("missing accessible Period name, identifier or choices") }
+      } else {
+        guard group.accessibilityChildren()?.isEmpty != false,
+          strip.accessibilityChildren()?.isEmpty != false,
+          strip.accessibilityChildrenInNavigationOrder()?.isEmpty != false
+        else { fatalError("exposed hidden Period choices") }
+      }
+    }
     func checkElements(_ exposed: Bool) {
+      checkStrip(exposed)
+      checkScrolls(exposed, "Search results")
       let elements = host.accessibilityChildren() ?? []
       for name in [
         "details", "caption", "decoration", "detail-field", "mark", "flag", "size", "notes",
@@ -96,31 +153,66 @@ extension ExactMacAppDelegate {
         }
       }
     }
+    guard let messages = find("messages"), let list = host.views[messages] as? SceneScrollView
+    else { fatalError("missing message list") }
+    func checkMessages(_ index: Int) {
+      var rows: [String] = []
+      until("accessible message \(index)") {
+        rows = (list.accessibilityChildren() ?? []).compactMap {
+          ($0 as? SceneTextView)?.accessibilityLabel()
+        }
+        return rows.contains("Message \(index)")
+      }
+      let numbers = rows.compactMap { Int($0.dropFirst("Message ".count)) }
+      guard numbers.count == rows.count, numbers == Set(numbers).sorted(),
+        !numbers.contains(index == 0 ? 79 : 0)
+      else { fatalError("wrong accessible message order \(numbers)") }
+    }
     checkElements(true)
+    checkMessages(0)
+    precondition(window.makeFirstResponder(strip))
     press("pause", "enabled", "Resume")
     checkElements(false)
+    guard window.firstResponder === strip else { fatalError("hiding Period moved keyboard focus") }
+    let arrow = "\u{f703}"
+    window.sendEvent(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: arrow, charactersIgnoringModifiers: arrow, isARepeat: false,
+        keyCode: 124)!)
+    until("Week") { strip.selectedSegment == 1 && host.activeFocusedMacNodeId() == find("week") }
+    precondition(
+      scriptAppScroll(host, messages, list.mainAxis().maximum)
+        && scriptAppScrollSettle(host, messages))
     send("I")
+    checkElements(false)
     press("pause", "enabled", "Pause")
     checkElements(true)
+    precondition(strip.selectedSegment == 1)
+    checkMessages(79)
     send("S")
     press("show", "palette", "Close")
     send("P")
     press("show", "palette", "Open")
     send("S")
     press("flip", "order", "Swap")
+    checkScrolls(true, "Inbox")
     send("I")
     guard text("log") == expected else {
       fatalError("expected key owners \(expected), got \(text("log"))")
     }
     if !window.isKeyWindow { window.becomeKey() }
     precondition(window.makeFirstResponder(host))
+    func stroke(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
+        keyCode: code)!
+    }
     func type(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
-      window.sendEvent(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: flags,
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
-          keyCode: code)!)
+      window.sendEvent(stroke(value, code, flags))
     }
     // These events can all be waiting in the same AppKit run-loop turn.
     type("j", 38)
@@ -197,6 +289,39 @@ extension ExactMacAppDelegate {
     type("j", 38)
     until("Return uses the last edit and restores list keys") {
       text("ran") == "ab" && text("log") == expected + "IIIII" && find("command-field") == nil
+    }
+    if expectsWorker {
+      func shortcut(_ name: String, _ code: UInt16) {
+        guard host.performKeyEquivalent(with: stroke(name, code, .command)) else {
+          fatalError("missing shortcut \(name)")
+        }
+      }
+      // Post the close before taking its scene. Otherwise a fast worker can
+      // remove the next command before AppKit has had a chance to queue it.
+      for (name, code) in [("y", UInt16(16)), ("d", 2), ("g", 5), ("u", 32)] {
+        press("show", "palette", "Close")
+        let before = text("log")
+        guard let session = host.session, let snapshot = host.snapshot,
+          let id = find("show"), let node = snapshot.node(id)
+        else { fatalError("missing palette toggle") }
+        var close = ExactSceneTarget(
+          revision: snapshot.header.revision, node: id, generation: node.generation)
+        precondition(host.shortcutInput.post(session, close, snapshot))
+        if name == "u" {
+          // The same slot now belongs to another generation.
+          close.generation &-= 1
+          precondition(host.shortcutInput.post(session, close, snapshot))
+        } else {
+          shortcut(name, code)
+        }
+        type("j", 38)
+        shortcut("u", 32)
+        type("k", 40)
+        host.take()
+        until("keys after stale shortcut \(name)") { text("log") == before + "IP" }
+        guard text("enabled") == "Pause" else { fatalError("ran stale shortcut \(name)") }
+        press("show", "palette", "Open")
+      }
     }
     print("Checked key owners \(expected), worker=\(macCoreOffMain)")
   }

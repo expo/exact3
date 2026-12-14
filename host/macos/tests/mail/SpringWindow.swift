@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // AppKit supplies a stable sequence and window location across the route change.
 @MainActor
@@ -7,9 +8,9 @@ private final class HeldDrag: NSObject, NSDraggingInfo {
   let draggingLocation: NSPoint
   let draggingPasteboard = NSPasteboard.withUniqueName()
   let draggingSequenceNumber = 7
-  let draggingSourceOperationMask: NSDragOperation = .copy
+  var draggingSourceOperationMask: NSDragOperation = .copy
   let springLoadingHighlight: NSSpringLoadingHighlight = .none
-  let draggingSource: Any? = nil
+  var draggingSource: Any?
   let draggedImageLocation = NSPoint.zero
   let draggedImage: NSImage? = nil
   var draggingFormation: NSDraggingFormation = .default
@@ -43,7 +44,14 @@ extension ExactMacAppDelegate {
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(20)
       while !ready() {
-        if Date() > deadline { fatalError("waiting for \(label), got \(result() ?? "-")") }
+        if Date() > deadline {
+          let aim = find("aim").flatMap { host.snapshot?.text($0) }
+          let field = find("destination").flatMap { host.views[$0] }
+          let edge = field.map { $0.convert($0.bounds, to: host).minY }
+          fatalError(
+            "waiting for \(label), got \(result() ?? aim ?? "-"), field \(String(describing: edge)), safe \(host.safeAreaInsets.top), extra \(host.additionalSafeAreaInsets.top), toolbar \(window.toolbar != nil)"
+          )
+        }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
       }
     }
@@ -75,8 +83,8 @@ extension ExactMacAppDelegate {
         else { fatalError("local drop failed for \(value)") }
       }
     }
-    func waitForSafeEdge(_ control: NSView) {
-      until("window safe edge") {
+    func waitForSafeEdge(_ control: NSView, line: Int = #line) {
+      until("window safe edge at line \(line)") {
         window.layoutIfNeeded()
         return host.safeAreaInsets.top > 0
           && abs(control.convert(control.bounds, to: host).minY - host.safeAreaInsets.top) <= 0.5
@@ -85,8 +93,163 @@ extension ExactMacAppDelegate {
     let point = link.convert(NSPoint(x: link.bounds.midX, y: link.bounds.midY), to: nil)
     guard let lift = link.gestureRecognizers.first(where: { $0 is LinkDrag }) as? LinkDrag,
       let source = lift.source(at: point), source.localTransfer?.type == "x-exact/landmark",
-      source.localTransfer?.data == "0", Set(source.item.types) == [.string, .html]
+      source.localTransfer?.data == "0",
+      Set(source.item.types) == [.string, .html, .init(UTType.flatRTFD.identifier)]
     else { fatalError("missing card offer at the opening safe edge") }
+    guard let actions = source.lift else { fatalError("missing drag actions") }
+    actions.begin()
+    actions.begin()
+    until("one drag start") { find("lift").flatMap { host.snapshot?.text($0) } == "0S" }
+    let tile = host.views[find("tile")!]!
+    let center = tile.convert(NSPoint(x: tile.bounds.midX, y: tile.bounds.midY), to: nil)
+    let transfer = HeldDrag(window, at: center)
+    transfer.draggingSource = lift.source(at: point)
+    defer { transfer.draggingPasteboard.releaseGlobally() }
+    guard host.contentHit(at: center)?.isDescendant(of: tile) != true,
+      host.draggingUpdated(transfer) == .copy, host.performDragOperation(transfer),
+      host.contentHit(at: center)?.isDescendant(of: tile) != true
+    else { fatalError("a plain tile must take the drop and pass through ordinary clicks") }
+    until("plain tile") { find("tile-id").flatMap { host.snapshot?.text($0) } == "0" }
+    let removed = HeldDrag(window, at: center)
+    removed.draggingSource = lift.source(at: point)
+    defer { removed.draggingPasteboard.releaseGlobally() }
+    guard host.draggingUpdated(removed) == .copy else { fatalError("missing initial proposal") }
+    removed.draggingSourceOperationMask = []
+    guard !host.performDragOperation(removed) else { fatalError("released without copy") }
+    removed.draggingSourceOperationMask = .copy
+    guard host.draggingUpdated(removed).isEmpty else { fatalError("a refused release reopened") }
+    let nest = host.views[find("nest")!] as! NSScrollView
+    do {
+      let scene = host.snapshot!
+      let item = source.localTransfer!
+      var path = DropPath()
+      path.include(find("nest")!, scene, item, client: center, offset: .zero, inside: false)
+      path.include(find("tile")!, scene, item, client: center, offset: .zero, inside: true)
+      guard path.hasReceiver, path.receiver == nil else {
+        fatalError("overflow past the nested receiver exposed its parent")
+      }
+
+      var eligible = DropPath()
+      eligible.include(find("nest")!, scene, item, client: center, offset: .zero, inside: true)
+      let parent = eligible.listeners[0]
+      var row = parent.row
+      row.node = find("tile")!
+      let child = DropPath.Visit(
+        row: row, generation: parent.generation, client: center, offset: .zero)
+      let preview = LinkPreview(host, item, scene)
+      var events: [SceneNativeEvent] = []
+      preview.update([child, parent]) { _, kind in
+        events.append(kind)
+        if kind == .localenter {
+          preview.update([]) { _, exit in events.append(exit) }
+        }
+      }
+      guard events == [.localenter, .localleave], preview.listeners.isEmpty else {
+        fatalError("a nested exit must end only the preview that began")
+      }
+      events.removeAll()
+      preview.update([child]) { _, kind in
+        events.append(kind)
+        if kind == .localenter {
+          preview.update([child]) { _, again in events.append(again) }
+        }
+      }
+      guard events == [.localenter, .localover] else {
+        fatalError("a repeated proposal during enter owes exactly one over")
+      }
+      preview.update([child, parent]) { _, _ in }
+      var exits: [UInt32] = []
+      preview.update([]) { visit, _ in exits.append(visit.row.node) }
+      guard exits == [child.row.node, parent.row.node] else {
+        fatalError("a newly eligible parent must leave after its child")
+      }
+
+      item.preview = preview
+      preview.update([child, parent]) { _, _ in }
+      events.removeAll()
+      preview.update([]) { _, kind in
+        events.append(kind)
+        item.propose(eligible, on: host, root: host, scene: scene)
+      }
+      guard events == [.localleave], item.preview === preview, preview.listeners.count == 1 else {
+        fatalError("a nested proposal must keep its active parent")
+      }
+      preview.update([]) { _, _ in }
+      preview.finish()
+
+      let cancelled = LocalLinkTransfer(type: item.type, data: item.data)
+      let last = LinkPreview(host, cancelled, scene)
+      cancelled.preview = last
+      last.update([child, parent]) { _, _ in }
+      let terminal = cancelled.end() as! LinkPreview
+      exits.removeAll()
+      terminal.update([]) { visit, _ in
+        exits.append(visit.row.node)
+        cancelled.propose(eligible, on: host, root: host, scene: scene)
+      }
+      guard exits == [child.row.node, parent.row.node], cancelled.preview == nil,
+        !cancelled.commit(eligible, on: host, scene: scene)
+      else { fatalError("cancelled transfer reopened") }
+    }
+    let viewport = nest.convert(nest.bounds, to: host)
+    let inner = HeldDrag(
+      window, at: host.convert(NSPoint(x: viewport.midX, y: viewport.minY + 10), to: nil))
+    let nestedSource = lift.source(at: point)!
+    inner.draggingSource = nestedSource
+    defer { inner.draggingPasteboard.releaseGlobally() }
+    func preview(_ expected: String) {
+      until("preview " + expected) { find("aim").flatMap { host.snapshot?.text($0) } == expected }
+    }
+    guard host.draggingUpdated(inner) == .copy, host.draggingUpdated(inner) == .copy else {
+      fatalError("a repeated proposal lost the receiver")
+    }
+    preview("EO0/A")
+    host.draggingExited(inner)
+    guard link.draggingEntered(inner) == .copy else { fatalError("lost the window handoff") }
+    // A stale update from an overlapping destination must not close this preview.
+    nestedSource.localTransfer?.propose(DropPath(), on: host, root: link, scene: host.snapshot!)
+    nest.contentView.scroll(to: NSPoint(x: 96, y: 0))
+    nest.reflectScrolledClipView(nest.contentView)
+    preview("EO0/B")
+    inner.draggingSourceOperationMask = []
+    guard host.draggingUpdated(inner).isEmpty else { fatalError("copy is unavailable") }
+    preview("EO0L/")
+    inner.draggingSourceOperationMask = .copy
+    guard host.draggingUpdated(inner) == .copy else { fatalError("copy did not return") }
+    preview("EO0LEO0/B")
+    host.draggingExited(inner)
+    host.draggingExited(inner)
+    preview("EO0LEO0L/")
+    guard host.draggingUpdated(inner) == .copy, host.performDragOperation(inner) else {
+      fatalError("scroll receiver missed its item")
+    }
+    preview("EO0LEO0LEO0DB/B")
+    guard !host.performDragOperation(inner) else { fatalError("accepted a second release") }
+    until("nested scroll receiver") {
+      guard let text = find("nested").flatMap({ host.snapshot?.text($0) }),
+        text.hasPrefix("0/"), let edge = Double(text.dropFirst(2))
+      else { return false }
+      return abs(edge - viewport.minY) <= 0.5
+    }
+    guard find("tile-id").flatMap({ host.snapshot?.text($0) }) == "0" else {
+      fatalError("a drop on the inner scroll view reached the outer tile")
+    }
+    let local = HeldDrag(window, at: point)
+    local.draggingSource = source
+    defer { local.draggingPasteboard.releaseGlobally() }
+    guard link.draggingEntered(local) == .copy, link.performDragOperation(local) else {
+      fatalError("typed drop missed the opening safe edge")
+    }
+    until("one local item at the safe edge") {
+      guard let text = find("bucket").flatMap({ host.snapshot?.text($0) }),
+        text.hasPrefix("0/"), let edge = Double(text.dropFirst(2))
+      else { return false }
+      return abs(edge - openingTop) <= 0.5
+    }
+    local.draggingSource = lift.source(at: point)
+    guard link.draggingUpdated(local).isEmpty, !link.performDragOperation(local) else {
+      fatalError("an existing member was admitted again")
+    }
     let drag = HeldDrag(window, at: point)
     guard link.registeredDraggedTypes.contains(.string),
       link.springLoadingEntered(drag).contains(.enabled),
@@ -95,6 +258,9 @@ extension ExactMacAppDelegate {
     link.springLoadingActivated(true, draggingInfo: drag)
     link.springLoadingActivated(true, draggingInfo: drag)
     until("new route") { result() == "1/0/" }
+    // AppKit measures a new button caption after acknowledging the toolbar
+    // revision. Its size report can take another scene on the same stack.
+    until("map button") { find("map").flatMap { host.views[$0] } != nil }
     let field = host.views[find("destination")!] as! SceneTextField
     waitForSafeEdge(field)
     let rect = field.convert(field.bounds, to: host)
@@ -102,10 +268,23 @@ extension ExactMacAppDelegate {
       fatalError("destination missed the held point")
     }
     guard let text = source.item.string(forType: .string),
-      source.item.data(forType: .html) == Data("<b>Landmark</b>".utf8)
+      let html = source.item.data(forType: .html),
+      String(decoding: html, as: UTF8.self).contains("data:image/png;base64,"),
+      let rich = source.item.data(forType: .init(UTType.flatRTFD.identifier)),
+      let textBody = try? NSAttributedString(
+        data: rich,
+        options: [.documentType: NSAttributedString.DocumentType.rtfd], documentAttributes: nil),
+      let attachment = textBody.attribute(.attachment, at: 9, effectiveRange: nil)
+        as? NSTextAttachment,
+      let png = attachment.fileWrapper?.regularFileContents, NSImage(data: png) != nil
     else { fatalError("source did not survive navigation") }
     deliver(drag, text)
     until("drop") { result() == "1/1/Landmark" }
+    actions.finish()
+    actions.finish()
+    until("one drag end after navigation") {
+      find("finished").flatMap { host.snapshot?.text($0) } == "0S0E"
+    }
     guard field.activeEditor?.string == "Landmark", drops.dropCount == 1 else {
       fatalError("expected one insertion in the new editor")
     }

@@ -9,8 +9,8 @@
 # Format-7 development site metadata (LLP 1248), development console.error logging for unobserved resource failures,
 # bounded release resource.js history, and auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
 6f0e5e3ddb2762ca44637ed335a203aca637325bbdb51f674353f7a465dc9d56  root-false
-fcc60b0b69f6c2d119397ddadd7f9519ff38421455fd9b41049078382a636c7b  root-true
+95afec3cc956ea17b9d40cbf72d4c318dc611ef050470384afcb38cd0abe1ba4  root-true
 994d04e0de12886a6021bf0dab94d9fdaee88611ff2f47e4fea552250ff30c4f  keyed-false
-0a770834919e629189757761484fff1cff5bdb96b45861b298d8816e8d625175  keyed-true
+b73d99b56994119107d2c8f0db2d11c7b6de3e5e9d36c346b2bf394774b58dc2  keyed-true
 3ab340cbe7e4440f469500c43262032e131900acbab4f83e6bb6088321cb13f3  auth-false
-a4025012110cfc84bec77d8ad068a62b01d83d3e95837bb9ced381372f1ce810  auth-true
+5d68934ba49afe667514793f983cf8049df18e99ba3b910ff2698645c6b987ee  auth-true

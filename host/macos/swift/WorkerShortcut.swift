@@ -91,8 +91,7 @@ struct AppShortcutInput {
           guard event.window == nil || event.window === window else { return }
           window.sendEvent(event)
         case .shortcut(let node, let generation):
-          guard host.snapshot?.acceptsTarget(node, generation: generation) == true,
-            host.performAccessiblePress(node, shortcut: true)
+          guard host.performAccessiblePress(node, shortcut: true, queuedGeneration: generation)
           else { return }
         }
       }

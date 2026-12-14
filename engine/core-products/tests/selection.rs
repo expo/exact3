@@ -255,6 +255,51 @@ fn route_font_size_tracks_the_selected_tab_and_the_host_body() {
 }
 
 #[test]
+fn pull_offset_keeps_live_host_inputs_in_a_mounted_product() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/photo-pull.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/photo-pull.plan"))).unwrap();
+    fn check(mut engine: impl EnvViewport) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(&mut engine, &mut scene);
+        let mut sample = ViewportSample::from_viewport(VIEWPORT);
+        sample.safe_area.top = 62.;
+        sample.safe_area.left = 9.;
+        for (action, w, h) in [
+            ("show", 177.5, 422.),
+            ("insets", 168.5, 391.),
+            ("pull", 151.125, 408.375),
+            ("resize", 151.125, 428.375),
+            ("extend", 0., 601.),
+        ] {
+            if matches!(action, "insets" | "resize") {
+                if action == "resize" {
+                    sample.safe_area.top = 22.;
+                }
+                assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+            } else {
+                let node = find(&mut engine, action);
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            drain_scene(&mut engine, &mut scene);
+            let photo = scene.item(find(&mut engine, "photo")).unwrap().node;
+            assert_eq!((photo.width, photo.height), (w, h), "{action}");
+        }
+    }
+    check(CoreEngine::new(&plan, 7, measured()).unwrap());
+    check(
+        CoreEngine::<
+            { LINKS.data.is_some() },
+            { edits(&LINKS) },
+            { routes(&LINKS) },
+            { LINKS.selection() },
+        >::product(&plan, 7, measured(), LINKS)
+        .unwrap(),
+    );
+}
+
+#[test]
 fn responsive_font_inherits_and_follows_viewport_and_reader_settings() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/responsive-font.with.rs"));
     let plan = Plan::decode(include_bytes!(concat!(

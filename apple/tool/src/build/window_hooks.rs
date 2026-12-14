@@ -410,6 +410,14 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     } else {
         out.push_str("@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
     }
+    if hooks.hrefs && hooks.local_drops {
+        out.push_str(include_str!("../../../swift/LocalDrop.swift"));
+        out.push_str(include_str!("../../../swift/DropLinks.swift"));
+    } else {
+        out.push_str(
+            "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n",
+        );
+    }
     if hooks.hrefs && hooks.spring_links {
         out.push_str(include_str!("../../../swift/SpringLinks.swift"));
     } else {

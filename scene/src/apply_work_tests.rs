@@ -10,6 +10,7 @@ pub(crate) struct Work {
     pub side_rows: usize,
     pub entry_reads: usize,
     pub parent_reads: usize,
+    pub parent_writes: usize,
     /// Keys compared while testing visits against the change's entry removals.
     pub removal_probes: usize,
     /// Records copied through side table and incoming row clones.

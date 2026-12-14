@@ -23,7 +23,13 @@ final class WorkerCoreTextMeasurer {
     let direction: UInt32
   }
   private var fonts: [FontKey: CTFont] = [:]
-  private var metricsCache: [CacheKey: ExactSceneMetrics] = [:]
+  // A stream of long previews must not evict the short labels beside them.
+  private static let labelLimit = 256
+  private static let previewLimit = 64 * 1024
+  private var labels: [CacheKey: ExactSceneMetrics] = [:]
+  private var previews: [CacheKey: ExactSceneMetrics] = [:]
+  private var previousPreviews: [CacheKey: ExactSceneMetrics] = [:]
+  private var previewBytes = 0
   private var asciiWidths: [FontKey: (lineHeight: CGFloat, ascent: CGFloat, widths: [CGFloat])] =
     [:]
 
@@ -189,14 +195,31 @@ final class WorkerCoreTextMeasurer {
       let fontKey = FontKey(
         size: run.style.size.bitPattern, weight: run.style.weight, slant: run.style.slant,
         family: run.style.family, numeric: run.style.numeric)
-      let cacheKey = CacheKey(
-        text: Data(text.utf8), font: fontKey, widthBits: width.bitPattern,
-        lineHeightBits: Float(fixedLH ?? -1).bitPattern, clamp: UInt32(clamp),
-        spacingBits: run.style.spacing.bitPattern, whitespace: paragraph.whitespace,
-        alignment: paragraph.alignment, direction: paragraph.direction)
-      if let hit = metricsCache[cacheKey] { return hit }
+      let cacheKey: CacheKey?
+      if text.utf8.count <= Self.previewLimit {
+        let key = CacheKey(
+          text: Data(text.utf8), font: fontKey, widthBits: width.bitPattern,
+          lineHeightBits: Float(fixedLH ?? -1).bitPattern, clamp: UInt32(clamp),
+          spacingBits: run.style.spacing.bitPattern, whitespace: paragraph.whitespace,
+          alignment: paragraph.alignment, direction: paragraph.direction)
+        if key.text.count <= Self.labelLimit {
+          if let hit = labels[key] { return hit }
+        } else if let hit = previews[key] ?? previousPreviews[key] {
+          return hit
+        }
+        cacheKey = key
+      } else {
+        cacheKey = nil
+      }
 
       let ctFont = resolveFont(run.style)
+      if let measured = workerSingleLabel(
+        self, text, ctFont, run.style.spacing, nowrap ? .infinity : CGFloat(measureWidth), clamp,
+        fixedLH)
+      {
+        storeCache(cacheKey, measured)
+        return measured
+      }
       let ascent = CTFontGetAscent(ctFont)
       let descent = CTFontGetDescent(ctFont)
       let leading = CTFontGetLeading(ctFont)
@@ -210,31 +233,21 @@ final class WorkerCoreTextMeasurer {
       }
       let result: ExactSceneMetrics
       // Single-line CTLine fast path when no embedded newline and either nowrap, clamp==1, or fits in width.
-      if !workerNeedsTextFrame(self, text) {
+      if !text.contains("\n") {
         let attrStr = CFAttributedStringCreate(
           kCFAllocatorDefault, text as CFString, attrs as CFDictionary)!
-        let fit = workerLineForFit(
-          self, attrStr, CGFloat(measureWidth), run.style.spacing == 0 ? clamp : 0, fixedLH)
-        switch fit {
-        case .frame(let frame):
-          result = measureFrame(
-            frame, maxW: CGFloat(measureWidth), clamp: clamp, fixedLH: fixedLH,
-            naturalLH: naturalLH, baseAscender: baseAscender)
+        let line = CTLineCreateWithAttributedString(attrStr)
+        let lineW = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        if clamp == 1 || !measureWidth.isFinite
+          || workerTextAdvance(self, lineW) <= CGFloat(measureWidth)
+        {
+          let h = Float(ceil(fixedLH ?? naturalLH))
+          let w = Float(
+            workerTextAdvance(self, width.isFinite ? min(lineW, CGFloat(width)) : lineW))
+          result = ExactSceneMetrics(
+            width: w, height: h, baseline: clampBaseline(baseAscender, height: h))
           storeCache(cacheKey, result)
           return result
-        case .line(let line):
-          let lineW = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-          if clamp == 1 || !measureWidth.isFinite
-            || workerTextAdvance(self, lineW) <= CGFloat(measureWidth)
-          {
-            let h = Float(ceil(fixedLH ?? naturalLH))
-            let w = Float(
-              workerTextAdvance(self, width.isFinite ? min(lineW, CGFloat(width)) : lineW))
-            result = ExactSceneMetrics(
-              width: w, height: h, baseline: clampBaseline(baseAscender, height: h))
-            storeCache(cacheKey, result)
-            return result
-          }
         }
       }
       // Multi-line CoreText framesetter path (pure off-main, handles clamp & fixed lineHeight).
@@ -349,9 +362,22 @@ final class WorkerCoreTextMeasurer {
       baseline: clampBaseline(baseAscender, height: mh))
   }
 
-  private func storeCache(_ key: CacheKey, _ val: ExactSceneMetrics) {
-    if metricsCache.count >= 4_096 { metricsCache.removeAll(keepingCapacity: true) }
-    metricsCache[key] = val
+  private func storeCache(_ key: CacheKey?, _ val: ExactSceneMetrics) {
+    guard let key else { return }
+    let bytes = key.text.count
+    if bytes <= Self.labelLimit {
+      if labels.count >= 4_096 { labels.removeAll(keepingCapacity: true) }
+      labels[key] = val
+      return
+    }
+    // Keep recent rows across a rotation so a small scroll back can reuse them.
+    if previewBytes + bytes > 512 * 1024 {
+      swap(&previews, &previousPreviews)
+      previews.removeAll(keepingCapacity: true)
+      previewBytes = 0
+    }
+    previews[key] = val
+    previewBytes += bytes
   }
 }
 
@@ -440,20 +466,9 @@ func measureWorkerCoreText(
   _: T, _: String, _: UInt32
 ) -> String? { nil }
 
-@inline(__always) private func workerNeedsTextFrame<T: AnyObject>(_: T, _ text: String) -> Bool {
-  text.contains("\n")
-}
-
-private enum WorkerTextFit {
-  case line(CTLine)
-  case frame(CTFrame)
-}
-
-@inline(__always) private func workerLineForFit<T: AnyObject>(
-  _: T, _ text: CFAttributedString, _: CGFloat, _: Int, _: CGFloat?
-) -> WorkerTextFit {
-  .line(CTLineCreateWithAttributedString(text))
-}
+@inline(__always) private func workerSingleLabel<T: AnyObject>(
+  _: T, _: String, _: CTFont, _: Float, _: CGFloat, _: Int, _: CGFloat?
+) -> ExactSceneMetrics? { nil }
 
 @inline(__always) private func workerTextFrame<T: AnyObject>(
   _: T, _ text: CFAttributedString, _ width: CGFloat, _: Int

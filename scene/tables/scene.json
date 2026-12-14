@@ -3645,6 +3645,116 @@
           "u32"
         ],
         [
+          "data_end",
+          "u32"
+        ],
+        [
+          "assets_end",
+          "u32"
+        ],
+        [
+          "has_pictures",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_start",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_end",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "lift_shape",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "lift_inset",
+          "f32"
+        ],
+        [
+          "lift_radius",
+          "f32",
+          "finite_nonneg"
+        ],
+        [
+          "lift_ground",
+          "u32",
+          [
+            0,
+            5
+          ]
+        ],
+        [
+          "payload",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
+      "name": "DropTarget",
+      "rows": "drop_targets",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "type_end",
+          "u32"
+        ],
+        [
+          "drag_enter",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_over",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "drag_leave",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
           "payload",
           "str"
         ]
@@ -4537,8 +4647,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 84,
-  "admission_version": 85,
+  "native_version": 86,
+  "admission_version": 87,
   "field_traits": {
     "content": [
       [
@@ -4951,6 +5061,34 @@
     [
       "pan",
       29
+    ],
+    [
+      "drag-start",
+      30
+    ],
+    [
+      "drag-end",
+      31
+    ],
+    [
+      "local-drop",
+      32
+    ],
+    [
+      "local-enter",
+      33
+    ],
+    [
+      "local-over",
+      34
+    ],
+    [
+      "local-leave",
+      35
+    ],
+    [
+      "local-drop-previewed",
+      36
     ]
   ],
   "native_field_events": [],
@@ -5121,8 +5259,8 @@
   },
   "vector_version": 147,
   "typography_vector_version": 148,
-  "native_vector_version": 169,
-  "admission_vector_version": 170,
+  "native_vector_version": 171,
+  "admission_vector_version": 172,
   "vector_kinds": [
     {
       "name": "Svg",

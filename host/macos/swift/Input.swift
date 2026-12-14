@@ -62,7 +62,24 @@ extension SessionView {
     let hit = contentHit(at: windowPoint)
     if let motion { pointerInput.moved(self, motion, hit) }
     // A nested action owns the click and cursor. Its row can still own hover.
-    let nextId = appHoverTarget(hit, self)
+    updateHover(appHoverTarget(hit, self))
+    if let cursor = pointerInput.cursor(hit) {
+      currentCursor = cursor
+    } else if hit == nil {
+      // Leave the cursor of a toolbar or another window alone.
+      currentCursor = .arrow
+      return
+    } else if hit is NSTextField || hit is NSTextView {
+      currentCursor = .iBeam
+    } else if let box = hit as? SceneBoxView, box.isPressable && !box.isDisabled {
+      currentCursor = .pointingHand
+    } else {
+      currentCursor = .arrow
+    }
+    currentCursor.set()
+  }
+
+  private func updateHover(_ nextId: UInt32?) {
     let prevId = hoveredNode
     hoveredNode = nextId
 
@@ -87,43 +104,25 @@ extension SessionView {
       // Keep leave and enter on the same displayed revision.
       if posted { take() }
     }
-
-    if let cursor = pointerInput.cursor(hit) {
-      currentCursor = cursor
-    } else if hit == nil {
-      // Leave the cursor of a toolbar or another window alone.
-      currentCursor = .arrow
-      return
-    } else if hit is NSTextField || hit is NSTextView {
-      currentCursor = .iBeam
-    } else if let box = hit as? SceneBoxView, box.isPressable && !box.isDisabled {
-      currentCursor = .pointingHand
-    } else {
-      currentCursor = .arrow
-    }
-    currentCursor.set()
   }
 
   override func mouseMoved(with event: NSEvent) {
+    guard isWindowKey else { return }
     updatePointerTarget(windowPoint: event.locationInWindow, motion: event)
   }
 
-  override func mouseExited(with event: NSEvent) {
-    let old = hoveredNode
-    hoveredNode = nil
-    if let prev = old, let session, let snapshot, let node = snapshot.node(prev),
-      (node.flags & SceneFlag.nativeHover) != 0,
-      (node.flags & SceneFlag.disabled) == 0, !snapshot.inert(prev)
-    {
-      let target = ExactSceneTarget(
-        revision: snapshot.header.revision, node: prev, generation: node.generation)
-      if postAppNativeEvent(session, target, 8, "", snapshot) { take() }
-    }
+  func leavePointer() {
+    updateHover(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
-    currentCursor.set()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    leavePointer()
+    if isWindowKey { currentCursor.set() }
   }
 
   override func cursorUpdate(with event: NSEvent) {
+    guard isWindowKey else { return }
     updatePointerTarget(windowPoint: event.locationInWindow)
   }
 
@@ -220,22 +219,29 @@ extension SessionView {
     return false
   }
 
+  // Hidden commands have no layout. AppKit sizes native toolbar items separately.
+  func hasCommandLayout(_ node: ExactSceneNode, in snapshot: Snapshot) -> Bool {
+    node.width > 0 || node.height > 0 || isAppToolbarChromeNode(snapshot, node.node)
+  }
+
   private func pressTarget(_ id: UInt32, in snapshot: Snapshot) -> ExactSceneNode? {
     guard let node = snapshot.node(id), snapshot.acceptsTarget(id, generation: node.generation),
-      node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
+      node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable,
+      hasCommandLayout(node, in: snapshot)
     else { return nil }
-    // The native toolbar owns the size of its projected controls.
-    if node.width <= 0 && node.height <= 0 && !isAppToolbarChromeNode(snapshot, id) {
-      return nil
-    }
     return node
   }
 
   func performAccessiblePress(
-    _ id: UInt32, shortcut: Bool = false, stillEligible: () -> Bool = { true }
+    _ id: UInt32, shortcut: Bool = false, queuedGeneration: UInt32? = nil,
+    stillEligible: () -> Bool = { true }
   ) -> Bool {
     flushPendingFocusOut()
-    guard let session, let snapshot, let node = pressTarget(id, in: snapshot) else { return false }
+    guard let session, let snapshot else { return false }
+    // AppKit already consumed a queued shortcut. If its target changed, skip
+    // this command without losing the keys waiting behind it.
+    guard let node = pressTarget(id, in: snapshot) else { return queuedGeneration != nil }
+    if let queuedGeneration, queuedGeneration != node.generation { return true }
     if finishAppFieldComposition(self) {
       // The edit can remove or disable the command before the press is posted.
       guard !macWorkspaceComposing(self), self.session == session, self.snapshot === snapshot,

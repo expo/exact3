@@ -8,7 +8,7 @@ use exact_engine_api::*;
 use exact_engine_worker::{Mailbox, Notification, Worker};
 use exact_loader::{faults::Faults, Exchange, Loaded};
 use exact_scene::{Revision, Target};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::c_void;
 use std::ptr;
 use std::slice;
@@ -175,7 +175,7 @@ struct WorkerCore {
     requests: mac::WindowRequests,
     #[cfg(any(exact_host_appkit, test))]
     recovery: mac::Recovery,
-    live_scroll_nodes: Vec<u32>,
+    live_scroll_nodes: BTreeSet<u32>,
     live_exchanges: BTreeMap<Ticket, Exchange>,
 }
 
@@ -286,21 +286,21 @@ impl WorkerCore {
         }
     }
 
-    fn record_scroll_nodes_from(&mut self, rev: &Revision) {
+    fn record_scroll_nodes_from(live: &mut BTreeSet<u32>, rev: &Revision) {
         if rev.header.whole != 0 {
-            self.live_scroll_nodes.clear();
+            live.clear();
         }
-        for n in &rev.nodes {
-            if n.flags & exact_scene::flag::SCROLLS != 0
-                && !self.live_scroll_nodes.contains(&n.node)
-            {
-                self.live_scroll_nodes.push(n.node);
-            }
-        }
+        // A replacement can reuse the removed node number in this revision.
         for rem in &rev.removals {
             if rem.table == exact_scene::Table::Node as u32 {
-                let id = rem.key as u32;
-                self.live_scroll_nodes.retain(|&n| n != id);
+                live.remove(&(rem.key as u32));
+            }
+        }
+        for n in &rev.nodes {
+            if n.flags & exact_scene::flag::SCROLLS != 0 {
+                live.insert(n.node);
+            } else {
+                live.remove(&n.node);
             }
         }
     }
@@ -426,7 +426,7 @@ impl Engine for WorkerCore {
             .map_err(|v| format!("initial list measurement: {v:?}"))?;
         let rev = self.loaded.take_revision()?;
         if let Some(ref r) = rev {
-            self.record_scroll_nodes_from(r);
+            Self::record_scroll_nodes_from(&mut self.live_scroll_nodes, r);
             #[cfg(any(exact_host_appkit, test))]
             self.prepare_frame(r);
         }
@@ -624,7 +624,7 @@ impl WorkerSession {
                     requests: mac::WindowRequests::default(),
                     #[cfg(any(exact_host_appkit, test))]
                     recovery: mac::Recovery::Ready,
-                    live_scroll_nodes: Vec::new(),
+                    live_scroll_nodes: BTreeSet::new(),
                     live_exchanges: BTreeMap::new(),
                 };
                 core.refresh_meta();
@@ -1170,10 +1170,11 @@ pub unsafe extern "C" fn exact_worker_scrolled(
         completed,
     );
     match worker.post_scroll_coalesced(Event::Observed { record, value }) {
+        Ok(_) if cfg!(exact_host_appkit) => true,
         Ok(_) => {
             let prev = s.last_scroll_offset.insert(t.node, offset);
             let is_jump = prev.is_some_and(|p| (offset - p).abs() > s.viewport_height * 3.0);
-            if is_jump && !cfg!(exact_host_appkit) {
+            if is_jump {
                 // Allow the next take to wait for rows at a distant destination.
                 s.wait_next_take_ms = 24;
             }

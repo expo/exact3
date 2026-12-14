@@ -3,6 +3,12 @@ component App:
   state pane = 280
   state origin = 0
   state holding = false
+  state inside = false
+  state exits = 0
+  action hoverDivider(entered: bool):
+    inside = entered
+    if !entered:
+      exits = exits + 1
   state starts = 0
   state ends = 0
   state moves = 0
@@ -36,7 +42,7 @@ component App:
       row height=120 width="100%":
         column width=pane height=120 testId="left":
           button "Inbox" pointerdown=edge("B") pointerup=edge("E") press=edge("P") width=140 height=120 testId="inbox"
-        column width=7 height=120 pointerdown=start pointermove=move pointerup=finish cursor="col-resize" touch-action="none" testId="divider"
+        column width=7 height=120 hover=hoverDivider pointerdown=start pointermove=move pointerup=finish cursor="col-resize" touch-action="none" testId="divider"
         column width=200 height=120:
           text "Messages"
       text(sample, testId="sample")
@@ -47,6 +53,7 @@ component App:
       else:
         button "Drag" pointerdown=edge("D") pointermove=edge("M") pointerup=edge("U") press=click width=140 height=36 testId="drag"
       button "Replace" press=replace testId="replace"
+      text ((inside ? "in/" : "out/") + exits.toString()) testId="hover"
       list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=`m${i}`:
           row height=40:

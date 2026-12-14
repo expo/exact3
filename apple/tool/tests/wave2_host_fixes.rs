@@ -210,8 +210,8 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
 
     // W1 negative control: restoring force-unwrap in cssCanReceive must trap/fail.
     let seeded_receive = src.replacen(
-        "  guard let node = s.node(id) else { return false }\n  let effect: ExactSceneEffect? = s.row(id, .effect)\n  return effect?.interactive != 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0",
-        "  let effect: ExactSceneEffect? = s.row(id, .effect)\n  return effect?.interactive != 0 && !s.inert(id) && s.node(id)!.flags & SceneFlag.disabled == 0",
+        "guard let node = s.node(id) else { return false }\n  let effect: ExactSceneEffect? = s.row(id, .effect)\n  guard effect?.interactive != 0",
+        "let node = s.node(id)!\n  let effect: ExactSceneEffect? = s.row(id, .effect)\n  guard effect?.interactive != 0",
         1,
     );
     assert_ne!(
@@ -222,6 +222,17 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
     let seeded_r_bin = tmp.path().join("na_seed_receive");
     fs::write(&seeded_r_path, &seeded_receive).unwrap();
     compile_swift(&[&seeded_r_path, &harness_path], &[], &seeded_r_bin);
+
+    let covered = src.replacen(
+        "return s.acceptsTarget(id, generation: node.generation)",
+        "return !s.inert(id)",
+        1,
+    );
+    assert_ne!(covered, src);
+    let covered_path = tmp.path().join("CoveredSeed.swift");
+    let covered_bin = tmp.path().join("na_seed_cover");
+    fs::write(&covered_path, covered).unwrap();
+    compile_swift(&[&covered_path, &harness_path], &[], &covered_bin);
 
     let ungated = src.replacen("!nativeSearchField(view) && ", "", 1);
     assert_ne!(ungated, src);
@@ -242,6 +253,10 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
         "NativeAppearance nil-node hitTest failed:\nstatus={:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
         res.status
     );
+    let swallowed = run_on_sim(&sim, &covered_bin);
+    assert!(!swallowed.status.success());
+    assert!(String::from_utf8_lossy(&swallowed.stderr)
+        .contains("header cover swallowed the search hit"));
     let missed = run_on_sim(&sim, &search_bin);
     assert!(!missed.status.success());
     assert!(String::from_utf8_lossy(&missed.stderr)
@@ -875,7 +890,11 @@ struct StyleCornerClipMain {
     s.nodes[2] = ExactSceneNode(node: 2, flags: 0, frame: box.frame)
     s.clips[2] = ExactSceneClipRect(x: 0, y: 0, width: 120, height: 80)
     s.paints[2] = uniformPaint
+    // The applier styles a box before assigning its first frame.
+    let frame = box.frame
+    box.frame = .zero
     host.style(2)
+    box.frame = frame
 
     guard let boxMask = box.layer.mask as? CAShapeLayer, let boxPath = boxMask.path else {
       check(false, "rounded clipped SceneBox must install a CAShapeLayer clip mask")

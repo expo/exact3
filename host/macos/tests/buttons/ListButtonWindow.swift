@@ -10,7 +10,8 @@ extension ExactMacAppDelegate {
         if let id = host.testIds.first(where: { $0.value == "button-0" })?.key,
           let button = host.views[id] as? SceneControlView,
           let face = button.subviews.compactMap({ $0 as? MacButtonFace }).first,
-          face.cell.title == title, face.cell.image != nil,
+          face.cell.title == title, button.accessibilityLabel() == title, face.cell.image != nil,
+          face.cell.font?.pointSize == (title == "Trail" ? 14 : 16),
           button.bounds.width == ceil(face.cell.cellSize.width), !macImagesPending(host)
         {
           return button

@@ -633,7 +633,7 @@ final class SceneImageView: NSView {
     let fit: UInt32
   }
   private var rasterTarget: RasterTarget?
-  private var rasterScale: CGFloat = 1
+  private var displayScale: CGFloat = 1
   private var loadingRaster = false
   private var source: String = ""
   private var kind: UInt32 = 0
@@ -647,7 +647,15 @@ final class SceneImageView: NSView {
   var symbolPaintConfiguration: NSImage.SymbolConfiguration?
   private var symbolAppearance: NSAppearance?
   private var symbolGeneration: UInt32 = 0
-  private var lastSymbolBounds: CGSize = .zero
+  private struct SymbolDrawing: Equatable {
+    let size: CGSize
+    let scale: CGFloat
+    let appearance: NSAppearance
+    let tint: NSColor?
+    let paint: NSImage.SymbolConfiguration?
+  }
+  private var symbolDrawing: SymbolDrawing?
+  private var lastSymbolBounds: CGSize { symbolDrawing?.size ?? .zero }
   private var axLabel: String = ""
   var axHidden: Bool = false
   private var imageLayer = CALayer()
@@ -658,6 +666,7 @@ final class SceneImageView: NSView {
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    updateDisplayScale()
     if imageEdges != 0 && (window == nil || backdrop == nil) { remountEdges() }
   }
   override func viewDidMoveToSuperview() {
@@ -713,6 +722,7 @@ final class SceneImageView: NSView {
     if let (url, ticket) = interest { loader?.cancel(url, ticket) }
     interest = nil
     rasterTarget = nil
+    symbolDrawing = nil
     loadingRaster = false
     currentImage = nil
     natural = .zero
@@ -729,7 +739,6 @@ final class SceneImageView: NSView {
     tintColor = nil
     symbolPaintConfiguration = nil
     symbolAppearance = nil
-    lastSymbolBounds = .zero
     axLabel = ""
     axHidden = false
     setAccessibilityLabel(nil)
@@ -772,11 +781,11 @@ final class SceneImageView: NSView {
       if changed { onNatural?(nil) }
       return
     }
+    displayScale = scale
     if kind == 2 {
       renderSymbol(source, tint: tint, hintSize: hintSize)
       return
     }
-    rasterScale = scale
     if !changed { applyImageLayer() }
     // The scene configures a recycled view before placing its new frame.
     let size = CGSize(
@@ -787,8 +796,8 @@ final class SceneImageView: NSView {
 
   private func sizeRaster(_ size: CGSize) {
     let pixels = CGSize(
-      width: ceil(max(64, size.width > 0 ? size.width : 256) * rasterScale),
-      height: ceil(max(64, size.height > 0 ? size.height : 256) * rasterScale))
+      width: ceil(max(64, size.width > 0 ? size.width : 256) * displayScale),
+      height: ceil(max(64, size.height > 0 ? size.height : 256) * displayScale))
     let target = RasterTarget(pixels: pixels, fit: fit)
     guard target != rasterTarget else { return }
     rasterTarget = target
@@ -825,13 +834,13 @@ final class SceneImageView: NSView {
     }
     if kind == 0, let url = URL(string: source) {
       let ticket = loader.loadRemote(
-        url, pixels: target.pixels, fit: target.fit, scale: rasterScale, done: finish)
+        url, pixels: target.pixels, fit: target.fit, scale: displayScale, done: finish)
       if incarnation == expected && loadingRaster && rasterTarget == target {
         interest = (url, ticket)
       }
     } else if kind == 1 {
       loader.loadBundledAsset(
-        source, pixels: target.pixels, fit: target.fit, scale: rasterScale, done: finish)
+        source, pixels: target.pixels, fit: target.fit, scale: displayScale, done: finish)
     } else {
       loadingRaster = false
     }
@@ -839,8 +848,12 @@ final class SceneImageView: NSView {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    guard let window, rasterTarget != nil, rasterScale != window.backingScaleFactor else { return }
-    rasterScale = window.backingScaleFactor
+    updateDisplayScale()
+  }
+
+  private func updateDisplayScale() {
+    guard let window, !source.isEmpty, displayScale != window.backingScaleFactor else { return }
+    displayScale = window.backingScaleFactor
     needsLayout = true
   }
 
@@ -851,24 +864,43 @@ final class SceneImageView: NSView {
 
   private func renderSymbol(_ name: String, tint: NSColor?, hintSize: CGSize) {
     let drawing = symbolAppearance ?? effectiveAppearance
+    // The scene hint can differ from the placed frame by a fraction of a pixel.
+    let placed = superview != nil && bounds.width > 1 && bounds.height > 1
+    let size = placed || hintSize.width <= 1 || hintSize.height <= 1 ? bounds.size : hintSize
+    let next = SymbolDrawing(
+      size: size, scale: displayScale, appearance: drawing, tint: tint,
+      paint: symbolPaintConfiguration)
+    if symbolDrawing == next && currentImage != nil && natural != .zero {
+      applyImageLayer()
+      return
+    }
     drawing.performAsCurrentDrawingAppearance {
-      drawSymbol(
-        name, tint: tint, dark: drawing.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-        hintSize: hintSize)
+      // Opaque template ink preserves the entire mask. Recolor it without
+      // keeping another bitmap or asking AppKit to draw the symbol again.
+      if let previous = symbolDrawing, previous.paint == nil, next.paint == nil,
+        previous.size == size, previous.scale == displayScale,
+        previous.tint?.cgColor.alpha == 1, let tint, let image = currentImage, natural != .zero
+      {
+        let result = tintedRasterImage(image, tint: tint.cgColor)
+        if result !== image {
+          symbolDrawing = next
+          currentImage = result
+          applyImageLayer()
+          return
+        }
+      }
+      drawSymbol(name, next)
     }
   }
 
-  private func drawSymbol(_ name: String, tint: NSColor?, dark: Bool, hintSize: CGSize) {
+  private func drawSymbol(_ name: String, _ drawing: SymbolDrawing) {
+    let refSize = drawing.size
     let symbolName = name.hasPrefix("sf/") ? String(name.dropFirst(3)) : name
-    let refSize =
-      bounds.width > 1 && bounds.height > 1
-      ? bounds.size : (hintSize.width > 1 && hintSize.height > 1 ? hintSize : .zero)
-    lastSymbolBounds = refSize
     let ptSize =
       refSize.width > 1 && refSize.height > 1
       ? max(12, min(refSize.width, refSize.height) * 0.85) : 16
     var cfg = NSImage.SymbolConfiguration(pointSize: ptSize, weight: .regular)
-    let paint = symbolPaintConfiguration
+    let paint = drawing.paint
     if let paint { cfg = cfg.applying(paint) }
     guard
       let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
@@ -878,20 +910,12 @@ final class SceneImageView: NSView {
     // Untinted template SF Symbols default to adaptive light/dark foreground ink instead of
     // hard black so they remain legible in dark mode (`Wave 3b Bug #6`).
     let effectiveTint =
-      tint
-      ?? (dark
+      drawing.tint
+      ?? (drawing.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ? NSColor(srgbRed: 0.92, green: 0.93, blue: 0.96, alpha: 1)
         : NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 1))
-    let tinted = NSImage(size: targetSize, flipped: false) { rect in
-      img.draw(in: rect)
-      if paint == nil {
-        effectiveTint.set()
-        rect.fill(using: .sourceAtop)
-      }
-      return true
-    }
-    var rect = NSRect(origin: .zero, size: targetSize)
-    if let cg = tinted.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
+    if let cg = symbolBitmap(img, size: targetSize, tint: paint == nil ? effectiveTint : nil) {
+      symbolDrawing = drawing
       currentImage = cg
       let resized = natural != img.size
       natural = img.size
@@ -900,11 +924,34 @@ final class SceneImageView: NSView {
     }
   }
 
+  // AppKit can choose a single-resolution bitmap when drawing without a context.
+  private func symbolBitmap(_ image: NSImage, size: CGSize, tint: NSColor?) -> CGImage? {
+    guard let width = Int(exactly: ceil(size.width * displayScale)),
+      let height = Int(exactly: ceil(size.height * displayScale)), width > 0, height > 0,
+      let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    context.scaleBy(x: displayScale, y: displayScale)
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    let rect = NSRect(origin: .zero, size: size)
+    image.draw(in: rect)
+    if let tint {
+      context.setBlendMode(.sourceIn)
+      context.setFillColor(tint.cgColor)
+      context.fill(rect)
+    }
+    return context.makeImage()
+  }
+
   override func layout() {
     if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
     super.layout()
     if kind == 2 && !source.isEmpty && bounds.width > 1 && bounds.height > 1
-      && bounds.size != lastSymbolBounds
+      && (bounds.size != lastSymbolBounds || displayScale != symbolDrawing?.scale)
     {
       renderSymbol(source, tint: tintColor, hintSize: bounds.size)
       return
@@ -939,7 +986,7 @@ final class SceneImageView: NSView {
     else { return cg }
     let rect = CGRect(x: 0, y: 0, width: w, height: h)
     ctx.draw(cg, in: rect)
-    ctx.setBlendMode(.sourceAtop)
+    ctx.setBlendMode(.sourceIn)
     ctx.setFillColor(tint)
     ctx.fill(rect)
     return ctx.makeImage() ?? cg
@@ -949,7 +996,7 @@ final class SceneImageView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    let scale = displayScale
     if imageLayer.frame != bounds { imageLayer.frame = bounds }
     // The layer already holds the tinted pixels. Layout only changes how they fit.
     if let cg = currentImage, kind != 2, let tint = tintColor?.cgColor {

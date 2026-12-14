@@ -30,6 +30,61 @@ extension MacImageLoader {
     try check(3, 80, 80, 40)
   }
 
+  @MainActor static func checkSymbols() {
+    let loader = MacImageLoader()
+    let view = SceneImageView(nodeId: 7, frame: NSMakeRect(0, 0, 24, 20))
+    let layer = view.layer!.sublayers!.first!
+    let parent = NSView(frame: view.frame)
+    parent.addSubview(view)
+    var reports: [CGSize] = []
+    func configure(_ scale: CGFloat, _ tint: NSColor = .red) {
+      view.configure(
+        source: "sf/star.fill", kind: 2, fit: 2, tint: tint, label: "Star",
+        scale: scale, loader: loader, onNatural: { if let size = $0 { reports.append(size) } })
+      view.layout()
+    }
+    for scale: CGFloat in [2, 1, 2] {
+      configure(scale)
+      let image = layer.contents as! CGImage
+      configure(scale)
+      precondition(image === view.currentImage, "unchanged symbol drew twice")
+      guard image.width == Int(24 * scale), image.height == Int(20 * scale),
+        layer.contentsScale == scale
+      else {
+        fatalError(
+          "symbol drew \(image.width) by \(image.height) at \(layer.contentsScale)x for \(scale)x")
+      }
+    }
+    func pixels() -> Data { view.currentImage!.dataProvider!.data! as Data }
+    let red = pixels()
+    let placed = view.currentImage
+    view.configure(
+      source: "sf/star.fill", kind: 2, fit: 2, tint: .red, label: "Star",
+      hintSize: CGSize(width: 24.125, height: 20.125), scale: 2, loader: loader, onNatural: nil)
+    precondition(view.currentImage === placed, "fractional hint replaced the placed symbol")
+    configure(2, .blue)
+    let blue = pixels()
+    precondition(red != blue)
+    configure(2, .red.withAlphaComponent(0.5))
+    let half = pixels()
+    precondition(half != red && half.max()! <= 128 && half.max()! > 0)
+    configure(2, .blue)
+    precondition(pixels() == blue, "translucent tint weakened the next color")
+    configure(2, .clear)
+    precondition(pixels().allSatisfy({ $0 == 0 }), "clear tint left symbol pixels")
+    configure(2, .red)
+    precondition(pixels() == red && reports.count == 1)
+    view.symbolPaintConfiguration = .init(hierarchicalColor: .green)
+    configure(2)
+    precondition(pixels() != red)
+    view.symbolPaintConfiguration = nil
+    configure(2)
+    precondition(pixels() == red, "symbol kept the old paint mode")
+    view.resetForRecycle(newId: 8)
+    configure(2, .blue)
+    precondition(pixels() == blue && reports.count == 2, "recycled symbol kept its previous state")
+  }
+
   @MainActor static func checkRasterChanges() {
     let loader = MacImageLoader()
     let source = "assets/photo.png"
@@ -93,6 +148,10 @@ extension MacImageLoader {
       precondition(blue.dataProvider!.data! as Data != red.dataProvider!.data! as Data)
       view.applyBoxChrome(cornerRadius: 0, backgroundColor: nil)
       precondition(!view.layer!.masksToBounds && view.layer!.borderWidth == 0)
+      configure(2, tint: .clear)
+      guard (rendered().dataProvider!.data! as Data).allSatisfy({ $0 == 0 }) else {
+        fatalError("clear tint left raster pixels")
+      }
       configure(3, tint: .blue)
       precondition(rendered().width == 128 && rendered() !== view.currentImage)
       configure(3)
@@ -197,6 +256,7 @@ MainActor.assumeIsolated {
   MacImageLoader.checkCancelledStart()
   try! MacImageLoader().checkFreshDiskHit()
   MacImageLoader.checkRasterChanges()
+  MacImageLoader.checkSymbols()
   guard #available(macOS 26, *) else { return }
   NSApplication.shared.setActivationPolicy(.accessory)
   let frame = NSMakeRect(100, 100, 600, 400)

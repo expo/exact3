@@ -6,6 +6,39 @@ component App:
   state opened = 0
   state edits = 0
   state received = ""
+  state phases = ""
+  state members: string[] = []
+  state dropEdge = 0
+  state tile = ""
+  state nested = ""
+  state trail = ""
+  state heldX = 0
+  state gap = ""
+  action enter:
+    trail = trail + "E"
+  action aim(e: DragEvent):
+    heldX = e.clientX
+    trail = trail + `O${e.items.length}`
+    locate(e.clientX)
+  action locate(point: number):
+    let card = frame("first-card")
+    gap = point < card.x + card.width / 2 ? "A" : "B"
+  action moved(x: number, y: number):
+    if gap != "":
+      locate(heldX)
+  action leave:
+    gap = ""
+    trail = trail + "L"
+  action place(e: DragEvent):
+    tile = tile + e.items.map((it) => it.data).join(",")
+  action land(e: DragEvent):
+    trail = trail + "D" + gap
+    nested = `${e.items.map((it) => it.data).join(",")}/${e.clientY - e.offsetY}`
+  action collect(row: number, e: DragEvent):
+    members = members.concat(e.items.map((it) => it.data))
+    dropEdge = e.clientY - e.offsetY
+  action mark(i: number, phase: string):
+    phases = phases + `${i}${phase}`
   action accept(s: string):
     received = s
     edits = edits + 1
@@ -23,8 +56,20 @@ component App:
               list virtualized=true listStyle="none" width=240 height=240 estimated-item-height=96:
                 for i in rows key=`r${i}`:
                   row height=96:
-                    link href="/detail" springload=true draggable=true dataTransfer=DataTransfer(text="Landmark", html="<b>Landmark</b>", type="x-exact/landmark", data=`${i}`) testId=`link-${i}` width=240 height=96:
+                    link href="/detail" springload=true dropAccept="x-exact/landmark" dropReject=members drop=collect(i) draggable=true -exact-lift-shape="inset(-12px round 27px)" -exact-lift-background="-exact-secondary-grouped-background" dataTransfer=DataTransfer(text="Landmark", html=`<p>Landmark</p><p><img src="assets/sender.png"></p>`, pictures=["assets/sender.png"], type="x-exact/landmark", data=`${i}`) dragstart=mark(i, "S") dragend=mark(i, "E") testId=`link-${i}` width=240 height=96:
                       text `Collection ${i}`
+              row testId="tile" width=240 height=64 dropAccept="x-exact/landmark" drop=place:
+                scroll testId="nest" width=96 height=48 overflow-x="scroll" scroll=moved dropAccept="x-exact/landmark" drop=land dragenter=enter dragover=aim dragleave=leave:
+                  row width=240 height=48:
+                    view id="first-card" width=120 height=48:
+                      text "First"
+                    view width=120 height=48:
+                      text "Next"
+                text tile testId="tile-id"
+              text nested testId="nested"
+              text `${trail}/${gap}` testId="aim"
+              text phases testId="lift"
+              text `${members.join(",")}/${dropEdge}` testId="bucket"
         if e.name == "detail":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
             header:
@@ -34,3 +79,7 @@ component App:
               input aria-label="Draft" change=accept testId="draft" width=240 height=48
               textarea aria-label="Notes" change=accept testId="notes" width=240 height=96
               text `${opened}/${edits}/${received}` testId="result"
+              text phases testId="finished"
+              button testId="map" press=mark(1, "M"):
+                image "symbol:sf/map.fill" font-size=22
+                text "Show map"

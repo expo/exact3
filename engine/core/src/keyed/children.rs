@@ -187,7 +187,11 @@ impl CoreSession {
             ],
         )
     }
-    pub(crate) fn detach_order(&mut self, id: SlotId) -> Result<(), CoreFault> {
+    pub(crate) fn detach_order(
+        &mut self,
+        id: SlotId,
+        retiring_parent: Option<SlotId>,
+    ) -> Result<(), CoreFault> {
         let parent = self.layout.output(id).and_then(|r| r.parent);
         if parent.is_none()
             && self.keyed.parents.get(id.bits()).is_none()
@@ -197,7 +201,8 @@ impl CoreSession {
         }
         self.scratch.journal.before_keyed(&self.keyed)?;
         self.keyed.windows.remove(id.bits());
-        if let Some(p) = parent {
+        // A retiring parent clears its entire rendered order below, after its children leave.
+        if let Some(p) = parent.filter(|p| Some(*p) != retiring_parent) {
             let order = self.keyed.children(p);
             let (index, remove) = order.remove_in_turn(id)?;
             self.stage_children(

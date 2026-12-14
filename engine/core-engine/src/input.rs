@@ -198,6 +198,28 @@ where
         target: Target,
         kind: exact_scene::NativeEvent,
     ) -> Option<exact_core::SlotId> {
+        // Finishing an existing drag needs the original mount, even under a modal.
+        if matches!(
+            kind,
+            exact_scene::NativeEvent::DragEnd | exact_scene::NativeEvent::LocalLeave
+        ) {
+            let id = self.displayed(target, |scene, t| {
+                t.revision != 0
+                    && t.revision <= scene.header.revision
+                    && scene
+                        .item(t.node)
+                        .is_some_and(|i| i.node.generation == t.generation)
+            })?;
+            self.session.as_ref()?.handler(
+                id,
+                if kind == exact_scene::NativeEvent::DragEnd {
+                    exact_plan::EventKind::Dragend
+                } else {
+                    exact_plan::EventKind::Dragleave
+                },
+            )?;
+            return Some(id);
+        }
         self.displayed(target, |scene, t| {
             let held = scene.header.revision;
             t.revision != 0
@@ -450,6 +472,84 @@ where
                     return Verdict::Accepted;
                 }
                 self.deliver_action(id, kind, None, writes)
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
+                kind:
+                    kind @ (exact_scene::NativeEvent::LocalDrop
+                    | exact_scene::NativeEvent::LocalDropPreviewed
+                    | exact_scene::NativeEvent::LocalEnter
+                    | exact_scene::NativeEvent::LocalOver
+                    | exact_scene::NativeEvent::LocalLeave),
+                request,
+                value,
+            } => {
+                if *request != 0 {
+                    return Verdict::AppRefused;
+                }
+                use exact_plan::EventKind;
+                let event = match kind {
+                    exact_scene::NativeEvent::LocalEnter => EventKind::Dragenter,
+                    exact_scene::NativeEvent::LocalOver => EventKind::Dragover,
+                    exact_scene::NativeEvent::LocalLeave => EventKind::Dragleave,
+                    _ => EventKind::Drop,
+                };
+                let session = self.session.as_ref().expect("mounted target");
+                let delivery = |event| {
+                    let id = if event == EventKind::Dragleave {
+                        session.shown_target(&self.view.numbers, target.node, target.generation)?
+                    } else {
+                        self.live_native_slot(*target, true)?
+                    };
+                    session.handler(id, event)?;
+                    let reader = session.reader();
+                    let row = reader.get(id)?;
+                    let payload = crate::native::local_drop(&row.properties, value, event)?;
+                    Some((id, event, payload))
+                };
+                // A queued edit can disable the target or add the same member.
+                // Only a receiver with an open preview still needs its leave.
+                let Some((id, event, payload)) = delivery(event).or_else(|| {
+                    if *kind == exact_scene::NativeEvent::LocalDropPreviewed {
+                        delivery(EventKind::Dragleave)
+                    } else {
+                        None
+                    }
+                }) else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event, Some(payload), writes)
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
+                kind:
+                    kind @ (exact_scene::NativeEvent::DragStart | exact_scene::NativeEvent::DragEnd),
+                request,
+                value,
+            } => {
+                if *request != 0 || !value.is_empty() {
+                    return Verdict::AppRefused;
+                }
+                let (slot, event) = if *kind == exact_scene::NativeEvent::DragStart {
+                    (
+                        self.live_native_slot(*target, true),
+                        exact_plan::EventKind::Dragstart,
+                    )
+                } else {
+                    (
+                        session.shown_target(&self.view.numbers, target.node, target.generation),
+                        exact_plan::EventKind::Dragend,
+                    )
+                };
+                let Some(id) = slot else {
+                    return Verdict::Dropped;
+                };
+                if self.session.as_ref().unwrap().handler(id, event).is_none() {
+                    return Verdict::Dropped;
+                }
+                self.deliver_action(id, event, None, writes)
             }
             #[cfg(exact_native)]
             Event::Native {

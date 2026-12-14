@@ -257,6 +257,10 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     main keyboardgeometrychange=settled:
       list height=120 scrollend=settled:
         text receipt
+      link href="/detail" draggable=true dragstart=settled dragend=settled dataTransfer=DataTransfer(text=label, type="x-exact/thread", data=label):
+        text label
+      row dropAccept="x-exact/thread" dragenter=settled dragover=settled dragleave=settled drop=settled:
+        text "Move here"
       column overflow="hidden":
         column id="photo" width="100%" height="100%" box-sizing="border-box":
           column transformDragFor="photo" transformgeometry=measured transformrelease=released
@@ -272,6 +276,12 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
         "handlers.event.scrollend",
         "handlers.event.keyboardgeometrychange",
         "handlers.event.transformgeometry",
+        "handlers.event.dragstart",
+        "handlers.event.dragend",
+        "handlers.event.dragenter",
+        "handlers.event.dragover",
+        "handlers.event.dragleave",
+        "handlers.event.drop",
     ] {
         assert_eq!(transfer.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());

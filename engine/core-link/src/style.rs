@@ -894,6 +894,51 @@ pub(super) fn guards(
     Some(std::iter::once((false, guard)).chain(alias))
 }
 
+/// Link the fixed part of a size ending in one interpolated px term.
+/// The generated parser checks both delimiters on the evaluated value.
+pub(super) fn open_size<'a>(
+    plan: &'a Plan,
+    binding: &BindingsRow,
+    parse: fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
+) -> Option<(&'a str, bool, u32)> {
+    use exact_kernel_style::StyleId::{Height, Width};
+    use exact_plan::{Opcode, StrId};
+    if binding.id != Width as u16 && binding.id != Height as u16 {
+        return None;
+    }
+    let mut reader = exact_plan::bytes::Reader::new(plan.code(binding.expr));
+    let (Opcode::Str, args) = exact_core_eval::instruction(&mut reader).ok()? else {
+        return None;
+    };
+    let prefix = plan.str(StrId(args[0] as u32));
+    let subtract = prefix.ends_with(" - ");
+    let base = prefix.strip_suffix(if subtract { " - " } else { " + " })?;
+    if !base.starts_with("calc(") {
+        return None;
+    }
+    while !reader.is_empty() {
+        if exact_core_eval::instruction(&mut reader).ok()?.0 == Opcode::Concat {
+            break;
+        }
+    }
+    let (Opcode::Str, suffix) = exact_core_eval::instruction(&mut reader).ok()? else {
+        return None;
+    };
+    if plan.str(StrId(suffix[0] as u32)) != "px)"
+        || exact_core_eval::instruction(&mut reader).ok()?.0 != Opcode::Concat
+        || exact_core_eval::instruction(&mut reader).ok()?.0 != Opcode::Return
+        || !reader.is_empty()
+    {
+        return None;
+    }
+    let Declaration::Set(StyleValue::Math(id)) =
+        parse(plan, binding, &Value::str(&format!("{base})")))?
+    else {
+        return None;
+    };
+    Some((prefix, subtract, id))
+}
+
 /// A class choice can return a literal inset on one arm and compute a
 /// number on the other. The scalar fallback cannot parse the literal.
 /// Emit only strings returned directly, never operands of a predicate.

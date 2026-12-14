@@ -24,6 +24,7 @@ pub type MathResolver =
 /// immutable even when one expression combines both kinds of inset.
 pub struct MathEnv<'a> {
     document: &'a LayoutEnv,
+    add_px: f64,
     font: Option<(f32, f32, &'a Cell<FontCalculation>)>,
     local: [i32; 5],
     container: [Option<i32>; 2],
@@ -34,6 +35,7 @@ impl<'a> From<&'a LayoutEnv> for MathEnv<'a> {
     fn from(document: &'a LayoutEnv) -> Self {
         Self {
             document,
+            add_px: 0.,
             font: None,
             local: [0; 5],
             container: [None; 2],
@@ -481,6 +483,9 @@ pub fn eval_ops<'a>(
 ) -> Option<LengthValue> {
     let env = &env.into();
     let op = *ops.get(usize::from(root))?;
+    if env.add_px != 0. {
+        return expression(ops, root, env, signed, intern_calc);
+    }
     match op {
         MathOp::Auto => Some(LengthValue::Auto),
         MathOp::Points(v) => clamp_px(v, signed),
@@ -542,24 +547,38 @@ pub fn eval_ops<'a>(
             signed,
         ),
         MathOp::Viewport(axis, n) => clamp_px(vp_basis(axis, env.viewport) * n / 100.0, signed),
-        _ => {
-            let calc = eval_calc(ops, root, env)?;
-            if !calc.reads_basis() {
-                let v = narrow_px(eval_scalar(ops, root, env)?);
-                return clamp_px(v, signed);
-            }
-            let val = if signed {
-                calc
-            } else {
-                CalcValue::compare(
-                    CalcFunction::Max,
-                    vec![CalcValue::Linear(CalcExpression::default()), calc],
-                )
-                .ok()?
-            };
-            Some(LengthValue::Calc(intern_calc(val)))
-        }
+        _ => expression(ops, root, env, signed, intern_calc),
     }
+}
+
+// Include the last term before narrowing a length or clamping a size.
+fn expression(
+    ops: &[MathOp],
+    root: u16,
+    env: &MathEnv<'_>,
+    signed: bool,
+    intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
+) -> Option<LengthValue> {
+    let calc = eval_calc(ops, root, env)?;
+    if !calc.reads_basis() {
+        let v = narrow_px(eval_scalar(ops, root, env)? + env.add_px);
+        return clamp_px(v, signed);
+    }
+    let calc = if env.add_px == 0. {
+        calc
+    } else {
+        CalcValue::binary(CalcOperator::Add, calc, linear_px(env.add_px)).ok()?
+    };
+    let val = if signed {
+        calc
+    } else {
+        CalcValue::compare(
+            CalcFunction::Max,
+            vec![CalcValue::Linear(CalcExpression::default()), calc],
+        )
+        .ok()?
+    };
+    Some(LengthValue::Calc(intern_calc(val)))
 }
 
 /// Evaluate an entry `id` (`1..=table.roots.len()`) from an immutable static
@@ -595,7 +614,7 @@ pub fn with_math(
 }
 
 pub(crate) fn has_math(style: &ComputedStyle) -> bool {
-    let m = |v: StyleValue| matches!(v, StyleValue::Math(_));
+    let m = |v: StyleValue| matches!(v, StyleValue::Math(_) | StyleValue::MathPx(..));
     m(style.width)
         || m(style.height)
         || m(style.flex_basis)
@@ -614,12 +633,12 @@ impl CoreLayoutDriver {
         initial: LengthValue,
         padding: Option<usize>,
     ) -> Result<(LengthValue, i32), CoreFault> {
-        self.resolve_before_extension(id, signed, initial, padding, [0; 4])
+        self.resolve_before_extension((id, 0.), signed, initial, padding, [0; 4])
     }
 
     pub(super) fn resolve_before_extension(
         &mut self,
-        id: u32,
+        (id, add_px): (u32, f64),
         signed: bool,
         initial: LengthValue,
         padding: Option<usize>,
@@ -665,6 +684,7 @@ impl CoreLayoutDriver {
             .and_then(|s| self.observations.as_ref()?.queries.get(&s).map(|q| q.size))
             .unwrap_or_default();
         let input = MathEnv {
+            add_px,
             container,
             document: &env,
             font: None,

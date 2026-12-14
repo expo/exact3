@@ -66,14 +66,21 @@ final class MacDialogHost {
   private var openBackgroundOverlays: [UInt32: NSView] = [:]
   private var openAlerts: [UInt32: NSWindow] = [:]
   private var openAlertTargets: [UInt32: ExactSceneTarget] = [:]
-  private var openPopovers: Set<UInt32> = []
+  private struct Popover: Equatable {
+    let dialog: UInt32
+    let generation: UInt32
+    let invoker: UInt32?
+    let invokerGeneration: UInt32?
+  }
+  private var openPopovers: [UInt32: Popover] = [:]
+  private var lastDismissal: (popover: Popover, time: TimeInterval)?
   private var stack: [UInt32] = []
   private var requestSeq: UInt64 = 0
   private var pendingClose: [UInt32: UInt64] = [:]
   private(set) var presentedCount = 0
 
   var openDialogIds: Set<UInt32> {
-    Set(openSheets.keys).union(openAlertTargets.keys).union(openPopovers)
+    Set(openSheets.keys).union(openAlertTargets.keys).union(openPopovers.keys)
   }
 
   var inputWindow: NSWindow? {
@@ -100,13 +107,13 @@ final class MacDialogHost {
   /// Whether `dialogId` is currently hosted in an external modal sheet or popover container
   /// so `Applier.apply()` must preserve its superview instead of reparenting it into `SessionView`.
   func isExternallyHostedDialog(_ dialogId: UInt32) -> Bool {
-    openSheets[dialogId] != nil || openPopovers.contains(dialogId)
+    openSheets[dialogId] != nil || openPopovers[dialogId] != nil
   }
 
   /// Resolve the owning `SessionView` when a view lives inside a hosted modal sheet or popover window.
   func ownsWindow(_ window: NSWindow) -> Bool {
     if openSheets.values.contains(where: { $0 === window }) { return true }
-    return openPopovers.contains { id in host?.views[id]?.window === window }
+    return openPopovers.keys.contains { id in host?.views[id]?.window === window }
   }
 
   /// Apply imperative `showModal(...)` / `close(...)` dialog commands returned by
@@ -200,7 +207,7 @@ final class MacDialogHost {
       let spec = snapshotDialogSpec(snapshot, dialogId)
     else { return }
     if openSheets[dialogId] != nil || openAlertTargets[dialogId] != nil
-      || openPopovers.contains(dialogId)
+      || openPopovers[dialogId] != nil
     {
       return
     }
@@ -267,9 +274,19 @@ final class MacDialogHost {
     }
 
     if spec.kind == 3, let content = host.views[dialogId] {
+      let popover = Popover(
+        dialog: dialogId, generation: dNode.generation, invoker: invoker,
+        invokerGeneration: invoker.flatMap { snapshot.node($0)?.generation })
+      // A transient dismissal can pass the click on to the same invoker.
+      // Decline that reopen before exposing the content or publishing the stack.
+      if invoker != nil, let lastDismissal, popover == lastDismissal.popover,
+        ProcessInfo.processInfo.systemUptime - lastDismissal.time < 0.25
+      {
+        return
+      }
+      lastDismissal = nil
       let anchorView = invoker.flatMap { host.views[$0] } ?? host
-      let invokerId = invoker ?? 0
-      openPopovers.insert(dialogId)
+      openPopovers[dialogId] = popover
       content.isHidden = false
       present(dialogId)
       if ProcessInfo.processInfo.arguments.contains("--exact-background") {
@@ -304,7 +321,7 @@ final class MacDialogHost {
         host.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
-        showAppPopover(host, dialogId, invokerId, content, anchorView) { [weak self] closedId in
+        showAppPopover(host, dialogId, content, anchorView) { [weak self] closedId in
           self?.popoverClosedByPlatform(closedId)
         }
       }
@@ -404,14 +421,9 @@ final class MacDialogHost {
 
   /// Called by `MacPopoverHost` when AppKit closes a transient popover externally.
   func popoverClosedByPlatform(_ dialogId: UInt32) {
-    guard openPopovers.remove(dialogId) != nil else { return }
-    if let content = host?.views[dialogId] {
-      content.removeFromSuperview()
-      content.isHidden = true
-      host?.addSubview(content)
-    }
-    reportPresentedStack()
-    notifyDialogClosed(dialogId)
+    guard let popover = openPopovers[dialogId] else { return }
+    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime)
+    dismissDialog(dialogId, notifyClose: true)
   }
 
   func requestCloseDialog(_ dialogId: UInt32) {
@@ -448,7 +460,7 @@ final class MacDialogHost {
     let hadAlert = openAlertTargets.removeValue(forKey: dialogId) != nil
     let alertWin = openAlerts.removeValue(forKey: dialogId)
     let sheetWin = openSheets.removeValue(forKey: dialogId)
-    let hadPopover = openPopovers.remove(dialogId) != nil
+    let hadPopover = openPopovers.removeValue(forKey: dialogId) != nil
     let background = ProcessInfo.processInfo.arguments.contains("--exact-background")
     if let alertWin, !background {
       if let parentWin = alertWin.sheetParent ?? host?.window {

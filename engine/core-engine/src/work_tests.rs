@@ -335,6 +335,113 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
     }
 }
 
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {
+    use crate::failure_tests::{Host, Op};
+    let mut counts = Vec::new();
+    for retained in [8, 160] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state count = 0
+  state extra = false
+  state title = "Commands"
+  state details = false
+  state menu = true
+  action rename
+    title = "Help"
+  action expand
+    details = !details
+  action toggle
+    menu = !menu
+  action advance
+    count = count + 1
+  action swap
+    extra = !extra
+  action aim
+    count = 0
+  view
+    column
+      button press=advance testId="advance"
+        text "Next"
+      button press=swap testId="swap"
+        text "Toggle"
+      button press=rename testId="rename"
+        text "Rename"
+      button press=expand testId="expand"
+        text "Details"
+      button press=toggle testId="toggle"
+        text "Menu"
+      dialog id="help"
+        text title
+        if details
+          text "More commands"
+      if menu
+        column id="menu" popover="auto" role="menu"
+          button press=aim popovertarget="menu" popovertargetaction="hide"
+            text "Reset"
+{}      row contextmenu=aim contextPopover="menu" background-color=(count == 1 ? "red" : "blue")
+        text `Thread ${{count}}`
+      if extra
+        row contextmenu=aim contextPopover="menu"
+          text "Another thread"
+"#,
+            "      text \"retained\"\n".repeat(retained)
+        ))
+        .unwrap();
+        let mut expected = Vec::new();
+        for full in [true, false] {
+            let mut host = Host::new(&plan);
+            host.apply(&Op::Open("/"));
+            assert!(host.apply(&Op::Present).starts_with("taken"));
+            assert!(host.engine.view.sites.dialogs);
+            if full {
+                host.engine.tests.seed = Seed::FullProjection;
+            }
+            let mut work = Vec::new();
+            let steps = [
+                ("advance", 1),
+                ("swap", 2),
+                ("advance", 2),
+                ("swap", 1),
+                ("rename", 1),
+                ("expand", 1),
+                ("toggle", 0),
+                ("toggle", 1),
+            ];
+            for (index, (op, menus)) in steps.into_iter().enumerate() {
+                host.apply(&Op::Press(op));
+                let before = host.engine.table_work().unwrap();
+                let mut revision = host.engine.take_revision().unwrap().unwrap();
+                host.scene.apply(&revision).unwrap();
+                let h = revision.header;
+                let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                assert_eq!(host.engine.acknowledge(ack), Verdict::Accepted);
+                revision.header.generation = 0;
+                if full {
+                    expected.push(revision);
+                } else {
+                    assert_eq!(revision, expected[index]);
+                }
+                assert_eq!(host.scene.tables().sides.context_menus.len(), menus);
+                let after = host.engine.table_work().unwrap();
+                let compared = after.entries_compared - before.entries_compared;
+                println!("{op}, {retained} retained, full {full}: {compared} entries");
+                in_place_equals_rebuild(&mut host.engine);
+                if matches!(op, "advance" | "swap") {
+                    work.push(compared);
+                }
+            }
+            counts.push(work);
+        }
+    }
+    assert_ne!(
+        counts[0], counts[2],
+        "full comparisons must expose the extra rows"
+    );
+    assert_eq!(counts[1], counts[3], "unrelated rows entered the delta");
+}
+
 #[test]
 fn a_changed_label_reaches_the_host_at_one_node() {
     changed_label("");

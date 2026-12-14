@@ -438,6 +438,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         return Some(target);
     }
     Some(match name {
+        "-exact-lift-shape" => AttrTarget::Prop(PropId::LiftInset),
+        "-exact-lift-background" => AttrTarget::Prop(PropId::LiftBackground),
         "-exact-safe-area-extend" => AttrTarget::Prop(PropId::SafeAreaExtend),
         "datetime" => AttrTarget::Prop(PropId::Datetime),
         "format" => AttrTarget::Prop(PropId::TimeFormat),
@@ -528,19 +530,18 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "pointerdown" => AttrTarget::Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => AttrTarget::Handler("pointerup"),
         "pointermove" => AttrTarget::Handler("pointermove"), // LLP 1056 §3 stage 3
-        // DOM's `beforeunload`: the window is closing or the app quitting; an action that
-        // calls `preventDefault()` keeps it.
         "beforeunload" => AttrTarget::Handler("beforeunload"),
-        // @ref LLP 1125 D8 — `MIDIInput`'s event: every mounted element that
-        // declares it hears each message from an input its `midiinputs` lists.
+        // @ref LLP 1125 D8 — Each mounted listener receives messages from its listed inputs.
         "midimessage" => AttrTarget::Handler("midimessage"),
         "midiinputs" => AttrTarget::Prop(p("midiInputs")),
-        // DOM's `wheel`, `drop` of files, and the `dragenter` and `dragleave` of a file
-        // drag over the node.
+        "dropAccept" | "dropReject" => AttrTarget::Prop(p(name)),
         "wheel" => AttrTarget::Handler("wheel"),
         "drop" => AttrTarget::Handler("drop"),
         "dragenter" => AttrTarget::Handler("dragenter"),
+        "dragover" => AttrTarget::Handler("dragover"),
         "dragleave" => AttrTarget::Handler("dragleave"),
+        "dragstart" => AttrTarget::Handler("dragstart"),
+        "dragend" => AttrTarget::Handler("dragend"),
         // A press on an inline atom (LLP 1045.000 D7).
         "atompress" => AttrTarget::Handler("atompress"),
         "copy" => AttrTarget::Handler("copy"),

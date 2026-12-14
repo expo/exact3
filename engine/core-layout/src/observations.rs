@@ -500,7 +500,13 @@ impl CoreLayoutDriver {
                 if main && border && credit > 0 && by[i] > 0 {
                     if let exact_core::style_ir::StyleValue::Math(id) = authored.padding[i] {
                         let original = self
-                            .resolve_before_extension(id, false, LengthValue::Px(0.), None, by)?
+                            .resolve_before_extension(
+                                (id, 0.),
+                                false,
+                                LengthValue::Px(0.),
+                                None,
+                                by,
+                            )?
                             .0;
                         let previous =
                             resolve_length(original, expansion.basis, self.job.tree().calc_table())

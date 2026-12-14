@@ -391,6 +391,47 @@ fn exercise_keys(worker: bool) {
         include_str!("keys.contract"),
         include_str!("KeysWindow.swift"),
     );
+    // A key handler can remove the focused editor without requesting focus or blur.
+    exercise_list_fixture(
+        worker,
+        "Dismiss",
+        r#"component App:
+  state rows = range(80)
+  state open = true
+  state query = ""
+  state keys = ""
+  state log = ""
+  state palette = false
+  action edit(k: string):
+    keys = keys + k
+    if k == "Escape":
+      open = false
+  action listKey(k: string):
+    if k == "p":
+      palette = true
+    else:
+      log = log + k
+  action paletteKey(k: string):
+    log = log + "P" + k
+    palette = false
+  view:
+    column:
+      if open:
+        input(bind=query, keydown=edit, testId="field", aria-label="Find", width=180, height=30)
+      if palette:
+        row keydown=paletteKey:
+          text "Choose"
+      column keydown=listKey:
+        text(log, testId="log")
+        text(query, testId="query")
+        text(keys, testId="keys")
+        list virtualized=true width=320 height=180:
+          for i in rows key=i:
+            row height=40:
+              text `Row ${i}`
+"#,
+        include_str!("DismissWindow.swift"),
+    );
 }
 
 #[test]
@@ -502,6 +543,14 @@ fn exercise_list_fixture(
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(dir.join("app.contract"), contract).unwrap();
+    if case == "Spring" {
+        fs::create_dir(dir.join("assets")).unwrap();
+        fs::write(
+            dir.join("assets/sender.png"),
+            include_bytes!("assets/sender.png"),
+        )
+        .unwrap();
+    }
     if case == "Video" {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();

@@ -261,18 +261,33 @@ pub fn publish_fields<V: Clone>(
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
     let old = Some(previous.fields(id)).filter(|f| !f.is_empty());
-    for (i, (field, value)) in fields.iter().enumerate() {
-        let held = old.and_then(|old| old.get(i)).is_some_and(|(f, v)| {
-            f == field
-                && match (v, value) {
-                    (Some(v), Some(value)) => same(v, value),
-                    (None, None) => true,
-                    _ => false,
+    let style = |field: Field| matches!(field, Field::Style(..) | Field::Border { .. });
+    let mut start = 0;
+    for run in fields.chunk_by(|a, b| style(a.0) && style(b.0)) {
+        let apply = |turn: &mut Turn<'_>| {
+            for (i, (field, value)) in run.iter().enumerate() {
+                let held = old
+                    .and_then(|old| old.get(start + i))
+                    .is_some_and(|(f, v)| {
+                        f == field
+                            && match (v, value) {
+                                (Some(v), Some(value)) => same(v, value),
+                                (None, None) => true,
+                                _ => false,
+                            }
+                    });
+                if !held {
+                    publish(*field, turn, id, value.as_ref())?;
                 }
-        });
-        if !held {
-            publish(*field, turn, id, value.as_ref())?;
+            }
+            Ok(())
+        };
+        if run.len() > 1 {
+            turn.with_style_run(id, apply)?;
+        } else {
+            apply(turn)?;
         }
+        start += run.len();
     }
     if !fields.is_empty() {
         next.set_fields(id, fields);

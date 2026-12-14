@@ -118,9 +118,35 @@ extension ExactMacAppDelegate {
       precondition(checked ? indigo > 15 : indigo == 0, "activity palette pixels \(indigo)")
     }
     let badgeFace = face(badge)
+    let split = control("split")
+    let spelling = control("spelling")
     func checkFaces(_ open: Bool) {
       window.layoutIfNeeded()
       precondition(!macImagesPending(host))
+      let combined = face(split)
+      let cell = combined.cell
+      guard cell.title == (open ? "Mail" : "Archive Mail"),
+        cell.font
+          == resolveMacFont(size: open ? 21 : 12, weight: open ? 700 : 400, slant: 0, numeric: 0),
+        combined.titleInk?.light == (open ? 0x0000_ffff : 0xff00_00ff),
+        cell.imagePosition == (open ? .imageLeading : .imageTrailing),
+        split.bounds.width == ceil(cell.cellSize.width)
+      else {
+        fatalError(
+          "wrong split caption \(cell.title ?? "") at \(cell.font?.pointSize ?? 0) pt with symbol position \(cell.imagePosition.rawValue), width \(split.bounds.width) needs \(cell.cellSize.width)"
+        )
+      }
+      guard split.accessibilityLabel() == cell.title else {
+        fatalError("split accessibility label '\(split.accessibilityLabel() ?? "")'")
+      }
+      let title = open ? "j\u{30c}" : "\u{1f0}"
+      guard face(spelling).cell.title.utf8.elementsEqual(title.utf8),
+        spelling.accessibilityLabel()?.utf8.elementsEqual(title.utf8) == true
+      else {
+        fatalError(
+          "expected \(Array(title.utf8)), drew \(Array((face(spelling).cell.title ?? "").utf8)), announced \(Array((spelling.accessibilityLabel() ?? "").utf8))"
+        )
+      }
       let automatic = face(auto).cell
       precondition(automatic.title == (open ? "Clear trail" : "Trail"))
       precondition(auto.bounds.width == ceil(automatic.cellSize.width))

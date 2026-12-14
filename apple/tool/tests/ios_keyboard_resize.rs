@@ -158,8 +158,36 @@ struct FocusScene {
   var textInputHost: SessionView? { get }
   var textInputIsEnabled: Bool { get }
 }
+@MainActor final class SearchEvents {
+  static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
+  weak var editor: UISearchTextField?
+  weak var host: SessionView?
+  let id: UInt32 = 7
+}
+final class HeaderSearch: UISearchController {
+  let events = SearchEvents()
+}
+final class SearchEditor: UISearchTextField, TextInputView {
+  var textInputHost: SessionView? { searchFieldOwner(self) }
+  var textInputIsEnabled: Bool { true }
+  override var isFirstResponder: Bool { true }
+  var dismissed = false
+  override func endEditing(_ force: Bool) -> Bool {
+    dismissed = true
+    return true
+  }
+}
+final class EditorContainer: UIView {
+  override var isFirstResponder: Bool { subviews.first?.isFirstResponder == true }
+}
 final class CommandField: UITextField, TextInputView {
   weak var textInputHost: SessionView?
+  var mockEditing = false
+  override var isFirstResponder: Bool { mockEditing }
+  override func endEditing(_ force: Bool) -> Bool {
+    textInputHost?.calls.append(force ? "forced" : "editor blur")
+    return true
+  }
   var textInputIsEnabled: Bool { isEnabled }
   override var canBecomeFirstResponder: Bool { true }
   override func becomeFirstResponder() -> Bool {
@@ -295,6 +323,7 @@ struct KeyboardResizeMain {
     #if VIEWPORT
       let editor = CommandField()
       editor.textInputHost = session
+      editor.tag = 7
       session.views[7] = editor
       session.addSubview(editor)
       let owner = session.session!
@@ -458,6 +487,14 @@ struct KeyboardResizeMain {
       session.rested.removeAll()
       home.removeFromSuperview()
       session.mockFocus = true
+      #if VIEWPORT
+        session.views[7] = editor
+        r2.addSubview(editor)
+        session.applyFieldCommands(owner, accepted)
+        check(session.calls.isEmpty, "an editor in another key window cannot receive focus")
+        editor.removeFromSuperview()
+        session.views.removeAll()
+      #endif
       w2.isHidden = true
       w2.rootViewController = nil
     }
@@ -492,6 +529,104 @@ struct KeyboardResizeMain {
       session.mockFocus = true
       postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
     }
+
+    #if VIEWPORT
+      // UIKit presents the editor outside the session subtree, in the same window.
+      session.mockFocus = false
+      let presented = EditorContainer(frame: root.bounds)
+      root.addSubview(presented)
+      presented.addSubview(editor)
+      session.views[7] = editor
+      editor.mockEditing = true
+      let peer = SessionView(frame: root.bounds, identity: 4)
+      root.addSubview(peer)
+      controller.sessions = [peer, session]
+      check(KeyboardHost.firstResponder(in: window) === editor, "a forwarding container must yield its editor")
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
+      NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: editor)
+      postKeyboard(UIResponder.keyboardDidShowNotification, screenRect: openRect)
+      check(session.rested == [336] && peer.rested.isEmpty, "presented editor must own the settled height")
+      peer.applyFieldCommands(peer.session!, nil)
+      check(session.calls.isEmpty, "a different session cannot dismiss a presented editor")
+      window.current = false
+      session.applyFieldCommands(owner, nil)
+      window.current = true
+      check(session.calls.isEmpty, "an inactive window cannot dismiss a presented editor")
+      editor.tag = 8
+      session.applyFieldCommands(owner, nil)
+      editor.tag = 7
+      check(session.calls.isEmpty, "a different node tag cannot receive field commands")
+      session.applyFieldCommands(owner, nil)
+      check(session.calls == ["focus", "editor blur"], "presented editor must receive focus and local dismissal")
+      session.calls.removeAll()
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
+      session.views[7] = CommandField()
+      postKeyboard(UIResponder.keyboardDidChangeFrameNotification, screenRect: openRect)
+      check(session.rested == [336], "a replaced editor cannot confirm a pending height")
+      session.applyFieldCommands(owner, nil)
+      check(session.calls.isEmpty, "a retired editor cannot receive dismissal")
+      session.views.removeAll()
+      editor.mockEditing = false
+      editor.removeFromSuperview()
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+      postKeyboard(UIResponder.keyboardDidHideNotification, screenRect: nil)
+      check(session.rested == [336, 0] && peer.rested.isEmpty, "removing a presented editor retains its dismissal")
+      session.rested.removeAll()
+      // An expanding search bar can keep its old field mounted through the
+      // keyboard completion. The replacement owns the same node number.
+      let search = SearchEditor()
+      session.addSubview(search)
+      check(KeyboardHost.owns(search, in: session), "unbound search uses ordinary ancestry")
+      let searchController = HeaderSearch(searchResultsController: nil)
+      let binding = searchController.events
+      binding.host = session
+      binding.editor = search
+      search.tag = Int(binding.id)
+      session.views[binding.id] = search
+      objc_setAssociatedObject(search, SearchEvents.key, binding, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      let page = UIViewController()
+      let nav = UINavigationController(rootViewController: page)
+      page.navigationItem.searchController = searchController
+      nav.view.addSubview(search)
+      check(floatingSearchEditor(nav) === search, "floating field missing from accessibility")
+      search.accessibilityElementsHidden = true
+      check(floatingSearchEditor(nav) == nil, "covered editor remained accessible")
+      search.accessibilityElementsHidden = false
+      let searchWrapper = UIView()
+      nav.view.addSubview(searchWrapper)
+      searchWrapper.addSubview(search)
+      searchWrapper.isHidden = true
+      check(floatingSearchEditor(nav) == nil, "hidden search container leaked the editor")
+      searchWrapper.isHidden = false
+      check(floatingSearchEditor(nav) === search, "visible container lost the editor")
+      nav.navigationBar.addSubview(search)
+      check(floatingSearchEditor(nav) == nil, "navigation bar published the editor twice")
+      nav.view.addSubview(search)
+      session.views.removeValue(forKey: binding.id)
+      check(floatingSearchEditor(nav) == nil, "retired field remained accessible")
+      session.views[binding.id] = search
+      session.addSubview(search)
+      NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: search)
+      postKeyboard(UIResponder.keyboardWillShowNotification, screenRect: openRect)
+      let replacementSearch = UISearchTextField()
+      binding.editor = replacementSearch
+      session.views[binding.id] = replacementSearch
+      postKeyboard(UIResponder.keyboardDidShowNotification, screenRect: openRect)
+      check(session.rested.isEmpty, "retired search cannot regain ownership by ancestry")
+      session.applyFieldCommands(owner, nil)
+      check(!search.dismissed, "retired search cannot receive blur")
+      session.views.removeAll()
+      search.removeFromSuperview()
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+      postKeyboard(UIResponder.keyboardDidHideNotification, screenRect: nil)
+      check(session.rested == [0] && peer.rested.isEmpty, "search replacement retains final dismissal")
+      session.rested.removeAll()
+      presented.removeFromSuperview()
+      peer.removeFromSuperview()
+      controller.sessions = [session]
+      session.mockFocus = true
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
+    #endif
 
     // 2. Duplicate notification with identical frame must not trigger redundant relayout (P1).
     let countAfterOpen = session.resizeCount
@@ -682,7 +817,13 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let field_src = fs::read_to_string(swift_dir.join("FieldCommands.swift")).unwrap();
     let focus = fs::read_to_string(swift_dir.join("FieldFocus.swift")).unwrap();
     let autofocus = fs::read_to_string(swift_dir.join("FieldAutofocus.swift")).unwrap();
-    let kb_src = format!("{kb_src}\n{field_src}\n{focus}\n{autofocus}");
+    let search = include_str!("../../swift/HeaderSearch.swift");
+    let start = search
+        .find("@MainActor\nfunc floatingSearchEditor(")
+        .unwrap();
+    let end = search.find("@MainActor\nfunc applySearchGate(").unwrap();
+    let owners = &search[start..end];
+    let kb_src = format!("{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{owners}");
     let fold_src = fs::read_to_string(swift_dir.join("FoldHost.swift")).unwrap();
 
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {
@@ -709,6 +850,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
                 "5",
                 "-D",
                 "VIEWPORT",
+                "-D",
+                "FIELD",
                 "-D",
                 "REFERENCE",
                 app_path.to_str().unwrap(),
@@ -836,12 +979,55 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     assert_ne!(stale_end, kb_src);
     let stale_end_bin = compile_full(tmp.path(), &stale_end, "keyboard_stale_end");
 
-    let no_blur = kb_src.replacen("endEditing(false)", "endEditing(true)", 1);
+    let no_blur = kb_src.replace("endEditing(false)", "endEditing(true)");
     assert_ne!(no_blur, kb_src);
     let forced_bin = compile_full(tmp.path(), &no_blur, "keyboard_forced_blur");
     let refocus = kb_src.replacen("old?.generation != node.generation", "true", 1);
     assert_ne!(refocus, kb_src);
     let refocus_bin = compile_full(tmp.path(), &refocus, "keyboard_refocus");
+    let subtree = kb_src.replacen(
+        "return host.views[id] === input",
+        "return input.isDescendant(of: view)",
+        1,
+    );
+    assert_ne!(subtree, kb_src);
+    let subtree_bin = compile_full(tmp.path(), &subtree, "keyboard_subtree");
+    let retired = kb_src.replacen(
+        "return host.views[id] === input",
+        "return host.views[id] != nil",
+        1,
+    );
+    assert_ne!(retired, kb_src);
+    let retired_bin = compile_full(tmp.path(), &retired, "keyboard_retired");
+    let local_focus = kb_src.replacen("field.window === window", "field.isDescendant(of: self)", 1);
+    assert_ne!(local_focus, kb_src);
+    let focus_bin = compile_full(tmp.path(), &local_focus, "keyboard_local_focus");
+    let forwarded = kb_src.replacen(
+        "let focused = view.isFirstResponder",
+        "if view.isFirstResponder { return view }\n    let focused = false",
+        1,
+    );
+    assert_ne!(forwarded, kb_src);
+    let forwarded_bin = compile_full(tmp.path(), &forwarded, "keyboard_forwarded");
+    let mismatched = kb_src.replacen("field.tag == Int(id), ", "", 1);
+    assert_ne!(mismatched, kb_src);
+    let tag_bin = compile_full(tmp.path(), &mismatched, "keyboard_tag");
+    let inactive = kb_src.replacen(
+        "if let window, window.isKeyWindow, !window.isHidden,",
+        "if let window,",
+        1,
+    );
+    assert_ne!(inactive, kb_src);
+    let inactive_bin = compile_full(tmp.path(), &inactive, "keyboard_inactive");
+    let ancestry = kb_src.replacen("if nativeSearchField(input) { return false }", "", 1);
+    assert_ne!(ancestry, kb_src);
+    let ancestry_bin = compile_full(tmp.path(), &ancestry, "keyboard_search_ancestry");
+    let duplicate = kb_src.replacen("view === nav.navigationBar || ", "", 1);
+    assert_ne!(duplicate, kb_src);
+    let duplicate_bin = compile_full(tmp.path(), &duplicate, "keyboard_duplicate");
+    let hidden = kb_src.replacen(" || view.accessibilityElementsHidden", "", 1);
+    assert_ne!(hidden, kb_src);
+    let hidden_bin = compile_full(tmp.path(), &hidden, "keyboard_hidden");
     let sim = Simulator::fresh_named("keyboard-resize").expect("owned simulator");
     let res = run_on_sim(&sim, &bin);
     let stdout = String::from_utf8_lossy(&res.stdout);
@@ -850,6 +1036,43 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         res.status.success() && stdout.contains("IOS_KEYBOARD_RESIZE_PASSED"),
         "ios keyboard resize test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
+
+    for (binary, failure) in [
+        (&hidden_bin, "covered editor remained accessible"),
+        (&duplicate_bin, "navigation bar published the editor twice"),
+        (
+            &ancestry_bin,
+            "retired search cannot regain ownership by ancestry",
+        ),
+        (
+            &forwarded_bin,
+            "a forwarding container must yield its editor",
+        ),
+        (
+            &tag_bin,
+            "a different node tag cannot receive field commands",
+        ),
+        (
+            &inactive_bin,
+            "an inactive window cannot dismiss a presented editor",
+        ),
+        (&subtree_bin, "presented editor must own the settled height"),
+        (
+            &retired_bin,
+            "a replaced editor cannot confirm a pending height",
+        ),
+        (
+            &focus_bin,
+            "presented editor must receive focus and local dismissal",
+        ),
+    ] {
+        let result = run_on_sim(&sim, binary);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(failure),
+            "{failure}: {error}"
+        );
+    }
 
     let refocused = run_on_sim(&sim, &refocus_bin);
     assert!(!refocused.status.success());

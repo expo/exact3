@@ -457,6 +457,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .row::<exact_scene::DragOffer>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
+        Some(exact_scene::Table::DropTarget) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::DropTarget>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
         Some(exact_scene::Table::Href) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::Href>(node as u32)

@@ -142,11 +142,24 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
    - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous`, and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
    - **Dynamic macOS environment updates:** Handle `viewDidChangeBackingProperties()` (updating `contentsScale` on every view/shape/text layer across Retina/non-Retina displays) and `viewDidChangeEffectiveAppearance()` (re-resolving `CGColor` light/dark pairs and accent colours on Dark Mode switches without an engine turn!).
    - **`RowRecycle` (`Revision::replaces`, `LLP 1251.000`):** On incremental non-whole revisions with `replaces` under a retained list parent (excluding `Kind::Field` rows per `scene/tables/scene.json`), detach, reset (`control`, `image`, `scroll`, `text`, `hover`, `accessibility`), and adopt existing `NSView` subtrees directly so steady-state warmed row replacements create `0` new `NSView`s (`created == 0` for compatible warmed rows on both scroll and full-dataset swap).
+     Match each entering child to the first compatible departing sibling
+     after the previous match. Compare kind, tier and the press, scroll,
+     hover and multiline flags. Exclude fields and node numbers still held
+     at the same generation. For matching layouts advance together. At the
+     first mismatch index the remaining positions by shape and consume
+     them in sibling order. Each position is visited a bounded number of
+     times even when every entering child has a different shape.
      Restore opacity and visibility only when they differ from their defaults.
      A view that resets its own appearance and accessibility identifier does
      that work once. Clear both in the shared path for form controls and
      other views without that reset. The scroll test counts the writes on
      a visible row and checks hidden, dimmed views with old identifiers.
+   - **Accessibility updates.** For a mounted box, compare the role,
+     enabled and hidden states and the exact UTF-8 of the label and
+     identifier before writing to AppKit. Two canonically equivalent
+     spellings can have different glyphs. After recycling, apply the
+     first update even if every value is a default. Native buttons
+     follow LLP 1258.003 D1 for the accessible name.
    - **Inherited accessibility.** A change to `aria-hidden` updates the
      mounted descendants of that node, even through layout-only parents.
      Recheck a retained subtree when it moves between parents. The snapshot
@@ -154,14 +167,44 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      Leave drawing, enabled state and keyboard input alone. Update the
      AppKit element that represents each control, including its cell when
      present. A hidden slider or text area also hides its native children.
-     The keyboard window test reads the accessibility tree before hiding
-     the row, while hidden and after restoring it.
-   - **Responsive scrolling + `scroll_quiet` safety (Slice 1b):** `SceneScrollView: NSScrollView` sets `isCompatibleWithResponsiveScrolling = true` and **never** reads `exact_snapshot_*` FFI from any `draw(_:)` or `prepareContent(in:)` background tile call (every text/shape view snapshots immutable Swift/CoreText data on the main thread during `apply`). Wheel routing latches at gesture start (`event.phase == .began`) with a per-event fallback for phase-less mice; scroll reports coalesce once per `CFRunLoopActivity.beforeWaiting`, cache `(revision, bounds, lo, hi)` from `exact_session_scroll_quiet` (unmasked by D1.3!), clamp rubber-band overscroll offsets, and flush final settled offsets on `NSScrollView.didEndLiveScrollNotification` and scrollbar knob-drag end. A mounted list reports its first nonempty viewport and subsequent viewport size changes even at offset zero, so the initial item count cannot leave a tall window partly empty.
+     A list or scroll area takes its accessible name from its own label.
+     Without one, skip name lookup so scrolling never reads every row to
+     construct a name. Hide the area, its document and both scrollbars
+     from accessibility together. Keep drawing and scrolling while
+     `aria-hidden` applies. Clear the label, identifier and hidden state
+     when recycling. The direct and worker keyboard windows inspect the
+     AppKit tree before hiding the list, after scrolling it while hidden
+     and after restoring it. Only the current rows return, in order.
+   - **Responsive scrolling + `scroll_quiet` safety (Slice 1b):** `SceneScrollView: NSScrollView` sets `isCompatibleWithResponsiveScrolling = true` and **never** reads `exact_snapshot_*` FFI from any `draw(_:)` or `prepareContent(in:)` background tile call (every text/shape view snapshots immutable Swift/CoreText data on the main thread during `apply`). Wheel routing latches on the first movement with a per-event fallback for phase-less mice; scroll reports coalesce once per `CFRunLoopActivity.beforeWaiting`, cache `(revision, bounds, lo, hi)` from `exact_session_scroll_quiet` (unmasked by D1.3!), clamp rubber-band overscroll offsets, and flush final settled offsets on `NSScrollView.didEndLiveScrollNotification` and scrollbar knob-drag end. A mounted list reports its first nonempty viewport and subsequent viewport size changes even at offset zero, so the initial item count cannot leave a tall window partly empty.
    - **AppKit defaults (`plist.rs` & `App.swift`):** Default `window.isRestorable = false` unless restoration is requested, and support `NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac` (setting explicit `NSTextContentType` when authored; treated as a hypothesis to verify on hardware during Slice 1b focus benchmarks).
+
+#### Nested wheel gestures
+
+Hold a zero-delta start until the first movement reveals its direction.
+Use the dominant axis and the available range to choose the inner scroll
+view or its enclosing scroll view. A view that first sees a movement
+without a start makes the same decision. Forward a held start before the
+movement. Discard it if the gesture ends without moving.
+
+Keep the choice through direction changes and release. After release only
+momentum can use that choice. A new drag chooses again in the current
+hierarchy even if the view missed its start and the previous drag had
+no momentum.
+
+A strip can move between lists while scrolling. Keep a weak reference to
+its original enclosing view and check its window and incarnation before
+forwarding. A recycled list must never inherit the gesture. A mouse wheel
+event without phases chooses independently and leaves the gesture intact.
+
+The AppKit navigation scroll test sends wheel events through nested views
+and records them at the native boundary. This avoids starting a tracking
+loop that would wait for physical input on a Mac with a graphical login.
 
 #### Pointer input on boxes and buttons
 
 Start a window hit at the top of the AppKit view hierarchy in window coordinates. A toolbar can take the point before the next scene moves the underlying control. For hover, cursor, context menus, pointer capture and text drops, use the hit only if it belongs to the session view. An uncovered control can accept input inside additional safe-area padding. A safe-area rectangle cannot decide which view owns the point.
+
+When the window loses key status, end the drag and the hover independently. Send one leave to the live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
 
 A primary mouse press captures the nearest enabled listener under the pointer. A nested button owns its press. Keep the original view, node and generation through layout changes. Coordinates use points from the top left of the target and the session view. Keep the captured cursor while dragging. A literal `cursor="col-resize"` on a clear divider uses the horizontal resize cursor.
 
@@ -248,7 +291,7 @@ For a session with `viewport-fit`, map cover to the window’s `.fullSizeContent
 
 A worker has no presented viewport row before open. When the first unconditional root of the window declares a literal `viewport-fit="cover"`, select that opening style at build time using Core’s literal check. Apply it before sampling the window. Send the resulting size and insets on the worker queue ahead of open (LLP 1250.001 D2). Conditional and nested declarations cannot select the opening style. Direct sessions keep their existing Core query. In both paths the presented viewport table takes over as soon as a scene exists.
 
-`worker_opens_only_a_literal_cover_root_before_the_first_frame` checks link selection. The `mail::spring_loaded_drop` tests require a full-size content view at launch and compare the first collection link with AppKit’s safe edge before starting the drag. A later toolbar can change that edge. Read the window again after the toolbar changes.
+`worker_opens_only_a_literal_cover_root_before_the_first_frame` checks link selection. The `mail::spring_loaded_drop` tests require a full-size content view at launch and compare the first collection link with AppKit’s safe edge before starting the drag. A later toolbar can change that edge. Read the window again after the toolbar changes. AppKit can lay out the window synchronously while the host applies a scene. Coalesce those viewport requests until the host acknowledges or refuses that scene. A button caption measurement can take a second scene during acknowledgement. Keep the pending request until the outermost application returns. Ask AppKit for layout then, so the host reads the settled edges and can take the resulting revision. A resize during application can otherwise leave the new field under the toolbar even after the session accepts the new inset.
 
 The session view supplies all four edges from `NSView.safeAreaInsets`. Observe changes to schedule layout even when the bounds stay fixed. At startup and during layout, send size, font and edges together through the session’s `resize_with_insets` entry point. Skip a sample equal to the last accepted one. A refused sample remains eligible for retry. Open once the first report succeeds. Resample before leaving layout if opening first reveals cover. This lets content such as the shop header use `env(safe-area-inset-top)` without measuring a title bar or toolbar.
 
@@ -876,6 +919,10 @@ and `mail::system_label_widths_on_main` check all 24 widths and origins
 against the drawn fonts in a wide row and a narrow wrapping row after a
 weight change. They check italic text on either side of a system face
 transition and alternate 1× and 2× without resizing the viewport.
+The scale change can arrive as a partial revision. Align every mounted
+view to the new grid even when its layout box did not change. The same
+windows check a nested button and its adjoining divider after fractional
+moves and scale changes (LLP 1253.000 D1).
 
 A virtualized inbox can display local HTML messages in a WebKit reader.
 The worker selects the document for the displayed frame and receives
@@ -920,6 +967,21 @@ Core commits all changed sizes in one layout turn. It records dimensions
 only after that turn succeeds, keeps one generation per image node and
 discards entries when their nodes leave the scene or change generation.
 An unchanged batch makes no layout turn.
+
+Draw system symbols into a bitmap at the destination window's scale.
+An implicit AppKit context can choose the primary display instead.
+Use the scene size until attachment and the pixel-aligned bounds once
+placed. Recheck the scale on attachment and backing changes. Keep the
+symbol's natural size in points. For SVG, update the scale of the
+container, groups and shapes in place, preserving the baked paths.
+
+Reuse the current symbol while its source, size, scale, appearance,
+tint and paint mode match. An opaque monochrome tint preserves the
+symbol mask, so a new tint can use the displayed bitmap. After a
+translucent tint, draw the symbol again to restore the original mask.
+Apply tint through the alpha of the source for both raster images and
+symbols. A transparent tint leaves no visible pixels. Recycle clears
+the bitmap and its drawing state.
 
 The Mac loader shares ImageIO decoding with the Apple remote image
 loader (LLP 1240.003 D4). Choose the thumbnail limit after accounting
@@ -1350,6 +1412,22 @@ stay inside the row. Exclude images that extend into a safe area. A row may
 have hover actions and a context menu. Hover waits for settlement and
 a context click can reach only one row when hit areas are disjoint.
 
+While the sort is deferred, use the same ordered views for a binary
+search by vertical position. Ask at most one row for the actual hit.
+The document takes gaps. A pinned header can move independently of a
+revision, so exclude it from deferral. The AppKit navigation test compares
+hits with native traversal at 32 and 256 rows, counts row visits and
+checks that overlapping rows regain normal hit testing on a revision
+or when the gesture ends.
+
+In the hidden Ibex3 mailbox on an M5 Air, 45 mounted rows included 20
+fully visible rows. Each sample hit those 20 centers through the window
+24 times. Eight launches each alternated the two paths over 14 pairs with
+the same views. Median main thread CPU per hit was 19.46 microseconds
+with ordinary traversal and 2.45 with the ordered rows. Every hit reached
+the same row. The comparison covers hit testing while an order is
+available and excludes sorting, physical input and display presentation.
+
 Sort immediately for vertical hit slop, pressable or focusable rows,
 key or pointer handlers, controls, overhang, overlap, shadows, material,
 visual effects and nonzero row stacking ranks. A backdrop inside a row
@@ -1377,8 +1455,12 @@ normal and nowrap text, a carriage return or CRLF between words
 becomes one space. Pre-line keeps the break and trims the spaces
 around it. Pre and pre-wrap keep spacing and convert line endings to
 LF. Return the original string when its UTF-8 bytes need no changes.
-The font fixture compares label text and dimensions with equivalent
-spaces and line breaks in direct and worker sessions.
+Measure pre and nowrap at intrinsic width. Clip each line at the
+available edge. Pre starts a new line only at an explicit break.
+Nowrap displays one line. Include clipping in the bitmap key so a
+change between pre-wrap and pre redraws identical text. The list font
+windows compare the second line with a standalone line after a long
+first line and check that switching back restores the wrapped pixels.
 
 After whitespace handling, compare and hash the exact UTF-8 bytes
 for label updates, row bitmaps and measured text (LLP 1250.001 D1).
@@ -1421,21 +1503,29 @@ has at least 128 UTF-16 units per budgeted line. Estimate 2.75 units
 per em of available width from the first font, rounding up to between
 64 and 512 units per line. A fixed allowance can run out of text in a
 wide reading pane. Skip the trial if each unit has at least an em of
-space. Cap the prefix at half the text and cut before the last space
-in the second half of that range. If there is no such space, ask the
+space. Cap the prefix at half the text. If the prefix contains at
+least three more line feeds than the clamp, stop at that many breaks.
+This leaves two context lines and evidence of overflow even when
+each paragraph fits on one line. Otherwise cut before the last space
+in the second half of the range. If there is no such space, ask the
 platform line break tokenizer for the start of the token at the limit.
 Accept only a break within the same half of the range. This allows
 Japanese, Chinese and Korean text without spaces to use a short trial.
 An unbroken word still requires the full string. The two list font
 tests compare the visible line ranges and advances with a full frame.
 
-The estimate decides only how much text to try. Keep the trial frame
-only if two complete lines beyond the clamp fit before the cut and
-the framed text contains a letter without right-to-left runs, direction
-controls or paragraph breaks.
-Otherwise use the full string. The mail test checks the shaped range for
-medium and long previews, wide labels, unbroken words, neutral prefixes
-and right-to-left paragraphs.
+The estimate decides only how much text to try. For wrapped text keep
+the trial frame only if two complete lines beyond the clamp fit before
+the cut.
+A line feed or paragraph separator ends the paragraph and fixes its
+direction. If the last visible paragraph continues beyond the frame,
+check its direction independently of earlier paragraphs. Require a letter
+and no right-to-left runs, direction controls or line breaks in that
+portion. A Unicode line separator does not end the paragraph. Use the
+full string when the direction is uncertain. The mail test checks the
+shaped range for medium and long previews, wide labels, unbroken words,
+neutral prefixes and right-to-left paragraphs. Both list font windows
+compare the visible lines and their positions with a full frame.
 
 For a single run with zero spacing, a finite offer of at least one
 point and a positive clamp, both Mac measurement paths can use a
@@ -1453,13 +1543,36 @@ twice the offer after subtracting trailing whitespace on each line,
 reuse that frame for the visible metrics. Otherwise check the fit
 as for a one-line title.
 
+For a clipped single line aligned left or naturally, the same proof
+of overflow and stable left-to-right direction allows drawing the
+prefix. Keep the full width for centered and right-aligned lines.
+For a one-line ellipsis, use wrapped lines to bound the tail supplied
+to AppKit. Only the first line is visible.
+
+Direct and worker sessions share Core Text measurement for nonempty
+single runs. A wrapping label clamped to one line without mandatory
+breaks keeps its intrinsic advance up to the available width. If it
+overflows, use the full offer. A word break can fall short of the
+room AppKit needs to tighten the title and place the ellipsis.
+
+Measure height and baseline from the visible lines. A fallback font in
+the first line can change both, while one beyond the clamp must change
+neither. For one-line titles, try a frame first if the first 64 UTF-8
+bytes contain non-ASCII text. This bounds the cost of choosing which
+measurement to try. On the line path reuse an overflowing line only
+when it has one glyph run. For mixed runs use the visible frame.
+Both label width windows compare metrics with Core Text for fitting
+and truncated titles, fixed and natural heights, letter spacing,
+preserved breaks and fallback fonts before and after the clamp.
+
 When the last visible line overflows and the author requests an ellipsis,
 let AppKit tighten spacing unless the author sets nonzero letter spacing.
-Give it at least two more shaped lines and two line widths of advances
-excluding trailing whitespace before cutting at a Core Text line boundary.
-Keep the full tail when there is too little context, no letter, an explicit
-direction control or a right-to-left run in the candidate. Later words can
-set the direction of a numeric prefix. Preserve the full accessibility
+Give it at least two more shaped lines. Cut at a Core Text line boundary
+once the paragraph ends or two line widths of advances accumulate,
+excluding trailing whitespace. In a continuing paragraph keep the full
+tail when there is too little context, no letter, an explicit direction
+control or a right-to-left run in the candidate. Later words can set the
+direction of a numeric prefix. Preserve the full accessibility
 label and cache key. Fieldbook uses ellipses for titles, previews and tags.
 
 The Ibex3 mail test compares twelve cached bitmaps with native string
@@ -1691,6 +1804,105 @@ The preview digests matched. In a separate comparison within each
 of the 1× and 2× Macs, 1,152 label bitmaps matched and the direct and
 worker paths each preserved their metrics on 1,344 inputs. These
 included combining marks, emoji, punctuation and mixed directions.
+
+### Paragraphs in two-line previews on the M5 MacBook Air, 2026-12-13
+
+Eight pairs of signed offscreen builds alternated order. Each launch
+configured and drew seven batches of 20 distinct labels per case.
+Exclude the first batch from timing. Measure main-thread CPU through
+drawing for the remaining 48 batches per case and build. Each preview
+used 280 by 34 points, 13-point system text, a 16-point line height,
+preserved line breaks and a tail ellipsis.
+
+| Message of roughly 4,500 UTF-16 units | Prior median / p95 (ms) | Paragraph cutoff median / p95 (ms) |
+| --- | ---: | ---: |
+| One paragraph | 4.08 / 6.82 | 3.94 / 4.56 |
+| Greeting followed by one long paragraph | 16.21 / 22.42 | 3.85 / 4.47 |
+| Repeated short English paragraphs | 29.29 / 36.65 | 1.93 / 2.54 |
+| Repeated short Arabic and numeric paragraphs | 290.03 / 374.30 | 4.61 / 5.60 |
+
+The median fell in every pair for each multiline case. The repeated
+paragraphs stress layout of hidden text. These timings exclude display
+and input. All 16 launches produced the same digest over 560 bitmaps.
+At each of 1× and 2×, a separate comparison matched 864 bitmaps and
+preserved width, height and baseline bits for 1,152 inputs per path.
+Compare each of the worker and direct paths with its own prior output.
+
+### Clamped label measurements on the M5 MacBook Air, 2026-12-13
+
+Across 1,152 inputs the two paths disagreed on 148 widths, 24 heights
+and 288 baselines. Some labels had more than one difference. Sharing
+the measurement reduced the number of differing inputs from 392 to
+zero on both the M5 Air and the M5 Ultra. The comparison varied
+message, width, spacing, clamp, line height and whitespace. The label
+width windows separately compare both paths with Core Text.
+
+Twelve pairs of signed background launches alternated order on the Air.
+Each launch timed seven batches of 100 distinct labels per workload,
+discarding the first. Measure CPU inside the worker measurer on one
+thread, including cache misses and excluding drawing and presentation.
+
+| Median ms per 100 labels | Prior | Shared |
+| --- | ---: | ---: |
+| Short | 0.277 | 0.281 |
+| Truncated | 1.167 | 1.184 |
+| Long title | 5.192 | 5.199 |
+| Mixed Arabic and Latin title | 2.881 | 3.383 |
+| Two-line preview | 6.928 | 6.918 |
+
+Mixed titles took longer in all twelve pairs. With 13-point system
+text and a visible Arabic fallback, the measured line needed 17 points
+of natural height. The nominal font alone gave it 16.
+
+### Line breaks and clipping on the M5 MacBook Air, 2026-12-13
+
+Compare width, height and baseline for 16 strings at four widths,
+three clamps, two spacings, two line heights and five whitespace
+modes. Of 3,840 offers, the direct and worker sessions disagreed on
+1,064 before sharing all single-run measurements and none afterward.
+The two width windows also check each path against Core Text.
+
+Eight pairs of signed background launches alternated order. Each
+launch drew seven batches of 20 labels at 280 by 34 points with
+13-point system text and 16-point line height. Discard the first batch.
+The medians measure main-thread CPU to update the layers offscreen.
+
+| Median ms per 20 labels | Prior | Shared |
+| --- | ---: | ---: |
+| Long title with ellipsis | 3.293 | 3.327 |
+| Long clipped title | 1.412 | 1.445 |
+| Two explicit lines, pre | 0.871 | 0.805 |
+| Same text, pre-wrap | 0.858 | 0.857 |
+| Short label | 0.469 | 0.478 |
+
+The long titles contained 120 repetitions of a short sentence.
+Clipping cost more in all eight pairs. Pre took less time in all
+eight. Only clipped titles and pre changed pixels. In two more pairs
+all five sets of bitmaps matched full-string clipping at double scale.
+
+### System symbols on the M5 MacBook Air, 2026-12-13
+
+Eight pairs of signed background launches alternated order. Each
+updated 80 image views with eight 24-point system symbols at each
+scale. Discard the first of seven batches. The table reports median
+main-thread CPU in milliseconds at double scale, excluding display.
+
+| Update | Prior | Window scale and reuse |
+| --- | ---: | ---: |
+| Same symbols and tint | 10.360 | 0.023 |
+| Change tint | 10.376 | 0.681 |
+| Replace every symbol | 10.531 | 9.411 |
+
+Each case improved in all eight pairs. At single scale the prior build
+still produced 48-pixel images on the Air. On a desktop Mac with
+single-scale output it always produced 24 pixels. In one desktop run
+replacing every symbol at double scale cost 10.48 ms for 48 pixels
+instead of 9.82 ms for 24 pixels.
+
+The updated desktop Mac and Air matched all 48 bitmap samples across
+both scales. The AppKit width windows alternate the reported backing
+scale and check the system bitmap and SVG shape layer. The image test
+checks bitmap reuse, tint opacity, paint changes and recycling.
 
 ### Writing Ibex3 replies on the M5 MacBook Air, 2026-12-13
 

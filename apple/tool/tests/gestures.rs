@@ -40,15 +40,31 @@ fn apple_gestures_commit_and_two_way_sync_in_uikit() -> Result<()> {
     }
 
     for name in ["spring-links", "map-overlay"] {
-        products.push(build::build_app_core_from(
+        let mut source = fixture.join(name).join("app.contract");
+        let photo = include_bytes!("list/row_recycle/assets/card.png");
+        if name == "spring-links" {
+            let app = scratch.join(name);
+            fs::create_dir_all(app.join("assets")).map_err(|e| e.to_string())?;
+            fs::copy(&source, app.join("app.contract")).map_err(|e| e.to_string())?;
+            fs::write(app.join("assets/card.png"), photo).map_err(|e| e.to_string())?;
+            source = app.join("app.contract");
+        }
+        let product = build::build_app_core_from(
             Options {
                 simulator: true,
                 development: false,
                 reference: false,
             },
             name,
-            &fixture.join(name).join("app.contract"),
-        )?);
+            &source,
+        )?;
+        if name == "spring-links" {
+            assert_eq!(
+                fs::read(product.bundle.join("assets/card.png")).unwrap(),
+                photo
+            );
+        }
+        products.push(product);
     }
 
     let started = Instant::now();

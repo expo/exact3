@@ -127,12 +127,8 @@ impl StylePropId {
         self.side(Self::PAD_TOP)
     }
     pub fn admission_gap(self, value: StyleValue, control: bool) -> Option<&'static str> {
-        match (self, value) {
-            (Self::APPEARANCE, StyleValue::Keyword(1)) if control => {
-                Some("layout.native-control-size")
-            }
-            _ => None,
-        }
+        (control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
+            .then_some("layout.native-control-size")
     }
     pub fn custom(token: u16) -> Result<Self, CoreFault> {
         if token >= 0x8000 {
@@ -162,6 +158,11 @@ impl StylePropId {
     }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
+        if let MathPx(id, bits) = v {
+            return matches!(self, Self::WIDTH | Self::HEIGHT)
+                && id != 0
+                && f64::from_le_bytes(bits).is_finite();
+        }
         if let LengthRamp(id) = v {
             return self.font_relative_length() && named::valid_length(id);
         }
@@ -410,6 +411,8 @@ pub enum StyleValue {
     AutoRatio([u32; 2]),
     /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
     Math(u32),
+    /// A linked size calculation plus a finite offset in px (little-endian f64).
+    MathPx(u16, [u8; 8]),
     /// Root-font-relative length (`rem`), stored as `f32` bits.
     Rem(u32),
     /// Index into the schema's lengths at each body size.

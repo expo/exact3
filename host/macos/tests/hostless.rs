@@ -1282,7 +1282,7 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(input.contains("requestCloseTopmostAppDialog(self)"));
     assert!(input.contains("var current = activeFocusedMacNodeId()"));
     assert!(session.contains("if let fid = macFieldNodeId(v)"));
-    assert!(input.contains("if node.width <= 0 && node.height <= 0 && !isAppToolbarChromeNode"));
+    assert!(input.contains("node.width > 0 || node.height > 0 || isAppToolbarChromeNode("));
     assert!(dialogs.contains("func requestCloseTopmost()"));
     assert!(control.contains("exceeds sun_path limit"));
     assert!(control.contains("case \"key\":"));

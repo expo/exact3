@@ -207,6 +207,28 @@ fn appending_a_leaf_does_not_read_its_ancestor_chain() {
         appended[i] = work.parent_reads;
     }
     assert_growth(appended, 4).unwrap();
+
+    let (mut writes, mut seeded) = ([0; 3], [0; 3]);
+    for (i, width) in SIZES.into_iter().enumerate() {
+        let mut base = Snapshot { header: header(1, 1), roots: vec![1], ..Snapshot::default() };
+        base.put_item(node_item(1, 1, 0., 0, (2..=width).collect()));
+        for id in 2..=width {
+            base.put_item(node_item(id, 1, 0., 0, vec![]));
+            base.parents.insert(id, 1);
+        }
+        let list = node_item(1, 1, 0., 0, (2..=width + 1).collect());
+        let leaf = node_item(width + 1, 1, 0., 0, vec![]);
+        let append =
+            encode(header(2, 0), &[1], &[&list, &leaf], &Sides::default(), vec![]).unwrap();
+        let (after, work) = apply_edit(&base, &append, ApplySeed::None);
+        let (walk, extra) = apply_edit(&base, &append, ApplySeed::WalkUnchangedParents);
+        assert_eq!(after.parents, walk.parents);
+        assert_eq!(after.parent(width + 1), Some(1));
+        writes[i] = work.parent_writes;
+        seeded[i] = extra.parent_writes;
+    }
+    assert_growth(writes, 1).unwrap();
+    assert!(assert_growth(seeded, 1).unwrap_err().contains("exceed bound"));
 }
 
 #[test]
@@ -293,7 +315,7 @@ fn core_ios_fallback_reads_follow_the_change() {
         }
         let gone: Ids = [unnamed].into_iter().collect();
         base.reset_work();
-        assert_eq!(base.held_unbound(&gone, &Ids::new(), |_| true), None);
+        assert_eq!(base.held_unbound(&gone, &Upserts::default(), |_| true), None);
         scans[i] = base.work.finish().entry_reads;
         let top = u64::from(1 + visits);
         base.sides.entries.get_mut(&top).unwrap().0.order = 0;

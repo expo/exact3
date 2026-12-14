@@ -8,6 +8,11 @@ struct MacPointerTarget {
 }
 func macClippedRowImage(_ view: NSView) -> Bool { false }
 final class SceneBoxView: NSView {
+  var visits = 0
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    visits += 1
+    return super.hitTest(point)
+  }
   var headerFace = MacHeaderFace()
   let isPressable = false, isFocusableNode = false, listensKey = false
   let pointerTarget = MacPointerTarget()
@@ -85,7 +90,7 @@ struct AppEditorIdle {
 final class SessionView {
   var rowCount = 0
   var editorIdle = AppEditorIdle()
-  let rowRecycleAllowed = false
+  var rowRecycleAllowed = false
   var scrollReportsStorage: AnyObject?
   var hoveredNode: UInt32?
   var snapshot: Snapshot? = Snapshot()
@@ -109,6 +114,55 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   -> CGPoint
 {
   CGPoint(x: 0, y: 100)
+}
+
+@MainActor private func checkMovingRowHits() {
+  let host = SessionView()
+  host.rowRecycleAllowed = true
+  let scroll = SceneScrollView(nodeId: 2, frame: NSMakeRect(0, 0, 200, 160))
+  scroll.host = host
+  let doc = scroll.flippedDoc
+  for count in [32, 256] {
+    doc.subviews = []
+    let rows = (0..<count).map { index in
+      SceneBoxView(frame: NSMakeRect(0, CGFloat(index * 32), 160, 30))
+    }
+    doc.setFrameSize(NSSize(width: 200, height: count * 32))
+    for row in rows.reversed() {
+      row.wantsLayer = true
+      doc.addSubview(row)
+    }
+    let index = count - 3
+    let y = rows[index].frame.minY
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 65))
+    let points = [
+      NSPoint(x: 10, y: y - 1), NSPoint(x: 10, y: y), NSPoint(x: 10, y: y + 29.5),
+      NSPoint(x: 10, y: y + 30), NSPoint(x: 180, y: y), NSPoint(x: -1, y: y),
+    ].map { doc.convert($0, to: doc.superview) }
+    let expected = points.map { doc.hitTest($0) }
+    precondition(expected[1] === rows[index] && expected[2] === rows[index])
+    scroll.isLiveScrolling = true
+    rows[0].headerFace.pinned = true
+    precondition(!doc.deferOrder(rows), "a pinned heading can move during a gesture")
+    rows[0].headerFace.pinned = false
+    precondition(doc.deferOrder(rows))
+    for (point, target) in zip(points, expected) {
+      for row in rows { row.visits = 0 }
+      precondition(doc.hitTest(point) === target, "changed native row hit")
+      let visits = rows.reduce(0) { $0 + $1.visits }
+      precondition(visits <= 1, "walked \(visits) of \(count) rows during a live scroll")
+    }
+    var dirty = [ObjectIdentifier: NSView]()
+    host.scrollReports.revisitOrder(&dirty)
+    let original = rows[0].frame
+    rows[0].frame = rows[index].frame
+    precondition(doc.hitTest(points[1]) === rows[0], "stale order during a revision")
+    rows[0].frame = original
+    precondition(doc.deferOrder(rows))
+    scroll.isLiveScrolling = false
+    rows[0].frame = rows[index].frame
+    precondition(doc.hitTest(points[1]) === rows[0], "stale order after settlement")
+  }
 }
 
 @MainActor func checkHeaderTransfer() {
@@ -144,6 +198,156 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   precondition(
     heading.frame.minY == 110 && shadow.frame.minY == 106,
     "transfer failed at \(heading.frame.minY)")
+}
+
+extension MacWheelState {
+  fileprivate var latchedToSelf: Bool { dragging && !momentumChained }
+}
+
+class RecordingScrollView: NSScrollView {
+  var wheels: [NSEvent] = []
+  override func scrollWheel(with event: NSEvent) { wheels.append(event) }
+}
+
+@MainActor private func checkNestedWheels(in root: NSView) {
+  final class CountingClip: NSClipView {
+    var rangeReads = 0
+    override var documentRect: NSRect {
+      rangeReads += 1
+      return super.documentRect
+    }
+  }
+  let bounds = NSRect(x: 0, y: 0, width: 200, height: 100)
+  let first = SceneScrollView(nodeId: 30, frame: bounds)
+  let second = SceneScrollView(nodeId: 31, frame: bounds)
+  let strip = SceneScrollView(nodeId: 32, frame: bounds)
+  let clip = CountingClip(frame: bounds)
+  strip.contentView = clip
+  strip.documentView = strip.flippedDoc
+  for list in [first, second] {
+    root.addSubview(list)
+    list.updateExtent(CGSize(width: 200, height: 600))
+  }
+  defer {
+    first.removeFromSuperview()
+    second.removeFromSuperview()
+  }
+  first.flippedDoc.addSubview(strip)
+  strip.updateExtent(CGSize(width: 600, height: 100))
+  root.layoutSubtreeIfNeeded()
+
+  func wheel(
+    _ phase: CGScrollPhase?, x: Int32 = 0, y: Int32 = 0, momentum: CGMomentumScrollPhase = .none
+  ) {
+    let raw = CGEvent(
+      scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+      wheel1: y, wheel2: x, wheel3: 0)!
+    raw.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+    raw.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+    strip.scrollWheel(with: NSEvent(cgEvent: raw)!)
+  }
+
+  wheel(.began)
+  wheel(.changed)
+  precondition(strip.wheelState.pendingBeganDecision)
+  precondition(first.wheels.isEmpty && strip.wheels.isEmpty)
+  wheel(.changed, y: -12)
+  precondition(first.wheelState.latchedToSelf && strip.wheelState.momentumChained)
+  clip.rangeReads = 0
+  wheel(.changed, x: -30)
+  precondition(clip.rangeReads == 0, "a latched drag measured the strip again")
+  second.flippedDoc.addSubview(strip)
+  wheel(.ended)
+  precondition(!first.wheelState.latchedToSelf, "scroll end missed the original list")
+  precondition(!second.wheelState.momentumChained, "scroll end moved to the new list")
+  clip.rangeReads = 0
+  wheel(nil, x: -12, momentum: .begin)
+  // Core Graphics uses 2 for kCGMomentumScrollPhaseContinue.
+  let continuing = CGMomentumScrollPhase(rawValue: 2)!
+  for _ in 0..<32 { wheel(nil, x: -8, momentum: continuing) }
+  wheel(nil, momentum: .end)
+  precondition(clip.rangeReads == 0 && !strip.wheelState.momentumChained)
+  precondition(first.wheels.prefix(4).map(\.phase) == [.began, .changed, .changed, .ended])
+  precondition(first.wheels[1].scrollingDeltaY == -12 && first.wheels[2].scrollingDeltaX == -30)
+  precondition(first.wheels.count == 38 && first.wheels[4].momentumPhase == .began)
+  precondition(first.wheels[5...36].allSatisfy { $0.momentumPhase == .changed })
+  precondition(first.wheels.last?.momentumPhase == .ended)
+  precondition(second.wheels.isEmpty && strip.wheels.isEmpty)
+
+  wheel(.began)
+  wheel(nil, y: -10)
+  precondition(strip.wheelState.pendingBeganDecision, "wheel input discarded the held start")
+  wheel(.changed, x: -20)
+  precondition(strip.wheelState.latchedToSelf, "horizontal movement escaped the strip")
+  precondition(strip.wheels.map(\.phase) == [.began, .changed])
+  precondition(second.wheels.count == 1 && second.wheels[0].phase.isEmpty)
+  wheel(.ended)
+  wheel(.began, y: -12)
+  precondition(second.wheelState.latchedToSelf)
+  wheel(.ended)
+  wheel(nil, x: -10)
+  precondition(strip.wheelState.momentumChained, "wheel input broke momentum routing")
+  wheel(nil, y: -10, momentum: .begin)
+  wheel(nil, momentum: .end)
+  precondition(!strip.wheelState.momentumChained)
+
+  wheel(.began, y: -12)
+  let beforeReuse = second.wheels.count
+  second.resetForRecycle(oldId: 31, newId: 33, host: nil)
+  wheel(.changed, y: -12)
+  precondition(
+    !second.wheelState.latchedToSelf && !second.wheelState.momentumChained,
+    "gesture reached a recycled list")
+  wheel(.ended)
+  wheel(nil, y: -12, momentum: .begin)
+  wheel(nil, momentum: .end)
+  precondition(second.wheels.count == beforeReuse, "momentum reached a recycled list")
+  wheel(.began)
+  wheel(.cancelled)
+  precondition(!strip.wheelState.pendingBeganDecision && !strip.wheelState.momentumChained)
+
+  // A release need not have a momentum tail. After a move between lists,
+  // the next drag can reach the strip without a start.
+  wheel(.began, y: -14)
+  wheel(.ended)
+  let released = second.wheels.count
+  first.flippedDoc.addSubview(strip)
+  let local = strip.wheels.count
+  wheel(.changed, x: -12)
+  guard strip.wheels.count == local + 1 && second.wheels.count == released else {
+    fatalError("a horizontal drag went to the previous list after release")
+  }
+  wheel(.ended)
+  wheel(.began, y: -14)
+  wheel(.ended)
+  let former = first.wheels.count
+  second.flippedDoc.addSubview(strip)
+  wheel(.changed)
+  wheel(.changed, y: -16)
+  guard second.wheels.count == released + 1 && first.wheels.count == former else {
+    fatalError("a vertical drag missed the new enclosing list after release")
+  }
+  wheel(.cancelled)
+
+  wheel(.began, y: -12)
+  wheel(.ended)
+  let afterRelease = second.wheels.count
+  wheel(.cancelled)
+  precondition(
+    !strip.wheelState.momentumChained && second.wheels.count == afterRelease,
+    "a cancelled new gesture kept the previous destination")
+
+  // A view that starts receiving events mid-gesture has no saved start.
+  wheel(.changed, y: -12)
+  precondition(second.wheelState.latchedToSelf, "first movement missed the enclosing list")
+  wheel(.cancelled)
+  precondition(!second.wheelState.latchedToSelf && !strip.wheelState.momentumChained)
+  wheel(.began, x: -20)
+  precondition(strip.wheelState.latchedToSelf)
+  wheel(.changed, y: -14)
+  precondition(strip.wheelState.latchedToSelf && !second.wheelState.latchedToSelf)
+  wheel(.cancelled)
+  precondition(!strip.wheelState.latchedToSelf)
 }
 
 @MainActor func checkMeasuredListEnd() {
@@ -192,6 +396,7 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
 
 MainActor.assumeIsolated {
   NSApplication.shared.setActivationPolicy(.accessory)
+  checkMovingRowHits()
   checkMeasuredListEnd()
   let frame = NSMakeRect(100, 100, 600, 400)
   let window = NSWindow(
@@ -626,7 +831,11 @@ MainActor.assumeIsolated {
   RunLoop.main.run(until: Date().addingTimeInterval(0.2))
   precondition(host.changes == [108], "only the resting offset is due")
   following.revealPosition(CGPoint(x: 0, y: 144))
+  following.syncAccessibility(label: "Archive", identifier: "folder", hidden: true)
+  precondition(!following.isAccessibilityElement())
   following.resetForRecycle(oldId: 8, newId: 9, host: host)
+  precondition(following.isAccessibilityElement() && following.accessibilityLabel() == nil)
+  precondition(following.accessibilityIdentifier() == "")
   host.views.removeValue(forKey: 8)
   host.views[9] = following
   host.flushMacScrollReports()
@@ -641,4 +850,5 @@ MainActor.assumeIsolated {
   scroll.contentView.scrollToPosition(CGPoint(x: 0, y: 150))
   precondition(heading.frame == retired)
   checkHeaderTransfer()
+  checkNestedWheels(in: root)
 }

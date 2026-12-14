@@ -298,6 +298,17 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
             "  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n",
         );
     }
+    if selected.local_drops {
+        init_body.push_str("  host.registerForDraggedTypes([.string, .html, .fileURL])\n");
+        swift.push_str(include_str!("../../../apple/swift/LocalDrop.swift"));
+        swift.push_str(include_str!("../swift/DropLinks.swift"));
+    } else {
+        swift.push_str(
+            "@inline(__always) func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }\n",
+        );
+        swift.push_str("extension SessionView { @inline(__always) func exitLocalDrag(_ sender: NSDraggingInfo?) {} }\n");
+        swift.push_str("extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> Bool? { nil } }\n");
+    }
     if init_body.is_empty() {
         swift.push_str("@inline(__always) func initMacOptionalHosts(_ host: SessionView) {}\n");
     } else {
@@ -383,10 +394,10 @@ func macScrollDocumentNode(_ view: NSView) -> UInt32? {
 @MainActor func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {
   (host.scrollReportsStorage as? MacScrollReports)?.revisitOrder(&parents)
 }
-func updateAppScrollExtent(_ view: NSView, _ extent: CGSize) {
-  (view as? SceneScrollView)?.updateExtent(extent)
+func updateAppScrollExtent(_ view: NSView, _ extent: @autoclosure () -> CGSize) {
+  (view as? SceneScrollView)?.updateExtent(extent())
 }
-func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool {
+func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool {
   guard let scroll = view as? SceneScrollView else { return false }
   scroll.host = host
   if macosHasScrollIndicators, let node = snapshot.node(id) {
@@ -409,7 +420,9 @@ func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, 
   } else {
     scroll.applyRoundedClip(radius: 0, border: NSEdgeInsets())
   }
-  scroll.setAccessibilityIdentifier(testId ?? "")
+  // A content-derived name could visit every mounted row on each scroll.
+  let label: ExactSceneLabel? = snapshot.row(id, .label)
+  scroll.syncAccessibility(label: label == nil ? "" : snapshot.name(id), identifier: testId ?? "", hidden: axHidden)
   return true
 }
 func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {
@@ -481,8 +494,8 @@ func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
 @inline(__always) func macScrollDocumentNode(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func deferAppScrollOrder(_ parent: NSView, _ desired: [NSView]) -> Bool { false }
 @inline(__always) func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {}
-@inline(__always) func updateAppScrollExtent(_ view: NSView, _ extent: CGSize) {}
-@inline(__always) func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool { false }
+@inline(__always) func updateAppScrollExtent(_ view: NSView, _ extent: @autoclosure () -> CGSize) {}
+@inline(__always) func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool { false }
 @inline(__always) func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {}
 @inline(__always) func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool { false }
 @inline(__always) func flushAppViewports(_ host: SessionView) {}
@@ -688,7 +701,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     let shortcut: ExactSceneShortcut? = snapshot.row(id, .shortcut)
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
     let enabled = (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
-      && ((menu?.flags ?? 0) & 1) == 0
+      && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
     let spec = menu.map { _ in
       decodeLenPrefixed3(stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.menucommand.rawValue, UInt64(id), $0)
@@ -745,11 +758,11 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         }
         swift.push_str(
             r#"func showAppPopover(
-  _ host: SessionView, _ dialogId: UInt32, _ invokerId: UInt32, _ content: NSView, _ anchor: NSView,
+  _ host: SessionView, _ dialogId: UInt32, _ content: NSView, _ anchor: NSView,
   onClose: @escaping (UInt32) -> Void
 ) {
   (host.popoverHostStorage as? MacPopoverHost)?.show(
-    nodeId: dialogId, invokerId: invokerId, contentView: content,
+    nodeId: dialogId, contentView: content,
     relativeTo: anchor.bounds, of: anchor, onClose: onClose)
 }
 func closeAppPopover(_ host: SessionView, _ dialogId: UInt32) {
@@ -846,7 +859,7 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
     } else {
         swift.push_str(
             r#"@inline(__always) func showAppPopover(
-  _ host: SessionView, _ dialogId: UInt32, _ invokerId: UInt32, _ content: NSView, _ anchor: NSView,
+  _ host: SessionView, _ dialogId: UInt32, _ content: NSView, _ anchor: NSView,
   onClose: @escaping (UInt32) -> Void
 ) {}
 @inline(__always) func closeAppPopover(_ host: SessionView, _ dialogId: UInt32) {}

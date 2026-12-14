@@ -66,7 +66,7 @@ fn window_work_at_three_logical_lengths() {
         let rendered = s.core().table_work().read().rows_rendered - render;
         let scroll_keys = s.core().table_work().read().keys_compared - keys;
         if cfg!(debug_assertions) {
-            assert_eq!(scroll_keys, 3);
+            assert_eq!(scroll_keys, 2);
             assert_eq!(rendered, 1);
         }
         let mounted = after.difference(&before).count();

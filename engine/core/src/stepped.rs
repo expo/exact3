@@ -337,7 +337,7 @@ impl CoreSession {
 
     async fn unmount_node_async(&mut self, id: SlotId) -> Result<(), CoreFault> {
         self.end_bindings(id)?;
-        self.detach_order(id)?;
+        self.detach_order(id, None)?;
         self.layout
             .unmount_async(id, &mut self.scratch.journal, &mut self.layout_links.driver)
             .await
@@ -367,6 +367,7 @@ impl TurnGuard<'_> {
                 session: self.session,
                 baked: None,
                 fault: None,
+                style_run: None,
             };
             let result = action(&mut turn).await;
             turn.fault.map_or(result, Err)

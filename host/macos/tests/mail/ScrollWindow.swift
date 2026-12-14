@@ -21,6 +21,63 @@ private final class RecycledBox: SceneBoxView {
   }
 }
 
+@MainActor private func checkRowMatches(_ host: SessionView) {
+  func row(_ id: UInt32, _ kind: SceneKind, _ flags: UInt32 = 0) -> ExactSceneNode {
+    var n = ExactSceneNode()
+    n.node = id
+    n.kind = kind.rawValue
+    n.flags = flags
+    n.generation = 1
+    return n
+  }
+  func check(_ old: [ExactSceneNode], _ next: [ExactSceneNode], _ expected: [(UInt32, UInt32)]) {
+    let before = [row(1, .box)] + old
+    let held = Dictionary(uniqueKeysWithValues: before.map { ($0.node, $0) })
+    var root = row(2, .box)
+    root.children_count = UInt32(next.count)
+    var reads = 0
+    let matches = ([root] + next).withUnsafeBufferPointer { nodes in
+      next.map(\.node).withUnsafeBufferPointer { children in
+        [ExactSceneReplace(node: 2, from: 1)].withUnsafeBufferPointer { pairs in
+          host.macRowRecyclePlan(
+            nodes, children, pairs, before.map(\.node),
+            node: {
+              reads += 1
+              return held[$0]
+            },
+            oldChildren: { $0 == 1 ? old.map(\.node) : [] })
+        }
+      }
+    }
+    precondition(matches.elementsEqual([(1, 2)] + expected, by: ==))
+    let limit = old.count + next.count + 3
+    if reads > limit { fatalError("row matching read \(reads) nodes for a limit of \(limit)") }
+  }
+
+  let labels = (10..<138).map { row(UInt32($0), .text) }
+  let boxes = (200..<328).map { row(UInt32($0), .box) }
+  check(labels, boxes + [row(328, .text)], [(10, 328)])
+  check(
+    labels, (200..<328).map { row(UInt32($0), .text) },
+    (10..<138).map { (UInt32($0), UInt32($0 + 190)) })
+  check(
+    [
+      row(10, .box), row(11, .field), row(12, .box, SceneFlag.pressable), row(13, .text),
+      row(14, .text),
+    ],
+    [
+      row(20, .field), row(21, .box, SceneFlag.pressable), row(22, .box), row(23, .text),
+      row(24, .text),
+    ],
+    [(12, 21), (13, 23), (14, 24)])
+
+  var replacement = row(10, .text)
+  replacement.generation = 2
+  check(
+    [row(10, .text), row(11, .text)],
+    [row(11, .text), replacement, row(22, .text)], [(10, 10), (11, 22)])
+}
+
 @MainActor private func checkRowReset(_ host: SessionView) {
   let old = UInt32.max
   let box = RecycledBox(nodeId: old)
@@ -176,7 +233,15 @@ extension ExactMacAppDelegate {
     let clip = RangeProbeClip(frame: probe.bounds)
     probe.contentView = clip
     probe.documentView = probe.flippedDoc
-    probe.flippedDoc.frame.size = CGSize(width: clip.bounds.width + 90, height: 10)
+    var reads = 0
+    func extent() -> CGSize {
+      reads += 1
+      return CGSize(width: clip.bounds.width + 90, height: 10)
+    }
+    updateAppScrollExtent(probe.flippedDoc, extent())
+    precondition(reads == 0, "placing a non-scroll view measured its subtree")
+    updateAppScrollExtent(probe, extent())
+    precondition(reads == 1 && probe.flippedDoc.frame.width == clip.bounds.width + 90)
     clip.scroll(to: CGPoint(x: 60, y: 0))
     host.views[id] = probe
     host.enqueueMacScroll(probe, allowQuiet: false, interactive: true)
@@ -192,6 +257,7 @@ extension ExactMacAppDelegate {
       fatalError("invalid range replaced queued scroll with \(String(describing: pending))")
     }
     host.views[id] = strip
+    checkRowMatches(host)
     checkRowReset(host)
     print("Checked scroll callbacks, pagination, key repeat, list alignment and element reveal")
   }
