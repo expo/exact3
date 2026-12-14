@@ -74,10 +74,7 @@ impl VulkanDevice {
         let instance = Rc::new(Instance::open(validation, None, Some(provider))?);
         // SAFETY: The provider created this live instance above.
         let physical = unsafe { provider.physical_device(&instance.raw) }?;
-        // SAFETY: The instance and loader outlive enumeration and probing.
-        let adapters = unsafe { instance.raw.enumerate_physical_devices() }
-            .map_err(|e| format!("enumerate Vulkan adapters: {e:?}"))?;
-        if !adapters.contains(&physical) {
+        if !instance.physical_devices()?.contains(&physical) {
             return Err("runtime selected an adapter outside this Vulkan instance".into());
         }
         let timeline = !provider.requires_fences();
@@ -109,4 +106,4 @@ pub(super) fn checked_version(provider: &dyn VulkanProvider, ceiling: u32) -> Re
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

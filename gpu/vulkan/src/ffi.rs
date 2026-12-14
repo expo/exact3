@@ -155,11 +155,14 @@ impl Instance {
         let layers = [c"VK_LAYER_KHRONOS_validation".as_ptr()];
         let mut extensions = Vec::new();
         let mut maintenance = false;
+        let instance_extensions = || {
+            // SAFETY: The live loader returns owned extension properties.
+            unsafe { entry.enumerate_instance_extension_properties(None) }
+                .map_err(|e| format!("enumerate Vulkan instance extensions: {e:?}"))
+        };
         if let Some(platform) = platform {
             extensions.extend(platform.extensions().map(CStr::as_ptr));
-            // SAFETY: This loader query owns the returned extension names until the check ends.
-            let available = unsafe { entry.enumerate_instance_extension_properties(None) }
-                .map_err(|e| format!("enumerate Vulkan surface extensions: {e:?}"))?;
+            let available = instance_extensions()?;
             let has = |name: &CStr| {
                 available
                     .iter()
@@ -180,12 +183,14 @@ impl Instance {
         }
         #[cfg(feature = "runtime-creation")]
         if let Some(provider) = provider {
+            debug_assert!(
+                platform.is_none(),
+                "runtime creation uses an offscreen queue"
+            );
             let requested = provider.instance_extensions();
             if !requested.is_empty() {
-                // SAFETY: The loader and enabled extension names are live through creation.
-                let available = unsafe { entry.enumerate_instance_extension_properties(None) }
-                    .map_err(|e| format!("enumerate Vulkan instance extensions: {e:?}"))?;
-                for &name in requested {
+                let available = instance_extensions()?;
+                for (index, &name) in requested.iter().enumerate() {
                     if !available
                         .iter()
                         .any(|e| e.extension_name_as_c_str() == Ok(name))
@@ -194,10 +199,8 @@ impl Instance {
                             "runtime requires unavailable Vulkan extension {name:?}"
                         ));
                     }
-                    // SAFETY: All names in the list come from static Vulkan names or the live provider.
-                    if !extensions
-                        .iter()
-                        .any(|&p| unsafe { CStr::from_ptr(p) } == name)
+                    if !(validation && name == ext::debug_utils::NAME)
+                        && !requested[..index].contains(&name)
                     {
                         extensions.push(name.as_ptr());
                     }

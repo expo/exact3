@@ -1631,7 +1631,7 @@ grow = [
     [5, "Reconcile LLP 1232.001/1232.002 with LLP 1226.001/1226.002 Vulkan present drawer and zero_compressed_image plus MetalStageSlots workgroup_size in quads manifest."],
     [99, "LLP 1187.003 D1: optional runtime creation hooks with mandatory Vulkan adapter selection."],
     [153, "LLP 1187.003 D2: draw shared textures into borrowed color attachments and retire views on completion."],
-    [102, "Select runtime creation and borrowed presentation independently, validate runtime extensions, and allow fence-based completion (LLP 1187.003)."],
+    [109, "Select runtime creation and borrowed presentation independently, validate runtime extensions, and allow fence-based completion (LLP 1187.003)."],
 ]
 
 [[piece]]

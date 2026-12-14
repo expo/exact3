@@ -45,12 +45,23 @@ fn source() -> Frame {
 #[test]
 #[ignore = "requires a Vulkan driver"]
 fn presents_into_borrowed_srgb_and_retires_views() {
-    let mut device = if std::env::var_os("EXACT_VULKAN_VALIDATION").is_some() {
+    let device = if std::env::var_os("EXACT_VULKAN_VALIDATION").is_some() {
         VulkanDevice::with_validation(Capabilities::default())
     } else {
         VulkanDevice::new(Capabilities::default())
     }
     .unwrap();
+    check_pixels_and_retirement(device);
+}
+
+#[cfg(feature = "runtime-creation")]
+#[test]
+#[ignore = "requires a Vulkan driver"]
+fn presents_on_the_runtime_selected_queue_with_fences() {
+    check_pixels_and_retirement(crate::ffi::provider::tests::device_with_fences());
+}
+
+fn check_pixels_and_retirement(mut device: VulkanDevice) {
     let cx = device.cx.clone();
     let format = vk::Format::R8G8B8A8_SRGB;
     let size = Size {

@@ -27,6 +27,14 @@ pub(super) struct Adapter {
     reported: (vk::PhysicalDeviceFeatures, vk::Bool32),
 }
 
+impl Instance {
+    pub(super) fn physical_devices(&self) -> std::result::Result<Vec<vk::PhysicalDevice>, String> {
+        // SAFETY: The instance is live during adapter enumeration.
+        unsafe { self.raw.enumerate_physical_devices() }
+            .map_err(|e| format!("enumerate Vulkan adapters: {e:?}"))
+    }
+}
+
 impl Adapter {
     /// Ranks only the adapters that grant every requested capability, so a preferred adapter
     /// lacking one does not hide another that has it.
@@ -35,10 +43,7 @@ impl Adapter {
         timeline: bool,
         requested: Capabilities,
     ) -> std::result::Result<Self, String> {
-        // SAFETY: The instance is live during adapter enumeration.
-        let physicals = unsafe { instance.raw.enumerate_physical_devices() }
-            .map_err(|e| format!("enumerate Vulkan adapters: {e:?}"))?;
-        let candidates = physicals.into_iter().map(|physical| {
+        let candidates = instance.physical_devices()?.into_iter().map(|physical| {
             // SAFETY: The adapter belongs to this live instance.
             let kind = unsafe { instance.raw.get_physical_device_properties(physical) }.device_type;
             let probed = Self::probe::<M>(instance, physical, timeline);

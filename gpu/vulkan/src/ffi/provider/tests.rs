@@ -70,7 +70,18 @@ unsafe impl VulkanProvider for Runtime {
 }
 
 fn open(runtime: &Runtime) -> Result<(VulkanDevice, VulkanBinding), String> {
-    VulkanDevice::with_provider(Capabilities::default(), false, runtime)
+    let validation = std::env::var_os("EXACT_VULKAN_VALIDATION").is_some();
+    VulkanDevice::with_provider(Capabilities::default(), validation, runtime)
+}
+
+#[cfg(feature = "borrowed-presentation")]
+pub(in crate::ffi) fn device_with_fences() -> VulkanDevice {
+    open(&Runtime {
+        fences: true,
+        ..Default::default()
+    })
+    .unwrap()
+    .0
 }
 
 #[test]
