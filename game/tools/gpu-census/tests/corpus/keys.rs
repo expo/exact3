@@ -42,7 +42,9 @@ pub fn read_selections(bytes: &[u8]) -> Result<Vec<Option<Selection>>, String> {
                 let length = word(take(4)?) as usize;
                 let name = String::from_utf8(take(length)?.to_vec()).map_err(|e| e.to_string())?;
                 let n = word(take(4)?) as usize;
-                let words = take(n * 4)?.chunks_exact(4).map(word).collect();
+                let len = n.checked_mul(4).ok_or("a truncated selections record")?;
+                let (words, _) = take(len)?.as_chunks::<4>();
+                let words = words.iter().copied().map(u32::from_le_bytes).collect();
                 out.push(Some(Selection { name, words }));
             }
             tag => return Err(format!("a selection tagged {tag}")),
