@@ -28,13 +28,11 @@ final class MacTabStrip: NSSegmentedControl {
     for id in groups {
       guard let group = host.views[id] as? SceneBoxView else { continue }
       let existing = inGroup(group)
-      guard let (tabs, selection) = tabs(in: group, host, snapshot) else {
+      let hidden = snapshot.isAccessibilityHidden(id)
+      guard let (tabs, selection) = tabs(in: group, host, snapshot, hidden) else {
         if let existing {
-          for button in existing.buttons where button.superview === group {
-            button.isHidden = false
-          }
-          group.axHidden = snapshot.isAccessibilityHidden(id)
-          existing.removeFromSuperview()
+          group.axHidden = hidden
+          existing.restoreButtons(in: group)
           host.keyViewLoopDirty = true
         }
         continue
@@ -50,12 +48,25 @@ final class MacTabStrip: NSSegmentedControl {
       }
       group.axHidden = true
       let enabled = strip.isEnabled
-      strip.configure(group, tabs, selection)
+      strip.configure(group, tabs, selection, hidden)
       if enabled != strip.isEnabled { host.keyViewLoopDirty = true }
     }
   }
 
-  private static func tabs(in group: SceneBoxView, _ host: SessionView, _ snapshot: Snapshot)
+  private func restoreButtons(in group: SceneBoxView) {
+    let restored = buttons.filter { $0.superview === group }
+    for button in restored { button.isHidden = false }
+    if let window, window.firstResponder === self {
+      let eligible = restored.filter { $0.acceptsFirstResponder && !$0.isHiddenOrHasHiddenAncestor }
+      let target = eligible.first { $0.isAccessibilitySelected() } ?? eligible.first
+      window.makeFirstResponder(target)
+    }
+    removeFromSuperview()
+  }
+
+  private static func tabs(
+    in group: SceneBoxView, _ host: SessionView, _ snapshot: Snapshot, _ hidden: Bool
+  )
     -> ([SceneControlView], Int)?
   {
     let id = group.nodeId
@@ -73,7 +84,7 @@ final class MacTabStrip: NSSegmentedControl {
       guard let button = host.views[child] as? SceneControlView, button.superview === group,
         button.isPressable, !button.hasAuthoredPaint, !button.pointerEventsNone,
         !button.listensKey, !button.listensHover, snapshot.role(child) == itemRole,
-        !snapshot.isAccessibilityHidden(child),
+        button.axHidden == hidden,
         button.frame.width > 0, button.frame.height > 0,
         let node = snapshot.node(child), node.kind == SceneKind.button.rawValue,
         let authored: ExactSceneAuthored = snapshot.row(child, .authored)
@@ -98,13 +109,21 @@ final class MacTabStrip: NSSegmentedControl {
     return selected.map { (tabs, $0) }
   }
 
-  private func configure(_ group: SceneBoxView, _ tabs: [SceneControlView], _ selected: Int) {
+  private func configure(
+    _ group: SceneBoxView, _ tabs: [SceneControlView], _ selected: Int, _ hidden: Bool
+  ) {
     selection = selected
     if !buttons.elementsEqual(tabs, by: ===) {
       for old in buttons where old.superview === group { old.isHidden = false }
     }
     buttons = tabs
     if segmentCount != tabs.count { segmentCount = tabs.count }
+    // AppKit exposes the cell as the group in the window's accessibility tree.
+    if let cell, cell.isAccessibilityElement() == hidden {
+      cell.setAccessibilityElement(!hidden)
+    }
+    cell?.setAccessibilityLabel(group.axLabel)
+    cell?.setAccessibilityIdentifier(group.axIdentifier)
     setAccessibilityLabel(group.axLabel)
     setAccessibilityIdentifier(group.axIdentifier)
     let row = tabs.first!.frame.union(tabs.last!.frame)
@@ -112,7 +131,6 @@ final class MacTabStrip: NSSegmentedControl {
     let width = min(row.width, max(0, group.bounds.maxX - row.minX))
     let scale = width / row.width
     for (i, button) in tabs.enumerated() {
-      button.isHidden = true
       if label(forSegment: i) != button.axLabel { setLabel(button.axLabel, forSegment: i) }
       if toolTip(forSegment: i) != button.toolTip {
         setToolTip(button.toolTip, forSegment: i)
@@ -124,6 +142,17 @@ final class MacTabStrip: NSSegmentedControl {
     if selectedSegment != selection { selectedSegment = selection }
     let height = min(row.height, intrinsicContentSize.height)
     frame = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)
+    // AppKit clears the responder when its view is hidden or removed.
+    if isEnabled, let window, let focused = window.firstResponder as? SceneControlView,
+      tabs.contains(where: { $0 === focused })
+    {
+      window.makeFirstResponder(self)
+    }
+    for button in tabs where !button.isHidden { button.isHidden = true }
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    cell?.isAccessibilityElement() == false ? [] : super.accessibilityChildren()
   }
 
   override var acceptsFirstResponder: Bool { isEnabled }

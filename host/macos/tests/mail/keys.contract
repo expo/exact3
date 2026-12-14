@@ -2,6 +2,7 @@ component App:
   state rows = range(80)
   state reversed = false
   state paused = false
+  state recent = true
   state shown = false
   state log = ""
   state filtering = false
@@ -37,6 +38,8 @@ component App:
         filtering = false
   action flip:
     reversed = !reversed
+  action choose:
+    recent = !recent
   action pause:
     paused = !paused
   action show:
@@ -82,6 +85,12 @@ component App:
                   text "Search"
                 button press=flip keydown=own testId="own":
                   text "Details"
+      column aria-hidden=paused:
+        row role="radiogroup" aria-label="Period" testId="period" width=200 height=32:
+          button role="radio" aria-checked=recent width=100 height=32 press=choose testId="today":
+            text "Today"
+          button role="radio" aria-checked=(!recent) width=100 height=32 press=choose testId="week":
+            text "Week"
       row aria-hidden=paused height=32:
         input(value="Text", aria-label="Name", width=100, height=26, testId="detail-field")
         input(type="checkbox", checked=false, aria-label="Read", width=22, height=22, testId="mark")

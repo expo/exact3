@@ -94,7 +94,37 @@ extension ExactMacAppDelegate {
         }
       }
     }
+    guard let period = find("period"), let group = host.views[period],
+      let strip = MacTabStrip.inGroup(group)
+    else { fatalError("missing native Period strip") }
+    func checkStrip(_ exposed: Bool) {
+      guard MacTabStrip.inGroup(group) === strip, !strip.isHiddenOrHasHiddenAncestor,
+        strip.isEnabled, strip.acceptsFirstResponder, host.views[find("today")!]?.isHidden == true,
+        host.views[find("week")!]?.isHidden == true
+      else { fatalError("hiding Period from accessibility changed its presentation") }
+      let elements = host.accessibilityChildren() ?? []
+      let matches = elements.filter {
+        ($0 as AnyObject) === strip || ($0 as AnyObject) === strip.cell
+      }
+      guard matches.count == (exposed ? 1 : 0) else {
+        fatalError("Period accessibility exposure expected \(exposed) but found \(matches.count)")
+      }
+      if exposed {
+        guard let element = matches.first as? NSAccessibilityProtocol,
+          element.accessibilityLabel() == "Period", element.accessibilityIdentifier() == "period",
+          element.accessibilityChildren()?.compactMap({
+            ($0 as? NSAccessibilityProtocol)?.accessibilityLabel()
+          }) == ["Today", "Week"]
+        else { fatalError("missing accessible Period name, identifier or choices") }
+      } else {
+        guard group.accessibilityChildren()?.isEmpty != false,
+          strip.accessibilityChildren()?.isEmpty != false,
+          strip.accessibilityChildrenInNavigationOrder()?.isEmpty != false
+        else { fatalError("exposed hidden Period choices") }
+      }
+    }
     func checkElements(_ exposed: Bool) {
+      checkStrip(exposed)
       checkScrolls(exposed, "Search results")
       let elements = host.accessibilityChildren() ?? []
       for name in [
@@ -140,8 +170,18 @@ extension ExactMacAppDelegate {
     }
     checkElements(true)
     checkMessages(0)
+    precondition(window.makeFirstResponder(strip))
     press("pause", "enabled", "Resume")
     checkElements(false)
+    guard window.firstResponder === strip else { fatalError("hiding Period moved keyboard focus") }
+    let arrow = "\u{f703}"
+    window.sendEvent(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: arrow, charactersIgnoringModifiers: arrow, isARepeat: false,
+        keyCode: 124)!)
+    until("Week") { strip.selectedSegment == 1 && host.activeFocusedMacNodeId() == find("week") }
     precondition(
       scriptAppScroll(host, messages, list.mainAxis().maximum)
         && scriptAppScrollSettle(host, messages))
@@ -149,6 +189,7 @@ extension ExactMacAppDelegate {
     checkElements(false)
     press("pause", "enabled", "Pause")
     checkElements(true)
+    precondition(strip.selectedSegment == 1)
     checkMessages(79)
     send("S")
     press("show", "palette", "Close")

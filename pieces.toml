@@ -2720,6 +2720,7 @@ grow = [
   [24, "Use disjoint Mac list rows for pointer hits and clear hover on window changes (LLP 1252 D3 and section 11)."],
   [-45, "Share one Mac wheel routing decision through drag and momentum and remove repeated parent walks (LLP 1252 D3)."],
   [41, "Expose named Mac scroll areas and hide their native children with the enclosing subtree (LLP 1252 D3)."],
+  [29, "Keep Mac segment focus across layout changes and expose the named group through its AppKit cell (LLP 1258.001 D1)."],
   [3, "Clear Mac row appearance and accessibility once and preserve default visibility during recycling (LLP 1252 D3)."],
   [129, "Lift the current AppKit link at the original window hit and retain the offer across navigation (LLP 1263.003 D1, LLP 1252 D3)."],
   [23, "Drive link drag actions from the AppKit tracking session (LLP 1263.003 D1)."],
