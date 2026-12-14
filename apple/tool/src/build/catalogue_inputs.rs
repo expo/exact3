@@ -1,7 +1,9 @@
 use super::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{cell::RefCell, collections::BTreeSet, ffi::OsStr, io, os::unix::fs::MetadataExt};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::{cell::RefCell, collections::BTreeSet, ffi::OsStr, io};
 
 type Hash = [u8; 32];
 const MANIFESTS: &str = ":(glob)**/Cargo.toml";
@@ -218,7 +220,7 @@ pub(super) struct Snapshot {
 }
 
 #[derive(PartialEq, Eq)]
-struct FileState {
+pub(super) struct FileState {
     identity: (u64, u64),
     changed: (i64, i64),
     modified: (i64, i64),
@@ -257,6 +259,7 @@ fn recent_digest(
     Ok(Some(hash.finalize().into()))
 }
 
+#[cfg(unix)]
 fn file_state(path: &Path, _before: Option<&FileState>) -> io::Result<Option<FileState>> {
     let metadata = fs::symlink_metadata(path).and_then(|entry| {
         let target = entry.is_symlink().then(|| fs::metadata(path)).transpose()?;

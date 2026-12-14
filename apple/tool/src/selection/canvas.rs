@@ -71,7 +71,7 @@ pub(super) fn stage_drawing_worker(
     target: &std::path::Path,
 ) -> Result<std::path::PathBuf> {
     use sha2::{Digest, Sha256};
-    use std::{fs, os::unix::fs::symlink};
+    use std::fs;
 
     let app = app.canonicalize().map_err(|error| error.to_string())?;
     let data = app
@@ -86,7 +86,7 @@ pub(super) fn stage_drawing_worker(
     let worker = target.join("canvas-workers").join(format!("{key:x}"));
     fs::create_dir_all(&worker).map_err(|error| error.to_string())?;
     let linked_data = worker.join("data");
-    if let Err(error) = symlink(&data, &linked_data) {
+    if let Err(error) = crate::symlink_dir(&data, &linked_data) {
         if error.kind() != std::io::ErrorKind::AlreadyExists
             || fs::read_link(&linked_data).as_ref().ok() != Some(&data)
         {

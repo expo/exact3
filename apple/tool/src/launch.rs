@@ -422,11 +422,14 @@ impl Command {
 
 /// The host's load averages over 1, 5 and 15 minutes.
 fn load() -> Result<[f64; 3]> {
-    let mut load = [0.; 3];
-    if unsafe { libc::getloadavg(load.as_mut_ptr(), 3) } != 3 {
-        return Err("the host reports no load average".into());
+    #[cfg(unix)]
+    {
+        let mut load = [0.; 3];
+        if unsafe { libc::getloadavg(load.as_mut_ptr(), 3) } == 3 {
+            return Ok(load);
+        }
     }
-    Ok(load)
+    Err("the host reports no load average".into())
 }
 
 /// A reading's lines, which a person reads.

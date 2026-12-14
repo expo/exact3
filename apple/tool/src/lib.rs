@@ -15,6 +15,10 @@ pub use failure::{Failure, Result};
 use exact_diag::ids;
 use exact_op::{Artifact, Envelope, Outcome, Receipt, Request};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::symlink as symlink_dir;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_dir;
 use std::{
     ffi::OsStr,
     fs,
