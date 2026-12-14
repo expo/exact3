@@ -952,7 +952,7 @@ impl<'a> Lowerer<'a> {
         called_comps: &'a [Component],
         defs: &BTreeMap<(String, ContextKey), ()>,
         site_contexts: &BTreeMap<(String, Span), ContextKey>,
-        instances: &[contract_syntax::inline::Instance],
+        body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         self.components.site_contexts = site_contexts.clone();
@@ -962,6 +962,7 @@ impl<'a> Lowerer<'a> {
             .skip(1)
             .map(|(ci, c)| (c.name.as_str(), (ci, c)))
             .collect();
+        let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
             let Some(&(ci, c)) = comp_by_name.get(name.as_str()) else {
                 continue;
@@ -971,13 +972,13 @@ impl<'a> Lowerer<'a> {
                 .b
                 .region(RegionKind::When, None, None, 0, unit, unit, 2)
                 .1[0];
-            let instance = instances
-                .iter()
-                .position(|i| i.component == c.name)
-                .unwrap_or(0) as u32;
-            if let Some(sites) = &mut self.sites {
-                sites.region(0, c.span, Some(instance));
-            }
+            let instance = self.sites.as_mut().map_or(0, |sites| {
+                let root = *roots.entry(name).or_insert_with(|| {
+                    sites.shared_body(c, body_instances.get(name).map(Vec::as_slice))
+                });
+                sites.region(0, c.span, Some(root));
+                root
+            });
             let start = self.b.plan().derives.len() as u32;
             let (read, derives) = component_reads(c);
             let mut props = Vec::with_capacity(c.props.len());

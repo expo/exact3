@@ -4,7 +4,7 @@
 //! a `class=` style, or from the tag itself. [`lower_all`](crate::lower_all)
 //! returns it beside the plan; the plan's bytes never carry any of it.
 
-use contract_syntax::{Expanded, Instance, Span};
+use contract_syntax::{Component, Expanded, Instance, Node, Span};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
 
@@ -74,7 +74,7 @@ pub struct Sites {
     pub arm_program: Vec<u8>,
     /// Last authored tokens keyed by diagnostic declaration spans.
     pub extents: std::collections::BTreeMap<Span, Span>,
-    /// Every component instantiation, the root first (`Expanded::instances`).
+    /// The expanded app followed by each shared body, whose root has no caller.
     pub instances: Vec<Instance>,
     /// The authored extent of each compiled use, in plan use order.
     pub component_uses: Vec<(Span, Span)>,
@@ -261,6 +261,37 @@ impl Sites {
                 }
             }
         }
+    }
+
+    /// Append the body's local instance tree once. A shared declaration has no single outer call.
+    pub(crate) fn shared_body(&mut self, body: &Component, instances: Option<&[Instance]>) -> u32 {
+        let base = self.instances.len() as u32;
+        if let Some(instances) = instances {
+            self.instances
+                .extend(instances.iter().cloned().map(|mut instance| {
+                    instance.parent = instance.parent.map(|parent| base + parent);
+                    instance
+                }));
+        } else {
+            self.instances.push(Instance {
+                component: body.name.clone(),
+                parent: None,
+                span: None,
+            });
+            let capture = self.capture_uses;
+            self.instances
+                .extend(Node::walk(&body.view).filter_map(|node| {
+                    let Node::Use { name, span, .. } = node else {
+                        return None;
+                    };
+                    Some(Instance {
+                        component: name.clone(),
+                        parent: Some(base),
+                        span: capture.then_some(*span),
+                    })
+                }));
+        }
+        base
     }
 
     /// Whether this compile captures development caller locations.

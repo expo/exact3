@@ -677,13 +677,11 @@ impl SourceMap {
         }
     }
 
-    /// What each component costs the plan: every use is
-    /// inlined, so a component's plan nodes are its instances' nodes,
-    /// including those of the components it uses. `(component, instances,
-    /// nodes)`, most nodes first; the root is left out.
+    /// Authored uses and plan nodes by component, most nodes first. Inlined children
+    /// contribute nodes to their enclosing component. A shared body counts once.
     pub fn component_costs(&self) -> Vec<(String, usize, usize)> {
         let mut costs: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
-        for inst in self.sites.instances.iter().skip(1) {
+        for inst in self.sites.instances.iter().filter(|i| i.parent.is_some()) {
             costs.entry(inst.component.as_str()).or_default().0 += 1;
         }
         for node in &self.sites.nodes {
@@ -772,7 +770,6 @@ impl SourceMap {
             while let Some((parent, span)) = self.sites.instances[instance]
                 .parent
                 .zip(self.sites.instances[instance].span)
-                .filter(|_| node.component_def.is_none())
             {
                 if !first {
                     out.push(b',');

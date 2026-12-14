@@ -1400,7 +1400,7 @@ impl Lowerer<'_> {
             debug_assert_eq!(sites.nodes.len(), id.0 as usize);
             let mut site = sites::node_site(
                 *span,
-                self.components.active_instance.unwrap_or(*instance),
+                self.components.active_instance.unwrap_or(0) + *instance,
                 parent.map(|p| p.0).or(self.site_parent),
                 button,
                 &bindings,
