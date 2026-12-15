@@ -839,6 +839,9 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
+        if self.appearance && !self.colour_scopes {
+            out.push_str("extension SceneBox { @inline(__always) func refreshScopedPaint(after _: UITraitCollection?) {} }\n");
+        }
         if self.test_identifiers {
             let publisher = if self.scene_content {
                 "view is SceneContent"

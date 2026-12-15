@@ -1119,6 +1119,7 @@ grow = [
   [206, "Resolve local Mac store libraries and link their Cargo inputs into the Apple archive. LLP 1252 D1."],
   [31, "Resolve moved UIKit lists without requiring controller reports. LLP 1245.000 S3."],
   [11, "Repaint a retained UIKit card when it finishes inheriting a sheet's appearance."],
+  [3, "Select the retained box repaint hook with UIKit colour scopes (LLP 1258.003)."],
 ]
 
 [[piece]]
