@@ -157,6 +157,15 @@ pub(super) fn foreground_text(plan: &Plan, id: NodesId) -> bool {
                         | S::LineHeight
                         | S::LetterSpacing
                         | S::Opacity
+                        | S::Rotate
+                        | S::RotateAxis
+                        | S::Scale
+                        | S::Translate
+                        | S::TranslatePercent
+                        | S::TranslateZ
+                        | S::TransformOrigin
+                        | S::Transition
+                        | S::LayoutTransition
                         | S::Width
                         | S::Height
                         | S::MaxWidth
