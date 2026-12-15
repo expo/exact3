@@ -409,6 +409,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         refused_axis: Option<AxisGap>,
         themed_display: bool,
         block_choice: Option<bool>,
+        check_press_target: bool,
     }
     let mut bindings = Vec::with_capacity(p.bindings.len());
     let block_guard = if SELECT & BOUND_STYLE != 0 {
@@ -533,6 +534,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 refused_axis,
                 themed_display: false,
                 block_choice: None,
+                check_press_target: false,
             });
             continue;
         }
@@ -540,7 +542,10 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let mut computed_style = false;
         let mut themed_display = false;
         let mut block_choice = None;
-        if let Some(rule) = rule {
+        let mut check_press_target = false;
+        if host != AdmissionHost::UIKit && key == "style.press_haptic" {
+            check_press_target = crate::active_press_cue(p, &b);
+        } else if let Some(rule) = rule {
             match scan.literal(p.code(b.expr)) {
                 Ok(value) => {
                     constant = translate::binding::<SELECT>(p, &b, rule, value, links);
@@ -757,6 +762,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
             refused_axis,
             themed_display,
             block_choice,
+            check_press_target,
         });
     }
     if missing_typography {
@@ -1082,6 +1088,13 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         for id in n.bindings.iter() {
             let b = p.binding(id);
             let location = AdmissionSite::NodeBinding(exact_plan::NodesId(i as u32), id);
+            if bindings[id.0 as usize].check_press_target
+                && (name != Some("Text") || crate::has_press_action(p, &n))
+            {
+                let key = "value.style.press_haptic";
+                site(location, key);
+                mapped(key.into(), 1);
+            }
             if name != Some("View")
                 && b.kind == BindingKind::Style
                 && b.id == exact_schema::StyleId::BackgroundImage as u16

@@ -413,6 +413,56 @@ fn tool_table_refusals_locate_the_tool_names_even_when_they_share_an_action() {
 }
 
 #[test]
+fn a_disabled_press_cue_needs_no_presenter() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle" -exact-press-haptic=(on ? "none" : "none")
+      text (on ? "On" : "Off") testId="status" -exact-press-haptic="impact-light"
+"#;
+    let entry = dir.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    std::fs::write(
+        dir.path().join("app.test.contract"),
+        "test \"toggle\":\n  tap \"toggle\"\n  expect text \"status\" == \"On\"\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(dir.path())
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code().unwrap(), report)
+    };
+    for host in ["--strict", "android", "macos", "ios"] {
+        let (code, report) = run(&["check", host]);
+        assert_eq!(code, 0, "{report}");
+    }
+    let (code, report) = run(&["test"]);
+    assert_eq!(code, 0, "{report}");
+    let active = source.replace(r#"? "none""#, r#"? "selection""#)
+        + r#"      text "Open diary" href="/" -exact-press-haptic="selection"
+"#;
+    std::fs::write(entry, active).unwrap();
+    for host in ["--strict", "android", "macos"] {
+        let (code, report) = run(&["check", host]);
+        assert_eq!(code, 1, "{report}");
+        let finding = &report["findings"][0];
+        assert_eq!(finding["actual"], "value.style.press_haptic", "{report}");
+        assert_eq!(finding["range"]["line"], 7);
+        assert_eq!(finding["related"].as_array().unwrap().len(), 1);
+        assert_eq!(finding["related"][0]["range"]["line"], 9);
+    }
+}
+
+#[test]
 fn host_fact_refusals_locate_only_the_incompatible_resources() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"type Valid = { locale: string }

@@ -17,10 +17,10 @@ impl crate::Links {
         {
             return false;
         }
-        // Lowering uses the same declarations. Controls cannot fill a missing alternative.
+        // These findings require a style lowering or a host feedback presenter.
         if matches!(
             key,
-            "regions.style-binding.computed" | "style.value-unlinked"
+            "regions.style-binding.computed" | "style.value-unlinked" | "value.style.press_haptic"
         ) {
             return false;
         }

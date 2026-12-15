@@ -24,8 +24,9 @@ pub use code::{
 };
 mod code;
 pub use code::{
-    binding_closed_values, binding_literal_value, closed_string_words, closed_values, closed_words,
-    display_toggles, literal_numbers, optional_displays,
+    active_press_cue, binding_closed_values, binding_literal_value, closed_string_words,
+    closed_values, closed_words, display_toggles, has_press_action, literal_numbers,
+    optional_displays,
 };
 mod computed;
 pub mod paint;
@@ -238,7 +239,7 @@ impl Links {
         move |key| {
             support::lookup_for(key, uikit, host)
                 .filter(|rule| {
-                    (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if matches!(exact_schema::StyleId::from_bit(u32::from(*id)), Some(exact_schema::StyleId::PressHaptic | exact_schema::StyleId::Filter))))
+                    (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
                         && (appkit || uikit || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })

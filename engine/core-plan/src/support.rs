@@ -100,6 +100,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
+        "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),
         "style.transition" if !uikit && !appkit => Some(Metadata),
         "style.layout_transition"
             if !uikit && !appkit && host != crate::AdmissionHost::AndroidCanvas =>

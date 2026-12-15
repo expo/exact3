@@ -871,6 +871,26 @@ pub fn binding_closed_values(
     domain::values::<0>(p, b, true, true, add)
 }
 
+/// An authored press action or link can turn a label into a press target.
+pub fn has_press_action(plan: &exact_plan::Plan, node: &exact_plan::NodesRow) -> bool {
+    node.handlers
+        .iter()
+        .any(|id| plan.handler(id).event == exact_plan::EventKind::Press)
+        || node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
+            b.kind == exact_plan::BindingKind::Prop && b.id == crate::vocab::PropId::Href as u16
+        })
+}
+
+/// A host needs a press cue if any reachable value can request feedback.
+pub fn active_press_cue(plan: &exact_plan::Plan, binding: &exact_plan::BindingsRow) -> bool {
+    binding.kind == exact_plan::BindingKind::Style
+        && binding.id == crate::vocab::StyleId::PressHaptic as u16
+        && binding_closed_values(plan, binding, |value| {
+            (value.as_str() == Some("none")).then_some(())
+        })
+        .is_none()
+}
+
 /// Visits the known strings and returns whether they exhaust the possible words.
 pub fn closed_words(
     p: &exact_plan::Plan,

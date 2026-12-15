@@ -308,12 +308,14 @@ mod tests {
     #[test]
     fn press_feedback_sources_follow_the_controls_that_can_play_them() {
         for (node, cue, active) in [
-            ("button", "selection", true),
-            ("button", "none", false),
-            ("text", "impact-light", false),
+            ("button", r#""selection""#, true),
+            ("button", r#""none""#, false),
+            ("button", r#"(on ? "none" : "none")"#, false),
+            ("button", r#"(on ? "selection" : "none")"#, true),
+            ("text", r#""impact-light""#, false),
         ] {
             let plan = contract::compile(&format!(
-                "component App:\n  view:\n    {node} \"Choose\" -exact-press-haptic=\"{cue}\"\n"
+                "component App:\n  state on = false\n  action toggle:\n    on = !on\n  view:\n    {node} \"Choose\" -exact-press-haptic={cue}\n"
             ))
             .unwrap();
             if node == "button" {

@@ -513,7 +513,10 @@ component App:
                 assert!(expected.remove("style.layout_transition"));
                 assert!(lookup("style.layout_transition").is_none());
             }
-            assert!(expected.remove("style.press_haptic"));
+            assert!(matches!(
+                lookup("style.press_haptic"),
+                Some(Lower::Metadata)
+            ));
             assert!(expected.remove("style.filter"));
         }
         if host != AdmissionHost::AppKit {

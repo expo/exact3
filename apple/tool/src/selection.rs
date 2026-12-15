@@ -1120,28 +1120,18 @@ pub fn snap(plan: &exact_plan::Plan) -> bool {
 }
 pub(crate) fn press_haptics(plan: &exact_plan::Plan) -> bool {
     plan.nodes.iter().any(|node| {
-        let binds = |id| plan.binding(id);
-        node.bindings.iter().map(binds).any(|b| {
-            b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_schema::StyleId::PressHaptic as u16
-                && literal_string(plan, b.expr) != Some("none")
-        }) && (matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::TextInput | NodeType::Pressable)
-        ) || (node.node_type == NodeType::Control as u8
-            && matches!(
-                control_kind(plan, &node),
-                Some(exact_schema::ControlKind::Button | exact_schema::ControlKind::Select)
-            ))
-            || node
-                .handlers
-                .iter()
-                .any(|id| plan.handler(id).event == exact_plan::EventKind::Press)
-            || node
-                .bindings
-                .iter()
-                .map(binds)
-                .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::Href as u16))
+        node.bindings
+            .iter()
+            .any(|id| exact_core_plan::active_press_cue(plan, &plan.binding(id)))
+            && (matches!(
+                NodeType::from_wire(node.node_type),
+                Some(NodeType::TextInput | NodeType::Pressable)
+            ) || (node.node_type == NodeType::Control as u8
+                && matches!(
+                    control_kind(plan, &node),
+                    Some(exact_schema::ControlKind::Button | exact_schema::ControlKind::Select)
+                ))
+                || exact_core_plan::has_press_action(plan, &node))
     })
 }
 pub fn visual_effects(plan: &exact_plan::Plan) -> bool {
