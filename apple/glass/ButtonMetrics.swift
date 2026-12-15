@@ -105,8 +105,10 @@ final class ButtonSnapshot {
         guard let label = button.titleLabel, label.bounds.height > 0 else { return nil }
         let first = label.convert(CGPoint.zero, to: button).y + font.ascender
         guard size.height.isFinite, first.isFinite, first > 0 else { return nil }
+        // Both bounds are pixel-aligned. Keep their difference on the same
+        // grid so a later width offer cannot round a floating-point residue up.
         captions[Data(title.utf8)] = Caption(
-          horizontal: size.width - label.bounds.width,
+          horizontal: ((size.width - label.bounds.width) * scale).rounded() / scale,
           vertical: size.height - label.bounds.height, baseline: first)
       }
       return captions
@@ -182,8 +184,9 @@ final class ButtonSnapshot {
       // The paragraph engine accounts for trailing whitespace in visual
       // order and applies last-line push-out before measuring the widest line.
       let contentWidth = CGFloat(width) / 64 - extra
-      // UIKit measures the natural title when the face leaves it no width.
-      let limit = contentWidth > 0 ? contentWidth : CGFloat.greatestFiniteMagnitude
+      // UIKit fits the label to a whole number of pixels. When its chrome
+      // consumes the offer, it measures the natural title.
+      let limit = contentWidth > 0 ? snap(contentWidth) : CGFloat.greatestFiniteMagnitude
       let bounds = string.boundingRect(
         with: CGSize(width: limit, height: .greatestFiniteMagnitude),
         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
