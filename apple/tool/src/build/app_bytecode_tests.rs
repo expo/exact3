@@ -40,10 +40,8 @@ fn packages_the_authored_import_and_never_rescues_a_failed_edit() {
         .unwrap();
         let installed = fs::read(product.path().join("app.ibc")).unwrap();
         let assets: std::collections::BTreeMap<String, exact_delivery::Blob> =
-            serde_json::from_slice(
-                &fs::read(product.path().join("delivery-assets.json")).unwrap(),
-            )
-            .unwrap();
+            serde_json::from_slice(&fs::read(product.path().join("delivery-assets.json")).unwrap())
+                .unwrap();
         use sha2::{Digest, Sha256};
         assert_eq!(
             assets["app.ibc"].sha256,
