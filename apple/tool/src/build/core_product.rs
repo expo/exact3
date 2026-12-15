@@ -842,12 +842,12 @@ fn dynamic_recipe(
         "--cfg",
         "exact_bar_menus",
         "--cfg",
-        "exact_file_input",
         "exact_date_input",
         "--cfg",
         "exact_bound_path",
     ];
     if !extra_cfgs.contains(&"exact_host_appkit") {
+        flags.extend(["--cfg", "exact_file_input"]);
         flags.extend(["--cfg", "exact_select_control"]);
     }
     catalogue_flags(&mut flags, catalogue, catalogue.ends_with("-images"));

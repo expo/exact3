@@ -168,7 +168,7 @@ pub const DYNAMIC: Links = Links {
             })
         },
     )),
-    theme: Some(exact_core_plan::THEME),
+    theme: Some(development::dynamic_theme(exact_core_plan::THEME)),
     columns: Some(&exact_core_plan::TAB_COLUMNS),
     native: Some(const { &exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() }),
 };

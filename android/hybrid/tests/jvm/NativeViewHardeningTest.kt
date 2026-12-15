@@ -232,7 +232,7 @@ internal object NativeViewHardeningTest {
         host.applyTail(encodeExnvTail(true, listOf(Triple(2, "box", "{}"))), deltaWhole = true)
         s.nativeViewLayoutSeq++
         host.sync(failClosed = true)
-        val container = rootLayout.getChildAt(0) as ExactNativeContainer
+        val container = (rootLayout.getChildAt(0) as NativeViewport).container
         requireEquals(View.GONE, container.visibility, "fully covered native view inside 0.5-opacity parent hides")
         requireEquals(
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
@@ -303,6 +303,33 @@ internal object NativeViewHardeningTest {
         requireTrue(canvasView.invalidateCount > invBeforeHide) {
             "hiding one native view on resize while another stays visible must invalidate canvasView"
         }
+
+        // Android draws the focus outline from layout bounds, even when the reported
+        // accessibility node and the pixels have already been clipped.
+        val viewport = rootLayout.getChildAt(0) as FrameLayout
+        val child = viewport.getChildAt(0)
+        val ancestor = s.nodes.getValue(1)
+        ancestor.clipEnabled = true
+        ancestor.clipX = 8f
+        ancestor.clipY = 80f
+        ancestor.clipW = 40f
+        ancestor.clipH = 20f
+        s.nativeViewLayoutSeq++
+        host.sync()
+        fun frame(view: View): List<Int> = (view.layoutParams as FrameLayout.LayoutParams).run {
+            listOf(leftMargin, topMargin, width, height)
+        }
+        requireEquals(listOf(8, 80, 40, 20), frame(viewport), "focus outline follows the visible strip")
+        requireEquals(listOf(-8, -80, 100, 100), frame(child), "clip preserves the full widget")
+        requireTrue(host.hasVisibleNativeViewAt(16f, 90f) && !host.hasVisibleNativeViewAt(16f, 70f)) {
+            "only the visible strip receives input"
+        }
+        ancestor.clipEnabled = false
+        s.nativeViewLayoutSeq++
+        host.sync()
+        requireEquals(listOf(0, 0, 100, 100), frame(viewport), "removing the clip restores focus bounds")
+        requireEquals(listOf(0, 0, 100, 100), frame(child), "removing the clip restores the child origin")
+        requireTrue(child.parent === viewport && viewport.parent === rootLayout) { "clip changes retain the mount" }
 
         val invBeforeExclShift = canvasView.invalidateCount
         s.nodes[4]!!.x = 60f
@@ -602,7 +629,7 @@ internal object NativeViewHardeningTest {
         }
         opacity(0.5f)
         requireEquals(0, mounted.size, "refuse an unsupported initial placement before creation")
-        val container = root.getChildAt(0) as ExactNativeContainer
+        val container = (root.getChildAt(0) as NativeViewport).container
         opacity(1f)
         (container.getChildAt(0) as android.widget.Button).performClick()
         requireEquals(1, mounted.size, "retry mounts a fresh instance")

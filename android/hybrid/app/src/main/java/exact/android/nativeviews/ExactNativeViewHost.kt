@@ -726,13 +726,13 @@ internal class ExactNativeViewHost private constructor(
                     }
                     // Insert behind canvasView so Contract overlays paint and hit-test on top.
                     val canvasIndex = rootLayout.indexOfChild(canvasView).coerceAtLeast(0)
-                    rootLayout.addView(container, canvasIndex, FrameLayout.LayoutParams(1, 1))
+                    rootLayout.addView(binding.viewport, canvasIndex, FrameLayout.LayoutParams(1, 1))
                 } catch (t: Throwable) {
                     // Invalidate the callback nonce before detach so a detach listener cannot emit
                     // into the live session, and always destroy + discard events even if removeView throws.
                     binding.nonce += 1L
                     try {
-                        rootLayout.removeView(container)
+                        rootLayout.removeView(binding.viewport)
                     } catch (rt: Throwable) {
                         android.util.Log.w("Exact", formatNativeViewErrorLog(spec.tag, "removeView", rt))
                     } finally {
@@ -960,21 +960,12 @@ internal class ExactNativeViewHost private constructor(
         val topPx = (projection.topDp * density).roundToInt()
         val widthPx = (projection.widthDp * density).roundToInt().coerceAtLeast(1)
         val heightPx = (projection.heightDp * density).roundToInt().coerceAtLeast(1)
-        if (binding.leftPx != leftPx || binding.topPx != topPx || binding.widthPx != widthPx || binding.heightPx != heightPx) {
-            binding.leftPx = leftPx
-            binding.topPx = topPx
-            binding.widthPx = widthPx
-            binding.heightPx = heightPx
-            binding.container.syncedWidthPx = widthPx
-            binding.container.syncedHeightPx = heightPx
-            val lp = (binding.container.layoutParams as? FrameLayout.LayoutParams)
-                ?: FrameLayout.LayoutParams(widthPx, heightPx)
-            lp.leftMargin = leftPx
-            lp.topMargin = topPx
-            lp.width = widthPx
-            lp.height = heightPx
-            binding.container.layoutParams = lp
-        }
+        binding.leftPx = leftPx
+        binding.topPx = topPx
+        binding.widthPx = widthPx
+        binding.heightPx = heightPx
+        binding.container.syncedWidthPx = widthPx
+        binding.container.syncedHeightPx = heightPx
 
         val maxRadius = min(projection.widthDp, projection.heightDp) * 0.5f
         val rTL = node.radiusTL.coerceIn(0f, maxRadius) * density
@@ -1018,6 +1009,10 @@ internal class ExactNativeViewHost private constructor(
             }
         }
 
+        // A transformed widget pivots around its full, uncut box.
+        val viewportClip = if (projection.scale == 1f && projection.rotationDeg == 0f) binding.clipRect else null
+        binding.viewport.place(leftPx, topPx, widthPx, heightPx, viewportClip)
+
         val backdropPlan = resolveNativeBackdropPlan(
             scene = scene,
             nodeId = node.id,
@@ -1058,12 +1053,12 @@ internal class ExactNativeViewHost private constructor(
         }
         if (binding.scale != projection.scale) {
             binding.scale = projection.scale
-            binding.container.scaleX = projection.scale
-            binding.container.scaleY = projection.scale
+            binding.viewport.scaleX = projection.scale
+            binding.viewport.scaleY = projection.scale
         }
         if (binding.rotation != projection.rotationDeg) {
             binding.rotation = projection.rotationDeg
-            binding.container.rotation = projection.rotationDeg
+            binding.viewport.rotation = projection.rotationDeg
         }
         return punchExclChanged
     }
@@ -1327,8 +1322,8 @@ internal class ExactNativeViewHost private constructor(
         for (id in visibleIds) {
             val binding = bindings[id] ?: continue
             val targetZ = zPlan[id] ?: continue
-            if (binding.container.z != targetZ) {
-                binding.container.z = targetZ
+            if (binding.viewport.z != targetZ) {
+                binding.viewport.z = targetZ
             }
         }
     }
@@ -1439,7 +1434,7 @@ internal class ExactNativeViewHost private constructor(
             android.util.Log.w("Exact", formatNativeViewErrorLog(tag, "teardown", t))
         }
         try {
-            rootLayout.removeView(binding.container)
+            rootLayout.removeView(binding.viewport)
         } catch (t: Throwable) {
             android.util.Log.w("Exact", formatNativeViewErrorLog(tag, "removeView", t))
         }

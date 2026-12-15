@@ -37,11 +37,28 @@ struct PickedFiles: Sendable {
   }
 }
 
+final class DocumentRequest {
+  private(set) weak var picker: UIDocumentPickerViewController?
+  let input: NativeTarget
+  private var importing = false
+  var active: Bool { picker != nil || importing }
+
+  init(_ picker: UIDocumentPickerViewController, _ input: NativeTarget) {
+    self.picker = picker
+    self.input = input
+  }
+
+  func beginImport(_ controller: UIDocumentPickerViewController) -> Bool {
+    guard picker === controller else { return false }
+    picker = nil
+    importing = true
+    return true
+  }
+}
+
 final class SceneFilePicker: UIButton, UIDocumentPickerDelegate {
   private weak var host: SessionView?
-  private weak var presented: UIDocumentPickerViewController?
-  private var request: NativeTarget?
-  private var importID: UUID?
+  private var request: DocumentRequest?
   private var types: [UTType] = []
   private var multiple = false
 
@@ -51,13 +68,11 @@ final class SceneFilePicker: UIButton, UIDocumentPickerDelegate {
       addTarget(self, action: #selector(choose), for: .touchUpInside)
       setTitleColor(.link, for: .normal)
     }
-    if let target = request?.target,
+    if let target = request?.input.target,
       target.node != id || target.generation != node.generation || self.host !== host
     {
-      presented?.dismiss(animated: false)
-      presented = nil
+      request?.picker?.dismiss(animated: false)
       request = nil
-      importID = nil
     }
     self.host = host
     let label = snapshot.name(id)
@@ -82,7 +97,7 @@ final class SceneFilePicker: UIButton, UIDocumentPickerDelegate {
   }
 
   @objc private func choose() {
-    guard request == nil, isEnabled, let host, let id = UInt32(exactly: tag),
+    guard request?.active != true, isEnabled, let host, let id = UInt32(exactly: tag),
       host.views[id] === self, let target = host.snapshot?.nativeTarget(id),
       let owner = sequence(first: next, next: { $0?.next }).compactMap({ $0 as? UIViewController })
         .first,
@@ -93,45 +108,37 @@ final class SceneFilePicker: UIButton, UIDocumentPickerDelegate {
     picker.delegate = self
     picker.popoverPresentationController?.sourceView = self
     picker.popoverPresentationController?.sourceRect = bounds
-    request = target
-    presented = picker
+    request = DocumentRequest(picker, target)
     owner.present(picker, animated: true)
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    guard presented === controller else { return }
-    presented = nil
+    guard request?.picker === controller else { return }
     request = nil
   }
 
   func documentPicker(
     _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
   ) {
-    guard presented === controller, let target = request else { return }
-    presented = nil
+    guard let request, request.beginImport(controller) else { return }
     guard !urls.isEmpty, multiple || urls.count == 1 else {
-      request = nil
+      self.request = nil
       return
     }
-    let token = UUID()
-    importID = token
     Task { [weak self] in
       let result = await Task.detached(priority: .userInitiated) {
         try PickedFiles.copy(urls, under: FileManager.default.temporaryDirectory)
       }.result
       defer {
-        if self?.importID == token {
-          self?.importID = nil
-          self?.request = nil
-        }
+        if self?.request === request { self?.request = nil }
       }
       switch result {
       case .failure(let error):
-        guard let self, self.importID == token, self.window != nil else { return }
+        guard let self, self.request === request, self.window != nil else { return }
         self.setTitle(error.localizedDescription, for: .normal)
         UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
       case .success(let files):
-        guard self?.importID == token, self?.deliver(target, files.payload) == true else {
+        guard self?.request === request, self?.deliver(request.input, files.payload) == true else {
           let directory = files.directory
           Task.detached { try? FileManager.default.removeItem(at: directory) }
           return

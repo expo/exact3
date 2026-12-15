@@ -223,12 +223,15 @@ pub type Repeated<'a> = dyn Fn(
 /// A theme's fixed colour entry by name; a product whose plan has no theme names none.
 #[derive(Clone, Copy)]
 pub struct ThemeLink {
+    /// A dynamic parser may prepare one table for the declarations in a pass.
+    pub batch: Option<fn(&Plan, &mut dyn FnMut())>,
     pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
     pub rows: fn(&Plan, &mut [exact_core::keyed::tree::Node<exact_plan::Value>]),
     pub themed: fn(&Plan, exact_core::scene_delta::Field, exact_plan::Value) -> exact_plan::Value,
     pub contextual: bool,
 }
 pub const THEME: ThemeLink = ThemeLink {
+    batch: None,
     colour: theme::colour,
     rows: theme::rows,
     themed: theme::themed,

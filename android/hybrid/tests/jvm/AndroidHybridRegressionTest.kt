@@ -725,13 +725,13 @@ object AndroidHybridRegressionTest {
         // Mid-string selection across RTL/LTR boundary stays preserved across engine updates.
         requireHybridEquals(
             6 to 11,
-            ExactFieldHost.resolvePreservedSelection(bidi, 6, 11, "مرحبا Exact 99 שלום"),
+            ExactFieldHost.resolvePreservedSelection(bidi.length, 6, 11, "مرحبا Exact 99 שלום"),
             "mid-string BiDi range selection preserved",
         )
         // Caret parked at end of old text follows the end of newly pushed engine text.
         requireHybridEquals(
             12 to 12,
-            ExactFieldHost.resolvePreservedSelection("hello", 5, 5, "server-reset"),
+            ExactFieldHost.resolvePreservedSelection("hello".length, 5, 5, "server-reset"),
             "end-of-field caret tracks new end",
         )
         // Clamping into the middle of a UTF-16 surrogate pair snaps safely to the leading boundary.

@@ -2,17 +2,51 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Rect
+import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
+import android.widget.FrameLayout
 import java.util.IdentityHashMap
+
+// ViewRootImpl draws the focus outline of a real view using its ancestors' layout
+// bounds. A canvas clip or a smaller AccessibilityNodeInfo alone leaves the outline
+// at full size. Keep the same parent while scrolling so a SurfaceView stays mounted.
+internal class NativeViewport(val container: ExactNativeContainer) : FrameLayout(container.context) {
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(container, LayoutParams(1, 1))
+    }
+
+    fun place(x: Int, y: Int, width: Int, height: Int, clip: Rect?) {
+        val dx = clip?.left ?: 0
+        val dy = clip?.top ?: 0
+        placeInParent(x + dx, y + dy, clip?.width() ?: width, clip?.height() ?: height)
+        container.placeInParent(-dx, -dy, width, height)
+    }
+
+    private fun View.placeInParent(x: Int, y: Int, width: Int, height: Int) {
+        val params = layoutParams as LayoutParams
+        val origin = Gravity.LEFT or Gravity.TOP
+        if (params.gravity == origin && params.leftMargin == x && params.topMargin == y &&
+            params.width == width && params.height == height
+        ) return
+        params.gravity = origin
+        params.leftMargin = x
+        params.topMargin = y
+        params.width = width
+        params.height = height
+        layoutParams = params
+    }
+}
 
 internal class NativeBinding(
     val nodeId: Int,
     val container: ExactNativeContainer,
     var generation: Int,
 ) {
+    val viewport = NativeViewport(container)
     var commandId: String? = null
         private set
     var commandToken: Any? = null

@@ -44,26 +44,26 @@ component HomePage:
     nav = push(nav, "/step1")
 
   view:
-    column position="absolute" inset=0 box-sizing="border-box" background-color="-exact-background" padding=24 gap=16:
+    column position="absolute" inset=0 box-sizing="border-box" padding=24 gap=16:
       text "Home /" role="heading" aria-level=1 font-size=22 testId="home-hdr"
       text `Route | name=${top(nav).name}` font-size=16 testId="route-state"
-      button press=pushStep1 width="14rem" height=52 background-color="AccentColor" testId="btn-push-step1":
-        text "Push Step 1" color="-exact-label"
+      button press=pushStep1 width="14rem" height=52 testId="btn-push-step1":
+        text "Push Step 1"
 
 component Step1Page:
   action replaceStep2:
     nav = replace(nav, "/step2")
 
   view:
-    column position="absolute" inset=0 box-sizing="border-box" background-color="-exact-background" padding=24 gap=16:
+    column position="absolute" inset=0 box-sizing="border-box" padding=24 gap=16:
       text "Step 1 /step1" role="heading" aria-level=1 font-size=22 testId="step1-hdr"
       text `Route | name=${top(nav).name}` font-size=16 testId="route-state"
-      button press=replaceStep2 width="14rem" height=52 background-color="AccentColor" testId="btn-replace-step2":
-        text "Replace Step 2" color="-exact-label"
+      button press=replaceStep2 width="14rem" height=52 testId="btn-replace-step2":
+        text "Replace Step 2"
 
 component Step2Page:
   view:
-    column position="absolute" inset=0 box-sizing="border-box" background-color="-exact-background" padding=24 gap=16:
+    column position="absolute" inset=0 box-sizing="border-box" padding=24 gap=16:
       text "Step 2 /step2" role="heading" aria-level=1 font-size=22 testId="step2-hdr"
       text `Route | name=${top(nav).name}` font-size=16 testId="route-state"
 

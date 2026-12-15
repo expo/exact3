@@ -61,8 +61,7 @@ fn settle(engine: &mut CoreEngine) {
     }
 }
 
-/// The allocations of one scroll turn of the page's list, after `presses` are presented.
-fn scroll(source: &str, presses: &[&str], verdict: Verdict) -> usize {
+fn open(source: &str) -> CoreEngine {
     let plan = contract::compile(source).unwrap();
     let host = HostInputs {
         viewport: Viewport {
@@ -75,6 +74,12 @@ fn scroll(source: &str, presses: &[&str], verdict: Verdict) -> usize {
     };
     let mut engine = CoreEngine::new(&plan, 7, host).unwrap();
     engine.open("/").unwrap();
+    engine
+}
+
+/// The allocations of one scroll turn of the page's list, after `presses` are presented.
+fn scroll(source: &str, presses: &[&str], verdict: Verdict) -> usize {
+    let mut engine = open(source);
     settle(&mut engine);
     for id in presses {
         let node = find(&mut engine, id);
@@ -319,4 +324,58 @@ fn editing_a_label_after_a_list_rebind_does_not_copy_host_numbers() {
     let long = measure(1024);
     println!("edit after 32 rows: {short}, 1024 rows: {long}");
     assert!(long <= short + 8);
+}
+
+#[test]
+fn numeric_rows_do_not_allocate_a_size_table_per_record() {
+    let source = r#"type Row = {
+  cells: number[],
+}
+component App:
+  state count = 0
+  derive rows = range(count).map(i => Row(cells=range(100).map(j => i * 100 + j)))
+  derive last = match rows.at(count - 1) { case some(row) => match row.cells.at(99) { case some(c) => c, case none => 0 }, case none => 0 }
+  action load(n: number):
+    count = n
+  view:
+    column:
+      button press=load(10) testId="few":
+        text "Few"
+      button press=load(100) testId="many":
+        text "Many"
+      text `${rows.length}` testId="count"
+      text `${last}` testId="last"
+"#;
+    let mut engine = open(source);
+    let mut scene = exact_scene::Snapshot::default();
+    let present = |engine: &mut CoreEngine, scene: &mut exact_scene::Snapshot| {
+        let revision = engine.take_revision().unwrap().unwrap();
+        scene.apply(&revision).unwrap();
+        let h = revision.header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        engine.forget_turns(u64::MAX);
+    };
+    present(&mut engine, &mut scene);
+    let count = find(&mut engine, "count");
+    let last = find(&mut engine, "last");
+    let mut load = |button, rows: usize| {
+        let node = find(&mut engine, button);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        ALLOCATIONS.with(|c| c.set(Some(0)));
+        let verdict = engine.run();
+        let made = ALLOCATIONS.with(|c| c.replace(None)).unwrap();
+        assert_eq!(verdict, Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(count).unwrap().1, rows.to_string());
+        assert_eq!(
+            scene.row::<Text>(last).unwrap().1,
+            (rows * 100 - 1).to_string()
+        );
+        made
+    };
+    let few = load("few", 10);
+    let many = load("many", 100);
+    println!("numeric rows allocations ten={few} hundred={many}");
+    assert!(many <= few + 6 * 90, "ten rows {few}, one hundred {many}");
 }

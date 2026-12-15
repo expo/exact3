@@ -187,14 +187,14 @@ fn collect(
     f: &mut Frame<'_>,
     pc: usize,
     count: usize,
-    build: fn(Vec<Value>) -> Value,
+    build: fn(exact_plan::Items) -> Value,
 ) -> Result<(), Trap> {
     let at = f
         .stack
         .len()
         .checked_sub(count)
         .ok_or(Trap::StackUnderflow { pc })?;
-    let value = build(f.stack.split_off(at));
+    let value = build(f.stack.drain(at..).into());
     bounds::check(&value, pc)?;
     f.stack.push(value);
     Ok(())
@@ -202,10 +202,10 @@ fn collect(
 pub fn record(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let ty = f.plan.types.get(s.operand as usize);
     let n = ty.ok_or(Trap::Malformed { pc: s.pc })?.fields.len as usize;
-    collect(f, s.pc, n, Value::record)
+    collect(f, s.pc, n, Value::Record)
 }
 pub fn list(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    collect(f, s.pc, s.operand as usize, Value::list)
+    collect(f, s.pc, s.operand as usize, Value::List)
 }
 
 pub fn greater(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {

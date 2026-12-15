@@ -18,6 +18,8 @@ mod box_values;
 pub mod math;
 #[path = "paint_values.rs"]
 pub(crate) mod paint_values;
+#[path = "theme_batch.rs"]
+pub(crate) mod theme_batch;
 
 pub const DEFAULT_ALLOW_ROLES: bool = cfg!(not(any(target_os = "ios", exact_no_scene_colours)));
 
@@ -730,8 +732,7 @@ pub(super) fn set_binding_style(
                     .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
             )
         });
-    let _theme = (!plan.theme.is_empty() && value.is_str())
-        .then(|| style::theme::bind(&plan_theme_table(plan)));
+    let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
     if style == StyleId::FontFamily {
         if value
@@ -825,7 +826,14 @@ pub(super) fn set_binding_style(
     Ok(style)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static THEME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
+    #[cfg(test)]
+    THEME_BUILDS.set(THEME_BUILDS.get() + 1);
     use exact_kernel_style::style::{
         roles,
         theme::{self, typeface, Kind},

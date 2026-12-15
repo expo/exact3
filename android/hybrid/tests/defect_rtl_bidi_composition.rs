@@ -959,7 +959,7 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
             let a = "if (edit is ExactEditText && edit.inImeBatchEdit) return true";
             let b = "if (imeBatchDepth == 0) onCompositionChanged?.invoke()";
             let c = "edit.inImeBatchEdit || (s != null";
-            let d = "val (s, e) = resolvePreservedSelection(prevText, prevStart, prevEnd, value)\n                edit.setSelection(s, e)";
+            let d = "edit.setSelection(selection.first, selection.second)";
             assert!(src.contains(a), "anchor a missing");
             assert!(src.contains(b), "anchor b missing");
             assert!(src.contains(c), "anchor c missing");

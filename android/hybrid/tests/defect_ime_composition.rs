@@ -5,6 +5,8 @@
 //! reset observed outside-process via `uiautomator dump`, and verifies Android E9 composition
 //! reconciliation against seeded marked-text overwrite, repeated-commit, and delayed-echo faults.
 
+mod wire;
+
 use exact_android::fields::FieldReconcileState;
 use exact_android::{FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
@@ -36,7 +38,7 @@ component App:
   view:
     column width="100%" height="100%" background-color="#f8fafc" padding=24 gap=16:
       text "IME Probe" role="heading" aria-level=1 font-size=22 testId="ime-hdr"
-      input value=draft input=onEdit submit=onSubmit autocapitalize="none" placeholder="Compose" aria-label="Compose field" width=280 height=56 background-color="#ffffff" testId="ime-field"
+      input value=draft input=onEdit submit=onSubmit autocapitalize="none" placeholder="Compose" aria-label="Compose field" width=(draft == "server-reset" ? 168 : 224) height=56 background-color="#ffffff" testId="ime-field"
       button press=preset width=240 height=56 background-color="#e2e8f0" testId="btn-preset":
         text "Server Reset"
       text `State | v=${draft} | n=${edits} | sub=${submitted} | sn=${submits}` font-size=16 testId="ime-state"
@@ -152,6 +154,14 @@ struct AxNode {
 }
 
 impl AxNode {
+    // Field geometry rounds each dimension to pixels independently.
+    fn has_field_width(&self, heights: i32) -> bool {
+        let (left, top, right, bottom) = self.bounds;
+        let height = bottom - top;
+        let error = (right - left - heights * height).abs();
+        height > 0 && error <= (heights + 1) / 2
+    }
+
     fn center(&self) -> (i32, i32) {
         (
             (self.bounds.0 + self.bounds.2) / 2,
@@ -285,7 +295,8 @@ enum CompositionSeed {
     DelayedEchoOverwrite,
 }
 
-fn run_e9_composition_journey(seed: CompositionSeed) -> Result<(), String> {
+#[test]
+fn field_width_follows_the_published_reset() -> Result<(), String> {
     let plan = contract::compile(IME_PROBE_APP)
         .map_err(|e| format!("compile IME probe: {e:?}"))?
         .encode();
@@ -301,10 +312,25 @@ fn run_e9_composition_journey(seed: CompositionSeed) -> Result<(), String> {
         FixedMeasure,
     )
     .map_err(|e| format!("boot session: {e}"))?;
-    let _ = session
-        .take_and_acknowledge_delta()
-        .ok_or_else(|| "missing initial delta".to_owned())?;
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let field = scene.by_test_id("ime-field").unwrap();
+    let generation = scene.nodes[&field].generation;
+    let preset = scene.by_test_id("btn-preset").unwrap();
+    assert_eq!(scene.nodes[&field].frame[2..], [224., 56.]);
+    assert!(session.text(scene.revision, field, generation, "hello".into(), 10));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&field].text, "hello");
+    assert_eq!(scene.nodes[&field].frame[2..], [224., 56.]);
+    assert!(session.press(scene.revision, preset, scene.nodes[&preset].generation, 20));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&field].generation, generation);
+    assert_eq!(scene.nodes[&field].text, "server-reset");
+    assert_eq!(scene.nodes[&field].frame[2..], [168., 56.]);
+    Ok(())
+}
 
+fn run_e9_composition_journey(seed: CompositionSeed) -> Result<(), String> {
     // 1. Active IME composition holds concurrent engine text updates instead of clobbering
     //    marked text (mirroring `ExactFieldHost.kt` `reconcileEngineText`).
     let mut state = FieldReconcileState::default();
@@ -484,7 +510,7 @@ fn android_real_ime_composition_and_seeded_regressions() {
 
     // 3. Wait for initial outside-process hierarchy with real native EditText.
     let initial = wait_for_tree(&serial, Duration::from_secs(15), |nodes| {
-        find_by_id(nodes, "ime-field").is_some()
+        find_by_id(nodes, "ime-field").is_some_and(|n| n.has_field_width(4))
             && find_by_id(nodes, "ime-state")
                 .is_some_and(|n| n.text == "State | v= | n=0 | sub= | sn=0")
     })
@@ -524,7 +550,7 @@ fn android_real_ime_composition_and_seeded_regressions() {
     assert!(ok, "adb input text failed: {out} {err}");
 
     let after_hello = wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
-        find_by_id(nodes, "ime-field").is_some_and(|n| n.text == "hello")
+        find_by_id(nodes, "ime-field").is_some_and(|n| n.text == "hello" && n.has_field_width(4))
             && find_by_id(nodes, "ime-state")
                 .is_some_and(|n| n.text.starts_with("State | v=hello | n="))
     })
@@ -560,12 +586,15 @@ fn android_real_ime_composition_and_seeded_regressions() {
     let (rx, ry) = reset_btn.center();
     tap(&serial, rx, ry);
 
-    let _after_reset = wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
-        find_by_id(nodes, "ime-field").is_some_and(|n| n.text == "server-reset")
+    wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
+        find_by_id(nodes, "ime-field")
+            .is_some_and(|n| n.text == "server-reset" && n.has_field_width(3))
             && find_by_id(nodes, "ime-state").is_some_and(|n| n.text.contains("v=server-reset |"))
     })
     .unwrap_or_else(|last| {
-        panic!("authoritative server-reset did not update focused EditText: {last:#?}")
+        panic!(
+            "authoritative server-reset did not update and resize the focused EditText: {last:#?}"
+        )
     });
 
     // 7. Verify Android E9 composition reconciliation and refuse all three seeded IME regressions.

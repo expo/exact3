@@ -54,8 +54,8 @@ ordinary QR widget focused it. Double-tap produced event 1 with
 produced event 2 with `separate`. Opening the sheet, exploring over
 the covered surface, then activating Done left the count at two and
 returned focus to Sheet. In the camera fixture, activating Start moved
-focus to the system permission prompt. These checks cover focus and
-actions. Spoken feedback and physical touch exploration remain untested.
+focus to the system permission prompt. These emulator checks cover focus and
+actions. The phone measurements below cover touch exploration and playback.
 
 ## Shop, Frame and TalkBack on API 37
 
@@ -69,10 +69,6 @@ The [canvas accessibility probe](../../assistive/README.md) also passed.
   A double tap submitted `jkt-12` and the service returned `JKT-12`.
 - Frame captured its sample with the grid enabled. Tapping the sun in
   the captured image returned `#FF4F27`. Retake restored the sample.
-- A 540 × 300 pixel button used the host's container clip and accessibility
-  delegate. Only the bottom 60 pixels were visible. Android's accessibility
-  tree reported y=1682 to y=1742. Touching that strip with TalkBack enabled
-  drew the focus outline from y=1442 to y=1742, including the hidden area.
 
 Shop uses recorded replies for `https://shop.example/api`. In the separate
 [Android session test](../../apps.rs),
@@ -81,9 +77,55 @@ checks the argument to `normalize` and supplies the `ABC42` reply. It advances
 the search timer, checks the outgoing query and opens the Hearthline Jacket
 from the first page of results.
 
-On physical phones, check TalkBack speech, touch exploration and the visible
-focus outline as the scanner scrolls. Verify camera permission, optical focus
-and capture in Frame.
+### Clipped TalkBack focus
+
+A separate signed test mounted a 540 × 300 pixel button in
+`ExactNativeViewHost` and exposed only the bottom 60 pixels. Clipping the
+pixels and accessibility node alone left a 300 pixel focus outline.
+With the parent sized to the visible strip, the TalkBack outline and
+Android's accessibility tree agreed. Both spanned y=1682 to y=1742,
+expanded to y=1442 to y=1742 on a double tap and returned to the strip
+on the next double tap.
+
+The scanner's `SurfaceView` passed the same sequence on API 37. It delivered
+one `separate` event per double tap and kept the same 540 × 300 surface
+through both clip changes.
+
+## Pixel 5 and Pixel 10a on 2026-12-15
+
+The Pixel 5 ran API 34 and the Pixel 10a ran API 36. Both ran signed
+arm64 builds. Frame and Shop used the host development profile.
+
+In Frame, grant camera access once and tap the live preview away from
+the center. Camera2 reported a metering region and `FOCUSED_LOCKED` on
+both phones. The shutter opened the color picker and disconnected the
+camera. Retake restored the preview. Pressing Home during the three-second
+timer and returning after the deadline reopened the live camera without
+a capture. Leaving Frame in front for the whole countdown opened the color
+picker. The test used camera state and accessible controls. It did not
+measure image sharpness or export a photo.
+
+In Shop, the native item field submitted `jkt-12` from the keyboard.
+The search request carried `JKT-12`. Selecting Hearthline Jacket sent
+`hearthline-jacket` and showed Add to cart at $123.58. A loopback server
+replayed `home.json`, `search-1.json` and `product-hearthline.json` from
+`apps/shop/data`. This covers the service and the view in the same app.
+The trial omitted product images and checkout.
+
+The scanner test mounted the ordinary QR image button and the separate
+surface in turn. With TalkBack enabled, Android's virtual touchscreen
+explored the exposed strip and sent two double taps. Each double tap delivered
+one event to the mounted widget. The green outline in screenshots matched
+the accessible bounds throughout. The widget stayed 540 × 300 pixels.
+
+| Phone | Initial vertical bounds | After one double tap | After two |
+| --- | --- | --- | --- |
+| Pixel 5 | 1818–1878 | 1578–1878 | 1818–1878 |
+| Pixel 10a | 1682–1742 | 1442–1742 | 1682–1742 |
+
+Android reported unmuted accessibility playback from the text-to-speech
+engine on both phones. Listening for wording and pronunciation and
+checking gestures by hand remain separate checks.
 
 ## Presentation checks
 

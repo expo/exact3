@@ -502,6 +502,12 @@ component App:
                     exact_core::style_ir::StylePropId::FIELD_SIZING
                 ))
             ));
+            assert!(matches!(
+                lookup("style.control_size"),
+                Some(Lower::Style(
+                    exact_core::style_ir::StylePropId::CONTROL_SIZE
+                ))
+            ));
             expected.extend(apple_keys.map(String::from));
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
             assert!(matches!(
@@ -513,6 +519,8 @@ component App:
             assert!(lookup("style.control_size").is_none());
             assert!(expected.remove("style.field_sizing"));
             assert!(lookup("style.field_sizing").is_none());
+            assert!(expected.remove("style.control_size"));
+            assert!(lookup("style.control_size").is_none());
             if host == AdmissionHost::AppKit {
                 expected.extend(apple_keys.map(String::from));
                 assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));

@@ -89,7 +89,7 @@ This RFC resolves all nine gaps through six decisions (**D1–D6**) sequenced in
 
 ### D2. Prebuilt development host templates, SpringBoard boot fix, and `engine/core` alignment (`apple/`)
 
-The device and simulator development templates link the UIKit readers for selectable paragraphs, linear gradients, box shadows and transforms. A stamped plan can request these after the template is built. A per-app link selects each reader from its own plan.
+The device and simulator development templates link the UIKit readers for file, date and time inputs, selectable paragraphs, linear gradients, box shadows and transforms. A stamped plan can request these after the template is built. A per-app link selects each reader from its own plan. AppKit omits the file input reader because it has no document picker for that control.
 
 1. **Bounded host template set (2 templates; temporary `dev-sim` retired with `engine/interim`):**
 

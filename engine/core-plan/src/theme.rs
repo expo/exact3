@@ -158,11 +158,27 @@ pub fn rows_full(p: &Plan, rows: &mut [exact_core::keyed::tree::Node<Value>]) {
 
 /// Full theme link admitting all token kinds and axes for development/origin hosts.
 pub const FULL_THEME: crate::ThemeLink = crate::ThemeLink {
+    batch: None,
     colour: any_token,
     rows: rows_full,
     themed: themed_full,
     contextual: true,
 };
+
+/// Generated products already have the parser's answers and skip this hook.
+pub(crate) fn in_batch<R>(links: &crate::Links, plan: &Plan, parse: impl FnOnce() -> R) -> R {
+    let Some(batch) = links
+        .theme
+        .and_then(|theme| theme.batch)
+        .filter(|_| !plan.theme.is_empty())
+    else {
+        return parse();
+    };
+    let mut parse = Some(parse);
+    let mut result = None;
+    batch(plan, &mut || result = parse.take().map(|f| f()));
+    result.expect("a theme batch must run its parser exactly once")
+}
 
 /// Whether `links` carries the full contextual theme (origin / development hosts).
 #[inline(always)]

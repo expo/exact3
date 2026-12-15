@@ -1121,16 +1121,13 @@ internal class ExactFieldHost(
 
     private fun setEditTextSafely(binding: FieldBinding, value: String, preserveCursor: Boolean) {
         val edit = binding.view
-        val prevText = edit.text?.toString() ?: ""
-        val prevStart = edit.selectionStart
-        val prevEnd = edit.selectionEnd
+        val selection = if (preserveCursor) {
+            resolvePreservedSelection(edit.length(), edit.selectionStart, edit.selectionEnd, value)
+        } else null
         binding.suppressWatch = true
         try {
             edit.setText(value)
-            if (preserveCursor) {
-                val (s, e) = resolvePreservedSelection(prevText, prevStart, prevEnd, value)
-                edit.setSelection(s, e)
-            }
+            if (selection != null) edit.setSelection(selection.first, selection.second)
         } finally {
             binding.suppressWatch = false
         }
@@ -1283,12 +1280,12 @@ internal class ExactFieldHost(
         }
 
         internal fun resolvePreservedSelection(
-            prevText: String,
+            prevLength: Int,
             prevStart: Int,
             prevEnd: Int,
             nextText: String,
         ): Pair<Int, Int> {
-            if (prevStart < 0 || prevEnd < 0 || (prevStart == prevText.length && prevEnd == prevText.length)) {
+            if (prevStart < 0 || prevEnd < 0 || (prevStart == prevLength && prevEnd == prevLength)) {
                 return nextText.length to nextText.length
             }
             return clampSelectionUtf16(nextText, prevStart) to clampSelectionUtf16(nextText, prevEnd)

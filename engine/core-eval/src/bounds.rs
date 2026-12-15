@@ -42,6 +42,7 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
     fn measure(
         v: &Value,
         level: usize,
+        through_option: bool,
         seen: &mut HashMap<usize, Size>,
         pc: usize,
     ) -> Result<Size, Trap> {
@@ -52,16 +53,21 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
         match v {
             Value::Option(Some(inner)) => {
                 out.nodes = 0;
-                out.add(measure(inner, level + 1, seen, pc)?, pc)?;
+                out.add(measure(inner, level + 1, true, seen, pc)?, pc)?;
             }
             Value::List(xs) | Value::Record(xs) => {
                 if let Some(size) = seen.get(&xs.addr()) {
                     return Ok(*size);
                 }
                 for item in xs.iter() {
-                    out.add(measure(item, level + 1, seen, pc)?, pc)?
+                    out.add(measure(item, level + 1, false, seen, pc)?, pc)?
                 }
-                if out.nodes >= 64 {
+                // A repeated parent reuses its own size. An option can share
+                // its contents without increasing the child's reference count.
+                if level != 0
+                    && out.nodes >= 64
+                    && (through_option || exact_plan::Items::strong_count(xs) > 1)
+                {
                     seen.insert(xs.addr(), out);
                 }
             }
@@ -69,7 +75,7 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
         }
         Ok(out)
     }
-    measure(value, 0, &mut HashMap::new(), pc)
+    measure(value, 0, false, &mut HashMap::new(), pc)
 }
 pub(crate) fn check(value: &Value, pc: usize) -> Result<(), Trap> {
     size(value, pc).map(|_| ())

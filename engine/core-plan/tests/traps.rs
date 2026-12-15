@@ -592,3 +592,39 @@ fn transfer_html_escapes_text_and_both_kinds_of_quoted_attribute_once() {
     .unwrap_err();
     assert!(matches!(error, Trap::TypeMismatch { pc: 3, .. }));
 }
+
+#[test]
+fn numeric_rows_count_every_occurrence_and_check_mixed_and_deep_tails() {
+    let p = plan();
+    let wrap = |v: Value| {
+        eval(&p, &[v], &[], |a| {
+            a.load_param(0).list(1);
+        })
+    };
+    let row = Value::list(vec![Value::Number(1.); 64]);
+    let mut nested = row.clone();
+    for _ in 0..62 {
+        nested = Value::list(vec![nested]);
+    }
+    wrap(nested.clone()).unwrap();
+    assert_eq!(
+        wrap(Value::list(vec![nested])).unwrap_err(),
+        "ValueTooDeep { pc: 3 }"
+    );
+
+    let mut repeated = row;
+    for _ in 0..18 {
+        repeated = Value::list(vec![repeated.clone(), repeated]);
+    }
+    assert_eq!(wrap(repeated).unwrap_err(), "ValueTooLarge { pc: 3 }");
+
+    let mut mixed = vec![Value::Number(0.); 99];
+    mixed.push(Value::str(
+        &"x".repeat(exact_plan::strings::MAX_STRING / 2 + 1),
+    ));
+    let shared = Value::some(Value::list(mixed));
+    assert_eq!(
+        wrap(Value::list(vec![shared.clone(), shared])).unwrap_err(),
+        "ValueTooLarge { pc: 3 }"
+    );
+}

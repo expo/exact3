@@ -263,16 +263,11 @@ internal object NativeViewHostLifecycleTest {
         requireEquals(2, mod.createCount, "visible and hidden native views eagerly created before ack")
         requireEquals(1, canvasView.hardwareLayerAcquireCount, "hardware layer acquired when visible native view mounts")
         requireEquals(3, rootLayout.childCount, "2 containers + canvasView in rootLayout")
-        val canvasIdx = rootLayout.indexOfChild(canvasView)
-        val cVis = rootLayout.getChildAt(0) as ExactNativeContainer
-        val cOff = rootLayout.getChildAt(1) as ExactNativeContainer
-        requireTrue(rootLayout.indexOfChild(cVis) < canvasIdx && rootLayout.indexOfChild(cOff) < canvasIdx) {
-            "native view containers mount behind canvasView"
-        }
-        val visContainer = if (cVis.visibility == View.VISIBLE) cVis else cOff
-        val offContainer = if (cVis.visibility == View.VISIBLE) cOff else cVis
+        requireEquals(2, rootLayout.indexOfChild(canvasView), "native viewports mount behind the canvas")
+        val containers = List(2) { (rootLayout.getChildAt(it) as NativeViewport).container }
+        val offContainer = containers.single { it.visibility == View.GONE }
+        val visContainer = containers.single { it !== offContainer }
         requireEquals(View.VISIBLE, visContainer.visibility, "visible container is VISIBLE")
-        requireEquals(View.GONE, offContainer.visibility, "offscreen Step 3 container is GONE")
         requireEquals(
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
             offContainer.importantForAccessibility,
@@ -350,7 +345,7 @@ internal object NativeViewHostLifecycleTest {
         host.applyTail(encodeExnvTail(true, upserts = listOf(Triple(3, "test-box", "{}"))), deltaWhole = true)
         host.sync(failClosed = true)
 
-        val cA = rootLayout.getChildAt(0) as ExactNativeContainer
+        val cA = (rootLayout.getChildAt(0) as NativeViewport).container
         val canvasA = Canvas()
         cA.draw(canvasA)
         val whiteIdx = canvasA.ops.indexOfFirst { it.op == "drawRect" && it.color == 0xFFFFFFFF.toInt() }
@@ -388,7 +383,7 @@ internal object NativeViewHostLifecycleTest {
         host.applyTail(encodeExnvTail(true, upserts = listOf(Triple(3, "test-box", "{}"))), deltaWhole = true)
         host.sync(failClosed = true)
 
-        val cB = rootLayout.getChildAt(0) as ExactNativeContainer
+        val cB = (rootLayout.getChildAt(0) as NativeViewport).container
         val canvasB = Canvas()
         cB.draw(canvasB)
         val saveLayerIdx = canvasB.ops.indexOfFirst { it.op == "saveLayerAlpha" && it.alpha in 127..128 }
@@ -504,7 +499,7 @@ internal object NativeViewHostLifecycleTest {
         host.applyTail(encodeExnvTail(true, upserts = listOf(Triple(2, "test-box", "{}"))), deltaWhole = true)
         host.sync(failClosed = true)
 
-        val container = rootLayout.getChildAt(0) as ExactNativeContainer
+        val container = (rootLayout.getChildAt(0) as NativeViewport).container
         val group = requireNotNull(mountedGroup)
         val bypassProvider = object : AccessibilityNodeProvider() {}
         group.customBypassProvider = bypassProvider
@@ -844,8 +839,8 @@ internal object NativeViewHostLifecycleTest {
 
         val upperContainer = (0 until rootLayout.childCount)
             .map { rootLayout.getChildAt(it) }
-            .filterIsInstance<ExactNativeContainer>()
-            .last()
+            .filterIsInstance<NativeViewport>()
+            .last().container
         val c1 = Canvas()
         upperContainer.draw(c1)
         val rootLayerIdx = c1.ops.indexOfFirst { it.op == "saveLayer" }
@@ -872,8 +867,8 @@ internal object NativeViewHostLifecycleTest {
 
         val videoOverContainer = (0 until rootLayout.childCount)
             .map { rootLayout.getChildAt(it) }
-            .filterIsInstance<ExactNativeContainer>()
-            .single()
+            .filterIsInstance<NativeViewport>()
+            .single().container
         val c2 = Canvas()
         videoOverContainer.draw(c2)
         val vRootIdx = c2.ops.indexOfFirst { it.op == "saveLayer" }
@@ -993,7 +988,7 @@ internal object NativeViewHostLifecycleTest {
         host.applyTail(encodeExnvTail(true, upserts = listOf(Triple(2, "test-box", "{}"))), deltaWhole = true)
         host.sync(failClosed = true)
 
-        val container = rootLayout.getChildAt(0) as ExactNativeContainer
+        val container = (rootLayout.getChildAt(0) as NativeViewport).container
         val group = requireNotNull(mountedGroup)
         val clickableChild = View(ctx).apply { isClickable = true }
         group.addView(clickableChild)
@@ -1338,7 +1333,7 @@ internal object NativeViewHostLifecycleTest {
         val host = ExactNativeViewHost(ctx, "com.example.test", rootLayout, sAx, canvasView, { _, _, _, _, _ -> }, moduleFactory = { mod }, moduleContext = syncModuleContext(ctx))
         host.applyTail(encodeExnvTail(whole = true, upserts = listOf(Triple(2, "test-box", "{}"))), deltaWhole = true)
         host.sync(failClosed = true)
-        val nvCont = rootLayout.getChildAt(0) as ExactNativeContainer
+        val nvCont = (rootLayout.getChildAt(0) as NativeViewport).container
         requireEquals(View.VISIBLE, nvCont.visibility, "rounded card does not hide native view visually")
         requireEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, nvCont.importantForAccessibility, "native view fully inside rounded card opaque interior is hidden from TalkBack")
         requireEquals(true, nvCont.hideAccessibilityHover, "native view fully inside rounded card suppresses Explore-by-Touch hover")

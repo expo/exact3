@@ -24,6 +24,9 @@ const REQUIRED_ANDROID_UNITS: &[&str] = &[
 
 const REQUIRED_NATIVE_CFGS: &[&str] = &[
     "exact_native",
+    "exact_native_views",
+    "exact_local_calls",
+    "exact_dynamic_colours",
     "exact_scene_admission",
     "exact_typography",
     "exact_canvas_images",
@@ -182,11 +185,21 @@ fn check_jvm(shell: &str, jvm: &str) -> Result<(), String> {
     Ok(())
 }
 
+const NATIVE_FEATURES: &[&str] = &["ibex-carrier", "inline-text", "app-modules"];
+
 fn check_native(check: &str) -> Result<(), String> {
-    let flags = check
+    let (flags, features) = check
         .strip_prefix("env RUSTFLAGS='")
-        .and_then(|text| text.strip_suffix("' cargo test -p exact-android"))
+        .and_then(|text| text.split_once("' cargo test -p exact-android --features "))
         .ok_or("expected the Android hybrid test with RUSTFLAGS")?;
+    if features.contains(char::is_whitespace) {
+        return Err("expected the full Android hybrid suite without test filters".into());
+    }
+    for feature in NATIVE_FEATURES {
+        if !features.split(',').any(|name| name == *feature) {
+            return Err(format!("missing Android hybrid feature {feature}"));
+        }
+    }
     let flags = flags.split_ascii_whitespace().collect::<Vec<_>>();
     for &cfg in REQUIRED_NATIVE_CFGS {
         if !flags.windows(2).any(|pair| pair == ["--cfg", cfg]) {
@@ -217,6 +230,11 @@ fn check_probe_groups() {
         let stripped = native.replace(&format!("--cfg {cfg}"), "");
         assert!(check_native(&stripped).unwrap_err().contains(cfg));
     }
+    for &feature in NATIVE_FEATURES {
+        let stripped = native.replace(feature, "");
+        assert!(check_native(&stripped).unwrap_err().contains(feature));
+    }
+    assert!(check_native(&format!("{native} -- --list")).is_err());
     let delivery = command("android-session-delivery");
     assert!(delivery
         .split_ascii_whitespace()

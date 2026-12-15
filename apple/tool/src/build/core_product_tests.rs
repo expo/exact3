@@ -332,9 +332,23 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vectors",
         "exact_vector_images",
         "exact_canvas_images",
+        "exact_file_input",
+        "exact_date_input",
     ] {
         assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
+        assert!(flags.contains(&format!("'--cfg','{cfg}'")), "{flags}");
     }
+    let mac = dynamic_recipe(
+        "out",
+        "aarch64-apple-darwin",
+        "rust-vectors-admission-images",
+        "inputs",
+        &["exact_host_appkit"],
+    );
+    assert!(
+        !mac.iter().any(|arg| arg.contains("exact_file_input")),
+        "{mac:?}"
+    );
 }
 
 /// The reference app links no engine, so neither build of the pair exists for it.

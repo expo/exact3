@@ -153,17 +153,19 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         host_facts: Option<exact_core_data::host_facts::HostFacts>,
         kept_seed: Option<&exact_core_data::kept::KeptImage>,
     ) -> Result<Session<DATA, SELECT>, String> {
-        mount::boot_admitted::<DATA, SELECT, false>(
-            self,
-            id.into(),
-            space,
-            location,
-            now_ms,
-            launch_rooted,
-            split_geom,
-            host_facts,
-            kept_seed,
-            None,
-        )
+        crate::theme::in_batch(&self.links, &self.plan, || {
+            mount::boot_admitted::<DATA, SELECT, false>(
+                self,
+                id.into(),
+                space,
+                location,
+                now_ms,
+                launch_rooted,
+                split_geom,
+                host_facts,
+                kept_seed,
+                None,
+            )
+        })
     }
 }

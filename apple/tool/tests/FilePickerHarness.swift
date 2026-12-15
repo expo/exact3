@@ -28,3 +28,21 @@ for urls in [
 let kept = try manager.contentsOfDirectory(
   atPath: selection.directory.deletingLastPathComponent().path)
 precondition(kept == [selection.directory.lastPathComponent])
+
+final class UIDocumentPickerViewController {}
+struct NativeTarget {}
+
+// The presenter can dismiss and release a picker without a delegate callback.
+var dismissed: UIDocumentPickerViewController? = UIDocumentPickerViewController()
+let abandoned = DocumentRequest(dismissed!, NativeTarget())
+precondition(abandoned.active)
+dismissed = nil
+precondition(!abandoned.active)
+
+var picked: UIDocumentPickerViewController? = UIDocumentPickerViewController()
+let selectionRequest = DocumentRequest(picked!, NativeTarget())
+precondition(!selectionRequest.beginImport(UIDocumentPickerViewController()))
+precondition(selectionRequest.beginImport(picked!))
+precondition(!selectionRequest.beginImport(picked!))
+picked = nil
+precondition(selectionRequest.active)
