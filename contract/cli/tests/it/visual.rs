@@ -117,6 +117,19 @@ fn a_haptic_kind_is_checked_in_each_arm_and_a_near_one_named() {
 }
 
 #[test]
+fn regular_native_button_size_uses_the_existing_medium_operand() {
+    let app = |size: &str| {
+        format!("component App\n  view\n    button appearance=\"auto\" -exact-control-size=\"{size}\" testId=\"face\"\n      text \"Done\"\n")
+    };
+    let size = |name| style_of(&boot(&app(name)), "face").control_size;
+    assert_eq!(size("regular"), size("medium"));
+    assert_ne!(size("regular"), size("small"));
+    let sheet = "style Face\n  -exact-control-size=\"regular\"\n\ncomponent App\n  view\n    button appearance=\"auto\" class=Face testId=\"face\"\n      text \"Done\"\n";
+    assert_eq!(style_of(&boot(sheet), "face").control_size, size("medium"));
+    assert!(contract::compile(&app("oversized")).is_err());
+}
+
+#[test]
 fn native_buttons_accept_touch_feedback_and_distinguish_action_outcomes() {
     let app = |kind: &str| {
         format!(

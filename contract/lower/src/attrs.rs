@@ -480,6 +480,14 @@ impl Lowerer<'_> {
                         crate::theme::motion_tokens(&self.cx),
                     ),
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
+                    _ if *rows == [StyleId::ControlSize]
+                        && matches!(&a.value, Expr::Str(name, _) if name == "regular") =>
+                    {
+                        Some(vec![Attr {
+                            value: Expr::Str("medium".into(), a.value.span()),
+                            ..a.clone()
+                        }])
+                    }
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);
