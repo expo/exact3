@@ -397,6 +397,7 @@ grow = [
   [21, "Locate unsupported translation calls and locale catalogs in host admission findings."],
   [14, "Report unavailable build hosts as environment findings with the setup reason."],
   [1, "Report the rejected distribution profile on build and push."],
+  [7, "Locate rejected Contract tools at their declared names."],
 ]
 
 [[piece]]

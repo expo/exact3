@@ -97,6 +97,8 @@ pub struct Sites {
     pub(crate) sequences: Vec<Span>,
     /// Authored property and event tokens used by host diagnostics.
     pub binding_spans: Option<BindingSpans>,
+    /// Names of root tool declarations, in plan order, for host admission.
+    pub tool_names: Box<[Span]>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -371,6 +373,14 @@ impl Sites {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()
             }),
+            tool_names: if capture == CaptureSites::Admission {
+                root.tools
+                    .iter()
+                    .map(|tool| file.names.name(tool.span))
+                    .collect()
+            } else {
+                Box::default()
+            },
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,

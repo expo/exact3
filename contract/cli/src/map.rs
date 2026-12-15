@@ -518,6 +518,14 @@ impl SourceMap {
         Some((self.sources.path(span), span))
     }
 
+    /// Authored tool names in the admission map, in plan order.
+    pub fn tool_names(&self) -> impl Iterator<Item = (&Path, Span)> {
+        self.sites
+            .tool_names
+            .iter()
+            .map(|&span| (self.sources.path(span), span))
+    }
+
     /// Authored calls to the built-in translation function in the lowered plan.
     pub fn translation_calls(&self) -> impl Iterator<Item = (&Path, Span)> {
         self.sites

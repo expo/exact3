@@ -154,6 +154,13 @@ fn ranges_for_key(
     sources: &BTreeMap<&Path, &str>,
     key: &str,
 ) -> Vec<(String, Range)> {
+    if key == "table.tools" {
+        return ctx
+            .map
+            .tool_names()
+            .filter_map(|(file, span)| span_to_range(ctx.cwd, sources, file, span))
+            .collect();
+    }
     if matches!(key, "stdlib.t" | "table.texts") {
         return ctx
             .map
