@@ -202,6 +202,7 @@ fn auto_promoted_tier2_omits_stress_lab_while_explicit_tier2_includes_it() {
     promoted
         .register(
             &plan,
+            None,
             false,
             false,
             false,
@@ -218,6 +219,7 @@ fn auto_promoted_tier2_omits_stress_lab_while_explicit_tier2_includes_it() {
     explicit
         .register(
             &plan,
+            None,
             false,
             false,
             false,
@@ -237,7 +239,16 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
         let mut selected = Selected::of(&BuildAction::LinkOwn(own));
         let (mut header, mut registry) = (String::new(), String::new());
         selected
-            .register(&plan, false, true, false, false, &mut header, &mut registry)
+            .register(
+                &plan,
+                None,
+                false,
+                true,
+                false,
+                false,
+                &mut header,
+                &mut registry,
+            )
             .unwrap();
         assert!(registry.contains("exact_images_snapshot_source"));
         assert!(
@@ -383,6 +394,7 @@ fn only_a_core_product_trades_its_registry_for_generated_links() {
         selected
             .register(
                 &plan,
+                None,
                 false,
                 false,
                 false,
@@ -771,7 +783,16 @@ fn registered_links(plan: &exact_plan::Plan, own: Own) -> String {
     let mut product = Selected::of(&BuildAction::LinkOwn(own));
     let (mut header, mut registry) = (String::new(), String::new());
     product
-        .register(plan, false, false, false, false, &mut header, &mut registry)
+        .register(
+            plan,
+            None,
+            false,
+            false,
+            false,
+            false,
+            &mut header,
+            &mut registry,
+        )
         .unwrap();
     product.links.unwrap()
 }
@@ -890,6 +911,7 @@ fn only_ios_products_with_a_select_measure_option_labels() {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.register(
             app,
+            None,
             false,
             false,
             true,
@@ -1162,6 +1184,7 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
         .unwrap();
         own.register(
             app,
+            None,
             false,
             false,
             enabled,

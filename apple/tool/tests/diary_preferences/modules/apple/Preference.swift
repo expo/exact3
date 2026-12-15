@@ -26,6 +26,7 @@ private final class PreferenceView: ExactNativeInstance {
     applied = mode
     do {
       label.text = try preference(mode) ? "Preference on" : "Preference off"
+      if mode == "enable" || mode == "disable" { events.message(mode) }
     } catch {
       label.text = "Preference unavailable: \(error.localizedDescription)"
     }

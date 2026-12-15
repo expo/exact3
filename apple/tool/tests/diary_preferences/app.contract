@@ -9,10 +9,15 @@ component App:
     active = next
   action change(next: string):
     ink = next
+  action restored(mode: string):
+    if mode == "enable":
+      ink = "#ac3085"
+    if mode == "disable":
+      ink = "#146428"
   view:
-    main accent-color=(ink == "#146428" && top(nav).name != "enable" ? "#146428" : "#ac3085"):
+    main accent-color=(ink == "#146428" ? "#146428" : "#ac3085"):
       input aria-label="Filter" type="text" value=ink input=change
       input type="checkbox" switch checked=active change=toggle aria-label="Accent sample"
       text "Status"
       text `Route ${top(nav).name}`
-      diary-preference mode=top(nav).name width="100%" height=48
+      diary-preference mode=top(nav).name message=restored width="100%" height=48
