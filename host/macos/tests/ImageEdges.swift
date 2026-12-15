@@ -30,6 +30,50 @@ extension MacImageLoader {
     try check(3, 80, 80, 40)
   }
 
+  @MainActor static func checkSymbolFit() {
+    let loader = MacImageLoader()
+    let view = SceneImageView(nodeId: 3, frame: .zero)
+    let intrinsic = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)!
+      .withSymbolConfiguration(.init(pointSize: 10.5, weight: .regular))!.size
+    var reports: [CGSize] = []
+    for scale: CGFloat in [1, 2] {
+      func render(_ x: CGFloat, _ y: CGFloat, _ fit: UInt32) -> Data {
+        view.setFrameSize(CGSize(width: intrinsic.width * x, height: intrinsic.height * y))
+        view.configure(
+          source: "sf/paperclip", kind: 2, fit: fit, tint: .red, label: "Attachment",
+          symbolPointSize: 10.5, scale: scale, loader: loader,
+          onNatural: { if let size = $0 { reports.append(size) } })
+        view.layout()
+        let image = view.currentImage!
+        let data = image.dataProvider!.data! as Data
+        var pixels = Data()
+        for y in 0..<image.height {
+          let start = y * image.bytesPerRow
+          pixels.append(data[start..<(start + 4 * image.width)])
+        }
+        return pixels
+      }
+      let natural = render(1, 1, 1)
+      let blank = Data(count: natural.count)
+      precondition(natural != blank)
+      let padded = blank + natural + blank
+      precondition(render(1, 3, 2) == padded, "contain stretched the symbol vertically")
+      let enlarged = render(3, 3, 1)
+      let band = enlarged.count / 3
+      let covered = render(3, 1, 3)
+      precondition(covered == enlarged[band..<(2 * band)], "cover missed the middle third")
+      precondition(render(3, 1, 1) != covered, "fill kept a cached crop")
+      precondition(render(3, 1, 3) == covered, "cover reused stretched pixels")
+      let unscaled = render(3, 3, 4)
+      precondition(unscaled != enlarged && render(3, 3, 5) == unscaled, "scale-down grew a symbol")
+      precondition(render(3, 3, 2) == enlarged, "contain kept a cached small image")
+      let small = render(1, 0.5, 2)
+      precondition(
+        small == render(1, 0.5, 5) && small != render(1, 0.5, 4), "scale-down missed a shrink")
+    }
+    precondition(reports == [intrinsic], "fitting changed the paperclip's natural size")
+  }
+
   @MainActor static func checkIntrinsicSymbol() {
     let loader = MacImageLoader()
     let view = SceneImageView(nodeId: 8, frame: NSMakeRect(0, 0, 48, 48))
@@ -386,6 +430,7 @@ MainActor.assumeIsolated {
   MacImageLoader.checkRasterChanges()
   MacImageLoader.checkSymbols()
   MacImageLoader.checkIntrinsicSymbol()
+  MacImageLoader.checkSymbolFit()
   guard #available(macOS 26, *) else { return }
   NSApplication.shared.setActivationPolicy(.accessory)
   let frame = NSMakeRect(100, 100, 600, 400)

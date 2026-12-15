@@ -1238,7 +1238,7 @@ symbol's natural size in points. For SVG, update the scale of the
 container, groups and shapes in place, preserving the baked paths.
 
 Reuse the current symbol while its source, size, scale, appearance,
-tint and paint mode match. An opaque monochrome tint preserves the
+fit, tint and paint mode match. An opaque monochrome tint preserves the
 symbol mask, so a new tint can use the displayed bitmap. After a
 translucent tint, draw the symbol again to restore the original mask.
 Apply tint through the alpha of the source for both raster images and
@@ -1284,6 +1284,15 @@ intrinsic measurement. If a bitmap allocation fails, retry on layout at
 the requested point size, even when the frame stays the same.
 The image test places a hexagon at its measured
 size, resizes it, then changes its font size and checks the new report.
+
+Fit the symbol within the bitmap before drawing it. Stretch for fill,
+preserve the aspect ratio for contain and cover, and center the natural
+size for none. Scale-down uses contain only if the symbol would exceed
+the box. Keep the bitmap the size of the box even when the drawing
+extends beyond it. At 1× and 2× the image test compares a contained
+paperclip with the padded original, and a covered one with the center
+third of an enlarged copy. Changing fit alone must replace a stale
+crop without sending a new size.
 
 The image test changes a 64-point square from contain to cover, doubles
 the scale and grows the square to 96 points. For a 512 by 256 source,

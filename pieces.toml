@@ -3122,6 +3122,7 @@ grow = [
   [-2, "Resolve Mac field fonts through the label lookup and remove duplicate size calculations (LLP 1253.000 D3)."],
   [-3, "Share modal page selection between AppKit visibility and the toolbar. LLP 1252 D3."],
   [34, "Keep Mac editor and placeholder alignment through typing, focus changes and field reuse (LLP 1253.000 D3)."],
+  [22, "Fit Mac system symbols in the destination bitmap and retain the fit mode with the mask (LLP 1252 section 8)."],
 ]
 
 [[piece]]
