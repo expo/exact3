@@ -30,3 +30,16 @@ Entry 59 measured a reduction in maximum horizontal title drift across four simu
 ## Qualification
 
 Use a synthetic service to hold an answer across a commit, sign-out, route change or retry. Inspect persisted values and operation identity as well as visible text. Use a distinct route, label and paint target for a visual transition. Inspect a signed artifact's metadata independently of launching it. Physical touch, real authentication, vehicle commands, background scheduling frequency and update delivery remain unmeasured by this corpus.
+
+## Upstream comparison
+
+| Observation | Status at the comparison revision | Owner and deciding evidence |
+|---|---|---|
+| App-source bytecode | Reproduced on the device builder. A Contract call with an exported TypeScript function and an imported value was refused until a sibling bytecode file existed. | The Apple builder owns source selection and delivery. Execute the installed bytes after an import edit and compare their digest with the delivery record (LLP 1265.000). |
+| Expiration during an outbox claim | Reproduced with the Swift file store and an injected scheduler. Expiration between the owner's budget check and its next claim still removed a row. | The background package owns claim admission. Compare the persisted registration and outstanding rows after expiration before and after a claim (LLP 1265.003). |
+| Empty tabs and stale destinations | Observed in the port. The submitted frame counts describe its own changes. | The UIKit walk can qualify an independently driven route, held screenshot and arrived screenshot (LLP 1265.001). |
+| A highlighted settings row without a route change | Observed in the port. The presentation choice belongs to the app. | The native-view bridge owns event delivery. Tap the same row again after Back, check the route-derived destination and count activations (LLP 1265.002). |
+| Dynamic accent, transparent accessibility roles, signed metadata, URL side effects | Observed in the port. The submission lacks its source, signed artifacts and runtime revision. | For the accent, the iOS admission and launch paths need the same named control and authored color. For URLs, the app readback must show the expected durable effect. Check the packaged metadata against the manifest on the signed product. |
+| Request reuse with HTTP field-name case changes | Observed in the port's service. The submission does not identify a shared implementation responsible for the cache key. | At the request owner, count underlying reads for equivalent field names and differing credentials or accounts. Confirm ambiguous requests remain distinct before changing the key. |
+| Writes racing sign-out or edits | Observed in the external app. The port's store and payload were unavailable for replay. | The writer owns the generation check. Release the held write, then reopen the relevant account and read its rows. A view disappearing on sign-out proves only the view changed. |
+| Swift compilation cost | The single-object invocation succeeded with its existing flags. Both explicit thread counts failed on that same invocation. | The Apple release builder keeps its current compiler command. The diary provides no isolated Notes link measurement (LLP 1265.004). |

@@ -148,13 +148,12 @@ pub(super) fn capture_handoff(
 #[ignore = "samples held and arrived tab surfaces on an owned iOS simulator"]
 fn sampled_tab_handoff_keeps_covered_frames() -> super::Result<()> {
     use super::*;
-    prepare_native()?;
     let template = include_str!("tabbed.contract").replace(
         "navigationBar=\"none\"",
         "navigationBar=\"none\" background-color=(e.name == \"first\" ? \"#1e6446\" : \"#3c28a0\")",
     );
     let source = source_with(&template, "sampled-handoff", "", false, false);
-    let product = build::build_app_from(
+    let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: true,

@@ -265,7 +265,10 @@ struct Probe {
     session.handleWake(
       taskId: "t", onExpiration: { expire in
         expireLater = expire
-        interrupted.afterSend = { expire(); expire() }
+        interrupted.afterSend = {
+          expire()
+          expire()
+        }
       }, complete: { precondition(!$0, "an interrupted send reported success") }, storeOwner: interrupted)
     expireLater?()
     precondition(interrupted.interruptions == 1, "expiration was recorded more than once")

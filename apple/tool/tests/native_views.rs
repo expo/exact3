@@ -624,7 +624,7 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
 }
 
 #[cfg(target_os = "macos")]
-#[path = "fields/xctest.rs"]
+#[path = "support/ui.rs"]
 mod xctest;
 
 #[cfg(target_os = "macos")]
