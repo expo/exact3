@@ -2231,6 +2231,7 @@ seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-
 interface = "game/web/src/lib.rs"
 ceiling = 5097
 grow = [
+    [10, "Settle pending calls and discard late replies at embedded worker retirement (LLP 1183.011 B10)."],
     [12, "Expose schema-checked game messages and live render scale on a ready embed handle."],
     [7, "Allow development web pages to opt out of GPU timestamps via page.timestamps = false or --no-timestamps."],
     [291, "Add opt-in OffscreenCanvas 2D OS text bridge (game/web/os-text.mjs), compute staged detection and custom_hooks export arm, and OS_TEXT deletion-equivalence gate (0 B when unused)."],

@@ -29,7 +29,7 @@ function target() {
   };
 }
 
-function harness({ source = hostSource, dpr = 2, width = 1280, height = 832, refuseResize = () => '' } = {}) {
+function harness({ source = hostSource, dpr = 2, width = 1280, height = 832, refuseResize = () => '', embed = false, hold = () => false, timers = {} } = {}) {
   const win = target(), doc = Object.assign(target(), { hidden: false, querySelector: () => null });
   const canvas = Object.assign(target(), {
     focus() {}, setPointerCapture() {}, dataset: {},
@@ -41,13 +41,14 @@ function harness({ source = hostSource, dpr = 2, width = 1280, height = 832, ref
     constructor() { this.sent = []; this.terminated = 0; workers.push(this); }
     postMessage(data) {
       this.sent.push(data);
+      if (hold(data)) return;
       const err = data.type === 'resize' ? refuseResize(data.facts) : '';
       queueMicrotask(() => this.onmessage?.({ data: { type: 'reply', id: data.id, result: {}, error: err } }));
     }
     terminate() { this.terminated++; }
   }
   const env = {
-    ...flags, Worker, window: win, document: doc, navigator: {}, performance,
+    ...flags, ...timers, EMBED: embed, Worker, window: win, document: doc, navigator: {}, performance,
     record: (type, data) => ({ type, ...data }),
     console: { error: e => errors.push(String(e)) },
     ResizeObserver: class { observe() {} disconnect() {} },
@@ -177,3 +178,40 @@ for (const [name, from, to] of [
     await assert.rejects(runScaleBehavior(s => s.replace(from, to)));
   });
 }
+
+for (const finish of ['reply', 'timeout']) test(`retiring an embed settles requests on ${finish}`, async () => {
+  let fallback;
+  const timers = {
+    setTimeout(fn, ms) { assert.equal(ms, 250); fallback = fn; return 1; },
+    clearTimeout() { fallback = undefined; },
+  };
+  const h = harness({ embed: true, timers, hold: ({ type }) => ['resize', 'state', 'stop'].includes(type) });
+  const controller = new AbortController();
+  const game = await h.open({ signal: controller.signal });
+  const worker = h.workers[0];
+  const outcomes = [];
+  for (const call of [game.renderScale({ renderScale: 0.5 }), game.state()]) {
+    call.then(() => outcomes.push('resolved'), error => outcomes.push(error.message));
+  }
+  await turns();
+  assert.ok(worker.sent.some(m => m.type === 'resize'));
+  controller.abort();
+  controller.abort();
+  const stops = worker.sent.filter(m => m.type === 'stop');
+  assert.equal(stops.length, 1);
+  const reply = m => worker.onmessage({ data: { type: 'reply', id: m.id, result: {} } });
+  if (finish === 'reply') reply(stops[0]); else fallback();
+  await turns();
+  assert.equal(worker.terminated, 1);
+  assert.equal(outcomes.length, 2, 'all outstanding calls settle by retirement');
+  for (const outcome of outcomes) assert.match(outcome, /closed|cancelled/);
+  for (const m of worker.sent) reply(m);
+  worker.onerror({ preventDefault() {}, message: 'late failure' });
+  await turns();
+  assert.equal(outcomes.length, 2);
+  assert.deepEqual(h.errors, []);
+  const replacement = harness({ embed: true });
+  const reopened = await replacement.open();
+  assert.equal((await reopened.renderScale({ renderScale: 0.5 })).ratio, 1);
+  await reopened.close();
+});

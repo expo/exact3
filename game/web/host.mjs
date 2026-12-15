@@ -18,18 +18,19 @@ export async function open(canvas, options = {}) {
   const report = reason => options.onError ? options.onError(reason) : console.error(reason);
   const request = (type, data = {}, transfer = []) => new Promise((resolve, reject) => {
     if (closing && type !== 'stop') return reject(Error('session closed; fix: open a new game'));
-    if (EMBED && options.signal?.aborted && !['stop', 'publishedAck'].includes(type)) return reject(Error('mount cancelled; fix: mount a world before posting'));
+    if (EMBED && (mountClose.retired || (options.signal?.aborted && !['stop', 'publishedAck'].includes(type)))) return reject(Error('mount cancelled; fix: mount a world before posting'));
     const id = ++sequence, message = record(type, { id, ...data });
     pending.set(id, { resolve, reject, ...(BRIDGE ? { type, message: data.kind?.name === 'Message' } : {}) }); worker.postMessage(message, transfer);
   });
   const failure = (reason, acknowledge, fatal = false) => {
-    if (reason?.reported || (fatal && failed)) return;
+    if ((EMBED && mountClose.retired) || reason?.reported || (fatal && failed)) return;
     if (fatal) failed = true;
     try { for (const p of pending.values()) p.reject(Object.assign(Error(reason), { reported: fatal })); pending.clear(); }
     finally { acknowledge?.(); }
     report(reason);
   };
   worker.onmessage = ({ data }) => {
+    if (EMBED && mountClose.retired) return;
     try { data = record(data.type, data); } catch (error) { failure(String(error)); return; }
     if (FRAME_RATE && data.type === 'frameStats') return closing || failed || onFrame?.(data.value);
     if (BRIDGE && data.type === 'inputTaken') { for (const id of sends.keys()) if (id <= data.through) sends.delete(id); return; }
@@ -66,8 +67,17 @@ export async function open(canvas, options = {}) {
       SOUND && (gate.closed = true); abort.abort();
       SOUND && gate.heard?.close(); mountClose.storeClose?.();
       if (mountClose.ready) { observer.disconnect(); media.removeEventListener('change', ratioChanged); }
-      const end = () => worker.terminate(), timer = setTimeout(end, 250);
-      request('stop').then(() => { clearTimeout(timer); end(); }, end);
+      const retire = () => {
+        if (mountClose.retired) return;
+        mountClose.retired = true;
+        clearTimeout(timer);
+        worker.terminate();
+        const error = Error('session closed; fix: open a new game');
+        for (const call of pending.values()) call.reject(error);
+        pending.clear();
+      };
+      const timer = setTimeout(retire, 250);
+      request('stop').then(retire, retire);
     };
     options.signal?.addEventListener('abort', cancelled, { once: true });
     if (options.signal?.aborted) { cancelled(); throw Error('mount cancelled'); }
@@ -110,7 +120,7 @@ export async function open(canvas, options = {}) {
   /* PAGE_STORE_OPTIONS */
   const starting = new Promise(start => { facts = size(); const offscreen = canvas.transferControlToOffscreen(); start(request('start', { canvas: offscreen, facts, options: workerOptions }, [offscreen])); });
   if (worker.failed) worker.onerror(worker.failed);
-  const started = await starting.catch(error => { abort.abort(); worker.terminate(); throw error; });
+  const started = await starting.catch(error => { if (EMBED && options.signal?.aborted) throw error; abort.abort(); worker.terminate(); throw error; });
   if (EMBED && options.signal?.aborted) throw Error('mount cancelled');
   if (EMBED && !BRIDGE) options.onPacket?.([], () => {}, { history: 1, complete: true });
   MARKS && performance.mark('start.started');
