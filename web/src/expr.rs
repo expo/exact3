@@ -1178,14 +1178,11 @@ fn lower_checked(
                 Opcode::Field => {
                     let record = pop(&mut stack)?;
                     if record.failure
-                        && id != 0
+                        && id == 1
                         && plan.mutations.is_empty()
                         && plan.resource_pages.is_empty()
                     {
-                        return Err(
-                        "resource failure projection beyond code: its message is the host's text"
-                            .into(),
-                    );
+                        return Err("resource failure message is host-specific".into());
                     }
                     let printed = Entry {
                         projection: Some((record.js.clone(), id)),
