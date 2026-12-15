@@ -475,3 +475,81 @@ component App
     assert_eq!(mirror.nodes[&out_id].text, "Submitted: tiger");
     assert!(session.acknowledge_delta(seq2, rev2, gen2));
 }
+
+#[cfg(exact_native)]
+#[test]
+fn press_observes_every_edit_in_order() {
+    let plan = compile_plan(
+        r#"
+component App
+  state draft = ""
+  state changes = ""
+  state receipt = ""
+  action edit(value: string)
+    draft = value
+    changes = `${changes}[${value}]`
+  action send
+    receipt = changes
+  view
+    column
+      input value=draft input=edit aria-label="Draft" testId="draft"
+      button press=send testId="send"
+        text "Send"
+      text `Sent ${receipt}` testId="receipt"
+"#,
+    );
+
+    let deliver = |values: &[&str]| {
+        let mut session = Session::boot(
+            &plan,
+            21,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        let initial = session.take_delta().unwrap();
+        let (rev, generation, _) = delta_header(initial);
+        mirror.apply(initial);
+        let seq = session.in_flight_seq();
+        assert!(session.acknowledge_delta(seq, rev, generation));
+
+        let field = mirror.by_test_id("draft").unwrap();
+        let button = mirror.by_test_id("send").unwrap();
+        let field_gen = mirror.nodes[&field].generation;
+        // The UI captures every input against the same scene and is still busy at press time.
+        assert!(session.text_with_capture(rev, field, field_gen, "a".into(), false, 9));
+        let pending = session.take_delta().expect("first edit").to_vec();
+        for (index, value) in values.iter().enumerate() {
+            assert!(session.text_with_capture(
+                rev,
+                field,
+                field_gen,
+                (*value).into(),
+                false,
+                10 + index as u64,
+            ));
+            assert!(session.take_delta().is_none());
+        }
+        assert!(session.press(rev, button, mirror.nodes[&button].generation, 20));
+        assert!(session.take_delta().is_none());
+        assert_eq!(session.in_flight_seq(), seq + 1);
+        let (edit_rev, edit_generation, _) = delta_header(&pending);
+        mirror.apply(&pending);
+        assert!(session.acknowledge_delta(seq + 1, edit_rev, edit_generation));
+        let scene = session.take_delta().expect("receipt after acknowledgement");
+        let (next_rev, next_gen, _) = delta_header(scene);
+        mirror.apply(scene);
+        assert!(session.acknowledge_delta(seq + 2, next_rev, next_gen));
+        assert!(session.take_delta().is_none());
+        mirror.nodes[&mirror.by_test_id("receipt").unwrap()]
+            .text
+            .clone()
+    };
+
+    let expected = "Sent [a][ab][abc][abcd]";
+    assert_eq!(deliver(&["ab", "abc", "abcd"]), expected);
+    assert_ne!(deliver(&["abcd"]), expected, "dropped edits");
+    assert_ne!(deliver(&["abc", "ab", "abcd"]), expected, "reordered edits");
+}
