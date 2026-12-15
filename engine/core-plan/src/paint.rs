@@ -1312,8 +1312,7 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
 /// The core and the fixed operands shared by its mounted rows. A snapshot holds its
 /// own bound choices, so reading it can never observe a later edit's operand.
 pub struct Reader<'a> {
-    pub(crate) list_generations: Option<&'a alloc::collections::BTreeMap<exact_core::SlotId, u32>>,
-    pub(crate) windows: Option<&'a crate::state::Windows>,
+    pub(crate) windows: Option<crate::state::WindowReader<'a>>,
     pub(crate) core: &'a exact_core::CoreSession,
     pub(crate) paint: Option<&'a PaintRows>,
 }
@@ -1325,10 +1324,7 @@ impl core::ops::Deref for Reader<'_> {
 }
 impl<'a> Reader<'a> {
     pub fn list_generation(&self, id: exact_core::SlotId) -> Option<u32> {
-        if let Some(windows) = self.windows {
-            return windows.generation(self.core, id);
-        }
-        self.list_generations?.get(&id).copied()
+        self.windows?.generation(self.core, id)
     }
     pub fn list_total_count(&self, id: exact_core::SlotId) -> Option<u32> {
         self.windows?.total_count(id)

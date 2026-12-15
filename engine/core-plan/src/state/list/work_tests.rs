@@ -55,6 +55,7 @@ fn window_work_at_three_logical_lengths() {
         let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
         let id = s.target("list").unwrap();
         s.action(ActionsId(0), &[numbers(0..n)]).unwrap();
+        assert_eq!(s.style_reader().list_total_count(id), Some(n as u32));
         let bootstrap = rows(&s, id).len();
         let middle = f64::from(n / 2 * 24);
         settle(&mut s, id, middle);
@@ -210,7 +211,7 @@ fn refused_feedback_restores_the_anchor_extents_and_mounted_generations() {
     let before = (
         s.window_position(id),
         rows(&s, id),
-        s.list_generations().unwrap().clone(),
+        s.list(id).unwrap().mounts.live.clone(),
     );
     s.limits().outcome_records = s.core().outcomes().len();
     assert!(s.report_window(id, 480.).is_err());
@@ -219,7 +220,7 @@ fn refused_feedback_restores_the_anchor_extents_and_mounted_generations() {
         (
             s.window_position(id),
             rows(&s, id),
-            s.list_generations().unwrap().clone()
+            s.list(id).unwrap().mounts.live.clone()
         )
     );
     s.limits().outcome_records = usize::MAX;

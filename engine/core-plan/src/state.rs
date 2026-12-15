@@ -23,7 +23,7 @@ use support::Field;
 mod append;
 mod list;
 pub use list::WindowFeedback;
-pub(crate) use list::Windows;
+pub(crate) use list::{WindowReader, Windows};
 mod mount;
 mod root_font;
 mod selection;
@@ -227,8 +227,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
     pub fn style_reader(&self) -> crate::paint::Reader<'_> {
         crate::paint::Reader {
-            list_generations: self.list_generations(),
-            windows: self.windows(),
+            windows: self.window_reader(),
             core: &self.core,
             paint: self.styles.as_ref().and_then(|s| s.paint()),
         }

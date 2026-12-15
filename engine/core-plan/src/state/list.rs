@@ -20,6 +20,7 @@ use exact_core_regions::template::{
 use exact_plan::{strings::MAX_STRING, NodesId};
 
 mod feedback;
+pub(crate) use feedback::WindowReader;
 pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
@@ -1355,13 +1356,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.region.as_ref()?.windows()
     }
 
-    pub(in crate::state) fn list_generations(&self) -> Option<&BTreeMap<SlotId, u32>> {
-        if const { SELECT & crate::WINDOWS == 0 } {
-            return None;
-        }
-        let held = &self.state.as_ref()?.region.as_ref()?.rows.as_ref()?.1;
-        Some(&held.downcast_ref::<List>()?.mounts.live)
-    }
     pub fn shown_target(
         &self,
         numbers: &exact_core::scene_names::NodeNumbers,
