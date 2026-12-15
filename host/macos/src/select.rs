@@ -68,6 +68,7 @@ pub struct SelectedPlan {
     pub multi_window: bool,
     pub host_commands: bool,
     pub share: bool,
+    pub open_url: bool,
     pub reveal: bool,
     pub window_commands: bool,
     pub nav_chrome: bool,
@@ -321,7 +322,9 @@ pub(crate) fn select_with_modules(
         selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);
     let reveal = exact_core_plan::any_command(plan, |name, _| name == "scrollIntoView");
     let share = exact_core_plan::any_command(plan, |name, _| name == "share");
-    let host_commands = exact_core_link::plan_uses_host_commands(plan) || reveal || share;
+    let open_url = exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 1);
+    let host_commands =
+        exact_core_link::plan_uses_host_commands(plan) || reveal || share || open_url;
     let multi_window = exact_core_link::plan_uses_open_window(plan)
         || !plan.route_windows.is_empty()
         || plan_uses_window_links(plan);
@@ -680,6 +683,7 @@ pub(crate) fn select_with_modules(
         multi_window,
         host_commands,
         share,
+        open_url,
         reveal,
         window_commands: exact_core_link::plan_uses_window_commands(plan),
         nav_chrome,
@@ -808,6 +812,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         multi_window: true,
         host_commands: true,
         share: true,
+        open_url: true,
         reveal: true,
         window_commands: true,
         nav_chrome: true,

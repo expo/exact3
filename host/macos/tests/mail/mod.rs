@@ -1037,6 +1037,27 @@ component Cards:
 }
 
 #[test]
+#[ignore = "records URL delivery after worker acknowledgement"]
+fn open_url_on_appkit() {
+    exercise_open_url(true);
+}
+
+#[test]
+#[ignore = "records URL delivery on a direct session"]
+fn open_url_on_main() {
+    exercise_open_url(false);
+}
+
+fn exercise_open_url(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "OpenURL",
+        include_str!("open_url.contract"),
+        include_str!("OpenURLWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "checks native sharing after a worker scene acknowledgement"]
 fn list_share_on_appkit() {
     exercise_list_share(true);

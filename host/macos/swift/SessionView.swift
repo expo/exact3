@@ -490,8 +490,11 @@ final class SessionView: NSView {
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).
   func applyMacHostCommands(_ commands: [(UInt32, UInt32)]) {
     var reveal = MacReveal()
+    var url = MacURLCommand()
     for (kind, arg) in commands {
-      applyMacHostCommand(kind, arg, &reveal)
+      if !url.consume(self, kind, arg) {
+        applyMacHostCommand(kind, arg, &reveal)
+      }
     }
   }
 

@@ -1440,6 +1440,8 @@ component App:
     }
 }
 
+#[path = "product_native/bodies.rs"]
+mod bodies;
 #[path = "product_native/edges.rs"]
 mod edges;
 #[path = "product_native/filters.rs"]

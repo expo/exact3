@@ -187,12 +187,14 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         out.push_str("    body: |wire| match wire {\n");
         for bytes in bodies {
             let code = exact_core_eval::linked_body(bytes)?;
-            writeln!(
-                out,
-                "        {bytes:?} => Ok(({}).to_vec()),",
-                code.trim_end()
-            )
-            .unwrap();
+            // The pattern checker recurses once per byte in a slice pattern.
+            // Keep small dispatch tables intact and compare long bodies as slices.
+            if bytes.len() > 256 {
+                write!(out, "        _ if wire == b\"{}\"", bytes.escape_ascii()).unwrap();
+            } else {
+                write!(out, "        {bytes:?}").unwrap();
+            }
+            writeln!(out, " => Ok(({}).to_vec()),", code.trim_end()).unwrap();
         }
         out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
         // A product's bodies are its admission of instructions.

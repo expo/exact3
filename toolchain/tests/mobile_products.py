@@ -206,6 +206,16 @@ class Products(unittest.TestCase):
              patch.object(release, "read_profile", return_value=profile), \
              patch.object(release, "run", return_value=names) as run:
             self.assertEqual(release.apple_identity(meta)[2:4], (grants, selector))
+            ios = names.replace("Apple Distribution", "iPhone Distribution")
+            run.return_value = ios
+            self.assertEqual(release.apple_identity(meta)[2:4], (grants, selector))
+            for bad in (ios.replace("iPhone Distribution", "iPhone Developer"),
+                        names.replace("Apple Distribution", "Apple Development"),
+                        ios.replace(selector, "0" * 40), ios + "\n" + names):
+                run.return_value = bad
+                with self.assertRaises(ValueError):
+                    release.apple_identity(meta)
+            run.return_value = names
             for change in (dict(TeamIdentifier=["wrong"]), dict(UUID="wrong"),
                            dict(ProvisionedDevices=[]), dict(ProvisionsAllDevices=True),
                            dict(ExpirationDate=release.datetime.datetime(2000, 1, 1))):
@@ -232,6 +242,49 @@ class Products(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA256"):
                 release.apple_identity(meta)
 
+    def test_import_checks_embedded_profile_and_signed_grants_separately(self):
+        meta = dict(product="ios-archive", id="dev.exact.shop")
+        grants = {"application-identifier": "T.dev.exact.shop", "keychain-access-groups": ["T.shared"],
+                  "com.apple.developer.team-identifier": "T", "get-task-allow": False}
+        signed = dict(grants)
+        profile = dict(TeamIdentifier=["T"], UUID="U", Name="Store", DeveloperCertificates=[b"leaf"],
+                       Entitlements=grants, ExpirationDate=release.datetime.datetime(2099, 1, 1))
+        env = dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U",
+                   EXACT_STORE_CERT_SHA256=release.digest(b"leaf"))
+
+        def codesign(tool, mode, option, *args, **kwargs):
+            self.assertEqual(tool, "codesign")
+            if option == "--entitlements":
+                return release.plistlib.dumps(signed)
+            if option.startswith("--extract-certificates="):
+                Path(option.split("=", 1)[1] + "0").write_bytes(b"leaf")
+
+        with patch.dict(release.os.environ, env, clear=True), \
+             patch.object(release, "run", side_effect=codesign), \
+             patch.object(release, "check_distribution_leaf"), \
+             patch.object(release, "read_profile", return_value=profile):
+            release.distribution(self.root, meta)
+            profile["UUID"] = "other"
+            with self.assertRaisesRegex(ValueError, "unexpected App Store profile"):
+                release.distribution(self.root, meta)
+            profile["UUID"] = "U"
+            for source in (grants, signed):
+                source["get-task-allow"] = True
+                with self.assertRaisesRegex(ValueError, "debug grants"):
+                    release.distribution(self.root, meta)
+                source["get-task-allow"] = False
+
+    def test_distribution_certificate_uses_the_common_name(self):
+        for label in ("Apple Distribution", "iPhone Distribution"):
+            subject = f"subject=\n    CN={label}: Example (T)\n    OU=T"
+            with patch.object(release, "run", return_value=subject):
+                release.check_distribution_leaf(self.root / "leaf")
+        for subject in ("CN=iPhone Developer: Example (T)\n    O=Apple Distribution: Example",
+                        "CN=Apple Development: iPhone Distribution: Example",
+                        "CN=Apple Distribution: Example\n    CN=iPhone Developer: Example"):
+            with patch.object(release, "run", return_value=subject), self.assertRaises(ValueError):
+                release.check_distribution_leaf(self.root / "leaf")
+
     def test_source_export_rechecks_signed_archive_and_exported_resources(self):
         root, meta = self.prepared("ios")
         meta["product"] = "ios"
@@ -256,7 +309,8 @@ class Products(unittest.TestCase):
                     z.writestr("Payload/Hello.app/" + name, data)
                 z.writestr("Payload/Hello.app/Info.plist", info)
 
-        env = dict(EXACT_APPLE_TEAM="T", EXACT_STORE_CERT_SHA256="a" * 64)
+        env = dict(EXACT_APPLE_TEAM="T", EXACT_STORE_CERT_SHA256="a" * 64,
+                   EXACT_APPLE_PROFILE="UUID")
         with patch.dict(release.os.environ, env, clear=True), \
              patch.object(release, "sign_archive", return_value=("pinned", "UUID")), \
              patch.object(release, "apple_archive", return_value=expected) as archive, \
@@ -282,6 +336,12 @@ class Products(unittest.TestCase):
                         release.sign_apple(root, meta, work, work)
                 if name in resources:
                     resources[name] = b"approved"
+            imported = self.root / "imported"
+            imported.mkdir()
+            selected = (None, {"UUID": "UUID"}, None, "pinned", "iPhone Distribution: Example")
+            with patch.object(release, "apple_identity", return_value=selected):
+                release.sign_apple(root, dict(meta, product="ios-archive"), imported, imported)
+            self.assertFalse((imported / "signed.xcarchive.zip").exists())
 
     def test_isolated_internal_submission_profile(self):
         args = self.fake_receipt()

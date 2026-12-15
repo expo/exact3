@@ -95,7 +95,7 @@ where
             matches!(name, "setScheme" | "focus" | "blur")
                 || (cfg!(any(exact_host_appkit, target_os = "ios")) && name == "share")
                 || (cfg!(target_os = "ios") && name == "scrollBy" && n == 3)
-                || (cfg!(target_os = "ios") && name == "openURL" && n == 1)
+                || (cfg!(any(exact_host_appkit, target_os = "ios")) && name == "openURL" && n == 1)
                 || (Self::HOST_REVEALS && name == "scrollIntoView")
                 || (cfg!(exact_host_appkit)
                     && (exact_core_plan::appkit_command(name) || name == "selectText"))

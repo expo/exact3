@@ -1702,6 +1702,7 @@ grow = [
   [100, "Publish file filter and multiplicity, validate selections and build typed Picked arrays for native controls (LLP 1258.001 D1)."],
   [4, "Move row operands directly into shared storage and cache sizes only for reusable subtrees (LLP 1190 C7)."],
   [144, "Bind one theme table per dynamic admission or mount, with nested colour and construction-count checks (LLP 1190)."],
+  [1, "Distinguish a URL reply from an AppKit open request (LLP 1258.001 D3)."],
   [70, "Publish bounded path records and numeric paint with vector paint updates and test retained revisions (LLP 1177.019)."],
 ]
 
@@ -3354,6 +3355,7 @@ grow = [
   [28, "Select text in an active or newly focused Mac editor and preserve marked text. LLP 1258.001 D3."],
   [2, "Leave UIKit button measurements out of both AppKit archive recipes (LLP 1258.004)."],
   [27, "Check the Mac store library during admission and select it for local builds. LLP 1252 D1."],
+  [60, "Deliver URL commands in both AppKit drains and share the external link policy (LLP 1258.001 D3)."],
 ]
 
 [[piece]]

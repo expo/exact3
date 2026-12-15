@@ -1,0 +1,20 @@
+component App:
+  state rows = range(80)
+  state ready = false
+  action show(link: string):
+    ready = true
+    openURL(link)
+    openURL("mailto:inbox@example.test")
+  action again(link: string):
+    openURL(link)
+  view:
+    column width="100%" height="100%":
+      button press=show("https://example.test/山") testId="show":
+        text "Open"
+      if ready:
+        button press=again("tel:1234") testId="again":
+          text "Again"
+      list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
+        for i in rows key=`r${i}`:
+          row height=40:
+            text `Message ${i}`

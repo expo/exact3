@@ -17,11 +17,14 @@ struct AppWindowUpdates {
     host.windowUpdates.applying = true
     defer { host.windowUpdates.applying = false }
     var reveal = MacReveal()
+    var url = MacURLCommand()
     for update in updates {
-      if update.kind == 0 {
-        applyWorkerDialog(host, update)
-      } else {
-        applyWorkerHostCommand(host, update, &reveal)
+      if !url.consume(host, update.kind, update.arg) {
+        if update.kind == 0 {
+          applyWorkerDialog(host, update)
+        } else {
+          applyWorkerHostCommand(host, update, &reveal)
+        }
       }
       guard !host.retired, session == host.session else { return false }
     }

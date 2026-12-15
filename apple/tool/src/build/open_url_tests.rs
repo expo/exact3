@@ -15,8 +15,8 @@ fn uikit_mask(plan: &exact_plan::Plan) -> u32 {
 }
 
 #[test]
-fn only_uikit_admits_a_url_open_that_waits_for_no_reply() {
-    let open = compile("openURL(\"app-settings:\")");
+fn apple_hosts_admit_a_url_open_that_waits_for_no_reply() {
+    let open = compile("openURL(\"https://example.com/\")");
     let reply = compile("openURL(\"https://example.com/\", \"status\")");
     let hello = contract::compile_path(&crate::root().join("apps/hello/app.contract")).unwrap();
     let missing = |host: AdmissionHost, plan: &exact_plan::Plan| {
@@ -30,11 +30,11 @@ fn only_uikit_admits_a_url_open_that_waits_for_no_reply() {
     assert!(!refused.contains_key("command.openURL"), "{refused:?}");
     let error = exact_core_link::admit_ios(&reply, false).unwrap_err();
     assert!(error.contains("command.openURL.reply"), "{error}");
-    for host in [
-        AdmissionHost::AppKit,
-        AdmissionHost::AndroidCanvas,
-        AdmissionHost::Portable,
-    ] {
+    assert!(!missing(AdmissionHost::AppKit, &open).contains_key("command.openURL"));
+    let refused = missing(AdmissionHost::AppKit, &reply);
+    assert!(refused.contains_key("command.openURL.reply"), "{refused:?}");
+    assert!(!refused.contains_key("command.openURL"), "{refused:?}");
+    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
         assert!(missing(host, &open).contains_key("command.openURL"));
         assert!(missing(host, &reply).contains_key("command.openURL"));
     }
@@ -50,10 +50,14 @@ fn only_uikit_admits_a_url_open_that_waits_for_no_reply() {
     exact_core_link::admit_ios(&open, false).unwrap();
     assert_ne!(uikit_mask(&open) & HOST_COMMANDS, 0);
     assert_eq!(uikit_mask(&hello) & HOST_COMMANDS, 0);
+    let product = exact_core_link::emit_appkit(&open, false, false, true, false).unwrap();
+    let mask = product.split_once("property_mask: ").unwrap().1;
+    let mask: u32 = mask.split(',').next().unwrap().parse().unwrap();
+    assert_ne!(mask & HOST_COMMANDS, 0);
     assert!(
-        exact_core_link::emit_appkit(&open, false, false, true, false)
+        exact_core_link::emit_appkit(&reply, false, false, true, false)
             .unwrap_err()
-            .contains("command.openURL")
+            .contains("command.openURL.reply")
     );
 }
 

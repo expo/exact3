@@ -650,19 +650,41 @@ extension SessionView {
              @inline(__always) func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}\n",
         );
     }
-    if selected.hrefs && selected.native_hints {
+    let hrefs = selected.hrefs && selected.native_hints;
+    if hrefs || selected.open_url {
         swift.push_str(
             &r#"struct AppExternalLinks {
   var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+
+  static func destination(_ text: String) -> URL? {
+    guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
+      let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+      ["$schemes"].contains(scheme)
+    else { return nil }
+    return url
+  }
 }
-private func appHrefValue(_ snapshot: Snapshot, _ id: UInt32) -> String {
+"#
+            .replace(
+                "$schemes",
+                &allowed_schemes(UrlSink::Href, &[]).join(r#"", ""#),
+            ),
+        );
+    } else {
+        swift.push_str("struct AppExternalLinks {}\n");
+    }
+    if selected.open_url {
+        swift.push_str(include_str!("../swift/OpenURL.swift"));
+    } else {
+        swift.push_str("struct MacURLCommand { @inline(__always) func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
+    }
+    if hrefs {
+        swift.push_str(
+            r#"private func appHrefValue(_ snapshot: Snapshot, _ id: UInt32) -> String {
   stringBytes { exact_snapshot_side_text(snapshot.raw, SceneTable.href.rawValue, UInt64(id), $0) }
 }
 private func appExternalURL(_ snapshot: Snapshot, _ id: UInt32) -> URL? {
-  guard let url = URL(string: appHrefValue(snapshot, id)), let scheme = url.scheme?.lowercased(),
-    ["$schemes"].contains(scheme)
-  else { return nil }
-  return url
+  AppExternalLinks.destination(appHrefValue(snapshot, id))
 }
 extension SceneControlView {
   override func accessibilityURL() -> URL? {
@@ -691,16 +713,11 @@ func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> B
   }
   return true
 }
-"#
-            .replace(
-                "$schemes",
-                &allowed_schemes(UrlSink::Href, &[]).join(r#"", ""#),
-            ),
+"#,
         );
     } else {
         swift.push_str(
-            "struct AppExternalLinks {}\n\
-             @inline(__always) func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }\n",
+            "@inline(__always) func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }\n",
         );
     }
 }
