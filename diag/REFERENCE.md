@@ -43,7 +43,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, build, push, symbolicate, migrate, feedback, module
+    expected  one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, release, build, push, symbolicate, migrate, feedback, module
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -1935,6 +1935,7 @@ Failing input:
       button("Go", onClick=tap)
   $ exact check app.contract
 exact build ios --release --plan
+exact release ios
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
@@ -1956,6 +1957,7 @@ Repaired, by its machine-applicable fix:
       button("Go", press=tap)
   $ exact check app.contract
 exact build ios --release --plan
+exact release ios
 ```
 
 <a id="check.warning"></a>
@@ -2044,9 +2046,9 @@ Failing input:
 
 Its record:
   error[build.release-requires-catalogue-link] finding: Release iOS builds require per-app catalogue linking
-    release iOS builds require a per-app catalogue link. This command currently assembles development bundles.
-    lost      No release iOS bundle was built.
-    fix       Inspect release build requirements with --plan: exact build ios --release --plan --json [a step to complete]
+    Building an iOS release from source for this profile requires a per-app catalogue link.
+    lost      No package or symbol archive was produced.
+    fix       Inspect the build plan: exact build ios --plan --json --release --profile direct [a step to complete]
     doc       diag/REFERENCE.md#build.release-requires-catalogue-link
 
 It has no machine-applicable fix: its fixes are steps to complete.
@@ -2222,10 +2224,11 @@ Failing input:
   --- app.json
   {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
   $ exact build android --release --profile play
+exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000
 
 Its record:
   error[build.producer-unavailable] finding: No package producer is installed
-    Supply a Play module with --store-input and --expect. Use --plan to check ANDROID_HOME and other prerequisites.
+    Supply a Play module with --store-input and --expect.
     lost      No package or symbol archive was produced.
     fix       Inspect the build plan: exact build android --plan --json --release --profile play [a step to complete]
     doc       diag/REFERENCE.md#build.producer-unavailable

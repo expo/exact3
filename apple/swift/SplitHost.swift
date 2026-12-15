@@ -28,6 +28,25 @@ final class SplitHost {
     return (outlet: UInt32(entry.key >> 8), column: UInt32(entry.key & 0xff))
   }
 
+  // UIKit ends editing when the old stack detaches its page. Keep the app's
+  // editing subtree in the same window until the new stack mounts that page.
+  private func carryEditor(_ page: UIViewController, in host: SessionView) -> (() -> Void)? {
+    guard let root = page.viewIfLoaded as? SceneContent, let window = host.window,
+      root.window === window
+    else {
+      return nil
+    }
+    func editing(_ view: UIView) -> Bool {
+      if view.isFirstResponder && (view is UITextField || view is UITextView) { return true }
+      return view.subviews.contains(where: editing)
+    }
+    let children = root.subviews
+    guard let index = children.firstIndex(where: editing) else { return nil }
+    let body = children[index]
+    host.addSubview(body)
+    return { root.insertSubview(body, at: min(index, root.subviews.count)) }
+  }
+
   func syncColumns(
     _ view: SessionView,
     outlet: UInt32,
@@ -36,6 +55,17 @@ final class SplitHost {
     makeNavController: (UInt32) -> UINavigationController
   ) -> Bool {
     guard entries.contains(where: { $0.column != 0 }) else {
+      if activeColumns[outlet] == [0, 1],
+        let top = nav(outlet: outlet, column: 1)?.topViewController,
+        let last = entries.last, let primary = view.navigation[outlet],
+        top === buildController(last), let restore = carryEditor(top, in: view)
+      {
+        teardownSecondaryColumns(outlet: outlet)
+        primary.setViewControllers(entries.map(buildController), animated: false)
+        primary.view.layoutIfNeeded()
+        restore()
+        return true
+      }
       teardownSecondaryColumns(outlet: outlet)
       return false
     }
@@ -49,6 +79,13 @@ final class SplitHost {
       }
     }
     let activeCols = grouped.keys.sorted()
+    var restore: (() -> Void)?
+    if activeColumns[outlet] == nil, activeCols == [0, 1], let detail = grouped[1]?.last,
+      detail === view.navigation[outlet]?.topViewController
+    {
+      restore = carryEditor(detail, in: view)
+    }
+    defer { restore?() }
     activeColumns[outlet] = activeCols
     fallbackWidths[outlet] = specs
     for existing in Array(columnNavs.keys)

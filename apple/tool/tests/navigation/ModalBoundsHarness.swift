@@ -407,6 +407,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let other = CGRect(x: 140, y: 0, width: 180, height: 300)
         host.reportedColumns = [initial, other]
         let pages = [UIViewController(), UIViewController()]
+        pages[1].view = SceneContent()
         func installColumns() {
           _ = columns.syncColumns(
             host, outlet: 100, entries: [home, detail],
@@ -425,6 +426,63 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.reportedColumns = [initial, other]
         columns.layoutColumns(host, outlet: 100)
         check(sidebar.view.frame == initial, "missed authoritative frames after fallback")
+        let page = pages[1]
+        let body = UIView(frame: page.view.bounds)
+        let sibling = UIView()
+        page.view.addSubview(sibling)
+        let editor = UITextField(frame: CGRect(x: 4, y: 8, width: 132, height: 40))
+        body.addSubview(editor)
+        page.view.addSubview(body)
+        var ended = 0
+        editor.addAction(UIAction { _ in ended += 1 }, for: .editingDidEnd)
+        var compactDetail = detail
+        compactDetail.column = 0
+        func collapse(_ entries: [ExactSceneEntry]) {
+          func pageFor(_ entry: ExactSceneEntry) -> UIViewController {
+            entry.visit == detail.visit ? page : pages[0]
+          }
+          if !columns.syncColumns(
+            host, outlet: 100, entries: entries, buildController: pageFor,
+            makeNavController: { _ in UINavigationController() })
+          {
+            sidebar.setViewControllers(entries.map(pageFor), animated: false)
+            sidebar.view.layoutIfNeeded()
+          }
+        }
+        func checkEditor(_ direction: String) {
+          check(
+            editor.isFirstResponder && editor.window === window && ended == 0,
+            "lost editing on " + direction)
+          check(
+            editor.markedTextRange.map { editor.text(in: $0) } == "xyz",
+            "lost composition on " + direction)
+          check(
+            editor.selectedTextRange.map {
+              editor.offset(from: editor.beginningOfDocument, to: $0.start) == 1
+                && editor.offset(from: $0.start, to: $0.end) == 1
+            } == true, "lost selection on " + direction)
+          check(
+            page.view.subviews.first === sibling && page.view.subviews.last === body,
+            "misplaced content on " + direction)
+        }
+        check(editor.becomeFirstResponder(), "editor did not focus")
+        editor.setMarkedText("xyz", selectedRange: NSRange(location: 1, length: 1))
+        checkEditor("initial focus")
+        for _ in 0..<2 {
+          collapse([home, compactDetail])
+          checkEditor("collapse")
+          installColumns()
+          checkEditor("expansion")
+        }
+        collapse([home])
+        check(!editor.isFirstResponder && ended == 1, "retained a dismissed editor")
+
+        // Removing the outgoing stack before moving the content must end the edit.
+        installColumns()
+        check(editor.becomeFirstResponder(), "missing teardown control")
+        columns.teardownSecondaryColumns(outlet: 100)
+        collapse([home, compactDetail])
+        check(!editor.isFirstResponder && ended == 2, "teardown control did not end editing")
         columns.teardownSecondaryColumns(outlet: 100)
       } else {
         failures.append("requires iOS 26")
