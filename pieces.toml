@@ -1678,6 +1678,7 @@ grow = [
   [545, "Commit the wake result with its mounted holders, admit wakelock where a consumer reads it, and answer the hostless wake question (LLP 1172.008.001 D1, D2)."],
   [274, "Admit sized buttons and retain each face receipt throughout layout and environment changes (LLP 1258.004)."],
   [8, "Round fractional native button titles out to a whole point before adding control chrome."],
+  [3, "Check every reachable control size before preparing native button measurements (LLP 1258.004)."],
 ]
 
 [[piece]]

@@ -77,6 +77,29 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
+// Only result arms name sizes. A guard can compare arbitrary strings, including "regular".
+fn canonical_control_size(value: &mut Expr) {
+    match value {
+        Expr::Str(word, _) if word == "regular" => *word = "medium".into(),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => {
+            canonical_control_size(yes);
+            canonical_control_size(no);
+        }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                canonical_control_size(&mut arm.body);
+            }
+        }
+        Expr::Let { body, .. } | Expr::Typed(body, _, _) => canonical_control_size(body),
+        _ => {}
+    }
+}
+
 impl Lowerer<'_> {
     fn encode_drag_list(
         &mut self,
@@ -480,13 +503,10 @@ impl Lowerer<'_> {
                         crate::theme::motion_tokens(&self.cx),
                     ),
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
-                    _ if *rows == [StyleId::ControlSize]
-                        && matches!(&a.value, Expr::Str(name, _) if name == "regular") =>
-                    {
-                        Some(vec![Attr {
-                            value: Expr::Str("medium".into(), a.value.span()),
-                            ..a.clone()
-                        }])
+                    _ if *rows == [StyleId::ControlSize] => {
+                        let mut attr = a.clone();
+                        canonical_control_size(&mut attr.value);
+                        Some(vec![attr])
                     }
                     _ => None,
                 };

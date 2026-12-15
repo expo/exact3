@@ -4,12 +4,13 @@ use exact_core::layout_seam::ButtonMetrics;
 #[test]
 fn style_and_environment_replace_the_face_on_the_first_revision() {
     let plan = contract::compile(r#"component App:
-  state changed = false
+  state phase = 0
+  derive size = phase == 0 ? "small" : "regular"
   action toggle:
-    changed = !changed
+    phase = phase + 1
   view:
     column align-items="flex-start":
-      button "Go" press=toggle buttonStyle=(changed ? "bordered" : "plain") -exact-control-size="small"
+      button "Go" press=toggle buttonStyle=(phase == 2 ? "bordered" : "plain") -exact-control-size=size
       button "Go" -exact-control-size="regular"
 "#).unwrap();
     let mut inputs = host(VIEWPORT);
@@ -21,7 +22,7 @@ fn style_and_environment_replace_the_face_on_the_first_revision() {
             assert_eq!(r.title, "Go");
             let width = match r.configuration {
                 [1, 1] => 10.,
-                [6, 1] => 18.,
+                [6, 2] => 18.,
                 [1, 2] => 22.,
                 other => panic!("unexpected button {other:?}"),
             };
@@ -31,11 +32,16 @@ fn style_and_environment_replace_the_face_on_the_first_revision() {
     assert_eq!(engine.set_button_metrics(capture(1, 0.)), Verdict::Accepted);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
-    for (style, width, extra) in [(1, 10., 0.), (6, 18., 0.), (6, 18., 4.)] {
+    for (style, size, width, extra) in [
+        (1, 1, 10., 0.),
+        (1, 2, 22., 0.),
+        (6, 2, 18., 0.),
+        (6, 2, 18., 4.),
+    ] {
         let ack = received(&mut engine, &mut scene);
         assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
         let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
-        for (node, style, size, w) in [(kids[0], style, 1, width), (kids[1], 1, 2, 22.)] {
+        for (node, style, size, w) in [(kids[0], style, size, width), (kids[1], 1, 2, 22.)] {
             let material = scene.row::<exact_scene::Material>(node).unwrap().0;
             assert_eq!(
                 (material.button_style, material.control_size),

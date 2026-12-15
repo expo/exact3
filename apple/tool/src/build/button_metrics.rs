@@ -15,13 +15,18 @@ pub(crate) fn sized(plan: &Plan) -> bool {
         .any(|b| b.kind == BindingKind::Style && b.id == StyleId::ControlSize as u16)
 }
 
-/// Capture only the literal sizes and reachable styles of this product.
+/// Capture the sizes and styles each button can select.
 fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32)> {
-    let mut size = 0;
+    let mut sizes = BTreeSet::new();
     let mut styles = Vec::new();
     for binding in node.bindings.iter().map(|id| plan.binding(id)) {
-        if binding.kind == BindingKind::Style && binding.id == StyleId::ControlSize as u16 {
-            size = exact_core_plan::button_size(plan, &binding).unwrap_or_default();
+        if binding.kind == BindingKind::Style
+            && binding.id == StyleId::ControlSize as u16
+            && !exact_core_plan::button_sizes(plan, &binding, |size| {
+                sizes.insert(size);
+            })
+        {
+            return Vec::new();
         }
         if binding.kind == BindingKind::Prop && binding.id == PropId::ButtonStyle as u16 {
             exact_core_plan::closed_string_words(plan, &binding, |word| {
@@ -31,13 +36,13 @@ fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32
             });
         }
     }
-    if size == 0 {
-        return Vec::new();
-    }
     if styles.is_empty() {
         styles.push(1);
     }
-    styles.into_iter().map(|style| (style, size)).collect()
+    styles
+        .into_iter()
+        .flat_map(|style| sizes.iter().map(move |&size| (style, size)))
+        .collect()
 }
 
 #[derive(Default)]
