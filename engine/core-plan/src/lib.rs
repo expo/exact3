@@ -61,7 +61,7 @@ mod queries;
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, dialog_commands_required,
     haptic_commands_required, has_app_sources, list_seek_required, needs_dialogs, never_wakes,
-    root_font_command_required, surface_resource_reads,
+    root_font_command_required, surface_resource_reads, wakelock_required,
 };
 mod regions;
 mod sites;
@@ -72,6 +72,9 @@ pub use sites::{
     ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, needs_clips, Site,
 };
 pub mod visibility;
+pub use exact_scroll_placement::{
+    Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
+};
 #[cfg(not(exact_core_no_std))]
 pub use state::hooks::{ActionHook, CanonicalPlanOptions, RootSettings};
 pub use state::{
@@ -79,6 +82,7 @@ pub use state::{
     Admitted, CarryReport, OwnerBlock, Session, TabGuardVerdict, TerminalCarry, WindowFeedback,
     MAX_CLOCK,
 };
+pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
 
 /// A single observation of a mounted list, shared by direct and worker presentation.
@@ -107,7 +111,7 @@ pub use links::{
     HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS, MOUNTED_STYLE,
     NATIVE_BAR, OPTIONAL_DISPLAY, PAGINATED, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS,
     ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED,
-    TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
+    TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
@@ -178,6 +182,16 @@ impl Links {
             self.property_mask |= CLIPBOARD_WRITER;
         } else {
             self.property_mask &= !CLIPBOARD_WRITER;
+        }
+        self
+    }
+
+    /// Admit `wakelock` where a consumer of the wake result is linked (LLP 1172.008.001 D2).
+    pub const fn with_wakelock(mut self, linked: bool) -> Self {
+        if linked {
+            self.property_mask |= WAKELOCK;
+        } else {
+            self.property_mask &= !WAKELOCK;
         }
         self
     }
@@ -273,6 +287,7 @@ impl Links {
                         .then_some(Lower::Metadata)
                 })
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
+                .or_else(|| self.wake_lookup(host, key))
                 .or_else(|| (uikit && key == "handlers.event.error").then_some(Lower::Metadata))
                 .or_else(|| {
                     (appkit && matches!(key,
@@ -320,6 +335,16 @@ impl Links {
                         .then_some(Lower::Metadata)
                 })
         }
+    }
+
+    /// Only UIKit and a hostless test read the wake result; every other host refuses the
+    /// property until it has a consumer (LLP 1172.008.001, Delivery 1).
+    fn wake_lookup(self, host: AdmissionHost, key: &str) -> Option<Lower> {
+        (support::WAKE_ROWS
+            && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable)
+            && self.property_mask & WAKELOCK != 0
+            && key == support::WAKELOCK_KEY)
+            .then_some(support::WAKELOCK_COLUMN)
     }
 
     pub fn admit(self, p: &Plan) -> Result<Admission, String> {

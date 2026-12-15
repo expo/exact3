@@ -228,7 +228,10 @@ fn inspect(
             message
         }
     };
-    if let Some((_, message)) = sharing::command_refusal(plan, !canvas.drawers.is_empty(), false) {
+    let command = sharing::command_refusal(plan, !canvas.drawers.is_empty(), false);
+    let placement = exact_apple_stamp::classify::unlinked_list_placement(plan);
+    let wake = exact_apple_stamp::classify::unlinked_wakelock(plan);
+    for (_, message) in [command, placement, wake].into_iter().flatten() {
         admission.push(message.into(), message.into());
     }
     if swift_hooks::needs_gesture_bridge(plan) {

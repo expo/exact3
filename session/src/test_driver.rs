@@ -413,6 +413,23 @@ fn run_lines(
                     ));
                 }
             },
+            Step::ExpectWakelock { held, .. } => {
+                // The session's committed wake result, the one a UIKit host applies
+                // (LLP 1172.008.001 D2), not whether a platform granted it.
+                let state = match call(client, Op::Sync(Question::Wakelock))? {
+                    Answer::Answered(Answered::Wakelock(state)) => state,
+                    _ => return Err("the session did not answer its wake result".into()),
+                };
+                if state.held != *held {
+                    let (want, got) = match held {
+                        true => ("held", "released"),
+                        false => ("released", "held"),
+                    };
+                    assertions.push(format!(
+                        "expected wakelock {want}, the session has it {got}"
+                    ));
+                }
+            }
             Step::ExpectNoRequests { .. } => {
                 let issued = take_requests(client)?;
                 if !issued.is_empty() {

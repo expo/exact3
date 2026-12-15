@@ -86,6 +86,16 @@ macro_rules! core_entries {
         ) {
             $crate::exact_session_take_clipboard(raw, context, emit)
         }
+        /// # Safety
+        /// The session is live and `out` is writable.
+        #[cfg(exact_wakelock)]
+        #[export_name = concat!($prefix, "wakelock")]
+        pub unsafe extern "C" fn exact_session_wakelock(
+            raw: *const $crate::Session,
+            out: *mut $crate::WakeRecord,
+        ) -> bool {
+            $crate::exact_session_wakelock(raw, out)
+        }
         #[export_name = concat!($prefix, "take_haptics")]
         pub unsafe extern "C" fn exact_session_take_haptics(
             raw: *mut $crate::captured_session::Session<$engine>,

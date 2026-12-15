@@ -501,6 +501,43 @@ macro_rules! host_entries {
             }
         }
         /// # Safety
+        /// Call on the owning thread with a live, exclusive session of this constructor family
+        /// and a readable, aligned target record outside the session's storage. Answers a
+        /// list's placement request, or with sequence 0 reports a gesture's input epoch.
+        #[cfg(exact_native)]
+        #[export_name = concat!($prefix, "placed")]
+        pub unsafe extern "C" fn placed(
+            raw: *mut c_void,
+            session: u64,
+            publication_generation: u32,
+            target: *const Target,
+            sequence: u32,
+            epoch: u32,
+            run: u32,
+            applied: f64,
+            offset: f64,
+            cancelled: bool,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let (record, value) = exact_engine_api::placement_observation(
+                session, publication_generation, *target, [sequence, epoch, run], applied, offset, cancelled,
+            );
+            match drain(s, &mut false) {
+                Ok(()) => s.post(Event::Observed { record, value }) && s.run(),
+                Err(error) => s.record(Err(error)),
+            }
+        }
+        /// # Safety
+        /// Session is live and exclusive. The host applies list placement requests;
+        /// `pixel` is its points per physical pixel, or zero when unknown.
+        #[cfg(exact_native)]
+        #[export_name = concat!($prefix, "place_lists")]
+        pub unsafe extern "C" fn place_lists(raw: *mut c_void, pixel: f64) {
+            if let Ok(e) = (&mut *raw.cast::<Session<$e>>()).engine() {
+                e.engine.set_list_placement(true, pixel);
+            }
+        }
+        /// # Safety
         /// Session is live and exclusive; `min` and `max` are writable.
         #[export_name = concat!($prefix, "scroll_quiet")]
         pub unsafe extern "C" fn scroll_quiet(

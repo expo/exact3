@@ -173,6 +173,7 @@ The device and simulator development templates link the UIKit readers for select
    - **Empirical corpus count (`LLP 1172.010` Q1):** S2 runs the classifier across every app in `apps/` and records the resulting corpus breakdown in `LLP 1172.010` §6 Q1.
 
 2. **Fast, zero-subprocess classification (`exact build ios --plan --json`):**
+   - A windowed list with `scroll-start="end"` requires the per-app UIKit placement consumer (LLP 1172.002.001). Both device and simulator templates require a native build for this plan.
    - Mark descendants of lowered SVGs in plan order. Walk ancestors for plans with later parents or a region, component use or slot attached inside a marked subtree.
    - Runs purely in-process (< 100 ms): parses `app.json`, runs the generated `P15` impact table, compiles `app.contract` + `check_plan_target(..., "ios", ...)`, runs host-matched `dynamic(column).admit(&plan)` + `require_supported` + Apple UIKit style admission (when `host.engine == "core"`), checks canonical `ArtifactSurfaceSet` containment (`modules/schema/src/closure.rs`), scans for native files (`*.swift`, `*.m`, `*.mm`, `*.c`, `*.cpp`, `data/Cargo.toml`, `modules/`, `worlds/`), and checks `app_drawers_requested` without invoking `cargo` (fixing `apple/tool/src/selection.rs:155`).
    - Development planning reads `apple/manifest.json` from `--host-pack`, cached part, or `core`'s embedded ~2 KB `share/host-manifests/<part>.json` — zero host download needed.

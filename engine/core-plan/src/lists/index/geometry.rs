@@ -172,6 +172,11 @@ impl SizeIndex {
         anchor.follows_end
     }
 
+    /// Whether the anchor holds a row's position rather than an end or a raw offset.
+    pub(crate) fn keyed(anchor: &Anchor) -> bool {
+        anchor.row.is_some() && !anchor.follows_end
+    }
+
     /// Zero estimates are legal, but cannot bootstrap a visible row by geometry.
     /// Choose a positive estimate for unmeasured content; measured zeroes are fine.
     pub fn new(estimated_height: f64) -> Result<Self, IndexError> {

@@ -28,6 +28,8 @@ mod invalidation;
 pub use feedback::WindowFeedback;
 use invalidation::EnclosingChange;
 mod nodes;
+mod placement;
+pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,6 +88,9 @@ pub(crate) struct List {
     /// Cumulative displacement of the reading row across keyed edits and measurements. The
     /// presenter may skip intermediate edits or place the same frame twice.
     anchor_shift: f64,
+    /// Displacement of the reading row since the planner's last turn.
+    displacement: f64,
+    placement: placement::Placement,
     start_armed: bool,
     edge_armed: bool,
     /// A mounted row was rendered again since its height was last measured: the extent
@@ -484,6 +489,7 @@ impl List {
         )
         .map_err(|_| Trap::Malformed { pc: 0 })?;
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
+        let placement = placement::Placement::new(&options);
         let mut list = List {
             site,
             options,
@@ -512,6 +518,8 @@ impl List {
             offset: 0.,
             observed_offset: 0.,
             anchor_shift: 0.,
+            displacement: 0.,
+            placement,
             start_armed: true,
             edge_armed: true,
             remeasure: false,
@@ -666,6 +674,9 @@ impl List {
     fn apply_anchor(&mut self, (offset, shift): (f64, f64)) {
         self.offset = offset;
         self.anchor_shift += shift;
+        if const { PLACES } {
+            self.displacement += shift;
+        }
     }
 
     fn len(&self) -> usize {

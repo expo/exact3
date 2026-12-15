@@ -55,6 +55,9 @@ pub(super) struct Selected {
     ibex_carrier: bool,
     worker_haptics: bool,
     pub(super) clipboard_writer: bool,
+    /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
+    /// the app links `Wakelock.swift`.
+    pub(super) wakelock: bool,
     pub(super) bar_menus: bool,
     pub(super) date_picker: bool,
     select_control: bool,
@@ -186,6 +189,7 @@ impl Selected {
             ibex_carrier: false,
             worker_haptics: false,
             clipboard_writer: false,
+            wakelock: false,
             bar_menus: false,
             date_picker: false,
             select_control: false,
@@ -215,7 +219,13 @@ impl Selected {
             return Err("Local Swift providers require a standalone UIKit app".into());
         }
         self.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        if !local && !self.clipboard_writer {
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_wakelock(plan) {
+            if !standalone {
+                return Err(message.into());
+            }
+            self.wakelock = true;
+        }
+        if !local && !self.clipboard_writer && !self.wakelock {
             return Ok(());
         }
         match self.own {
@@ -455,6 +465,7 @@ impl Selected {
             app_module_views: self.packages.local_views(),
             worker_haptics: self.worker_haptics,
             clipboard_writer: self.clipboard_writer,
+            wakelock: self.wakelock,
             bar_menus: self.bar_menus,
             date_picker: self.date_picker,
             select_control: self.select_control,
@@ -721,6 +732,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         if plan.date_picker {
             flags.extend(["--cfg", "exact_date_input"]);
         }
+        if plan.wakelock {
+            flags.extend(["--cfg", "exact_wakelock"]);
+        }
         if plan.uses_no_std() {
             flags.extend(["--cfg", NO_STD]);
         }
@@ -844,6 +858,7 @@ pub struct CoreArchivePlan {
     pub app_module_views: bool,
     pub worker_haptics: bool,
     pub clipboard_writer: bool,
+    pub wakelock: bool,
     pub bar_menus: bool,
     pub date_picker: bool,
     pub select_control: bool,

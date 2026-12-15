@@ -14,13 +14,7 @@ private final class FoldHostAssocKey {
 final class FoldHost {
   private weak var view: SessionView?
   private var installedInteraction: UIInteraction?
-  private var lastRegions = ExactLayoutRegions()
-  private var lastFold = FoldHost.continuousFold()
-  private var lastKeyboardHeight: Float = 0
-  private var lastKeyboardGap: Float = 0
-  private var lastPreferences: UInt32 = 0
-  private var lastVerticalBarEdgeRaw: Int = 0
-  private var hasCommittedSample = false
+  private var last: (sample: ExactViewportSample, keyboardGap: Float, barEdge: Int)?
   private var hinge = Hinge()
   private var retryPending = false
 
@@ -80,17 +74,17 @@ final class FoldHost {
 
   static func continuousFold() -> ExactViewportFold {
     var fold = ExactViewportFold()
-    fold.posture = 0
     fold.cols = 1
     fold.rows = 1
-    fold.separating = false
-    fold.segment_count = 0
     return fold
   }
 
   static func sampleRegions(of view: UIView) -> ExactLayoutRegions {
     var out = ExactLayoutRegions()
     if #available(iOS 26.0, *) {
+      func edges(_ y: UIEdgeInsets, _ x: UIEdgeInsets) -> (Float, Float, Float, Float) {
+        (Float(y.top), Float(x.right), Float(y.bottom), Float(x.left))
+      }
       let saH = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
       let saV = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
       let margins = view.edgeInsets(for: .margins())
@@ -100,21 +94,11 @@ final class FoldHost {
       let readableH = view.edgeInsets(for: .readableContent(cornerAdaptation: .horizontal))
       let readableV = view.edgeInsets(for: .readableContent(cornerAdaptation: .vertical))
       out.present = true
-      out.edges.0 = (Float(saV.top), Float(saH.right), Float(saV.bottom), Float(saH.left))
-      out.edges.1 = (
-        Float(margins.top), Float(margins.right), Float(margins.bottom), Float(margins.left)
-      )
-      out.edges.2 = (
-        Float(marginsV.top), Float(marginsH.right), Float(marginsV.bottom), Float(marginsH.left)
-      )
-      out.edges.3 = (
-        Float(readable.top), Float(readable.right), Float(readable.bottom), Float(readable.left)
-      )
-      out.edges.4 = (
-        Float(readableV.top), Float(readableH.right), Float(readableV.bottom), Float(readableH.left)
-      )
-    } else {
-      out.present = false
+      out.edges.0 = edges(saV, saH)
+      out.edges.1 = edges(margins, margins)
+      out.edges.2 = edges(marginsV, marginsH)
+      out.edges.3 = edges(readable, readable)
+      out.edges.4 = edges(readableV, readableH)
     }
     return out
   }
@@ -245,15 +229,15 @@ final class FoldHost {
   }
 
   func needsReport(for view: SessionView) -> Bool {
-    guard hasCommittedSample else { return true }
+    guard let last else { return true }
     let regions = Self.sampleRegions(of: view)
     let fold = sampleFold(of: view)
     let kb = Self.sampleKeyboardHeight(of: view)
     let gap = Self.keyboardGap(of: view, height: kb)
     let barEdge = Self.verticalBarEdgeRaw(of: view)
-    return viewportPreferences(view) != lastPreferences
-      || !Self.sameRegions(regions, lastRegions) || !Self.sameFold(fold, lastFold)
-      || kb != lastKeyboardHeight || gap != lastKeyboardGap || barEdge != lastVerticalBarEdgeRaw
+    return viewportPreferences(view) != last.sample.preferences
+      || !Self.sameRegions(regions, last.sample.regions) || !Self.sameFold(fold, last.sample.fold)
+      || kb != last.sample.keyboard_height || gap != last.keyboardGap || barEdge != last.barEdge
   }
 
   func sendSample(
@@ -280,16 +264,10 @@ final class FoldHost {
     )
     let result = exact_session_resize_placed(session, &sample, gap)
     if result >= 0 {
-      if kb != lastKeyboardHeight || gap != lastKeyboardGap {
+      if kb != (last?.sample.keyboard_height ?? 0) || gap != (last?.keyboardGap ?? 0) {
         refreshOwnerKeyboards(view)
       }
-      lastRegions = regions
-      lastFold = fold
-      lastKeyboardHeight = kb
-      lastKeyboardGap = gap
-      lastPreferences = sample.preferences
-      lastVerticalBarEdgeRaw = barEdge
-      hasCommittedSample = true
+      last = (sample, gap, barEdge)
     }
     return result
   }
@@ -306,20 +284,13 @@ final class FoldHost {
     }
     guard count >= activeCols.count else { return [] }
     var byColumn: [UInt32: CGRect] = [:]
-    for i in 0..<count {
-      let row = buffer[i]
-      guard row.visible else { continue }
+    for row in buffer.prefix(count) where row.visible {
       byColumn[row.column] = CGRect(
         x: CGFloat(row.x_px), y: 0, width: CGFloat(row.width_px), height: height
       )
     }
-    var frames: [CGRect] = []
-    frames.reserveCapacity(activeCols.count)
-    for col in activeCols {
-      guard let frame = byColumn[col] else { return [] }
-      frames.append(frame)
-    }
-    return frames
+    let frames = activeCols.compactMap { byColumn[$0] }
+    return frames.count == activeCols.count ? frames : []
   }
 }
 

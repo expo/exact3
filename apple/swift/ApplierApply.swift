@@ -310,6 +310,7 @@ extension SessionView {
       touched.formUnion(tierChanged)
     #endif
     touched.formUnion(revision.presented)
+    noteListPlacementsHook(self, revision)
     addVectorTouched(&touched, revision, snapshot)
     addGlyphTextTouched(&touched, revision)
     #if APPEARANCE
@@ -1330,6 +1331,7 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func scrollEdgeFaceHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 @inline(__always) private func retireScrollEdgeHook<T: UIView>(
   _: T, _: UInt32, _: UIView?, _: Bool
 ) {}

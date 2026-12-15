@@ -35,7 +35,7 @@ final class SplitHost {
     buildController: (ExactSceneEntry) -> UIViewController,
     makeNavController: (UInt32) -> UINavigationController
   ) -> Bool {
-    guard (entries.map(\.column).max() ?? 0) > 0 else {
+    guard entries.contains(where: { $0.column != 0 }) else {
       teardownSecondaryColumns(outlet: outlet)
       return false
     }
@@ -56,8 +56,7 @@ final class SplitHost {
       removeNav(forKey: existing)
     }
     let frames = computeFrames(view: view, outlet: outlet, activeCols: activeCols)
-    for (idx, col) in activeCols.enumerated() {
-      let frame = frames[idx]
+    for (col, frame) in zip(activeCols, frames) {
       let stack = grouped[col] ?? []
       let nav: UINavigationController
       if col == 0, let primary = view.navigation[outlet] {
@@ -94,10 +93,9 @@ final class SplitHost {
     {
       return
     }
-    for (idx, col) in activeCols.enumerated() {
+    for (col, frame) in zip(activeCols, frames) {
       let nav = col == 0 ? view.navigation[outlet] : columnNavs[key(outlet, col)]
       guard let nav else { continue }
-      let frame = frames[idx]
       let host = columnContainer(nav)
       if host.view.frame != frame {
         host.view.frame = frame
@@ -129,34 +127,23 @@ final class SplitHost {
     // After a measured placement, missing rows can mean the engine
     // has folded the stack but the host still has two controllers.
     guard let specs = fallbackWidths[outlet] else { return [] }
-    let count = activeCols.count
-    var widths = [CGFloat](repeating: 0, count: count)
-    var used: CGFloat = 0
-    for idx in 0..<count {
-      if idx + 1 == count {
-        widths[idx] = max(0, totalWidth - used)
-      } else {
-        let remaining = CGFloat(count - 1 - idx)
-        let maxAvail = max(0, totalWidth - used - remaining)
-        let spec = specs[activeCols[idx]]
-        var preferred = spec?.width ?? min(320, totalWidth / CGFloat(max(count, 1)))
-        if let spec, spec.min > 0 { preferred = max(preferred, spec.min) }
-        if let spec, spec.max > 0 { preferred = min(preferred, spec.max) }
-        let w = min(preferred, maxAvail)
-        widths[idx] = w
-        used += w
-      }
-    }
     let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
     var cursor: CGFloat = 0
-    var frames: [CGRect] = []
-    frames.reserveCapacity(count)
-    for w in widths {
-      let x = rtl ? max(0, totalWidth - cursor - w) : cursor
-      frames.append(CGRect(x: x, y: 0, width: w, height: height))
-      cursor += w
+    return activeCols.enumerated().map { index, column in
+      let remaining = activeCols.count - index - 1
+      let available = max(0, totalWidth - cursor - CGFloat(remaining))
+      var width = available
+      if remaining > 0 {
+        let spec = specs[column]
+        var preferred = spec?.width ?? min(320, totalWidth / CGFloat(activeCols.count))
+        if let spec, spec.min > 0 { preferred = max(preferred, spec.min) }
+        if let spec, spec.max > 0 { preferred = min(preferred, spec.max) }
+        width = min(preferred, available)
+      }
+      let x = rtl ? max(0, totalWidth - cursor - width) : cursor
+      cursor += width
+      return CGRect(x: x, y: 0, width: width, height: height)
     }
-    return frames
   }
 
   private func makeNav(

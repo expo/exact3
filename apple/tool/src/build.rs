@@ -88,6 +88,7 @@ pub(crate) mod images;
 pub use images::plan_uses_image_load;
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range};
+mod list_placement;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
@@ -125,6 +126,7 @@ pub use swift_hooks::{
 pub mod resident;
 pub mod seed_patches;
 mod vectors;
+mod wakelock;
 const SWIFT_OPTIMIZATION: &str = "-Osize";
 const SWIFT_FRAMEWORKS: &[&str] = &[
     "-framework",
@@ -319,43 +321,21 @@ fn build_at(
         Some((compiled, bytes, vector_data))
     };
     let ibex_carrier = app_bytecode.is_some();
-    let session_archive = if own.is_some()
-        || origin.is_some()
-        || resident.is_some()
-        || !standalone_drawers.is_empty()
-    {
-        None
-    } else {
-        compiled
-            .as_ref()
-            .and_then(|((plan, _), _, _)| SessionArchive::for_plan(plan, ibex_carrier))
-    };
-    let prepared = match action {
-        BuildAction::PrepareAndLink(prebuild)
-            if !reference
-                && standalone_drawers.is_empty()
-                && !own.is_some()
-                && session_archive.is_none() =>
-        {
-            Some(prebuild(simulator)?)
-        }
-        _ => None,
-    };
-    let app = if reference { "reference" } else { app };
-    let observed = simulator || own.observed();
-    let archive_root = if unpublished
-        || own.is_some()
-        || origin.is_some()
-        || resident.is_some()
-        || !standalone_drawers.is_empty()
-        || session_archive.is_some()
-    {
+    let dedicated =
+        own.is_some() || origin.is_some() || resident.is_some() || !standalone_drawers.is_empty();
+    let session_archive = compiled
+        .as_ref()
+        .filter(|_| !dedicated)
+        .and_then(|((plan, _), _, _)| SessionArchive::for_plan(plan, ibex_carrier));
+    let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
-    } else if let Some(directory) = prepared {
-        directory
+    } else if let BuildAction::PrepareAndLink(prebuild) = action {
+        prebuild(simulator)?
     } else {
         catalogue::read(simulator)?
     };
+    let app = if reference { "reference" } else { app };
+    let observed = simulator || own.observed();
     let appearance_acceptance = (development || simulator) && app == "apple-appearance";
     let accessibility_fixture = matches!(app, "product-tabs" | "hidden-row-access");
     let notes_checks = development && app == "notes" && resident.is_none();
@@ -825,6 +805,7 @@ fn build_at(
             && !gestures
             && !video
             && !own.packages.selected()
+            && !own.wakelock
             && !image_events.any()
             && !select_control
             && !slider
@@ -860,6 +841,9 @@ fn build_at(
             &mut registry,
         );
         input_catalogue = selected_inputs.is_some();
+        let captured = selected_inputs.is_some() && origin.is_none();
+        let placement =
+            list_placement::select(&plan, captured, companion, resident.is_some(), &mut sources)?;
         if let Some(selected) = selected_inputs.filter(|_| origin.is_none()) {
             if !app_worlds.is_empty() {
                 selected.emit_worlds(&mut header, &mut registry);
@@ -880,6 +864,9 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
+            if placement {
+                list_placement::emit(selected.prefix(), &mut header, &mut registry);
+            }
         }
         if authored_inert && !accessibility {
             sources.push(root().join("apple/swift/Accessibility.swift"));
@@ -1231,6 +1218,13 @@ fn build_at(
         if own.clipboard_writer {
             clipboard::link(prefix, &mut header, &mut registry, &mut sources);
         }
+        wakelock::link(
+            own.wakelock,
+            prefix,
+            &mut header,
+            &mut registry,
+            &mut sources,
+        )?;
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),

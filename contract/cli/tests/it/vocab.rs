@@ -1229,18 +1229,26 @@ fn text_width_vocabulary_names_the_accessibility_warning_and_rem_repair() {
 }
 
 #[test]
-fn screen_lock_help_reports_the_engine_refusal_in_both_formats() {
-    for (name, sample) in [
-        ("wakelock", "display: none"),
-        ("orientationlock", "manifest's `orientation`"),
+fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
+    // UIKit reads the wake result (LLP 1172.008.001 D2); orientation stays refused (D3).
+    for (name, samples) in [
+        (
+            "wakelock",
+            &[
+                "display: none",
+                "UIKit keeps",
+                "AppKit, Android and the web refuse",
+            ][..],
+        ),
+        (
+            "orientationlock",
+            &["manifest's `orientation`", "UIKit and Android refuse"][..],
+        ),
     ] {
         let text = stdout(&vocab(&[name]));
         let doc: Value = serde_json::from_str(&stdout(&vocab(&[name, "--json"]))).unwrap();
         let note = doc["attribute"]["note"].as_str().unwrap_or_default();
-        assert!(
-            note.contains("UIKit and Android refuse") && note.contains(sample),
-            "{doc}"
-        );
+        assert!(samples.iter().all(|s| note.contains(s)), "{doc}");
         assert!(text.contains(note), "{text}");
         assert!(text.contains("\"none\""), "{text}");
     }

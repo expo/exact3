@@ -1,0 +1,8 @@
+check = "cargo test -p exact-scroll-placement"
+measured_ms = 146
+budget_ms = 300
+readings_ms = [146, 130, 120, 119, 145]
+
+gate = true
+
+package = "exact-scroll-placement"

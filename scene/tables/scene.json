@@ -927,6 +927,10 @@
     {
       "name": "naturalSize",
       "feature": "images"
+    },
+    {
+      "name": "placement",
+      "feature": "native"
     }
   ],
   "phases": [
@@ -4160,6 +4164,51 @@
       }
     },
     {
+      "name": "ScrollPlacement",
+      "rows": "scroll_placements",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "sequence",
+          "u32"
+        ],
+        [
+          "input_epoch",
+          "u32"
+        ],
+        [
+          "kind",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "run",
+          "u32"
+        ],
+        [
+          "total",
+          "f32",
+          "finite"
+        ]
+      ],
+      "rules": {
+        "sequence": "Strictly increasing within the node's generation, which a reused node advances (LLP 1172.002.001 D2).",
+        "kind": "0 places the viewport at the measured end; 1 moves it by total less what the host applied for run.",
+        "total": "The signed displacement in points since run began."
+      }
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -4872,8 +4921,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 111,
-  "admission_version": 112,
+  "native_version": 113,
+  "admission_version": 114,
   "field_traits": {
     "content": [
       [
@@ -5498,8 +5547,8 @@
   },
   "vector_version": 147,
   "typography_vector_version": 191,
-  "native_vector_version": 196,
-  "admission_vector_version": 197,
+  "native_vector_version": 198,
+  "admission_vector_version": 199,
   "vector_kinds": [
     {
       "name": "Svg",

@@ -570,7 +570,8 @@ pub(super) fn compile_and_link(
             (ctx.nav_chrome, "NAV_CHROME"),
             (ctx.hrefs, "HREFS"),
             (ctx.viewport, "VIEWPORT"),
-            (ctx.document_head, "DOCUMENT_HEAD"),
+            // This flag links didMoveToWindow even without navigation or a canvas.
+            (ctx.document_head || ctx.own.wakelock, "DOCUMENT_HEAD"),
             (ctx.landmarks, "LANDMARKS"),
             (ctx.status_announcements, "STATUS_ANNOUNCEMENTS"),
             (ctx.authored_inert, "AUTHORED_INERT"),

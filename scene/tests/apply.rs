@@ -224,7 +224,8 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
     assert_eq!(pos("LinearGradient"), 59);
     assert_eq!(pos("TextSelection"), 60);
     assert_eq!(pos("KeyboardHints"), 61);
-    assert_eq!(pos("ColourRoles"), 62);
+    assert_eq!(pos("ScrollPlacement"), 62);
+    assert_eq!(pos("ColourRoles"), 63);
 
     let first_sparse = tables
         .iter()
@@ -283,6 +284,25 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
     }
     #[cfg(exact_native)]
     assert_eq!(Table::Refresh as u32, Table::ScrollEdge as u32 + 1);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_placement_outside_its_kinds_or_with_an_infinite_total_is_refused() {
+    let mut with_valid = row_a();
+    let delta = ScrollPlacement::new(4, 2, 1, 1, 3, -35.);
+    with_valid.sides.scroll_placements.insert(4, (delta, String::new()));
+    let (_, ok) = change(&row_a(), &with_valid, |_| {});
+    assert_eq!(ok, Ok(()));
+    for (row, field) in [
+        (ScrollPlacement::new(4, 2, 1, 2, 0, 0.), "ScrollPlacement.kind outside 0..=1"),
+        (ScrollPlacement::new(4, 2, 1, 1, 3, f32::NAN), "ScrollPlacement.total must be finite"),
+    ] {
+        let (consumer, refused) = change(&row_a(), &row_x(), |c| c.scroll_placements.push(row));
+        let err = refused.unwrap_err();
+        assert!(err.contains(field), "unexpected error: {err}");
+        assert_eq!((consumer.header.revision, consumer.tables()), (1, row_a()));
+    }
 }
 
 #[cfg(exact_native)]

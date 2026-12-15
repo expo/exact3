@@ -301,6 +301,8 @@ fn side(t: &Value) -> String {
             if f[2].is_array() {
                 let (low, high) = (&f[2][0], &f[2][1]);
                 Some(format!("if !({low}..={high}).contains(&self.{field}) {{ return Err(\"{name}.{field} outside {low}..={high}; publish a valid value\".into()); }}\n"))
+            } else if f[2].as_str() == Some("finite") {
+                Some(format!("if !self.{field}.is_finite() {{ return Err(\"{name}.{field} must be finite; publish a valid value\".into()); }}\n"))
             } else if f[2].as_str() == Some("finite_nonneg") {
                 Some(format!("if !self.{field}.is_finite() || self.{field} < 0.0 {{ return Err(\"{name}.{field} must be finite and non-negative; publish a valid value\".into()); }}\n"))
             } else {
@@ -726,7 +728,7 @@ impl Runtime {
             let version = if self.admission { "admission_version" } else { "native_version" };
             table["typography_version"] = table[version].clone();
         } else {
-            omit(table, &["tables", "records"], "native");
+            omit(table, &["tables", "records", "observations"], "native");
         }
     }
 
@@ -820,7 +822,7 @@ fn generate_tier2_headers(source: &Value) {
     }
     let mut non_native = base;
     omit(&mut non_native, &["tables"], "admission");
-    omit(&mut non_native, &["tables", "records"], "native");
+    omit(&mut non_native, &["tables", "records", "observations"], "native");
     generate_pair(with_typography(&non_native, "typography"), "-typography-tier2");
     non_native["version"] = non_native["core_version"].clone();
     generate_pair(non_native, "-tier2");

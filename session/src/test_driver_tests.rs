@@ -970,3 +970,54 @@ test "a container supplies no text baseline":
         .unwrap();
     }
 }
+
+/// LLP 1172.008.001 D2: `expect wakelock` reads the session's committed wake result.
+#[test]
+fn expect_wakelock_reads_the_committed_wake_result() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component Player:
+  state playing = false
+  state shown = true
+  action play:
+    playing = !playing
+  action hide:
+    shown = !shown
+  view:
+    column:
+      button "Play" press=play testId="play"
+      button "Hide" press=hide testId="hide"
+      column display=(shown ? "flex" : "none"):
+        column wakelock=(playing ? "screen" : "none"):
+          text "video"
+
+test "held while displayed":
+  expect wakelock released
+  tap "play"
+  expect wakelock held
+  tap "hide"
+  expect wakelock released
+  tap "hide"
+  expect wakelock held
+  tap "play"
+  expect wakelock released
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.contract");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+    // The seeded expectation: the assertion fails when the result disagrees.
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        "test \"wrong\":\n  expect wakelock held\n",
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "1 tests, 1 failed", "{:?}", outcome.findings);
+    assert!(
+        format!("{:?}", outcome.findings).contains("expected wakelock held"),
+        "{:?}",
+        outcome.findings
+    );
+}

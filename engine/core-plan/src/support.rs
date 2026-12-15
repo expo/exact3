@@ -80,6 +80,29 @@ pub(crate) fn carried(prop: u16) -> Option<K> {
     })
 }
 
+/// The wake request (LLP 1172.008.001 D1). It has no row of the table: a host admits it
+/// only where a consumer of the wake result is linked ([`crate::WAKELOCK`]).
+pub(crate) const WAKELOCK_KEY: &str = "prop.wakelock";
+pub(crate) const WAKELOCK_COLUMN: Lower = Column(crate::vocab::PropId::Wakelock as u16, K::Str);
+
+/// Whether this build can admit the wake request: a device or web archive only where its
+/// plan binds it (`exact_wakelock`), and every host tool, check and hostless session. No
+/// other product carries its row, column or grammar (P9).
+pub(crate) const WAKE_ROWS: bool = cfg!(any(
+    exact_wakelock,
+    not(any(
+        target_os = "ios",
+        target_os = "android",
+        target_family = "wasm",
+        exact_host_appkit
+    ))
+));
+
+/// The kind a column holds: a carried property's, or the admitted wake request's string.
+pub(crate) fn held_kind(prop: u16) -> Option<K> {
+    carried(prop).or_else(|| (prop == crate::vocab::PropId::Wakelock as u16).then_some(K::Str))
+}
+
 /// The name of the property a field of a node's own is lowered from.
 pub(crate) fn named(field: Field) -> Option<&'static str> {
     let own = |row: &&(&str, Lower)| matches!(row.1, Lower::Property(f) if f == field);

@@ -140,6 +140,7 @@ extension SessionView: UIScrollViewDelegate {
       guard views[id] === scroll else { return }
     }
     reports.settleWork.removeValue(forKey: id)?.cancel()
+    beginListGestureHook(self, scroll)
     let axis = mainAxis(scroll)
     guard axis.valid else { return }
     reports.lastOffset[id] = axis.origins
@@ -192,6 +193,7 @@ extension SessionView: UIScrollViewDelegate {
   private func flushSkipped(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return }
+    resumeListPlacementsHook(self, scroll)
     reports.settleWork.removeValue(forKey: id)?.cancel()
     setRowRasterScrollerActive(self, id, false)
     if reports.skipped.contains(id) || reports.settle.contains(id) || reports.moved[id] != nil {
@@ -417,3 +419,7 @@ private func setRowRasterScrollerActive<T: UIView>(_: T, _: UInt32, _: Bool) {}
 private func checkRowRasterPendingScroll<T: UIView>(_: T, _: UIScrollView) {}
 @inline(__always)
 private func rebalanceImagePriorities<T: UIView>(_: T) {}
+@inline(__always)
+private func beginListGestureHook<T: UIView>(_: T, _: UIScrollView) {}
+@inline(__always)
+private func resumeListPlacementsHook<T: UIView>(_: T, _: UIScrollView) {}

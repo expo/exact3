@@ -1387,9 +1387,6 @@ where
         Some((f64::NEG_INFINITY, f64::INFINITY))
     }
 
-    /// Mark whether subsequent scroll reports come from active user interaction.
-    pub fn set_scroll_interactive(&mut self, _active: bool) {}
-
     /// Live views renewed in place by row rebinding since the previous read.
     /// The incremental core retires and creates row slots rather than rebinding in place.
     pub fn take_renewed_views(&mut self) -> Vec<u32> {
@@ -1489,7 +1486,7 @@ fn secure(control: Option<&str>) -> bool {
 }
 
 #[path = "input_scroll.rs"]
-mod input_scroll;
+pub(crate) mod input_scroll;
 
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]

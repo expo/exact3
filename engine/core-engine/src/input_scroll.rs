@@ -7,6 +7,9 @@ use crate::no_std_prelude::*;
 
 enum WindowTarget {
     Prepare,
+    /// The end, measured before publication without consuming an edge report.
+    #[cfg_attr(not(exact_native), allow(dead_code))]
+    PrepareEnd,
     Anchor,
     End,
     NativeClip,
@@ -50,6 +53,119 @@ where
         let session = self.session.as_ref()?;
         let id = self.view.numbers.resolve(&session.reader(), node)?;
         session.list_placement(id)
+    }
+
+    /// Mark whether subsequent scroll reports come from active user interaction.
+    pub fn set_scroll_interactive(&mut self, _active: bool) {
+        #[cfg(exact_native)]
+        {
+            self.view.scroll_live = _active;
+        }
+    }
+
+    /// Settle each list the planner holds at its end, then run every planner
+    /// before publication (LLP 1172.002.001). Returns whether a request moved
+    /// since the last projection, which then projects every node again.
+    #[cfg(exact_native)]
+    pub(crate) fn place_lists(&mut self) -> bool {
+        if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
+            return false;
+        }
+        let (Some(session), Some(pixel)) = (self.session.as_ref(), self.view.places_lists) else {
+            return false;
+        };
+        for id in session.virtualized_list_slots() {
+            if let Some(end) = self.session.as_ref().and_then(|s| s.list_end_pending(id)) {
+                // A refusal is recorded; the planner then waits for a measured end.
+                let _ = self.scroll_window(id, WindowTarget::PrepareEnd, end, &mut Vec::new());
+            }
+            if let Some(session) = self.session.as_mut() {
+                session.place_list(id, pixel);
+            }
+        }
+        self.session
+            .as_mut()
+            .is_some_and(|session| session.take_moved_placements())
+    }
+
+    /// Apply placement requests to the session's windowed lists: the host consumes
+    /// them (LLP 1172.002.001), and `pixel` is its points per physical pixel, or
+    /// zero when unknown. A host that does not leaves every list as it reports.
+    #[cfg(exact_native)]
+    pub fn set_list_placement(&mut self, on: bool, pixel: f64) {
+        let pixel = if pixel.is_finite() && pixel > 0. {
+            pixel
+        } else {
+            exact_core_plan::PLACEMENT_PIXEL
+        };
+        self.view.places_lists = on.then_some(pixel);
+    }
+
+    /// A host report of a list's position, in core's frame: the host has not yet
+    /// applied every displacement core published.
+    #[cfg(exact_native)]
+    fn report_list(&mut self, node: u32, offset: f64, maximum: Option<f64>) -> f64 {
+        if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
+            return offset;
+        }
+        let live = self.view.scroll_live;
+        if let (Some(pixel), Some(maximum), Some(session)) =
+            (self.view.places_lists, maximum, self.session.as_mut())
+        {
+            if let Some(id) = self.view.numbers.resolve(&session.reader(), node) {
+                return session.report_list(id, offset, maximum, live, pixel);
+            }
+        }
+        offset
+    }
+
+    /// A host's answer to a list's placement request, as
+    /// `sequence epoch run applied offset cancelled` (LLP 1172.002.001 D2).
+    #[cfg(exact_native)]
+    fn placed(&mut self, record: Observation, text: &str) -> Verdict {
+        if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
+            return Verdict::Dropped;
+        }
+        if self.view.places_lists.is_none() {
+            return Verdict::Dropped;
+        }
+        let mut fields = text.split(' ');
+        let mut next = || {
+            fields
+                .next()
+                .and_then(|f| f.parse::<f64>().ok())
+                .filter(|f| f.is_finite())
+        };
+        let (Some(sequence), Some(epoch), Some(run), Some(applied), Some(offset), Some(cancelled)) =
+            (next(), next(), next(), next(), next(), next())
+        else {
+            return Verdict::Dropped;
+        };
+        let whole = |n: f64| (0. ..=f64::from(u32::MAX)).contains(&n) && f64::from(n as u32) == n;
+        if !whole(sequence) || !whole(epoch) || !whole(run) || !matches!(cancelled, 0. | 1.) {
+            return Verdict::Dropped;
+        }
+        let ack = exact_core_plan::PlacementAck {
+            sequence: sequence as u32,
+            epoch: epoch as u32,
+            run: run as u32,
+            applied,
+            offset,
+            cancelled: cancelled == 1.,
+        };
+        let Some(session) = self.session.as_mut() else {
+            return Verdict::Ended;
+        };
+        let Some(id) =
+            session.shown_target(&self.view.numbers, record.node, record.node_generation)
+        else {
+            return Verdict::Dropped;
+        };
+        let ack = ack.restore_scene_total(session.list_request(id));
+        if session.acknowledge_list(id, ack) {
+            self.view.status.changed(false);
+        }
+        Verdict::Accepted
     }
 
     pub(crate) fn horizontal_scroll(style: &exact_core::style_ir::ComputedStyle) -> bool {
@@ -341,7 +457,11 @@ where
                 .session
                 .as_mut()
                 .unwrap()
-                .measure_window(id, offset, !matches!(target, WindowTarget::Prepare))
+                .measure_window(
+                    id,
+                    offset,
+                    !matches!(target, WindowTarget::Prepare | WindowTarget::PrepareEnd),
+                )
                 .map_err(|error| {
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;
@@ -415,7 +535,7 @@ where
                 return Ok(None);
             };
             let next = match target {
-                WindowTarget::End => maximum,
+                WindowTarget::End | WindowTarget::PrepareEnd => maximum,
                 // Once measured, accept the anchor's subpixel end adjustment.
                 WindowTarget::NativeClip if !frame.measured => offset.min(maximum),
                 WindowTarget::Prepare | WindowTarget::NativeClip | WindowTarget::Anchor => {
@@ -463,6 +583,8 @@ where
             return Verdict::Dropped;
         };
         let completed = record.phase == exact_scene::Phase::Completed as u32;
+        #[cfg(exact_native)]
+        let offset = self.report_list(record.node, offset, maximum);
         let range = maximum.map(|limit| (limit, completed));
         match self.scroll(record.node, ScrollMotion::Offset(offset), range, writes) {
             Ok(Some(_)) => {}
@@ -497,6 +619,11 @@ where
     ) -> Verdict {
         use exact_scene::{Observed, Phase};
         let is_scroll = Observed::of(record.kind) == Some(Observed::Scroll);
+        // A placement answer can follow the publication the host still shows.
+        #[cfg(exact_native)]
+        let is_scroll = is_scroll
+            || (SELECT & exact_core_plan::WINDOWS != 0
+                && Observed::of(record.kind) == Some(Observed::Placement));
         let shown = {
             let scene = self.view.scene.snapshot();
             // While the worker prepares a new publication the host can still
@@ -557,7 +684,46 @@ where
             }
             (Some(Observed::Navigation), Some(_)) => Verdict::Accepted,
             (Some(Observed::Scroll), Some(_)) => self.report_scroll(record, text, writes),
+            #[cfg(exact_native)]
+            (Some(Observed::Placement), Some(_)) if SELECT & exact_core_plan::WINDOWS != 0 => {
+                self.placed(record, text)
+            }
             _ => Verdict::Dropped,
         }
     }
+}
+
+/// A list's outstanding placement request as its scene row (LLP 1172.002.001).
+#[cfg(exact_native)]
+pub(crate) fn placement_row<const SELECT: u32>(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: Kind,
+    core: &exact_core_plan::paint::Reader<'_>,
+    id: exact_core::SlotId,
+) {
+    if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
+        return;
+    }
+    let Some(request) = (kind == Kind::Scroll)
+        .then(|| core.list_request(id))
+        .flatten()
+    else {
+        return;
+    };
+    let (kind, run, total) = match request.payload {
+        exact_core_plan::PlacementPayload::End => (0, 0, 0.),
+        exact_core_plan::PlacementPayload::Delta { run, total } => (1, run, total as f32),
+    };
+    crate::publication::side(
+        sides,
+        exact_scene::ScrollPlacement::new(
+            node,
+            request.sequence,
+            request.input_epoch,
+            kind,
+            run,
+            total,
+        ),
+    );
 }

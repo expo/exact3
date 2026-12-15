@@ -1,0 +1,15 @@
+# @ref LLP 1172.002.001: the owner of a windowed list's scroll placement.
+# No dependency; core links it only for a product that selects windows.
+[package]
+name = "exact-scroll-placement"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Where a windowed list's viewport opens, follows its end and keeps a visible key, as rows a host applies and acknowledges"
+publish = false
+
+[lib]
+name = "exact_scroll_placement"
+crate-type = ["rlib"]
+
+[dependencies]

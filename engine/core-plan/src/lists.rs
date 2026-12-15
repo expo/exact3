@@ -37,16 +37,42 @@ pub fn uses_window(p: &Plan) -> bool {
     })
 }
 
+/// Whether a windowed list opens at or follows its end, so its host places it
+/// (LLP 1172.002.001).
+pub fn places(p: &Plan) -> bool {
+    windows_with(p, |o| o.follow_end || o.start_end)
+}
+
+/// Whether a windowed list opens at its end.
+pub fn starts_at_end(p: &Plan) -> bool {
+    windows_with(p, |o| o.start_end)
+}
+
+fn windows_with(p: &Plan, policy: impl Fn(&Options) -> bool) -> bool {
+    (0..p.nodes.len())
+        .map(|i| NodesId(i as u32))
+        .any(|id| enabled(p, id) && Options::read(p, id).is_ok_and(|o| policy(&o)))
+}
+
 fn option(b: &BindingsRow, id: PropId) -> bool {
     b.kind == BindingKind::Prop && b.id == id as u16
 }
 
+/// Whether `host` applies a list's placement requests, and so opens a list at its end
+/// (LLP 1172.002.001). Admission follows the consumer: other hosts refuse `scroll-start="end"`.
+pub(crate) fn places_end(host: crate::AdmissionHost) -> bool {
+    host == crate::AdmissionHost::UIKit
+}
+
 #[inline(always)]
-fn window_policy_gap(p: &Plan, b: &BindingsRow) -> Option<&'static str> {
+fn window_policy_gap(p: &Plan, b: &BindingsRow, end: bool) -> Option<&'static str> {
     let (expected, gap) = if b.kind == BindingKind::Style && b.id == StyleId::Display as u16 {
         ("block", "list.window-axis")
     } else if option(b, PropId::ScrollStart) {
-        ("start", "list.window-policy")
+        return match Scan::default().literal(p.code(b.expr)) {
+            Ok(Literal::Str(id)) if p.str(id) == "start" || (end && p.str(id) == "end") => None,
+            _ => Some("list.window-policy"),
+        };
     } else if option(b, PropId::ScrollRestoration)
         || option(b, PropId::KeepMounted)
         || option(b, PropId::EstimatedItemWidth)
@@ -110,7 +136,7 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
     bindings(p, id).any(|b| {
-        if window_policy_gap(p, &b).is_some() {
+        if window_policy_gap(p, &b, places_end(crate::AdmissionHost::CURRENT)).is_some() {
             return true;
         }
         if unsupported_window_inset(p, &b) {
@@ -134,6 +160,8 @@ pub(crate) struct Options {
     pub initial: usize,
     pub margin: Margin,
     pub follow_end: bool,
+    /// `scroll-start="end"`, admitted only where a host places the list.
+    pub start_end: bool,
 }
 
 fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &'static str> {
@@ -150,19 +178,22 @@ fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &
 
 impl Options {
     pub fn read(p: &Plan, id: NodesId) -> Result<Self, &'static str> {
-        use PropId::{EstimatedItemHeight, InitialItemCount, ReachMargin, ScrollFollowEnd};
+        use PropId::{
+            EstimatedItemHeight, InitialItemCount, ReachMargin, ScrollFollowEnd, ScrollStart,
+        };
 
         let mut estimate = 32.0;
         let mut initial = None;
         let mut margin = Margin::default();
         let mut follow_end = false;
+        let mut start_end = false;
         for b in bindings(p, id).filter(|b| b.kind == BindingKind::Prop) {
             let Some(prop) = PropId::from_wire(b.id) else {
                 continue;
             };
             let expr = match prop {
                 EstimatedItemHeight => estimate_expr(p, b.expr)?,
-                InitialItemCount | ReachMargin | ScrollFollowEnd => b.expr,
+                InitialItemCount | ReachMargin | ScrollFollowEnd | ScrollStart => b.expr,
                 _ => continue,
             };
             match (prop, Scan::default().literal(p.code(expr))) {
@@ -186,6 +217,7 @@ impl Options {
                 (ReachMargin, _) => return Err("list.reach-margin"),
                 (ScrollFollowEnd, Ok(Literal::Bool(flag))) => follow_end = flag,
                 (ScrollFollowEnd, _) => return Err("list.follow-end"),
+                (ScrollStart, Ok(Literal::Str(s))) => start_end = p.str(s) == "end",
                 _ => continue,
             }
         }
@@ -196,6 +228,7 @@ impl Options {
             }),
             margin,
             follow_end,
+            start_end,
         })
     }
 }
@@ -862,7 +895,7 @@ pub(super) fn inspect<const SELECT: u32>(
             if !vertical && unsupported_window_inset(p, &b) {
                 count("list.window-insets".into(), site);
             }
-            if let Some(reason) = window_policy_gap(p, &b) {
+            if let Some(reason) = window_policy_gap(p, &b, places_end(host)) {
                 count(reason.into(), site);
             }
         }
@@ -976,7 +1009,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ),
         (
             "list.window-policy",
-            "Use `scroll-start=\"start\"` and omit `scroll-restoration`, `keep-mounted` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately.",
+            "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, and omit `scroll-restoration`, `keep-mounted` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately.",
         ),
         (
             "list.edge-without-window",

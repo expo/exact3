@@ -434,6 +434,7 @@ grow = [
   [192, "Export approved Play and App Store inputs with measured receipts (LLP 1265.000)."],
   [8, "Keep direct APK builds and native module checks in the shared release path (LLP 1209.002.000)."],
   [27, "Detect Windows preview file replacements that preserve size and write time (LLP 1199 D4)."],
+  [1, "Admit wakelock in the UIKit check, which links the wake reader (LLP 1172.008.001 D2)."],
 ]
 
 [[piece]]
@@ -537,6 +538,7 @@ grow = [
   [8, "Keep generic UIKit style checks outside authored SVG trees, including drawings the vector compiler refuses (LLP 1258.003 D4)."],
   [2, "Stamp open_url.schemes into the Info.plist of linked hosts too, where the UIKit opener reads them. LLP 1258.001 D3."],
   [15, "Write manifest orientation sets for iPhone and iPad in linked and stamped bundles (LLP 1172.008.001 D3)."],
+  [15, "Require a per-app link for initial list end placement on both prebuilt iOS templates (LLP 1242 D4 and LLP 1172.002.001)."],
 ]
 
 [[piece]]
@@ -1099,7 +1101,13 @@ grow = [
   [1, "Encode the resolved Mac field selection in the ordered host command stream. LLP 1258.001 D3."],
   [-11, "Share the catalogue recipe for standalone UIKit select sizing and optional session features."],
   [21, "Keep scroll insets and origin with the live controller as a group moves. LLP 1245.000 S3."],
-  [30, "Compile authored iOS call providers and stage their bytecode with the delivery digest."],
+  [355, "Apply captured UIKit list placement requests once per mounted list and retire deferred work across gestures and node reuse (LLP 1172.002.001 D2 and D3)."],
+  [-91, "Share UIKit pop validation, deferred bar changes and button cleanup across modal and outlet stacks (LLP 1172.007 E6)."],
+  [47, "Check initial end placement against the UIKit consumer in resident, standalone and origin builds while preserving follow-only lists (LLP 1172.002.001)."],
+  [-20, "Choose the Apple session archive once and prepare the default catalogue only when linking against it (LLP 1172.008.002 D1)."],
+  [492, "Read committed wake requests in standalone UIKit apps and restore the idle timer after the last foreground holder leaves (LLP 1172.008.001 D2)."],
+  [-42, "Retain the last accepted UIKit viewport sample and place fallback split columns in one pass (LLP 1245.000 S1 and LLP 1212.003 D2)."],
+  [28, "Compile authored iOS call providers and stage their bytecode with the delivery digest."],
 ]
 
 [[piece]]
@@ -1657,6 +1665,8 @@ grow = [
   [13, "Keep measured rows through accelerating returns in dense AppKit lists and split the next refill (LLP 1190 C10)."],
   [-4, "Let placement styles invalidate the containing block on controller updates. LLP 1245.000 S3."],
   [22, "Resolve the Mac selectText command with the scene used for focus. LLP 1258.001 D3."],
+  [415, "Publish placement requests from the surviving row shift and match host replies to the active windowed list (LLP 1172.002.001 D1 to D3)."],
+  [545, "Commit the wake result with its mounted holders, admit wakelock where a consumer reads it, and answer the hostless wake question (LLP 1172.008.001 D1, D2)."],
 ]
 
 [[piece]]
@@ -3399,3 +3409,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p chronobounce"
 seeded = "cargo test --manifest-path game/Cargo.toml -p chronobounce seeded_"
 interface = "game/fixtures/chronobounce/src/lib.rs"
 ceiling = 2000
+
+[[piece]]
+path = "engine/scroll-placement"
+check = "cargo test -p exact-scroll-placement"
+seeded = "cargo test -p exact-scroll-placement seeded_"
+interface = "engine/scroll-placement/src/lib.rs"
+ceiling = 329

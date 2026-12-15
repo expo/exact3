@@ -61,6 +61,13 @@ impl<'a> WindowReader<'a> {
         }
     }
 
+    pub(crate) fn request(self, id: SlotId) -> Option<crate::PlacementRequest> {
+        if const { !PLACES } {
+            return None;
+        }
+        self.get(id)?.0.placement.planner.pending()
+    }
+
     pub(crate) fn total_count(self, id: SlotId) -> Option<u32> {
         self.get(id)
             .map(|(list, _)| u32::try_from(list.len()).unwrap_or(u32::MAX))
@@ -250,6 +257,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some((slot, pos, target_offset)) = resolved else {
             return Ok(None);
         };
+        // A directed reveal supersedes passive follow and anchors for its turn.
+        if let Some((list, _)) = self.window_mut(slot) {
+            list.placement.reveal();
+        }
         let mounted = |session: &Self| {
             session
                 .list(slot)?
@@ -269,7 +280,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(mounted(self))
     }
 
-    fn window_mut(&mut self, id: SlotId) -> Option<(&mut List, &mut Instances<Value>)> {
+    pub(super) fn window_mut(&mut self, id: SlotId) -> Option<(&mut List, &mut Instances<Value>)> {
         let region = self.state.as_mut()?.region.as_mut()?;
         if let Some(payload) = region.program.downcast_mut::<forest::Payload>() {
             let window = payload.windows.get_mut(id)?;

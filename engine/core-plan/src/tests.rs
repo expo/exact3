@@ -1070,3 +1070,38 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
     }
     reject("hidden", "shown", "value.prop.navigationGrabber");
 }
+
+/// LLP 1172.008.001, Delivery 1: `wakelock` is admitted only where a consumer of the wake
+/// result is linked, UIKit or a hostless test, and every other host keeps refusing it.
+#[test]
+fn wakelock_is_admitted_only_beside_a_linked_consumer() {
+    let plan = contract::compile(
+        "component App\n  state on = true\n  view\n    column wakelock=(on ? \"screen\" : \"none\")\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(wakelock_required(&plan));
+    for (name, host) in [
+        ("UIKit", AdmissionHost::UIKit),
+        ("hostless", AdmissionHost::Portable),
+        ("AppKit", AdmissionHost::AppKit),
+        ("Android", AdmissionHost::AndroidCanvas),
+    ] {
+        for linked in [false, true] {
+            let links = DYNAMIC.with_wakelock(linked);
+            let missing = links
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing
+                .contains_key("prop.wakelock");
+            let admitted = linked && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
+            assert_eq!(missing, !admitted, "{name} linked={linked}");
+        }
+    }
+    // The column holds the request's string; no other carried property changes its kind.
+    let column = crate::vocab::PropId::Wakelock as u16;
+    assert!(support::carried(column).is_none());
+    assert!(matches!(
+        support::held_kind(column),
+        Some(exact_core::scene_delta::columns::Kind::Str)
+    ));
+}

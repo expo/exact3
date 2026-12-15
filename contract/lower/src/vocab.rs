@@ -30,7 +30,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
 pub fn screen_lock_note(name: &str) -> Option<&'static str> {
     match name {
         "wakelock" => Some(
-            r#""screen" requests an awake display while the element is mounted and displayed. An ancestor with `display: none` hides it. "none" withdraws the request. UIKit and Android refuse this property at target admission (LLP 1172.008.001)."#,
+            r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. UIKit keeps the display awake while a foreground window's session holds one, and `expect wakelock held` or `expect wakelock released` reads the same result in a test. AppKit, Android and the web refuse this property at target admission (LLP 1172.008.001)."#,
         ),
         "orientationlock" => Some(
             r#"A request can narrow the manifest's `orientation`. Contract accepts "portrait", "landscape", their "-primary" and "-secondary" forms, "natural", "any", "current" and "none". A literal outside the manifest's allowed orientations or a lock written inside a dialog or popover fails the bake. UIKit and Android refuse this property at target admission (LLP 1172.008.001)."#,

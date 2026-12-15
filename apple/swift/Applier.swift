@@ -384,6 +384,7 @@ final class SessionView: UIView {
         }
         var committed = false
         defer { if !committed { exact_session_free(raw) } }
+        enableListPlacement(raw)
         func rawError() -> String { stringBytes { exact_session_error(raw, $0) } }
         #if DEVELOPMENT
           guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
@@ -432,6 +433,7 @@ final class SessionView: UIView {
     override func didMoveToWindow() {
       super.didMoveToWindow()
       updateHapticWindow(self)
+      updateWakelockWindow(self)
       #if CANVAS
         if window != nil, session == nil, failure == nil {
           do {
@@ -710,6 +712,7 @@ final class SessionView: UIView {
     closeWorkerHost(self)
     closeHapticCommands(self)
     closeClipboardWriter(self)
+    closeWakelock(self)
     closeFoldHost(self)
     disposeVideoViews(self)
     disposeNativeViews(self)
@@ -815,6 +818,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
   content
 }
 @inline(__always) private func closeScrollEdgeHost<T: UIView>(_: T) {}
+@inline(__always) private func enableListPlacement<T>(_: T) {}
 @inline(__always) private func closeRefreshHost<T: UIView>(_: T) {}
 @inline(__always) private func closeMotionHost<T: UIView>(_: T) {}
 @inline(__always) private func closeTabBarHost<T: UIView>(_: T) {}
@@ -827,3 +831,5 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeImageLoadHost<T: UIView>(_: T) {}
 
 @inline(__always) private func closeClipboardWriter<T: UIView>(_: T) {}
+@MainActor @inline(__always) private func closeWakelock<T: UIView>(_: T) {}
+@MainActor @inline(__always) private func updateWakelockWindow<T: UIView>(_: T) {}

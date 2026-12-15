@@ -300,6 +300,7 @@ pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
     }
     let admission = links
         .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
+        .with_wakelock(exact_core_plan::wakelock_required(plan))
         .admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
     Ok(admission)
@@ -527,6 +528,9 @@ fn emit_for(
         AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
     ) && exact_core_plan::clipboard_writer_required(p);
     base_links = base_links.with_clipboard_writer(clipboard_writer);
+    // UIKit is the one native host with a consumer of the wake result (LLP 1172.008.001).
+    let wakelock = host == AdmissionHost::UIKit && exact_core_plan::wakelock_required(p);
+    base_links = base_links.with_wakelock(wakelock);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
     if native_target.and_then(|t| t.scene_admission).is_none()
@@ -785,6 +789,9 @@ fn emit_for(
     let mut property_mask = choices & DISPLAY_CHOICES;
     if clipboard_writer {
         property_mask |= exact_core_plan::CLIPBOARD_WRITER;
+    }
+    if wakelock {
+        property_mask |= exact_core_plan::WAKELOCK;
     }
     if exact_core_plan::needs_property_words(p) {
         property_mask |= exact_core_plan::PROPERTY_WORDS;

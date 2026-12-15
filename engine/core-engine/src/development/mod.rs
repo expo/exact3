@@ -310,7 +310,9 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         use exact_core_plan::StyleColumn;
         let plan = exact_core_plan::PlanRef::new(app.plan.clone());
-        let links = |column| exact_core_link::development(&plan, column, accounts);
+        // A hostless test reads the wake result, so it admits `wakelock`.
+        let links =
+            |column| exact_core_link::development(&plan, column, accounts).with_wakelock(true);
         let start = |column, links| {
             let host = HostInputs {
                 viewport: DEFAULT_VIEWPORT,

@@ -55,6 +55,39 @@ pub fn scroll_observation(
     (record, value)
 }
 
+/// A host's answer to a list's placement request, or with sequence 0 the input
+/// epoch a gesture began (LLP 1172.002.001 D2). `applied` is the run's total the
+/// host has applied, and `offset` its observed position.
+#[cfg(exact_native)]
+#[allow(clippy::too_many_arguments)]
+pub fn placement_observation(
+    session: u64,
+    generation: u32,
+    target: exact_scene::Target,
+    [sequence, epoch, run]: [u32; 3],
+    applied: f64,
+    offset: f64,
+    cancelled: bool,
+) -> (Observation, Vec<u8>) {
+    let value = format!(
+        "{sequence} {epoch} {run} {applied} {offset} {}",
+        u8::from(cancelled)
+    )
+    .into_bytes();
+    let record = Observation {
+        session,
+        generation,
+        revision: target.revision,
+        node: target.node,
+        node_generation: target.generation,
+        kind: Observed::Placement as u32,
+        phase: Phase::Completed as u32,
+        value_count: value.len() as u32,
+        ..Observation::default()
+    };
+    (record, value)
+}
+
 /// Slice and validate the UTF-8 text payload addressed by a scene [`Observation`].
 #[inline(always)]
 pub fn observation_text(record: Observation, value: &[u8]) -> Result<&str, Verdict> {
@@ -289,12 +322,26 @@ pub enum Question {
         name: String,
         value: String,
     },
+    /// The session's committed wake result (LLP 1172.008.001 D1).
+    Wakelock,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answered {
     Node(Option<Node>),
     Texts(Vec<String>),
     Site(Site),
+    Wakelock(Wakelock),
+}
+/// Whether a session wants the display kept awake: true while at least one element
+/// displayed on a visible route says `wakelock="screen"` (LLP 1172.008.001 D2).
+/// `incarnation` names the session's mount since it opened and `revision` counts the
+/// changes of `held` within it, so a host can drop a stale or repeated delivery and
+/// skip the ones between.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wakelock {
+    pub incarnation: u64,
+    pub revision: u64,
+    pub held: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {

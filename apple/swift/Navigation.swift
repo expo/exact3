@@ -41,9 +41,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       return groups
     #endif
   }
-  func modalEntryGroups() -> [(
+  typealias ModalGroup = (
     group: UInt32, outlet: UInt32, presentation: ScenePresentation, entries: [ExactSceneEntry]
-  )] {
+  )
+  func modalEntryGroups() -> [ModalGroup] {
     let entries = snapshot?.entries ?? []
     #if NATIVE_HINTS
       let tabbed = entries.contains { $0.presented_stack != 0 }
@@ -53,10 +54,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
     var grouped: [UInt32: [ExactSceneEntry]] = [:]
     var order: [UInt32] = []
-    var outlet: UInt32 = 0
-    for entry in entries where entry.node != 0 { outlet = entry.outlet }
-    for entry in visible {
-      guard entry.modal_group != 0 else { continue }
+    let outlet = entries.last { $0.node != 0 }?.outlet ?? 0
+    for entry in visible where entry.modal_group != 0 {
       if grouped[entry.modal_group] == nil { order.append(entry.modal_group) }
       grouped[entry.modal_group, default: []].append(entry)
     }
@@ -96,14 +95,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
   }
   private func makeNavigationController(outlet: UInt32) -> UINavigationController {
-    #if BACK_GUARDS && RESIDENT
-      return usesBackGuards
-        ? GuardedNavigationController(outlet: outlet) : UINavigationController()
-    #elseif BACK_GUARDS
-      return GuardedNavigationController(outlet: outlet)
-    #else
-      return UINavigationController()
+    #if BACK_GUARDS
+      if backGuardsActive { return GuardedNavigationController(outlet: outlet) }
     #endif
+    return UINavigationController()
   }
   func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {
     let rows = (entryGroups()[outlet] ?? []).filter { $0.visit < Self.placeholderVisitBit }
@@ -127,11 +122,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard let snapshot = snapshot else { return }
     let entries = snapshot.entries
     #if BACK_GUARDS && DEVELOPMENT
-      #if RESIDENT
-        if usesBackGuards { worked("back-guard-stack", 0) }
-      #else
-        worked("back-guard-stack", 0)
-      #endif
+      if backGuardsActive { worked("back-guard-stack", 0) }
     #endif
     #if NATIVE_HINTS
       // A realised visit can keep content while its stack is off screen.
@@ -205,33 +196,27 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         }
       #endif
       if animateTransitions, mainUncovered, splitColumnCount(outlet) <= 1,
-        let stack = stacks[outlet], !stack.isEmpty,
-        let outgoing = nav.topViewController,
-        let layer = outgoing.viewIfLoaded?.layer,
-        departingLayers.contains(layer),
-        stack.count + 1 == nav.viewControllers.count,
-        nav.viewControllers.dropLast().elementsEqual(stack),
-        outgoing.viewIfLoaded?.window != nil, !nav.view.isHidden,
-        nav.visibleViewController === outgoing,
-        nav.transitionCoordinator == nil
-      {
-        #if NATIVE_HINTS && DEVELOPMENT
-          worked("navigation-stack", outlet)
-        #endif
-        pendingPops[outlet] = stack.last
-        continue
-      }
-      if animateTransitions, mainUncovered, splitColumnCount(outlet) <= 1,
         let stack = stacks[outlet], let current = nav.topViewController,
-        stack.last?.parent == nil,
-        stack.count == nav.viewControllers.count + 1,
-        stack.dropLast().elementsEqual(nav.viewControllers),
         current.viewIfLoaded?.window != nil, !nav.view.isHidden,
         nav.visibleViewController === current,
         nav.transitionCoordinator == nil
       {
-        pushes.insert(outlet)
-        continue
+        if !stack.isEmpty, stack.count + 1 == nav.viewControllers.count,
+          let layer = current.viewIfLoaded?.layer, departingLayers.contains(layer),
+          nav.viewControllers.dropLast().elementsEqual(stack)
+        {
+          #if NATIVE_HINTS && DEVELOPMENT
+            worked("navigation-stack", outlet)
+          #endif
+          pendingPops[outlet] = stack.last
+          continue
+        }
+        if stack.last?.parent == nil, stack.count == nav.viewControllers.count + 1,
+          stack.dropLast().elementsEqual(nav.viewControllers)
+        {
+          pushes.insert(outlet)
+          continue
+        }
       }
       let retained = nav.viewControllers.filter { c in
         stacks[outlet]?.contains(where: { $0 === c }) == true
@@ -264,9 +249,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       let nav = navigation[outlet] ?? makeNavigationController(outlet: outlet)
       if navigation[outlet] == nil {
         nav.delegate = self
-        var responder: UIResponder? = self
-        while responder != nil && !(responder is UIViewController) { responder = responder?.next }
-        if let owner = responder as? UIViewController { owner.addChild(nav) }
+        hostViewController()?.addChild(nav)
         worked("navigation-insert", outlet)
         addSubview(nav.view)
         nav.view.frame = bounds
@@ -304,7 +287,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     presentModals(desiredModals, animateTransitions: animateTransitions)
     publishWindowActivity()
     drainWindowIntents()
-    for visit in Array(controllers.keys) where !entries.contains(where: { $0.visit == visit }) {
+    for visit in Array(controllers.keys) where !liveVisits.contains(visit) {
       controllers.removeValue(forKey: visit)
     }
   }
@@ -388,19 +371,14 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   ) {
     let navId = ObjectIdentifier(nav)
     let coordId = ObjectIdentifier(coordinator)
-    if modalTopmost && desiredStack == preSwipeStack(for: nav, coordinator: coordinator) {
-      interactiveDivergedNavs.removeValue(forKey: navId)
-    } else {
-      interactiveDivergedNavs[navId] = coordId
-    }
-    let alreadyRegistered =
-      modal
-      ? interactiveReconcileModals[key] == coordId
-      : interactiveReconcileOutlets[key] == coordId
-    guard !alreadyRegistered else { return }
+    let unchanged =
+      modalTopmost && desiredStack == preSwipeStack(for: nav, coordinator: coordinator)
+    interactiveDivergedNavs[navId] = unchanged ? nil : coordId
     if modal {
+      guard interactiveReconcileModals[key] != coordId else { return }
       interactiveReconcileModals[key] = coordId
     } else {
+      guard interactiveReconcileOutlets[key] != coordId else { return }
       interactiveReconcileOutlets[key] = coordId
     }
     awaitInteractiveCoordinator(
@@ -428,28 +406,23 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       interactiveReconcileOutlets.removeValue(forKey: key)
     }
     let nav = modal ? modals.navigation[key] : navigation[key]
-    let diverged: Bool
-    if let nav, interactiveDivergedNavs[ObjectIdentifier(nav)] == coordId {
-      interactiveDivergedNavs.removeValue(forKey: ObjectIdentifier(nav))
-      diverged = true
-    } else {
-      diverged = false
-    }
+    let navId = nav.map(ObjectIdentifier.init)
+    let diverged = navId.flatMap { interactiveDivergedNavs[$0] } == coordId
+    if diverged, let navId { interactiveDivergedNavs[navId] = nil }
     guard snapshot != nil, !installing else { return }
     if !diverged, !cancelled, let nav, let from, let to, nav.topViewController === to,
       interactiveSwipeAwaitsBack(key: key, modal: modal, from: from, to: to)
     {
       return
     }
-    if let nav, interactiveChromeCoords[ObjectIdentifier(nav)] == coordId {
-      interactiveChromeCoords.removeValue(forKey: ObjectIdentifier(nav))
-    }
-    if modal {
-      pendingModalBarHidden.removeValue(forKey: key)
-    } else {
-      pendingBarHidden.removeValue(forKey: key)
-    }
+    if let navId, interactiveChromeCoords[navId] == coordId { interactiveChromeCoords[navId] = nil }
+    takePendingBar(key, modal: modal)
     reconcileEntriesWithoutAnimation()
+  }
+  @discardableResult
+  private func takePendingBar(_ key: UInt32, modal: Bool) -> Bool? {
+    modal
+      ? pendingModalBarHidden.removeValue(forKey: key) : pendingBarHidden.removeValue(forKey: key)
   }
   private func reconcileEntriesWithoutAnimation() {
     UIView.performWithoutAnimation {
@@ -464,7 +437,22 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       #endif
     }
   }
-  fileprivate func scheduleInteractiveChromeApply(
+  fileprivate func deferBarHidden(_ hidden: Bool, key: UInt32, modal: Bool) -> Bool {
+    let pending = modal ? pendingModalPops.contains(key) : pendingPops[key] != nil
+    let nav = modal ? modals.navigation[key] : navigation[key]
+    let coordinator = pending ? nil : nav?.transitionCoordinator
+    guard pending || isInteractiveTransition(coordinator) else { return false }
+    if modal {
+      pendingModalBarHidden[key] = hidden
+    } else {
+      pendingBarHidden[key] = hidden
+    }
+    if let nav, let coordinator {
+      scheduleInteractiveChromeApply(key: key, modal: modal, nav: nav, coordinator: coordinator)
+    }
+    return true
+  }
+  private func scheduleInteractiveChromeApply(
     key: UInt32, modal: Bool, nav: UINavigationController,
     coordinator: UIViewControllerTransitionCoordinator
   ) {
@@ -489,22 +477,16 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     interactiveChromeCoords.removeValue(forKey: navId)
     let currentNav = modal ? modals.navigation[key] : navigation[key]
     guard let nav, currentNav === nav else {
-      if modal {
-        pendingModalBarHidden.removeValue(forKey: key)
-      } else {
-        pendingBarHidden.removeValue(forKey: key)
-      }
+      takePendingBar(key, modal: modal)
       return
     }
     if let active = nav.transitionCoordinator, isInteractiveTransition(active) {
       scheduleInteractiveChromeApply(key: key, modal: modal, nav: nav, coordinator: active)
       return
     }
-    let hidden =
-      modal
-      ? pendingModalBarHidden.removeValue(forKey: key)
-      : pendingBarHidden.removeValue(forKey: key)
-    guard let hidden, snapshot != nil, !installing else { return }
+    guard let hidden = takePendingBar(key, modal: modal), snapshot != nil, !installing else {
+      return
+    }
     if !cancelled, let from, let to, nav.topViewController === to,
       interactiveSwipeAwaitsBack(key: key, modal: modal, from: from, to: to)
     {
@@ -527,11 +509,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       #endif
     }
   }
-  private func presentModals(
-    _ desired: [(
-      group: UInt32, outlet: UInt32, presentation: ScenePresentation, entries: [ExactSceneEntry]
-    )], animateTransitions: Bool = false
-  ) {
+  private func presentModals(_ desired: [ModalGroup], animateTransitions: Bool = false) {
     // A sheet drag owns the registered visit until UIKit completes or
     // cancels it. Retrying here would lose the dismissal delegate's group.
     if desired.contains(where: { item in
@@ -820,14 +798,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modals.reportedBounds.removeValue(forKey: group)
     let outlet = modals.outlets.removeValue(forKey: group) ?? 0
     guard let current = modalEntryGroups().last, current.group == group,
-      let root = current.entries.first
+      let root = current.entries.first, owner.visit == root.visit, root.node == owner.node,
+      snapshot?.node(owner.node)?.generation == owner.generation
     else {
-      restoreModalPlacement()
-      return
-    }
-    if owner.visit != root.visit || root.node != owner.node
-      || snapshot?.node(owner.node)?.generation != owner.generation
-    {
       restoreModalPlacement()
       return
     }
@@ -1290,42 +1263,11 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       defer { guardedNavigation?.expectCompletion(nil) }
     #endif
     if let divergedCoord = interactiveDivergedNavs[ObjectIdentifier(navigationController)] {
-      if let active = navigationController.transitionCoordinator {
-        if ObjectIdentifier(active) == divergedCoord { return }
-      } else {
-        return
-      }
+      guard let active = navigationController.transitionCoordinator,
+        ObjectIdentifier(active) != divergedCoord
+      else { return }
     }
-    if !installing,
-      let group = modals.group(of: navigationController),
-      let modalOutlet = modals.outlets[group]
-    {
-      guard modalEntryGroups().last?.group == group else { return }
-      let modalEntries = (snapshot?.entries ?? []).filter { $0.modal_group == group }
-      guard let top = modalEntries.last, controllers[top.visit] !== viewController else { return }
-      guard modalEntries.dropLast().last.map({ controllers[$0.visit] === viewController }) == true
-      else {
-        refuse("pop destination differs from the previous scene entry; request a whole snapshot")
-        return
-      }
-      #if BACK_GUARDS
-        if let guardedNavigation {
-          if guardedNavigation.consumeCompletion(viewController) { postBack(modalOutlet) }
-          return
-        }
-      #endif
-      postBack(modalOutlet)
-      return
-    }
-    guard !installing else { return }
-    guard modalEntryGroups().isEmpty else { return }
-    let matched: (outlet: UInt32, column: UInt32?)? =
-      navigation.first(where: { $0.value === navigationController })
-      .map { (outlet: $0.key, column: splitColumnCount($0.key) > 1 ? 0 : nil) }
-      ?? splitColumnOwner(navigationController).map { (outlet: $0.outlet, column: $0.column) }
-    guard let matched else { return }
-    let outlet = matched.outlet
-    let entries = entriesForPop(outlet, column: matched.column)
+    guard !installing, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }
     guard entries.dropLast().last.map({ controllers[$0.visit] === viewController }) == true else {
@@ -1339,6 +1281,22 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       }
     #endif
     postBack(outlet)
+  }
+
+  private func popStack(_ navigationController: UINavigationController) -> (
+    UInt32, [ExactSceneEntry]
+  )? {
+    if let group = modals.group(of: navigationController), let outlet = modals.outlets[group] {
+      guard modalEntryGroups().last?.group == group else { return nil }
+      return (outlet, (snapshot?.entries ?? []).filter { $0.modal_group == group })
+    }
+    guard modalEntryGroups().isEmpty else { return nil }
+    let matched: (outlet: UInt32, column: UInt32?)? =
+      navigation.first(where: { $0.value === navigationController })
+      .map { (outlet: $0.key, column: splitColumnCount($0.key) > 1 ? 0 : nil) }
+      ?? splitColumnOwner(navigationController).map { (outlet: $0.outlet, column: $0.column) }
+    guard let matched else { return nil }
+    return (matched.outlet, entriesForPop(matched.outlet, column: matched.column))
   }
 
   func postBack(_ outlet: UInt32, dismissModal: (UInt64, UInt32)? = nil) {
@@ -1388,45 +1346,16 @@ private func isInteractiveTransition(_ coordinator: UIViewControllerTransitionCo
 }
 @MainActor @inline(__always)
 func deferPendingNavigationBarHidden(_ view: SessionView, outlet: UInt32, hidden: Bool) -> Bool {
-  if view.pendingPops[outlet] != nil {
-    view.pendingBarHidden[outlet] = hidden
-    return true
-  }
-  if let nav = view.navigation[outlet], let coordinator = nav.transitionCoordinator,
-    isInteractiveTransition(coordinator)
-  {
-    view.pendingBarHidden[outlet] = hidden
-    view.scheduleInteractiveChromeApply(
-      key: outlet, modal: false, nav: nav, coordinator: coordinator)
-    return true
-  }
-  return false
+  view.deferBarHidden(hidden, key: outlet, modal: false)
 }
 @MainActor @inline(__always)
 func deferPendingModalBarHidden(_ view: SessionView, group: UInt32, hidden: Bool) -> Bool {
-  if view.pendingModalPops.contains(group) {
-    view.pendingModalBarHidden[group] = hidden
-    return true
-  }
-  if let nav = view.modals.navigation[group], let coordinator = nav.transitionCoordinator,
-    isInteractiveTransition(coordinator)
-  {
-    view.pendingModalBarHidden[group] = hidden
-    view.scheduleInteractiveChromeApply(
-      key: group, modal: true, nav: nav, coordinator: coordinator)
-    return true
-  }
-  return false
+  view.deferBarHidden(hidden, key: group, modal: true)
 }
 
 #if BACK_GUARDS
   @MainActor @inline(__always)
-  func applyModalBackGuardsHook(
-    _ view: SessionView,
-    _ groups: [(
-      group: UInt32, outlet: UInt32, presentation: ScenePresentation, entries: [ExactSceneEntry]
-    )]
-  ) {
+  func applyModalBackGuardsHook(_ view: SessionView, _ groups: [SessionView.ModalGroup]) {
     guard view.backGuardsActive, !groups.isEmpty else { return }
     let entries = groups.flatMap(\.entries)
     guard !entries.isEmpty else { return }

@@ -1326,6 +1326,10 @@ impl<'a> Reader<'a> {
     pub fn list_generation(&self, id: exact_core::SlotId) -> Option<u32> {
         self.windows?.generation(self.core, id)
     }
+    /// The list's outstanding placement request (LLP 1172.002.001).
+    pub fn list_request(&self, id: exact_core::SlotId) -> Option<crate::PlacementRequest> {
+        self.windows?.request(id)
+    }
     pub fn list_total_count(&self, id: exact_core::SlotId) -> Option<u32> {
         self.windows?.total_count(id)
     }

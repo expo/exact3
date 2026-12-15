@@ -907,3 +907,44 @@ fn list_reveal_wire_keeps_the_row_and_distinguishes_alignment_from_signed_offset
         assert_eq!(wire(Offset(bits)), [(bits ^ f32::INFINITY.to_bits(), row)]);
     }
 }
+
+/// LLP 1172.008.001 D2: the host reads the committed wake result after each take, and a
+/// session without an engine leaves the record it was given.
+#[test]
+fn the_wake_record_follows_the_committed_result() {
+    let plan = contract::compile(
+        "component App\n  state on = false\n  action toggle\n    on = !on\n  view\n    button press=toggle wakelock=(on ? \"screen\" : \"none\")\n      text \"Play\"\n",
+    )
+    .unwrap();
+    let mut s =
+        Session::boot::<true>(&plan.encode(), 3, 390., 700., 17., Box::new(Measured)).unwrap();
+    let read = |session: &Session| {
+        let mut record = WakeRecord::default();
+        assert!(unsafe { exact_session_wakelock(session, &mut record) });
+        record
+    };
+    let frame = presented(&mut s);
+    assert!(!read(&s).held);
+    let target = frame
+        .nodes
+        .iter()
+        .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+        .unwrap();
+    for (held, revision) in [(true, 1), (false, 2)] {
+        assert!(s.post(Event::Press { node: target.node }));
+        assert!(s.run(), "{}", s.error);
+        // The press changes nothing the scene shows, so the take publishes no revision
+        // and still reads the committed result.
+        assert!(s.take().is_none());
+        let record = read(&s);
+        assert_eq!((record.held, record.revision), (held, revision));
+        assert_eq!(record.incarnation, 1);
+    }
+    let mut kept = WakeRecord {
+        incarnation: 7,
+        revision: 7,
+        held: true,
+    };
+    assert!(!unsafe { exact_session_wakelock(ptr::null(), &mut kept) });
+    assert_eq!(kept.revision, 7);
+}

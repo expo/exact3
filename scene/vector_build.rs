@@ -27,7 +27,7 @@ pub fn headers(table: &Value, flavor: u64) -> Value {
         super::omit(&mut out, &["tables"], "admission");
     }
     if flavor < 2 {
-        super::omit(&mut out, &["tables", "records"], "native");
+        super::omit(&mut out, &["tables", "records", "observations"], "native");
     }
     if flavor != 0 {
         super::add_typography(&mut out);

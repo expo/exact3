@@ -174,6 +174,7 @@ fn swift_files_are_formatted() {
         "glass",
         "shadow",
         "motion",
+        "list-placement",
         "tabs",
         "fonts",
         "worker",

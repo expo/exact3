@@ -24,6 +24,7 @@ mod append;
 mod list;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
+pub use list::{PLACEMENT_PIXEL, PLACES};
 mod mount;
 mod root_font;
 mod selection;

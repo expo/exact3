@@ -111,6 +111,8 @@ mod state;
 #[cfg(exact_native)]
 mod tab_bar;
 mod viewport;
+#[cfg(any(exact_wakelock, feature = "development"))]
+mod wake;
 pub use refusal::ActionRefusal;
 use state::*;
 pub use viewport::KeyboardPolicy;
@@ -225,6 +227,9 @@ pub struct CoreEngine<
     timing: ClockState,
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
+    /// The mounted wake holders and the result committed with them (LLP 1172.008.001).
+    #[cfg(any(exact_wakelock, feature = "development"))]
+    wake: wake::Holders,
     #[cfg(not(exact_core_no_std))]
     calls: CallMetrics,
     #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
@@ -447,6 +452,8 @@ where
             timing: ClockState::default(),
             view: PublicationState::new(scene, generation, sites),
             kept: None,
+            #[cfg(any(exact_wakelock, feature = "development"))]
+            wake: wake::Holders::of(plan),
             #[cfg(not(exact_core_no_std))]
             calls: CallMetrics::default(),
             #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
@@ -795,6 +802,8 @@ where
             #[cfg(exact_native)]
             self.view.covered_headers.clear();
         }
+        #[cfg(any(exact_wakelock, feature = "development"))]
+        self.wake.open();
         self.session = Some(session);
         #[cfg(not(exact_core_no_std))]
         {
@@ -1033,6 +1042,16 @@ where
 
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
         self.drain();
+        // The question reads the result the drained turns committed (LLP 1172.008.001 D2).
+        #[cfg(any(exact_wakelock, feature = "development"))]
+        {
+            if question == Question::Wakelock {
+                self.session.as_ref().ok_or(Verdict::Ended)?;
+                let change = self.wake_change();
+                self.refresh_wake(change);
+                return Ok(Answered::Wakelock(self.wake.state()));
+            }
+        }
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         match question {
             Question::Find { test_id } => session
@@ -1097,6 +1116,8 @@ where
                 not(exact_core_product)
             )))]
             Question::SetToken { .. } => Err(Verdict::AppRefused),
+            // A product that binds no `wakelock` links no holders to answer from.
+            Question::Wakelock => Err(Verdict::AppRefused),
         }
     }
 
@@ -1161,7 +1182,12 @@ where
         let Some(session) = &mut self.session else {
             return Ok(None);
         };
-        if !self.view.status.ready(session.core()) && !dialog_ready {
+        // An answer can retire a list's placement request without changing the core.
+        #[cfg(exact_native)]
+        let placing = session.placements_moved();
+        #[cfg(not(exact_native))]
+        let placing = false;
+        if !self.view.status.ready(session.core()) && !dialog_ready && !placing {
             #[cfg(test)]
             if self.tests.seed == Seed::BlockedWalk {
                 let mut numbers = self.view.numbers.clone();
@@ -1171,19 +1197,33 @@ where
                     &mut numbers,
                 );
             }
+            // A turn can change the wake result and nothing the scene shows.
+            #[cfg(any(exact_wakelock, feature = "development"))]
+            {
+                let wake = self.wake_change();
+                self.refresh_wake(wake);
+            }
             return Ok(None);
         }
         if ROUTES {
             self.expire_inspector();
         }
         #[cfg(exact_native)]
-        return self.walk_native(true);
+        let moved = self.place_lists();
+        // Include rows prepared by list placement before the walk consumes them.
+        #[cfg(any(exact_wakelock, feature = "development"))]
+        let wake = self.wake_change();
+        #[cfg(exact_native)]
+        let next = self.walk_native(!moved)?;
         #[cfg(not(exact_native))]
-        {
+        let next = {
             let next = self.delta(true)?;
             self.freeze_revision(next.as_ref())?;
-            Ok(next)
-        }
+            next
+        };
+        #[cfg(any(exact_wakelock, feature = "development"))]
+        self.refresh_wake(wake);
+        Ok(next)
     }
 
     fn open(&mut self, url: &str) -> Result<String, Refusal> {
@@ -1227,6 +1267,8 @@ where
             let retired = self.take_layout_retirement();
             self.session = None;
             self.closed = retired;
+            #[cfg(any(exact_wakelock, feature = "development"))]
+            self.wake.close();
         }
         if let Some(queue) = self.closed.as_mut() {
             if !queue() {

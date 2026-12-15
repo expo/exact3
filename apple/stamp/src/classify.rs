@@ -507,12 +507,37 @@ fn scan_dir(
     Ok(())
 }
 
+/// An initial end position requires a host that answers placement requests
+/// (LLP 1172.002.001). Following later appends is independent.
+pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::lists::starts_at_end(plan).then_some((
+        "list.window-policy",
+        r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
+    ))
+}
+
+/// A shared host has no session wake reader (LLP 1172.008.001 D2).
+pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::wakelock_required(plan).then_some((
+        "prop.wakelock",
+        "Omit `wakelock` or build a standalone UIKit app with a wake reader.",
+    ))
+}
+
 fn classify_plan(
     plan: &Plan,
     app_dir: &Path,
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    for (kind, unsupported) in [
+        ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("wakelock_unlinked", unlinked_wakelock(plan)),
+    ] {
+        if let Some((_, message)) = unsupported {
+            push(reasons, kind, message, Some("app.contract"), None);
+        }
+    }
     if crate::gesture::needs_gesture_bridge(plan) {
         push(
             reasons,

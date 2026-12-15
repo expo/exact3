@@ -41,7 +41,7 @@ component App
   across a horizontal strip: ``scrollIntoView(`icon-${i}`, block="nearest", inline="start")``.
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
   `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
-  `scroll-start="end"` on a `list virtualized=true`, and `scrollFollowEnd=true` keeps it
+  `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
   there as messages arrive, while the reader is at the end (`chat-thread`; a grouped list
   is never virtualized).
   To restore after remount, save `ScrollEvent.firstVisibleKey` and

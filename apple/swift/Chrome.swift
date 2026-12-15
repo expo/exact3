@@ -198,19 +198,21 @@ private final class ChromeBarCache {
     return nil
   }
 
-  func signature(for controller: UIViewController) -> ChromeBarSignature? {
-    guard let entry = entries[ObjectIdentifier(controller)], entry.controller === controller else {
-      return nil
+  @discardableResult
+  func updateSignature(_ next: ChromeBarSignature?, for controller: UIViewController, route: UInt32)
+    -> Bool
+  {
+    let key = ObjectIdentifier(controller)
+    if let old = entries[key], next == nil || old.controller === controller {
+      guard old.signature != next else { return false }
+      for item in old.signature.leading + old.signature.trailing where routeOfItem[item.id] == route
+      {
+        itemsByNode[item.id] = nil
+        routeOfItem[item.id] = nil
+      }
     }
-    return entry.signature
-  }
-
-  func setSignature(_ sig: ChromeBarSignature, for controller: UIViewController) {
-    entries[ObjectIdentifier(controller)] = Entry(controller: controller, signature: sig)
-  }
-
-  func removeSignature(for controller: UIViewController) -> ChromeBarSignature? {
-    entries.removeValue(forKey: ObjectIdentifier(controller))?.signature
+    entries[key] = next.map { Entry(controller: controller, signature: $0) }
+    return true
   }
 
   func prune(liveControllers: Set<ObjectIdentifier>, isLiveNode: (UInt32) -> Bool) {
@@ -368,14 +370,7 @@ extension SessionView {
     #endif
     let hasHeader = chrome != nil && chrome?.bar != 2 && chrome?.header != 0
     guard hasHeader || backKey != nil else {
-      if let old = cache.removeSignature(for: controller) {
-        for item in old.leading + old.trailing {
-          if cache.routeOfItem[item.id] == routeNode {
-            cache.itemsByNode.removeValue(forKey: item.id)
-            cache.routeOfItem.removeValue(forKey: item.id)
-          }
-        }
-      }
+      cache.updateSignature(nil, for: controller, route: routeNode)
       let bar = controller.navigationItem
       if bar.hidesBackButton
         || bar.leftBarButtonItems?.contains(where: { $0 is ProjectedBarButton }) == true
@@ -420,16 +415,7 @@ extension SessionView {
       back: backKey,
       leading: leadingRows.map { itemKey($0.0, $0.1) },
       trailing: trailingRows.map { itemKey($0.0, $0.1) })
-    guard cache.signature(for: controller) != sig else { return }
-    if let old = cache.signature(for: controller) {
-      for item in old.leading + old.trailing {
-        if cache.routeOfItem[item.id] == routeNode {
-          cache.itemsByNode.removeValue(forKey: item.id)
-          cache.routeOfItem.removeValue(forKey: item.id)
-        }
-      }
-    }
-    cache.setSignature(sig, for: controller)
+    guard cache.updateSignature(sig, for: controller, route: routeNode) else { return }
     func makeBarItem(_ item: ChromeBarItemKey) -> UIBarButtonItem {
       let id = item.id
       let (title, symbol, label) = decodeChromeItemSpec(item.spec)
@@ -571,9 +557,7 @@ extension SessionView {
       }
     }
     for (outlet, group) in changed ? entryGroups() : [:] {
-      var byColumn: [UInt32: [ExactSceneEntry]] = [:]
-      for entry in group { byColumn[entry.column, default: []].append(entry) }
-      for (col, colGroup) in byColumn {
+      for (col, colGroup) in Dictionary(grouping: group, by: \.column) {
         guard let nav = (col == 0 ? navigation[outlet] : splitColumnNav(outlet, col)) else {
           continue
         }
@@ -599,23 +583,19 @@ extension SessionView {
     if changed {
       applyModalChrome()
     } else if !itemRoutes.isEmpty {
-      for (_, group) in entryGroups() {
+      func refreshItems(_ group: [ExactSceneEntry]) {
         for entry in group where itemRoutes.contains(entry.node) {
           guard let c = controllers[entry.visit] else { continue }
           applyChromeBarItems(c, routeNode: entry.node, chrome: chrome(entry.node), in: s)
         }
       }
+      for group in entryGroups().values { refreshItems(group) }
       if let (nav, entry) = inspectorChrome(self), itemRoutes.contains(entry.node),
         let c = nav.topViewController
       {
         applyChromeBarItems(c, routeNode: entry.node, chrome: chrome(entry.node), in: s)
       }
-      for modalGroup in modalEntryGroups() {
-        for entry in modalGroup.entries where itemRoutes.contains(entry.node) {
-          guard let c = controllers[entry.visit] else { continue }
-          applyChromeBarItems(c, routeNode: entry.node, chrome: chrome(entry.node), in: s)
-        }
-      }
+      for group in modalEntryGroups() { refreshItems(group.entries) }
     }
     for id in coverage {
       guard let view = views[id] else { continue }

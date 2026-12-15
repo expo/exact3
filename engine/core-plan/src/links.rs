@@ -463,6 +463,10 @@ pub const DECODE_COMPONENTS: u32 = 2;
 /// The product links a module writer for committed clipboard calls. The
 /// run link independently selects STATEFUL at this position in the engine mask.
 pub const CLIPBOARD_WRITER: u32 = 4;
+/// The product links a consumer of the session's wake result: a UIKit host, or a hostless
+/// test that asserts it (LLP 1172.008.001 D2). Admission-only; the style link selects
+/// STYLED at this position in the engine mask.
+pub const WAKELOCK: u32 = 8;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
@@ -539,7 +543,7 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         i += 1;
     }
     assert!(LITERAL_COLOURS & DECODE_COMPONENTS == 0);
-    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS) == 0);
+    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS | CLIPBOARD_WRITER | WAKELOCK) == 0);
     assert!(
         mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
             == 0

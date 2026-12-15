@@ -141,6 +141,8 @@ where
         };
         let writes = journal::initial_writes(&self.plan, &session);
         self.view.entries = entries;
+        #[cfg(any(exact_wakelock, feature = "development"))]
+        self.wake.open();
         self.session = Some(session);
         self.url = canonical.clone();
         self.view.status.changed(false);
