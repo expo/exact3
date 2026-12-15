@@ -1251,7 +1251,7 @@ fn build_at(
         hooks.emit(&mut registry);
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
-        swift_link::foreground_blur(&plan, reloadable, &mut registry, &mut sources);
+        hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.clipboard_writer {
             clipboard::link(prefix, &mut header, &mut registry, &mut sources);
         }

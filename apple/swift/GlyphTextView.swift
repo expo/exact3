@@ -11,7 +11,7 @@ import UIKit
 /// Provides cluster-accurate hit-testing, BiDi-safe selection rectangles,
 /// long-press word selection + Copy/Select All menu, VoiceOver accessibility,
 /// and session-scoped Dynamic Type / Bold Text / locale cache invalidation.
-final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
+class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   typealias GlyphRun = ExglWire.GlyphRun
   typealias DecodedLine = ExglWire.DecodedLine
   typealias DecodedDocument = ExglWire.DecodedDocument

@@ -2,17 +2,25 @@
 //! helpers extracted from `build.rs`.
 use super::*;
 
-pub(super) fn foreground_blur(
-    plan: &exact_plan::Plan,
-    universal: bool,
-    out: &mut String,
-    sources: &mut Vec<PathBuf>,
-) {
-    if universal || exact_core_link::plan_uses_foreground_blur(plan) {
-        sources.push(root().join("apple/foreground/ForegroundBlur.swift"));
-        out.push_str("@MainActor func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { host.blurLabelType(id, base) }\n@MainActor func applyForegroundBlur(_ host: SessionView, _ id: UInt32) { host.configureBlurLabel(id) }\n");
-    } else {
-        out.push_str("@MainActor @inline(__always) func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { base }\n@MainActor @inline(__always) func applyForegroundBlur(_ host: SessionView, _ id: UInt32) {}\n");
+impl swift_hooks::SwiftHooks {
+    pub(super) fn select_foreground_blur(
+        &self,
+        plan: &exact_plan::Plan,
+        universal: bool,
+        out: &mut String,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        if universal || exact_core_link::plan_uses_foreground_blur(plan) {
+            sources.push(root().join("apple/foreground/ForegroundBlur.swift"));
+            if self.tier2_text {
+                sources.push(root().join("apple/foreground/BlurredGlyphTextView.swift"));
+            } else {
+                out.push_str("@MainActor @inline(__always) func foregroundGlyphType(_ base: UIView.Type) -> UIView.Type { base }\n");
+            }
+            out.push_str("@MainActor func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { host.blurLabelType(id, base) }\n@MainActor func applyForegroundBlur(_ host: SessionView, _ id: UInt32) { host.configureBlurLabel(id) }\n");
+        } else {
+            out.push_str("@MainActor @inline(__always) func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { base }\n@MainActor @inline(__always) func applyForegroundBlur(_ host: SessionView, _ id: UInt32) {}\n");
+        }
     }
 }
 

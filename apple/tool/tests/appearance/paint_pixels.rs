@@ -428,3 +428,43 @@ fn simple_box_pixels_match_the_masked_path() -> Result<()> {
     assert!(rejected[0].starts_with("overlapping bands Overlapping square bands:"));
     Ok(())
 }
+
+#[test]
+#[ignore = "compares blurred and sharp Core Text glyphs on an owned simulator"]
+fn foreground_blur_reaches_the_core_text_renderer() -> Result<()> {
+    let source = root().join("apple/tool/tests/appearance/blur.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_from(options, "glyph-blur", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("glyph-blur-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let capture = tempfile::tempdir().map_err(|err| err.to_string())?;
+    let path = capture.path().join("screen.png");
+    let mut tones = [[0usize; 2]; 2];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        tones = [[0; 2]; 2];
+        for y in image.height / 3..image.height * 2 / 3 {
+            for x in 0..image.width {
+                let shade = image.rgb(x, y)[0];
+                if shade < 224 {
+                    tones[usize::from(x >= image.width / 2)][usize::from(shade >= 32)] += 1;
+                }
+            }
+        }
+        if tones[1][0] > 100 && tones[0][1] > 100 {
+            break;
+        }
+    }
+    device.stop(pid)?;
+    let [blur, reference] = tones;
+    assert!(reference[0] > 100, "sharp glyphs never appeared: {tones:?}");
+    assert!(blur[1] > reference[1] * 2, "blurred edges: {tones:?}");
+    Ok(())
+}

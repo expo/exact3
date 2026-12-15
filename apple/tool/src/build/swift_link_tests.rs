@@ -64,3 +64,33 @@ fn ios_deployment_target_agrees_with_the_bundle_minimum() {
         assert!(deployment_target(true, Some(&app)).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn blur_links_only_the_text_renderers_the_product_can_use() {
+    for (filter, tier2, label, glyph) in [
+        ("none", false, false, false),
+        ("blur(0px)", true, false, false),
+        ("blur(2px)", false, true, false),
+        ("blur(2px)", true, true, true),
+    ] {
+        let source = format!("component App:\n  view:\n    text \"Meal\" filter=\"{filter}\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut sources = Vec::new();
+        let hooks = super::swift_hooks::SwiftHooks {
+            tier2_text: tier2,
+            ..Default::default()
+        };
+        hooks.select_foreground_blur(&plan, false, &mut String::new(), &mut sources);
+        let selected = |name: &str| sources.iter().any(|path| path.ends_with(name));
+        assert_eq!(
+            selected("ForegroundBlur.swift"),
+            label,
+            "{filter}, tier2={tier2}"
+        );
+        assert_eq!(
+            selected("BlurredGlyphTextView.swift"),
+            glyph,
+            "{filter}, tier2={tier2}"
+        );
+    }
+}

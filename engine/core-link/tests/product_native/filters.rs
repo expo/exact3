@@ -50,3 +50,23 @@ fn uikit_blurs_standalone_text_and_refuses_other_filter_surfaces() {
     )
     .is_err());
 }
+
+#[test]
+fn foreground_blur_preserves_passive_label_styles() {
+    let emit = |styles: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    text "Meal" {styles} filter="blur(2px)"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        exact_core_link::emit_uikit(&plan, false, false, true, false)
+    };
+    assert!(emit(r#"user-select="none" outline-style="none""#)
+        .unwrap()
+        .contains("PaintOp::foreground_blur("));
+    assert!(emit(r#"user-select="text""#)
+        .unwrap_err()
+        .contains("value.style.filter"));
+}

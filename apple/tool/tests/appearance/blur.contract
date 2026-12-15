@@ -1,0 +1,8 @@
+component App:
+  view:
+    column height="100%" justify-content="center" background-color="#ffffff":
+      row width="100%":
+        column width="50%" align-items="center":
+          text "Meal" text-align="justify" font-size=32 color="#000000" filter="blur(2px)"
+        column width="50%" align-items="center":
+          text "Meal" text-align="justify" font-size=32 color="#000000"
