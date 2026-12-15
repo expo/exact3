@@ -334,13 +334,21 @@
       "x-ios-impact": "metadata-only"
     },
     "web_previews": {
-      "type": "object",
-      "description": "The dedicated origin for sandboxed web previews with bound URLs or origin-checked readiness messages.",
-      "required": ["origin"],
-      "additionalProperties": false,
-      "properties": {
-        "origin": {"type": "string", "minLength": 1}
-      },
+      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["origin"],
+          "additionalProperties": false,
+          "properties": {"origin": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object",
+          "required": ["origins"],
+          "additionalProperties": false,
+          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}}
+        }
+      ],
       "x-ios-impact": "metadata-only"
     },
     "web_shortcuts": {

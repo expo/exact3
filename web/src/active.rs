@@ -188,6 +188,9 @@ impl Active {
                 }
             }
             match self.binding(plan, &binding) {
+                Ok(Some((PropId::Src, _))) if node.node_type != NodeType::WebView as u8 => {
+                    census.refuse(&owner, "active src outside a preview frame");
+                }
                 Ok(Some((PropId::Value, _))) if !is_text_input => {
                     census.refuse(&owner, "active input value outside a text input");
                 }
@@ -250,13 +253,15 @@ impl Active {
             prop @ (PropId::Text
             | PropId::Value
             | PropId::ImageSource
+            | PropId::Src
             | PropId::AccessibilityInvalid),
         ) = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
             .flatten()
         else {
             return Err(
-                "active binding beyond text, input value, image source or aria-invalid".into(),
+                "active binding beyond text, input value, image or preview source, or aria-invalid"
+                    .into(),
             );
         };
         self.keep(plan, &slots)?;
@@ -738,11 +743,11 @@ impl Active {
                             "if(n{node}.getAttribute('src')!=={})n{node}.setAttribute('src',$image({}));",
                             value.js(),value.js()
                         ));
-                    } else if *prop == PropId::AccessibilityInvalid {
+                    } else if matches!(prop, PropId::Src | PropId::AccessibilityInvalid) {
                         let crate::projection::props::Disposition::Attribute(name, _, _) =
                             crate::projection::props::disposition(*prop)
                         else {
-                            unreachable!("aria-invalid is an attribute");
+                            unreachable!("src and aria-invalid are attributes");
                         };
                         let text = format!("String({})", value.js());
                         js.push_str(&format!(

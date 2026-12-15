@@ -54,13 +54,35 @@ pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
                 .is_some_and(|s| s.split_ascii_whitespace().any(|w| w == "allow-same-origin")))
 }
 
+fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'static str> {
+    const FIELDS: &str =
+        "Set exactly one of web_previews.origin or a nonempty web_previews.origins list.";
+    const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path.";
+    let entries = match (policy.get("origin"), policy.get("origins")) {
+        (Some(origin), None) => std::slice::from_ref(origin),
+        (None, Some(serde_json::Value::Array(origins))) if !origins.is_empty() => {
+            origins.as_slice()
+        }
+        _ => return Err(FIELDS),
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let text = entry.as_str().ok_or(CANONICAL)?;
+            url_origin(text)
+                .filter(|origin| origin == text)
+                .ok_or(CANONICAL)
+        })
+        .collect()
+}
+
 fn frame_origin(
     plan: &Plan,
     site: usize,
     node: &NodesRow,
-    manifest: &serde_json::Value,
+    declared: Option<&BTreeSet<String>>,
     standalone: bool,
-) -> Result<String, &'static str> {
+) -> Result<Option<String>, &'static str> {
     if !standalone {
         return Err("A preview needs a standalone document to set its frame navigation policy.");
     }
@@ -95,28 +117,15 @@ fn frame_origin(
             )
         })
         .transpose()?;
-    let Some(policy) = manifest.get("web_previews") else {
-        if !tokens.contains("allow-same-origin") {
-            if let Some(origin) = literal {
-                return Ok(origin);
-            }
+    match declared {
+        Some(origins) if literal.as_ref().is_some_and(|s| !origins.contains(s)) => {
+            Err("The preview src must use an origin declared in web_previews.")
         }
-        return Err(
-            "Set web_previews.origin in app.json for bound URLs and allow-same-origin frames.",
-        );
-    };
-    let expected = policy["origin"]
-        .as_str()
-        .ok_or("Set web_previews.origin to the preview server’s origin in app.json.")?;
-    if url_origin(expected).as_deref() != Some(expected) {
-        return Err(
-            "web_previews.origin must be a canonical HTTPS or loopback HTTP origin without a path.",
-        );
+        None if literal.is_none() || tokens.contains("allow-same-origin") => {
+            Err("Set web_previews.origin or web_previews.origins in app.json for bound URLs and allow-same-origin frames.")
+        }
+        _ => Ok(literal),
     }
-    if literal.is_some_and(|origin| origin != expected) {
-        return Err("The preview src must use the origin declared in web_previews.origin.");
-    }
-    Ok(expected.to_owned())
 }
 
 impl Previews {
@@ -127,6 +136,24 @@ impl Previews {
         app: &Path,
         standalone: bool,
     ) -> Result<Self, Box<exact_diag::Diagnostic>> {
+        let declared = manifest
+            .get("web_previews")
+            .map(declared_origins)
+            .transpose()
+            .map_err(|message| {
+                let mut error = crate::diagnostic::refusal(
+                    crate::diagnostic::INPUT,
+                    message,
+                    "Check web_previews in app.json.",
+                );
+                if let Some((_, bytes)) = map.admitted_manifest() {
+                    let text = String::from_utf8_lossy(bytes);
+                    error.range =
+                        Some(exact_diag::Range::in_text("app.json", &text, 0, text.len()));
+                }
+                Box::new(error)
+            })?;
+        let mut has_bound_src = false;
         let mut frames = Self {
             origins: BTreeSet::new(),
             live: false,
@@ -135,7 +162,7 @@ impl Previews {
             .view_nodes()
             .filter(|(_, n)| n.node_type == NodeType::WebView as u8)
         {
-            let result = frame_origin(plan, site, &node, manifest, standalone);
+            let result = frame_origin(plan, site, &node, declared.as_ref(), standalone);
             let origin = result.map_err(|message| {
                 let mut error = crate::diagnostic::refusal(
                     crate::diagnostic::STATIC,
@@ -145,8 +172,16 @@ impl Previews {
                 error.range = crate::provenance::range(map, site, app).ok();
                 Box::new(error)
             })?;
-            frames.origins.insert(origin);
+            match origin {
+                Some(origin) => {
+                    frames.origins.insert(origin);
+                }
+                None => has_bound_src = true,
+            }
             frames.live |= managed(plan, &node);
+        }
+        if has_bound_src {
+            frames.origins.extend(declared.into_iter().flatten());
         }
         Ok(frames)
     }

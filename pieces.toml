@@ -332,6 +332,7 @@ grow = [
   [52, "Follow resized tooltip anchors and resolve declared shortcuts for collapsed controls (LLP 1172.011)."],
   [63, "Publish and resolve a late game delivery through its declared app-local manifest (LLP 1183.011 B4)."],
   [37, "Dispatch typed web package calls through the checked ESM path and accept packages without a companion design (LLP 1241 D3)."],
+  [40, "Admit fixed preview origins and update the frame source after a scalar action (LLP 1241)."],
 ]
 
 [[piece]]

@@ -77,21 +77,34 @@ test('preview publication checks origin and sandbox before emitting a page', () 
   try {
     const cli = webPublisher(process.env.EXACT_BIN);
     const origin = 'https://preview.example';
+    const other = 'https://other.example';
+    const list = {origins:[other, origin]};
     const manifest = {app:{id:'dev.exact.previews', name:'Editor'}};
     const cases = [
       ['src=url sandbox=""', undefined, 'Set web_previews.origin'],
       ['src="https://preview.example/"', undefined, 'literal sandbox'],
       ['src="https://preview.example/" sandbox="allow-top-navigation"', undefined, 'sandbox tokens'],
-      ['src=url sandbox="allow-scripts" message=ready', origin, 'readiness messages need'],
-      ['src="https://other.example/" sandbox=""', origin, 'origin declared'],
-      ['src=url sandbox=""', origin + '/path', 'canonical HTTPS'],
+      ['src=url sandbox="allow-scripts" message=ready', {origin}, 'readiness messages need'],
+      ['src="https://other.example/" sandbox=""', {origin}, 'origin declared'],
+      ['src=url sandbox=""', {origin:origin + '/path'}, 'canonical HTTPS'],
+      ['src=url sandbox=""', {origin, ...list}, 'manifest'],
+      ['src=url sandbox=""', {}, 'manifest'],
+      ['src=url sandbox=""', {origins:[]}, 'manifest'],
+      ['src=url sandbox=""', {origins:[origin, other + '/path']}, 'canonical HTTPS'],
+      ['src=url sandbox=""', {origins:[origin, 'http://other.example']}, 'canonical HTTPS'],
+      ['src=url sandbox=""', {origins:[origin, 'https://*.example']}, 'canonical HTTPS'],
+      ['src=url sandbox=""', {origins:[origin, 8]}, 'manifest'],
+      ['src="https://unlisted.example/" sandbox=""', list, 'origin declared'],
+      ['src="https://preview.example/" sandbox=""', list, null, origin],
+      ['src="https://other.example/" sandbox=""', list, null, other],
+      ['src=url sandbox=""', {origin}, null, origin],
       ['src="http://preview.example/" sandbox=""', undefined, 'absolute HTTPS'],
       ['src="https://preview.example/" sandbox="allow-scripts" title="Proof"', undefined, null],
     ];
-    for (const [index, [attrs, expectedOrigin, refusal]] of cases.entries()) {
+    for (const [index, [attrs, policy, refusal, expectedOrigin]] of cases.entries()) {
       const site = resolve(app, 'out-' + index);
       writeFileSync(resolve(app, 'app.json'), JSON.stringify({...manifest,
-        ...(expectedOrigin && {web_previews:{origin:expectedOrigin}})}));
+        ...(policy && {web_previews:policy})}));
       writeFileSync(resolve(app, 'app.contract'), `component App:
   state url = "https://preview.example/"
   state value = ""
@@ -104,16 +117,24 @@ test('preview publication checks origin and sandbox before emitting a page', () 
       const record = JSON.parse(result.stdout.toString());
       if (refusal) {
         expect(result.exitCode).not.toBe(0);
-        expect(record.findings[0].message).toContain(refusal);
+        if (refusal === 'manifest') {
+          expect(record.findings[0].id).toStartWith('manifest-');
+        } else {
+          expect(record.findings[0].message).toContain(refusal);
+        }
+        if (refusal === 'canonical HTTPS') expect(record.findings[0].range.file).toBe('app.json');
         expect(existsSync(resolve(site,'index.html'))).toBe(false);
       } else {
         expect(result.exitCode, JSON.stringify(record.findings)).toBe(0);
         const html = readFileSync(resolve(site,'index.html'), 'utf8');
-        expect(html).toContain('frame-src ' + origin);
-        expect(html).toContain('<iframe');
-        expect(html).toContain('title="Proof"');
-        expect(html).toContain('sandbox="allow-scripts"');
-        expect(existsSync(resolve(site,'exact-preview.mjs'))).toBe(false);
+        expect(html).toContain('frame-src ' + (expectedOrigin ?? origin) + '"');
+        const bound = attrs.startsWith('src=url ');
+        expect(html).toContain(bound ? '<exact-preview' : '<iframe');
+        if (!policy) {
+          expect(html).toContain('title="Proof"');
+          expect(html).toContain('sandbox="allow-scripts"');
+        }
+        expect(existsSync(resolve(site,'exact-preview.mjs'))).toBe(bound);
       }
     }
   } finally {
@@ -123,14 +144,14 @@ test('preview publication checks origin and sandbox before emitting a page', () 
 
 test('two sandboxed previews deliver readiness only from their current documents', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-previews-'));
-  const site = resolve(app, 'out');
-  let browser, editor, preview;
+  let site = resolve(app, 'out');
+  let browser, editor, preview, secondPreview, unlisted;
   try {
     editor = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
       const path = new URL(request.url).pathname;
       return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
     }});
-    preview = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+    const servePreview = () => Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
       const path = new URL(request.url).pathname;
       return new Response(`<!doctype html><script>
         addEventListener('message', e => {
@@ -142,11 +163,16 @@ test('two sandboxed previews deliver readiness only from their current documents
         });
       </script>`, {headers:{'content-type':'text/html'}});
     }});
+    preview = servePreview();
+    secondPreview = servePreview();
+    unlisted = servePreview();
     const origin = preview.url.origin;
-    const manifest = {name:'Editor', app:{id:'dev.exact.previews',name:'Editor'}, web_previews:{origin}};
+    const secondOrigin = secondPreview.url.origin;
+    const manifest = {name:'Editor', app:{id:'dev.exact.previews',name:'Editor'}, web_previews:{origins:[origin,secondOrigin]}};
     writeFileSync(resolve(app,'app.json'), JSON.stringify(manifest));
     writeFileSync(resolve(app,'app.contract'), `component App:
   state url = "${origin}/one"
+  state secondUrl = "${secondOrigin}/two"
   state first = ""
   state second = "waiting"
   state loads = 0
@@ -157,13 +183,13 @@ test('two sandboxed previews deliver readiness only from their current documents
   action two(value: string):
     second = value
   action next:
-    url = "${origin}/next"
+    url = "${secondOrigin}/next"
   action leave:
-    url = "${editor.url.origin}/wrong"
+    url = "${unlisted.url.origin}/wrong"
   view:
     column:
       iframe src=url sandbox="allow-scripts allow-same-origin allow-forms" title="First" width=320 height=200 load=loaded message=one
-      iframe src="${origin}/two" sandbox="allow-scripts allow-same-origin" title="Second" width=160 height=100 message=two
+      iframe src=secondUrl sandbox="allow-scripts allow-same-origin" title="Second" width=160 height=100 message=two
       text first testId="first"
       text second testId="second"
       text loads testId="loads"
@@ -171,12 +197,18 @@ test('two sandboxed previews deliver readiness only from their current documents
       button "Leave" press=leave
 `);
     const cli = webPublisher(process.env.EXACT_BIN);
-    const result = Bun.spawnSync([cli,'--static-web','build',app,'--out',site,'--json'], {cwd:root});
-    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const publish = () => {
+      const result = Bun.spawnSync([cli,'--static-web','build',app,'--out',site,'--json'], {cwd:root});
+      expect(result.exitCode, result.stdout.toString()).toBe(0);
+    };
+    publish();
     browser = await suiteBrowser();
     const page = await browser.newPage();
     try {
       await page.goto(editor.url.href);
+      const origins = [origin, secondOrigin].sort().join(' ');
+      expect(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')).toBe('frame-src ' + origins);
+      expect(await page.locator('script[data-preview-origins]').getAttribute('data-preview-origins')).toBe(origins);
       const state = (id, text) => page.waitForFunction(([id,text]) => document.querySelector('[data-testid="'+id+'"]')?.textContent === text, [id,text], {timeout:5000});
       await Promise.all([state('first','[/one]'),state('second','/two')]);
       const frames = page.locator('iframe');
@@ -193,9 +225,33 @@ test('two sandboxed previews deliver readiness only from their current documents
       await page.locator('exact-preview').first().locator('iframe').waitFor({state:'detached'});
       expect(await page.getByTestId('first').textContent()).toBe('[/one][/next]');
       expect(await page.getByTestId('second').textContent()).toBe('/two');
+
+      await page.goto('about:blank');
+      site = resolve(app, 'scalar');
+      writeFileSync(resolve(app,'app.contract'), `component App:
+  state url = "${origin}/initial"
+  action next:
+    url = "${secondOrigin}/selected"
+  view:
+    column:
+      iframe src=url sandbox=""
+      button "Switch project" press=next
+`);
+      publish();
+      const at = url => frame => frame.parentFrame() === page.mainFrame() && frame.url() === url;
+      await Promise.all([
+        page.waitForEvent('framenavigated', at(origin + '/initial')),
+        page.goto(editor.url.href),
+      ]);
+      await Promise.all([
+        page.waitForEvent('framenavigated', at(secondOrigin + '/selected')),
+        page.getByRole('button',{name:'Switch project'}).click(),
+      ]);
     } finally { await page.close(); }
   } finally {
     await browser?.close();
+    unlisted?.stop(true);
+    secondPreview?.stop(true);
     preview?.stop(true);
     editor?.stop(true);
     rmSync(app, {recursive:true, force:true});

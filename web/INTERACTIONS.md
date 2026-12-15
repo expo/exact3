@@ -42,7 +42,9 @@ A fixed preview needs only its URL, sandbox and title.
 iframe src="https://preview.example.org/" sandbox="allow-scripts" title="Phone preview" width=320 height=480
 ```
 
-For a bound URL or readiness messages, set `web_previews.origin` in `app.json` to the preview server's exact origin, for example `"http://localhost:4911"`. Serve the editor on a different port. Use HTTPS in deployment. An HTTP preview that retains its origin also needs an HTTP editor.
+For a bound URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
+
+Serve the editor on a different port. Use HTTPS in deployment. An HTTP preview that retains its origin also needs an HTTP editor.
 
 ```contract
 iframe src=previewUrl sandbox="allow-scripts allow-same-origin" title="Phone preview" load=loaded message=ready
