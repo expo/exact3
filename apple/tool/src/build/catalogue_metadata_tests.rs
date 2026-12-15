@@ -22,6 +22,13 @@ fn exact_schema_declares_scale_measured_markdown_as_keyed_input() {
 }
 
 #[test]
+fn core_plan_keys_the_clipboard_identity_it_compiles() {
+    assert!(
+        declared_sources("exact-core-plan").contains(&"modules/packages/clipboard/src/identity.rs")
+    );
+}
+
+#[test]
 fn dispatched_test_loader_prefix_leaves_explicit_overrides_keyed() {
     let workspace = root();
     let directory = workspace.join(prepared());

@@ -879,8 +879,8 @@
         "button-ignores-colour"
       ],
       "infrastructure": false,
-      "find": "    }.first\n    button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    let slop: ExactSceneSlop? = snapshot.row(id, .slop)\n",
-      "replace": "    }.first\n    if !seeded(\"button-ignores-colour\") {\n      button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    }\n    let slop: ExactSceneSlop? = snapshot.row(id, .slop)\n"
+      "find": "    button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n",
+      "replace": "    if !seeded(\"button-ignores-colour\") {\n      button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    }\n"
     },
     {
       "file": "Chrome.swift",
