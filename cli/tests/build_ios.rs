@@ -384,3 +384,24 @@ fn store_input_needs_an_independent_approval_and_matching_profile() {
         );
     }
 }
+
+#[test]
+fn release_is_read_only_until_approval_and_a_fresh_destination() {
+    let dir = TempDir::new().unwrap();
+    make_app(dir.path());
+    for platform in ["android", "ios"] {
+        let command = format!("release {platform}");
+        let report = mobile(dir.path(), &command, false);
+        assert_eq!(report["verdict"], "pass", "{report}");
+        assert_eq!(report["result"]["target"], platform);
+        assert_eq!(report["result"]["state"], "inspection");
+        assert_eq!(report["result"]["signed"], false);
+        assert!(report["result"]["store"]["blockers"].is_array());
+        for flags in ["--out result", "--store-input source", "--expect abc"] {
+            let refused = mobile(dir.path(), &format!("{command} {flags}"), false);
+            assert_ne!(refused["verdict"], "pass", "{refused}");
+            assert_ne!(refused["exit_code"], 4, "{refused}");
+        }
+        assert!(!dir.path().join("result").exists());
+    }
+}

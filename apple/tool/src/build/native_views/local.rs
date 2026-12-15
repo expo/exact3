@@ -575,6 +575,9 @@ impl Packages {
         if separate && ctx.sdk_name == "macosx" {
             flags = strings(&["-Onone"]);
         }
+        if ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some() {
+            flags.push("-gline-tables-only".into());
+        }
         let (links, search) = self.compile_providers(ctx, mode, &flags, &mut registry)?;
         args.extend(links);
         if !self.providers.is_empty() {

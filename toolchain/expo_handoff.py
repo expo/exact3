@@ -46,9 +46,13 @@ def receipt(root, approval):
     platform = meta["platform"]
     check(platform in ("android", "ios"), "unsupported store")
     name = "app.aab" if platform == "android" else "app.ipa"
-    check(name in files and "symbols.zip" in files and
-          meta["product"] == ("android" if platform == "android" else "ios-archive"),
+    products = ("android",) if platform == "android" else ("ios-archive", "ios")
+    check(name in files and "symbols.zip" in files and meta["product"] in products,
           "missing package or symbols")
+    if meta["product"] == "ios":
+        check("signed.xcarchive.zip" in files and meta.get("team")
+              and re.fullmatch("[a-f0-9]{64}", meta.get("certificate", "")),
+              "missing signed Apple archive or certificate evidence")
     return meta, name
 
 
@@ -140,6 +144,14 @@ def archive_sources(root, dest, selected):
     return sha(path)
 
 
+def build_lock(dest):
+    # The custom build has no JS dependencies. EAS still requires its root lockfile.
+    package = json.loads((dest / "package.json").read_bytes())
+    root = {key: package[key] for key in ("name", "version")}
+    (dest / "package-lock.json").write_bytes(encode(
+        dict(root, lockfileVersion=3, requires=True, packages={"": root})))
+
+
 def custom_build(args, dest, source_sha):
     check(all((args.sdk_url, args.sdk_sha256, args.version, args.build_number, args.platform,
                args.project_id, args.slug)), "supply project, platform, version, build number and SDK")
@@ -151,6 +163,7 @@ def custom_build(args, dest, source_sha):
     check(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", folder), "use a simple app directory name")
     product = "ios-payload" if platform == "ios" else "android"
     project(dest, args.project_id, args.slug)
+    build_lock(dest)
     config = {"withoutCredentials": True, platform: {"config": "exact.yml"}}
     (dest / "eas.json").write_bytes(encode({"build": {"exact": config}}))
     steps = [
@@ -183,6 +196,54 @@ def custom_build(args, dest, source_sha):
     directory = dest / ".eas/build"
     directory.mkdir(parents=True)
     (directory / "exact.yml").write_text(job)
+
+
+def build_apk(args, dest):
+    """Make one independently signed test APK from the approved module, never a store upload."""
+    meta = release.verify(args.input, args.expect)
+    check(meta["rehearsal"] is True and meta["platform"] == meta["product"] == "android",
+          "supply an Android rehearsal input")
+    check(meta["id"] == args.app_id, "Android app ID mismatch")
+    release.version_check(meta["version"], meta["build"])
+    release.android_product(args.input, meta)
+    project(dest, args.project_id, args.slug, meta)
+    build_lock(dest)
+    profile = {"distribution": "internal", "withoutCredentials": True,
+               "android": {"config": "exact.yml", "buildType": "apk"}}
+    (dest / "eas.json").write_bytes(encode({"cli": {"appVersionSource": "local"},
+                                           "build": {"exact": profile}}))
+    module = dest / "base.zip"
+    shutil.copyfile(args.input / module.name, module)
+    checksum = sha(module)
+    check(checksum == meta["files"][module.name]["sha256"], "module changed during copy")
+    job = f"""build:
+  name: Exact Android test package
+  steps:
+    - eas/checkout
+    - run:
+        name: Verify module and produce one disposable test APK
+        command: |
+          set -eu
+          echo '{checksum}  base.zip' | sha256sum -c -
+          curl -fsSL --proto '=https' --proto-redir '=https' -o tool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo '{release.BUNDLETOOL}  tool.jar' | sha256sum -c -
+          java -jar tool.jar build-bundle --modules=base.zip --output=test.aab
+          java -jar tool.jar validate --bundle=test.aab
+          scratch=$(mktemp -d)
+          trap 'rm -f "$scratch/test.p12" "$scratch/password" && rmdir "$scratch"' EXIT
+          openssl rand -hex 20 > "$scratch/password"
+          keytool -genkeypair -keystore "$scratch/test.p12" -storepass:file "$scratch/password" -alias rehearsal -dname CN=Rehearsal -keyalg RSA -validity 3
+          java -jar tool.jar build-apks --bundle=test.aab --mode=universal --ks="$scratch/test.p12" --ks-key-alias=rehearsal --ks-pass="file:$scratch/password" --output=test.apks
+          unzip -p test.apks universal.apk > test.apk
+          test -s test.apk
+    - eas/upload_artifact:
+        inputs:
+          path: test.apk
+"""
+    directory = dest / ".eas/build"
+    directory.mkdir(parents=True)
+    (directory / "exact.yml").write_text(job)
+    return ["eas", "build", "--platform", "android", "--profile", "exact", "--non-interactive"]
 
 
 def worker_input(args):
@@ -252,6 +313,8 @@ def prepare(args):
             shutil.copyfile(args.input / path.name, path)
             check(sha(path) == meta["files"][path.name]["sha256"], "payload changed")
             command = preview(path, meta)
+        elif kind == "build-apk":
+            command = build_apk(args, dest)
         elif kind == "hosting":
             command = hosting(args, dest)
         else:
@@ -265,7 +328,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="service", required=True)
     subs.add_parser("launch")
-    for kind in ("inventory", "verify", "build", "exact-build", "submit", "appdrop", "hosting", "observe", "update"):
+    for kind in ("inventory", "verify", "build", "exact-build", "build-apk", "submit", "appdrop", "hosting", "observe", "update"):
         sub = subs.add_parser(kind)
         sub.add_argument("input", type=Path)
         if kind != "inventory":
@@ -276,13 +339,14 @@ if __name__ == "__main__":
             sub.add_argument("--platform", choices=["ios", "android"])
             for key in ["version", "build-number", "sdk-url", "sdk-sha256", "project-id", "slug"]:
                 sub.add_argument("--" + key)
-        if kind in ("submit", "appdrop", "hosting", "update"):
+        if kind in ("build-apk", "submit", "appdrop", "hosting", "update"):
             sub.add_argument("--out", type=Path, required=True)
-        if kind in ("submit", "hosting"):
+        if kind in ("build-apk", "submit", "hosting"):
             sub.add_argument("--project-id", required=True)
             sub.add_argument("--slug", required=True)
-        if kind == "submit":
+        if kind in ("build-apk", "submit"):
             sub.add_argument("--app-id", required=True)
+        if kind == "submit":
             sub.add_argument("--asc-id")
     try:
         print(json.dumps(prepare(parser.parse_args()), sort_keys=True))

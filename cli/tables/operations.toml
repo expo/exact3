@@ -79,7 +79,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 52 # Create a local package with module new (LLP 1172.008.003 D1).
+verbs = 53 # Inspect signing and export approved products (LLP 1265.000 D2).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -106,7 +106,8 @@ verbs = 52 # Create a local package with module new (LLP 1172.008.003 D1).
 # +280 covers inspecting a target and exporting a native update candidate (LLP 1172.008.003 D6).
 # +100 covers store input and the approved digest (LLP 1265.000 D2).
 # +176 documents per-entry command evidence and literal sample input.
-help_bytes = 46603
+# +1129 covers release diagnostics, approval and local export (LLP 1265.000 D2).
+help_bytes = 47732
 
 [[flag]]
 name = "json"
@@ -2182,6 +2183,49 @@ output = '''
     "check_only": { "type": "boolean" },
     "scope": { "enum": ["host-prerequisites"] },
     "targets": { "type": "object" }
+  }
+}
+'''
+
+[[operation]]
+verb = "release"
+summary = "Inspect mobile signing or export a locally approved package."
+description = """
+Show publisher prerequisites and remedies without exporting.
+Add --store-input and --expect to inspect approved bytes. Only a fresh
+--out requests signing and export. Nothing is submitted to a service."""
+handler = "crate::ops::release::publish"
+hosts = ["ios", "android"]
+args = [
+  { name = "store-input", type = "string", required = false, help = "Worker directory for Play or the App Store." },
+  { name = "expect", type = "string", required = false, help = "Independently approved SHA-256 of input.json." },
+  { name = "out", type = "string", required = false, help = "Sign and export into this new directory." },
+  { name = "version", type = "string", required = false, help = "Require this version." },
+  { name = "build-number", type = "string", required = false, help = "Require this build number." },
+]
+side_effects = ["writes-files", "spawns"]
+progress = "events"
+cancellation = "per-file"
+refusals = ["build.producer-unavailable", "check.finding"]
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["target", "profile", "state", "signed", "store"],
+  "properties": {
+    "target": { "enum": ["ios", "android"] },
+    "profile": { "enum": ["app-store", "play"] },
+    "state": { "enum": ["inspection", "exported"] },
+    "store": { "type": "object" },
+    "signed": { "type": "boolean" },
+    "release": { "type": "boolean" },
+    "format": { "enum": ["ipa", "aab"] },
+    "build_mode": { "type": "string" },
+    "privacy_manifest": { "type": "null" },
+    "permits_native_code_ota": { "type": "boolean" },
+    "plan_digest": { "type": ["string", "null"] },
+    "bundle": { "type": ["string", "null"] },
+    "symbol_archive": { "type": ["string", "null"] }
   }
 }
 '''

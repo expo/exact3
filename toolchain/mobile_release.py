@@ -212,10 +212,56 @@ def android_product(root, meta):
     check(android_input(root) == (meta["native"], meta["plan"]), "worker plan or native mismatch")
 
 
+# A certificate listing cannot establish that the effective key password works.
+# Ask the JDK to recover the entry without signing or exporting any key bytes.
+KEY_CHECK = """
+import java.io.File;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.UnrecoverableKeyException;
+class CheckUploadKey {
+    public static void main(String[] args) throws Exception {
+        var env = System.getenv();
+        String password = env.get("EXACT_STORE_PASSWORD");
+        String secret = env.get("EXACT_KEY_PASSWORD");
+        if (secret == null || secret.isEmpty()) secret = password;
+        var store = KeyStore.getInstance(new File(env.get("EXACT_STORE_KEYSTORE")), password.toCharArray());
+        try {
+            var key = store.getKey(env.get("EXACT_STORE_ALIAS"), secret.toCharArray());
+            System.out.print(key instanceof PrivateKey ? "ok" : "alias");
+        } catch (UnrecoverableKeyException ex) {
+            System.out.print("password");
+        }
+    }
+}
+"""
+
+
+def android_signer():
+    store = ["-keystore", require("EXACT_STORE_KEYSTORE"), "-storepass:env", "EXACT_STORE_PASSWORD"]
+    require("EXACT_STORE_PASSWORD")
+    alias = require("EXACT_STORE_ALIAS")
+    check(not alias.startswith("-"), "invalid key alias")
+    pin = require("EXACT_STORE_CERT_SHA256").lower()
+    try:
+        cert = run("keytool", "-exportcert", *store, "-alias", alias, binary=True)
+    except ValueError:
+        raise ValueError("Check EXACT_STORE_KEYSTORE, EXACT_STORE_ALIAS and EXACT_STORE_PASSWORD.") from None
+    check(digest(cert) == pin, "expected upload certificate does not match")
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "CheckUploadKey.java"
+        source.write_text(KEY_CHECK)
+        entry = run("java", "--class-path", tmp, source)
+    check(entry != "password", "Set EXACT_KEY_PASSWORD for the selected upload key.")
+    check(entry == "ok", "Set EXACT_STORE_ALIAS to a private key entry in the upload keystore.")
+    return store, alias, pin
+
+
 def sign_android(root, meta, work, out):
     android_product(root, meta)
     tool = Path(require("EXACT_BUNDLETOOL"))
     check(sha(tool) == BUNDLETOOL, "expected bundletool-all-1.18.3.jar")
+    store, alias, pin = android_signer()
     bundletool = ["java", "-jar", tool]
     config = work / "config.json"
     config.write_bytes(encode({
@@ -227,13 +273,6 @@ def sign_android(root, meta, work, out):
     signed = out / "app.aab"
     run(*bundletool, "build-bundle", f"--modules={root / 'base.zip'}", f"--output={unsigned}",
         f"--config={config}")
-    store = ["-keystore", require("EXACT_STORE_KEYSTORE"), "-storepass:env", "EXACT_STORE_PASSWORD"]
-    require("EXACT_STORE_PASSWORD")
-    alias = require("EXACT_STORE_ALIAS")
-    check(not alias.startswith("-"), "invalid key alias")
-    pin = require("EXACT_STORE_CERT_SHA256").lower()
-    check(digest(run("keytool", "-exportcert", *store, "-alias", alias, binary=True)) == pin,
-          "expected upload certificate does not match")
     key = ["-keypass:env", "EXACT_KEY_PASSWORD"] if os.getenv("EXACT_KEY_PASSWORD") else []
     run("jarsigner", *store, *key, "-signedjar", signed, unsigned, alias)
     run("jarsigner", "-verify", "-strict", *store, signed, alias)
@@ -261,12 +300,87 @@ def uuid(path):
     return ids[0]
 
 
+def profile_grants(profile, meta):
+    team = require("EXACT_APPLE_TEAM")
+    check(team in profile["TeamIdentifier"] and "ProvisionedDevices" not in profile
+          and not profile.get("ProvisionsAllDevices") and
+          profile["ExpirationDate"] > datetime.datetime.utcnow(), "invalid App Store profile")
+    check(require("EXACT_APPLE_PROFILE") in (profile["UUID"], profile["Name"]),
+          "unexpected App Store profile")
+    permissions = profile["Entitlements"]
+    identifier = team + "." + meta["id"]
+    check(permissions["application-identifier"] == identifier and
+          permissions["com.apple.developer.team-identifier"] == team and
+          not permissions.get("get-task-allow"), "unexpected team, identifier or debug grants")
+    if meta["product"] == "ios-archive":
+        # The imported app already carries its own signed entitlements.
+        return None
+    grants = {"application-identifier": identifier,
+              "com.apple.developer.team-identifier": team, "get-task-allow": False}
+    if permissions.get("beta-reports-active"):
+        grants["beta-reports-active"] = True
+    if permissions.get("keychain-access-groups"):
+        check(any(g in (identifier, team + ".*") for g in permissions["keychain-access-groups"]),
+              "unexpected keychain group")
+        grants["keychain-access-groups"] = [identifier]
+    return grants
+
+
+def read_profile(path):
+    return plistlib.loads(run("security", "cms", "-D", "-i", path, binary=True))
+
+
+def apple_identity(meta):
+    selector = require("EXACT_APPLE_PROFILE")
+    pin = require("EXACT_STORE_CERT_SHA256").lower()
+    matches = []
+    for folder in ("Developer/Xcode/UserData/Provisioning Profiles", "MobileDevice/Provisioning Profiles"):
+        for path in (Path.home() / "Library" / folder).glob("*.mobileprovision"):
+            try:
+                profile = read_profile(path)
+            except (OSError, ValueError, plistlib.InvalidFileException):
+                continue
+            if selector in (profile.get("UUID"), profile.get("Name")):
+                matches.append((path, profile))
+    check(len(matches) == 1, "install one matching App Store profile and set EXACT_APPLE_PROFILE to its UUID")
+    path, profile = matches[0]
+    grants = profile_grants(profile, meta)
+    certs = [cert for cert in profile["DeveloperCertificates"] if digest(cert) == pin]
+    check(len(certs) == 1, "EXACT_STORE_CERT_SHA256 must match a certificate in the profile")
+    # Apple tools use the SHA-1 identifier to select the already SHA-256-pinned keychain leaf.
+    selector = hashlib.sha1(certs[0]).hexdigest().upper()
+    identities = run("security", "find-identity", "-v", "-p", "codesigning")
+    names = re.findall(r'^\s*\d+\)\s+' + selector + r'\s+"(Apple Distribution:[^"]+)"', identities, re.M)
+    check(len(names) == 1, "install the selected Apple Distribution identity with its private key")
+    return path, profile, grants, selector, names[0]
+
+
+def sign_archive(archive, meta, work):
+    path, profile, grants, selector, name = apple_identity(meta)
+    app = only(archive / "Products/Applications", "*.app")
+    embedded = app / "embedded.mobileprovision"
+    shutil.copyfile(path, embedded)
+    check(read_profile(embedded) == profile, "profile changed during signing")
+    entitlements = work / "grants.plist"
+    entitlements.write_bytes(plistlib.dumps(grants))
+    run("codesign", "--sign", selector, "--entitlements", entitlements,
+        "--generate-entitlement-der", "--timestamp=none", app)
+    path = archive / "Info.plist"
+    info = plistlib.loads(path.read_bytes())
+    info["ApplicationProperties"].update(SigningIdentity=name, Team=require("EXACT_APPLE_TEAM"))
+    path.write_bytes(plistlib.dumps(info))
+    return selector, profile["UUID"]
+
+
 def distribution(app, meta):
     team = require("EXACT_APPLE_TEAM")
     run("codesign", "--verify", "--deep", "--strict", app)
     ent = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", app, binary=True))
-    profile = plistlib.loads(run("security", "cms", "-D", "-i", app / "embedded.mobileprovision",
-                                 binary=True))
+    profile = read_profile(app / "embedded.mobileprovision")
+    if meta["product"] == "ios":
+        allowed = profile_grants(profile, meta)
+        check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
+              "unexpected entitlement on signed application")
     check(team in profile["TeamIdentifier"] and "ProvisionedDevices" not in profile
           and not profile.get("ProvisionsAllDevices") and
           profile["ExpirationDate"] > datetime.datetime.utcnow(), "invalid App Store profile")
@@ -289,6 +403,21 @@ def nonempty(path):
     check(path.is_file() and path.stat().st_size > 0, f"missing or empty {path.name}")
 
 
+def require_simple_app(info, signed, entries):
+    if not signed:
+        check(not any(n.startswith("_CodeSignature/") or n == "embedded.mobileprovision"
+                      for n in entries), "expected an unsigned archive")
+    check(not any(info.get(k) for k in ("UIBackgroundModes", "NSExtension", "WKCompanionAppBundleIdentifier")),
+          "use an externally signed archive for additional capabilities")
+    check(not any(n.startswith(("PlugIns/", "Watch/", "Frameworks/", "AppClips/"))
+                  or n.endswith(".dylib") or any(p.endswith((".framework", ".appex", ".app"))
+                  for p in Path(n).parts) for n in entries), "nested code requires an external archive")
+    check(info.get("DTPlatformName") == "iphoneos" and info.get("DTPlatformBuild")
+          and info.get("DTXcode") and info.get("DTSDKName", "").startswith("iphoneos")
+          and info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName"),
+          "missing compiled device metadata or AppIcon")
+
+
 def apple_files(app, meta, signed):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     check(info["CFBundleIdentifier"] == meta["id"] and info["CFBundleVersion"] == meta["build"]
@@ -300,18 +429,27 @@ def apple_files(app, meta, signed):
     plan = app / "hello.plan"
     for path in (binary, plan, app / "launch.exls"):
         nonempty(path)
-    if signed:
+    if meta.get("product") == "ios":
+        require_simple_app(info, signed, inventory(app))
+    if signed or meta.get("product") == "ios":
         check(info.get("CFBundleIcons"), "missing application icon")
-        for path in ("Assets.car", "embedded.mobileprovision", "_CodeSignature/CodeResources"):
-            nonempty(app / path)
+        nonempty(app / "Assets.car")
         check(isinstance(plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes()), dict),
               "missing privacy manifest")
+    if signed:
+        nonempty(app / "embedded.mobileprovision")
+        nonempty(app / "_CodeSignature/CodeResources")
     return binary, sha(plan)
 
 
 def apple_native(app, binary, meta, signed):
-    platforms = re.findall(r"^\s*platform (\S+)", run("xcrun", "vtool", "-show-build", binary), re.M)
-    check(platforms == ["IOS"], "requires an iOS device executable")
+    builds = run("xcrun", "vtool", "-show-build", binary)
+    check(re.findall(r"^\s*platform (\S+)", builds, re.M) == ["IOS"], "requires an iOS device executable")
+    if meta.get("product") == "ios":
+        info = plistlib.loads((app / "Info.plist").read_bytes())
+        check(re.findall(r"^\s*minos (\S+)", builds, re.M) == [info["MinimumOSVersion"]]
+              and re.findall(r"^\s*sdk (\S+)", builds, re.M) ==
+              [info["DTSDKName"].removeprefix("iphoneos")], "device target or SDK mismatch")
     if signed:
         distribution(app, meta)
     else:
@@ -332,32 +470,41 @@ def only(folder, pattern):
     return matches[0]
 
 
-def archive_files(archive, meta):
+def archive_files(archive, meta, signed):
     app = only(archive / "Products/Applications", "*.app")
     info = plistlib.loads((archive / "Info.plist").read_bytes())
     check(info["ApplicationProperties"]["ApplicationPath"] == f"Applications/{app.name}",
           "archive path does not identify the application")
     symbols = only(archive / "dSYMs", "*.app.dSYM")
-    binary, plan = apple_files(app, meta, signed=True)
+    binary, plan = apple_files(app, meta, signed)
     nonempty(symbols / "Contents/Resources/DWARF" / binary.name)
     return app, binary, symbols, plan
 
 
-def apple_archive(archive, meta):
-    app, binary, symbols, plan = archive_files(archive, meta)
-    native = apple_native(app, binary, meta, signed=True)
+def apple_archive(archive, meta, signed=True):
+    app, binary, symbols, plan = archive_files(archive, meta, signed)
+    native = apple_native(app, binary, meta, signed)
     check(uuid(symbols) == native, "dSYM UUID mismatch")
     return native, plan
 
 
 def sign_apple(root, meta, work, out):
+    check(not meta["rehearsal"], "cannot distribute a rehearsal archive")
     archive = root / "App.xcarchive"
     expected = (meta["native"], meta["plan"])
-    check(apple_archive(archive, meta) == expected, "device archive mismatch")
+    unsigned = meta["product"] == "ios"
+    check(apple_archive(archive, meta, signed=not unsigned) == expected, "device archive mismatch")
+    original = only(archive / "Products/Applications", "*.app")
+    approved = {name: sha(original / name) for name in ("launch.exls", "PrivacyInfo.xcprivacy")}
+    if unsigned:
+        identity, profile = sign_archive(archive, meta, work)
+        check(apple_archive(archive, meta) == expected, "signing changed the archive")
+    else:
+        identity, profile = "Apple Distribution", require("EXACT_APPLE_PROFILE")
     team = require("EXACT_APPLE_TEAM")
     options = dict(method="app-store-connect", destination="export", teamID=team, signingStyle="manual",
-                   provisioningProfiles={meta["id"]: require("EXACT_APPLE_PROFILE")},
-                   signingCertificate="Apple Distribution",
+                   provisioningProfiles={meta["id"]: profile},
+                   signingCertificate=identity,
                    manageAppVersionAndBuildNumber=False, uploadSymbols=False)
     plist = work / "options.plist"
     plist.write_bytes(plistlib.dumps(options))
@@ -375,6 +522,10 @@ def sign_apple(root, meta, work, out):
     check(binary == Path(binary).name, "invalid app executable")
     (app / binary).chmod(0o755)
     check(apple_product(app, meta, True) == expected, "export changed native identity or plan")
+    check(all(sha(app / name) == value for name, value in approved.items()),
+          "export changed approved launch or privacy resources")
+    if unsigned:
+        shutil.make_archive(str(out / "signed.xcarchive"), "zip", root, archive.name)
     shutil.make_archive(str(out / "symbols"), "zip", archive, "dSYMs")
     return {"team": team, "certificate": require("EXACT_STORE_CERT_SHA256").lower()}
 
@@ -382,8 +533,9 @@ def sign_apple(root, meta, work, out):
 def approve(app, root, approval, platform, version, build):
     meta = verify(root, approval)
     check(isinstance(meta["rehearsal"], bool), "invalid rehearsal marker")
-    check(meta["platform"] == platform and meta["product"] == (
-        "android" if platform == "android" else "ios-archive"), "worker product or platform mismatch")
+    products = ("android",) if platform == "android" else ("ios-archive", "ios")
+    check(meta["platform"] == platform and meta["product"] in products,
+          "worker product or platform mismatch")
     check(meta["source"] == source_id(app) and identity(app) == (meta["id"], meta["name"]),
           "source or app identity mismatch")
     version_check(meta["version"], meta["build"])
@@ -415,7 +567,7 @@ def inspect_input(root, meta):
         checked.extend(["base-module", "arm64-alignment", "native-symbols"])
         pending.extend(["linked-manifest", "bundle-validation"])
     else:
-        _, _, _, plan = archive_files(root / "App.xcarchive", meta)
+        _, _, _, plan = archive_files(root / "App.xcarchive", meta, meta["product"] == "ios-archive")
         check(plan == meta["plan"], "archive plan mismatch")
         checked.extend(["archive-layout", "bundle-metadata", "symbol-files"])
         pending.extend(["device-platform", "native-uuid", "distribution-profile"])
@@ -423,16 +575,61 @@ def inspect_input(root, meta):
     return dict(result, checked=checked, pending=pending, store_qualified=False)
 
 
+def readiness(platform, meta=None):
+    """Report missing publisher prerequisites. Never prompt or disclose environment values."""
+    android = platform == "android"
+    tools = (["java", "jarsigner", "keytool"] if android else
+             ["xcodebuild", "xcrun", "security", "codesign", "openssl"])
+    variables = (["EXACT_BUNDLETOOL", "EXACT_STORE_KEYSTORE", "EXACT_STORE_ALIAS",
+                  "EXACT_STORE_PASSWORD"] if android else ["EXACT_APPLE_TEAM", "EXACT_APPLE_PROFILE"])
+    variables.append("EXACT_STORE_CERT_SHA256")
+    blockers = [f"Install {tool} on PATH." for tool in tools if not shutil.which(tool)]
+    for name in variables:
+        if not os.getenv(name):
+            blockers.append(f"Set {name} in the publisher environment.")
+    pin = os.getenv("EXACT_STORE_CERT_SHA256")
+    if pin and not re.fullmatch("[0-9a-fA-F]{64}", pin):
+        blockers.append("Use the 64 hexadecimal digits of the DER certificate SHA-256.")
+    if android:
+        for name in ("EXACT_STORE_KEYSTORE", "EXACT_BUNDLETOOL"):
+            if os.getenv(name) and not Path(os.environ[name]).is_file():
+                blockers.append(f"Point {name} at an existing file.")
+        tool = os.getenv("EXACT_BUNDLETOOL")
+        if tool and Path(tool).is_file() and sha(Path(tool)) != BUNDLETOOL:
+            blockers.append("Use the pinned bundletool-all-1.18.3.jar.")
+    if not meta:
+        blockers.append("Supply --store-input and --expect from an independently approved worker run.")
+    elif not android and meta["rehearsal"]:
+        blockers.append("Prepare an iOS archive for a registered app without --rehearsal.")
+    if meta and not blockers:
+        try:
+            if android:
+                android_signer()
+            else:
+                apple_identity(meta)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            if isinstance(error, ValueError):
+                blockers.append(str(error))
+            else:
+                blockers.append("Check the signing profile, certificate and tool permissions.")
+    return {"ready": not blockers, "blockers": blockers, "store_qualified": False}
+
+
 def main(platform, directory, approval, output, version, build, mode):
     app, root, out = Path.cwd(), Path(directory), Path(output)
-    check(platform in ("android", "ios") and mode in ("plan", "export"), "invalid publisher mode")
+    check(platform in ("android", "ios") and mode in ("plan", "inspect", "export"), "invalid publisher mode")
+    if mode == "inspect" and not directory and not approval:
+        return readiness(platform)
     meta = approve(app, root, approval, platform, version, build)
     if output or mode == "export":
         check(not any(out.resolve().is_relative_to(p.resolve()) for p in (app, root)),
               "choose a fresh output outside the app and worker input")
         fresh_output(out)
-    if mode == "plan":
-        return inspect_input(root, meta)
+    if mode in ("plan", "inspect"):
+        report = inspect_input(root, meta)
+        if mode == "inspect":
+            report.update(readiness(platform, meta))
+        return report
     with publish(out) as dest, tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         snapshot = work / "input"

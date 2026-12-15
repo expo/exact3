@@ -8,6 +8,31 @@ use std::process::Command;
 
 const PUBLISHER: &str = include_str!("../../../toolchain/mobile_release.py");
 
+pub fn publish(request: &Request) -> Outcome {
+    match request.host {
+        Some("ios") => export(request, ReleasePlatform::Ios, DistributionProfile::AppStore),
+        Some("android") => export(request, ReleasePlatform::Android, DistributionProfile::Play),
+        _ => usage("Choose ios or android."),
+    }
+}
+
+fn inspection(host: &str, profile: &str, store: Value) -> Outcome {
+    let mut text = format!("{host} {profile} signing prerequisites");
+    if store["ready"] == true {
+        text.push_str(" available. Use --out with the same approved input to export.");
+    } else {
+        for reason in store["blockers"].as_array().into_iter().flatten() {
+            if let Some(reason) = reason.as_str() {
+                text.push_str(&format!("\n  {reason}"));
+            }
+        }
+    }
+    Outcome::new(
+        json!({"target":host, "profile":profile, "state":"inspection", "signed":false, "store":store}),
+        text,
+    )
+}
+
 pub(super) fn export(
     request: &Request,
     platform: ReleasePlatform,
@@ -18,26 +43,42 @@ pub(super) fn export(
         (ReleasePlatform::Android, DistributionProfile::Play) => ("android", "aab"),
         _ => return usage("--store-input requires ios with app-store or android with play."),
     };
-    let (Some(root), Some(approval)) = (request.string("store-input"), request.string("expect"))
-    else {
-        return usage("Supply both --store-input and --expect.");
-    };
-    let plan = request.flag("plan");
+    let build = request.verb == "build";
+    let plan = build && request.flag("plan");
+    let inspect = !build && request.string("out").is_none();
     let out = request.string("out").unwrap_or("");
-    if root.trim().is_empty()
-        || !request.flag("release")
-        || request.flag("unsigned")
-        || request.flag("allow-unpinned-host-pack")
-        || ["sdk", "host-pack", "bundle-id"]
-            .iter()
-            .any(|k| request.string(k).is_some())
-        || (!plan && out.trim().is_empty())
-        || approval.len() != 64
-        || !approval.bytes().all(|b| b.is_ascii_hexdigit())
+    if build
+        && (!request.flag("release")
+            || request.flag("unsigned")
+            || request.flag("allow-unpinned-host-pack")
+            || ["sdk", "host-pack", "bundle-id"]
+                .iter()
+                .any(|k| request.string(k).is_some()))
     {
-        return usage("Use --release --store-input <dir> --expect <SHA-256> with --plan or a fresh --out. Omit development and stamp options.");
+        return usage(
+            "Use --release with --store-input and --expect. Omit development and stamp options.",
+        );
     }
-
+    let (root, approval) = match (request.string("store-input"), request.string("expect")) {
+        (None, None)
+            if inspect
+                && request.string("version").is_none()
+                && request.string("build-number").is_none() =>
+        {
+            (std::path::PathBuf::new(), String::new())
+        }
+        (Some(root), Some(digest))
+            if !root.trim().is_empty()
+                && digest.len() == 64
+                && digest.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            (request.cwd.join(root), digest.to_ascii_lowercase())
+        }
+        _ => return usage("Supply both --store-input <directory> and --expect <SHA-256>."),
+    };
+    if !inspect && !plan && out.trim().is_empty() {
+        return usage("Supply a fresh --out directory for local export.");
+    }
     let check = super::super::check::check_source(request, "app.contract", false, None);
     if exact_op::Verdict::of(&check.findings, request.flag("strict")) != exact_op::Verdict::Pass {
         return Outcome::refused(check.findings);
@@ -52,23 +93,42 @@ pub(super) fn export(
     let output = Command::new("python3")
         .current_dir(&request.cwd)
         .args(["-I", "-c", PUBLISHER, host])
-        .arg(request.cwd.join(root))
-        .arg(approval.to_ascii_lowercase())
+        .arg(root)
+        .arg(&approval)
         .args([
             out,
             request.string("version").unwrap_or(""),
             request.string("build-number").unwrap_or(""),
-            if plan { "plan" } else { "export" },
+            if inspect {
+                "inspect"
+            } else if plan {
+                "plan"
+            } else {
+                "export"
+            },
         ])
         .output();
     let output = match output {
         Ok(out) if out.status.success() => out,
         Ok(out) => return refuse(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Err(_) if inspect && approval.is_empty() => {
+            return inspection(
+                host,
+                profile.as_str(),
+                json!({
+                    "ready":false,"store_qualified":false,
+                    "blockers":["Install Python 3.9 or later on PATH to inspect the publisher."]
+                }),
+            );
+        }
         Err(e) => return refuse(format!("Store export requires Python 3.9 or later. {e}")),
     };
     let Ok(store) = serde_json::from_slice::<Value>(&output.stdout) else {
         return refuse("Invalid publisher response.".to_owned());
     };
+    if inspect {
+        return inspection(host, profile.as_str(), store);
+    }
     let state = if plan { "prepared" } else { "exported" };
     let dir = request.cwd.join(out);
     let mut outcome = Outcome::new(

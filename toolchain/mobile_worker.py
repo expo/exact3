@@ -85,7 +85,7 @@ def android(app, work, dest, meta, icon):
     module(raw, work, dest, meta, icon)
 
 
-def ios_payload(app, work, dest, meta):
+def device_product(app, work, meta):
     symbols = work / "App.app.dSYM"
     env = dict(os.environ, EXACT_DEVICE_DSYM=str(symbols),
                CARGO_PROFILE_RELEASE_DEBUG="line-tables-only")
@@ -116,8 +116,14 @@ def ios_payload(app, work, dest, meta):
     plist.update(CFBundleName=meta["name"], CFBundleIdentifier=meta["id"], CFBundleDisplayName=meta["name"],
                  CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
     info.write_bytes(plistlib.dumps(plist))
-    meta["native"], meta["plan"] = release.apple_product(copied, meta, signed=False)
+    target = dict(meta, product="ios-payload")
+    meta["native"], meta["plan"] = release.apple_product(copied, target, signed=False)
     check(release.uuid(symbols) == meta["native"], "device symbols do not match")
+    return copied, symbols
+
+
+def ios_payload(app, work, dest, meta):
+    copied, symbols = device_product(app, work, meta)
     with ZipFile(dest / "symbols.zip", "x") as archive:
         for name in release.inventory(symbols):
             add_bytes(archive, f"{symbols.name}/{name}", (symbols / name).read_bytes())
@@ -125,6 +131,95 @@ def ios_payload(app, work, dest, meta):
         for name in release.inventory(copied):
             path = copied / name
             add_bytes(z, path.relative_to(work).as_posix(), path.read_bytes(), os.access(path, os.X_OK))
+
+
+def archive_project(folder, info, meta):
+    # Let Xcode produce its own archive and icon metadata. There is no sources or link phase.
+    objects = {}
+
+    def add(kind, **fields):
+        identifier = f"{len(objects) + 1:024X}"
+        objects[identifier] = dict(isa=kind, **fields)
+        return identifier
+
+    def configs(**settings):
+        config = add("XCBuildConfiguration", name="Release", buildSettings=settings)
+        return add("XCConfigurationList", buildConfigurations=[config],
+                   defaultConfigurationName="Release", defaultConfigurationIsVisible=0)
+
+    app = add("PBXFileReference", explicitFileType="wrapper.application",
+              path="Hello.app", sourceTree="BUILT_PRODUCTS_DIR")
+    assets = add("PBXFileReference", lastKnownFileType="folder.assetcatalog",
+                 path="Assets.xcassets", sourceTree="<group>")
+    resources = add("PBXResourcesBuildPhase", files=[add("PBXBuildFile", fileRef=assets)],
+                    buildActionMask=2147483647, runOnlyForDeploymentPostprocessing=0)
+    copy = add("PBXShellScriptBuildPhase", files=[], buildActionMask=2147483647,
+               runOnlyForDeploymentPostprocessing=0, alwaysOutOfDate=1,
+               shellPath="/bin/sh", name="Copy prelinked device product",
+               shellScript='set -eu\n/usr/bin/ditto "$SRCROOT/Files" "$TARGET_BUILD_DIR/$WRAPPER_NAME"\n')
+    settings = configs(PRODUCT_NAME="Hello", PRODUCT_BUNDLE_IDENTIFIER=meta["id"],
+                       INFOPLIST_FILE="App.plist", GENERATE_INFOPLIST_FILE="NO",
+                       ASSETCATALOG_COMPILER_APPICON_NAME="AppIcon",
+                       IPHONEOS_DEPLOYMENT_TARGET=info["MinimumOSVersion"],
+                       TARGETED_DEVICE_FAMILY="1,2", SDKROOT="iphoneos", ARCHS="arm64",
+                       ALWAYS_SEARCH_USER_PATHS="NO", SKIP_INSTALL="NO", STRIP_INSTALLED_PRODUCT="NO",
+                       CODE_SIGNING_ALLOWED="NO", ENABLE_USER_SCRIPT_SANDBOXING="NO")
+    target = add("PBXNativeTarget", name="Hello", productName="Hello", productReference=app,
+                 productType="com.apple.product-type.application", buildConfigurationList=settings,
+                 buildPhases=[resources, copy], buildRules=[], dependencies=[])
+    products = add("PBXGroup", name="Products", children=[app], sourceTree="<group>")
+    group = add("PBXGroup", children=[assets, products], sourceTree="<group>")
+    root = add("PBXProject", buildConfigurationList=configs(), developmentRegion="en",
+               compatibilityVersion="Xcode 14.0", mainGroup=group, targets=[target],
+               projectDirPath="", projectRoot="", productRefGroup=products)
+    project = folder / "Device.xcodeproj"
+    project.mkdir()
+    (project / "project.pbxproj").write_bytes(plistlib.dumps(
+        dict(archiveVersion="1", objectVersion="56", objects=objects, rootObject=root)))
+    return project
+
+
+def package_device(copied, symbols, work, dest, meta, icon, privacy):
+    info = plistlib.loads((copied / "Info.plist").read_bytes())
+    check(info["CFBundleExecutable"] == "Hello", "unexpected device executable")
+    check(re.fullmatch(r"[0-9]+\.[0-9]+", info["MinimumOSVersion"]), "invalid device version")
+    check(re.fullmatch(r"[A-Za-z0-9.-]+", meta["id"]), "invalid Apple bundle identifier")
+    check(isinstance(plistlib.loads(privacy.read_bytes()), dict), "supply a privacy manifest")
+    folder = work / "Package"
+    files = folder / "Files"
+    shutil.copytree(copied, files)
+    (files / "Info.plist").unlink()
+    info.pop("UIDeviceFamily", None)
+    info.setdefault("UISupportedInterfaceOrientations~ipad",
+                    ["UIInterfaceOrientation" + v for v in
+                     ("Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight")])
+    (folder / "App.plist").write_bytes(plistlib.dumps(info))
+    shutil.copyfile(privacy, files / "PrivacyInfo.xcprivacy")
+    catalog = folder / "Assets.xcassets"
+    icons = catalog / "AppIcon.appiconset"
+    icons.mkdir(parents=True)
+    shutil.copyfile(icon, icons / "Icon.png")
+    image = run("sips", "-g", "pixelWidth", "-g", "pixelHeight", "-g", "hasAlpha",
+                "-g", "format", icons / "Icon.png")
+    check(all(row in image.splitlines() for row in ("  pixelWidth: 1024", "  pixelHeight: 1024",
+                                                     "  hasAlpha: no", "  format: png")),
+          "supply an opaque 1024 by 1024 PNG icon")
+    header = {"info": {"author": "xcode", "version": 1}}
+    (catalog / "Contents.json").write_bytes(release.encode(header))
+    (icons / "Contents.json").write_bytes(release.encode(dict(header, images=[
+        dict(filename="Icon.png", idiom="universal", platform="ios", size="1024x1024")])))
+    project = archive_project(folder, info, meta)
+    archive = dest / "App.xcarchive"
+    subprocess.run(["xcodebuild", "-project", project, "-scheme", "Hello", "-configuration",
+                    "Release", "-destination", "generic/platform=iOS", "-archivePath", archive,
+                    "-derivedDataPath", work / "DerivedData", "-disableAutomaticPackageResolution",
+                    "archive"], cwd=folder, stdout=sys.stderr, check=True)
+    app = release.only(archive / "Products/Applications", "*.app")
+    for name, blob in release.inventory(files).items():
+        check(release.sha(app / name) == blob["sha256"], f"Xcode changed {name}")
+    shutil.copytree(symbols, archive / "dSYMs" / (app.name + ".dSYM"))
+    check(release.apple_archive(archive, meta, signed=False) == (meta["native"], meta["plan"]),
+          "device archive identity changed")
 
 
 def prepare(args):
@@ -142,6 +237,9 @@ def prepare(args):
     with release.publish(out) as dest, tempfile.TemporaryDirectory() as tmp:
         if args.kind == "android":
             android(app, Path(tmp), dest, meta, args.icon)
+        elif args.kind == "ios":
+            copied, symbols = device_product(app, Path(tmp), meta)
+            package_device(copied, symbols, Path(tmp), dest, meta, args.icon, args.privacy)
         elif args.kind == "ios-payload":
             ios_payload(app, Path(tmp), dest, meta)
         else:
@@ -160,7 +258,7 @@ def prepare(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="kind", required=True)
-    for kind in ("android", "ios-archive", "ios-payload"):
+    for kind in ("android", "ios", "ios-archive", "ios-payload"):
         sub = subs.add_parser(kind)
         sub.add_argument("app", type=Path)
         sub.add_argument("--version", required=True)
@@ -169,6 +267,9 @@ if __name__ == "__main__":
         sub.add_argument("--rehearsal", action="store_true")
         if kind == "android":
             sub.add_argument("--icon", type=Path)
+        if kind == "ios":
+            sub.add_argument("--icon", required=True, type=Path)
+            sub.add_argument("--privacy", required=True, type=Path)
         if kind == "ios-archive":
             sub.add_argument("--archive", type=Path, required=True)
             sub.add_argument("--compiler", required=True)

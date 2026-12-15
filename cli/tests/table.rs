@@ -517,6 +517,10 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
                 ),
             ],
         ),
+        (
+            "exact release android",
+            &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
+        ),
         ("exact push --check --profile app-store", &[]),
         (mobile::CHECK, &updates),
         (

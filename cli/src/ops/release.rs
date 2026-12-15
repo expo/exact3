@@ -3,6 +3,7 @@
 
 #[path = "store.rs"]
 mod store;
+pub use store::publish;
 
 use super::check_admit as admit;
 use exact_apple_stamp::classify::{classify, ClassifyRequest, DevelopmentHost};

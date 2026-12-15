@@ -1,7 +1,7 @@
 # Export a mobile package
 
-Use a trusted worker to compile the app. Use `exact build` in a second
-step to check and sign the prepared files. No Expo account is needed.
+Use a trusted worker to compile the app. Use `exact release` in the app
+directory to inspect signing prerequisites and export approved files. No Expo account is needed.
 Nothing here uploads a package, changes store records or provisions a key.
 
 ## Prepare on a trusted checkout
@@ -49,7 +49,23 @@ Each platform uses the same signature in planning and export.
 
 ## Check an approved input
 
-Run the same export command with `--plan` first. It reads the input,
+Start in the matching app directory. Omit `--out` to inspect. Without an
+input, the command lists the tools and environment settings you need.
+With the approved input, it can also check your signing identity.
+On Android a temporary JDK source file outside the app tests key access.
+Passwords stay in the publisher environment. Inspection leaves the app
+and keystore unchanged and produces no signature or release files.
+
+```sh
+exact release android
+exact release android --store-input /tmp/shop-module --expect "$approval" --json
+```
+
+Use `ios` for an Apple archive. Read `result.store.ready` and
+`result.store.blockers` even if inspection succeeds. Readiness concerns
+local export. A rehearsal never establishes store acceptance.
+
+For CI without signing access, use `exact build` with `--plan`. It reads the input,
 checks its approval and matches the app, source and plan digest. With
 `--out` it also rejects an occupied path or one inside the app or worker
 directory. It creates no output. A plan without `--store-input` only
@@ -60,14 +76,14 @@ In JSON, `result.store.checked` names the checks that passed.
 the store. Android checks the base module, 16 KiB alignment and matching
 native symbols. The linked manifest and bundle validation wait for export.
 iOS checks the archive path, bundle metadata, plan, launch data, icon,
-privacy manifest and presence of the executable, signing files and dSYM.
+privacy manifest, executable, expected signing state and dSYM.
 The Mac publisher verifies the device platform, UUIDs, profile and signer.
 Both exports check the approved files again before signing. A successful
 plan leaves `signed` and `store_qualified` false.
 
 ## Export for Play
 
-Use a JDK with `java`, `jarsigner` and `keytool` on PATH. Set
+Use JDK 17 or later with `java`, `jarsigner` and `keytool` on PATH. Set
 `EXACT_BUNDLETOOL` to [bundletool-all-1.18.3.jar](https://github.com/google/bundletool/releases/tag/1.18.3).
 Its SHA-256 is `a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29`.
 The publisher checks the pin. Set `EXACT_STORE_KEYSTORE`, `EXACT_STORE_ALIAS`
@@ -83,7 +99,7 @@ digest and run the following commands. Supply `--version` and
 ```sh
 exact build android --release --profile play --store-input /tmp/shop-module \
   --expect "$approval" --version 1.0.1 --build-number 1 --out /tmp/shop-play --plan --json
-exact build android --release --profile play --store-input /tmp/shop-module \
+exact release android --store-input /tmp/shop-module \
   --expect "$approval" --version 1.0.1 --build-number 1 --out /tmp/shop-play --json
 ```
 
@@ -105,34 +121,55 @@ This produces an unsigned arm64 device IPA for later signing. The payload
 is unsuitable for installation or store submission as it stands. Account
 Notes needs host support before it can use this route.
 
-For distribution supply an existing device `.xcarchive` from your trusted
-build. Include one signed application, its Exact `hello.plan` and
+For a single app with basic entitlements, start in the trusted checkout.
+Set `app` to the app directory. Supply an opaque 1024 by 1024 PNG and a
+privacy manifest reviewed for your app and dependencies.
+
+```sh
+python3 -B toolchain/mobile_worker.py ios "$app" --icon "$icon" \
+  --privacy "$privacy" --version 1.0.1 --build-number 1 --out /tmp/device-input
+```
+
+This uses Xcode to package the prelinked arm64 app and compile the icon.
+Inspect `App.xcarchive` and the matching dSYM before approving the input.
+Use `--rehearsal` for example IDs. Such an archive can be inspected only.
+
+For additional capabilities, supply an existing distribution-signed
+device `.xcarchive` from your trusted build instead. Include one signed application, its Exact `hello.plan` and
 `launch.exls`, a compiled app icon, a reviewed privacy manifest and its
 matching dSYM. Check the compiled plan against the known source revision.
 The importer records your approval of the archive. It cannot infer the
 source of an arbitrary binary.
 
-Use the same distribution certificate and provisioning profile on the
-worker and publisher. Set `EXACT_APPLE_TEAM`, `EXACT_APPLE_PROFILE`
-(profile name or UUID) and `EXACT_STORE_CERT_SHA256` (DER certificate).
-Use an Apple Distribution identity and a non-debug App Store profile.
-The simple product requires a team-based app ID prefix.
-
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
   --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
   --version 1.0.1 --build-number 1 --out /tmp/device-input
-cd "$app"
-exact build ios --release --profile app-store --store-input /tmp/device-input \
-  --expect "$approval" --out /tmp/ios-store --plan --json
-exact build ios --release --profile app-store --store-input /tmp/device-input \
-  --expect "$approval" --out /tmp/ios-store --json
 ```
 
-Use the archive compiler commit and plan digest from the approved build.
-Use the new archive approval. Xcode exports locally with manual signing.
-Keep the IPA, symbols and receipt. This path still needs a distribution
-export and an installation through a test channel to qualify.
+For the import only, the worker checks the existing signature. Use the
+same signing settings on that worker and the publisher. Keep the worker
+for unsigned source builds free of distribution credentials.
+
+## Export on the Mac publisher
+
+Install an Apple Distribution identity with its private key and one
+matching App Store profile. Set `EXACT_APPLE_TEAM`, `EXACT_APPLE_PROFILE`
+(prefer its UUID) and `EXACT_STORE_CERT_SHA256` (DER certificate digest
+in hex). Use a team-based app ID prefix. Use the approval for the chosen
+archive input and run from the matching app directory.
+
+```sh
+cd "$app"
+exact release ios --store-input /tmp/device-input --expect "$approval" --json
+exact release ios --store-input /tmp/device-input --expect "$approval" \
+  --out /tmp/ios-store --json
+```
+
+For unsigned inputs the publisher signs a private copy first. Xcode exports
+locally with manual signing. Keep the IPA, symbols, receipt and, for a
+source archive, `signed.xcarchive.zip`. Distribution signing and installation
+through a test channel still need qualification.
 
 ## Choose a service
 
@@ -166,7 +203,27 @@ report the selected Contract and manifest files and how many files were
 excluded. They remain blocked on worker compatibility. No source leaves
 the computer. See LLP 1265 for the qualification matrix.
 
-## Rehearse an optional build job
+## Build a test APK on EAS
+
+Choose a test project without private environment variables. Set `module`
+to the Android worker's rehearsal directory, `approval` to its approved
+digest and `app_id` to the exact package ID. This sends the compiled app
+and its assets to the project when you run the printed build command.
+
+```sh
+python3 -B toolchain/expo_handoff.py build-apk "$module" \
+  --expect "$approval" --app-id "$app_id" --project-id "$project" \
+  --slug "$slug" --out /tmp/test-job
+```
+
+Review and verify the directory as above. From the isolated directory,
+use `EAS_NO_VCS=1` when running the printed command outside a repository.
+This consumes hosted build time. Compare the downloaded APK's ID, version,
+DEX, native library and embedded assets with the approved module. Check
+the APK signature with `apksigner verify`. Each job signs with a fresh
+test key. Use the same local rehearsal key for upgrade tests.
+
+## Rehearse an optional source build
 
 Review `python3 -B toolchain/expo_handoff.py build apps/shop`. Approve
 the `source` digest only after checking the selected files and exclusions.

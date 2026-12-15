@@ -12,6 +12,19 @@ func resetPooledLayerScope(_ layer: CALayer) {
   }
 }
 
+extension SceneBox {
+  // A sheet can finish applying its appearance after its controller repaints.
+  func refreshScopedPaint(after previous: UITraitCollection?) {
+    let scheme = traitCollection.userInterfaceStyle
+    let id = UInt32(truncatingIfNeeded: tag)
+    guard previous?.userInterfaceStyle != scheme, let host,
+      let layer = host.layers[id] as? ScopedPaintLayer, layer.traitOwner === self,
+      layer.paintedScheme != scheme
+    else { return }
+    host.style(id)
+  }
+}
+
 extension SessionView {
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {
     guard installedColourScopes.remove(id) != nil else { return }

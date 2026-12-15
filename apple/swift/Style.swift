@@ -58,17 +58,7 @@ class SceneBox: UIView {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     refreshGradient(self as UIView)
-    #if COLOUR_SCOPES
-      // Presentation can update a card after its controller's appearance pass.
-      // Resolve the retained fill, border and shadow against the final traits.
-      let id = UInt32(truncatingIfNeeded: tag)
-      if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle,
-        let host, let layer = host.layers[id] as? ScopedPaintLayer, layer.traitOwner === self,
-        layer.paintedScheme != traitCollection.userInterfaceStyle
-      {
-        host.style(id)
-      }
-    #endif
+    refreshScopedPaint(after: previous)
   }
   weak var host: SessionView?
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

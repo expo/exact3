@@ -137,6 +137,152 @@ class Products(unittest.TestCase):
         self.assertEqual(result["status"], "recipe")
         self.assertEqual(result["argv"][-1], "app.ipa")
 
+    def test_source_archive_receipt_requires_signed_evidence_and_hands_off_only_the_ipa(self):
+        args = self.fake_receipt("ios")
+        args.asc_id = "123456"
+        path = args.input / "receipt.json"
+        record = json.loads(path.read_bytes())
+        record.update(product="ios", team="T", certificate="a" * 64)
+        path.write_bytes(release.encode(record))
+        args.expect = release.sha(path)
+        with self.assertRaises(ValueError):
+            expo.prepare(args)
+        path.unlink()
+        (args.input / "signed.xcarchive.zip").write_bytes(b"archive")
+        record.update(files=release.inventory(args.input))
+        path.write_bytes(release.encode(record))
+        args.expect = release.sha(path)
+        recipe = expo.prepare(args)
+        self.assertEqual(recipe["argv"], expo.submit_command("ios", "app.ipa"))
+        self.assertEqual(set(recipe["files"]), {"eas.json", "app.json", "package.json", "app.ipa"})
+
+    @unittest.skipUnless(release.shutil.which("keytool") and release.shutil.which("java"), "needs a JDK")
+    def test_android_readiness_requires_the_effective_private_key_password(self):
+        tool = self.root / "tool.jar"
+        tool.write_bytes(b"fixture")
+        store = self.root / "store.jks"
+        env = dict(EXACT_STORE_ALIAS="upload", EXACT_STORE_PASSWORD="test-store",
+                   EXACT_KEY_PASSWORD="test-key", EXACT_STORE_KEYSTORE=str(store),
+                   EXACT_BUNDLETOOL=str(tool))
+        with patch.dict(release.os.environ, env), patch.object(release, "BUNDLETOOL", release.sha(tool)):
+            args = ["-alias", "upload", "-storepass:env", "EXACT_STORE_PASSWORD", "-keystore", store]
+            release.run("keytool", "-genkeypair", *args, "-storetype", "JKS", "-keyalg", "RSA",
+                        "-keypass:env", "EXACT_KEY_PASSWORD", "-dname", "CN=Test")
+            cert = release.run("keytool", "-exportcert", *args, binary=True)
+            settings = release.os.environ
+            settings["EXACT_STORE_CERT_SHA256"] = release.digest(cert)
+            self.assertTrue(release.readiness("android", {"rehearsal": True})["ready"])
+            for password in ("", "wrong-key"):
+                settings["EXACT_KEY_PASSWORD"] = password
+                report = release.readiness("android", {"rehearsal": True})
+                self.assertFalse(report["ready"])
+                self.assertIn("EXACT_KEY_PASSWORD", report["blockers"][0])
+                self.assertNotIn("test-store", str(report))
+                self.assertNotIn("wrong-key", str(report))
+            public = self.root / "cert.der"
+            public.write_bytes(cert)
+            store.unlink()
+            release.run("keytool", "-importcert", *args, "-file", public, "-noprompt")
+            report = release.readiness("android", {"rehearsal": True})
+            self.assertFalse(report["ready"])
+            self.assertIn("EXACT_STORE_ALIAS", report["blockers"][0])
+
+    def test_pinned_apple_profile_has_exact_grants_and_one_identity(self):
+        _, meta = self.prepared("ios")
+        meta["product"] = "ios"
+        grants = {"application-identifier": "T.dev.exact.shop",
+                  "com.apple.developer.team-identifier": "T", "get-task-allow": False}
+        future = release.datetime.datetime(2099, 1, 1)
+        profile = dict(TeamIdentifier=["T"], Name="Distribution", UUID="U",
+                       ExpirationDate=future, Entitlements=grants, DeveloperCertificates=[b"leaf"])
+        env = dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U",
+                   EXACT_STORE_CERT_SHA256=release.digest(b"leaf"))
+        folder = self.root / "Library/MobileDevice/Provisioning Profiles"
+        folder.mkdir(parents=True)
+        (folder / "store.mobileprovision").touch()
+        selector = hashlib.sha1(b"leaf").hexdigest().upper()
+        names = f'  1) {selector} "Apple Distribution: Example (T)"'
+        with patch.dict(release.os.environ, env, clear=True), patch.object(Path, "home", return_value=self.root), \
+             patch.object(release, "read_profile", return_value=profile), \
+             patch.object(release, "run", return_value=names) as run:
+            self.assertEqual(release.apple_identity(meta)[2:4], (grants, selector))
+            for change in (dict(TeamIdentifier=["wrong"]), dict(UUID="wrong"),
+                           dict(ProvisionedDevices=[]), dict(ProvisionsAllDevices=True),
+                           dict(ExpirationDate=release.datetime.datetime(2000, 1, 1))):
+                with self.assertRaises(ValueError):
+                    release.profile_grants(dict(profile, **change), meta)
+            for key, value in (("get-task-allow", True), ("application-identifier", "T.*"),
+                               ("keychain-access-groups", ["different"])):
+                other = dict(profile, Entitlements={**grants, key: value})
+                with self.assertRaises(ValueError):
+                    release.profile_grants(other, meta)
+            shared = {**grants, "keychain-access-groups": ["T.shared"]}
+            profile["Entitlements"] = shared
+            imported = dict(meta, product="ios-archive")
+            with patch.object(release.shutil, "which", return_value="installed"):
+                self.assertFalse(release.readiness("ios", meta)["ready"])
+                self.assertTrue(release.readiness("ios", imported)["ready"])
+                shared["get-task-allow"] = True
+                self.assertFalse(release.readiness("ios", imported)["ready"])
+            profile["Entitlements"] = grants
+            run.return_value = ""
+            with self.assertRaisesRegex(ValueError, "private key"):
+                release.apple_identity(meta)
+            profile["DeveloperCertificates"] = [b"wrong"]
+            with self.assertRaisesRegex(ValueError, "SHA256"):
+                release.apple_identity(meta)
+
+    def test_source_export_rechecks_signed_archive_and_exported_resources(self):
+        root, meta = self.prepared("ios")
+        meta["product"] = "ios"
+        app = root / "App.xcarchive/Products/Applications/Hello.app"
+        app.mkdir(parents=True)
+        (root / "App.xcarchive/dSYMs").mkdir()
+        resources = {"launch.exls": b"approved", "PrivacyInfo.xcprivacy": b"approved"}
+        for name, data in resources.items():
+            (app / name).write_bytes(data)
+        expected = (meta["native"], meta["plan"])
+
+        def export(*argv):
+            self.assertEqual(argv[:2], ("xcodebuild", "-exportArchive"))
+            options = release.plistlib.loads(argv[-1].read_bytes())
+            self.assertEqual(options["signingCertificate"], "pinned")
+            self.assertEqual(options["provisioningProfiles"], {meta["id"]: "UUID"})
+            dest = argv[argv.index("-exportPath") + 1]
+            dest.mkdir()
+            with ZipFile(dest / "App.ipa", "w") as z:
+                info = release.plistlib.dumps({"CFBundleExecutable": "Hello"})
+                for name, data in dict(resources, Hello=b"binary").items():
+                    z.writestr("Payload/Hello.app/" + name, data)
+                z.writestr("Payload/Hello.app/Info.plist", info)
+
+        env = dict(EXACT_APPLE_TEAM="T", EXACT_STORE_CERT_SHA256="a" * 64)
+        with patch.dict(release.os.environ, env, clear=True), \
+             patch.object(release, "sign_archive", return_value=("pinned", "UUID")), \
+             patch.object(release, "apple_archive", return_value=expected) as archive, \
+             patch.object(release, "apple_product", return_value=expected) as product, \
+             patch.object(release, "run", side_effect=export) as command:
+            archive.side_effect = [expected, ("wrong", expected[1])]
+            with self.assertRaisesRegex(ValueError, "signing changed"):
+                release.sign_apple(root, meta, self.root, self.root)
+            command.assert_not_called()
+            archive.side_effect = None
+            for name in (*resources, "plan", "ok"):
+                work = self.root / name
+                work.mkdir()
+                if name in resources:
+                    resources[name] = b"changed"
+                product.return_value = ("wrong", "wrong") if name == "plan" else expected
+                if name == "ok":
+                    result = release.sign_apple(root, meta, work, work)
+                    self.assertEqual(result["team"], "T")
+                    self.assertTrue((work / "signed.xcarchive.zip").is_file())
+                else:
+                    with self.assertRaisesRegex(ValueError, "export changed"):
+                        release.sign_apple(root, meta, work, work)
+                if name in resources:
+                    resources[name] = b"approved"
+
     def test_isolated_internal_submission_profile(self):
         args = self.fake_receipt()
         args.project_id = "wrong"
@@ -376,6 +522,94 @@ class Products(unittest.TestCase):
             "ApplicationProperties": {"ApplicationPath": "Applications/Other.app"}}))
         with self.assertRaisesRegex(ValueError, "archive path"):
             self.preview(root, meta)
+
+    def test_unsigned_archive_has_its_own_inspection_and_cannot_sign_a_rehearsal(self):
+        root, meta = self.prepared("ios")
+        meta.update(product="ios", rehearsal=True)
+        archive = root / "App.xcarchive"
+        app = archive / "Products/Applications/Hello.app"
+        app.mkdir(parents=True)
+        plist = release.plistlib.dumps
+        (archive / "Info.plist").write_bytes(plist({
+            "ArchiveVersion": 2, "ApplicationProperties": {"ApplicationPath": "Applications/Hello.app"}}))
+        info = dict(CFBundleIdentifier=meta["id"], CFBundleVersion="1",
+                    CFBundleShortVersionString="1.0", CFBundlePackageType="APPL",
+                    CFBundleExecutable="Hello", CFBundleIcons={"CFBundlePrimaryIcon": {
+                        "CFBundleIconName": "AppIcon"}}, DTPlatformName="iphoneos",
+                    DTSDKName="iphoneos27.2", MinimumOSVersion="16.0",
+                    DTPlatformBuild="test", DTXcode="2720")
+        (app / "Info.plist").write_bytes(plist(info))
+        (app / "PrivacyInfo.xcprivacy").write_bytes(plist({}))
+        for name in ("Hello", "hello.plan", "launch.exls", "Assets.car"):
+            (app / name).write_bytes(b"plan")
+        dwarf = archive / "dSYMs/Hello.app.dSYM/Contents/Resources/DWARF/Hello"
+        dwarf.parent.mkdir(parents=True)
+        dwarf.write_bytes(b"debug info")
+        result = self.preview(root, meta)
+        self.assertTrue(result["rehearsal"])
+        self.assertIn("archive-layout", result["checked"])
+        self.assertIn("signing", result["pending"])
+        with self.assertRaisesRegex(ValueError, "rehearsal"):
+            release.sign_apple(root, meta, self.root, self.root)
+        for path in ("embedded.mobileprovision", "_CodeSignature/CodeResources",
+                     "Frameworks/Unknown.framework/Other", "PlugIns/Extra.appex/Extra"):
+            extra = app / path
+            extra.parent.mkdir(exist_ok=True, parents=True)
+            extra.write_bytes(b"extra")
+            with self.assertRaises(ValueError, msg=path):
+                self.preview(root, meta)
+            extra.unlink()
+        (app / "Info.plist").write_bytes(plist(dict(info, DTPlatformName="iphonesimulator")))
+        with self.assertRaises(ValueError):
+            self.preview(root, meta)
+
+    def test_cloud_apk_uses_rehearsal_module_without_signing_material(self):
+        root, meta = self.prepared("android")
+        (root / "base.zip").write_bytes(b"module")
+        (root / "symbols").mkdir()
+        (root / "symbols/mapping.txt").write_text("private")
+        args = SimpleNamespace(input=root, expect=release.seal(root, meta), service="build-apk",
+                               app_id=meta["id"], project_id="11111111-1111-4111-8111-111111111111",
+                               slug="sample", out=self.root / "job")
+        with self.assertRaisesRegex(ValueError, "rehearsal"):
+            expo.prepare(args)
+        (root / "input.json").unlink()
+        args.expect = release.seal(root, dict(meta, rehearsal=True))
+        with patch.object(release, "android_product") as validate:
+            result = expo.prepare(args)
+            validate.assert_called_once()
+        self.assertEqual(set(result["files"]), {"app.json", "eas.json", "package.json",
+                                                ".eas/build/exact.yml", "base.zip", "package-lock.json"})
+        job = (args.out / ".eas/build/exact.yml").read_text()
+        self.assertIn(release.sha(root / "base.zip"), job)
+        self.assertIn(release.BUNDLETOOL, job)
+        config = json.loads((args.out / "eas.json").read_text())
+        self.assertTrue(config["build"]["exact"]["withoutCredentials"])
+        self.assertNotIn("submit", config)
+        self.assertNotIn("--auto-submit", result["argv"])
+
+    def test_signing_readiness_reports_all_remedies_without_secrets(self):
+        with patch.dict(release.os.environ, {"EXACT_STORE_PASSWORD": "sentinel-private"}, clear=True), \
+             patch.object(release.shutil, "which", return_value=None), \
+             patch.object(release, "run", side_effect=AssertionError("unexpected tool")):
+            android = release.readiness("android")
+            ios = release.readiness("ios")
+        for report, names in [(android, ("EXACT_STORE_KEYSTORE", "EXACT_STORE_ALIAS",
+                                         "EXACT_BUNDLETOOL", "jarsigner")),
+                              (ios, ("EXACT_APPLE_TEAM", "EXACT_APPLE_PROFILE", "xcodebuild"))]:
+            self.assertFalse(report["ready"])
+            text = json.dumps(report)
+            self.assertNotIn("sentinel-private", text)
+            for name in names + ("EXACT_STORE_CERT_SHA256",):
+                self.assertIn(name, text)
+
+    def test_source_archive_refuses_presigning_and_background_modes(self):
+        with self.assertRaisesRegex(ValueError, "unsigned"):
+            release.require_simple_app({"CFBundleExecutable": "Hello"}, signed=False,
+                                       entries=["Hello", "_CodeSignature/CodeResources"])
+        with self.assertRaisesRegex(ValueError, "capabilities"):
+            release.require_simple_app({"UIBackgroundModes": ["remote-notification"]},
+                                       signed=False, entries=[])
 
     def test_wrong_version_and_payload_cannot_enter_signer(self):
         for product in ("android", "ios-payload"):

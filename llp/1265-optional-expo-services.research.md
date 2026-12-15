@@ -42,7 +42,7 @@ needs no Expo login and can still export locally.
 ## Which paths work?
 
 A local worker can prepare Shop for Play signing. The iOS worker can
-prepare an unsigned Shop device payload. There is no evidence of a store
+prepare an unsigned Shop device payload or a device archive. There is no evidence of a store
 install or of a cloud service compiling the same product. Notes needs
 support for account completions and collections in the device host.
 Keep those requirements visible even when the client accepts the file.
@@ -50,7 +50,8 @@ Keep those requirements visible even when the client accepts the file.
 | Operation | Input and transformation | Authority or cost | Evidence available here | Status |
 |---|---|---|---|---|
 | Play | App to base module to signed AAB | SDK worker, upload key | Rehearsal signature, splits, two cold launches and an in-place upgrade | Local rehearsal |
-| App Store | Externally signed archive to IPA | Mac, distribution team, profile and certificate | Archive and export checks await a real identity | Blocked |
+| App Store | Source or imported archive to IPA | Mac, distribution team, profile and certificate | Unsigned device archive with matching symbols. Distribution export awaits a real identity | Blocked |
+| EAS Build test APK | Approved rehearsal module to universal APK | Linked project and one hosted job | Downloaded APK launched on hardware. DEX, arm64 library and assets matched the local module | Hosted rehearsal |
 | EAS Build and Workflows | Selected sources to a compiled module | Project, hosted SDK, build time and a trustworthy job record | Local job definition and compilation, hosted SDK and attestation missing | Blocked |
 | EAS Submit | Approved package copied byte for byte | Linked project, store role, upload and processing | Isolated configurations and explicit path | Recipe |
 | Expo Launch | Project onboarding | Apple and project setup | Public entry point, archive import unknown | Recipe |
@@ -75,6 +76,11 @@ the first install time and per-app language preference. Its base and
 arm64 split hashes matched the extracted APKs. Search and Cart rendered.
 Shop requests products from an example host. The empty cart does not
 establish that business data survives. The device used 4 KiB pages.
+A separate Shop fixture with the native item entry module persists a
+search term across two same-signer rehearsal APKs on arm64 hardware.
+The second build displays the saved value. A controlled throw in a third
+build retraces to the correct provider method and source line. The Kotlin
+filename in the mapping is the staged name. These checks cover a fixture.
 Keep a 16 KiB hardware run and a store-delivered upgrade outstanding.
 
 ## Confidence and limits
