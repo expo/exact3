@@ -532,6 +532,7 @@ grow = [
   [9, "Honor the iOS status bar preference for both stamped and linked apps. LLP 1242."],
   [8, "Keep generic UIKit style checks outside authored SVG trees, including drawings the vector compiler refuses (LLP 1258.003 D4)."],
   [2, "Stamp open_url.schemes into the Info.plist of linked hosts too, where the UIKit opener reads them. LLP 1258.001 D3."],
+  [15, "Write manifest orientation sets for iPhone and iPad in linked and stamped bundles (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
