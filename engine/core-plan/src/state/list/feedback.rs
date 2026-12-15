@@ -289,13 +289,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 ))
                 && index.leading() == f64::from(port.padding[0])
                 && index.trailing() == f64::from(port.padding[2]))
-            || [
-                EventKind::Reachstart,
-                EventKind::Reachend,
-                EventKind::Scroll,
-            ]
-            .iter()
-            .any(|kind| self.handler(id, *kind).is_some())
         {
             return None;
         }
@@ -491,6 +484,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         id: SlotId,
         offset: f64,
     ) -> Result<WindowFeedback, ActionError> {
+        self.measure_window(id, offset, true)
+    }
+
+    /// Preparing a frame measures the same rows without consuming the next native edge report.
+    pub fn measure_window(
+        &mut self,
+        id: SlotId,
+        offset: f64,
+        report_edges: bool,
+    ) -> Result<WindowFeedback, ActionError> {
         let fault = |f| ActionError::Core(CoreVerdict::Refused(exact_core::RefusalCause::Fault(f)));
         let (old, live) =
             window(self.state.as_ref(), id).ok_or_else(|| fault(CoreFault::StaleSlot))?;
@@ -679,6 +682,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             && next
                 .children()
                 .is_ok_and(|children| children.into_iter().eq(old.mounted.iter().map(|m| m.child)));
+        let handles_start = report_edges && handles_start;
+        let handles_end = report_edges && handles_end;
         let mut diagnostic = None;
         let result = self.core.turn(|turn| {
             turn.with_baked_styles(baked, |turn| {

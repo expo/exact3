@@ -300,9 +300,16 @@ fn a_stationary_pane_keeps_measured_rows_through_a_small_height_change() {
 
 #[test]
 fn worker_prepares_the_first_visible_band_before_publication() {
-    let source = VIRTUAL_LIST.replace("height=200", "height=880");
-    for prepare in [false, true] {
-        let plan = contract::compile(&source).unwrap();
+    let base = VIRTUAL_LIST.replace("height=200", "height=880");
+    let paged = base
+        .replace(
+            "  view",
+            "  state pages = 0\n  action start\n    pages = pages + 1\n  view",
+        )
+        .replace("list id=", "list reachstart=start id=")
+        .replace("Row ${i}", "Row ${i} pages ${pages}");
+    for (source, prepare) in [(&base, false), (&base, true), (&paged, true)] {
+        let plan = contract::compile(source).unwrap();
         let mut engine = CoreEngine::new(
             &plan,
             1,
@@ -331,6 +338,24 @@ fn worker_prepares_the_first_visible_band_before_publication() {
         assert!(!text.contains("Row 79"), "mounted all rows");
         engine.prepare_list_viewports().unwrap();
         assert!(engine.take_revision().unwrap().is_none());
+        if source == &paged {
+            assert!(text.contains("pages 0"));
+            let h = first.header;
+            assert_eq!(
+                engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+                Verdict::Accepted
+            );
+            let Answered::Node(Some(node)) = engine
+                .sync(Question::Find {
+                    test_id: "list".into(),
+                })
+                .unwrap()
+            else {
+                panic!("list missing")
+            };
+            let reported = scroll_and_take(&mut engine, node, ScrollMotion::Offset(0.)).unwrap();
+            assert!(String::from_utf8_lossy(&reported.utf8).contains("pages 1"));
+        }
     }
 }
 

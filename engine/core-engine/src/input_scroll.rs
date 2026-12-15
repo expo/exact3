@@ -6,6 +6,7 @@ use super::*;
 use crate::no_std_prelude::*;
 
 enum WindowTarget {
+    Prepare,
     Anchor,
     End,
     NativeClip,
@@ -36,7 +37,7 @@ where
             else {
                 continue;
             };
-            self.scroll_window(id, WindowTarget::Anchor, offset, &mut Vec::new())?;
+            self.scroll_window(id, WindowTarget::Prepare, offset, &mut Vec::new())?;
         }
         Ok(())
     }
@@ -343,7 +344,7 @@ where
                 .session
                 .as_mut()
                 .unwrap()
-                .report_window(id, offset)
+                .measure_window(id, offset, !matches!(target, WindowTarget::Prepare))
                 .map_err(|error| {
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;
@@ -420,7 +421,9 @@ where
                 WindowTarget::End => maximum,
                 // Once measured, accept the anchor's subpixel end adjustment.
                 WindowTarget::NativeClip if !frame.measured => offset.min(maximum),
-                WindowTarget::NativeClip | WindowTarget::Anchor => corrected.clamp(0., maximum),
+                WindowTarget::Prepare | WindowTarget::NativeClip | WindowTarget::Anchor => {
+                    corrected.clamp(0., maximum)
+                }
             };
             if reached_kind.is_none()
                 && frame.measured
