@@ -394,9 +394,7 @@ final class GlassHost {
           return out
         }
       }
-      if let ink: ExactSceneTextColour = ids.compactMap({
-        snapshot.row($0, .textcolour) as ExactSceneTextColour?
-      }).first {
+      if let ink = snapshot.buttonTitleInk(caption.first, button: id) {
         config.baseForegroundColor = dynamicColor(light: ink.light, dark: ink.dark)
       }
     }

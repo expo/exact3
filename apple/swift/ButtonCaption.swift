@@ -13,4 +13,8 @@ extension Snapshot {
     }
     return (parts.joined(separator: " "), first)
   }
+
+  func buttonTitleInk(_ title: UInt32?, button: UInt32) -> ExactSceneTextColour? {
+    title.flatMap { row($0, .textcolour) } ?? row(button, .textcolour)
+  }
 }

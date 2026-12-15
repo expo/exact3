@@ -381,12 +381,12 @@ fn map_overlay(fixture: &str, routes: &str, root: &str) -> exact_apple_tool::Res
             button press=toggle buttonStyle="filled" width=152 height=46:
               if !open:
                 image "symbol:sf/map.fill" font-size=24 font-weight=700 -exact-tint-color="light-dark(#ff0055, #00ff55)"
-              text intro font-size=36
-              text "  Trail  " font-size=14 font-weight=400
+              text intro font-size=36 color="red"
+              text "  Trail  " font-size=14 font-weight=400 color="light-dark(#0000ff, #00ff00)"
             button press=toggle width=152 height=46:
               image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=24 font-weight=700
-              text intro font-size=36
-              text "  Park  " font-size=14 font-weight=400
+              text intro font-size=36 color="red"
+              text "  Park  " font-size=14 font-weight=400 color="light-dark(#0000ff, #00ff00)"
           column position="absolute" left=32 top=300 align-items="flex-start":
             button press=toggle buttonStyle="prominent-glass":
               text (open ? "View Directions" : "Learn More")
@@ -460,6 +460,14 @@ final class MapSurface: ExactNativeInstance {
     guard let park = window.hitTest(CGPoint(x: 108, y: 249), with: nil) as? UIButton else {
       finish("plain caption hit")
       return
+    }
+    for (name, ink) in [("styled", trail.configuration?.baseForegroundColor), ("plain", park.titleColor(for: .normal))] {
+      var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+      if ink?.resolvedColor(with: window.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: &alpha) != true
+          || red > 0.01 || abs(green - (dark ? 1 : 0)) > 0.01
+          || abs(blue - (dark ? 0 : 1)) > 0.01 || alpha < 0.99 {
+        failures.append("\(name) title ink at step \(step)")
+      }
     }
     if park.currentTitle != "Park" || park.titleLabel?.font != UIFont.systemFont(ofSize: 14, weight: .regular)
         || (open ? park.currentImage != nil : !shows("map.fill", on: park)) {
