@@ -15,7 +15,8 @@ applier_lines = 16500
 # One step covers the same optional UIKit group selection presenter.
 # One step covers the shared snap target index and alignment against native visible bounds.
 # One step covers those controls, typography and image callbacks in the full host.
-swift_lines = 23000
+# One step covers shared control captions and the hooks for button sizing and list placement.
+swift_lines = 23500
 
 [device.hello]
 owed = 3781968
