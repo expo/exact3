@@ -1,1 +1,2 @@
 exact build android --release --profile play
+exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000

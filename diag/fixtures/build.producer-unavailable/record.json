@@ -2,7 +2,7 @@
   "id": "build.producer-unavailable",
   "class": "finding",
   "severity": "error",
-  "message": "Supply a Play module with --store-input and --expect. Use --plan to check ANDROID_HOME and other prerequisites.",
+  "message": "Supply a Play module with --store-input and --expect.",
   "range": null,
   "lost": "No package or symbol archive was produced.",
   "expected": null,

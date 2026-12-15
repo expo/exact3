@@ -303,6 +303,28 @@ fn mobile_plans_admit_the_source_without_running_a_builder() {
         assert_eq!(r["distributable"], false);
         assert!(r["blockers"].as_array().unwrap().len() >= 1);
         assert!(r["symbol_archive"].is_null());
+        if profile == "app-store" || profile == "play" {
+            let refusal = mobile(
+                app,
+                &format!("build {host} --release --profile {profile} --out output"),
+                false,
+            );
+            let finding = &refusal["findings"][0];
+            assert_eq!(finding["id"], "build.producer-unavailable", "{refusal}");
+            assert_eq!(finding["message"], r["blockers"][0]);
+            let repair = format!("exact build {host} --plan --json --release --profile {profile}");
+            let argv: Vec<_> = repair.split_whitespace().collect();
+            assert_eq!(
+                finding["fixes"][0]["action"]["argv"],
+                serde_json::json!(argv)
+            );
+            if host == "ios" {
+                assert!(finding["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("prepared device archive"));
+            }
+        }
     }
     let device = mobile(app, "build ios --profile app-drop --plan", false);
     assert_eq!(device["verdict"], "pass", "{device}");
@@ -345,8 +367,6 @@ fn mobile_refuses_missing_producers_and_empty_pushes() {
     for args in [
         "build android",
         "build android --release",
-        "build android --release --profile play --out output",
-        "build ios --release --profile app-store --out output",
         "push",
         "push --profile app-store",
         "push --stage",

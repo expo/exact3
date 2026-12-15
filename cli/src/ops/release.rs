@@ -247,7 +247,6 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
                 ))]);
         }
     };
-    let plan_only = request.flag("plan");
     let unsigned = request.flag("unsigned");
     let allow_unpinned = request.flag("allow-unpinned-host-pack");
     let host_target = current_target();
@@ -303,7 +302,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             DistributionProfile::AppDrop | DistributionProfile::Direct
         );
     let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
-    if plan_only {
+    if release || request.flag("plan") {
         let flavor = classification.flavor;
         let summary = if module_link {
             format!("build ios --plan ({}): link local Swift providers with the installed module SDK and Xcode",sdk.as_str())
@@ -348,19 +347,6 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             }),
             summary,
         );
-    }
-
-    if release {
-        return Outcome::refused(vec![Diagnostic::new(
-            ids::BUILD_RELEASE_REQUIRES_CATALOGUE_LINK,
-            "release iOS builds require a per-app catalogue link. This command currently assembles development bundles.",
-        )
-        .lost("No release iOS bundle was built.")
-        .fix(Fix::command(
-            "Inspect release build requirements with --plan",
-            Applicability::None,
-            ["exact", "build", "ios", "--release", "--plan", "--json"],
-        ))]);
     }
 
     if !classification.stampable && !module_link {
@@ -669,11 +655,11 @@ fn build_mobile(
     let (format, missing) = match (platform, profile) {
         (ReleasePlatform::Ios, DistributionProfile::AppStore) => (
             "ipa",
-            "Supply a signed device archive with --store-input and --expect.",
+            "Supply a prepared device archive with --store-input and its approved digest with --expect.",
         ),
         (ReleasePlatform::Ios, _) => (
             "ipa",
-            "The iOS catalogue link and signed IPA export are unavailable.",
+            "Building an iOS release from source for this profile requires a per-app catalogue link.",
         ),
         (_, DistributionProfile::Play) => (
             "aab",
@@ -725,16 +711,18 @@ fn build_mobile(
         if release {
             fix.extend(["--release", "--profile", profile.as_str()]);
         }
-        return Outcome::refused(vec![Diagnostic::new(
-            ids::BUILD_PRODUCER_UNAVAILABLE,
-            format!("{missing} Use --plan to check ANDROID_HOME and other prerequisites."),
-        )
-        .lost("No package or symbol archive was produced.")
-        .fix(Fix::command(
-            "Inspect the build plan",
-            Applicability::None,
-            fix,
-        ))]);
+        let id = if ios && profile != DistributionProfile::AppStore {
+            ids::BUILD_RELEASE_REQUIRES_CATALOGUE_LINK
+        } else {
+            ids::BUILD_PRODUCER_UNAVAILABLE
+        };
+        return Outcome::refused(vec![Diagnostic::new(id, missing.clone())
+            .lost("No package or symbol archive was produced.")
+            .fix(Fix::command(
+                "Inspect the build plan",
+                Applicability::None,
+                fix,
+            ))]);
     }
     outcome.text = format!(
         "build {host} --plan ({}, {format}): blocked. {}",

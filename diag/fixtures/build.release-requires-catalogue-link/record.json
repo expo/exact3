@@ -2,16 +2,16 @@
   "id": "build.release-requires-catalogue-link",
   "class": "finding",
   "severity": "error",
-  "message": "release iOS builds require a per-app catalogue link. This command currently assembles development bundles.",
+  "message": "Building an iOS release from source for this profile requires a per-app catalogue link.",
   "range": null,
-  "lost": "No release iOS bundle was built.",
+  "lost": "No package or symbol archive was produced.",
   "expected": null,
   "actual": null,
   "related": [],
   "host_fact": null,
   "fixes": [
     {
-      "title": "Inspect release build requirements with --plan",
+      "title": "Inspect the build plan",
       "applicability": "none",
       "action": {
         "kind": "command",
@@ -19,9 +19,11 @@
           "exact",
           "build",
           "ios",
-          "--release",
           "--plan",
-          "--json"
+          "--json",
+          "--release",
+          "--profile",
+          "direct"
         ]
       }
     }
