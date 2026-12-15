@@ -127,6 +127,8 @@ component App:
     )
     .unwrap();
     let app = Compiled::new(&entry).unwrap();
+    let links = exact_core_link::emit_uikit(app.plan(), false, false, false, false).unwrap();
+    assert!(links.contains("clipboard: Some(exact_core_plan::admit_clipboard::<true>)"));
     let mut other = app.plan().clone();
     assert!(exact_core_plan::clipboard_command(&other, "writeText"));
     let row = other.modules.first_mut().unwrap();
@@ -148,4 +150,13 @@ component App:
     engine.take_clipboard_writes(|text| writes.push(text.to_owned()));
     assert_eq!(writes, ["first", "second", "third"]);
     engine.take_clipboard_writes(|_| panic!("delivered twice"));
+
+    let unused = std::fs::read_to_string(&entry)
+        .unwrap()
+        .replace(" press=save", "");
+    std::fs::write(&entry, unused).unwrap();
+    let dormant = Compiled::new(&entry).unwrap();
+    assert!(!exact_core_plan::clipboard_writer_required(dormant.plan()));
+    let links = exact_core_link::emit_uikit(dormant.plan(), false, false, false, false).unwrap();
+    assert!(links.contains("clipboard: Some(exact_core_plan::admit_clipboard::<true>)"));
 }

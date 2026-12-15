@@ -66,6 +66,23 @@ pub fn emit_appkit(
     emit_for(p, false, with_images, tier2, target, true).map(|(src, _)| src)
 }
 
+pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
+    if plan
+        .modules
+        .iter()
+        .any(|row| exact_core_plan::clipboard_module(plan, row))
+    {
+        "Some(exact_core_plan::admit_clipboard::<true>)"
+    } else if plan.strings.iter().any(|name| name == "copyText")
+        && plan.module_named("copyText").is_none()
+        && exact_core_plan::any_command(plan, |name, argc| name == "copyText" && argc == 1)
+    {
+        "Some(exact_core_plan::admit_clipboard::<false>)"
+    } else {
+        "None"
+    }
+}
+
 /// Whether the compiled app needs the built-in clipboard writer and grants its use.
 pub fn clipboard_writer(
     plan: &exact_plan::Plan,

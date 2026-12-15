@@ -164,16 +164,17 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         host,
         AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
     );
-    let writer = native_clipboard && links.property_mask & CLIPBOARD_WRITER != 0;
-    let mut clipboard_writer = None;
+    let writer = links.property_mask & CLIPBOARD_WRITER != 0;
+    let mut required = None;
+    let mut admits_clipboard = |site| {
+        native_clipboard
+            && links
+                .clipboard
+                .is_some_and(|check| check(p, site, writer, &mut required))
+    };
     for row in &p.modules {
         catalog::module_features(p, row, &mut |prefix, value| {
-            if native_clipboard
-                && prefix == "modules.send"
-                && code::clipboard_module(p, row)
-                && (writer
-                    || !*clipboard_writer.get_or_insert_with(|| clipboard_writer_required(p)))
-            {
+            if prefix == "modules.send" && admits_clipboard(ClipboardSite::Module(row)) {
                 return;
             }
             let key = catalog::qualified(prefix, value);
@@ -202,10 +203,8 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if i.op == exact_plan::Opcode::Command {
                 let name = p.str(i.string.unwrap());
                 // Named actions without a native host entry point contribute no host commands.
-                let copy = native_clipboard && i.second == 1 && clipboard_command(p, name);
-                let dormant_copy = copy
-                    && !writer
-                    && !*clipboard_writer.get_or_insert_with(|| clipboard_writer_required(p));
+                let copy = i.second == 1 && admits_clipboard(ClipboardSite::Command(name));
+                let dormant_copy = copy && !writer;
                 let name = if copy && writer { "copyText" } else { name };
                 if !dormant_copy && (!controls() || name == support::ROOT_FONT_COMMAND) {
                     // The form naming an element to hear `opened` or `failed` needs a reply

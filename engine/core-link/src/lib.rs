@@ -120,6 +120,7 @@ const DYNAMIC_STYLES: StyleUnit = StyleUnit {
 /// session in a column.
 pub const DYNAMIC: Links = Links {
     product: None,
+    clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
     property_mask: exact_core_plan::PROPERTY_WORDS
         | exact_core_plan::LISTS
@@ -774,6 +775,7 @@ fn emit_for(
         "None"
     };
     let edges: Vec<_> = edges.into_iter().collect();
+    let clipboard = native::clipboard_admission_link(p);
     let mut property_mask = choices & DISPLAY_CHOICES;
     if clipboard_writer {
         property_mask |= exact_core_plan::CLIPBOARD_WRITER;
@@ -838,7 +840,7 @@ fn emit_for(
     }
     writeln!(
         out,
-        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"
+        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"
     )
     .unwrap();
     Ok((out, uses_data))

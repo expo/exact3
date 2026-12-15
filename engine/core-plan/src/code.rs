@@ -37,7 +37,7 @@ pub fn native_action_entries(
 }
 
 /// The native writer implements only the SDK's unit effect taking { text: string }.
-pub(crate) fn clipboard_module(plan: &exact_plan::Plan, row: &exact_plan::ModulesRow) -> bool {
+pub fn clipboard_module(plan: &exact_plan::Plan, row: &exact_plan::ModulesRow) -> bool {
     use exact_plan::TypeKind;
     if !row.send
         || row.live
@@ -62,14 +62,22 @@ pub(crate) fn clipboard_module(plan: &exact_plan::Plan, row: &exact_plan::Module
 
 /// Resolve the operation by its declaration, including an imported alias.
 pub fn clipboard_command(plan: &exact_plan::Plan, name: &str) -> bool {
+    clipboard_command_for::<true>(plan, name)
+}
+
+fn clipboard_command_for<const PACKAGES: bool>(plan: &exact_plan::Plan, name: &str) -> bool {
     match plan.module_named(name) {
-        Some(row) => clipboard_module(plan, row),
+        Some(row) => PACKAGES && clipboard_module(plan, row),
         None => name == "copyText",
     }
 }
 
 /// Whether a clipboard write can be committed by this product.
 pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
+    clipboard_required_for::<true>(plan)
+}
+
+fn clipboard_required_for<const PACKAGES: bool>(plan: &exact_plan::Plan) -> bool {
     if plan.modules.is_empty() && !plan.strings.iter().any(|s| s == "copyText") {
         return false;
     }
@@ -81,10 +89,30 @@ pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
             writes |= ins.op == Opcode::Command
                 && ins
                     .string
-                    .is_some_and(|id| clipboard_command(plan, plan.str(id)));
+                    .is_some_and(|id| clipboard_command_for::<PACKAGES>(plan, plan.str(id)));
         });
         writes
     })
+}
+
+pub enum ClipboardSite<'a> {
+    Module(&'a exact_plan::ModulesRow),
+    Command(&'a str),
+}
+
+/// An unused action can declare a write without granting the host a writer.
+pub fn admit_clipboard<const PACKAGES: bool>(
+    plan: &exact_plan::Plan,
+    site: ClipboardSite<'_>,
+    linked: bool,
+    required: &mut Option<bool>,
+) -> bool {
+    let recognized = match site {
+        ClipboardSite::Module(row) => PACKAGES && clipboard_module(plan, row),
+        ClipboardSite::Command(name) => clipboard_command_for::<PACKAGES>(plan, name),
+    };
+    recognized
+        && (linked || !*required.get_or_insert_with(|| clipboard_required_for::<PACKAGES>(plan)))
 }
 
 #[derive(Clone, Copy, Debug)]

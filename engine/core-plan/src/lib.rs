@@ -22,8 +22,8 @@ pub use catalog::IMAGE_NODES;
 pub use catalog::{AdmissionHost, CATALOGUE};
 pub mod baked;
 pub use code::{
-    clipboard_command, clipboard_writer_required, derive_evaluation_order, native_action_entries,
-    resource_evaluation_order,
+    admit_clipboard, clipboard_command, clipboard_module, clipboard_writer_required,
+    derive_evaluation_order, native_action_entries, resource_evaluation_order, ClipboardSite,
 };
 mod code;
 pub use code::{
@@ -118,6 +118,8 @@ use columns::rule_of;
 #[derive(Clone, Copy)]
 pub struct Links {
     pub product: Option<&'static Product>,
+    /// Present when the plan declares a native clipboard operation, including an unused action.
+    pub clipboard: Option<fn(&Plan, ClipboardSite<'_>, bool, &mut Option<bool>) -> bool>,
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
