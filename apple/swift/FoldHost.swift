@@ -16,12 +16,14 @@ final class FoldHost {
   private var installedInteraction: UIInteraction?
   private var lastRegions = ExactLayoutRegions()
   private(set) var lastFold = FoldHost.continuousFold()
+  private(set) var lastSize = CGSize.zero
   private var lastKeyboardHeight: Float = 0
   private var lastKeyboardGap: Float = 0
   private var lastPreferences: UInt32 = 0
   private var lastVerticalBarEdgeRaw: Int = 0
   private var hasCommittedSample = false
   private var displayedFold: ExactViewportFold?
+  private var displayedSize: CGSize?
   private var hinge = Hinge()
   private var retryPending = false
 
@@ -289,6 +291,7 @@ final class FoldHost {
       }
       lastRegions = regions
       lastFold = fold
+      lastSize = size
       lastKeyboardHeight = kb
       lastKeyboardGap = gap
       lastPreferences = sample.preferences
@@ -298,13 +301,20 @@ final class FoldHost {
     return result
   }
 
-  // Compare presented layouts so coalesced updates and repeated angle samples
-  // can't start a second animation. UIKit owns transitions between displays.
-  func present(_ fold: ExactViewportFold) -> Bool {
-    defer { displayedFold = fold }
-    guard let previous = displayedFold else { return false }
-    return previous.posture != fold.posture && previous.cols == fold.cols
-      && previous.rows == fold.rows && fold.segment_count > 1
+  // Compare presented layouts on the same display size so coalesced updates
+  // and repeated angle samples can't start a second animation, while display
+  // transitions (inner ↔ cover screen, rotation) stay owned by UIKit.
+  func present(_ fold: ExactViewportFold, size: CGSize) -> Bool {
+    defer {
+      displayedFold = fold
+      displayedSize = size
+    }
+    guard let previous = displayedFold, let prevSize = displayedSize else { return false }
+    guard abs(prevSize.width - size.width) < 1 && abs(prevSize.height - size.height) < 1 else {
+      return false
+    }
+    return previous.separating != fold.separating
+      || (previous.posture != fold.posture && (previous.segment_count > 1 || fold.segment_count > 1))
   }
 
   static func columnFrames(
@@ -340,7 +350,7 @@ final class FoldHost {
 func applyFoldLayout(
   _ view: SessionView, enabled: Bool, layout: () -> Void, paint: ((CALayer) -> Void) -> Void
 ) {
-  guard let host = FoldHost.attached(to: view), host.present(host.lastFold),
+  guard let host = FoldHost.attached(to: view), host.present(host.lastFold, size: host.lastSize),
     enabled, !UIAccessibility.isReduceMotionEnabled, #available(iOS 27.1, *)
   else { return layout() }
 
