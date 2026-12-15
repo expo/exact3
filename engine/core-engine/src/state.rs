@@ -33,6 +33,7 @@ pub struct ShareRequest<Id> {
 pub enum HostCommand<Id = u32, Target = u32> {
     SetScheme(u8),
     Focus(Id),
+    SelectText(Id),
     Blur,
     FocusWindow,
     HideWindow,

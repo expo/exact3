@@ -629,7 +629,7 @@ fn retired_exchange(world: &World) -> (Vec<u64>, Vec<u64>) {
     host.carrier.hold_tokens.store(true, SeqCst);
     host.sign_in("acct-a");
     let held = host.carrier.held_tokens();
-    host.press("sign-out");
+    host.press("cancel-sign-in");
     assert_eq!(host.carrier.held(), 0, "the exchange was left held");
     (held, host.carrier.cancels())
 }
@@ -873,7 +873,7 @@ fn a_retired_sign_in_stops_its_exchange_before_the_carrier_takes_it() {
     );
 
     // Retire the sign-in attempt before the worker calls carrier.send.
-    post(origin.engine().unwrap(), "sign-out", None);
+    post(origin.engine().unwrap(), "cancel-sign-in", None);
     origin.pump();
     pause.release();
 
@@ -1162,4 +1162,72 @@ fn sign_out_and_drop_cancel_stalled_token_refresh_immediately() {
             "refresh flight {id} must be cancelled on Drop (cancelled={cancelled2:?})"
         );
     }
+}
+
+#[test]
+fn notes_release_edits_survive_relaunch_in_the_right_account() {
+    use exact_plan::Value;
+    let world = World::new();
+    let mut host = signed_out_cold(&world);
+    host.sign_in("acct-a");
+    host.add("original");
+    let Some(Value::List(rows)) = host.engine().slot("notes") else {
+        panic!("no notes after add");
+    };
+    let Value::Record(fields) = &rows[0] else {
+        panic!("a note must be a record");
+    };
+    let open = format!("open-{}", fields[0].as_str().unwrap());
+    host.press(&open);
+    post(host.engine(), "title", Some("edited"));
+    host.settle();
+    host.press(&open);
+    assert_eq!(
+        host.engine().slot("title").unwrap().as_str(),
+        Some("edited")
+    );
+    // Observe the editor before the origin delivers the write result.
+    post(host.engine(), "save", None);
+    {
+        use exact_engine_api::{Answered, Engine as _, Question};
+        let mut visible = |id: &str| {
+            matches!(
+                host.engine().sync(Question::Find { test_id: id.into() }),
+                Ok(Answered::Node(Some(_)))
+            )
+        };
+        assert!(visible("saving"));
+        assert!(!visible("done"));
+        assert!(!visible("title"));
+        assert!(visible("sign-out"));
+    }
+    post(host.engine(), &open, None);
+    assert_eq!(
+        host.engine().slot("title").unwrap().as_str(),
+        Some("edited")
+    );
+    host.settle();
+    host.press("done");
+    assert_eq!(host.notes(), ["edited"]);
+    host.press(&open);
+    post(host.engine(), "title", Some("private draft"));
+    host.settle();
+    host.press("sign-out");
+    host.sign_in("acct-b");
+    assert!(host.notes().is_empty());
+    assert!(host.draft().is_empty());
+    host.add("different");
+    host.press("sign-out");
+    host.sign_in("acct-a");
+    assert_eq!(host.notes(), ["edited"]);
+    drop(host);
+    world.let_go();
+    world.stop_idp();
+    let mut offline = world.launch(Startup::Active);
+    assert_eq!(offline.notes(), ["edited"]);
+    offline.press(&open);
+    post(offline.engine(), "title", Some("offline edit"));
+    offline.settle();
+    offline.press("save");
+    assert_eq!(offline.notes(), ["offline edit"]);
 }

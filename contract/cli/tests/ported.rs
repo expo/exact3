@@ -211,7 +211,7 @@ fn an_account_app_in_the_corpus_is_opened_through_its_account_framing() {
     let corpus = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ported-account-corpus");
     let _ = std::fs::remove_dir_all(&corpus);
     copied(
-        &root().join("apps/notebook-auth"),
+        &root().join("apps/notes/release"),
         &corpus.join("notebook-auth"),
     );
     copied(&root().join("apps/hello"), &corpus.join("hello"));

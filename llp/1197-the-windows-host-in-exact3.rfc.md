@@ -3,6 +3,7 @@
 **Type:** RFC
 **Status:** Accepted for implementation, 2026-11-25
 **Systems:** M3 Windows host, `painted/`, `scene/`, `textflow/`, Windows delivery and verification lanes
+**Governs:** `host/windows/`
 **Related:** LLP 1197.000 (empirical evidence), LLP 1115, LLP 1115.004, LLP 1172, LLP 1172.001, LLP 1172.004, LLP 1172.006, LLP 1172.014, LLP 1172.015, LLP 1172.023, LLP 1172.023.000, LLP 1172.023.005, LLP 1172.023.006, LLP 1172.025, LLP 1177, LLP 1177.002, LLP 1177.008, LLP 1177.010, LLP 1183, LLP 1185.003, LLP 1185.004
 
 ## Summary

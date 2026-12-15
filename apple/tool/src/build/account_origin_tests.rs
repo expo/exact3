@@ -70,7 +70,7 @@ fn account_code(dir: &Path, select: Select) -> std::result::Result<Vec<String>, 
 
 #[test]
 fn hello_notes_and_notebook_carry_no_account_code() {
-    for app in ["hello", "notes", "notebook"] {
+    for app in ["hello", "notes", "notes/fixtures/local"] {
         let found = account_code(&root().join("apps").join(app), select).unwrap();
         assert!(found.is_empty(), "{app} carries {found:?}");
     }

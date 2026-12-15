@@ -575,19 +575,29 @@ class CleanMachine(unittest.TestCase):
         setup = clean_run(c, "setup --check", [c.o.release, c.root / "notes-v1", c.url, cache, "--",
                                                "setup", "--check", "--json"], c.env)
         report = json.loads(passed(setup))["result"]
+        assert report["scope"] == "host-prerequisites", report
         targets = report["targets"]
         assert targets["web"] == {"ready": True, "mode": "local-no-platform-sdk", "remedy": None}, targets
         android = targets["android"]
         assert android["ready"] is False and android["mode"] is None and "ANDROID_HOME" in (android["remedy"] or ""), (
             android)
         for name in APPS:
-            built = clean_run(c, f"{name}: build android", [c.o.release, c.root / f"{name}-v1", c.url, cache,
-                                                            "--", "build", "android", "--json"], c.env)
-            envelope = json.loads(built.stdout)
-            assert built.returncode != 0 and envelope["verdict"] != "pass", envelope
-            assert "ANDROID_HOME" in json.dumps(envelope["findings"]), envelope
-        print("android: setup reports no SDK; the `build android` host-matrix check refuses naming "
-              "ANDROID_HOME for notes and shop")
+            app = c.root / f"{name}-v1"
+            before = snapshot(app)
+            args = [c.o.release, app, c.url, cache, "--", "build", "android", "--json"]
+            play = [*args, "--release", "--profile", "play"]
+            planned = clean_run(c, f"{name}: plan Play release", [*play, "--plan"], c.env)
+            envelope = json.loads(passed(planned))
+            plan = envelope["result"]
+            assert plan["state"] == "blocked" and plan["format"] == "aab", plan
+            assert not envelope["artifacts"] and plan["symbol_archive"] is None, envelope
+            assert "ANDROID_HOME" in " ".join(plan["blockers"]), plan
+            for cmd in (args, play):
+                built = clean_run(c, f"{name}: build Android", cmd, c.env)
+                envelope = json.loads(built.stdout)
+                assert built.returncode != 0 and not envelope["artifacts"], envelope
+                assert [f["id"] for f in envelope["findings"]] == ["build.producer-unavailable"], envelope
+            assert snapshot(app) == before, f"{name}: build android wrote to the app"
         self.ios(c, report)
 
     def ios(self, c, report):
@@ -601,9 +611,10 @@ class CleanMachine(unittest.TestCase):
         for name in APPS:
             app = c.root / f"{name}-v1"
             before = snapshot(app)
-            args = [c.o.release, app, c.url, c.root / "cache", "--", "build", "ios", "--release", "--json"]
+            args = [c.o.release, app, c.url, c.root / "cache", "--", "build", "ios", "--release", "--profile", "app-store", "--json"]
             planned = clean_run(c, f"{name}: plan iOS release", [*args, "--plan"], c.env)
             plan = json.loads(passed(planned))["result"]
+            assert plan["state"] == "blocked" and plan["format"] == "ipa", plan
             assert (plan["target"], plan["release"], plan["stampable"]) == ("ios", True, False), plan
             assert any(reason["kind"] == "release_requires_catalogue_link" for reason in plan["native_reasons"]), plan
             built = clean_run(c, f"{name}: build iOS release", args, c.env)

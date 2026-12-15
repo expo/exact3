@@ -11,13 +11,14 @@ Compiles authored Rust game crates via the lazily fetched, signed managed Rust c
    exact check app.contract --json
    exact verify
    ```
-3. Build release game bundles for Web, iOS, and Android with E10 content-addressed asset packs:
+3. Build Web and inspect the two mobile plans.
+
    ```sh
    exact build web --release --profile direct
-   exact build ios --release --profile app-store
-   exact build android --release --profile play
+   exact build ios --release --profile app-store --plan --json
+   exact build android --release --profile play --plan --json
    ```
-4. Publish HUD/data/E10-asset OTA updates (compiled Rust simulation changes ship as store binaries under `LLP 1172.014` E2):
-   ```sh
-   exact push --profile app-store
-   ```
+
+The [store worker](store.md) excludes world renderers. A simulation change needs
+a new store binary. The [app guide](app.md) covers local checks for prepared
+content updates, including the compatibility of saved game data.

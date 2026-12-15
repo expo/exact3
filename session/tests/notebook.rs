@@ -1,4 +1,4 @@
-//! Notebook (`apps/notebook`) through the development session, on the store the session
+//! Notebook (`apps/notes/fixtures/local`) through the development session, on the store the session
 //! opens: two notes added are listed after the session is stopped without its close (its
 //! process killed once the screen says both are saved) and after an orderly close, in a
 //! session started again on the same data directory; a note opened from its row is saved
@@ -35,7 +35,7 @@ const ONE_KEY: &str = "    write added = notes.put(Note(id=\"one\", title=draft,
 const SAVE: &str = "    write saved = notes.put(Note(id=opened, title=title, updatedAt=(wall.epochAtZero + performanceNow())))\n";
 
 fn notebook() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notebook")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/fixtures/local")
 }
 
 /// A copy of the app at `<scratch>/app`, its add replaced by the seed's when `seeded`.

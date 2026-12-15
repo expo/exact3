@@ -92,6 +92,7 @@ impl Loader<'_, '_> {
 
     pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self.sources.manifest.is_none() {
+            let mut clipboard = false;
             if self
                 .root_given
                 .file_name()
@@ -101,6 +102,7 @@ impl Loader<'_, '_> {
                     crate::Manifest::read_with_source_in(self.app_root, self.cx.policy.as_mut())
                 {
                     self.link_locals(&manifest)?;
+                    clipboard = crate::preflight::lists_package(&manifest, "@exact/clipboard");
                 }
                 if let Some(module) = ts_file(&self.app_root.join("app")) {
                     self.load_data_packages(&module)?;
@@ -113,6 +115,9 @@ impl Loader<'_, '_> {
                 .map(|(tag, _)| tag)
                 .collect();
             self.load_view_packages(&tags)?;
+            if clipboard {
+                self.load_implicit_clipboard()?;
+            }
         }
         Ok(())
     }

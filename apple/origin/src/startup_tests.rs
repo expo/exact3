@@ -12,7 +12,7 @@ pub(crate) fn notebook_app() -> contract::CompiledCollection {
         return notebook("  order (id desc)\n");
     }
     let path = if cfg!(feature = "notebook-write-stamps") {
-        "../../apps/notebook/app.contract"
+        "../../apps/notes/fixtures/local/app.contract"
     } else {
         "../tool/tests/origin/default-order/app.contract"
     };
@@ -105,7 +105,7 @@ fn a_stale_registry_refuses_before_leasing_the_notebook_partition() {
 
 /// Notebook compiled from a copy whose order line is `order`, under the app's own id.
 fn notebook(order: &str) -> contract::CompiledCollection {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook");
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
     let copy = tempfile::tempdir().unwrap();
     std::fs::copy(app.join("app.json"), copy.path().join("app.json")).unwrap();
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
@@ -327,7 +327,7 @@ fn a_product_without_the_wake_refuses_a_timer_plan_before_the_lease() {
 /// is still the next launch's.
 #[test]
 fn an_unclassifying_request_link_refuses_a_credentialed_plan_before_leasing() {
-    let notebook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook");
+    let notebook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
     let source = std::fs::read_to_string(notebook.join("app.contract")).unwrap();
     let anchor = "component Notebook:\n  state draft = \"\"\n";
     assert_eq!(source.matches(anchor).count(), 1);
@@ -555,7 +555,7 @@ pub(crate) fn clock_fixture(source: &str) -> contract::CompiledCollection {
     let source_path = dir.path().join("app.contract");
     std::fs::write(&source_path, source).unwrap();
     std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook/app.json"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local/app.json"),
         dir.path().join("app.json"),
     )
     .unwrap();

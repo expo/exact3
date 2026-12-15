@@ -284,6 +284,7 @@ impl Links {
                         && ((matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && key == "command.share")
                             || ((appkit || uikit) && key == "command.scrollIntoView")
                             || (uikit && matches!(key, "command.scrollBy" | "command.openURL"))
+                            || (appkit && key == "command.selectText")
                             || (appkit && key.strip_prefix("command.").is_some_and(appkit_command))))
                     .then_some(Lower::Metadata)
                 })

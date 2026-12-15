@@ -105,10 +105,10 @@ fn refuse_publication(source: &Path, declaration: &Path, at: (usize, usize), exp
 
 #[test]
 fn notebook_admits_its_origin_envelope_for_apple_selection() {
-    let app = root().join("apps/notebook");
+    let app = root().join("apps/notes/fixtures/local");
     let source = app.join("app.contract");
     refuse_publication(&source, &source, (11, 1), STORE_LINK);
-    let error = build_app(OPTIONS, "notebook").unwrap_err();
+    let error = build_app_from(OPTIONS, "notebook", &source).unwrap_err();
     assert_eq!(error.class(), exact_diag::Class::Finding);
     refuse(error, &source, (11, 1), STORE_LINK);
     let contract::PortCompiled::Collection(compiled) =
@@ -498,7 +498,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         compared += 1;
     }
     assert_eq!(compared, orders.len());
-    let notebook = root().join("apps/notebook/app.contract");
+    let notebook = root().join("apps/notes/fixtures/local/app.contract");
     let compiled = contract::compile_path_collection_mapped(&notebook).unwrap();
     assert_eq!(
         OriginCollection::for_envelope(&compiled.envelope)?,
@@ -526,9 +526,10 @@ fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() 
     };
     let (_key, ascending) = ordered("seed-key", "  order (id)\n");
     let (_desc, descending) = ordered("seed-desc", "  order (id desc)\n");
-    let notebook =
-        contract::compile_path_collection_mapped(&root().join("apps/notebook/app.contract"))
-            .unwrap();
+    let notebook = contract::compile_path_collection_mapped(
+        &root().join("apps/notes/fixtures/local/app.contract"),
+    )
+    .unwrap();
     let expected = "collection \"notes\": regenerate its product links from the admitted plan; \
                     an Apple origin product carries the flat or the projected entries";
     // Seeds: a registry that always selects flat, and one that always selects projected.
@@ -562,7 +563,7 @@ fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() 
 #[test]
 fn a_timer_without_an_elapsed_read_selects_the_clocked_opener() -> Result<()> {
     use exact_engine_origin::{reads_elapsed_clock, ClockEntries};
-    let notebook = root().join("apps/notebook/app.contract");
+    let notebook = root().join("apps/notes/fixtures/local/app.contract");
     let source = fs::read_to_string(&notebook).unwrap();
     let (read, view) = (" + performanceNow()", "  view:\n");
     assert_eq!(source.matches(read).count(), 2);

@@ -59,7 +59,7 @@ All timings use `--release` binaries (`target/release/contract`, `target/release
 - `apps/caltrain/app.contract`: **690,645,419** instructions (ceiling `823,761,669`, PASS)
 - `apps/duo-lab/app.contract`: **1,089,296,889** instructions (ceiling `1,117,463,847`, PASS)
 
-*(Note on `apps/shop` vs `web/tests/omitted-release/apps%2Fshop.json`: the archive recorded `569 KB` per page on 2026-12-06 before commit `0180ad49a7` (`LLP 1223`) rewrote `apps/shop/product.contract:102` with `let active = valueOf(selected, o.name) == v`, which triggered `expr::finite`'s uncached derive expansion across 9 style bindings and inflated `index.html` from `569 KB` to `1,039 KB`. `web/tests/omitted.rs` currently fails early on `apps/notebook-auth` missing from `UNPUBLISHED` before reaching the byte comparison.)*
+*(Note on `apps/shop` vs `web/tests/omitted-release/apps%2Fshop.json`: the archive recorded `569 KB` per page on 2026-12-06 before commit `0180ad49a7` (`LLP 1223`) rewrote `apps/shop/product.contract:102` with `let active = valueOf(selected, o.name) == v`, which triggered `expr::finite`'s uncached derive expansion across 9 style bindings and inflated `index.html` from `569 KB` to `1,039 KB`. `web/tests/omitted.rs` currently fails early on `apps/notes/release` missing from `UNPUBLISHED` before reaching the byte comparison.)*
 
 ### 1.2 Scaling Curves Across Realistic & Stress Topologies
 

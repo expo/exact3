@@ -628,6 +628,19 @@ impl Loader<'_, '_> {
         calls
     }
 
+    // Match admission's reachable, unshadowed copyText calls before allocating plan names.
+    pub(super) fn load_implicit_clipboard(&mut self) -> Result<(), Vec<CompileError>> {
+        let imports = (self.units.len() > 1)
+            .then(|| self.import_scopes())
+            .transpose()?;
+        let (roots, reached) = self.reached(imports.as_ref(), true, &[]);
+        let (_, writes) = self.operations(imports.as_ref(), &roots, &reached, true);
+        if writes {
+            self.load_clipboard_writer()?;
+        }
+        Ok(())
+    }
+
     /// The built-in command uses the SDK writer even without a named Contract import.
     fn load_clipboard_writer(&mut self) -> Result<usize, Vec<CompileError>> {
         let name = "@exact/clipboard";

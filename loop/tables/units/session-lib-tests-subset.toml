@@ -14,6 +14,6 @@ gate = false
 
 package = "exact-session"
 
-paths = ["session", "cli", "engine", "apps/notes", "apps/forma-starter/app.contract", "apps/forma-starter/app.forma", "apps/forma-starter/app.json", "apps/notebook", "apps/caltrain", "apps/web-fixture/feed", "tools/browser/launch.mjs"]
+paths = ["session", "cli", "engine", "apps/notes", "apps/forma-starter/app.contract", "apps/forma-starter/app.forma", "apps/forma-starter/app.json", "apps/notes/fixtures/local", "apps/caltrain", "apps/web-fixture/feed", "tools/browser/launch.mjs"]
 
 reason = "The engine slice, record seeds, host isolation, named-host Notes walk and engine state waits block. The longer feed and Notes CLI seeds and real-browser waits run hourly. Prepared binaries are immutable per harness; one schema listing serves every envelope check."

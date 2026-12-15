@@ -614,6 +614,16 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         serde_json::json!(["exact", "setup", "--check", "--json"])
     );
 
+    std::fs::write(
+        scratch.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Hi\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        scratch.path().join("app.json"),
+        r#"{"name":"Test","app":{"id":"com.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
     let platform = sdk.join("platforms/android-36");
     std::fs::create_dir_all(&platform).unwrap();
     std::fs::write(platform.join("android.jar"), []).unwrap();

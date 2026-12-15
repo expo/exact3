@@ -244,3 +244,137 @@ fn release_plan_derives_metadata_without_opening_a_development_pack() {
         .unwrap()
         .contains("CFBundleShortVersionString"));
 }
+
+fn mobile(app: &Path, args: &str, sdk: bool) -> serde_json::Value {
+    let mut command = Command::new(exact_bin());
+    command
+        .current_dir(app)
+        .env("HOME", app)
+        .env("PATH", "")
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .env("EXACT_TOOLCHAIN_ORIGIN", "http://127.0.0.1:1")
+        .env_remove("EXACT_REMOTE_IOS_HOST")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env_remove("ANDROID_HOME")
+        .args(args.split_whitespace());
+    if sdk {
+        command.env("ANDROID_HOME", app);
+    }
+    let plain = command.output().unwrap();
+    let out = command.arg("--json").output().unwrap();
+    assert_eq!(plain.status.code(), out.status.code());
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        out.status.code().unwrap(),
+        env["exit_code"],
+        "{args}: {env}"
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&plain.stdout),
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    assert!(!text.contains("exact-symbols-"), "{text}");
+    if env["result"]["state"] == "blocked" {
+        assert!(text.contains("blocked"), "{text}");
+    }
+    assert_eq!(env["artifacts"], serde_json::json!([]), "{args}: {env}");
+    assert!(!app.join(".exact").exists());
+    assert!(!app.join("output").exists());
+    env
+}
+
+#[test]
+fn mobile_plans_admit_the_source_without_running_a_builder() {
+    let dir = TempDir::new().unwrap();
+    let app = dir.path();
+    make_app(app);
+    for (host, profile, format) in [
+        ("ios", "app-store", "ipa"),
+        ("android", "play", "aab"),
+        ("android", "direct", "apk"),
+    ] {
+        let cmd = format!("build {host} --release --profile {profile} --plan --out output");
+        let env = mobile(app, &cmd, false);
+        assert_eq!(env["verdict"], "pass", "{cmd}: {env}");
+        let r = &env["result"];
+        assert_eq!(r["state"], "blocked");
+        assert_eq!(r["format"], format);
+        assert_eq!(r["distributable"], false);
+        assert!(r["blockers"].as_array().unwrap().len() >= 1);
+        assert!(r["symbol_archive"].is_null());
+    }
+    for args in [
+        "ios --release --profile play",
+        "android --release --profile app-store",
+        "ios --profile app-store",
+        "android --profile play",
+        "ios --release --sdk simulator",
+        "android --release --sdk device",
+        "android --release --profile typo",
+    ] {
+        let env = mobile(app, &format!("build {args} --plan"), true);
+        assert_ne!(env["verdict"], "pass", "{args}");
+        assert_ne!(env["exit_code"], 4);
+    }
+    fs::write(
+        app.join("app.contract"),
+        "component Bad:\n  view:\n    text missingName\n",
+    )
+    .unwrap();
+    for host in ["ios", "android"] {
+        let check = mobile(app, &format!("check {host} app.contract"), false);
+        assert_ne!(check["verdict"], "pass");
+        for mode in ["--release --plan", "--release"] {
+            let env = mobile(app, &format!("build {host} {mode}"), false);
+            assert_eq!(env["findings"], check["findings"]);
+        }
+    }
+}
+
+#[test]
+fn mobile_refuses_missing_producers_and_empty_pushes() {
+    let dir = TempDir::new().unwrap();
+    make_app(dir.path());
+    for args in [
+        "build android",
+        "build android --release",
+        "build android --release --profile play --out output",
+        "build ios --release --profile app-store --out output",
+        "push",
+        "push --profile app-store",
+        "push --stage",
+        "push --candidate app.json",
+        "push --check --candidate app.json",
+        "push --check --recovery app.json",
+    ] {
+        let env = mobile(dir.path(), args, true);
+        assert_ne!(env["verdict"], "pass", "{args}: {env}");
+        assert_ne!(env["exit_code"], 4);
+        assert!(env["result"].is_null());
+    }
+}
+
+#[test]
+fn store_input_needs_an_independent_approval_and_matching_profile() {
+    let dir = TempDir::new().unwrap();
+    make_app(dir.path());
+    for args in [
+        "android --release --profile play --store-input prepared",
+        "android --release --profile play --expect abc",
+        "ios --release --profile app-store --store-input prepared --expect abc --unsigned",
+        "web --store-input prepared --expect abc",
+        "android --release --profile direct --store-input prepared --expect abc",
+    ] {
+        let env = mobile(dir.path(), &format!("build {args} --plan"), false);
+        assert_ne!(env["verdict"], "pass", "{args}: {env}");
+        assert_ne!(env["exit_code"], 4);
+        assert!(
+            env["findings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--store-input"),
+            "{env}"
+        );
+    }
+}

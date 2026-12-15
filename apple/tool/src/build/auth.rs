@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn an_app_that_does_not_sign_in_carries_no_sign_in_code() {
-        for app in ["hello", "notes", "notebook"] {
+        for app in ["hello", "notes", "notes/fixtures/local"] {
             let found = sign_in_code(&root().join("apps").join(app), prepare);
             assert!(found.is_empty(), "{app} carries {found:?}");
         }

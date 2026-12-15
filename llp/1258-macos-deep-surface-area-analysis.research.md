@@ -35,7 +35,7 @@ Six waves of real macOS application dogfooding retired localized host and engine
 
 ## 1. Sub-RFC Program & Keep-or-Withdraw Bars
 
-All consumers named in the sub-RFCs are in-tree apps under `apps/` (`apps/hello`, `apps/plant-life`, `apps/vector-swarm`, `apps/chronobounce`, `apps/shop`, `apps/notebook`, `apps/caltrain`, `apps/apple-fields`, `apps/apple-appearance`, `apps/apple-vectors`, `apps/apple-alerts`, `apps/apple-navigation`) plus in-tree test suites under `host/macos/tests/`, `engine/`, `scene/`, `gpu/`, `apple/world/`, and `cli/tests/` (`rules/RULES.md` §Scope, `W1`).
+All consumers named in the sub-RFCs are in-tree apps under `apps/` (`apps/hello`, `apps/plant-life`, `apps/vector-swarm`, `apps/chronobounce`, `apps/shop`, `apps/notes/fixtures/local`, `apps/caltrain`, `apps/apple-fields`, `apps/apple-appearance`, `apps/apple-vectors`, `apps/apple-alerts`, `apps/apple-navigation`) plus in-tree test suites under `host/macos/tests/`, `engine/`, `scene/`, `gpu/`, `apple/world/`, and `cli/tests/` (`rules/RULES.md` §Scope, `W1`).
 
 | Sub-RFC | Scope | Sequencing & Cross-Platform Bar | Keep-or-Withdraw Bar |
 |---|---|---|---|

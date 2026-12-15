@@ -72,8 +72,10 @@ fn account_framing_has_constant_work() {
             assert_account_bound(&account_work(controls, order, |_| 0), controls);
         }
     }
-    let (plan, envelope) =
-        super::compile_account_work(include_str!("../../apps/notebook/app.contract"), 0);
+    let (plan, envelope) = super::compile_account_work(
+        include_str!("../../apps/notes/fixtures/local/app.contract"),
+        0,
+    );
     assert_eq!(envelope[4..12], ORIGIN_ORDER_DIGEST.to_le_bytes());
     assert!(
         CollectionPlan::decode_account(&envelope, Admission::Open, CollectionPlan::decode).is_err()

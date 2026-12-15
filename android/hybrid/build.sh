@@ -16,6 +16,7 @@ fi
 app_dir=$(CDPATH= cd -- "$1" && pwd)
 shift
 out_apk=""
+play_input=""
 pkg=""
 app_name=""
 profile="web"
@@ -28,6 +29,7 @@ origin_set="0"
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --play-input) play_input="$2"; shift 2 ;;
         --out) out_apk="$2"; shift 2 ;;
         --pkg) pkg="$2"; shift 2 ;;
         --name) app_name="$2"; shift 2 ;;
@@ -85,6 +87,12 @@ cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-de
 
 world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
 world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+if [ -n "$play_input" ]; then
+    if [ "$profile:$use_core:$allow_cleartext:$origin_set:$world_game" != "release:1:0:0:" ]; then
+        echo "Play needs a core release without a local origin or world renderer" >&2
+        exit 2
+    fi
+fi
 
 run_locked_cdylib_build() {
     python3 - "$@" <<'PYEOF'
@@ -414,6 +422,9 @@ if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     jni_map_tmp=$(mktemp "$root/target/android/.jni-map.XXXXXX")
     cp "$stage/jni.map" "$jni_map_tmp"
     mv "$jni_map_tmp" "$jni_map_file"
+fi
+if [ -n "$play_input" ]; then
+    rustflags="$rustflags -C link-arg=-Wl,--build-id=sha1"
 fi
 rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
 # Admit every plan at build time (P13), including the generic engine.
@@ -930,6 +941,9 @@ else
         if [ "$has_hrefs" = "1" ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
         fi
+        if [ -n "$play_input" ]; then
+            set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"
+        fi
         set -- "$@" --output "$stage/dex" "$stage/app-classes.jar"
         if [ "$has_app_modules_jar" = "1" ]; then
             set -- "$@" "$stage/app-modules.jar"
@@ -1008,6 +1022,17 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(full, dest)
 PYEOF
+fi
+
+# A Play worker needs the original module inputs. Stop before APK linking and signing.
+if [ -n "$play_input" ]; then
+    mkdir "$play_input"
+    cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"
+    cp "$stage/AndroidManifest.xml" "$play_input/"
+    if [ -f "$nv_stage/src/resources.zip" ]; then
+        cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
+    fi
+    exit 0
 fi
 
 # Reuse the IDs compiled into the selected libraries' R classes.

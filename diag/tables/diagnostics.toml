@@ -36,7 +36,8 @@
 # 59: A build prerequisite missing on the developer host is an environment refusal.
 # 60: An offline push check cannot report a successful OTA publication (LLP 1209.002 D2).
 # 61: Report an incompatible OTA candidate as a release finding.
-ids = 61
+# Mobile producer and signed update refusals (LLP 1209.002.000).
+ids = 63
 
 [[diagnostic]]
 id = "cli.missing-verb"
@@ -801,4 +802,24 @@ title = "The candidate fails OTA persisted-state compatibility"
 rule = """
 The recovery generation must be able to read the candidate's state.
 The finding identifies the incompatible surface (LLP 1209.000 D3).
+"""
+
+[[diagnostic]]
+id = "build.producer-unavailable"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "No package producer is installed"
+rule = """
+A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites (LLP 1209.002.000 D2).
+"""
+
+[[diagnostic]]
+id = "push.update-refused"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "The update comparison could not complete"
+rule = """
+Check the proposed manifest against a signed predecessor and a supplied bootstrap. Stage the same comparison with the signed candidate in a fresh directory (LLP 1209.002.000 D3).
 """

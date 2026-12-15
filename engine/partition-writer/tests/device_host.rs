@@ -5,7 +5,7 @@
 //! `Collecting` on the envelope through `Collecting::new` (no source map, no compiler), and
 //! pumps. Commit 0 shows the screen with an empty window and releases the collection's
 //! open; a row added through the screen is in the window in place and after both relaunch.
-//! Notebook (`apps/notebook`), baked the same way, lists the rows a test host seeded through
+//! Notebook (`apps/notes/fixtures/local`), baked the same way, lists the rows a test host seeded through
 //! the writer before any engine ran.
 //! The seeds: a relaunch over another directory, whose window is empty, an engine opened on
 //! the envelope's plan alone, refused by name, and Notebook launched over another directory
@@ -418,7 +418,7 @@ fn seeded_with_stamps(envelope: &[u8], path: &Path, rows: &[(&str, &str, f64)]) 
 /// Rows a test host seeded over `path`, then Notebook launched on a device over `again`:
 /// the texts its list shows, or why its collection did not open.
 fn notebook_over_seeded_rows(path: &Path, again: &Path) -> Result<Vec<String>, String> {
-    let envelope = ported("apps/notebook");
+    let envelope = ported("apps/notes/fixtures/local");
     seeded(&envelope, path, &[("a", "seeded one"), ("b", "seeded two")]);
     let mut host = Host::launch(&envelope, again, on_envelope, draws(0))?;
     host.engine.open("/").map_err(|e| format!("{e:?}"))?;
@@ -458,7 +458,7 @@ fn clocked_notebook() -> Vec<u8> {
 
 fn notebook_with(edit: impl FnOnce(String) -> String) -> Vec<u8> {
     let copy = tempfile::tempdir().unwrap();
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook");
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
     std::fs::copy(app.join("app.json"), copy.path().join("app.json")).unwrap();
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
     assert_eq!(source.matches("  epochAtZero: number,\n").count(), 1);
@@ -561,7 +561,7 @@ fn a_cold_open_without_the_partition_stamp_floor_leaves_the_edit_last() {
 
 fn backward_reopen(stamped: bool) -> bool {
     let (_root, path) = directory();
-    let envelope = ported("apps/notebook");
+    let envelope = ported("apps/notes/fixtures/local");
     let mut host = Host::launch(&envelope, &path, on_envelope, draws(0)).unwrap();
     open_at(&mut host, 10_000_000.);
     for title in ["first", "second"] {
@@ -615,7 +615,7 @@ fn backward_reopen(stamped: bool) -> bool {
 #[test]
 fn a_maximum_stamp_refuses_save_by_name_and_keeps_the_head() {
     let (_root, path) = directory();
-    let envelope = ported("apps/notebook");
+    let envelope = ported("apps/notes/fixtures/local");
     seeded_with_stamps(&envelope, &path, &[("at-max", "original", f64::MAX)]);
     let mut host = Host::launch(&envelope, &path, on_envelope, draws(0)).unwrap();
     open_at(&mut host, 10_000_000.);
@@ -670,7 +670,7 @@ fn a_maximum_stamp_refuses_save_by_name_and_keeps_the_head() {
 #[cfg(debug_assertions)]
 #[test]
 fn one_admitted_write_stamp_reads_only_the_ordered_prefix() {
-    let envelope = ported("apps/notebook");
+    let envelope = ported("apps/notes/fixtures/local");
     for count in [1, 8] {
         let (_root, path) = directory();
         let keys: Vec<_> = (0..count).map(|index| format!("seed-{index}")).collect();

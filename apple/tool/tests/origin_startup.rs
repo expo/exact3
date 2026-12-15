@@ -121,7 +121,7 @@ fn a_matching_first_row_id_with_the_wrong_label_is_refused() {
 /// The notebook fixture's list height and row height, in points, as its declaration states
 /// them.
 fn notebook_geometry() -> (usize, usize) {
-    let contract = include_str!("../../../apps/notebook/app.contract");
+    let contract = include_str!("../../../apps/notes/fixtures/local/app.contract");
     let number = |after: &str| -> usize {
         let at = contract.find(after).expect(after) + after.len();
         let digits = contract[at..].split(|c: char| !c.is_ascii_digit()).next();

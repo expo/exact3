@@ -37,9 +37,9 @@ A web action can keep `copyText(value)` when `app.json` declares the `clipboard.
 
 ### Offline data on the web
 
-Run `exact check web app.contract --json` in the app directory before porting a collection. The unqualified check accepts both Notebook declarations. Host admission depends on where the rows live.
+Run `exact check web app.contract --json` in the app directory before porting a collection. The unqualified check accepts both Notes declarations. Host admission depends on where the rows live.
 
-| Target | [Notebook](../apps/notebook/app.contract) (local rows) | [Notebook Auth](../apps/notebook-auth/app.contract) (account rows) |
+| Target | [Local fixture](../apps/notes/fixtures/local/app.contract) (local rows) | [Notes release](../apps/notes/release/app.contract) (account rows) |
 | --- | --- | --- |
 | Static web | Refused | Refused |
 | Android | Refused | Refused |
@@ -54,11 +54,11 @@ For an offline web editor with thousands of records, store rows in IndexedDB fro
 
 Open a database with a stable app-specific name and create an object store with `keyPath: "id"` during its version upgrade. Read an entry with `get(id)`. Save an insert or edit with `put(record)` in a `readwrite` transaction, keeping the same ID on edits. Report success when the transaction completes, surface open or transaction failures to the editor, and close the database when the view is destroyed. The same browser profile and serving origin can reopen those rows after publication. The view owns schema upgrades. If it syncs edits, store each pending edit with its retry ID and reuse that ID on retry. Local writes work offline once the page has loaded. An offline launch also needs a cached page and assets.
 
-#### Notebook web implementation tracker
+#### Signed-out Notes on the web
 
-**Blocked on web support for one local collection.** The first milestone is to run [Notebook](../apps/notebook/app.contract) unchanged while signed out. The storage backend is still open. Account storage, multiple collections and aggregate queries are separate work.
+**Blocked on web support for one local collection.** The first milestone is to run [the local Notes fixture](../apps/notes/fixtures/local/app.contract) unchanged while signed out. The storage backend is still open. Account storage, multiple collections and aggregate queries are separate work.
 
-In a clean copy of `apps/notebook`, run both commands with a fresh output path.
+In a clean copy of `apps/notes/fixtures/local`, run both commands with a fresh output path.
 
 ```sh
 exact check web app.contract --json

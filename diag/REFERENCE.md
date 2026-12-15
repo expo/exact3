@@ -2199,9 +2199,57 @@ Failing input:
 
 Its record:
   error[push.evolution-refused] finding: The candidate fails OTA persisted-state compatibility
-    The candidate failed the persisted-state compatibility check: RequiresStagedRecovery { surface: "byte_store", recovery_max_reader: 1, candidate_written: 2 }
+    The candidate failed the compatibility check: RequiresStagedRecovery { surface: "byte_store", recovery_max_reader: 1, candidate_written: 2 }
     fix       Show OTA check options: exact help push [a step to complete]
     doc       diag/REFERENCE.md#push.evolution-refused
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="build.producer-unavailable"></a>
+## `build.producer-unavailable`
+
+No package producer is installed. finding, error; emitted by cli.
+
+```text
+A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites (LLP 1209.002.000 D2).
+
+Failing input:
+  --- app.contract
+  component Hello:
+    view:
+      text "Hello"
+  --- app.json
+  {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
+  $ exact build android --release --profile play
+
+Its record:
+  error[build.producer-unavailable] finding: No package producer is installed
+    Supply a Play module with --store-input and --expect. Use --plan to check ANDROID_HOME and other prerequisites.
+    lost      No package or symbol archive was produced.
+    fix       Inspect the build plan: exact build android --plan --json --release --profile play [a step to complete]
+    doc       diag/REFERENCE.md#build.producer-unavailable
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="push.update-refused"></a>
+## `push.update-refused`
+
+The update comparison could not complete. finding, error; emitted by cli.
+
+```text
+Check the proposed manifest against a signed predecessor and a supplied bootstrap. Stage the same comparison with the signed candidate in a fresh directory (LLP 1209.002.000 D3).
+
+Failing input:
+  $ exact push --stage
+
+Its record:
+  error[push.update-refused] finding: The update comparison could not complete
+    Supply --bootstrap, --recovery and --candidate for --check or --stage.
+    lost      No update was staged or published.
+    fix       Inspect the check and stage inputs: exact help push [a step to complete]
+    doc       diag/REFERENCE.md#push.update-refused
 
 It has no machine-applicable fix: its fixes are steps to complete.
 ```

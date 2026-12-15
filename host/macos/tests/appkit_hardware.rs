@@ -786,12 +786,12 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     let out_root = ws.join("target/macos-slice23-qual");
     fs::create_dir_all(&out_root).unwrap();
 
-    // 1. Local-first Origin app (`apps/notebook`) persisting across process restarts (`Slice 2`).
+    // 1. Local-first Origin app (`apps/notes/fixtures/local`) persisting across process restarts (`Slice 2`).
     let notebook = build_app(
-        &ws.join("apps/notebook"),
+        &ws.join("apps/notes/fixtures/local"),
         &release_in(out_root.join("notebook")),
     )
-    .expect("build release apps/notebook Origin app");
+    .expect("build release apps/notes/fixtures/local Origin app");
     assert!(
         notebook
             .bundle
@@ -826,18 +826,21 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
         if Instant::now() > nb_deadline {
             let _ = nb_child.kill();
             let _ = nb_child.wait();
-            panic!("timed out waiting for apps/notebook");
+            panic!("timed out waiting for apps/notes/fixtures/local");
         }
         std::thread::sleep(Duration::from_millis(25));
     };
-    assert!(nb_status.success(), "apps/notebook exited with {nb_status}");
+    assert!(
+        nb_status.success(),
+        "apps/notes/fixtures/local exited with {nb_status}"
+    );
     let nb_probe: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&nb_probe_path).unwrap()).unwrap();
     assert_eq!(nb_probe["tracking_areas"].as_u64(), Some(1));
     assert_eq!(nb_probe["key_loop_rebuilds"].as_u64(), Some(0));
     assert!(
         origin_dir.is_dir(),
-        "apps/notebook must initialize its local Origin store directory"
+        "apps/notes/fixtures/local must initialize its local Origin store directory"
     );
 
     // 2. Interactive CLI `ControlServer` AF_UNIX session (`ping` -> `show` -> `press` -> `close`).
@@ -943,7 +946,7 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
 
     eprintln!(
         "\n=== LLP 1252 Slices 2 & 3 macOS Hardware Measurements ===\n\
-         apps/notebook  : exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}\n\
+         apps/notes/fixtures/local  : exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}\n\
          ControlServer  : AF_UNIX ping+show+close OK (views={})\n\
          apps/plant-life: exec={} B, Metal world mounted, views={}, tracking_areas={}\n\
          Release .dmg   : {} ({} B, dSYM={})\n",

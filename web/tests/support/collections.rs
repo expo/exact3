@@ -3,8 +3,8 @@ use std::path::Path;
 // Until the web target carries the collection port, each of these sources must
 // refuse for that reason, and no other source may refuse for it.
 const UNPUBLISHED: &[&str] = &[
-    "apps/notebook/app.contract",
-    "apps/notebook-auth/app.contract",
+    "apps/notes/fixtures/local/app.contract",
+    "apps/notes/release/app.contract",
     "contract/corpus/origin-collection-set.contract",
     "contract/corpus/origin-collection.contract",
 ];

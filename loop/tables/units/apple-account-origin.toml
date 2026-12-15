@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-apple-account-origin"
 
-paths = ["apple/auth", "apple/tool/src/build/account_origin.rs", "auth/door", "auth/oauth", "auth/test-idp", "contract/tests/fixtures/account", "secrets"]
+paths = ["apple/auth", "apple/tool/src/build/account_origin.rs", "auth/door", "auth/oauth", "auth/test-idp", "apps/notes/release", "secrets"]
 
 reason = "The Apple account origin's bridge over the account door, the Keychain store and the loopback provider: a cold signed-in launch shows the account's notes in its first presented frame with no request handed to the carrier, with its profile fetch failing offline, and with its expired token's refresh held, a 401 refreshes once, a cold open calls the Keychain off the pumping thread only, before first unlock too, a sign-out while the origin starts sends nothing under the retired login, an unlock heard while the door opens is kept, a retired sign-in's token exchange is cancelled by its id, each account keeps its own partition, a launch before first unlock follows protected data, a prewarm reads nothing, the door opens without waiting for another handle's lease, a request in flight asks for no pump of its own, a stale view is refused and a no-op pump wakes no one; a late wake reaches a live host, headers cross as encoded pairs, and the start runs off the pumping thread; with their seeds, run in the blocking tier. The Swift host's swiftc harness and the Simulator link run hourly."

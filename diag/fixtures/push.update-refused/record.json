@@ -1,0 +1,28 @@
+{
+  "id": "push.update-refused",
+  "class": "finding",
+  "severity": "error",
+  "message": "Supply --bootstrap, --recovery and --candidate for --check or --stage.",
+  "range": null,
+  "lost": "No update was staged or published.",
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Inspect the check and stage inputs",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "help",
+          "push"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#push.update-refused",
+  "consequences": []
+}

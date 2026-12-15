@@ -64,10 +64,15 @@ component App:
   action typed(keyName: string):
     if keyName == "/":
       focus("subject")
+      selectText("subject")
+    elif keyName == "m":
+      selectText("note")
     else:
       events = events + keyName
   action search:
     focus("subject")
+  action selectSubject:
+    selectText("subject")
   action leave:
     blur()
   view:
@@ -86,8 +91,8 @@ component App:
             button press=leave testId="inner" outline-style="none" width=80 height=30:
               text "Inside"
             input(testId="query", caret-color="auto", value=query, change=editQuery, readonly=(step == 9), aria-label="Find", width=100, height=30)
-        button press=leave testId="size" width=80 height=(step == 5 ? 0 : 30):
-          text "Size"
+        button press=selectSubject testId="size" width=80 height=(step == 5 ? 0 : 30):
+          text "Select"
         text(`Step ${step}`, testId="current")
       input(
         id="subject", text-align=(preview == "" ? "right" : "center"), caret-color="#ed1818", outline="none", appearance="none", font-size=13, font-family="ui-serif", font-style="italic", placeholder="Subject",
@@ -99,7 +104,7 @@ component App:
         ::placeholder:
           color="light-dark(#cc222299, #33df76bf)"
       textarea(
-        value=note, text-align=(note == "" ? "center" : "right"), tabindex=(step == 6 ? -1 : 0), caret-color="light-dark(#187c35, #bbffaa)", outline="none", appearance="none", placeholder="Write a message",
+        id="note", value=note, text-align=(note == "" ? "center" : "right"), tabindex=(step == 6 ? -1 : 0), caret-color="light-dark(#187c35, #bbffaa)", outline="none", appearance="none", placeholder="Write a message",
         font-variant-numeric="tabular-nums", font-size=14,
         box-sizing="border-box", background-color="transparent", border-width=0,
         border-bottom-width=(step == 7 ? 0 : 1), border-bottom-style="solid", border-bottom-color="#ff0000",

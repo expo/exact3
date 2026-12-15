@@ -267,7 +267,7 @@ fn contains(bytes: &[u8], part: &[u8]) -> bool {
 fn check_origin(product: &Product) -> Result<()> {
     check_origin_of(
         product,
-        &root().join("apps/notebook/app.contract"),
+        &root().join("apps/notes/fixtures/local/app.contract"),
         "exact_origin_view_open_clocked",
     )
 }
@@ -571,7 +571,8 @@ fn a_development_origin_constructor_in_the_live_map_is_refused() -> Result<()> {
 fn a_product_with_a_live_shown_back_guards_constructor_is_refused() -> Result<()> {
     let ordinary_root = "_exact_clock_shown_create_styled_inputs_back_guards";
     let seed = SeedDirectory::new("second-root")?;
-    let double = build_seed("notebook", true, &seed.0, &|args| {
+    let local = root().join("apps/notes/fixtures/local/app.contract");
+    let double = build_seed_of("notebook", &local, true, &seed.0, &|args| {
         args.extend(strings(&["-Xlinker", "-u", "-Xlinker", ordinary_root]));
         Ok(())
     })?;
@@ -717,7 +718,7 @@ fn default_notebook() -> PathBuf {
 fn only_a_declared_order_links_the_projected_fold() -> Result<()> {
     let seed = SeedDirectory::new("orders")?;
     let default = default_notebook();
-    let notebook = root().join("apps/notebook/app.contract");
+    let notebook = root().join("apps/notes/fixtures/local/app.contract");
     let generic = seed.0.join("elapsed");
     fs::create_dir(&generic).map_err(|e| e.to_string())?;
     fs::copy(default.with_file_name("app.json"), generic.join("app.json"))

@@ -55,9 +55,9 @@ Verbs:
   dev              Serve the app locally with live reload and interactive platform launch keys.
   fmt              Format a Contract source file without changing literal spelling.
   check            Check Contract files and host admission or emit editor grammars.
-  setup            Check host triple and Web, iOS, and Android build readiness.
-  build            Build a target app or stamp an iOS development host.
-  push             Check OTA policy locally. Publishing is unavailable.
+  setup            Check host prerequisites.
+  build            Build Web or Mac, stamp iOS, or export mobile packages.
+  push             Check or stage one mobile update locally.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
@@ -4265,12 +4265,11 @@ Its result, when it passes:
 ## `setup`
 
 ```text
-exact setup: Check host triple and Web, iOS, and Android build readiness.
+exact setup: Check host prerequisites.
 
 Usage: exact setup [--check]
 
-Checks the current developer host against the LLP 1209.002 D1 host-by-target
-matrix (Web without SDK, local Android SDK, local Xcode or remote iOS host).
+Checks SDK and host availability. Signing is unprobed.
 
 Hosts: none; it takes no host.
 Target: none.
@@ -4295,6 +4294,11 @@ Its result, when it passes:
     "host": {
       "type": "string"
     },
+    "scope": {
+      "enum": [
+        "host-prerequisites"
+      ]
+    },
     "targets": {
       "type": "object"
     }
@@ -4302,7 +4306,8 @@ Its result, when it passes:
   "required": [
     "host",
     "check_only",
-    "targets"
+    "targets",
+    "scope"
   ],
   "type": "object"
 }
@@ -4311,19 +4316,19 @@ Its result, when it passes:
 ## `build`
 
 ```text
-exact build: Build a target app or stamp an iOS development host.
+exact build: Build Web or Mac, stamp iOS, or export mobile packages.
 
-Usage: exact build [host] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
-Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile.
-On iOS, `--plan` classifies stampability and native blockers in-process with
-zero download; development-flavor stampable apps stamp onto `ios-dev-host` or
-`ios-sim-host` (`--unsigned` on Linux/macOS, `codesign` on macOS); `--release`
-builds route to per-app dead-stripped catalogue linking (LLP 1242 D3/D4).
+Use --release with play or app-store, --store-input, --expect and a fresh
+--out. --plan checks inputs offline without signing. A blocked plan exits zero.
+Use ios-dev-host or ios-sim-host for development.
 
 Hosts: web, ios, android, macos, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
+  --store-input <string>  optional. Prepared Play module or App Store archive directory.
+  --expect <string>  optional. Independently approved input.json SHA-256.
   --profile <string>  optional. E7 distribution profile: app-store, play, enterprise, app-drop, or direct.
   --sdk <string>  optional. iOS SDK family: device (default) or simulator.
   --out <string>  optional. Output directory for built or stamped artifacts.
@@ -4334,7 +4339,7 @@ Arguments:
   --notary-profile <string>  optional. Submit a direct macOS release to Apple with this Keychain profile, then staple and verify tickets.
   --sign-identity <string>  optional. Codesign identity for macOS --release hardened-runtime signing.
 Flags:
-  --release                   Produce a release build (per-app catalogue link, PrivacyInfo.xcprivacy, sidecar symbols).
+  --release                   Request release packaging. Use --plan to inspect mobile blockers.
   --plan                      Show stampability, host template and blockers without a build or download.
   --unsigned                  Emit an unsigned .app bundle and entitlements.plist without running codesign.
   --allow-unpinned-host-pack  Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
@@ -4343,7 +4348,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, and the parser's.
+Refusals: build.release-requires-catalogue-link, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4353,6 +4358,12 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "blockers": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "build_mode": {
       "type": [
         "string",
@@ -4417,6 +4428,13 @@ Its result, when it passes:
       "enum": [
         "development",
         "release"
+      ]
+    },
+    "format": {
+      "enum": [
+        "apk",
+        "aab",
+        "ipa"
       ]
     },
     "grants": {
@@ -4486,14 +4504,29 @@ Its result, when it passes:
         "null"
       ]
     },
+    "signing": {
+      "enum": [
+        "local-test"
+      ]
+    },
     "stampable": {
       "type": [
         "boolean",
         "null"
       ]
     },
+    "state": {
+      "enum": [
+        "blocked",
+        "prepared",
+        "exported"
+      ]
+    },
     "steps": {
       "type": "array"
+    },
+    "store": {
+      "type": "object"
     },
     "symbol_archive": {
       "type": [
@@ -4527,25 +4560,28 @@ Its result, when it passes:
 ## `push`
 
 ```text
-exact push: Check OTA policy locally. Publishing is unavailable.
+exact push: Check or stage one mobile update locally.
 
-Usage: exact push [--profile <string>] [--recovery <path>] [--candidate <path>] [--check]
+Usage: exact push [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--stage]
 
-Without --check, push fails. To check rollback safety, supply both
---recovery and --candidate. No update is signed or uploaded.
+Check before signing. Stage with the comparison digest. Neither mode uploads.
 
 Hosts: none; it takes no host.
 Target: none.
 Arguments:
-  --profile <string>  optional. E7 distribution profile (default app-store).
-  --recovery <path>  optional. Recovery evolution or ExactModules.json path.
-  --candidate <path>  optional. Candidate evolution or ExactModules.json path.
+  --profile <string>  optional. Policy-only distribution profile.
+  --bootstrap <path>  optional. Binary delivery.json.
+  --recovery <path>  optional. Prior state, ExactModules.json or signed update.json.
+  --candidate <path>  optional. Next evolution, module receipt, manifest or signed update.json.
+  --expect <string>  optional. Comparison digest from --check.
+  --out <string>  optional. New local staging directory.
 Flags:
-  --check  Validate the profile and supplied manifests.
+  --check  Compare an unsigned manifest before signing.
+  --stage  Verify and stage a signed candidate locally.
 Global flags: --json, --strict, --help.
-Side effects: none.
-Progress: none. Cancellation: instant.
-Refusals: push.unavailable, push.evolution-refused, and the parser's.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: push.update-refused, push.unavailable, push.evolution-refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4554,27 +4590,80 @@ Its result, when it passes:
 ```json
 {
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "state",
+        "target",
+        "bootstrap_sha256",
+        "bootstrap_provenance",
+        "recovery",
+        "release",
+        "manifest_sha256",
+        "manifest_bytes",
+        "comparison"
+      ]
+    },
+    {
+      "required": [
+        "profile",
+        "admitted",
+        "published",
+        "verdict"
+      ]
+    }
+  ],
   "properties": {
     "admitted": {
       "type": "boolean"
+    },
+    "bootstrap_provenance": {
+      "enum": [
+        "unverified"
+      ]
+    },
+    "bootstrap_sha256": {
+      "type": "string"
+    },
+    "comparison": {
+      "type": "string"
+    },
+    "manifest_bytes": {
+      "type": "integer"
+    },
+    "manifest_sha256": {
+      "type": "string"
     },
     "profile": {
       "type": "string"
     },
     "published": {
-      "const": false,
-      "type": "boolean"
+      "enum": [
+        false
+      ]
+    },
+    "recovery": {
+      "type": "object"
+    },
+    "release": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "state": {
+      "enum": [
+        "checked",
+        "staged"
+      ]
+    },
+    "target": {
+      "type": "string"
     },
     "verdict": {
       "type": "string"
     }
   },
-  "required": [
-    "profile",
-    "admitted",
-    "published",
-    "verdict"
-  ],
   "type": "object"
 }
 ```

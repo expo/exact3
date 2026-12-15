@@ -485,6 +485,12 @@ extension ExactMacAppDelegate {
     guard field.activeEditor?.string == "in" else {
       fatalError("Select All missed queued text: \(field.activeEditor?.string ?? "no editor")")
     }
+    // An already active editor keeps its caret on focus alone.
+    guard field.activeEditor?.selectedRange().length == 0 else { fatalError("missing query caret") }
+    press("size")
+    until("select the active query without changing its text") {
+      field.activeEditor?.selectedRange() == NSRange(location: 0, length: 2)
+    }
     precondition(window.makeFirstResponder(host))
     until("committed subject") { text("saved-subject") == "in" }
     // Ordinary key handlers can also request focus without publishing a new scene.
@@ -494,6 +500,12 @@ extension ExactMacAppDelegate {
     until("typing after a key handler requested focus") { field.activeEditor?.string == "no" }
     precondition(window.makeFirstResponder(host))
     until("committed new subject") { text("saved-subject") == "no" }
+    guard area.string == "海🌊愛" else { fatalError("unexpected note: \(area.string)") }
+    window.sendEvent(stroke("m", 46))
+    until("select the multiline field including the emoji") {
+      window.firstResponder === area && area.selectedRange() == NSRange(location: 0, length: 4)
+    }
+    precondition(window.makeFirstResponder(host))
     // A shortcut without a focus command must return input to the list exactly once.
     precondition(host.performKeyEquivalent(with: stroke("u", 32, .command)))
     window.sendEvent(stroke("a", 0))

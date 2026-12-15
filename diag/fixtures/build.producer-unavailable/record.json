@@ -1,0 +1,33 @@
+{
+  "id": "build.producer-unavailable",
+  "class": "finding",
+  "severity": "error",
+  "message": "Supply a Play module with --store-input and --expect. Use --plan to check ANDROID_HOME and other prerequisites.",
+  "range": null,
+  "lost": "No package or symbol archive was produced.",
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Inspect the build plan",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "build",
+          "android",
+          "--plan",
+          "--json",
+          "--release",
+          "--profile",
+          "play"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#build.producer-unavailable",
+  "consequences": []
+}

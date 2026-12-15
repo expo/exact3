@@ -676,7 +676,7 @@ fn existing_collection_shapes_keep_their_ids() {
             "apple/tool/tests/origin/default-order/app.contract",
             4180915697,
         ),
-        ("apps/notebook/app.contract", 510238811),
+        ("apps/notes/fixtures/local/app.contract", 510238811),
         ("contract/corpus/origin-collection.contract", 4180915697),
         ("contract/corpus/origin-collection-set.contract", 4180915697),
         (

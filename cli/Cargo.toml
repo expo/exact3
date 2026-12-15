@@ -50,6 +50,8 @@ exact-session-web = { path = "../session/web" }
 # toml and serde_json: the operation table is TOML, with each output schema
 # as JSON, read once at build.
 [dev-dependencies]
+exact-trust = { path = "../trust" }
+ring = "0.17"
 exact-js-ts-build = { path = "../js/ts-build" }
 exact-studio-api = { path = "../studio/api" }
 exact-session-host = { path = "../session/host" }

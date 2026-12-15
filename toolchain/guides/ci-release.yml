@@ -1,19 +1,28 @@
-# Provider-agnostic headless CI release template (LLP 1209.002 D2).
-# Supply signing certificates, provisioning profiles, and store keys strictly via
-# secret-store file paths (never committed to source).
+# Use protected release jobs for the final exports. See store.md.
 steps:
-  - name: Check developer host and SDK matrix
-    run: exact setup --check --json
-  - name: Format and compile check
+  - name: Check host and source
     run: |
+      exact setup --check --json
       exact fmt --check app.contract
       exact check app.contract --json
-  - name: Fail-closed verification
-    run: exact verify --json
-  - name: Build Web, iOS (.ipa + PrivacyInfo.xcprivacy), and Android (.aab) release bundles
+      exact verify --json
+  - name: Build Web
+    run: exact build web --release --profile direct --json
+  - name: Inspect mobile packaging
     run: |
-      exact build web --release --profile direct --json
-      exact build ios --release --profile app-store --json
-      exact build android --release --profile play --json
-  - name: Publish E2/E4-checked OTA update
-    run: exact push --profile app-store --json
+      exact build ios --release --profile app-store --plan --json
+      exact build android --release --profile play --plan --json
+  - name: Export approved app-store package
+    run: |
+      set -eu
+      export EXACT_STORE_CERT_SHA256="${IOS_STORE_CERT_SHA256:?}"
+      exact build ios --release --profile app-store \
+        --store-input "${IOS_STORE_INPUT:?}" --expect "${IOS_STORE_APPROVAL:?}" \
+        --out "${IOS_STORE_OUT:?}" --json
+  - name: Export approved play package
+    run: |
+      set -eu
+      export EXACT_STORE_CERT_SHA256="${ANDROID_STORE_CERT_SHA256:?}"
+      exact build android --release --profile play \
+        --store-input "${ANDROID_STORE_INPUT:?}" --expect "${ANDROID_STORE_APPROVAL:?}" \
+        --out "${ANDROID_STORE_OUT:?}" --json

@@ -1,0 +1,29 @@
+{
+  "name": "Notes",
+  "short_name": "Notes",
+  "id": "com.exact.notebookauth",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
+  "app": {
+    "id": "com.exact.notebookauth",
+    "name": "Notes"
+  },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "http://127.0.0.1:8787",
+    "authorizationEndpoint": "http://127.0.0.1:8787/oauth/authorize",
+    "tokenEndpoint": "http://127.0.0.1:8787/oauth/token",
+    "clientId": "notebook-ios",
+    "scopes": ["openid", "profile"],
+    "callback": "com.exact.notebookauth:/oauth",
+    "secret": "auth.access_token"
+  },
+  "host": {
+    "ios": {
+      "minimumOS": "17.0",
+      "deviceFamily": ["iphone", "ipad"]
+    }
+  }
+}

@@ -3,16 +3,15 @@
 The optional notes fixture carrier loads GET replies from `fixtures.toml` without
 any URL in Swift. Scripted checks supply replies individually to control their order.
 
-The build reads `Interim::required_links` and generates the Swift registry and C
-declarations from `link_table.rs`. Hello selects core; notes adds router. The host
-uses the typed link record and does not repeat the engine's plan or bytecode scan.
+The build selects the Core product and its optional links from the compiled
+plan (`apple/tool/src/build.rs` and `selection.rs`). The generated `Links.swift`
+registry and C declarations carry that choice into the host. Check the selected
+product to see which capabilities an app ships.
 
-The session boots delivered plan bytes with `Interim::from_plan`, a UIKit text
-measurer and the window's viewport/body font. It drives `Engine`, through
-`Loaded<Interim>` for in-process fixture delivery. Swift posts presses with the
-snapshot's revision and node generation. The engine resolves them. Swift runs
-the queued turn separately from the control action. This pass keeps the direct interim driver: that separate turn still runs on main.
-The worker is available but is not adopted here, so P2 remains unestablished.
+`SessionState<E>` wraps its engine in `SessionLoader<E>` and opens the initial
+URL when supplied (`apple/src/lib.rs`). The development driver supplies fixture
+replies through the same loader (`apple/src/drive.rs`). Swift posts a press
+with the snapshot revision and node generation. The engine resolves the target.
 
 The held snapshot is `exact_scene::Snapshot`, owned by Swift through an opaque
 handle. Its consumer validates a complete revision before any platform object
@@ -23,8 +22,7 @@ name, role, reading order and inertness; Swift does not duplicate those rules.
 An unfocusable box without paint makes no view. An authored accessible box synthesizes a
 `UIAccessibilityElement` when a client asks. UIKit retains its navigation bar
 accessibility. A scroll node makes a `UIScrollView`; its content extent is
-recomputed through every node in its content space, stopping before a nested scroller's content. A field is a read-only
-label in this pass. The platform owns live scroll offsets: in an app with a list, each
+recomputed through every node in its content space, stopping before a nested scroller's content. The platform owns live scroll offsets: in an app with a list, each
 scroll view's newest offset is posted as a scroll observation at most once a frame, before
 the run loop sleeps (`Reports.swift`), and the engine's list decides its window and edges
 from it. In an app with a timer, the session clock is the device's monotonic clock and one
@@ -38,8 +36,7 @@ can still move after a pop's `didShow`, and the answer is the settled window.
 The next revision is taken only after that acknowledgement. Entries supply the
 navigation controllers in visit order. Covered controllers remain alive and
 have input/accessibility disabled. The bar's completed pop posts Back from
-`didShow`, grouped by the same outlet rule as presentation; the interactive
-recognizer is disabled in this pass. Entry content uses its outlet's visible safe
+`didShow`, grouped by the same outlet rule as presentation. Entry content uses its outlet's visible safe
 area. UIKit's pushed controllers extend beneath the bar by default; the applier
 places content in their safe area and resizes the engine to that content rectangle.
 
@@ -236,8 +233,8 @@ This uses the public client projection in process, as distinct from directly
 reading the session's getter; the hidden-ancestor mutation must fail it. Native
 chrome awaits `navigation_chrome_is_read_by_an_assistive_client`: an outside
 process must read a UI test's accessibility snapshot before navigation is done
-(LLP 1115). The drive presses Back through the bar's public accessibility projection and point hit test. The same selected steps pass `exact-engine-slice` over the
-interim and run hostless to produce every named text and URL for comparison.
+(LLP 1115). The drive presses Back through the bar's public accessibility projection and point hit test. Compare the selected text
+and URLs with the hostless engine in `apple/tool/tests/navigation_phase.rs`.
 The suite creates a device named `exact3-applier-<pid>` and deletes it on exit.
 It never operates on an existing simulator.
 
@@ -312,13 +309,8 @@ captures also wait up to 30 seconds for two identical consecutive external image
 animation can continue beyond the app's own display callbacks. The unchanged
 pixel check still refuses an incorrect settled image.
 
-The applier, snapshot reader, navigation, appearance and native control sources share a 941-line ceiling;
-the counted Swift production sources share 1,250, including six transport host selection lines.
-The separately selected transport is counted once under its own 250-line piece ceiling.
-The Apple piece ceiling is recorded in `pieces.toml` for
-the engine adapter, snapshot calls and navigation. Hello records its M0 executable ceiling as `owed` while the engine uses its interim.
-The measured interim ceiling carries the copied plan boot, adapter and general presenter;
-the M0 ceiling returns when the shell replaces the interim. Every ratchet run prints the debt.
+See `pieces.toml` for Apple source ceilings and `apple/ratchets.toml` for
+the measured product limits.
 Release builds retain unwind information and omit unused Swift reflection metadata
 and the function-start debug index. Development builds retain those indices.
 A route-free plan omits the navigation source, entry-work scopes and common hooks at build time.
@@ -371,13 +363,11 @@ next output, so a later quiet take cannot report it as a failed apply.
 ## Interface gaps and later passes
 
 - Development bundles carry `SourceMap::development_table` beside the delivered
-  plan. Launch installs it through `Interim::development_sites`; the native check
+  plan. Launch installs it through `exact_session_development_sites`; the native check
   requires the exact public source path and byte range, without opening source files.
   Release bundles omit the table and its installation symbol.
 - `Engine::refuse` now resumes a refused change with a whole snapshot; route-free
   opening and reopening `/` use the engine directly.
-- Core-only hello still links runner collection/reorder and canvas paths. Their
-  link isolation is outside the Apple adapter's ownership.
 - Plans with declared HTTP sources select `transport/Carrier.swift` and its Rust
   boundary from their own archives. The core session names neither. URLSession receives engine-released
   work, cancels retired tasks and posts replies to the existing loader door on
@@ -860,11 +850,9 @@ Hello opens through the resident iOS host without navigation sources.
 `session/tests/handles_ios.rs` checks blocking and handle-based opens of hello
 and notes, including warm launch stages and simulator lease contention.
 
-Plans with app sources are deliberately refused before SDK work or device
-creation, using the interim's source classification. Caltrain's first admission
-refusal is `open ios com.exact.caltrain: app-source board` at
-`app.contract:145:3`, with the fix to supply an iOS app-source carrier. No
-Caltrain screen is shown. The class and site describe admission, not a boot trace.
+The resident Caltrain checks exercise the board through its app-source
+carrier. See `session/ios/src/caltrain_tests.rs` for the home screen and
+the carrier startup count for Hello.
 
 `cargo test -p exact-session-ios --lib resident_apps_and_three_launcher_seeds -- --ignored --nocapture`
 checks all three sources through the host's records and reads UIKit's text.
@@ -893,19 +881,15 @@ requires a key covering the SDK, plan, selected archives and Swift sources.
 Keeping a device between sessions requires an explicit lease holder and expiry.
 Neither cache nor device pooling is added here. The host-only build reading adds
 154,784 development executable bytes and 155,952 development bundle bytes, with
-unchanged device release totals and no new release code group. The current merged
-runner has the unqualified device reading stated above.
+unchanged device release totals and no new release code group.
 
 ## Token edits on the resident host
 
-A token record is rebuilt on the Mac and answered `Replayed`. The carrier keeps
-an app source snapshot from launch, checks edits there with the same compiler
-transaction as the session, and builds an edited plan, development sites, link
-registry and Swift product. It terminates the app, uninstalls it, installs that
-product, then replays inputs and completions through the listener. Replies are
-mapped to the new app's capabilities. Cancellation reads are replayed too, so old
-cancellations do not appear as new ones. The session alone writes the authored
-design file. Relaunch reinstalls the launched product and resets the snapshot.
+`session/ios/src/edit.rs` prepares a token edit against the active bundle.
+When the live host applies the publication, the session records the revision,
+input and journal position so it can restore the edit during replay. Otherwise
+the session builds a replacement product and replays the journal. The answer
+distinguishes `Kept` from `Replayed`.
 
 `Style` reads a UILabel, UITextField or UIButton label's resolved UIColor in
 that object's current traits and normalises it to `#rrggbbaa`. A separate read
@@ -913,44 +897,10 @@ of the object at answer time refuses a scene-derived answer when UIKit differs.
 The listener and colour reader are selected only by the resident development
 link; release has no new code or bytes.
 
-The delivered-plan engine has no public design-plan replacement entry.
-`Interim::from_plan` leaves its source editor unavailable; that editor's running
-plan publication is eight lines in `engine/interim/src/build.rs`, inside a
-compiler-bound operation. A checked entry taking encoded plan and site bytes
-would let the development listener reach the existing runner replacement and
-answer `Kept`. No engine subsystem is ported here.
-
-`cargo test -p exact-session-ios --lib token_product_round_trip_and_three_seeds -- --ignored --nocapture`
-checks real UIKit colours, URL, typed text and every outstanding request field
-apart from its reminted capability; refused edits change none of them. A second
-build from the edited source is installed and replayed separately, and the four
-sampled objects must present the same colours. Seeds retain the old UIKit ink,
-drop typed text while claiming `Kept`, and read the scene over a different
-UIKit colour. Each is refused by the same observations as the control.
-
-The generic conformance check reaches the whole round trip, relaunch and
-replay. Its remaining failure is the edit's revision delta: a rebuilt app
-publishes its own revisions and does not publish a synthetic extra revision for
-the token receipt. The shared command walk requires `Kept` at its first token
-edit, so it stops after a passing `set-token ios` answer of `Replayed`. These
-checks need to accept the record's documented replayed outcome before this
-carrier can pass them whole. The CLI has no Style operation; the readback check
-uses the host's typed Style record directly.
-
-Device release sizes and their measured ceilings are recorded above. The Apple piece grows from 3,880 to 4,071 counted source lines;
-`session/ios` grows from 243 to its 250-line ceiling. Unsupported-record routing and launch-stage logging
-are removed; the build-time player stays because other presentation checks use it.
-
-The built-command check `cargo test -p exact-session-ios --test cli notes_cli_token_colour -- --ignored --nocapture`
-measures from starting the CLI process through its passing token answer and the
-UIKit Style readback. One cold edit with the edited product's module cache
-removed took 8.936 s; its warm inverse took 6.244 s. Both reported `Replayed` and
-the inverse restored the design file. These are simulator object readbacks,
-not a physical pixel timestamp. The direct-host product check measured Mac
-rebuilds of 8.948 s cold and 5.532 s warm, including design admission, product
-plan compilation, site and registry generation, Swift compilation and linking.
-An edit runs no Rust compiler. All four older carrier seeds remain refused;
-their clean control has the same single conformance revision failure.
+`cargo test -p exact-session-ios --lib token_product_round_trip_and_three_seeds -- --ignored`
+checks the live Notes edit against an independent rebuild, including UIKit
+colours, state retention and refusals. The CLI readback is in
+`session/ios/tests/cli.rs` (`notes_cli_token_colour`).
 
 The launch-link pass removes duplicate source resolution and records the validated
 manifest choice and retained linker argument within a 4,092-line Apple ceiling

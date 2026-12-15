@@ -1020,6 +1020,8 @@ component App:
     )
     .unwrap();
     let (plan, map) = compiled.compiled.0.unwrap();
+    let (ordinary, _) = contract::compile_path_mapped(&app.0.join("app.contract")).unwrap();
+    assert_eq!(ordinary.encode(), plan.encode());
     assert!(plan.modules.is_empty());
     let rows: Value = serde_json::from_str(&contract::saved_package_admission(
         &plan.encode(),

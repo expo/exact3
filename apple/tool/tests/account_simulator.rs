@@ -1,4 +1,4 @@
-//! The signed-in Notebook (`apps/notebook-auth/`) end to end on the iOS Simulator (LLP
+//! The signed-in Notebook (`apps/notes/release/`) end to end on the iOS Simulator (LLP
 //! 1172.026.006 §8; LLP 1172.009 E4, E5, E11, E15; LLP 1146 D2). The test builds the app for
 //! the Simulator against a loopback provider of its own, installs the real bundle on a
 //! Simulator it creates and deletes, cold-launches it with `simctl launch --console` and drives
@@ -538,7 +538,7 @@ fn the_runs_checkpoints_are_read_from_its_output_and_a_stop_is_refused() {
 /// A copy of Notebook signed in, with `edit` made to its source.
 fn notebook_auth(edit: impl Fn(&str) -> String) -> tempfile::TempDir {
     let app = tempfile::tempdir().unwrap();
-    let source = root().join("apps/notebook-auth");
+    let source = root().join("apps/notes/release");
     for file in ["app.contract", "app.json"] {
         let text = std::fs::read_to_string(source.join(file)).unwrap();
         let text = if file == "app.contract" {
@@ -555,7 +555,7 @@ fn notebook_auth(edit: impl Fn(&str) -> String) -> tempfile::TempDir {
 fn notebook_signed_in_is_an_account_product_and_hello_notes_and_notebook_are_not() {
     // The record carries the manifest's sign-in and its one kept secret, so the build
     // refused nothing Notebook signed in uses.
-    let record = account_origin::selected(&root().join("apps/notebook-auth")).unwrap();
+    let record = account_origin::selected(&root().join("apps/notes/release")).unwrap();
     let issuer = "http://127.0.0.1:8787";
     let expected = [
         issuer.to_owned(),
@@ -568,7 +568,7 @@ fn notebook_signed_in_is_an_account_product_and_hello_notes_and_notebook_are_not
         "auth.access_token".into(),
     ];
     assert_eq!(record, Some(expected.join("\n")));
-    for app in ["hello", "notes", "notebook"] {
+    for app in ["hello", "notes", "notes/fixtures/local"] {
         let selected = account_origin::selected(&root().join("apps").join(app)).unwrap();
         assert_eq!(selected, None, "{app} selects the account origin");
     }

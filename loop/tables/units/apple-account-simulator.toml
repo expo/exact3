@@ -13,7 +13,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple/account-origin", "apple/auth", "apple/tool/src/build/account_origin.rs", "apple/tool/src/build/origin_product.rs", "apple/tool/src/build/delivery.rs", "apple/tool/tests/account_simulator.rs", "apple/tool/tests/account_simulator", "apple/tool/tests/account_origin", "apple/tool/tests/dialog_access/Observe.xcodeproj", "apps/notebook-auth", "apps/hello", "auth/door", "auth/test-idp"]
+paths = ["apple/account-origin", "apple/auth", "apple/tool/src/build/account_origin.rs", "apple/tool/src/build/origin_product.rs", "apple/tool/src/build/delivery.rs", "apple/tool/tests/account_simulator.rs", "apple/tool/tests/account_simulator", "apple/tool/tests/account_origin", "apple/tool/tests/dialog_access/Observe.xcodeproj", "apps/notes/release", "apps/hello", "auth/door", "auth/test-idp"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --find simctl", "xcrun --find xcodebuild", "command -v sqlite3"]
 

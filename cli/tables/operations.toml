@@ -104,7 +104,8 @@ verbs = 52 # Create a local package with module new (LLP 1172.008.003 D1).
 # +306 covers Mac prebuilt archive selection, export and opt-in notarization (LLP 1258.002).
 # +668 covers module new and native receipt admission (LLP 1172.008.003 D1, D6).
 # +280 covers inspecting a target and exporting a native update candidate (LLP 1172.008.003 D6).
-help_bytes = 46327
+# +100 covers store input and the approved digest (LLP 1265.000 D2).
+help_bytes = 46427
 
 [[flag]]
 name = "json"
@@ -2160,10 +2161,9 @@ output = '''
 
 [[operation]]
 verb = "setup"
-summary = "Check host triple and Web, iOS, and Android build readiness."
+summary = "Check host prerequisites."
 description = """
-Checks the current developer host against the LLP 1209.002 D1 host-by-target
-matrix (Web without SDK, local Android SDK, local Xcode or remote iOS host)."""
+Checks SDK and host availability. Signing is unprobed."""
 handler = "crate::ops::release::setup"
 hosts = []
 flags = [{ name = "check", help = "Verify readiness without installing packs." }]
@@ -2175,10 +2175,11 @@ output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["host", "check_only", "targets"],
+  "required": ["host", "check_only", "targets", "scope"],
   "properties": {
     "host": { "type": "string" },
     "check_only": { "type": "boolean" },
+    "scope": { "enum": ["host-prerequisites"] },
     "targets": { "type": "object" }
   }
 }
@@ -2186,18 +2187,16 @@ output = '''
 
 [[operation]]
 verb = "build"
-summary = "Build a target app or stamp an iOS development host."
+summary = "Build Web or Mac, stamp iOS, or export mobile packages."
 description = """
-Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile.
-On iOS, `--plan` classifies stampability and native blockers in-process with
-zero download; development-flavor stampable apps stamp onto `ios-dev-host` or
-`ios-sim-host` (`--unsigned` on Linux/macOS, `codesign` on macOS); `--release`
-builds route to per-app dead-stripped catalogue linking (LLP 1242 D3/D4)."""
+Use --release with play or app-store, --store-input, --expect and a fresh
+--out. --plan checks inputs offline without signing. A blocked plan exits zero.
+Use ios-dev-host or ios-sim-host for development."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows"]
 host_optional = true
 flags = [
-  { name = "release", help = "Produce a release build (per-app catalogue link, PrivacyInfo.xcprivacy, sidecar symbols)." },
+  { name = "release", help = "Request release packaging. Use --plan to inspect mobile blockers." },
   { name = "plan", help = "Show stampability, host template and blockers without a build or download." },
   { name = "unsigned", help = "Emit an unsigned .app bundle and entitlements.plist without running codesign." },
   { name = "allow-unpinned-host-pack", help = "Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply)." },
@@ -2205,6 +2204,8 @@ flags = [
   { name = "dmg", help = "Package a macOS --release .app bundle into a UDZO .dmg image." },
 ]
 args = [
+  { name = "store-input", type = "string", required = false, help = "Prepared Play module or App Store archive directory." },
+  { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "E7 distribution profile: app-store, play, enterprise, app-drop, or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS SDK family: device (default) or simulator." },
   { name = "out", type = "string", required = false, help = "Output directory for built or stamped artifacts." },
@@ -2220,6 +2221,7 @@ progress = "events"
 cancellation = "per-file"
 refusals = [
   "build.release-requires-catalogue-link",
+  "build.producer-unavailable",
   "build.signing-unavailable",
   "build.host-unavailable",
   "build.stamp-refused",
@@ -2238,6 +2240,11 @@ output = '''
     "profile": { "type": "string" },
     "build_mode": { "type": ["string", "null"] },
     "permits_native_code_ota": { "type": "boolean" },
+    "state": { "enum": ["blocked", "prepared", "exported"] },
+    "store": { "type": "object" },
+    "signing": { "enum": ["local-test"] },
+    "format": { "enum": ["apk", "aab", "ipa"] },
+    "blockers": { "type": "array", "items": { "type": "string" } },
     "distributable": { "type": ["boolean", "null"] },
     "stampable": { "type": ["boolean", "null"] },
     "plan_digest": { "type": ["string", "null"] },
@@ -2267,32 +2274,43 @@ output = '''
 
 [[operation]]
 verb = "push"
-summary = "Check OTA policy locally. Publishing is unavailable."
+summary = "Check or stage one mobile update locally."
 description = """
-Without --check, push fails. To check rollback safety, supply both
---recovery and --candidate. No update is signed or uploaded."""
-flags = [{ name = "check", help = "Validate the profile and supplied manifests." }]
+Check before signing. Stage with the comparison digest. Neither mode uploads."""
 handler = "crate::ops::release::push"
 hosts = []
-args = [
-  { name = "profile", type = "string", required = false, help = "E7 distribution profile (default app-store)." },
-  { name = "recovery", type = "path", required = false, help = "Recovery evolution or ExactModules.json path." },
-  { name = "candidate", type = "path", required = false, help = "Candidate evolution or ExactModules.json path." },
+flags = [
+  { name = "check", help = "Compare an unsigned manifest before signing." },
+  { name = "stage", help = "Verify and stage a signed candidate locally." },
 ]
-side_effects = []
+args = [
+  { name = "profile", type = "string", required = false, help = "Policy-only distribution profile." },
+  { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
+  { name = "recovery", type = "path", required = false, help = "Prior state, ExactModules.json or signed update.json." },
+  { name = "candidate", type = "path", required = false, help = "Next evolution, module receipt, manifest or signed update.json." },
+  { name = "expect", type = "string", required = false, help = "Comparison digest from --check." },
+  { name = "out", type = "string", required = false, help = "New local staging directory." },
+]
+side_effects = ["writes-files"]
 progress = "none"
-cancellation = "instant"
-refusals = ["push.unavailable", "push.evolution-refused"]
+cancellation = "per-file"
+refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["profile", "admitted", "published", "verdict"],
+  "anyOf": [{"required":["state","target","bootstrap_sha256","bootstrap_provenance","recovery","release","manifest_sha256","manifest_bytes","comparison"]},{"required":["profile","admitted","published","verdict"]}],
   "properties": {
-    "profile": { "type": "string" },
-    "published": { "type": "boolean", "const": false },
-    "admitted": { "type": "boolean" },
-    "verdict": { "type": "string" }
+    "profile": {"type":"string"}, "admitted": {"type":"boolean"}, "published": {"enum":[false]}, "verdict": {"type":"string"},
+    "state": { "enum": ["checked", "staged"] },
+    "target": { "type": "string" },
+    "bootstrap_sha256": { "type": "string" },
+    "bootstrap_provenance": { "enum": ["unverified"] },
+    "recovery": { "type": "object" },
+    "release": { "type": ["object", "null"] },
+    "manifest_sha256": { "type": "string" },
+    "manifest_bytes": { "type": "integer" },
+    "comparison": { "type": "string" }
   }
 }
 '''

@@ -1,0 +1,133 @@
+routes nav:
+  notes "/":
+    note "/notes/:id"
+
+type Note = {
+  id: string,
+  title: string,
+  updatedAt: number,
+}
+
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
+
+type AuthOutcome = {
+  ok: bool,
+  code: string,
+  message: string,
+  retryable: bool,
+}
+
+type Profile = {
+  subject: string,
+}
+
+type Clock = {
+  epochAtZero: number,
+}
+
+source whoAmI() -> Profile:
+  url "http://127.0.0.1:8787/api/me"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+
+collection notes: Note key id origin:
+  order (updatedAt desc)
+  partition account keep-sealed
+
+component Notes:
+  state draftText = ""
+  state draftOwner = ""
+  state opened = ""
+  state owner = ""
+  state title = ""
+  state triedSave = false
+  resource account = exactAccount() as shape Account
+  resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="")
+  resource wall = exactTime() as shape Clock
+  mutation signInAttempt as shape AuthOutcome
+  mutation signOutAttempt as shape AuthOutcome
+  derive signedIn = account.state == "signed-in"
+  derive draft = signedIn && draftOwner == account.subject ? draftText : ""
+  derive editing = signedIn && owner == account.subject && opened != "" && top(nav).name == "note" && top(nav).params.id == opened
+  derive addWhy = match failure(added) { case some(f) => f.message, case none => "" }
+  derive saveWhy = match failure(saved) { case some(f) => f.message, case none => "" }
+  action typeDraft(v: string):
+    draftOwner = account.subject
+    draftText = v
+  action add:
+    if signedIn && draftOwner == account.subject && draft.trim() != "" && !pending(added):
+      write added = notes.add(Note(title=draft, updatedAt=(wall.epochAtZero + performanceNow())))
+  action open(n: Note):
+    if !pending(saved) && (!editing || opened != n.id):
+      triedSave = false
+      owner = account.subject
+      opened = n.id
+      title = n.title
+      if top(nav).name == "note":
+        nav = go(nav, path("note", n.id))
+      else:
+        nav = push(nav, path("note", n.id))
+  action typeTitle(v: string):
+    if editing && !pending(saved):
+      title = v
+  action save:
+    if editing && title.trim() != "" && !pending(saved):
+      triedSave = true
+      write saved = notes.put(Note(id=opened, title=title, updatedAt=(wall.epochAtZero + performanceNow())))
+  action closeEditor:
+    triedSave = false
+    owner = ""
+    opened = ""
+    title = ""
+    nav = go(nav, path("notes"))
+  action home:
+    if !pending(saved):
+      closeEditor()
+  action signIn:
+    send signInAttempt = exactSignIn()
+  action signOut:
+    draftText = ""
+    draftOwner = ""
+    closeEditor()
+    send signOutAttempt = exactSignOut()
+  view:
+    column gap=8:
+      if !signedIn && !pending(signInAttempt):
+        button "Sign in" press=signIn testId="sign-in"
+      if !signedIn && pending(signInAttempt):
+        button "Cancel sign in" press=signOut testId="cancel-sign-in"
+      if signedIn:
+        text `Signed in as ${account.subject}` font-weight=500
+        if current(profile) && profile.subject == account.subject:
+          text `Profile ${profile.subject}`
+        button "Sign out" press=signOut testId="sign-out"
+        if failed(notes):
+          text "Notes are unavailable." role="status" testId="unavailable"
+        if top(nav).name == "note" && !editing:
+          text "Choose a note from this account to edit it." role="status"
+          button "All notes" press=home testId="all-notes"
+        if !pending(notes) && !editing:
+          input value=draft input=typeDraft aria-label="New note" testId="draft"
+          button "Add note" press=add testId="add"
+          if pending(added):
+            text "Adding…" role="status" testId="adding"
+          if failed(added):
+            text `The note couldn't be added: ${addWhy}` role="status" testId="add-failed"
+        if editing:
+          if !pending(saved):
+            input value=title input=typeTitle aria-label="Title" testId="title"
+            button "Save" press=save testId="save"
+            button "Done" press=home testId="done"
+          if pending(saved):
+            text title
+            text "Saving…" role="status" testId="saving"
+          if triedSave && failed(saved):
+            text `The note couldn't be saved: ${saveWhy}` role="status" testId="save-failed"
+        list virtualized=true height=384 estimated-item-height=48 testId="notes":
+          for n in notes:
+            row height=48 testId=`row-${n.id}`:
+              button press=open(n) appearance="none" testId=`open-${n.id}`:
+                text n.title font-weight=500

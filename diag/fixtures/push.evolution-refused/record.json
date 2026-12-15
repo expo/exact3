@@ -2,7 +2,7 @@
   "id": "push.evolution-refused",
   "class": "finding",
   "severity": "error",
-  "message": "The candidate failed the persisted-state compatibility check: RequiresStagedRecovery { surface: \"byte_store\", recovery_max_reader: 1, candidate_written: 2 }",
+  "message": "The candidate failed the compatibility check: RequiresStagedRecovery { surface: \"byte_store\", recovery_max_reader: 1, candidate_written: 2 }",
   "range": null,
   "lost": null,
   "expected": null,

@@ -96,7 +96,7 @@ fn read_window(
 }
 
 fn notebook() -> Result<contract::CompiledCollection> {
-    contract::compile_path_collection_mapped(&root().join("apps/notebook/app.contract"))
+    contract::compile_path_collection_mapped(&root().join("apps/notes/fixtures/local/app.contract"))
         .map_err(|error| error.to_string().into())
 }
 

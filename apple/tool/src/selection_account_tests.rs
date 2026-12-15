@@ -17,7 +17,7 @@ fn only_a_plan_that_needs_classification_selects_the_account_requests_row() {
         assert_account_rows(&header, &source, account);
     }
     for (app, account) in [
-        ("apps/notebook/app.contract", false),
+        ("apps/notes/fixtures/local/app.contract", false),
         ("contract/tests/fixtures/account/app.contract", true),
     ] {
         let compiled = contract::compile_path_collection_mapped(&root.join(app)).unwrap();

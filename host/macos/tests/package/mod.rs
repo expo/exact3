@@ -123,7 +123,7 @@ fn check_damaged_bundle(build_image: bool) {
 #[test]
 #[ignore = "builds and signs a native macOS Origin app"]
 fn dev_host_keeps_build_products_outside_disposable_generations() {
-    let app = workspace_root().join("apps/notebook");
+    let app = workspace_root().join("apps/notes/fixtures/local");
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path();
     let build =

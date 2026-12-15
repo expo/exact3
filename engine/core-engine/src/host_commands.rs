@@ -97,7 +97,8 @@ where
                 || (cfg!(target_os = "ios") && name == "scrollBy" && n == 3)
                 || (cfg!(target_os = "ios") && name == "openURL" && n == 1)
                 || (Self::HOST_REVEALS && name == "scrollIntoView")
-                || (cfg!(exact_host_appkit) && exact_core_plan::appkit_command(name))
+                || (cfg!(exact_host_appkit)
+                    && (exact_core_plan::appkit_command(name) || name == "selectText"))
         });
         let session_id = self.view.scene.session();
         for (name, args) in drained {
@@ -145,6 +146,12 @@ where
                         self.window.local_app_scheme = scheme;
                     }
                     PendingHostCommand::SetScheme(scheme)
+                }
+                ("selectText", [arg]) => {
+                    let Some(id) = arg.as_str().filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    PendingHostCommand::SelectText(id.to_owned())
                 }
                 ("focus", [arg, ..]) => {
                     let Some(id) = arg.as_str().filter(|s| !s.is_empty()) else {
@@ -219,6 +226,7 @@ where
                 matches!(
                     c,
                     PendingHostCommand::Focus(_)
+                        | PendingHostCommand::SelectText(_)
                         | PendingHostCommand::ScrollBy(..)
                         | PendingHostCommand::Reveal(RevealTarget::Element(_), _)
                 )
@@ -264,6 +272,12 @@ where
                         continue;
                     };
                     HostCommand::Focus(node)
+                }
+                PendingHostCommand::SelectText(id) => {
+                    let Some(&(node, _)) = by_id.get(&id) else {
+                        continue;
+                    };
+                    HostCommand::SelectText(node)
                 }
                 PendingHostCommand::ScrollBy(id, delta) => {
                     let Some(&(node, _)) = by_id.get(&id) else {

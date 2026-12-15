@@ -129,11 +129,11 @@ fn with_scene_metadata(stored: &str) -> String {
 /// engine, not the core. Each must still refuse by that id.
 const NAMED: &[(&str, &str)] = &[
     (
-        "notebook",
+        "notes/fixtures/local",
         "an origin collection: the ordinary compile has no collection port and the core no origin engine",
     ),
     (
-        "notebook-auth",
+        "notes/release",
         "an origin collection: the ordinary compile has no collection port and the core no origin engine",
     ),
 ];

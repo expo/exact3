@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import os
 
-/// Session-owned AppKit startup controller for local-first Origin apps (`apps/notebook`,
+/// Session-owned AppKit startup controller for local-first Origin apps (`apps/notes/fixtures/local`,
 /// `LLP 1172.026.006`, `LLP 1252` Slice 2). Keeps origin data under the user's Application
 /// Support directory (`<bundleId>/Origin`), never touches UIKit, and pumps
 /// `exact_origin_begin` / `exact_origin_pump` / `exact_origin_session_pump` cleanly on main.

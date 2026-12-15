@@ -47,7 +47,7 @@ pub const HOST_SOURCES: &[&str] = &[
 ];
 
 /// Compile `app_dir/app.contract`, returning either an ordinary plan or a local-first Origin
-/// collection envelope (`apps/notebook`, `LLP 1172.026.006`).
+/// collection envelope (`apps/notes/fixtures/local`, `LLP 1172.026.006`).
 pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Vec<u8>>), String> {
     let (plan, _, envelope) = compile_mapped_app(app_dir, None)?;
     let bytes = plan.encode();

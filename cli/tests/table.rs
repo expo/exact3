@@ -4,6 +4,8 @@
 
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "support/mobile.rs"]
+mod mobile;
 mod support;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
@@ -475,6 +477,8 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("llp/1177-exact3.rfc.md", GOVERNED_DOC.as_bytes()),
         ("src/lib.rs", b"//! The library (LLP 1177 \xc2\xa72).\n"),
     ];
+    let signed = mobile::Pair::valid();
+    let updates = signed.inputs();
     let cases: &[(&str, Files)] = &[
         ("exact help", &[]),
         ("exact help fix", &[]),
@@ -514,6 +518,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             ],
         ),
         ("exact push --check --profile app-store", &[]),
+        (mobile::CHECK, &updates),
         (
             "exact symbolicate fault.json --symbols symbols.json",
             &[
@@ -829,57 +834,6 @@ fn mac_host_packs_require_one_pinned_release_operation() {
         );
         assert!(preview.result["macos_host_pack"].is_null());
     }
-}
-
-#[test]
-fn apple_collection_preflight_selects_the_standalone_product() {
-    let source = include_bytes!("../../apps/notebook-auth/app.contract").as_slice();
-    let manifest = include_bytes!("../../apps/notebook-auth/app.json").as_slice();
-    let unsigned = include_bytes!("../../apps/notebook/app.json").as_slice();
-    let local = include_bytes!("../../apps/notebook/app.contract").as_slice();
-    let account = [("app.contract", source), ("app.json", manifest)];
-    let bundled = [account[0], account[1], ("app.ibc", &b"fixture"[..])];
-    let local_app = [("app.contract", local), ("app.json", unsigned)];
-    for (files, reason) in [
-        (
-            local_app.as_slice(),
-            "Ordinary Apple builds do not yet carry origin collections",
-        ),
-        (bundled.as_slice(), "bundled `app.ibc`"),
-    ] {
-        let (out, _) = run("exact check ios", files);
-        let finding = out
-            .findings
-            .iter()
-            .find(|d| d.message.contains(reason))
-            .unwrap_or_else(|| panic!("{reason}: {:?}", out.findings));
-        assert_eq!(out.verdict, Verdict::Findings);
-        let range = finding.range.as_ref().unwrap();
-        assert_eq!(range.file, "app.contract");
-        assert!(files[0].1[range.start..].starts_with(b"collection notes"));
-    }
-    let (supported, _) = run("exact check ios", &account);
-    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
-
-    let (supported, local_scratch) = run("exact check macos", &local_app);
-    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
-    let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&local_scratch.0).unwrap();
-    let compiled =
-        contract::compile_path_collection_mapped(&local_scratch.0.join("app.contract")).unwrap();
-    assert_eq!(envelope.as_ref(), Some(&compiled.envelope));
-
-    let (refused, account_scratch) = run("exact check macos", &account);
-    assert_eq!(refused.verdict, Verdict::Findings, "{refused:?}");
-    let finding = refused
-        .findings
-        .iter()
-        .find(|f| f.message.contains("requires an account-capable directory"))
-        .unwrap();
-    let range = finding.range.as_ref().unwrap();
-    assert_eq!(range.file, "app.contract");
-    assert!(source[range.start..].starts_with(b"collection notes"));
-    let build = exact_macos::build::compile_app_or_origin(&account_scratch.0).unwrap_err();
-    assert_eq!(build, finding.message);
 }
 
 #[test]

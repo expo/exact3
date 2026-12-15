@@ -63,6 +63,7 @@ pub struct SelectedPlan {
     pub opening_keys: bool,
     pub ordered_keys: bool,
     pub prepare_editor: bool,
+    pub select_text: bool,
     pub context_menus: bool,
     pub multi_window: bool,
     pub host_commands: bool,
@@ -544,7 +545,10 @@ pub(crate) fn select_with_modules(
             .nodes
             .iter()
             .any(|node| node.node_type == NodeType::TextInput as u8 && listens(&node));
-    let can_focus = plan_uses_prop(plan, PropId::Autofocus)
+    let select_text =
+        host_commands && exact_core_plan::any_command(plan, |name, _| name == "selectText");
+    let can_focus = select_text
+        || plan_uses_prop(plan, PropId::Autofocus)
         || (host_commands
             && exact_core_plan::any_command(plan, |name, argc| name == "focus" && argc != 0));
     let keyboard_focus = keyboard && can_focus;
@@ -666,6 +670,7 @@ pub(crate) fn select_with_modules(
         opening_keys: worker_engine && (keyboard || can_focus),
         ordered_keys,
         prepare_editor,
+        select_text,
         context_menus,
         multi_window,
         host_commands,
@@ -788,6 +793,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         opening_keys: false,
         ordered_keys: false,
         prepare_editor: false,
+        select_text: true,
         context_menus: true,
         multi_window: true,
         host_commands: true,

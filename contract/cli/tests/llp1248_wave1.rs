@@ -1,6 +1,6 @@
 //! LLP 1248 Wave 1 full-graph Plan-byte identity & refusal-ID equivalence gate (`D3`, `W1`, `W4`):
 //! - Verifies `apps/hello`, `apps/notes`, `apps/shop`, `apps/caltrain`, `apps/duo-lab`,
-//!   `apps/notebook-auth`, and `apps/web-fixture` compile to **bit-identical Plan bytes**
+//!   `apps/notes/release`, and `apps/web-fixture` compile to **bit-identical Plan bytes**
 //!   when their entire source graph is converted to Contract Slate v1!
 //! - Verifies `semantics/corpus/refused-*.contract` produces identical refusal diagnostic IDs
 //!   after Slate conversion.
@@ -79,8 +79,11 @@ fn llp1248_wave1_bit_identical_plans_across_flagship_apps() {
         );
     }
 
-    // Also verify EXCL collection envelopes (`apps/notebook` and `apps/notebook-auth`) are bit-identical!
-    for (idx, app_rel) in ["apps/notebook", "apps/notebook-auth"].iter().enumerate() {
+    // Also verify EXCL collection envelopes (`apps/notes/fixtures/local` and `apps/notes/release`) are bit-identical!
+    for (idx, app_rel) in ["apps/notes/fixtures/local", "apps/notes/release"]
+        .iter()
+        .enumerate()
+    {
         let src_dir = root().join(app_rel);
         let before = contract::compile_path_collection_mapped(&src_dir.join("app.contract"))
             .unwrap_or_else(|e| panic!("baseline EXCL compile failed on {app_rel}: {e:?}"));

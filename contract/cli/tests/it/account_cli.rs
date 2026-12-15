@@ -162,7 +162,10 @@ fn ios_cli_build_refuses_collections_before_publication() {
     let repo = repository();
     let temp = App::new("ios-cli-port", SOURCE, Some(MANIFEST));
     let out = temp.0.join("app.plan");
-    for app in ["session/tests/fixtures/served-products", "apps/notebook"] {
+    for app in [
+        "session/tests/fixtures/served-products",
+        "apps/notes/fixtures/local",
+    ] {
         let result = Command::new(env!("CARGO_BIN_EXE_contract"))
             .args(["build", "--target", "ios", "-o"])
             .arg(&out)

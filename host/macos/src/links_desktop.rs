@@ -851,6 +851,25 @@ func findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) 
         );
     }
 
+    if selected.select_text {
+        swift.push_str(
+            r#"@MainActor func selectMacFieldText(_ host: SessionView, _ id: UInt32) {
+  guard let field = host.views[id], macFieldNodeId(field) == id,
+    let owner = macInputWindow(host),
+    (owner.firstResponder as? NSTextView)?.hasMarkedText() != true,
+    host.focusMacNodeById(id, notifyEngine: true),
+    let editor = owner.firstResponder as? NSTextView, host.activeFocusedMacNodeId() == id,
+    !editor.hasMarkedText()
+  else { return }
+  editor.selectAll(nil)
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            "@inline(__always) func selectMacFieldText(_ host: SessionView, _ id: UInt32) {}\n",
+        );
+    }
     if selected.prepare_editor {
         swift.push_str(
             r#"struct AppEditorIdle {

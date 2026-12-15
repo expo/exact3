@@ -1,4 +1,4 @@
-//! A hostless Apple host for the account origin: the signed-in Notebook compiled as a device
+//! A hostless Apple host for the account origin: the Notes editor compiled as a device
 //! build bakes it against a loopback identity provider, the Keychain store over the sign-in
 //! unit's Security double with its lease in a directory of its own, the native store under an
 //! app support directory, a sheet that picks a fixture account, and a carrier that counts,
@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-pub const APP: &str = "com.exact.notebook";
+pub const APP: &str = "com.exact.notebookauth";
 pub const SERVICE: &str = "exact.secrets";
 pub const SECRET: &str = "auth.access_token";
 const BOUND: Duration = Duration::from_secs(60);
@@ -32,44 +32,17 @@ const BOUND: Duration = Duration::from_secs(60);
 pub type Backend = KeychainBackend<Double>;
 pub type Origin = AccountOrigin<Backend>;
 
-/// The Notebook account fixture with an editor and Notebook's own order, its provider at
-/// `port`; with `local`, its profile is never asked for, so a signed-in launch sends nothing.
+/// Compile the release editor itself. The local control turns off the profile fetch.
 pub fn source(port: u16, local: bool) -> String {
-    let fixture = root().join("contract/tests/fixtures/account/app.contract");
-    let source = std::fs::read_to_string(fixture).unwrap();
-    let edits = [
-        ("127.0.0.1:8787", format!("127.0.0.1:{port}")),
-        ("  title: string,\n", "  title: string,\n  updatedAt: number,\n".into()),
-        ("  order (id)\n", "  order (updatedAt desc)\n".into()),
-        (
-            "component Notebook:\n",
-            "component Notebook:\n  state draft = \"\"\n  state stamp = 1\n".into(),
-        ),
-        (
-            "  mutation signInAttempt",
-            "  action typeTitle(v: string)\n    draft = v\n  action add\n    write notes.add(Note(title=draft, updatedAt=stamp))\n    stamp = stamp + 1\n  mutation signInAttempt".into(),
-        ),
-        (
-            "button \"Sign in\" press=signIn",
-            "input value=draft input=typeTitle aria-label=\"Title\" testId=\"draft\"\n      button \"Add\" press=add testId=\"add\"\n      button \"Sign in\" press=signIn testId=\"sign-in\"".into(),
-        ),
-        (
-            "button \"Sign out\" press=signOut",
-            "button \"Sign out\" press=signOut testId=\"sign-out\"".into(),
-        ),
-    ];
-    let profile = (
-        "whoAmI() when account.state == \"signed-in\"",
-        "whoAmI() when account.state == \"never-asked\"".to_owned(),
-    );
-    let local = local.then_some(profile);
-    edits
-        .iter()
-        .chain(&local)
-        .fold(source, |source, (from, to)| {
-            assert_eq!(source.matches(from).count(), 1, "{from}");
-            source.replace(from, to)
-        })
+    let source = include_str!("../../../../apps/notes/release/app.contract")
+        .replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"));
+    if local {
+        let query = r#"whoAmI() when account.state == "signed-in""#;
+        assert_eq!(source.matches(query).count(), 1);
+        source.replace(query, "whoAmI() when false")
+    } else {
+        source
+    }
 }
 
 pub fn root() -> PathBuf {
@@ -79,7 +52,7 @@ pub fn root() -> PathBuf {
 /// The fixture compiled as a device build bakes it, with its provider at `port`.
 pub fn envelope(port: u16, local: bool) -> Vec<u8> {
     let dir = tempfile::tempdir().unwrap();
-    let manifest = root().join("contract/tests/fixtures/account/app.json");
+    let manifest = root().join("apps/notes/release/app.json");
     let manifest = std::fs::read_to_string(manifest).unwrap();
     let manifest = manifest.replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"));
     std::fs::write(dir.path().join("app.json"), manifest).unwrap();
@@ -94,7 +67,7 @@ pub const ACCOUNTS: [&str; 2] = ["acct-a", "acct-b"];
 
 fn idp(port: u16, access_ttl: Option<Duration>) -> TestIdp {
     let config = IdpConfig {
-        allowed_callback_schemes: vec!["com.exact.notebook".into()],
+        allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
         accounts: ACCOUNTS.map(Into::into).to_vec(),
         access_ttl,
         ..IdpConfig::default()
@@ -157,7 +130,7 @@ impl World {
             issuer,
             client_id: "notebook-ios".into(),
             scopes: vec!["openid".into(), "profile".into()],
-            callback_uri: "com.exact.notebook:/oauth".into(),
+            callback_uri: "com.exact.notebookauth:/oauth".into(),
             access_secret: SECRET.into(),
         }
     }
@@ -416,7 +389,7 @@ fn agent() -> ureq::Agent {
 
 impl Carrier for Loopback {
     fn authorize(&self, url: &str, callback: &str, done: SheetDone) {
-        assert_eq!(callback, "com.exact.notebook:/oauth");
+        assert_eq!(callback, "com.exact.notebookauth:/oauth");
         self.sheets.fetch_add(1, SeqCst);
         let pick = self.pick.lock().unwrap().clone();
         let url = format!("{url}&account={pick}");
@@ -690,7 +663,7 @@ impl Host {
 
     /// The draft the shown engine holds.
     pub fn draft(&mut self) -> String {
-        match self.engine().slot("draft") {
+        match self.engine().slot("draftText") {
             Some(value) => value.as_str().unwrap_or_default().to_owned(),
             None => String::new(),
         }
