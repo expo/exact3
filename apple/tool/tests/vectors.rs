@@ -416,3 +416,66 @@ fn vector_and_image_catalogue_keeps_image_symbols() -> Result<()> {
 
 #[path = "vectors/arguments.rs"]
 mod arguments;
+
+#[test]
+#[cfg(target_os = "macos")]
+fn bound_path_catalogue_and_runtime_records_reach_core_graphics() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(
+        &app,
+        r#"component App:
+  state d = "M0 0 L100 100"
+  state red = true
+  state radius = 8
+  view:
+    svg width=40 height=40 viewBox="0 0 100 100":
+      path d=d fill="none" stroke="gray" stroke-width=radius stroke-opacity=(red ? 0.4 : 1)
+      circle cx=20 cy=20 r=radius fill=(red ? "red" : "blue")
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    let (drawings, refusals) = exact_vector::lower::lower_plan(&plan, None);
+    assert!(refusals.is_empty(), "{refusals:?}");
+    std::fs::write(
+        dir.path().join("catalogue"),
+        exact_vector::record::encode(&drawings[0].record),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("path"),
+        exact_vector::lower::path_wire("M0 0 L100 100").unwrap(),
+    )
+    .unwrap();
+    let mut swift =
+        std::fs::read_to_string(root().join("apple/vectors/swift/VectorRecord.swift")).unwrap();
+    swift.push_str(
+        r#"
+let catalogue = try Data(contentsOf: URL(fileURLWithPath: "catalogue"))
+let (record, end) = try VectorRecord.decode(catalogue)
+precondition(end == catalogue.count && record.boundShapes == [0: 0, 1: 0, 2: 0, 4: 1])
+precondition(record.rows.map { $0.what } == [3, 5, 6, 0, 4])
+let payload = try Data(contentsOf: URL(fileURLWithPath: "path"))
+let outline = try VectorRecord.decodeRuntime(payload)
+precondition(outline.nodes[0].shape?.path.currentPoint == CGPoint(x: 100, y: 100))
+"#,
+    );
+    std::fs::write(dir.path().join("main.swift"), swift).unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .args(["swift", "main.swift"])
+        .current_dir(dir.path())
+        .status()
+        .unwrap()
+        .success());
+    build::compile_app_from(
+        Options {
+            simulator: false,
+            development: false,
+            reference: false,
+        },
+        "bound-path",
+        &app,
+    )
+    .unwrap();
+}

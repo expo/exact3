@@ -28,8 +28,7 @@ fn what_is_not_built_is_refused_by_name() {
         "<filter>",
         "<symbol>",
         "<svg> is not drawn",
-        "a dynamic d",
-        "a dynamic r",
+        "a dynamic rx",
         "transform-origin",
         "gradients and patterns",
         "has an error after its first 2 segments",
@@ -137,7 +136,7 @@ fn compact_forms_are_smaller_than_their_segments() {
 }
 
 #[test]
-fn baking_keeps_the_fixture_and_refuses_bound_geometry_before_publication() {
+fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
     let p = plan("../apps/apple-vectors");
     let bytes = exact_vector::bake(&p).unwrap();
     assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 5);
@@ -145,9 +144,20 @@ fn baking_keeps_the_fixture_and_refuses_bound_geometry_before_publication() {
         "component App\n  state d = \"M0 0L4 4\"\n  view\n    svg width=24 height=24\n      path d=d\n",
     )
     .unwrap();
-    let refusal = exact_vector::bake(&p).unwrap_err();
-    assert!(refusal.contains("dynamic d"), "{refusal}");
-    assert!(refusal.contains("literal"), "{refusal}");
+    exact_vector::bake(&p).unwrap();
+    let (drawings, refusals) = lower_plan(&p, None);
+    assert!(refusals.is_empty());
+    let r = &drawings[0].record;
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(r.rows[0].what, Dynamic::Path(0));
+    assert!(exact_vector::record::decode_runtime(&encode(r)).is_err());
+    let wire = exact_vector::lower::path_wire;
+    let good = wire("M0 0L4 4").unwrap();
+    assert!(exact_vector::record::decode_runtime(&good).is_ok());
+    assert_ne!(good, wire("M0 0L1 2").unwrap());
+    for bad in ["", "M0 0 L1 1 Q", "M0 0;M0 2", &"M0 0".repeat(2200)] {
+        assert!(wire(bad).is_none());
+    }
 }
 
 #[test]

@@ -1550,6 +1550,7 @@ dependencies = [
 name = "exact-core-engine"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-difftest",
  "exact-apple-session",
@@ -1582,6 +1583,7 @@ dependencies = [
  "exact-schema",
  "exact-stdlib",
  "exact-text",
+ "exact-vector",
  "flate2",
  "libm",
  "serde",

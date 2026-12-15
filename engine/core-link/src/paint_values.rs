@@ -488,6 +488,12 @@ pub(super) fn parse(
     v: &Value,
     allow_roles: bool,
 ) -> Option<PaintOp> {
+    if matches!(f, PaintField::VectorMetric(_)) {
+        return match super::super::parse_scalar_open(p, b, v)? {
+            super::super::Declaration::Paint(op) => Some(op),
+            _ => None,
+        };
+    }
     let mut patch = StyleProps::default();
     let resolved;
     let v = if let Some(s) = v

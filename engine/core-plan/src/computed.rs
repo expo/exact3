@@ -365,6 +365,20 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
         if let Some(field) = crate::paint::field(id.name()) {
             use crate::paint::{PaintField, PaintOp};
             match field {
+                PaintField::VectorMetric(i) => {
+                    let n = match value {
+                        Value::Number(n) => *n as f32,
+                        v => {
+                            let s = v.as_str()?.trim();
+                            s.strip_suffix("px").unwrap_or(s).parse::<f32>().ok()?
+                        }
+                    };
+                    if !n.is_finite() {
+                        return None;
+                    }
+                    let n = if i == 2 { n.clamp(0., 1.) } else { n.max(0.) };
+                    return Some(Declaration::Paint(PaintOp::vector_metric(i, n.to_bits())));
+                }
                 PaintField::Corner(i) => {
                     let n = match value {
                         Value::Number(n) => *n as f32,

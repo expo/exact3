@@ -47,6 +47,8 @@ public final class VectorView: UIView {
   private var record: VectorRecord
   private let root = CALayer()
   private var layers: [CALayer] = []
+  private var metricValues: [Int: CGFloat] = [:]
+  private var pathWires: [Int: String] = [:]
   private var rowColors: [UIColor?]
   private var laidOutSize: CGSize?
   private var gradientLayer: CAGradientLayer?
@@ -105,6 +107,8 @@ public final class VectorView: UIView {
     if newRecord.rows.count != rowColors.count {
       rowColors = Array(repeating: nil, count: newRecord.rows.count)
     }
+    pathWires.removeAll()
+    metricValues.removeAll()
     self.record = newRecord
     if canReuse {
       for (node, layer) in zip(newRecord.nodes, layers) {
@@ -185,6 +189,59 @@ public final class VectorView: UIView {
 
   @available(*, unavailable)
   public required init?(coder: NSCoder) { fatalError("VectorView is built from a record") }
+
+  /// Update only the owning shape. The catalogue keeps a unit circle so
+  /// its centre survives a transition through a zero radius.
+  public func setMetric(_ index: Int, value: CGFloat) {
+    guard let node = record.boundShapes[index], let layer = layers[node] as? CAShapeLayer,
+      let shape = record.nodes[node].shape, metricValues[index] != value
+    else { return }
+    metricValues[index] = value
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    switch record.rows[index].what {
+    case 4:
+      let box = shape.path.boundingBoxOfPath
+      if value > 0 && max(abs(box.midX), abs(box.midY)) + value <= runtimeMaxCoord {
+        let rect = CGRect(
+          x: box.midX - value, y: box.midY - value, width: 2 * value, height: 2 * value)
+        layer.path = CGPath(ellipseIn: rect, transform: nil)
+      } else {
+        layer.path = CGMutablePath()
+      }
+    case 5:
+      let width = value >= 0 && value <= runtimeMaxStrokeWidth ? value : 0
+      record.nodes[node].shape?.width = width
+      layer.lineWidth = width
+    case 6:
+      let opacity = value.isFinite ? min(1, max(0, value)) : 0
+      record.nodes[node].shape?.strokeOpacity = opacity
+      layer.strokeColor = color(shape.stroke, opacity)
+    default: break
+    }
+  }
+
+  /// A missing or invalid outline must not leave the previous chart visible.
+  public func setPath(_ node: Int, wire: String) {
+    guard layers.indices.contains(node), let layer = layers[node] as? CAShapeLayer,
+      pathWires[node] != wire
+    else { return }
+    pathWires[node] = wire
+    let path: CGPath
+    if let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeRuntime(data),
+      decoded.nodes.count == 1, let shape = decoded.nodes[0].shape
+    {
+      path = shape.path
+    } else {
+      path = CGMutablePath()
+    }
+    record.nodes[node].shape?.path = path
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.path = path
+    CATransaction.commit()
+  }
 
   /// Set a row's colour (a fill, stroke or `color` bound to state).
   public func setRow(_ index: Int, color: UIColor?) {

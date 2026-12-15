@@ -29,6 +29,7 @@ pub struct VectorNodeRow {
     pub current: (u32, u32, u32),
     pub fill: (u32, u32, u32),
     pub stroke: (u32, u32, u32),
+    pub metrics: [u32; 3],
 }
 
 fn resolved_image_source(
@@ -345,6 +346,7 @@ where
                             current: data.current,
                             fill: data.fill,
                             stroke: data.stroke,
+                            metrics: data.metrics.map(f32::to_bits),
                         });
                     }
                 }

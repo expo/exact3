@@ -188,6 +188,22 @@ extension SessionView {
       guard let value = values[binding.site] else {
         preconditionFailure("a vector row has no instance; publish its static subtree")
       }
+      if let node = record.boundShapes[index] {
+        if index == view.paints.count { view.paints.append((0, 0, 0)) }
+        if binding.what == 3 {
+          let wire = stringBytes {
+            exact_snapshot_side_text(
+              snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(value.node), $0)
+          }
+          vector.setPath(node, wire: wire)
+        } else {
+          let scalar =
+            binding.what == 4
+            ? value.radius : (binding.what == 5 ? value.stroke_width : value.stroke_opacity)
+          vector.setMetric(index, value: CGFloat(scalar))
+        }
+        continue
+      }
       let paint =
         binding.what == 0
         ? (value.fill, value.fill_light, value.fill_dark)

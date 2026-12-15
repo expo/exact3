@@ -491,6 +491,9 @@ component App:
             };
             classified.count(k.clone(), 1, supported);
         }
+        for key in ["style.r", "style.stroke_width", "style.stroke_opacity"] {
+            assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
+        }
         let mut expected = positive.clone();
         if host == AdmissionHost::UIKit {
             assert!(matches!(
@@ -506,6 +509,8 @@ component App:
                 Some(Lower::Paint(_))
             ));
         } else {
+            assert!(expected.remove("style.control_size"));
+            assert!(lookup("style.control_size").is_none());
             assert!(expected.remove("style.field_sizing"));
             assert!(lookup("style.field_sizing").is_none());
             if host == AdmissionHost::AppKit {

@@ -1175,3 +1175,78 @@ fn file_picker_publishes_filters_and_preserves_order_across_both_events() {
         "one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
     );
 }
+
+#[cfg(exact_vectors)]
+#[test]
+fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
+    use base64::Engine as _;
+    let plan = contract::compile(
+        r#"component App:
+  state d = "M0 0 L3 4"
+  state r = 4
+  action update():
+    r = r + 1
+    d = (d == "M0 0 L3 4" ? "M0 0 L7 8" : "M0 0 L3 4 Q")
+  view:
+    column:
+      svg width=40 height=40 viewBox="0 0 100 100":
+        path d=d fill="gray" testId="line"
+        circle cx=20 cy=20 r=r stroke="gray" stroke-width=(r + 2) stroke-opacity=(r == 4 ? 0.4 : 1) testId="point"
+      button "Change" press=update testId="bump"
+"#,
+    )
+    .unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+
+    apply_next(&mut engine, &mut snapshot);
+    let Ok(Answered::Node(Some(line))) = engine.sync(Question::Find {
+        test_id: "line".into(),
+    }) else {
+        panic!("no line")
+    };
+    let Ok(Answered::Node(Some(button))) = engine.sync(Question::Find {
+        test_id: "bump".into(),
+    }) else {
+        panic!("no button")
+    };
+    let Ok(Answered::Node(Some(point))) = engine.sync(Question::Find {
+        test_id: "point".into(),
+    }) else {
+        panic!("no point")
+    };
+    for (i, d) in ["M0 0 L3 4", "M0 0 L7 8", ""].iter().enumerate() {
+        if i != 0 {
+            assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut snapshot);
+        }
+        let (_, payload) = snapshot
+            .row::<exact_scene::VectorPaint>(line)
+            .expect("path");
+        let (circle, _) = snapshot
+            .row::<exact_scene::VectorPaint>(point)
+            .expect("point");
+        assert_eq!(circle.radius, 4. + i as f32);
+        assert_eq!(circle.stroke_width, 6. + i as f32);
+        assert_eq!(circle.stroke_opacity, if i == 0 { 0.4 } else { 1. });
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .unwrap();
+        assert_eq!(
+            bytes,
+            exact_vector::lower::path_wire(d).unwrap_or_default(),
+            "{i}"
+        );
+    }
+}

@@ -239,8 +239,8 @@ fn ios_vector_refusals_locate_each_dynamic_operand() {
   state on = true
   view:
     svg width=40 height=40 viewBox="0 0 100 100":
-      path fill="gray" d=d stroke-width=w stroke-opacity=(on ? 0.4 : 1)
-      circle cx=50 cy=50 r=w fill=(on ? "red" : "blue")
+      path fill="gray" d=d stroke-width=w stroke-opacity=(on ? 0.4 : 1) stroke-miterlimit=w
+      circle cx=w cy=50 r=w fill=(on ? "red" : "blue")
 "#;
     let (report, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
     let mut operands = Vec::new();
@@ -258,11 +258,7 @@ fn ios_vector_refusals_locate_each_dynamic_operand() {
         operands.push(attr);
     }
     operands.sort_unstable();
-    assert_eq!(
-        operands,
-        ["d", "r", "stroke-opacity", "stroke-width"],
-        "{report:?}"
-    );
+    assert_eq!(operands, ["cx", "stroke-miterlimit"], "{report:?}");
 }
 
 #[test]

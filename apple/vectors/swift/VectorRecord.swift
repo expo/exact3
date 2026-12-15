@@ -47,6 +47,8 @@ public struct VectorRecord {
   public var label: String?
   public var nodes: [VectorNode]
   public var rows: [(site: UInt32, what: UInt8)]
+  /// Catalogue row index to receiving shape, independent of inherited paints.
+  public var boundShapes: [Int: Int] = [:]
 
   /// The transform from user units into a box of `size` (SVG 2 §8.2).
   public func viewBoxTransform(_ size: CGSize) -> CGAffineTransform {
@@ -83,8 +85,8 @@ private let runtimeMaxWireBytes = 65_536
 private let runtimeMaxNodes = 256
 private let runtimeMaxSegments = 2_048
 private let runtimeMaxDepth = 8
-private let runtimeMaxCoord: CGFloat = 100_000
-private let runtimeMaxStrokeWidth: CGFloat = 64
+let runtimeMaxCoord: CGFloat = 100_000
+let runtimeMaxStrokeWidth: CGFloat = 64
 private let runtimeMaxMiterLimit: CGFloat = 10
 
 private struct Reader {
@@ -130,7 +132,8 @@ extension VectorRecord {
   public static func decodeRuntime(_ data: Data) throws -> VectorRecord {
     guard data.count <= runtimeMaxWireBytes else { throw VectorRecordError.budgetExceeded }
     let (record, end) = try decode(data, range: 0..<data.count)
-    guard end == data.count, record.nodes.count <= runtimeMaxNodes else {
+    guard record.boundShapes.isEmpty, end == data.count, record.nodes.count <= runtimeMaxNodes
+    else {
       throw VectorRecordError.budgetExceeded
     }
     var depths = Array(repeating: 0, count: record.nodes.count)
@@ -262,11 +265,25 @@ extension VectorRecord {
       }
       nodes.append(node)
     }
-    let rows = try (0..<rowCount).map { _ in (site: try r.u32(), what: try r.u8()) }
+    var boundShapes: [Int: Int] = [:]
+    let rows = try (0..<rowCount).map { index in
+      let site = try r.u32()
+      let what = try r.u8()
+      guard what <= 6 else { throw VectorRecordError.invalidRow }
+      if what >= 3 {
+        let node = Int(try r.u16())
+        guard nodes.indices.contains(node), nodes[node].shape != nil else {
+          throw VectorRecordError.invalidRow
+        }
+        boundShapes[index] = node
+      }
+      return (site: site, what: what)
+    }
     let fit: (Int, Int)? = align == 0 ? nil : ((align - 1) % 3, (align - 1) / 3)
     return (
       VectorRecord(
-        viewBox: viewBox, align: fit, slice: flags & 2 != 0, label: label, nodes: nodes, rows: rows),
+        viewBox: viewBox, align: fit, slice: flags & 2 != 0, label: label, nodes: nodes, rows: rows,
+        boundShapes: boundShapes),
       r.at
     )
   }

@@ -120,7 +120,7 @@ pub enum Join {
 }
 
 /// A value bound to state: the engine evaluates the binding and the host
-/// sets the layer's colour or opacity. Geometry is never a row.
+/// updates the corresponding layer without replacing the vector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Row {
     /// The plan node whose binding supplies the value.
@@ -135,6 +135,25 @@ pub enum Dynamic {
     Stroke,
     /// `color`, which every `currentColor` below it reads.
     Color,
+    /// Bound path data in a baked catalogue names its receiving shape.
+    Path(u16),
+    Radius(u16),
+    StrokeWidth(u16),
+    StrokeOpacity(u16),
+}
+
+impl Dynamic {
+    pub(crate) fn tag(self) -> u8 {
+        match self {
+            Self::Fill => 0,
+            Self::Stroke => 1,
+            Self::Color => 2,
+            Self::Path(_) => 3,
+            Self::Radius(_) => 4,
+            Self::StrokeWidth(_) => 5,
+            Self::StrokeOpacity(_) => 6,
+        }
+    }
 }
 
 const KAPPA: f32 = 0.552_284_8;
@@ -194,7 +213,7 @@ impl Geometry {
 /// paint   := 0 none | 1 current | 2 rgba:u32 | 3 light:u32 dark:u32 | 4 row:u16
 /// path    := count:u16 verb:u8* point:2f32* (verbs 0 move 1 line 2 cubic 3 close)
 /// ellipse := 4f32; rect := 6f32
-/// row     := site:u32 what:u8 (0 fill 1 stroke 2 color)
+/// row     := site:u32 what:u8 (0 fill 1 stroke 2 color 3 path 4 r 5 width 6 alpha) [shape target:u16]
 /// ```
 pub fn encode(r: &Record) -> Vec<u8> {
     try_encode(r).expect("vector record exceeds binary wire limits")
@@ -324,7 +343,15 @@ pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
     }
     for row in &r.rows {
         o.extend(row.site.to_le_bytes());
-        o.push(row.what as u8);
+        o.push(row.what.tag());
+        if let Dynamic::Path(node) | Dynamic::Radius(node) | Dynamic::StrokeWidth(node) | Dynamic::StrokeOpacity(node) =
+            row.what
+        {
+            if r.nodes.get(node as usize).is_none_or(|n| n.shape.is_none()) {
+                return Err("invalid path row target".into());
+            }
+            o.extend(node.to_le_bytes());
+        }
     }
     Ok(o)
 }
@@ -644,7 +671,8 @@ pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
         let what = match u8r(&mut at)? {
             0 => Dynamic::Fill,
             1 => Dynamic::Stroke,
-            _ => Dynamic::Color,
+            2 => Dynamic::Color,
+            _ => return Err("invalid runtime vector row"),
         };
         rows.push(Row { site, what });
     }

@@ -1128,6 +1128,7 @@ grow = [
   [17, "Select the bytecode carrier for standalone Canvas products that bundle app calls (LLP 1266.000 D1)."],
   [4, "Keep Canvas haptic and snapshot entries distinct from the captured and image archives (LLP 1266.000 D1)."],
   [215, "Present opt-in UIKit document selection and exercise all-or-nothing imports and release linkage (LLP 1069.002)."],
+  [120, "Decode bound outlines and metrics on existing layers, exercising Core Graphics and device object generation (LLP 1177.019)."],
 ]
 
 [[piece]]
@@ -1695,6 +1696,7 @@ grow = [
   [2, "Keep the drawing inside a displaced Canvas and check its size against the mounted frame (LLP 1172.018 E8)."],
   [-1, "Share the edge predicate and select the painted scalar binding when a border depends on a runtime value (LLP 1190)."],
   [100, "Publish file filter and multiplicity, validate selections and build typed Picked arrays for native controls (LLP 1258.001 D1)."],
+  [70, "Publish bounded path records and numeric paint with vector paint updates and test retained revisions (LLP 1177.019)."],
 ]
 
 [[piece]]
@@ -2012,6 +2014,7 @@ ceiling = 1200
 grow = [
   [250, "LLP 1210.000 S0.3 runtime vector bounds and dash expansion budget"],
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
+  [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
 ]
 
 [[piece]]

@@ -203,6 +203,7 @@ pub(super) struct VectorPaintData {
     pub current: (u32, u32, u32),
     pub fill: (u32, u32, u32),
     pub stroke: (u32, u32, u32),
+    pub metrics: [f32; 3],
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -270,6 +271,7 @@ pub(super) fn resolve_vector_paint(
     let stroke = resolve(stroke.unwrap_or(VectorColor::None))?;
     Ok(VectorPaintData {
         site: site.declaration,
+        metrics: paint.map_or([0.; 3], |p| p.vector_metrics),
         current,
         fill,
         stroke,
@@ -278,6 +280,7 @@ pub(super) fn resolve_vector_paint(
 
 #[cfg(exact_vectors)]
 pub(super) fn project_vector_paint(
+    _plan: &exact_plan::Plan,
     sides: &mut exact_scene::Sides,
     node: u32,
     kind: exact_scene::Kind,
@@ -287,8 +290,18 @@ pub(super) fn project_vector_paint(
     core: &exact_core_plan::paint::Reader<'_>,
     parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
 ) -> Result<(), String> {
+    #[cfg(any(not(exact_core_product), exact_bound_path))]
+    let path = if kind == exact_scene::Kind::SvgPart
+        && exact_vector::lower::has_bound_path(_plan, site.declaration)
+    {
+        vector_path(&row.properties)
+    } else {
+        String::new()
+    };
+    #[cfg(all(exact_core_product, not(exact_bound_path)))]
+    let path = String::new();
     let data = resolve_vector_paint(kind, site, row, paint, core, parent_site)?;
-    super::publication::side(
+    super::publication::insert(
         sides,
         exact_scene::VectorPaint::new(
             node,
@@ -302,7 +315,11 @@ pub(super) fn project_vector_paint(
             data.stroke.0,
             data.stroke.1,
             data.stroke.2,
+            data.metrics[0],
+            data.metrics[1],
+            data.metrics[2],
         ),
+        path,
     );
     Ok(())
 }
@@ -437,4 +454,20 @@ mod tests {
         );
         assert!(none.unwrap().is_none());
     }
+}
+
+/// The path row transports a bounded, parsed record. Empty means no outline.
+#[cfg(all(exact_vectors, any(not(exact_core_product), exact_bound_path)))]
+fn vector_path(properties: &exact_core::scene_delta::Properties) -> String {
+    use base64::Engine as _;
+    use exact_core::scene_delta::columns::Value;
+    let Some(set) = properties.carried() else {
+        return String::new();
+    };
+    let Some(Value::Str(d)) = set.get(exact_schema::PropId::D as u16) else {
+        return String::new();
+    };
+    d.with_str(exact_vector::lower::path_wire)
+        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+        .unwrap_or_default()
 }

@@ -94,6 +94,8 @@ pub struct PaintInputs<'a> {
     pub opacity: Option<f32>,
     pub fill: Option<VectorColor>,
     pub stroke: Option<VectorColor>,
+    /// Radius, stroke width and stroke opacity on an individual shape.
+    pub vector_metrics: [f32; 3],
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
@@ -192,6 +194,14 @@ impl PaintOp {
             field: PaintField::ZIndex,
             value: PaintValue::Index(value),
             apply: |out, [bits, present], _, _| out.z_index = (present != 0).then_some(bits as i32),
+        }
+    }
+
+    pub fn vector_metric(index: usize, bits: u32) -> Self {
+        Self {
+            field: PaintField::VectorMetric(index),
+            value: PaintValue::Points(bits),
+            apply: |out, [bits, _], i, _| out.vector_metrics[i] = f32::from_bits(bits),
         }
     }
 
@@ -562,6 +572,7 @@ impl Op {
                     | PaintField::PressScale
                     | PaintField::PressBackgroundColor
                     | PaintField::ScrollEdgeHidden => 0,
+                    PaintField::VectorMetric(i) if i < 3 => i,
                     PaintField::Border(i) | PaintField::Corner(i) if i < 4 => i,
                     _ => return None,
                 };

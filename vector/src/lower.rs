@@ -1,8 +1,8 @@
 //! A compiled plan's `svg` subtrees to [`Record`]s, at build.
 //!
 //! Path data, points, lengths, colours and transforms are parsed here with
-//! the kernel's own readers (one implementation, P11), so the device links
-//! no SVG parser. What this build does not draw is refused by name.
+//! the kernel's own readers (one implementation, P11). Only bound paths
+//! select the path reader for a static device product.
 
 use std::collections::BTreeMap;
 
@@ -114,6 +114,26 @@ fn bindings<'a>(plan: &'a Plan, site: u32) -> Bindings<'a> {
         };
     }
     b
+}
+
+/// A literal outline stays only in the shared catalogue.
+pub fn has_bound_path(plan: &Plan, site: u32) -> bool {
+    plan.node(NodesId(site)).bindings.iter().any(|id| {
+        let b = plan.binding(id);
+        b.kind == BindingKind::Prop && b.id == PropId::D as u16 && matches!(value(plan, b.expr), Value::Bound)
+    })
+}
+
+/// Parse exactly one path with the catalogue parser. Invalid or over-budget
+/// data clears this outline, leaving its siblings and paint bindings intact.
+pub fn path_wire(d: &str) -> Option<Vec<u8>> {
+    if d.len() > RUNTIME_MAX_WIRE_BYTES || d.contains(';') {
+        return None;
+    }
+    let record = template("0 0 1 1", d, false).ok()?;
+    let bytes = try_encode(&record).ok()?;
+    validate_runtime_wire(&bytes).ok()?;
+    Some(bytes)
 }
 
 /// The inherited paint state while walking down (SVG 2 §13 initial values).
@@ -357,7 +377,7 @@ impl Lowering<'_> {
             // record draws inside it.
         }
         for what in self.regions.get(&site).cloned().unwrap_or_default() {
-            self.refuse(site, what, "Choose SVG children with literal component arguments and constants; bind only fill, stroke or color at runtime");
+            self.refuse(site, what, "Choose SVG children with literal component arguments and constants; bind path data, fill, stroke or color at runtime");
         }
         let inherited = self.paint(site, &b, &Inherited::default());
         for child in self.children.get(&site).cloned().unwrap_or_default() {
@@ -400,15 +420,30 @@ impl Lowering<'_> {
             );
         }
         for what in self.regions.get(&site).cloned().unwrap_or_default() {
-            self.refuse(site, what, "Choose SVG children with literal component arguments and constants; bind only fill, stroke or color at runtime");
+            self.refuse(site, what, "Choose SVG children with literal component arguments and constants; bind path data, fill, stroke or color at runtime");
         }
-        let b = bindings(plan, site);
+        let mut b = bindings(plan, site);
+        // Scalar updates target a retained shape. Inherited group metrics still
+        // require literals because one group can feed many descendants.
+        let mut take_metric = |style| {
+            if ty != NodeType::SvgGroup && b.styles.get(&(style as u16)) == Some(&Value::Bound) {
+                b.styles.remove(&(style as u16));
+                true
+            } else {
+                false
+            }
+        };
+        let radius = ty == NodeType::SvgCircle && take_metric(StyleId::R);
+        let width = take_metric(StyleId::StrokeWidth);
+        let alpha = take_metric(StyleId::StrokeOpacity);
         let mut test_id = None;
+        let mut live_path = false;
         let mut text = BTreeMap::new();
         for (&id, &v) in &b.props {
             match PropId::from_wire(id) {
                 Some(PropId::TestId) => test_id = str_of(v),
                 Some(p @ (PropId::D | PropId::Points | PropId::X1 | PropId::Y1 | PropId::X2 | PropId::Y2)) => match v {
+                    Value::Bound if ty == NodeType::SvgPath && p == PropId::D => live_path = true,
                     Value::Bound => self.dynamic(
                         site,
                         BindingKind::Prop,
@@ -476,8 +511,30 @@ impl Lowering<'_> {
                 ),
             }
         }
-        let paint = self.paint(site, &b, inherited);
-        let geometry = if ty == NodeType::SvgGroup { None } else { self.geometry(site, ty, &text, &lengths) };
+        if radius {
+            // A unit circle preserves its centre even if the first radius is zero.
+            lengths.insert(StyleId::R, 1.0);
+        }
+        let mut paint = self.paint(site, &b, inherited);
+        if width {
+            paint.width = 1.;
+        }
+        if alpha {
+            paint.stroke_opacity = 1.;
+        }
+        if (width || radius) && !paint.dashes.is_empty() {
+            return self.refuse(site, "dashes on a bound shape", "Use a solid stroke or literal geometry");
+        }
+        let geometry = if live_path {
+            if !paint.dashes.is_empty() {
+                return self.refuse(site, "dashes on a bound path", "Use a solid stroke or a literal path");
+            }
+            Some(Geometry::Path(Vec::new()))
+        } else if ty == NodeType::SvgGroup {
+            None
+        } else {
+            self.geometry(site, ty, &text, &lengths)
+        };
         if ty != NodeType::SvgGroup && geometry.is_none() {
             // A shape with no area renders nothing (SVG 2 §10), as in a browser.
             return;
@@ -505,6 +562,18 @@ impl Lowering<'_> {
             }
             return;
         };
+        if live_path {
+            self.row(site, Dynamic::Path(index));
+        }
+        if radius {
+            self.row(site, Dynamic::Radius(index));
+        }
+        if width {
+            self.row(site, Dynamic::StrokeWidth(index));
+        }
+        if alpha {
+            self.row(site, Dynamic::StrokeOpacity(index));
+        }
         self.record.nodes.push(Node {
             parent,
             transform,
@@ -533,7 +602,7 @@ impl Lowering<'_> {
     }
 
     fn row(&mut self, site: u32, what: Dynamic) -> Paint {
-        if let Some(&i) = self.rows.get(&(site, what as u8)) {
+        if let Some(&i) = self.rows.get(&(site, what.tag())) {
             return Paint::Row(i);
         }
         let Some(next) = u16::try_from(self.record.rows.len()).ok().filter(|&i| i < u16::MAX) else {
@@ -547,7 +616,7 @@ impl Lowering<'_> {
             }
             return Paint::None;
         };
-        self.rows.insert((site, what as u8), next);
+        self.rows.insert((site, what.tag()), next);
         self.record.rows.push(Row { site, what });
         Paint::Row(next)
     }
@@ -812,7 +881,7 @@ pub const REFUSED: &[&str] = &[
     "miter-clip and arcs joins",
     "mix-blend-mode",
     "visibility",
-    "a dynamic d, points, geometry, transform or opacity",
+    "dynamic points, non-path geometry, transform or opacity",
 ];
 
 /// The paths of a one-colour icon. Each path fills independently, including

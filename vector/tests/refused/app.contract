@@ -19,6 +19,7 @@ component App:
         path d="M0 0h2" fill="url(#a)" transform-origin="center"
         path d="M0 0 L 2 2 Q"
         circle r=(on ? 2 : 3) cx="50%"
+        ellipse rx=(on ? 2 : 3) ry=2
         rect width=4
           height=4
           fill=(on ? "red" : "blue")

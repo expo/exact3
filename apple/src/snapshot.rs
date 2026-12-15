@@ -502,7 +502,7 @@ pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node
 
 /// # Safety
 /// Consumer and count are live. The string is borrowed until the next apply.
-#[cfg(any(exact_native, exact_canvas_images, exact_tier2_text))]
+#[cfg(any(exact_native, exact_canvas_images, exact_tier2_text, exact_vectors))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_side_text(
     raw: *const c_void,
@@ -511,6 +511,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
     count: *mut usize,
 ) -> *const u8 {
     let text = match exact_scene::Table::of(table) {
+        #[cfg(exact_vectors)]
+        Some(exact_scene::Table::VectorPaint) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::VectorPaint>(node as u32)
+            .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
         Some(exact_scene::Table::DragOffer) => (*raw.cast::<Held>())
             .scene

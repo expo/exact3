@@ -16,6 +16,7 @@ pub enum PaintField {
     ForegroundBlur,
     Fill,
     Stroke,
+    VectorMetric(usize),
     Translate,
     TranslatePercent,
     TranslateZ,
@@ -44,6 +45,7 @@ impl PaintField {
         matches!(
             self,
             Self::Corner(_)
+                | Self::VectorMetric(_)
                 | Self::Opacity
                 | Self::Scale
                 | Self::Translate
@@ -89,6 +91,12 @@ pub fn field(name: &str) -> Option<PaintField> {
         Some(PaintField::ObjectFit)
     } else if name == "fill" {
         Some(PaintField::Fill)
+    } else if name == "r" {
+        Some(PaintField::VectorMetric(0))
+    } else if name == "stroke_width" {
+        Some(PaintField::VectorMetric(1))
+    } else if name == "stroke_opacity" {
+        Some(PaintField::VectorMetric(2))
     } else if name == "stroke" {
         Some(PaintField::Stroke)
     } else if name == "translate" {

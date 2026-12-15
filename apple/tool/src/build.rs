@@ -520,6 +520,11 @@ fn build_at(
             ..
         } = hosts;
         own.file_picker = file_picker;
+        own.bound_path = plan
+            .nodes
+            .iter()
+            .enumerate()
+            .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.date_picker = date_picker;
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));

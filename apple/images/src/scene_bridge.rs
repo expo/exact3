@@ -501,6 +501,12 @@ fn convert_tables(
     }
     #[cfg(exact_vectors)]
     for row in vectors {
+        // Keep the parsed path from the same core revision as the projected paint.
+        let path = sides
+            .vectors
+            .remove(&u64::from(row.node))
+            .map(|(_, path)| path)
+            .unwrap_or_default();
         sides.vectors.insert(
             u64::from(row.node),
             (
@@ -516,8 +522,11 @@ fn convert_tables(
                     row.stroke.0,
                     row.stroke.1,
                     row.stroke.2,
+                    f32::from_bits(row.metrics[0]),
+                    f32::from_bits(row.metrics[1]),
+                    f32::from_bits(row.metrics[2]),
                 ),
-                String::new(),
+                path,
             ),
         );
     }

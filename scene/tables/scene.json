@@ -3541,6 +3541,22 @@
         [
           "stroke_dark",
           "u32"
+        ],
+        [
+          "radius",
+          "f32"
+        ],
+        [
+          "stroke_width",
+          "f32"
+        ],
+        [
+          "stroke_opacity",
+          "f32"
+        ],
+        [
+          "path",
+          "str"
         ]
       ],
       "feature": "vectors"
@@ -5554,10 +5570,10 @@
       }
     ]
   },
-  "vector_version": 147,
-  "typography_vector_version": 191,
-  "native_vector_version": 200,
-  "admission_vector_version": 201,
+  "vector_version": 202,
+  "typography_vector_version": 203,
+  "native_vector_version": 204,
+  "admission_vector_version": 205,
   "vector_kinds": [
     {
       "name": "Svg",

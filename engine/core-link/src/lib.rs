@@ -13,7 +13,7 @@ use std::{collections::BTreeSet, fmt::Write};
 
 use exact_core_plan::{
     binding_closed_values, grid_column_count, grid_guard_in_scope, grid_template_id,
-    grid_templates, paint, style_operand, theme_fixed_literal, THEME,
+    grid_templates, paint, parse_scalar_open, style_operand, theme_fixed_literal, THEME,
 };
 mod development;
 mod fonts;
@@ -1049,6 +1049,7 @@ fn style_entries(
                             format!("tint(exact_core_plan::paint::Tint::Pair({c:?}))")
                         }
                         (F::ZIndex, V::Index(z)) => format!("z_index({z:?})"),
+                        (F::VectorMetric(i), V::Points(n)) => format!("vector_metric({i},{n})"),
                         (F::Opacity, V::Opacity(bits)) => format!("opacity({bits})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
