@@ -9,7 +9,9 @@ fn svg_roots(plan: &exact_plan::Plan) -> Vec<u32> {
     plan.nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| exact_kernel_style::NodeType::from_wire(node.node_type) == Some(exact_kernel_style::NodeType::Svg))
+        .filter(|(_, node)| {
+            exact_kernel_style::NodeType::from_wire(node.node_type) == Some(exact_kernel_style::NodeType::Svg)
+        })
         .map(|(site, _)| site as u32)
         .collect()
 }
@@ -340,7 +342,7 @@ fn parameters() -> BTreeMap<String, Vec<serde_json::Value>> {
 
 fn generated_combinations(parameters: &BTreeMap<String, Vec<serde_json::Value>>) -> Vec<Arguments> {
     let declared: Vec<_> = COMBINATIONS
-        .split("  props\n")
+        .split("  props:\n")
         .nth(1)
         .unwrap()
         .split("  state")
@@ -484,9 +486,10 @@ fn combinations_keep_instance_paint_rows(decoders: &[std::path::PathBuf]) {
 
 #[test]
 fn unknown_conditions_are_distinct_from_named_budget_limits_and_runtime_reads() {
+    // Keep these conditions inside a group. A direct child can select whole drawings (LLP 1254.001 D2).
     let mut calls = "fn f0() -> bool = true\n".to_string();
     for i in 1..=17 {
-        calls += &format!("fn f{i}(): bool = f{}()\n", i - 1);
+        calls += &format!("fn f{i}() -> bool = f{}()\n", i - 1);
     }
     for (functions, condition, reason) in [
         ("", "\"a\" < \"b\"", "constancy unknown"),
@@ -494,7 +497,7 @@ fn unknown_conditions_are_distinct_from_named_budget_limits_and_runtime_reads() 
         ("", "choice", "not a constant"),
     ] {
         let source = format!(
-            "{functions}component App\n  state choice = true\n  view\n    svg\n      if {condition}\n        circle r=1\n"
+            "{functions}component App\n  state choice = true\n  view\n    svg\n      g\n        if {condition}\n          circle r=1\n"
         );
         let plan = contract::compile(&source).unwrap();
         assert_eq!(plan.regions.len(), 1);
@@ -516,6 +519,17 @@ fn expansion_substitutes_a_child_derive_before_svg_folding() {
 fn row_operands_are_not_constants() {
     let source = "component App\n  view\n    row\n      for i in range(2) key=i\n        svg\n          if i == 0\n            circle r=1\n";
     let plan = contract::compile(source).unwrap();
+    // A direct condition chooses the drawing for each row. Its operand remains live.
+    let site = svg_roots(&plan)[0];
+    let arm = plan.node(exact_plan::NodesId(site)).arm.unwrap();
+    let region = plan.region(plan.arm(arm).region);
+    assert_eq!(region.kind, exact_plan::RegionKind::When);
+    assert!(region.arm.is_some());
+    assert!(exact_vector::bake(&plan).is_ok());
+
+    // A nested condition stays inside the drawing, so the baker must still refuse it.
+    let grouped = source.replace("if i == 0\n            circle", "g\n            if i == 0\n              circle");
+    let plan = contract::compile(&grouped).unwrap();
     let refusal = exact_vector::bake(&plan).unwrap_err();
     assert!(refusal.contains("not a constant: LoadItem"), "{refusal}");
 }
@@ -526,11 +540,13 @@ fn kept_svg_runtime_conditions_do_not_claim_constancy() {
     for (declaration, condition) in
         [("", "performanceNow() > 0"), ("  mutation saved as shape string\n", "pending(saved)")]
     {
-        let app = format!("component App\n{declaration}  view\n    svg\n      if {condition}\n        circle r=1\n");
+        let app = format!(
+            "component App\n{declaration}  view\n    svg\n      g\n        if {condition}\n          circle r=1\n"
+        );
         let plan = contract::compile(&app).unwrap();
         assert_eq!(plan.regions.len(), 1, "{condition}");
         let refusal = exact_vector::bake(&plan).unwrap_err();
-        if !refusal.contains("svg plan node 0")
+        if !refusal.contains("svg plan node 1")
             || !(refusal.contains("constancy unknown") || refusal.contains("expression not folded"))
             || refusal.contains("constant but not decided")
         {
@@ -539,4 +555,13 @@ fn kept_svg_runtime_conditions_do_not_claim_constancy() {
         eprintln!("{condition}: {refusal}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn drawing_a_shape_for_each_row_names_the_unsupported_loop() {
+    let source =
+        "component App:\n  view:\n    svg width=24 height=24:\n      for k in range(2) key=k:\n        circle r=4\n";
+    let plan = contract::compile(source).unwrap();
+    let error = exact_vector::bake(&plan).unwrap_err();
+    assert!(error.contains("`for` loop inside an SVG"), "{error}");
 }

@@ -12,9 +12,12 @@ impl StyledPlatform for Text {
     }
 }
 fn source(condition: &str, functions: &str, runtime: bool) -> String {
+    // Keep the runtime oracle's condition inside the drawing. An empty group
+    // adds no path and prevents lifting a sole conditional into a root region.
+    let sibling = if runtime { "      g\n" } else { "" };
     format!(
-        "{functions}\ncomponent App\n  state argument = true\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      if {}\n        circle r=1\n      else\n        circle r=2\n",
-        if runtime { format!("argument and ({condition})") } else { condition.to_string() }
+        "{functions}\ncomponent App\n  state argument = true\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n{sibling}      if {}\n        circle r=1\n      else\n        circle r=2\n",
+        if runtime { format!("argument && ({condition})") } else { condition.to_string() }
     )
 }
 fn runtime(condition: &str, functions: &str) -> Result<(), String> {
@@ -84,7 +87,7 @@ fn folder_declines_strings_past_its_bound_and_short_circuits_like_runtime() {
     let refusal = runtime(&huge, functions).unwrap_err();
     assert!(refusal.contains("CommitRefused"), "{refusal}");
     eprintln!("double^27(\"a\") == \"\": folder declines; runtime refuses: {refusal}");
-    for condition in [format!("false and ({huge})"), format!("true or ({huge})"), "false and (\"a\" < \"b\")".into()] {
+    for condition in [format!("false && ({huge})"), format!("true || ({huge})"), "false && (\"a\" < \"b\")".into()] {
         let plan = contract::compile(&source(&condition, functions, false)).unwrap();
         assert!(plan.regions.is_empty(), "{condition}");
         runtime(&condition, functions).unwrap();
@@ -137,10 +140,10 @@ fn svg_fold_policy_preserves_keyframe_acceptance() {
     }
     let app = "component App\n  view\n    view animation=\"probe 1s\"\n";
     let bounded_string = contract::compile(&format!(
-        "fn double(x: string): string = x + x\nfn opacityFor(x: string): number = x != \"\" ? 1 : 0\nkeyframes probe\n  to opacity=opacityFor({doubled})\n{app}"
+        "fn double(x: string) -> string = x + x\nfn opacityFor(x: string) -> number = x != \"\" ? 1 : 0\nkeyframes probe\n  to opacity=opacityFor({doubled})\n{app}"
     ));
     let eager_operand = contract::compile(&format!(
-        "fn fade(b: bool): number = b ? 1 : 0\nkeyframes probe\n  to opacity=fade(true or 123)\n{app}"
+        "fn fade(b: bool) -> number = b ? 1 : 0\nkeyframes probe\n  to opacity=fade(true || 123)\n{app}"
     ));
     assert_eq!(
         (
@@ -161,9 +164,9 @@ fn over_budget_conditions() -> Vec<(String, String, &'static str)> {
     for n in 1..=16 {
         let previous = n - 1;
         if n <= 11 {
-            visits += &format!("fn visit{n}(b: bool): bool = visit{previous}(b) == visit{previous}(!b)\n");
+            visits += &format!("fn visit{n}(b: bool) -> bool = visit{previous}(b) == visit{previous}(!b)\n");
         }
-        depth += &format!("fn deep{n}(): bool = deep{previous}()\n");
+        depth += &format!("fn deep{n}() -> bool = deep{previous}()\n");
     }
     vec![
         (format!("{bytes} != \"\""), "fn double(x: string) -> string = x + x\n".into(), "bytes"),

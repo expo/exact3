@@ -20,6 +20,7 @@ use exact_core_regions::template::{
 use exact_plan::{strings::MAX_STRING, NodesId};
 
 mod feedback;
+pub(crate) use feedback::WindowReader;
 pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
@@ -82,7 +83,7 @@ pub(crate) struct List {
     /// Last accepted position in host coordinates, including leading padding.
     /// Preparing a new anchor or padding must not move this reading.
     observed_offset: f64,
-    /// Cumulative displacement of the reading row across keyed edits. The
+    /// Cumulative displacement of the reading row across keyed edits and measurements. The
     /// presenter may skip intermediate edits or place the same frame twice.
     anchor_shift: f64,
     start_armed: bool,
@@ -662,6 +663,11 @@ impl List {
         })
     }
 
+    fn apply_anchor(&mut self, (offset, shift): (f64, f64)) {
+        self.offset = offset;
+        self.anchor_shift += shift;
+    }
+
     fn len(&self) -> usize {
         self.staged_prefix.len()
             + (self.prefix.len() - self.staged_pop_front)
@@ -792,13 +798,11 @@ impl List {
                 let finish = |list: &mut Self, index: &SizeIndex, ran| -> Result<_, Trap> {
                     if let (Some(anchor), Some((port, ..))) = (&run_anchor, list.port) {
                         let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
-                        let offset = index
-                            .restore_anchor(anchor, port, resolve)
-                            .map_err(corrupt)?;
-                        if old_start != new_start && count > 0 {
-                            list.anchor_shift += offset - list.offset;
-                        }
-                        list.offset = offset;
+                        list.apply_anchor(
+                            index
+                                .restore_anchor(anchor, port, resolve)
+                                .map_err(corrupt)?,
+                        );
                     }
                     Ok((ran, visits))
                 };
@@ -899,7 +903,7 @@ impl List {
                 }
             }
             if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                self.offset = index.restore_anchor(&anchor, port, Some).map_err(corrupt)?;
+                self.apply_anchor(index.restore_anchor(&anchor, port, Some).map_err(corrupt)?);
             }
             let ran = found.keyed.len() as u64;
             self.fresh = found.keyed;
@@ -1016,18 +1020,10 @@ impl List {
             if moved {
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
-                let mut shifted = false;
-                let offset = index
-                    .restore_anchor(&anchor, port, |old| {
-                        let next = index.position(&self.row(old).identity);
-                        shifted = next.is_some_and(|new| new != old);
-                        next
-                    })
+                let restored = index
+                    .restore_anchor(&anchor, port, |old| index.position(&self.row(old).identity))
                     .map_err(corrupt)?;
-                if shifted {
-                    self.anchor_shift += offset - self.offset;
-                }
-                self.offset = offset;
+                self.apply_anchor(restored);
             }
         }
         let keys = items.len() as u64;
@@ -1360,13 +1356,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.region.as_ref()?.windows()
     }
 
-    pub(in crate::state) fn list_generations(&self) -> Option<&BTreeMap<SlotId, u32>> {
-        if const { SELECT & crate::WINDOWS == 0 } {
-            return None;
-        }
-        let held = &self.state.as_ref()?.region.as_ref()?.rows.as_ref()?.1;
-        Some(&held.downcast_ref::<List>()?.mounts.live)
-    }
     pub fn shown_target(
         &self,
         numbers: &exact_core::scene_names::NodeNumbers,

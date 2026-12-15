@@ -287,16 +287,20 @@ extension SessionView {
       let snapped = grid.snapRect(frame, origin: absOrigin)
       if !whole { transitions.placing(self, snapshot, id) }
       var attachedOrMoved = false
+      var placedBeforeAttachment = false
       if view.superview !== targetParent {
         if let oldParent = view.superview {
           dirtyParentViews[ObjectIdentifier(oldParent)] = oldParent
         }
+        placedBeforeAttachment = placeNewMacNativeView(view, snapped, id, snapshot)
         targetParent.addSubview(view)
         dirtyParentViews[ObjectIdentifier(targetParent)] = targetParent
         focusTopologyChanged = true
         attachedOrMoved = true
       }
-      if placeMacView(view, snapped, id, snapshot) { attachedOrMoved = true }
+      if !placedBeforeAttachment && placeMacView(view, snapped, id, snapshot) {
+        attachedOrMoved = true
+      }
       if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
         applyAppBoxShadow(box, id, snapshot, self)
       }

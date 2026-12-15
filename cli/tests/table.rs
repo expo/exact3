@@ -1205,10 +1205,12 @@ component CopyButton:
     let child_write = call("copy.contract", child, "writeText");
     let at = entry.find("resource availability").unwrap();
     let resource = ("app.contract", at, at + "resource".len());
+    let sends = [read, write, child_write];
     for host in ["--strict", "ios", "macos", "android"] {
         let (out, _) = run(&format!("exact check {host} app.contract"), &files);
+        let refused = if host == "--strict" { sends.len() } else { 1 };
         for (key, expected) in [
-            ("modules.send", &[read, write, child_write][..]),
+            ("modules.send", &sends[..refused]),
             ("send.modules", &[read][..]),
             ("resource.modules", &[resource][..]),
             ("completion.modules", &[resource, read][..]),

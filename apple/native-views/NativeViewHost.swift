@@ -382,7 +382,7 @@ final class SceneNativeViewContainer: ExactNativeView {
     }
   #endif
 
-  private func fitChild() {
+  func fitChild() {
     if let child = instance?.view, child.frame != bounds {
       child.frame = bounds
     }

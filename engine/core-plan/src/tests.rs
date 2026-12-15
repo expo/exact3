@@ -20,6 +20,7 @@ fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
     product: None,
+    clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
     property_mask: PAINT_ORDER
         | VIEWPORT_MINIMA

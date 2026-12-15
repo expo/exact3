@@ -10,6 +10,9 @@ pub mod vocab;
 #[allow(unused_imports)]
 use vocab::no_std_prelude::*;
 mod catalog;
+/// Identifiers belong to the package. The plan reader must also build without std.
+#[path = "../../../modules/packages/clipboard/src/identity.rs"]
+pub mod clipboard_identity;
 pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
 pub mod presentation;
@@ -19,8 +22,8 @@ pub use catalog::IMAGE_NODES;
 pub use catalog::{AdmissionHost, CATALOGUE};
 pub mod baked;
 pub use code::{
-    clipboard_writer_required, derive_evaluation_order, native_action_entries,
-    resource_evaluation_order,
+    admit_clipboard, clipboard_command, clipboard_module, clipboard_writer_required,
+    derive_evaluation_order, native_action_entries, resource_evaluation_order, ClipboardSite,
 };
 mod code;
 pub use code::{
@@ -82,7 +85,7 @@ pub use vocab::Column as StyleColumn;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ListPlacement {
     pub count: usize,
-    /// Cumulative displacement of the reading row across keyed edits.
+    /// Cumulative displacement of the reading row across keyed edits and measurements.
     pub shift: f64,
     /// Exclusive distance from the native end that follows growth. Zero disables following.
     pub end_slack: f64,
@@ -115,6 +118,8 @@ use columns::rule_of;
 #[derive(Clone, Copy)]
 pub struct Links {
     pub product: Option<&'static Product>,
+    /// Present when the plan declares a native clipboard operation, including an unused action.
+    pub clipboard: Option<fn(&Plan, ClipboardSite<'_>, bool, &mut Option<bool>) -> bool>,
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input, has a

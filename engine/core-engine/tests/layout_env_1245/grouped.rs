@@ -642,6 +642,11 @@ component App
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
     let list = node_id(&mut engine, "cards");
+    #[cfg(exact_native)]
+    {
+        let record = &scene.row::<exact_scene::Reorder>(list).unwrap().0;
+        assert_eq!((record.index, record.first_y), (40, 0.));
+    }
     let revision = scene.header.revision;
     for top in [64., 96., 0.] {
         sample.safe_area.top = top;
@@ -695,6 +700,7 @@ component App
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
     let list = node_id(&mut engine, "done");
+    let source = node_id(&mut engine, "todo");
     let wrapper = scene.parent(node_id(&mut engine, "first")).unwrap();
     // The populated list stays fixed. Only the empty destination reads the moving edge.
     for (top, expected) in [(0., 15.), (64.5, 67.5), (96., 99.), (0., 15.)] {
@@ -705,6 +711,8 @@ component App
         let record = &scene.row::<exact_scene::Reorder>(list).unwrap().0;
         assert_eq!(record.index, 0);
         assert_eq!(record.first_y, expected);
+        let source = &scene.row::<exact_scene::Reorder>(source).unwrap().0;
+        assert_eq!((source.index, source.first_y), (1, 0.));
         assert_eq!(scene.item(wrapper).unwrap().node.y, 15.);
         assert_eq!(engine.resize_with_sample(sample), Verdict::Idle);
         assert!(engine.take_revision().unwrap().is_none());

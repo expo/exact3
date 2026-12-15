@@ -1460,3 +1460,28 @@ fn linear_background_needs_a_native_box_and_its_paint_table() {
         assert!(emit(&text, false, false, true, false).is_err());
     }
 }
+
+#[test]
+fn clipboard_admission_is_selected_by_the_authored_operation() {
+    for (actions, view, expected) in [
+        ("", "text \"copyText\"", "None"),
+        (
+            "  action copy:\n    copyText(\"hi\")\n",
+            "text \"Quiet\"",
+            "Some(exact_core_plan::admit_clipboard::<false>)",
+        ),
+        (
+            "  action copy:\n    copyText(\"hi\")\n",
+            "button \"Copy\" press=copy",
+            "Some(exact_core_plan::admit_clipboard::<false>)",
+        ),
+    ] {
+        let plan =
+            contract::compile(&format!("component App:\n{actions}  view:\n    {view}\n")).unwrap();
+        let links = exact_core_link::emit_uikit(&plan, false, false, false, false).unwrap();
+        assert!(
+            links.contains(&format!("clipboard: {expected},")),
+            "{links}"
+        );
+    }
+}

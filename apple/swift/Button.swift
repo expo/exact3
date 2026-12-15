@@ -54,9 +54,7 @@ extension SessionView {
         if let label = button.titleLabel { styleText(label, titleNode) }
       }
     #endif
-    let ink: ExactSceneTextColour? = ids.compactMap {
-      snapshot.row($0, .textcolour) as ExactSceneTextColour?
-    }.first
+    let ink = snapshot.buttonTitleInk(caption.first, button: id)
     button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)
     let slop: ExactSceneSlop? = snapshot.row(id, .slop)
     button.slop =

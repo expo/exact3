@@ -414,6 +414,8 @@ grow = [
   [67, "Read unsaved Contract modules for web checks and resolve imported styles in exact fmt"],
   [20, "Require an explicit OTA preflight, refuse unavailable publication and reject a lone evolution manifest (LLP 1209.002 D2)."],
   [16, "Classify OTA manifest and rollback refusals and include publication status in local check results (LLP 1209.002 D2)."],
+  [10, "Locate a conditional root SVG and explain the stable parent required by its arms (LLP 1254.001 D2, LLP 1258.003 D4)."],
+  [4, "Locate both package and built-in text writes in native command diagnostics (LLP 1172.008 E2)."],
 ]
 
 [[piece]]
@@ -1610,6 +1612,8 @@ grow = [
   [7, "Cover consecutive fast movements in dense AppKit lists within the existing lead limit (LLP 1190 C10)."],
   [21, "Publish prepared rows during continuous AppKit scrolling while preserving queued input order (LLP 1250.001 D2)."],
   [6, "Keep measured Mac rows ahead after a quiet reversal past a viewport from the edge (LLP 1190 C10)."],
+  [11, "Spread growth of the dense AppKit list buffer across two fast refills (LLP 1190 C10)."],
+  [41, "Select the built-in or package clipboard admission check only for products that declare it."],
 ]
 
 [[piece]]
@@ -3230,6 +3234,7 @@ grow = [
   [103, "Share box border rendering with Mac fields and retain separate edges through editing and resize (LLP 1252 D3)."],
   [-24, "Share the Mac field and box border renderer with labels, images and video (LLP 1252 D3)."],
   [56, "Keep measured document sizes and report inset-only horizontal travel without changing a virtual list’s axis. LLP 1252 D3."],
+  [18, "Place detached native containers and fit their children before AppKit window attachment. LLP 1252 D1."],
 ]
 
 [[piece]]

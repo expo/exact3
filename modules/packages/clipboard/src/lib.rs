@@ -27,7 +27,9 @@ use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub const PACKAGE_ID: &str = "@exact/clipboard";
+mod identity;
+pub use identity::PACKAGE_ID;
+use identity::WRITE_TEXT;
 
 /// Manages clipboard spill temp files cleaned on TTL expiry and `destroy()` (LLP 1172.008.000 §3.7).
 #[derive(Default)]
@@ -162,7 +164,7 @@ pub fn schema() -> ModuleSchema {
                 doc: "Read plain text from clipboard.".into(),
             },
             OperationDecl {
-                name: "writeText".into(),
+                name: WRITE_TEXT.into(),
                 slice: "core".into(),
                 affinity: ExecutionAffinity::Pool,
                 sync_from_owner: false,
@@ -303,7 +305,7 @@ impl L1Reducer for ClipboardReducer {
             return (next, Vec::new());
         };
         let result = match operation.as_str() {
-            "writeText" => {
+            WRITE_TEXT => {
                 let text = args.get("text").and_then(Json::as_str).unwrap_or("");
                 if text.len() > MAX_CLIPBOARD_BYTES {
                     Err("PAYLOAD_TOO_LARGE".into())

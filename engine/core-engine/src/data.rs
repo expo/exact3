@@ -217,11 +217,18 @@ where
     /// Deliver each committed clipboard argument in action order.
     pub fn take_clipboard_writes(&mut self, mut write: impl FnMut(&str)) {
         if let Some(session) = self.session.as_mut() {
-            for args in session.drain_named_commands("copyText") {
-                if let [value] = args.as_slice() {
-                    if let Some(text) = value.as_str() {
-                        write(text);
+            let plan = &self.plan;
+            let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
+            for (name, args) in session.drain_matching_commands(copy) {
+                let text = match (plan.module_named(&name), args.as_slice()) {
+                    (None, [value]) => value.as_str(),
+                    (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => {
+                        fields[0].as_str()
                     }
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    write(text);
                 }
             }
         }

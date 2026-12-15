@@ -16,6 +16,22 @@ pub struct IosAdmissionRefusal {
     pub message: String,
     pub guidance: Option<String>,
     pub nodes: Vec<exact_plan::NodesId>,
+    /// Specific operand of a single-node refusal, when the compiler knows it.
+    pub binding: Option<exact_plan::BindingsId>,
+}
+
+impl IosAdmissionRefusal {
+    /// Preserve a compiler-selected operand while mapping the other refusals to their nodes.
+    pub fn sites(&self) -> BTreeSet<exact_core_plan::AdmissionSite> {
+        use exact_core_plan::AdmissionSite::{Node, NodeBinding};
+        self.nodes
+            .iter()
+            .map(|&node| match self.binding {
+                Some(id) => NodeBinding(node, id),
+                None => Node(node),
+            })
+            .collect()
+    }
 }
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
@@ -228,6 +244,7 @@ pub fn check_ios_plan(
     let manifest = contract::Manifest::read(app_dir).map_err(|message| {
         vec![IosAdmissionRefusal {
             nodes: Vec::new(),
+            binding: None,
             key: None,
             message,
             guidance: Some("repair app.json before checking iOS".into()),
@@ -237,6 +254,7 @@ pub fn check_ios_plan(
     if let Err(message) = crate::build::haptics::Patterns::for_plan(app_dir, &manifest.json, plan) {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
+            binding: None,
             key: Some("apple.haptics".into()),
             message,
             guidance: Some("check the cue and bundle-relative resource paths in app.json".into()),
@@ -254,6 +272,7 @@ pub fn check_ios_plan(
     {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
+            binding: None,
             key: Some("command.copyText".into()),
             message,
             guidance: None,
@@ -262,6 +281,7 @@ pub fn check_ios_plan(
     if let Some((key, message)) = crate::build::sharing::command_refusal(plan, canvas, is_origin) {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
+            binding: None,
             key: Some(key.into()),
             message: message.into(),
             guidance: None,
@@ -273,6 +293,7 @@ pub fn check_ios_plan(
             message: format!("UIKit cannot present {}. {}", r.description, r.guidance),
             guidance: Some(r.guidance),
             nodes: r.nodes,
+            binding: None,
         });
     }
     if plan
@@ -289,12 +310,14 @@ pub fn check_ios_plan(
                     message: format!("UIKit cannot draw {}", issue.what),
                     guidance: Some(issue.fix),
                     nodes: vec![NodesId(issue.site)],
+                    binding: issue.binding,
                 }),
         );
     }
     for (site, name) in crate::selection::style_refusals_for_product(plan, tier2, canvas) {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
+            binding: None,
             key: Some(format!("host.ios.node.{site}.style.{name}")),
             message: format!("UIKit cannot present {name} on plan node {site}"),
             guidance: Some(if name.ends_with("DragFor") {
@@ -311,6 +334,7 @@ pub fn check_ios_plan(
         if let Err(err) = crate::build::native_views::select(plan, app_dir, false, false) {
             refusals.push(IosAdmissionRefusal {
                 nodes: Vec::new(),
+                binding: None,
                 key: Some("host.ios.native-views.missing-module".into()),
                 message: err,
                 guidance: Some(
@@ -378,6 +402,7 @@ pub fn check_ios_plan(
         };
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
+            binding: None,
             key,
             message,
             guidance,
@@ -779,6 +804,7 @@ fn check_uikit_nodes(
                     message,
                     guidance: Some(guidance.into()),
                     nodes: vec![node_id],
+                    binding: None,
                 });
             }
         };

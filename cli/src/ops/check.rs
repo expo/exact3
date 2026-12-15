@@ -360,11 +360,7 @@ pub fn run(request: &Request) -> Outcome {
                 exact_apple_tool::admit::check_ios_plan(&plan, app_dir, is_origin, engine_admitted)
             {
                 for r in refusals {
-                    let sites = r
-                        .nodes
-                        .into_iter()
-                        .map(exact_core_plan::AdmissionSite::Node)
-                        .collect();
+                    let sites = r.sites();
                     refuse(r.message, r.key, r.guidance, sites);
                 }
             }

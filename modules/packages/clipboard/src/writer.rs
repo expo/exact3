@@ -45,7 +45,7 @@ impl ClipboardWriter {
             .admit_call(
                 &mut self.coordinators,
                 PACKAGE_ID,
-                "writeText",
+                crate::WRITE_TEXT,
                 &args,
                 self.owner,
                 CallOrigin::App,

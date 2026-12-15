@@ -106,6 +106,14 @@ can create its view during the first apply. Other factories wait until the first
 has been acknowledged. The container follows the scene's padding-edge clip. Visible
 overflow never expands its hit area (LLP 1172.008 E4).
 
+Before attaching a new native container, place it once using the snapped scene
+frame and fit its child to the logical bounds. A child can choose its initial
+viewport as it enters the window. Its size must be independent of whether
+the parent has already entered that window. An intrinsic measurement can
+still arrive later. A zero scale retains the hidden placement rule.
+The module fixture checks the first window size of fixed panels, including
+a 120 by 60 point child displayed at half scale.
+
 The host checks the mounted instance and node generation again when it delivers a
 queued event. A removal invalidates the instance before calling its destructor.
 If `setProps` throws, AppKit refuses the revision. Queued callbacks from that revision
@@ -1999,6 +2007,10 @@ ends, keeping the unused part behind the clip lets a fast return reuse
 those rows. A turn inside the quiet interval can hide part of that
 movement from Core. In a dense list, prepare for the burst even on a
 shorter step if two steps would leave at least a row uncovered.
+If a dense list needs to extend the buffer during a fast movement,
+doing all the work in one refill can delay the rows needed first.
+Away from the ends, Core can spread the growth across two movements
+while keeping the next two steps covered within the lead limit.
 AppKit continues to report the actual clip position.
 
 The mail test holds the quiet interval fixed near the end of the list.

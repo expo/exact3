@@ -31,6 +31,9 @@ pub struct Lowered {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Refusal {
     pub site: u32,
+    /// Source operand in the compiled plan, never part of a drawing or fixture.
+    #[serde(skip)]
+    pub binding: Option<exact_plan::BindingsId>,
     pub what: String,
     pub fix: String,
 }
@@ -184,6 +187,7 @@ pub fn lower_plan<'a>(plan: &'a Plan, seed: Option<&'a dyn Fn(&str) -> String>) 
         if let Some(p) = r.parent {
             let reason = match (r.kind, value(plan, r.key)) {
                 (RegionKind::When, Value::Str(diagnostic)) => diagnostic.to_owned(),
+                (RegionKind::Each, _) => "a `for` loop inside an SVG".to_owned(),
                 _ => format!("{:?} condition: {}", r.kind, operand(plan, r.subject)),
             };
             regions.entry(p.0).or_insert_with(Vec::new).push(reason);
@@ -251,7 +255,26 @@ const GEOMETRY: &[StyleId] = &[
 
 impl Lowering<'_> {
     fn refuse(&mut self, site: u32, what: impl Into<String>, fix: impl Into<String>) {
-        self.refusals.push(Refusal { site, what: what.into(), fix: fix.into() });
+        self.refusals.push(Refusal { site, binding: None, what: what.into(), fix: fix.into() });
+    }
+
+    fn dynamic(&mut self, site: u32, kind: BindingKind, id: u16, name: &str, fix: &str) {
+        // The last declaration wins, just as in bindings(). Resolve only on refusal.
+        let binding = self
+            .plan
+            .node(NodesId(site))
+            .bindings
+            .iter()
+            .filter(|idx| {
+                let row = self.plan.binding(*idx);
+                row.kind == kind && row.id == id
+            })
+            .last();
+        self.refusals.push(Refusal { site, binding, what: format!("a dynamic {name}"), fix: fix.into() });
+    }
+
+    fn dynamic_style(&mut self, site: u32, style: StyleId, fix: &str) {
+        self.dynamic(site, BindingKind::Style, style as u16, &style_name(style), fix);
     }
 
     fn root(&mut self, site: u32) -> (Option<String>, Option<(f32, f32)>) {
@@ -386,10 +409,12 @@ impl Lowering<'_> {
             match PropId::from_wire(id) {
                 Some(PropId::TestId) => test_id = str_of(v),
                 Some(p @ (PropId::D | PropId::Points | PropId::X1 | PropId::Y1 | PropId::X2 | PropId::Y2)) => match v {
-                    Value::Bound => self.refuse(
+                    Value::Bound => self.dynamic(
                         site,
-                        format!("a dynamic {}", prop_name(p)),
-                        format!("Write {} as a literal; choose between whole shapes instead", prop_name(p)),
+                        BindingKind::Prop,
+                        id,
+                        prop_name(p),
+                        "Use literal geometry. You can bind fill, stroke or color to state.",
                     ),
                     Value::Num(n) => {
                         text.insert(p, n.to_string());
@@ -429,11 +454,7 @@ impl Lowering<'_> {
                     ),
                 },
                 (g, v) if GEOMETRY.contains(&g) => match v {
-                    Value::Bound => self.refuse(
-                        site,
-                        format!("a dynamic {}", style_name(g)),
-                        "Write the shape's geometry as a literal",
-                    ),
+                    Value::Bound => self.dynamic_style(site, g, "Write the shape's geometry as a literal"),
                     v => match length(v) {
                         Some(n) => {
                             lengths.insert(g, n);
@@ -446,7 +467,7 @@ impl Lowering<'_> {
                     },
                 },
                 (StyleId::Opacity | StyleId::Transform, Value::Bound) => {
-                    self.refuse(site, format!("a dynamic {}", style_name(s)), "Write it as a literal")
+                    self.dynamic_style(site, s, "Write it as a literal")
                 }
                 (s, v) => self.refuse(
                     site,
@@ -599,6 +620,7 @@ impl Lowering<'_> {
         }
         let number = |s: StyleId, slot: &mut f32, min: f32, this: &mut Self| match get(s) {
             None => {}
+            Some(Value::Bound) => this.dynamic_style(site, s, "Write a literal number"),
             Some(v) => match length(v) {
                 Some(n) if n >= min => *slot = n,
                 _ => this.refuse(
@@ -613,6 +635,7 @@ impl Lowering<'_> {
         number(StyleId::StrokeDashoffset, &mut p.dash_offset, f32::MIN, self);
         let unit = |s: StyleId, slot: &mut f32, this: &mut Self| match get(s) {
             None => {}
+            Some(Value::Bound) => this.dynamic_style(site, s, "Write a literal number from 0 to 1"),
             Some(Value::Num(n)) => *slot = (n as f32).clamp(0.0, 1.0),
             Some(v) => this.refuse(site, format!("{} {v:?}", style_name(s)), "Write a literal number from 0 to 1"),
         };
