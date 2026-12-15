@@ -2280,14 +2280,15 @@ args = [
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = ["push.unavailable"]
+refusals = ["push.unavailable", "push.evolution-refused"]
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["profile", "admitted", "verdict"],
+  "required": ["profile", "admitted", "published", "verdict"],
   "properties": {
     "profile": { "type": "string" },
+    "published": { "type": "boolean", "const": false },
     "admitted": { "type": "boolean" },
     "verdict": { "type": "string" }
   }

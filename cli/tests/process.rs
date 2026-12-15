@@ -711,6 +711,16 @@ fn push_only_succeeds_for_an_explicit_local_check() {
     let manifest =
         r#"{"collections":{},"byte_store":{"min_reader_version":1,"written_version":1}}"#;
     std::fs::write(dir.path().join("current.json"), manifest).unwrap();
+    std::fs::write(dir.path().join("broken.json"), "{").unwrap();
+    let malformed = run(&[
+        "--check",
+        "--recovery",
+        "current.json",
+        "--candidate",
+        "broken.json",
+    ]);
+    assert_eq!(malformed["verdict"], "usage", "{malformed}");
+    assert_eq!(malformed["findings"][0]["id"], "cli.argument-malformed");
     let pair = ["--candidate", "current.json", "--recovery", "current.json"];
     for args in [&[][..], &pair[..]] {
         let report = run(args);
@@ -724,6 +734,7 @@ fn push_only_succeeds_for_an_explicit_local_check() {
     let checked = run(&["--check"]);
     assert_eq!(checked["verdict"], "pass", "{checked}");
     assert_eq!(checked["result"]["verdict"], "admitted-no-evolution-check");
+    assert_eq!(checked["result"]["published"], false);
     let checked = run(&[
         "--check",
         "--candidate",
@@ -733,4 +744,5 @@ fn push_only_succeeds_for_an_explicit_local_check() {
     ]);
     assert_eq!(checked["verdict"], "pass", "{checked}");
     assert_eq!(checked["result"]["verdict"], "rollback-safe");
+    assert_eq!(checked["result"]["published"], false);
 }

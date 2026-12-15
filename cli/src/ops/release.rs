@@ -835,7 +835,12 @@ pub fn push(request: &Request) -> Outcome {
         let (rec, cand) = match (read(&rec_path), read(&cand_path)) {
             (Ok(r), Ok(c)) => (r, c),
             (Err(e), _) | (_, Err(e)) => {
-                return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e)]);
+                return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, e)
+                    .fix(Fix::command(
+                        "Show OTA manifest options",
+                        Applicability::None,
+                        ["exact", "help", "push"],
+                    ))]);
             }
         };
         if let Err(refusal) = check_beta_ota_evolution(&rec, &cand) {
@@ -843,14 +848,24 @@ pub fn push(request: &Request) -> Outcome {
                 json!({
                     "profile": profile.as_str(),
                     "admitted": false,
+                    "published": false,
                     "verdict": format!("{refusal:?}"),
                 }),
                 format!("push refused: {refusal:?}"),
             );
-            out.findings.push(Diagnostic::new(
-                ids::CLI_INTERNAL,
-                format!("OTA evolution refused: {refusal:?}"),
-            ));
+            out.findings.push(
+                Diagnostic::new(
+                    ids::PUSH_EVOLUTION_REFUSED,
+                    format!(
+                        "The candidate failed the persisted-state compatibility check: {refusal:?}"
+                    ),
+                )
+                .fix(Fix::command(
+                    "Show OTA check options",
+                    Applicability::None,
+                    ["exact", "help", "push"],
+                )),
+            );
             return out;
         }
         verdict = "rollback-safe";
@@ -870,6 +885,7 @@ pub fn push(request: &Request) -> Outcome {
         json!({
             "profile": profile.as_str(),
             "admitted": true,
+            "published": false,
             "verdict": verdict,
         }),
         format!(

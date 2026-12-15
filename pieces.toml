@@ -403,6 +403,7 @@ grow = [
   [10, "Report each build target’s mode or missing prerequisite in terminal setup from the same host matrix as JSON (LLP 1209.002 D1)."],
   [8, "Give ranged list and native binding refusals a concrete repair (LLP 1258.003)."],
   [20, "Require an explicit OTA preflight, refuse unavailable publication and reject a lone evolution manifest (LLP 1209.002 D2)."],
+  [16, "Classify OTA manifest and rollback refusals and include publication status in local check results (LLP 1209.002 D2)."],
 ]
 
 [[piece]]

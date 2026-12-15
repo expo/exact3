@@ -1,0 +1,28 @@
+{
+  "id": "push.evolution-refused",
+  "class": "finding",
+  "severity": "error",
+  "message": "The candidate failed the persisted-state compatibility check: RequiresStagedRecovery { surface: \"byte_store\", recovery_max_reader: 1, candidate_written: 2 }",
+  "range": null,
+  "lost": null,
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Show OTA check options",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "help",
+          "push"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#push.evolution-refused",
+  "consequences": []
+}

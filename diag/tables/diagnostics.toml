@@ -35,7 +35,8 @@
 # 58: `exact feedback audit` adds feedback.audit-incomplete (Authoring Diaries v2, snapback6 LLP 5000.033 Phase 2).
 # 59: A build prerequisite missing on the developer host is an environment refusal.
 # 60: An offline push check cannot report a successful OTA publication (LLP 1209.002 D2).
-ids = 60
+# 61: Report an incompatible OTA candidate as a release finding.
+ids = 61
 
 [[diagnostic]]
 id = "cli.missing-verb"
@@ -789,4 +790,15 @@ rule = """
 A local distribution check cannot confirm publication. Use `exact push --check`
 for profile validation. Supply both --recovery and --candidate to check
 persisted-state compatibility. This command never signs or uploads an update.
+"""
+
+[[diagnostic]]
+id = "push.evolution-refused"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "The candidate fails OTA persisted-state compatibility"
+rule = """
+The recovery generation must be able to read the candidate's state.
+The finding identifies the incompatible surface (LLP 1209.000 D3).
 """

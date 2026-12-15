@@ -2180,3 +2180,28 @@ Its record:
 
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
+
+<a id="push.evolution-refused"></a>
+## `push.evolution-refused`
+
+The candidate fails OTA persisted-state compatibility. finding, error; emitted by cli.
+
+```text
+The recovery generation must be able to read the candidate's state.
+The finding identifies the incompatible surface (LLP 1209.000 D3).
+
+Failing input:
+  --- candidate.json
+  {"collections":{},"byte_store":{"min_reader_version":1,"written_version":2},"game_save":null}
+  $ exact push --check --recovery recovery.json --candidate candidate.json
+  --- recovery.json
+  {"collections":{},"byte_store":{"min_reader_version":1,"written_version":1},"game_save":null}
+
+Its record:
+  error[push.evolution-refused] finding: The candidate fails OTA persisted-state compatibility
+    The candidate failed the persisted-state compatibility check: RequiresStagedRecovery { surface: "byte_store", recovery_max_reader: 1, candidate_written: 2 }
+    fix       Show OTA check options: exact help push [a step to complete]
+    doc       diag/REFERENCE.md#push.evolution-refused
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```

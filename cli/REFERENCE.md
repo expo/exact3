@@ -4544,7 +4544,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
-Refusals: push.unavailable, and the parser's.
+Refusals: push.unavailable, push.evolution-refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4560,6 +4560,10 @@ Its result, when it passes:
     "profile": {
       "type": "string"
     },
+    "published": {
+      "const": false,
+      "type": "boolean"
+    },
     "verdict": {
       "type": "string"
     }
@@ -4567,6 +4571,7 @@ Its result, when it passes:
   "required": [
     "profile",
     "admitted",
+    "published",
     "verdict"
   ],
   "type": "object"
