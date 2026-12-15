@@ -20,7 +20,9 @@ impl crate::CoreLayoutDriver {
         };
         let kind = meta.kind;
         let popup = cfg!(exact_select_control) && kind == LayoutKind::Select;
-        if !popup && !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
+        let editor = matches!(kind, LayoutKind::TextArea | LayoutKind::Field)
+            && meta.style.content_sized_field();
+        if !popup && !editor && !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
             return Ok(());
         }
         if self.reservations.get(&id).map(|s| s.as_ref()) == reservation {

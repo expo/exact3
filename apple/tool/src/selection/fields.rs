@@ -51,6 +51,14 @@ pub fn textarea(plan: &exact_plan::Plan) -> bool {
         })
 }
 
+pub fn growing_textarea(plan: &exact_plan::Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Style
+            && b.id == exact_schema::StyleId::FieldSizing as u16
+            && literal_string(plan, b.expr) == Some("content")
+    })
+}
+
 /// A field with a value and only an input handler already uses the ordinary editor.
 pub(crate) fn field_policy(plan: &exact_plan::Plan) -> bool {
     use exact_plan::{BindingKind, EventKind};

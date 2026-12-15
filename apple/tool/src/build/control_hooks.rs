@@ -2,6 +2,15 @@ use super::SwiftHooks;
 use std::fmt::Write;
 
 impl SwiftHooks {
+    pub(super) fn emit_textarea_type(&self, out: &mut String) {
+        let class = if self.growing_textarea {
+            "GrowingTextArea"
+        } else {
+            "SceneTextArea"
+        };
+        let _ = writeln!(out, "@MainActor @inline(__always) func textAreaViewType(_ view: SessionView) -> UIView.Type? {{ {class}.self }}");
+    }
+
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         if self.select_control {
             let deliver = if self.captured_shown || self.canvas_field_events {
@@ -21,5 +30,20 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func isDatePicker(_ view: SessionView, _ child: UIView) -> Bool { child is SceneDatePicker }\n",
             );
         }
+    }
+}
+
+#[test]
+fn only_content_sizing_selects_the_growing_editor() {
+    for enabled in [false, true] {
+        let mut hooks = String::new();
+        SwiftHooks {
+            field: true,
+            textarea: true,
+            growing_textarea: enabled,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut hooks);
+        assert_eq!(hooks.contains("GrowingTextArea.self"), enabled);
     }
 }

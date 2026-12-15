@@ -261,6 +261,7 @@ pub(super) struct SwiftHooks {
     pub field_input: bool,
     pub field_keys: bool,
     pub textarea: bool,
+    pub growing_textarea: bool,
     pub native_hints: bool,
     pub vectors: bool,
     pub hrefs: bool,
@@ -1024,9 +1025,9 @@ impl SwiftHooks {
             );
         }
         if self.field && self.textarea {
+            self.emit_textarea_type(out);
             out.push_str(
-                "@MainActor @inline(__always) func textAreaViewType(_ view: SessionView) -> UIView.Type? { SceneTextArea.self }\n\
-                 @MainActor @inline(__always) func installTextAreaView(_ view: SessionView, _ child: UIView) { if let area = child as? SceneTextArea { view.installTextArea(area) } }\n\
+                "@MainActor @inline(__always) func installTextAreaView(_ view: SessionView, _ child: UIView) { if let area = child as? SceneTextArea { view.installTextArea(area) } }\n\
                  @MainActor @inline(__always) func retireTextArea(_ view: SessionView, _ id: UInt32, _ child: UIView) { if let area = child as? SceneTextArea { view.retireTextInput(id, area) } }\n\
                  @MainActor @inline(__always) func disposeTextArea(_ view: SessionView, _ id: UInt32, _ child: UIView) { if let area = child as? SceneTextArea { area.textInputRetireDelegate(); view.retireTextInput(id, area) } }\n\
                  @MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n",

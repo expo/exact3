@@ -94,7 +94,8 @@ impl StylePropId {
     pub const JUSTIFY_ITEMS: Self = Self(84);
     pub const TEXT_BOX_TRIM: Self = Self(85);
     pub const TEXT_BOX_EDGE: Self = Self(86);
-    const LAST: Self = Self::TEXT_BOX_EDGE;
+    pub const FIELD_SIZING: Self = Self(87);
+    const LAST: Self = Self::FIELD_SIZING;
     pub fn font_math(self) -> bool {
         matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
     }
@@ -247,7 +248,7 @@ impl StylePropId {
             Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
-            Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=1)),
+            Self::TEXT_WRAP_STYLE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
             Self::TEXT_BOX_EDGE => matches!(v, Keyword(0..=6)),
             Self::ASPECT_RATIO => match v {
@@ -1190,6 +1191,7 @@ impl ComputedStyle {
             && self.grow_bits == other.grow_bits
             && self.flex_basis == other.flex_basis
             && self.extension(StylePropId::SAFE_AREA) == other.extension(StylePropId::SAFE_AREA)
+            && self.content_sized_field() == other.content_sized_field()
             && self.grid_columns() == other.grid_columns()
             && self.justify_items() == other.justify_items()
             && self.grid_column() == other.grid_column()
@@ -1243,6 +1245,11 @@ impl ComputedStyle {
             }
             _ => (true, None),
         }
+    }
+
+    pub fn content_sized_field(&self) -> bool {
+        cfg!(exact_native)
+            && self.extension(StylePropId::FIELD_SIZING) == Some(StyleValue::Keyword(1))
     }
 
     pub fn extension(&self, property: StylePropId) -> Option<StyleValue> {
@@ -1453,6 +1460,7 @@ impl ComputedStyle {
                 | P::TEXT_WRAP_STYLE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
+                | P::FIELD_SIZING
                 | P::TEXT_TRANSFORM,
                 v,
             ) => self.set_extension(p, v)?,

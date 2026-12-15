@@ -354,6 +354,43 @@ impl CoreSession {
             .tight_text_width(id, max_width, precision)
     }
 
+    #[cfg(exact_native)]
+    pub(crate) fn project_editor_text(
+        &mut self,
+        id: SlotId,
+        field: crate::scene_delta::StringProperty,
+        value: Option<&Text>,
+    ) -> Result<(), CoreFault> {
+        use crate::scene_delta::StringProperty::{Placeholder, Value};
+        if !matches!(field, Value | Placeholder)
+            || !self.layout.rows.get(id).is_some_and(|row| {
+                matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
+                    && row.style.get().content_sized_field()
+            })
+        {
+            return Ok(());
+        }
+        if field == Value {
+            let text = match value {
+                Some(value) => value.clone(),
+                None => self.text("")?,
+            };
+            self.layout.set_text(
+                id,
+                &text,
+                &mut self.scratch.journal,
+                &mut self.layout_links.driver,
+            )?;
+        } else if let Some(driver) = self.layout_links.driver.as_mut() {
+            match value {
+                Some(text) => text.with_str(|s| driver.set_text_reservation(id, Some(s)))?,
+                None => driver.set_text_reservation(id, None)?,
+            }
+            self.layout.needs_flush = true;
+        }
+        Ok(())
+    }
+
     /// The menu shows a value when an option lacks a label or the selection has no match.
     #[cfg(exact_select_control)]
     pub(crate) fn reserve_select_value(

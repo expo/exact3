@@ -340,6 +340,7 @@ fn set(
                 | K::OverflowWrap
                 | K::Hyphens
                 | K::TextWrapStyle
+                | K::FieldSizing
                 | K::TextBoxTrim
                 | K::TextBoxEdge
         )
@@ -508,6 +509,7 @@ fn set(
         K::OverflowWrap => StyleValue::Keyword(patch.overflow_wrap as u16),
         K::Hyphens => StyleValue::Keyword(patch.hyphens as u16),
         K::TextWrapStyle => StyleValue::Keyword(patch.text_wrap_style as u16),
+        K::FieldSizing => StyleValue::Keyword(patch.field_sizing as u16),
         K::TextBoxTrim => StyleValue::Keyword(patch.text_box_trim as u16),
         K::TextBoxEdge => StyleValue::Keyword(patch.text_box_edge as u16),
         K::FontStyle => StyleValue::Keyword(patch.font_style as u16),

@@ -2309,6 +2309,12 @@
           "LLP 1253.000 D5. Style the source of a Markdown text area."
         ],
         [
+          "content_sizing",
+          "u32",
+          [0, 1],
+          "Layout sizes the multiline editor from its text at the allocated width."
+        ],
+        [
           "substitutions_off",
           "u32",
           [
@@ -4848,8 +4854,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 107,
-  "admission_version": 108,
+  "native_version": 109,
+  "admission_version": 110,
   "field_traits": {
     "content": [
       [
@@ -5333,6 +5339,7 @@
     "caret_color": "colour_scope",
     "color_scheme": "colour_scope",
     "placeholder_color": "fields",
+    "field_sizing": "fields",
     "opacity": "effects",
     "pointer_events": "effects",
     "scrollbar_width": "indicators",
@@ -5473,8 +5480,8 @@
   },
   "vector_version": 147,
   "typography_vector_version": 191,
-  "native_vector_version": 192,
-  "admission_vector_version": 193,
+  "native_vector_version": 194,
+  "admission_vector_version": 195,
   "vector_kinds": [
     {
       "name": "Svg",

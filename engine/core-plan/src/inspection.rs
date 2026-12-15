@@ -1094,6 +1094,15 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         for id in n.bindings.iter() {
             let b = p.binding(id);
             let location = AdmissionSite::NodeBinding(exact_plan::NodesId(i as u32), id);
+            if b.kind == BindingKind::Style
+                && b.id == exact_schema::StyleId::FieldSizing as u16
+                && native_tables::uikit_scene(host, links.style_column)
+                && !sites::editor_sizing(p, &n, &b)
+            {
+                let key = "value.style.field_sizing";
+                site(location, key);
+                mapped(key.into(), 1);
+            }
             if bindings[id.0 as usize].check_press_target
                 && (name != Some("Text") || crate::has_press_action(p, &n))
             {

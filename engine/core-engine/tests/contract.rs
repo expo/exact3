@@ -86,6 +86,90 @@ fn plain_text_with_selection_and_outline_disabled_keeps_its_scene() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn content_sized_textarea_publishes_the_editors_height_in_the_edit_revision() {
+    let source = r#"component App:
+  state draft = "A\nB"
+  action edit(v: string):
+    draft = v
+  view:
+    column align-items="flex-start":
+      textarea aria-label="Composer" width="100%" font-size=16 min-height=20 max-height=58 field-sizing="content" value=draft input=edit placeholder="One\nTwo\nThree"
+      text "After" font-size=16
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut inputs = host(sample(80.));
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for (height, edit) in [
+        (32., Some("x")),
+        (20., Some("x\n")),
+        (32., Some("")),
+        (48., Some("one\ntwo\nthree\nfour")),
+        (58., Some("abcdefghijklmnop")),
+        (32., None),
+    ] {
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
+        let field = kids[0];
+        assert_eq!(scene.item(field).unwrap().node.height, height);
+        assert_eq!(scene.item(kids[1]).unwrap().node.y, height);
+        if let Some(text) = edit {
+            assert_eq!(
+                engine.post(Event::Text {
+                    node: field,
+                    text: text.into()
+                }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+    }
+    assert_eq!(engine.resize(sample(f32::NAN)), Verdict::AppRefused);
+    assert_eq!(engine.resize(sample(40.)), Verdict::Accepted);
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
+    assert_eq!(scene.item(kids[0]).unwrap().node.height, 58.);
+    assert_eq!(scene.item(kids[1]).unwrap().node.y, 58.);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn content_sizing_refuses_fields_without_a_controlled_multiline_edit() {
+    for declaration in [
+        r#"textarea aria-label="Draft" field-sizing="content" value=draft change=edit"#,
+        r#"textarea aria-label="Draft" field-sizing="content" input=edit"#,
+        r#"textarea aria-label="Draft" field-sizing=mode value=draft input=edit"#,
+        r#"input aria-label="Draft" field-sizing="content" value=draft input=edit"#,
+    ] {
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  state mode = "content"
+  action edit(v: string):
+    draft = v
+  view:
+    {declaration}
+"#
+        );
+        let mut inputs = host(VIEWPORT);
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let plan = contract::compile(&source).unwrap();
+        let error = exact_core_engine::CoreEngine::new(plan, 1, inputs)
+            .err()
+            .expect(declaration);
+        assert!(
+            error.contains("value.style.field_sizing"),
+            "{declaration}: {error}"
+        );
+    }
+}
+
 fn receipt(h: exact_scene::Header) -> Acknowledgement {
     Acknowledgement::new(h.session, h.revision, h.generation)
 }

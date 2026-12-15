@@ -203,6 +203,8 @@ pub struct Site {
     pub clips: bool,
     pub placeholder_colour: Option<[u32; 2]>,
     pub press: bool,
+    #[cfg(exact_native)]
+    pub content_sizing: bool,
 }
 impl Site {
     /// Follow the enclosing declarations through conditional and keyed regions.
@@ -229,6 +231,14 @@ impl Site {
             declaration: id.0,
             node_type: node.node_type,
             clips: axes(clips, p, &node) == [true, true],
+            #[cfg(exact_native)]
+            content_sizing: node.node_type == NodeType::TextInput as u8
+                && node.bindings.iter().map(|id| p.binding(id)).any(|b| {
+                    b.kind == BindingKind::Style
+                        && b.id == crate::vocab::StyleId::FieldSizing as u16
+                        && crate::direct(p.code(b.expr), Opcode::Str)
+                            .is_some_and(|s| p.str(StrId(s)) == "content")
+                }),
             placeholder_colour: node
                 .bindings
                 .iter()
@@ -257,6 +267,33 @@ impl Site {
     /// The literal control type, read from the plan the site was made from.
     pub fn control<'p>(&self, p: &'p Plan) -> Option<&'p str> {
         self.control.map(|id| p.str(id))
+    }
+}
+
+pub(super) fn editor_sizing(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    binding: &exact_plan::BindingsRow,
+) -> bool {
+    if node.node_type != NodeType::TextInput as u8
+        || literal_prop(plan, node, PropId::SemanticTag)
+            .is_none_or(|tag| plan.str(tag) != "textarea")
+    {
+        return false;
+    }
+    match crate::direct(plan.code(binding.expr), Opcode::Str).map(|s| plan.str(StrId(s))) {
+        Some("fixed") => true,
+        Some("content") => {
+            node.bindings
+                .iter()
+                .map(|b| plan.binding(b))
+                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Value as u16)
+                && node
+                    .handlers
+                    .iter()
+                    .any(|h| plan.handler(h).event == exact_plan::EventKind::Input)
+        }
+        _ => false,
     }
 }
 

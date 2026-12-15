@@ -1158,6 +1158,7 @@ impl LayoutDriver for CoreLayoutDriver {
         let switched = self.is_tier2_text(kind, &meta.style) != self.is_tier2_text(kind, style);
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
+                || meta.style.content_sized_field() != style.content_sized_field()
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || if self.typography.is_some() {
                     meta.style.measurement_typography() != style.measurement_typography()

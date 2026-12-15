@@ -138,6 +138,7 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
+            LayoutKind::TextArea if style.content_sized_field() => LeafSizing::BlockText,
             LayoutKind::NativeView if position == Position::Absolute => LeafSizing::Intrinsic,
             LayoutKind::Image
             | LayoutKind::Svg

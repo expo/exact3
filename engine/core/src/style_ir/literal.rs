@@ -399,6 +399,11 @@ pub fn value_in(
             let n = s.parse::<f32>().ok()?;
             (n.is_finite() && (0.0..=1.0).contains(&n)).then_some(V::Factor(n.to_bits()))
         }
+        (P::FIELD_SIZING, Literal::Str(s)) => match s {
+            "fixed" => Some(V::Keyword(0)),
+            "content" => Some(V::Keyword(1)),
+            _ => None,
+        },
         (P::SCROLLBAR_WIDTH, Literal::Str(s)) => scrollbar_width(s).map(V::Keyword),
         (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),
         (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => scroll_snap_align(s).map(V::Keyword),

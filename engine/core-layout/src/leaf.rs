@@ -594,11 +594,31 @@ impl super::CoreLayoutDriver {
         } else {
             text.clone()
         };
+        let font = font_size(kind, style);
+        let (measured_kind, text, reservation) =
+            if kind == LayoutKind::TextArea && style.content_sized_field() {
+                let value = if text.is_empty() {
+                    reservation.as_deref().unwrap_or("")
+                } else {
+                    &text
+                };
+                // Keep a caret line in an empty editor and after a final hard break.
+                let measured = if value.is_empty() || value.ends_with('\n') {
+                    DriverText::from_owned(format!("{value}\u{200b}"))
+                } else if text.is_empty() {
+                    DriverText::from_owned(value.into())
+                } else {
+                    text
+                };
+                (LayoutKind::Text, measured, None)
+            } else {
+                (kind, text, reservation)
+            };
         let leaf = CoreLeaf::with_natural(
-            kind,
+            measured_kind,
             text,
             reservation,
-            font_size(kind, style),
+            font,
             natural,
             None,
             self.measurer.clone(),

@@ -2,8 +2,8 @@ import UIKit
 
 /// Multiline input shares controlled values and composition with UITextField (LLP 1245.000 S2).
 @MainActor
-final class SceneTextArea: UITextView, TextInputView {
-  private let placeholderLabel = UILabel()
+class SceneTextArea: UITextView, TextInputView {
+  let placeholderLabel = UILabel()
   private var editingActive = false
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {

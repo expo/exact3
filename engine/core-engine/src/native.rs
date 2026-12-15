@@ -1244,6 +1244,7 @@ pub(super) fn field(
             content: field_content(content)?,
             correction_off: special.into(),
             secure: u32::from(ty == "password"),
+            content_sizing: u32::from(is_textarea && site.content_sizing),
             coloured: site.placeholder_colour.is_some().into(),
             light: site.placeholder_colour.unwrap_or_default()[0],
             dark: site.placeholder_colour.unwrap_or_default()[1],

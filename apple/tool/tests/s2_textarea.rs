@@ -209,6 +209,7 @@ struct ExactSceneNode { var node: UInt32; var generation: UInt32; var flags: UIn
 struct ExactSceneTextColour { var light: UInt32; var dark: UInt32 }
 struct ExactSceneFieldInsets { let top, right, bottom, left: Float }
 struct ExactSceneFieldHints {
+  var content_sizing: UInt32 = 0
   var capitalization: UInt32 = 1
   var keyboard: UInt32 = 0
   var returnkey: UInt32 = 0
@@ -393,7 +394,7 @@ struct TextAreaProbeMain {
     host.fieldFace(1)
     check(single.text == "Single", "UITextField initial controlled sync failed")
 
-    let area = SceneTextArea(frame: CGRect(x: 16, y: 80, width: 300, height: 120))
+    let area = GrowingTextArea(frame: CGRect(x: 16, y: 80, width: 300, height: 120))
     area.tag = 2
     host.views[2] = area
     host.addSubview(area)
@@ -412,6 +413,24 @@ struct TextAreaProbeMain {
     host.fieldFace(2)
     area.layoutIfNeeded()
     check(area.font?.pointSize == 18, "textarea font size must sync to 18pt")
+
+    s.hints[2]!.content_sizing = 1
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    check(!area.isScrollEnabled, "a fitting composer must leave scrolling to its parent")
+    area.text = Array(repeating: "line", count: 14).joined(separator: "\n")
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    check(area.isScrollEnabled, "an overflowing composer must scroll to keep its caret visible")
+    area.contentOffset.y = 24
+    area.text = ""
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    check(!area.isScrollEnabled && area.contentOffset == .zero, "a cleared composer must return to its origin")
+    s.hints[2]!.content_sizing = 0
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    check(area.isScrollEnabled, "a fixed textarea keeps native scrolling")
 
     // Placeholder is visible when text is empty, and hides once multiline text is synced.
     let placeholderLabel = area.subviews.compactMap { $0 as? UILabel }.first
@@ -577,8 +596,9 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     let without_events = field_src;
     let field_src = format!("{without_events}\n{events}");
     let insets = fs::read_to_string(root.join("apple/swift/InsetTextField.swift")).unwrap();
+    let growing = fs::read_to_string(root.join("apple/swift/GrowingTextArea.swift")).unwrap();
     let area_src = format!(
-        "{}\n{insets}",
+        "{}\n{insets}\n{growing}",
         fs::read_to_string(root.join("apple/swift/TextArea.swift")).unwrap()
     );
 

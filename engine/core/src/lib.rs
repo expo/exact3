@@ -1295,6 +1295,10 @@ impl CoreSession {
     }
     fn stage(&mut self, write: Write) -> Result<(), CoreFault> {
         self.scratch.writes.try_reserve(1)?;
+        #[cfg(exact_native)]
+        if let Write::Property(id, scene_delta::PropertyWrite::String(field, value)) = &write {
+            self.project_editor_text(*id, *field, value.as_ref())?;
+        }
         match &write {
             Write::Set(id, text) => self.layout.set_text(
                 *id,
