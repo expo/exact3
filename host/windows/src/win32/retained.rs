@@ -93,3 +93,7 @@ pub(super) fn content(width: u32, height: u32, pixels: &[u32]) -> (u32, u32, u32
     }
     (left as u32, y as u32, size.0 as u32, size.1 as u32)
 }
+
+pub(super) fn input_driven(host: &mut display::Host, animation: Option<&super::Animation>) -> bool {
+    animation.is_none() && host.deadline().is_none()
+}

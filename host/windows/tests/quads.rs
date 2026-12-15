@@ -73,6 +73,7 @@ fn an_unsupported_draw_keeps_the_prefix_and_finishes_on_cpu() {
         let expected = host.stage().frame;
         dispatch_layers(&mut host, Input::Expose, &mut Vec::new(), Some(&mut quads), |base, batch| {
             assert!(batch.is_empty(), "{suffix}");
+            assert!(base.pixels.iter().all(|pixel| pixel >> 24 == 255));
             assert_eq!(base, expected);
             Ok((base, batch))
         }).unwrap();

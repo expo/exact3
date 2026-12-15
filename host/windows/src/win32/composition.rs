@@ -16,6 +16,7 @@ use windows::{
 
 pub(super) fn presenter(
     handle: usize,
+    premultiplied: bool,
 ) -> impl FnMut(&Frame, &[Quad]) -> std::result::Result<(), String> {
     let mut slot = None;
     move |frame, batch| {
@@ -33,7 +34,7 @@ pub(super) fn presenter(
         };
         retained::submit(
             &mut slot,
-            || Surface::open(handle, (area.2, area.3)),
+            || Surface::open(handle, (area.2, area.3), premultiplied),
             |surface| surface.present(frame, pitch, area, batch),
             |error| {
                 matches!(
@@ -61,7 +62,7 @@ struct Surface {
 }
 
 impl Surface {
-    fn open(handle: usize, size: (u32, u32)) -> Result<Self> {
+    fn open(handle: usize, size: (u32, u32), premultiplied: bool) -> Result<Self> {
         let hwnd = HWND(handle as _);
         let mut device = None;
         let mut context = None;
@@ -100,7 +101,13 @@ impl Surface {
                 BufferCount: 2,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 Scaling: DXGI_SCALING_STRETCH,
-                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                // Both painters write fully opaque pixels. The alpha declaration
+                // affects frame pacing even when it leaves every color unchanged.
+                AlphaMode: if premultiplied {
+                    DXGI_ALPHA_MODE_PREMULTIPLIED
+                } else {
+                    DXGI_ALPHA_MODE_IGNORE
+                },
                 ..Default::default()
             };
             let chain: IDXGISwapChain2 = factory

@@ -288,13 +288,17 @@ fn engine(
     let now = move || start.elapsed().as_secs_f64() * 1000.0;
     host.lend_clock(Box::new(now))?;
 
+    #[cfg(feature = "warp")]
+    let premultiplied =
+        cfg!(feature = "quads") && retained::input_driven(&mut host, app.animation.as_ref());
+
     // One frame in flight. Only the engine thread waits for the result.
     let (frames, incoming) = mpsc::sync_channel::<(Frame, Vec<Quad>)>(0);
     let (results, done) = mpsc::sync_channel(0);
     thread::scope(|scope| {
         scope.spawn(move || {
             #[cfg(feature = "warp")]
-            let mut present = composition::presenter(handle);
+            let mut present = composition::presenter(handle, premultiplied);
             #[cfg(not(feature = "warp"))]
             let present = |frame: &Frame, _: &[Quad]| blit(handle as HWND, frame);
             for (frame, batch) in incoming {

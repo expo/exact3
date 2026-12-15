@@ -3107,6 +3107,7 @@ grow = [
   [34, "Present committed Contract offsets on a changed sample or scene revision (LLP 1197 D4)."],
   [107, "Use the hardware clear for complete fill batches and verify the transition to a CPU upload (LLP 1197 D4)."],
   [81, "Borrow consecutive displacements and test missing, repeated, reordered and wrapping node numbers (LLP 1197 D4)."],
+  [11, "Select the swap chain alpha mode once from the window’s animation and initial timer (LLP 1197 D4)."],
 ]
 
 [[piece]]

@@ -1,6 +1,7 @@
 //! Failure boundaries for the optional Win32 tally presenter (LLP 1197 D4).
 #[path = "../src/win32/retained.rs"]
 mod retained;
+use exact_windows::Animation;
 use retained::{pitch, submit};
 use std::cell::Cell;
 
@@ -131,4 +132,33 @@ fn seeded_edges_and_holes_survive_a_solid_backdrop() {
             }
         }
     }
+}
+
+#[test]
+fn seeded_animation_and_timer_keep_clocked_presentation() {
+    let boot = |source| {
+        let plan = contract::compile(source).unwrap();
+        let mut host = exact_windows::Host::boot(plan, "/", (), (), (64, 64)).unwrap();
+        host.lend_clock(Box::new(|| 0.)).unwrap();
+        host
+    };
+    let mut still = boot(include_str!("tally.contract"));
+    let animation = Animation::new(|_, _, _| Ok(None));
+    assert!(!retained::input_driven(&mut still, Some(&animation)));
+    assert!(retained::input_driven(&mut still, None));
+
+    let mut ticking = boot(
+        r#"component App:
+  state n = 0
+  task count mount:
+    every(8, tick)
+  action tick():
+    n = n + 1
+  view:
+    text(`Tick ${n}`)
+"#,
+    );
+    let deadline = ticking.deadline().unwrap();
+    assert!(!retained::input_driven(&mut ticking, None));
+    assert_eq!(ticking.deadline(), Some(deadline));
 }
