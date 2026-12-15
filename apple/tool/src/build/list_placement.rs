@@ -1,5 +1,5 @@
 //! The UIKit consumer of windowed lists' placement requests (LLP 1172.002.001),
-//! linked only into a product whose list opens at or follows its end (P9).
+//! linked only into a product with a windowed list (P9).
 use super::*;
 
 /// Concrete overloads that outrank the no-op stubs in the applier and the reports.
@@ -56,29 +56,27 @@ mod tests {
     }
 
     #[test]
-    fn only_a_list_that_opens_at_or_follows_its_end_links_the_consumer() {
-        for (list, places) in [
-            ("", false),
-            ("scrollFollowEnd=true", true),
-            ("scroll-start=\"end\"", true),
+    fn windowed_lists_link_the_native_consumer_for_anchor_and_end_placement() {
+        let eager = source("").replace("virtualized=true", "virtualized=false");
+        let hello = include_str!("../../../../apps/hello/app.contract");
+        for (plan, places) in [
+            (plan(""), true),
+            (plan("scrollFollowEnd=true"), true),
+            (plan("scroll-start=\"end\""), true),
+            (contract::compile(&eager).unwrap(), false),
+            (contract::compile(hello).unwrap(), false),
         ] {
             let mut sources = Vec::new();
-            let selected = super::select(&plan(list), true, false, false, &mut sources).unwrap();
-            assert_eq!(selected, places, "{list}");
+            let selected = super::select(&plan, true, false, false, &mut sources).unwrap();
+            assert_eq!(selected, places);
             assert_eq!(
                 sources
                     .iter()
                     .any(|s| s.ends_with("apple/list-placement/ListPlacement.swift")),
                 places
             );
-            assert_eq!(
-                crate::selection::native_hints(&plan(list)),
-                places,
-                "{list}"
-            );
+            assert_eq!(crate::selection::native_hints(&plan), places);
         }
-        let hello = contract::compile(include_str!("../../../../apps/hello/app.contract")).unwrap();
-        assert!(!super::select(&hello, true, false, false, &mut Vec::new()).unwrap());
     }
 
     #[test]

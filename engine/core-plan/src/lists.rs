@@ -37,21 +37,17 @@ pub fn uses_window(p: &Plan) -> bool {
     })
 }
 
-/// Whether a windowed list opens at or follows its end, so its host places it
-/// (LLP 1172.002.001).
+/// Every windowed list can move its visible key when rows are edited or measured
+/// (LLP 1172.002.001 D1).
 pub fn places(p: &Plan) -> bool {
-    windows_with(p, |o| o.follow_end || o.start_end)
+    uses_window(p)
 }
 
 /// Whether a windowed list opens at its end.
 pub fn starts_at_end(p: &Plan) -> bool {
-    windows_with(p, |o| o.start_end)
-}
-
-fn windows_with(p: &Plan, policy: impl Fn(&Options) -> bool) -> bool {
     (0..p.nodes.len())
         .map(|i| NodesId(i as u32))
-        .any(|id| enabled(p, id) && Options::read(p, id).is_ok_and(|o| policy(&o)))
+        .any(|id| enabled(p, id) && Options::read(p, id).is_ok_and(|o| o.start_end))
 }
 
 fn option(b: &BindingsRow, id: PropId) -> bool {
