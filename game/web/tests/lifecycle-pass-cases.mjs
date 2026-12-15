@@ -3,6 +3,28 @@ import { check, compile, deferred, gameWorker, pageHost, settled, turns } from '
 
 export const cases = {
   ...recoveryCases,
+  async inputCapacity(s) {
+    const codec = compile(s.wire, { BRIDGE: true }, '({ encode, encodedSize })');
+    const h = await pageHost(s.host, { flags: { BRIDGE: true, EMBED: true }, embed: s.embed,
+      env: { ...codec, bridgeWire: {}, decode: () => [{ kind: 5 }] } });
+    const receive = data => h.instance().onmessage({ data });
+    const inputs = () => h.messages.filter(message => message.type === 'input');
+    try {
+      receive({ type: 'published', history: 1, bytes: [] });
+      check(await h.game.ready, 'the generated embed is ready');
+      for (const [count, value] of [[64, 'x'], [32, 'x'.repeat(2044)]]) {
+        const before = inputs().length;
+        for (let i = 0; i < count; i++) await h.game.send('commands', value);
+        const error = await h.game.send('commands', 'retry').then(() => null, reason => reason);
+        check(error?.code === 'game.input-capacity' && error.topic === 'commands', 'full tick identifies its topic');
+        check(inputs().length === before + count, 'refusal posted nothing');
+        receive({ type: 'inputTaken', through: inputs().at(-1).id });
+        await h.game.send('commands', 'retry');
+        check(inputs().length === before + count + 1, 'the same send crosses on explicit retry');
+        receive({ type: 'inputTaken', through: inputs().at(-1).id });
+      }
+    } finally { await h.game.close(); h.remove(); }
+  },
   async refusals(s) {
     for (const bridge of [false, true]) for (const mounted of [false, true]) for (const callback of [false, true]) {
       const h = await pageHost(s.host, { flags: { BRIDGE: bridge, EMBED: mounted }, embed: mounted && s.embed, callback, refuse: true });

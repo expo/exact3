@@ -3,7 +3,7 @@ export function encode(value, shape, bytes) {
   const strict = typeof BRIDGE !== 'undefined' && BRIDGE, sizing = strict && typeof bytes === 'number', reading = strict && bytes !== undefined && !sizing; let offset = 0;
   const take = n => { if (offset + n > bytes.length) throw Error("truncated record; fix: rebuild the page"); const part = bytes.subarray(offset, offset += n); return part; };
   const chunks = [];
-  const grow = n => { offset += n; if (offset > bytes) throw Error('payload budget; fix: wait for a tick or send less data'); };
+  const grow = n => { offset += n; if (offset > bytes) throw Error('payload budget; fix: send less data'); };
   const length = text => { let n = 0; for (const point of text) { const c = point.codePointAt(0); n += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4; } return n; };
   const number = (value, kind) => {
     const bits = Number(kind.slice(1));

@@ -52,7 +52,9 @@ function countBound(seed) {
   const page = sender('U8', seed);
   for (let n = 0; n < 64; n++) page.send('add', n);
   let read = 0;
-  assert.throws(() => page.send('add', { get value() { read++; return 0; } }), /add:.*64 messages/);
+  assert.throws(() => page.send('add', { get value() { read++; return 0; } }), {
+    code: 'game.input-capacity', topic: 'add', message: 'add: 64 messages wait for a tick; fix: wait for a tick',
+  });
   assert.equal(read, 0, 'the full queue is refused before walking a value');
   assert.equal(page.queued.length, 64);
 }
@@ -61,8 +63,16 @@ test('a count limit removed from send is refused', () => assert.throws(() => cou
 test('send reserves at most 64 KiB and names its topic and fix', () => {
   const page = sender({ seq: 'U8', max: 65536 });
   page.send('add', Array(65532).fill(0));
-  assert.throws(() => page.send('add', []), /add:.*payload budget.*fix:/);
-  assert.equal(page.queued.length, 1);
+  assert.throws(() => page.send('add', []), {
+    code: 'game.input-capacity', topic: 'add', message: /payload budget.*wait for a tick$/,
+  });
+  for (const value of [Array(65533).fill(0), [-1]]) {
+    assert.throws(() => page.send('add', value), error => error.code === 'game.invalid-input'
+      && error.topic === 'add' && !error.message.includes('wait for a tick'));
+  }
+  page.sends.clear();
+  page.send('add', []);
+  assert.equal(page.queued.length, 2);
 });
 
 function find(node, predicate) {

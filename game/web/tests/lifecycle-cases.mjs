@@ -23,9 +23,10 @@ export async function pageHost(source, options = {}) {
     }
     terminate() { dead = true; options.onTerminate?.(); }
   }
-  const env = { ...flags, ...options.flags, ...options.env, Worker, record, actions: ['move'], messagesIn: { commands: 'Str' }, publications: {}, publication: () => ({ convert: value => value }), encode: () => { options.encoded?.(); return []; }, encodedSize: () => 1, devicePixelRatio: 1, console: { error: e => { errors.push(String(e)); sinks.push('console'); } },
+  const env = { ...flags, ...options.flags, Worker, record, actions: ['move'], messagesIn: { commands: 'Str' }, publications: {}, publication: () => ({ convert: value => value }), encode: () => { options.encoded?.(); return []; }, encodedSize: () => 1, devicePixelRatio: 1, console: { error: e => { errors.push(String(e)); sinks.push('console'); } },
     ResizeObserver: class { constructor(fn) { observer = fn; } observe() {} disconnect() { callbacks.push('disconnect'); } },
     matchMedia: () => ({ addEventListener() {}, removeEventListener() { callbacks.push('unlisten'); } }),
+    ...options.env,
   };
   const open = compile(source.replace('PAGE_KEYS_SETUP', 'const keys = {};').replaceAll('import(', 'loadModule('), env, 'open');
   const opts = options.callback ? { onError: error => { errors.push(String(error)); sinks.push('callback'); } } : {};

@@ -3,11 +3,16 @@ function gameUpdate(name,apply,status=false){
   return turn(()=>{for(const row of resources)if(row.world===name/*metrics{*/||status&&row.worldSize===name/*}else{*//*}metrics*/)apply(row);});
 }
 function gameStatus(name,pending,error){
+  const failure=error==null?null:['world',String(error),''];
+  /*send{*/if(error?.code==='game.input-capacity'||error?.code==='game.invalid-input'){
+    failure[0]=error.code;
+    failure[2]=error.topic;
+  }/*}else{*//*}send*/
   return gameUpdate(name,row=>{
     if(pending)row.value=row.zero();
     row.pending=pending;
     row.failed=error!=null;
-    row.failure=error==null?null:['world',String(error),''];
+    row.failure=failure;
   },true);
 }
 /*metrics{*/function gameObserveSize(canvas,name,current){
@@ -70,7 +75,7 @@ function gameOpen(id,name){
       if(!current()||(!state.ready&&startupFailure===String(error)))return;
       if(!state.ready)startupFailure=String(error);
       gameStatus(name,false,error);
-      wrapper.dispatchEvent(new ErrorEvent('error',{message:String(error)}));
+      wrapper.dispatchEvent(new ErrorEvent('error',{message:String(error),error}));
     };
     /*send{*/state.refused=report;/*}else{*//*}send*/
     try{

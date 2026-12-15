@@ -166,13 +166,20 @@ export async function open(canvas, options = {}) {
       press: name => action(name, true), release: name => action(name, false),
       send: (topic, value) => {
         if (closing) return Promise.reject(Error('session closed; fix: open a new game'));
-        let payload, size; const id = sequence + 1;
+        const refusal = (code, message) => Object.assign(Error(`${topic}: ${message}`), { code, topic });
+        if (!Object.hasOwn(messagesIn, topic)) throw refusal('game.invalid-input', 'unknown topic; fix: declare its shape');
+        if (sends.size >= 64) throw refusal('game.input-capacity', '64 messages wait for a tick; fix: wait for a tick');
+        const available = 65536 - [...sends.values()].reduce((a, b) => a + b, 0);
+        let payload, size;
         try {
-          if (sends.size >= 64) throw Error('64 messages wait for a tick; fix: wait for a tick');
-          if (!Object.hasOwn(messagesIn, topic)) throw Error('declare its shape');
-          size = encodedSize(value, messagesIn[topic], 65536 - [...sends.values()].reduce((a, b) => a + b, 0));
-          payload = [...encode(value, messagesIn[topic])];
-        } catch (error) { throw Error(`${topic}: ${error.message}; fix: use the declared message shape`); }
+          size = encodedSize(value, messagesIn[topic], 65536);
+          if (size <= available) payload = [...encode(value, messagesIn[topic])];
+        } catch (error) {
+          const message = error instanceof TypeError ? `${error.message}; fix: use the declared message shape` : String(error?.message ?? error);
+          throw refusal('game.invalid-input', message);
+        }
+        if (size > available) throw refusal('game.input-capacity', 'payload budget for this tick; fix: wait for a tick');
+        const id = sequence + 1;
         sends.set(id, size);
         return request('input', { kind: { name: 'Message', 0: { topic, payload } }, at: performance.now() }).catch(error => { sends.delete(id); throw error; });
       },
