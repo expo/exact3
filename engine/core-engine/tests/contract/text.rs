@@ -166,3 +166,58 @@ fn mounted_hidden_labels_reserve_space_and_stay_out_of_text_queries() {
     assert_eq!(footer_at[0], footer_at[1] + 48.);
     assert_eq!(footer_at[0], footer_at[2]);
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_controlled_editor_discards_a_refused_edit_and_measures_the_next_key() {
+    use super::find;
+    use exact_engine_api::Event;
+    let plan = contract::compile(r#"component App:
+  state keys = ["first"]
+  state draft = "one\ntwo"
+  action edit(v: string):
+    draft = v
+    if v == "reject":
+      setRootFontSize(3000000)
+  action replace:
+    keys = ["next"]
+  view:
+    column align-items="flex-start":
+      for k in keys key=k:
+        textarea testId=k aria-label="Composer" width=80 font-size=16 field-sizing="content" value=(k == "first" ? draft : "A\nB\nC") input=edit
+      text draft testId="accepted"
+      text "abcdefghijkl"
+      button "Replace" testId="replace" press=replace
+"#).unwrap();
+    let mut inputs = host(sample(80.));
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let commit = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot| {
+        let ack = received(engine, scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    };
+    commit(&mut engine, &mut scene);
+    let first = find(&mut engine, "first").unwrap();
+    assert_eq!(scene.item(first).unwrap().node.height, 32.);
+    assert_eq!(
+        engine.post(Event::Text {
+            node: first,
+            text: "reject".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert!(engine.take_revision().unwrap().is_none());
+    let replace = find(&mut engine, "replace").unwrap();
+    assert_eq!(engine.post(Event::Press { node: replace }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    commit(&mut engine, &mut scene);
+    assert!(find(&mut engine, "first").is_none());
+    let next = find(&mut engine, "next").unwrap();
+    assert_eq!(scene.item(next).unwrap().node.height, 48.);
+    let accepted = find(&mut engine, "accepted").unwrap();
+    assert_eq!(scene.row::<Text>(accepted).unwrap().1, "one\ntwo");
+    assert_eq!(scene.item(accepted).unwrap().node.y, 48.);
+}
