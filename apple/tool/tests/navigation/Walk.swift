@@ -81,6 +81,29 @@ extension FrameObserver {
         ticks = 0
         return true
       }
+      if walkNext > 0, let sample = steps[walkNext - 1]["sample-handoff"] {
+        let marker = document("\(name).\(walkNext).handoff")
+        let permit = document("\(name).\(walkNext).resume")
+        if !FileManager.default.fileExists(atPath: marker.path), let session = h.session {
+          let url = stringBytes { exact_session_url(session, $0) }
+          if sample == "covered" { holdPaint(in: window, until: permit) }
+          let layer = window.layer
+          let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+          layer.speed = 0
+          layer.timeOffset = now
+          CATransaction.flush()
+          try JSONSerialization.data(withJSONObject: ["url": url]).write(
+            to: marker, options: .atomic)
+          return true
+        }
+        guard FileManager.default.fileExists(atPath: permit.path) else { return true }
+        if window.layer.speed == 0 {
+          let held = window.layer.timeOffset
+          window.layer.speed = 1
+          window.layer.timeOffset = 0
+          window.layer.beginTime = window.layer.convertTime(CACurrentMediaTime(), from: nil) - held
+        }
+      }
       // Drive the next operation only after UIKit hands control back to the new top.
       if walkNext > 0, CACurrentMediaTime() - walkStart < 3,
         h.navigation.values.contains(where: { $0.transitionCoordinator?.isAnimated == true })
@@ -222,6 +245,9 @@ extension FrameObserver {
         "labels": labels, "refusal": h.failure?.text ?? "",
         "milliseconds": (CACurrentMediaTime() - walkStart) * 1000,
       ]
+      if let session = h.session {
+        reading["url"] = stringBytes { exact_session_url(session, $0) }
+      }
       #if CLOCK
         if steps.contains(where: { $0["observe-wake-pair"] != nil }), let snapshot = h.snapshot {
           reading["clockWakes"] = h.wake.wakes

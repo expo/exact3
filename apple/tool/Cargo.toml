@@ -10,6 +10,7 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-js-ts-build = { path = "../../js/ts-build" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-apple-stamp = { path = "../stamp" }
@@ -38,6 +39,7 @@ serde_json = "1"
 sha2 = "0.10"
 toml = "1"
 [dev-dependencies]
+exact-js-ibex = { path = "../../js/ibex" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-partition-writer = { path = "../../engine/partition-writer" }

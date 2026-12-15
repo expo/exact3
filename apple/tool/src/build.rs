@@ -89,6 +89,7 @@ pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
     build_target_origin_archive_with_options,
 };
+mod app_bytecode;
 mod products;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -207,6 +208,7 @@ fn build_at(
     let mut standalone_drawers = Vec::new();
     let mut origin = None;
     let mut haptics = haptics::Patterns::default();
+    let mut app_bytecode = None;
     let compiled = if reference {
         None
     } else {
@@ -230,36 +232,15 @@ fn build_at(
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
         let bytes = compiled.0.encode();
-        let has_ibex_carrier = app_dir.join("app.ibc").is_file();
-        if has_ibex_carrier && origin.is_some() {
-            return Err(Failure::finding(
-                "iOS origin and account-origin products do not carry `app.ibc` yet; remove `app.ibc` or build without an origin collection.",
-                &fix,
-            ));
-        }
-        if !development && !has_ibex_carrier {
-            let sources = crate::selection::app_sources(&bytes)?;
-            if !sources.is_empty() {
-                return Err(Failure::finding(
-                    format!(
-                        "iOS release cannot answer app-source calls from {}. Bundle app.ibc beside app.contract or build without app sources.",
-                        sources.join(", ")
-                    ),
-                    &fix,
-                ));
-            }
-        } else if resident.is_none() && !has_ibex_carrier {
-            let sources = crate::selection::app_sources(&bytes)?;
-            if !sources.is_empty() {
-                return Err(Failure::finding(
-                    format!(
-                        "iOS standalone development cannot answer app-source calls from {}. Bundle app.ibc beside app.contract or open the app in a resident iOS session.",
-                        sources.join(", ")
-                    ),
-                    &["exact", "open", "ios", "/"],
-                ));
-            }
-        }
+        app_bytecode = app_bytecode::resolve(
+            app_dir,
+            &compiled.0,
+            &compiled.1,
+            development,
+            resident.is_some(),
+            origin.is_some(),
+        )
+        .map_err(|why| Failure::finding(why, &fix))?;
         let has_world = !app_worlds.is_empty();
         if has_world && resident.is_some() {
             return Err("resident iOS sessions cannot mount declared worlds; build a standalone iOS app instead".into());
@@ -346,7 +327,7 @@ fn build_at(
         || origin.is_some()
         || resident.is_some()
         || !standalone_drawers.is_empty()
-        || app_dir.join("app.ibc").is_file()
+        || app_bytecode.is_some()
         || compiled
             .as_ref()
             .is_some_and(|((plan, _), _, _)| swift_hooks::needs_gesture_bridge(plan))
@@ -456,7 +437,7 @@ fn build_at(
     let mut viewport = resident.is_some();
     let mut keyboard_host = false;
     let mut gestures = false;
-    let mut ibex_carrier = false;
+    let ibex_carrier = app_bytecode.is_some();
     let mut companion = false;
     let navigation_acceptance = simulator
         && (matches!(app, "apple-navigation" | "navigation-inset-work")
@@ -810,7 +791,7 @@ fn build_at(
             navigation,
             worker_native_hints,
             field,
-            app_dir.join("app.ibc").is_file(),
+            app_bytecode.is_some(),
             own.is_tier2(),
             !app_worlds.is_empty(),
             development,
@@ -1074,14 +1055,14 @@ fn build_at(
         if image_accessibility_acceptance {
             sources.push(root().join("apple/tool/tests/images/MixedChecks.swift"));
         }
-        let (has_ibex, row_raster) = swift_hooks::attach_optional_bridges(
+        let row_raster = swift_hooks::attach_optional_bridges(
             app_dir,
+            ibex_carrier,
             (gestures, layout_pan, reports, development, simulator),
             &root(),
             &mut header,
             &mut sources,
         );
-        ibex_carrier = has_ibex;
         own.set_ibex_carrier(ibex_carrier);
         delivery_json = delivery::prepare(app_dir, &mut header, &mut sources)?;
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
@@ -1287,11 +1268,10 @@ fn build_at(
         }
         delivery::stage_bundle_assets(
             &bundle,
-            app_dir,
             delivery_json.as_deref(),
             origin.as_ref(),
             &bytes,
-            ibex_carrier,
+            app_bytecode.as_deref(),
         )?;
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;

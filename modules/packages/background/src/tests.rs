@@ -548,7 +548,7 @@ fn ios_registration_is_durable_and_fenced(src: &str) -> Result<(), &'static str>
             "scheduler.submit(Self.osRequest(for: current.request))",
             "return .submitted(current, failure: nil)",
             "switch resubmission",
-            "case .unregistered:\n      complete(true)",
+            "case .unregistered:\n      finish(true)",
             "drainOutbox(",
         ],
     ) {

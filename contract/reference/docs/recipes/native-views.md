@@ -23,6 +23,23 @@ clear the size. For example, a switch can report its natural size when created
 and leave both Contract dimensions automatic. A fixed width or height still
 applies. With one automatic dimension, layout uses the natural aspect ratio.
 
+## Activating an iOS settings row
+
+An app can register an inset-grouped `UITableView` as a native view. Give the table
+its own scrolling area. In `tableView(_:didSelectRowAt:)`, clear the selection
+and send the stable row key with `events.message(key)`. Send a message on each
+activation, including the same row after Back. Contract's message handler maps
+known keys to routes. It leaves the stack alone for an unknown key.
+
+The [settings-row fixture](../../../../apple/tool/tests/settings_rows/app.contract)
+shows the route handler. Its [UIKit module](../../../../apple/tool/tests/settings_rows/modules/apple/SettingsRows.swift)
+owns the cells and removes the delegate when the instance retires. Run its
+touch check on a Mac with the iOS simulator:
+
+```sh
+cargo test -p exact-apple-tool --test native_views settings_rows_route_each_selection_once -- --ignored
+```
+
 ## App-owned views on macOS
 
 List the custom tag in `app.json` and put its Swift implementation in `modules/apple/`.

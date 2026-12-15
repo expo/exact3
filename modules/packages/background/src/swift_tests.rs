@@ -85,9 +85,11 @@ final class FlakyStore: ExactBackgroundRegistrationStore, @unchecked Sendable {
 final class Owner: ExactBackgroundStoreOwnerWake, @unchecked Sendable {
   let lock = NSLock()
   var calls = 0
+  var interruptions = 0
   var outbox = ["e0", "e1", "e2"]
   var drained: [String] = []
   var beforeDrain: (() -> Void)?
+  var beforeClaim: (() -> Void)?
   var insideClaim: (() -> Void)?
   var afterSend: (() -> Void)?
   func take(_ hook: inout (() -> Void)?) -> (() -> Void)? {
@@ -103,6 +105,7 @@ final class Owner: ExactBackgroundStoreOwnerWake, @unchecked Sendable {
     lock.withLock { calls += 1 }
     take(&beforeDrain)?()
     while !isExpired() {
+      take(&beforeClaim)?()
       let claimed: String?? = wake.claim {
         take(&insideClaim)?()
         return lock.withLock { outbox.isEmpty ? nil : outbox.removeFirst() }
@@ -114,7 +117,9 @@ final class Owner: ExactBackgroundStoreOwnerWake, @unchecked Sendable {
     }
     return .unknown
   }
-  func recordInterruptedUnknown(taskId: String, reason: String) {}
+  func recordInterruptedUnknown(taskId: String, reason: String) {
+    lock.withLock { interruptions += 1 }
+  }
 }
 
 final class Flags: @unchecked Sendable {
@@ -243,6 +248,31 @@ struct Probe {
     let owner = Owner()
     precondition(wake(session, "t", owner) == true, "the wake did not complete")
     precondition(owner.drained == ["acct-a", "acct-a", "acct-a"], "drained \(owner.drained)")
+
+    // Expiration can arrive after the owner checks its budget but before it claims a row.
+    let expired = Owner()
+    var expiredCompletion: Bool?
+    session.handleWake(
+      taskId: "t", onExpiration: { expire in expired.beforeClaim = expire },
+      complete: { expiredCompletion = $0 }, storeOwner: expired)
+    precondition(expired.drained.isEmpty && expired.outbox.count == 3, "expired wake claimed a row")
+    precondition(expiredCompletion == false, "expired wake reported success")
+
+    let saved = try store.load(taskId: "t")
+    precondition(saved == persisted, "expiration dropped the next wake's registration")
+    let interrupted = Owner()
+    var expireLater: (@Sendable () -> Void)?
+    session.handleWake(
+      taskId: "t", onExpiration: { expire in
+        expireLater = expire
+        interrupted.afterSend = { expire(); expire() }
+      }, complete: { precondition(!$0, "an interrupted send reported success") }, storeOwner: interrupted)
+    expireLater?()
+    precondition(interrupted.interruptions == 1, "expiration was recorded more than once")
+    precondition(interrupted.drained == ["acct-a"] && interrupted.outbox.count == 2,
+      "expiration must retain the claimed send and fence later claims")
+    precondition(wake(session, "t", interrupted) == true && interrupted.outbox.isEmpty,
+      "the next wake could not resume the persisted registration")
 
     // Sign-out at the claim boundary, after the resubmission: nothing is drained.
     let signedOut = Owner()

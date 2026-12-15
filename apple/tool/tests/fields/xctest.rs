@@ -2,6 +2,10 @@ use exact_apple_tool::{build, root, simulator::Simulator, Result};
 use std::fs;
 
 pub(super) fn run_field_xctest(device: &Simulator, test: &str) -> Result<()> {
+    run_xctest(device, test, include_str!("Burst.swift"))
+}
+
+pub(super) fn run_xctest(device: &Simulator, test: &str, source: &str) -> Result<()> {
     use exact_apple_tool::{run, strings};
     let out = build::product_directory("field-burst").join(test);
     let project = out.join("Observe.xcodeproj");
@@ -11,7 +15,7 @@ pub(super) fn run_field_xctest(device: &Simulator, test: &str) -> Result<()> {
     for path in ["project.pbxproj", scheme] {
         fs::copy(reference.join(path), project.join(path)).map_err(|e| e.to_string())?;
     }
-    fs::write(out.join("Observe.swift"), include_str!("Burst.swift")).map_err(|e| e.to_string())?;
+    fs::write(out.join("Observe.swift"), source).map_err(|e| e.to_string())?;
     let derived = out.join("build");
     let common = strings(&[
         "-project",

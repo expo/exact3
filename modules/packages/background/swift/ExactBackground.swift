@@ -160,7 +160,7 @@ public enum ExactWakeOutcome: String, Sendable, Equatable {
 /// The persisted registration a wake drains for. It is current while that exact registration
 /// (task, account and registration token) is still the persisted one and its session still
 /// live; it stops being current at sign-out, unregister, a newer registration of the task,
-/// teardown, or a store that cannot be read.
+/// teardown, expiration, completion, or a store that cannot be read.
 public final class ExactBackgroundWakeAuthority: Sendable {
   public let taskId: String
   public let accountId: String
@@ -419,15 +419,30 @@ public final class ExactBackgroundSession: ExactBackgroundSyncSlice, @unchecked 
     complete: (Bool) -> Void,
     storeOwner: ExactBackgroundStoreOwnerWake
   ) {
-    let flagLock = NSLock()
-    final class ExpirationBox: @unchecked Sendable {
+    // The registration store serializes wake retirement with the owner's durable claim.
+    final class WakeState: @unchecked Sendable {
+      var active = true
       var expired = false
     }
-    let box = ExpirationBox()
+    let state = WakeState()
+    let store = self.store
+    func finish(_ success: Bool) {
+      let result = store.exclusive {
+        state.active = false
+        return success && !state.expired
+      }
+      complete(result)
+    }
 
     onExpiration {
-      flagLock.withLock { box.expired = true }
-      storeOwner.recordInterruptedUnknown(taskId: taskId, reason: "os-expiration")
+      let interrupted = store.exclusive {
+        guard state.active && !state.expired else { return false }
+        state.expired = true
+        return true
+      }
+      if interrupted {
+        storeOwner.recordInterruptedUnknown(taskId: taskId, reason: "os-expiration")
+      }
     }
 
     enum Resubmission {
@@ -455,14 +470,14 @@ public final class ExactBackgroundSession: ExactBackgroundSyncSlice, @unchecked 
     let registration: ExactBackgroundRegistration
     switch resubmission {
     case .destroyed:
-      complete(false)
+      finish(false)
       return
     case .unregistered:
-      complete(true)
+      finish(true)
       return
     case .unreadable(let error):
       storeOwner.recordInterruptedUnknown(taskId: taskId, reason: "store-unreadable: \(error)")
-      complete(false)
+      finish(false)
       return
     case .submitted(let current, let failure):
       registration = current
@@ -474,17 +489,16 @@ public final class ExactBackgroundSession: ExactBackgroundSyncSlice, @unchecked 
     let wake = ExactBackgroundWakeAuthority(
       registration: registration,
       store: store,
-      live: { [self] in !lock.withLock({ destroyed }) }
+      live: { [self] in state.active && !state.expired && !lock.withLock({ destroyed }) }
     )
     guard wake.isCurrent() else {
-      complete(true)
+      finish(true)
       return
     }
     let outcome = storeOwner.drainOutbox(wake: wake) {
-      flagLock.withLock { box.expired }
+      store.exclusive { state.expired }
     }
-    let didExpire = flagLock.withLock { box.expired }
-    complete(outcome == .drained && !didExpire && wake.isCurrent())
+    finish(outcome == .drained && wake.isCurrent())
   }
 
   /// Marks the session destroyed, then cancels and deletes only registrations whose

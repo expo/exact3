@@ -181,6 +181,10 @@ impl Screenshot {
         self.pixel((x * scale) as usize, (y * scale) as usize)
     }
 
+    pub(super) fn center(&self) -> [u8; 3] {
+        self.pixel(self.width / 2, self.height / 2)
+    }
+
     pub(super) fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
         assert!(x < self.width && y < self.height);
         let i = (y * self.width + x) * self.channels;

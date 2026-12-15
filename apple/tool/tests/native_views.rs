@@ -614,3 +614,31 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
     assert_eq!(result?.as_deref(), Some("visible"));
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[path = "fields/xctest.rs"]
+mod xctest;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "taps native settings cells on an owned iOS simulator"]
+fn settings_rows_route_each_selection_once() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build, simulator::Simulator};
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "settings-rows",
+        &repo_root().join("apple/tool/tests/settings_rows/app.contract"),
+    )?;
+    let mut device = Simulator::named(&format!("settings-rows-{}", std::process::id()))?;
+    let result = device.install(&product).and_then(|()| {
+        let source = include_str!("settings_rows/Observe.swift")
+            .replace("PRODUCT_IDENTIFIER", &product.identifier);
+        xctest::run_xctest(&device, "testSelectRows", &source)
+    });
+    device.delete()?;
+    result
+}

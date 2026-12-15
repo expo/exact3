@@ -1,0 +1,21 @@
+routes nav:
+  settings "/":
+    profile "/profile"
+    alerts "/alerts"
+component App:
+  state visits = 0
+  action pick(key: string):
+    if key == "profile" || key == "alerts":
+      visits = visits + 1
+      nav = push(nav, key == "profile" ? path("profile") : path("alerts"))
+  action close:
+    nav = back(nav)
+  view:
+    column width="100%" height="100%":
+      if top(nav).name == "settings":
+        settings-rows message=pick width="100%" height=240
+        text `Settings visits ${visits}`
+      else:
+        text `${top(nav).name} visit ${visits}`
+        button press=close:
+          text "Back to settings"

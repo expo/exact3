@@ -57,22 +57,13 @@ pub(super) fn hooks(
 /// `delivery-assets.json`) into `bundle` in one place.
 pub(super) fn stage_bundle_assets(
     bundle: &Path,
-    app_dir: &Path,
     canonical: Option<&[u8]>,
     origin: Option<&origin::Origin>,
     plan: &[u8],
-    ibex_carrier: bool,
+    ibc: Option<&[u8]>,
 ) -> Result<()> {
-    let ibc_src = ibex_carrier.then(|| app_dir.join("app.ibc"));
     let exls = exact_loader::exls::encode_for_plan(plan);
-    write_bundle(
-        bundle,
-        canonical,
-        origin,
-        plan,
-        ibc_src.as_deref(),
-        exls.as_deref(),
-    )?;
+    write_bundle(bundle, canonical, origin, plan, ibc, exls.as_deref())?;
     fs::write(bundle.join("hello.plan"), plan).map_err(|e| e.to_string())?;
     let exls_path = bundle.join("launch.exls");
     if let Some(exls_bytes) = &exls {
@@ -80,8 +71,11 @@ pub(super) fn stage_bundle_assets(
     } else if exls_path.exists() {
         let _ = fs::remove_file(&exls_path);
     }
-    if let Some(src) = &ibc_src {
-        fs::copy(src, bundle.join("app.ibc")).map_err(|e| e.to_string())?;
+    let asset = bundle.join("app.ibc");
+    if let Some(bytes) = ibc {
+        fs::write(asset, bytes).map_err(|e| e.to_string())?;
+    } else if asset.exists() {
+        fs::remove_file(asset).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -94,22 +88,19 @@ pub(super) fn write_bundle(
     canonical: Option<&[u8]>,
     origin: Option<&origin::Origin>,
     plan: &[u8],
-    ibc_path: Option<&Path>,
+    ibc: Option<&[u8]>,
     exls: Option<&[u8]>,
 ) -> Result<()> {
-    let ibc = ibc_path
-        .map(|path| fs::read(path).map_err(|e| format!("read {}: {e}", path.display())))
-        .transpose()?;
     match origin {
         Some(origin) => record(
             bundle,
             canonical,
             origin_product::RESOURCE,
             &origin.envelope,
-            ibc.as_deref(),
+            ibc,
             None,
         ),
-        None => record(bundle, canonical, "hello.plan", plan, ibc.as_deref(), exls),
+        None => record(bundle, canonical, "hello.plan", plan, ibc, exls),
     }
 }
 
@@ -292,14 +283,12 @@ mod tests {
 
         // When an app bundles `app.ibc` and `launch.exls`, delivery-assets.json records all digests atomically.
         let with_ibc = tempfile::tempdir().unwrap();
-        let ibc_file = with_ibc.path().join("src.ibc");
-        fs::write(&ibc_file, b"IBC2-payload").unwrap();
         write_bundle(
             with_ibc.path(),
             Some(b"{}"),
             None,
             b"plan",
-            Some(&ibc_file),
+            Some(b"IBC2-payload"),
             Some(b"EXLS-bytes"),
         )
         .unwrap();

@@ -257,11 +257,12 @@ pub(super) fn attach_row_raster_sources(
 /// Appends optional Swift bridge headers and sources for selected capabilities (`P9`).
 pub(crate) fn attach_optional_bridges(
     app_dir: &Path,
+    ibex_carrier: bool,
     flags: (bool, bool, bool, bool, bool),
     root: &Path,
     header: &mut String,
     sources: &mut Vec<PathBuf>,
-) -> (bool, bool) {
+) -> bool {
     let (gestures, layout_pan, reports, development, simulator) = flags;
     if gestures || layout_pan {
         sources.push(root.join("apple/swift/GestureScroll.swift"));
@@ -269,7 +270,6 @@ pub(crate) fn attach_optional_bridges(
     if layout_pan {
         sources.push(root.join("apple/transform/LayoutPan.swift"));
     }
-    let ibex_carrier = app_dir.join("app.ibc").is_file();
     if ibex_carrier {
         header.push_str(super::IBEX_CARRIER_C_HEADER);
         sources.push(root.join("apple/swift/IbexCarrier.swift"));
@@ -278,9 +278,7 @@ pub(crate) fn attach_optional_bridges(
         header.push_str(super::GESTURE_BRIDGE_C_HEADER);
         sources.push(root.join("apple/swift/GestureBridge.swift"));
     }
-    let row_raster =
-        attach_row_raster_sources(reports, development, simulator, app_dir, root, sources);
-    (ibex_carrier, row_raster)
+    attach_row_raster_sources(reports, development, simulator, app_dir, root, sources)
 }
 
 /// Emit `Links.swift` for a list app with or without off-main row raster (`LLP 1238.000` D4).
