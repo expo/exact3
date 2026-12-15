@@ -47,6 +47,52 @@ fn what_is_not_built_is_refused_by_name() {
 }
 
 #[test]
+fn an_empty_conditional_arm_keeps_the_drawing() {
+    let source = r#"component App:
+  state visible = true
+  state detail = false
+  view:
+    column:
+      svg width=40 height=24 viewBox="0 0 100 60" aria-label="Daily total":
+        if visible:
+          if detail:
+            circle cx=20 cy=20 r=8
+          else:
+            if false:
+              circle cx=40 cy=20 r=8
+"#;
+    let (records, refusals) = lower_plan(&contract::compile(source).unwrap(), None);
+    assert!(refusals.is_empty(), "{refusals:?}");
+    let shapes: Vec<_> = records.iter().map(|r| r.record.nodes.len()).collect();
+    assert_eq!(shapes, [1, 0, 0], "every outcome has a drawing");
+    for drawing in records {
+        assert_eq!(drawing.size, Some((40.0, 24.0)));
+        assert_eq!(drawing.record.view_box, Some([0.0, 0.0, 100.0, 60.0]));
+        assert_eq!(drawing.record.label.as_deref(), Some("Daily total"));
+    }
+}
+
+#[test]
+fn the_implicit_empty_drawing_counts_toward_the_arm_limit() {
+    for branches in [31, 32] {
+        let mut source = String::from("component App:\n  state selected = 0\n  view:\n    svg width=40 height=24:\n");
+        for n in 0..branches {
+            let keyword = if n == 0 { "if" } else { "elif" };
+            source.push_str(&format!("      {keyword} selected == {n}:\n        circle cx=20 cy=20 r=8\n"));
+        }
+        let (records, refusals) = lower_plan(&contract::compile(&source).unwrap(), None);
+        if branches == 31 {
+            assert!(refusals.is_empty(), "{refusals:?}");
+            assert_eq!(records.len(), 32);
+            assert!(records.last().unwrap().record.nodes.is_empty());
+        } else {
+            assert!(records.is_empty());
+            assert!(!refusals.is_empty(), "33 drawings exceed the specialization limit");
+        }
+    }
+}
+
+#[test]
 fn a_fill_bound_to_state_is_a_row() {
     let plan = contract::compile(
         "component App\n  state on = false\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\" color=(on ? \"red\" : \"blue\")\n      rect width=4 height=4 fill=(on ? \"red\" : \"blue\") stroke=\"currentColor\"\n",

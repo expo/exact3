@@ -1,7 +1,7 @@
 //! Hoisting non-constant `if`/`elif`/`else` conditionals out of `<svg>` (`LLP 1254.001` D2).
 
 use super::{constant_children, plain_svg};
-use contract_syntax::{Expr, Node, Span};
+use contract_syntax::{Expr, Node};
 use std::collections::BTreeSet;
 
 /// Maximum number of `<svg>` arms produced by hoisting a non-constant conditional
@@ -32,142 +32,62 @@ pub(crate) fn hoist_conditional_svg(
     }
 
     let folded = constant_children(children, decide, arm_owners);
-    if folded.len() != 1 {
+    let [(when @ Node::When { .. }, None)] = folded.as_slice() else {
+        return None;
+    };
+    if !plain_svg(std::slice::from_ref(*when), arm_owners) {
         return None;
     }
-    let (
-        Node::When {
-            tag: when_tag,
-            cond,
-            then,
-            otherwise,
-            span: when_span,
-        },
-        None,
-    ) = folded[0]
+
+    // Each split replaces one leaf with two, including an empty drawing.
+    let mut remaining_splits = MAX_HOISTED_SVG_ARMS - 1;
+    let wrap_svg = |children| Node::Element {
+        tag: tag.clone(),
+        positional: positional.clone(),
+        attrs: attrs.clone(),
+        children,
+        span: *span,
+        instance: *instance,
+    };
+    distribute(when, decide, arm_owners, &wrap_svg, &mut remaining_splits)
+}
+
+fn distribute(
+    when: &Node,
+    decide: &mut impl FnMut(&Expr) -> Result<Option<bool>, crate::keyframes::Limit>,
+    arm_owners: &BTreeSet<u32>,
+    wrap_svg: &impl Fn(Vec<Node>) -> Node,
+    remaining_splits: &mut usize,
+) -> Option<Node> {
+    let Node::When {
+        tag,
+        cond,
+        then,
+        otherwise,
+        span,
+    } = when
     else {
         return None;
     };
-    if arm_owners.contains(when_tag)
-        || !plain_svg(then, arm_owners)
-        || !plain_svg(otherwise, arm_owners)
-    {
-        return None;
-    }
-
-    let mut arms = 0usize;
-    let wrap_svg = |arm_children: Vec<Node>| -> Vec<Node> {
-        if arm_children.is_empty() {
-            return Vec::new();
+    *remaining_splits = remaining_splits.checked_sub(1)?;
+    let mut arm = |children: &[Node]| {
+        let folded = constant_children(children, decide, arm_owners);
+        if folded.iter().any(|(_, limit)| limit.is_some()) {
+            return None;
         }
-        vec![Node::Element {
-            tag: tag.clone(),
-            positional: positional.clone(),
-            attrs: attrs.clone(),
-            children: arm_children,
-            span: *span,
-            instance: *instance,
-        }]
+        let selected = match folded.as_slice() {
+            [(nested @ Node::When { .. }, None)] => {
+                distribute(nested, decide, arm_owners, wrap_svg, remaining_splits)?
+            }
+            _ => wrap_svg(folded.into_iter().map(|(node, _)| node.clone()).collect()),
+        };
+        Some(vec![selected])
     };
-
-    #[allow(clippy::too_many_arguments)]
-    fn distribute(
-        when_tag: u32,
-        cond: &Expr,
-        then: &[Node],
-        otherwise: &[Node],
-        when_span: Span,
-        decide: &mut impl FnMut(&Expr) -> Result<Option<bool>, crate::keyframes::Limit>,
-        arm_owners: &BTreeSet<u32>,
-        wrap_svg: &impl Fn(Vec<Node>) -> Vec<Node>,
-        arms: &mut usize,
-    ) -> Option<Node> {
-        *arms += 1;
-        if *arms > MAX_HOISTED_SVG_ARMS {
-            return None;
-        }
-        let then_folded = constant_children(then, decide, arm_owners);
-        if then_folded.iter().any(|(_, lim)| lim.is_some()) {
-            return None;
-        }
-        let then_nodes: Vec<Node> = if then_folded.len() == 1 {
-            if let (
-                Node::When {
-                    tag: t2,
-                    cond: c2,
-                    then: th2,
-                    otherwise: ow2,
-                    span: sp2,
-                },
-                None,
-            ) = then_folded[0]
-            {
-                vec![distribute(
-                    *t2, c2, th2, ow2, *sp2, decide, arm_owners, wrap_svg, arms,
-                )?]
-            } else {
-                wrap_svg(then_folded.into_iter().map(|(n, _)| n.clone()).collect())
-            }
-        } else {
-            wrap_svg(then_folded.into_iter().map(|(n, _)| n.clone()).collect())
-        };
-
-        let otherwise_folded = constant_children(otherwise, decide, arm_owners);
-        if otherwise_folded.iter().any(|(_, lim)| lim.is_some()) {
-            return None;
-        }
-        let otherwise_nodes: Vec<Node> = if otherwise_folded.is_empty() {
-            Vec::new()
-        } else if otherwise_folded.len() == 1 {
-            if let (
-                Node::When {
-                    tag: t2,
-                    cond: c2,
-                    then: th2,
-                    otherwise: ow2,
-                    span: sp2,
-                },
-                None,
-            ) = otherwise_folded[0]
-            {
-                vec![distribute(
-                    *t2, c2, th2, ow2, *sp2, decide, arm_owners, wrap_svg, arms,
-                )?]
-            } else {
-                *arms += 1;
-                if *arms > MAX_HOISTED_SVG_ARMS {
-                    return None;
-                }
-                wrap_svg(
-                    otherwise_folded
-                        .into_iter()
-                        .map(|(n, _)| n.clone())
-                        .collect(),
-                )
-            }
-        } else {
-            *arms += 1;
-            if *arms > MAX_HOISTED_SVG_ARMS {
-                return None;
-            }
-            wrap_svg(
-                otherwise_folded
-                    .into_iter()
-                    .map(|(n, _)| n.clone())
-                    .collect(),
-            )
-        };
-
-        Some(Node::When {
-            tag: when_tag,
-            cond: cond.clone(),
-            then: then_nodes,
-            otherwise: otherwise_nodes,
-            span: when_span,
-        })
-    }
-
-    distribute(
-        *when_tag, cond, then, otherwise, *when_span, decide, arm_owners, &wrap_svg, &mut arms,
-    )
+    Some(Node::When {
+        tag: *tag,
+        cond: cond.clone(),
+        then: arm(then)?,
+        otherwise: arm(otherwise)?,
+        span: *span,
+    })
 }
