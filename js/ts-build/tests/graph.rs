@@ -42,6 +42,7 @@ fn only_the_ios_simulator_builder_can_reach_the_build_driver() {
         ("exact-studio-api", false),
     ] {
         assert!(packages.contains_key(root), "missing graph root {root}");
+        let mut driver_users = BTreeSet::new();
         let mut pending = vec![root];
         let mut visited = BTreeSet::new();
         while let Some(name) = pending.pop() {
@@ -54,10 +55,10 @@ fn only_the_ios_simulator_builder_can_reach_the_build_driver() {
                             .iter()
                             .filter(|dependency| dependency["kind"].is_null())
                             .map(|dependency| dependency["name"].as_str().unwrap())
-                            .filter(|dep| {
-                                !(root == "exact-session-ios"
-                                    && name == "exact-apple-tool"
-                                    && *dep == "exact-js-ts-build")
+                            .inspect(|dep| {
+                                if *dep == "exact-js-ts-build" {
+                                    driver_users.insert(name);
+                                }
                             }),
                     );
                 }
@@ -68,9 +69,14 @@ fn only_the_ios_simulator_builder_can_reach_the_build_driver() {
             reaches_contract,
             "{root} compiler dependency reachability changed"
         );
-        assert!(
-            !visited.contains("exact-js-ts-build"),
-            "{root} pulls in the TypeScript build driver"
+        let expected_users = if root == "exact-session-ios" {
+            BTreeSet::from(["exact-apple-tool"])
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(
+            driver_users, expected_users,
+            "{root} build driver dependencies"
         );
     }
 }
