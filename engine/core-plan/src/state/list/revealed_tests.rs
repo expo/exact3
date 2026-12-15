@@ -39,6 +39,29 @@ fn mounted_rows(s: &Session, id: SlotId) -> Vec<usize> {
         .collect()
 }
 
+#[test]
+fn replacing_every_list_key_clamps_the_previous_reading_offset() {
+    let mut s = boot(
+        r#"component App
+  state rows = range(80)
+  action replace(items: number[])
+    rows = items
+  view
+    list listStyle="none" virtualized=true estimated-item-height=20 height=100 width=120 testId="list"
+      for i in rows key=i
+        view height=20
+"#,
+    );
+    let id = s.target("list").unwrap();
+    settle(&mut s, id, 420.);
+    for (keys, expected) in [(100..180, 420.), (200..210, 100.)] {
+        let items = Value::list(keys.map(|i| Value::Number(i.into())).collect());
+        s.action(exact_plan::ActionsId(0), &[items]).unwrap();
+        drain(&mut s);
+        assert_eq!(s.list(id).unwrap().offset, expected);
+    }
+}
+
 #[cfg(exact_host_appkit)]
 #[test]
 fn mac_reading_row_tracks_keyed_edits_between_scroll_reports() {
@@ -178,14 +201,14 @@ fn compact_jumps_spend_clipped_mac_buffer_on_the_return_side() {
             assert!(mounted_rows(&s, id).len() >= 40, "{option} at {at}");
         }
         if option.is_empty() {
-            // A replacement can move the anchor before the next clip report.
+            // Replacing every key keeps the reading position before the next clip report.
             settle(&mut s, id, 450.);
             settle(&mut s, id, 900.);
             s.action(exact_plan::ActionsId(0), &[]).unwrap();
             drain(&mut s);
-            assert_eq!(s.window_position(id), Some((0., 900.)));
-            let end = if reuse { 38 } else { 27 };
-            assert_eq!(mounted_rows(&s, id), (0..end).collect::<Vec<_>>());
+            assert_eq!(s.window_position(id), Some((900., 900.)));
+            let start = if reuse { 162 } else { 175 };
+            assert_eq!(mounted_rows(&s, id), (start..200).collect::<Vec<_>>());
             if reuse {
                 // Straddling another row needs 39 slots. The spacer cannot
                 // supply a row view. Retain the other 38 through repeated jumps.

@@ -933,10 +933,11 @@ impl SizeIndex {
             }
             return self.clamp_offset(anchor.raw, viewport);
         };
-        Ok(resolve(old).map_or(0.0, |row| {
-            let offset = self.tree.prefix(row) + anchor.within;
-            offset.max(-self.leading).min(max) + anchor.beyond
-        }))
+        let Some(row) = resolve(old) else {
+            return self.clamp_offset(anchor.raw, viewport);
+        };
+        let offset = self.tree.prefix(row) + anchor.within;
+        Ok(offset.max(-self.leading).min(max) + anchor.beyond)
     }
 
     fn band(&self, start: f64, end: f64) -> Range<usize> {
