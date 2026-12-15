@@ -494,6 +494,51 @@ fn mac_fast_turn_covers_three_clip_steps_before_the_worker_catches_up() {
 
 #[cfg(exact_host_appkit)]
 #[test]
+fn mac_dense_list_spreads_the_first_fast_refill_over_two_movements() {
+    // The two refills can each advance at most 128, 183 or 198 points
+    // past the old window. Count partial five-point rows at either end.
+    for (step, limit) in [(80usize, 26), (102, 37), (120, 40)] {
+        for reverse in [false, true] {
+            let mut s = dense_mac_list();
+            let id = s.target("window").unwrap();
+            let at = |n| if reverse { 904 - n * step } else { n * step };
+            settle(&mut s, id, at(0) as f64);
+            settle(&mut s, id, at(1) as f64);
+            for n in [2, 3] {
+                let before = mounted_rows(&s, id);
+                settle(&mut s, id, at(n) as f64);
+                let rows = mounted_rows(&s, id);
+                let entered = rows.iter().filter(|i| !before.contains(i)).count();
+                assert!(
+                    entered <= limit,
+                    "mounted {entered} rows at step {n} of {step} points"
+                );
+                // Keep the next two movements covered while growing, then
+                // reach the normal three-step lead within the existing cap.
+                let ahead = if n == 2 {
+                    2 * step
+                } else {
+                    (3 * step).min(307)
+                };
+                let first = if reverse { at(n) - ahead } else { at(n) - 96 };
+                let end = if reverse {
+                    at(n) + 192
+                } else {
+                    at(n) + 96 + ahead
+                };
+                for i in first / 5..end.div_ceil(5) {
+                    assert!(rows.contains(&i), "missing row {i} at step {n} of {step}");
+                }
+                assert!(rows.len() <= 101);
+            }
+            settle(&mut s, id, (at(3) + 10) as f64);
+            assert!(mounted_rows(&s, id).len() <= 59);
+        }
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn mac_sustained_scroll_covers_two_steps_just_under_a_viewport() {
     let mut s = dense_mac_list();
     let id = s.target("window").unwrap();

@@ -906,7 +906,18 @@ impl List {
             // Leave the last viewport to the usual edge refill so reaching the
             // end of the quiet interval still records the approach.
             let remaining = if step > 0. { total - end } else { self.offset } / height;
-            let lead = (3. * step.abs() / height).min(3.2);
+            let mut lead = (3. * step.abs() / height).min(3.2);
+            // A fast step already replaces one step of rows. Split any
+            // growth over two refills while covering the next two steps.
+            let two_steps = 2. * step.abs() / height;
+            let previous = old.lead_mult[forward];
+            if dense
+                && old.lead_mult[1 - forward] <= 1.
+                && previous < two_steps
+                && remaining >= 1. + lead
+            {
+                lead = lead.min(two_steps.max((previous + lead) / 2.));
+            }
             let ahead = self.lead_mult[forward].max(lead.min(remaining - 1.));
             self.lead_mult[forward] = ahead;
             let clipped = lead - ahead.min(remaining);

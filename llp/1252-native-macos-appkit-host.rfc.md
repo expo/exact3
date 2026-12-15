@@ -1999,6 +1999,10 @@ ends, keeping the unused part behind the clip lets a fast return reuse
 those rows. A turn inside the quiet interval can hide part of that
 movement from Core. In a dense list, prepare for the burst even on a
 shorter step if two steps would leave at least a row uncovered.
+If a dense list needs to extend the buffer during a fast movement,
+doing all the work in one refill can delay the rows needed first.
+Away from the ends, Core can spread the growth across two movements
+while keeping the next two steps covered within the lead limit.
 AppKit continues to report the actual clip position.
 
 The mail test holds the quiet interval fixed near the end of the list.
