@@ -21,7 +21,7 @@ pub(super) type Sites = BTreeMap<String, BTreeSet<AdmissionSite>>;
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
-        "value.style.control_size" => "Set a native button to a literal small, regular or large size with plain, bordered, bordered-prominent or glass styling.",
+        "value.style.control_size" => "Choose among small, regular and large on a native plain, bordered, bordered-prominent or glass button.",
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",

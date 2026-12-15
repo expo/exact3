@@ -129,6 +129,7 @@ pub struct PlistOptions {
     pub game_mode: bool,
     pub multiple_scenes: bool,
     pub icon_files: Vec<String>,
+    pub asset_icon: Option<String>,
     pub app_fonts: Vec<String>,
     pub sdk: Option<SdkMetadata>,
     pub usage_descriptions: BTreeMap<String, String>,
@@ -250,6 +251,7 @@ impl PlistOptions {
             game_mode: false,
             multiple_scenes: false,
             icon_files: Vec::new(),
+            asset_icon: None,
             app_fonts: Vec::new(),
             sdk: None,
             usage_descriptions: BTreeMap::new(),
@@ -378,7 +380,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     w.str_array("LSApplicationQueriesSchemes", &opts.query_schemes);
     w.str_array("UIAppFonts", &opts.app_fonts);
-    if !opts.icon_files.is_empty() {
+    if let Some(name) = &opts.asset_icon {
+        let _=writeln!(w.0,"<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>{}</string></dict></dict>",xml_escape(name));
+    } else if !opts.icon_files.is_empty() {
         w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
         for f in &opts.icon_files {
             let _ = write!(w.0, "<string>{}</string>", xml_escape(f));
@@ -720,6 +724,7 @@ pub(crate) fn options_from_manifest(
         game_mode,
         multiple_scenes: false,
         icon_files: Vec::new(),
+        asset_icon: None,
         app_fonts: Vec::new(),
         sdk,
         usage_descriptions: BTreeMap::new(),

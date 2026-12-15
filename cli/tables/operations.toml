@@ -2192,14 +2192,14 @@ summary = "Build Web or Mac, stamp iOS, or export mobile packages."
 description = """
 Use --release with play or app-store, --store-input, --expect and a fresh
 --out. --plan checks inputs offline without signing. A blocked plan exits zero.
-Use ios-dev-host or ios-sim-host for development."""
+Xcode links local Swift modules. Use --profile app-drop for a device IPA."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows"]
 host_optional = true
 flags = [
-  { name = "release", help = "Request release packaging. Use --plan to inspect mobile blockers." },
-  { name = "plan", help = "Show stampability, host template and blockers without a build or download." },
-  { name = "unsigned", help = "Emit an unsigned .app bundle and entitlements.plist without running codesign." },
+  { name = "release", help = "Request release packaging." },
+  { name = "plan", help = "Show the host and blockers without building or downloading." },
+  { name = "unsigned", help = "Emit an unsigned .app and entitlements.plist." },
   { name = "allow-unpinned-host-pack", help = "Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply)." },
   { name = "export-host-pack", help = "Save this macOS release Core archive and manifest in MacHostPack." },
   { name = "dmg", help = "Package a macOS --release .app bundle into a UDZO .dmg image." },
@@ -2248,6 +2248,8 @@ output = '''
     "blockers": { "type": "array", "items": { "type": "string" } },
     "distributable": { "type": ["boolean", "null"] },
     "stampable": { "type": ["boolean", "null"] },
+    "module_link": { "type": "boolean" },
+    "ipa": { "type": ["string", "null"] },
     "plan_digest": { "type": ["string", "null"] },
     "host": { "type": ["object", "null"] },
     "native_reasons": { "type": "array" },
@@ -2455,5 +2457,5 @@ progress = "none"
 cancellation = "instant"
 refusals = []
 output = '''
-{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"files":{"type":"array","items":{"type":"string"}}}}
+{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
 '''

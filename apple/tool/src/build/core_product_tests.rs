@@ -938,7 +938,7 @@ fn button_plan(attributes: &str) -> exact_plan::Plan {
 }
 
 #[test]
-fn button_metrics_admit_only_literal_sizes_on_supported_uikit_faces() {
+fn button_metrics_admit_supported_uikit_faces() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
     let dir = tempfile::tempdir().unwrap();
     let glass = button_plan(r#"buttonStyle="glass" -exact-control-size="regular""#);
@@ -1015,7 +1015,7 @@ fn button_metrics_refuse_unqualified_faces_at_check_and_link() {
     let dir = tempfile::tempdir().unwrap();
     for node in [
         r#"button "Go" -exact-control-size=mode"#,
-        r#"button "Go" -exact-control-size=(active ? "small" : "regular")"#,
+        r#"button "Go" -exact-control-size=(active ? "small" : "mini")"#,
         r#"button "Go" -exact-control-size="mini""#,
         r#"button "Go" -exact-control-size="giant""#,
         r#"button "Go" buttonStyle="filled" -exact-control-size="small""#,
@@ -1023,7 +1023,7 @@ fn button_metrics_refuse_unqualified_faces_at_check_and_link() {
         r#"button "Go" appearance="none" -exact-control-size="small""#,
         r#"text "Go" -exact-control-size="small""#,
     ] {
-        let source = format!("component App:\n  state mode = \"small\"\n  state active = true\n  view:\n    {node}\n");
+        let source = format!("component App:\n  state mode = \"small\"\n  state active = true\n  action update(value: string):\n    mode = value\n  view:\n    {node}\n");
         // Some combinations are already refused by the contract front end.
         if let Ok(plan) = contract::compile(&source) {
             assert!(
@@ -1049,9 +1049,9 @@ fn button_metrics_prepare_all_closed_captions_and_refuse_runtime_text() {
     title = title + "!"
   view:
     column:
-      button press=toggle -exact-control-size="small" buttonStyle=(changed ? "plain" : "bordered"):
+      button press=toggle -exact-control-size=(title == "regular" ? "regular" : "large") buttonStyle=(changed ? "plain" : "bordered"):
         text (changed ? "Done" : "العربية")
-      button "Other" -exact-control-size="regular"
+      button "Other" -exact-control-size="small"
       button:
         text title
 "#;
@@ -1066,14 +1066,16 @@ fn button_metrics_prepare_all_closed_captions_and_refuse_runtime_text() {
         &mut registry,
     );
     for style in [1, 6] {
-        assert!(
-            registry.contains(&format!(
-                r#"ButtonFace(style: {style}, size: 1): ["Done", "العربية"]"#
-            )),
-            "{registry}"
-        );
+        for size in [2, 3] {
+            assert!(
+                registry.contains(&format!(
+                    r#"ButtonFace(style: {style}, size: {size}): ["Done", "العربية"]"#
+                )),
+                "{registry}"
+            );
+        }
     }
-    assert!(registry.contains(r#"ButtonFace(style: 1, size: 2): ["Other"]"#));
+    assert!(registry.contains(r#"ButtonFace(style: 1, size: 1): ["Other"]"#));
     let open =
         contract::compile(&source.replace("button:", r#"button -exact-control-size="large":"#))
             .unwrap();

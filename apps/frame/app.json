@@ -3,6 +3,7 @@
   "icons": [{ "src": "assets/frame.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }],
   "packages": ["local/camera", "@exact/clipboard"],
   "grants": ["media.camera", "clipboard.write"],
+  "android": { "permissions": ["android.permission.CAMERA"] },
   "apple": {
     "permissions": {
       "NSCameraUsageDescription": "Frame uses your camera to take a photo and sample its colors. The photo stays on your device."

@@ -57,8 +57,15 @@ impl Staged {
                         ));
                     }
                     for entry in fs::read_dir(out).map_err(io)? {
-                        let name = entry.map_err(io)?.file_name();
+                        let entry = entry.map_err(io)?;
+                        let name = entry.file_name();
+                        let ipa = previous.ipa.as_ref().is_some_and(|path| {
+                            path == &previous.bundle.with_extension("ipa")
+                                && path.file_name() == Some(name.as_os_str())
+                                && entry.path().is_file()
+                        });
                         if name != bundle
+                            && !ipa
                             && ![
                                 "product.json",
                                 "entitlements.plist",

@@ -393,6 +393,10 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
         for path in sorted((ROOT / "apps" / app).iterdir()):
             if path.suffix in (".contract", ".json", ".forma"):
                 shutil.copyfile(path, destination / path.name)
+    declarations = Path("modules/registry/declarations")
+    (core / declarations).mkdir(parents=True)
+    for path in sorted((ROOT / declarations).glob("*.json")):
+        shutil.copyfile(path, core / declarations / path.name)
     (core / "docs").mkdir()
     shutil.copyfile(ROOT / "cli/REFERENCE.md", core / "docs/REFERENCE.md")
     if core_target == WINDOWS_X64:

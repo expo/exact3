@@ -74,6 +74,7 @@ pub use core_product::{
 };
 pub mod dev_host;
 pub(crate) mod images;
+pub mod module_pack;
 pub use images::plan_uses_image_load;
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range};
@@ -136,6 +137,7 @@ enum BuildAction<'a> {
     LinkWithLaunchAudit(&'a Path),
     /// Link the product with a session archive of its own (LLP 1190 C8).
     LinkOwn(core_product::Own),
+    ModuleHost(&'a Path),
     /// Link that product again, with the host's launch mark compiled in.
     LinkObserved(core_product::Own),
     LinkOrigin,
@@ -213,7 +215,8 @@ fn build_at(
         let fix = ["cargo", "run", "-p", tool, "--", "build", platform];
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
-            BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
+            BuildAction::ModuleHost(_)
+            | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
@@ -327,7 +330,9 @@ fn build_at(
         catalogue::read(simulator)?
     };
     let app = if reference { "reference" } else { app };
-    let observed = simulator || own.observed();
+    // The installed host has no simulator probe or its external clock object.
+    let simulator_checks = simulator && !own.module_host;
+    let observed = simulator_checks || own.observed();
     let appearance_acceptance = (development || simulator) && app == "apple-appearance";
     let accessibility_fixture = matches!(app, "product-tabs" | "hidden-row-access");
     let notes_checks = development && app == "notes" && resident.is_none();
@@ -1069,7 +1074,7 @@ fn build_at(
             &mut sources,
         );
         own.set_ibex_carrier(ibex_carrier);
-        delivery_json = delivery::prepare(app_dir, &mut header, &mut sources)?;
+        delivery_json = delivery::prepare(app_dir, &mut header, &mut sources, &own.packages)?;
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         if test_identifiers {
             sources.push(root().join("apple/swift/TestIdentifiers.swift"));
@@ -1147,8 +1152,8 @@ fn build_at(
             canvas_field_events,
             resident: resident.is_some(),
             development,
-            observation: simulator || notes_checks,
-            simulator_nav_walk: simulator && navigation && resident.is_none(),
+            observation: simulator_checks || notes_checks,
+            simulator_nav_walk: simulator_checks && navigation && resident.is_none(),
             notes_acceptance: notes_checks,
             tabs_acceptance: development && app == "apple-tabs",
             navigation_acceptance,
@@ -1242,8 +1247,8 @@ fn build_at(
             launch_marks,
             audit_launch.is_some(),
             launch_transport,
-            origin.as_ref().is_some_and(|o| o.account.is_none()) && simulator,
-            simulator,
+            origin.as_ref().is_some_and(|o| o.account.is_none()) && simulator_checks,
+            simulator_checks,
         );
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;

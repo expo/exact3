@@ -281,14 +281,25 @@ impl Site {
     }
 }
 
-/// The literal layout operand used by both admission and UIKit product selection.
+/// The layout operand of a directly authored button size.
 pub fn button_size(p: &Plan, b: &exact_plan::BindingsRow) -> Option<u32> {
+    let id = crate::direct(p.code(b.expr), Opcode::Str)?;
+    button_size_word(p, p.str(StrId(id)))
+}
+
+/// Visit each known size. An open binding or an unsupported size fails admission.
+pub fn button_sizes(p: &Plan, b: &exact_plan::BindingsRow, mut visit: impl FnMut(u32)) -> bool {
+    crate::binding_closed_values(p, b, |value| {
+        button_size_word(p, value.as_str()?).map(&mut visit)
+    })
+    .is_some()
+}
+
+fn button_size_word(p: &Plan, raw: &str) -> Option<u32> {
     use exact_core::style_ir::{
         literal::{value_in, Literal},
         StylePropId, StyleValue,
     };
-    let id = crate::direct(p.code(b.expr), Opcode::Str)?;
-    let raw = p.str(StrId(id));
     if crate::theme::any_token(p, raw).is_some() {
         return None;
     }
@@ -315,7 +326,7 @@ pub(super) fn button_sizing(
     b: &exact_plan::BindingsRow,
 ) -> bool {
     button(p, n)
-        && button_size(p, b).is_some()
+        && button_sizes(p, b, |_| {})
         && n.bindings.iter().all(|id| {
             let style = p.binding(id);
             if style.kind != BindingKind::Prop || style.id != PropId::ButtonStyle as u16 {

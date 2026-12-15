@@ -1336,3 +1336,73 @@ component W1:
         "SVG stroke styles inside conditional arm must not be refused as UIKit styles"
     );
 }
+
+#[test]
+fn module_link_checks_the_plan_and_publishes_the_linked_binary_and_ipa_together() {
+    use exact_apple_stamp::stamp::{assemble, Tools};
+    let app = TempDir::new().unwrap();
+    let pack = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.scan","name":"Scan"},"packages":["local/barcode"]}),
+    );
+    let module = app.path().join("modules/barcode");
+    fs::create_dir_all(module.join("ios")).unwrap();
+    fs::write(module.join("ios/Barcode.swift"), "// provider").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  async read() -> string\n",
+    )
+    .unwrap();
+    fs::write(app.path().join("app.contract"),"use read from \"local/barcode\"\ncomponent App:\n  mutation answer as shape string\n  action start:\n    send answer = read()\n  view:\n    button \"Start\" press=start\n").unwrap();
+    build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
+    let req = StampRequest {
+        app_dir: app.path(),
+        out_dir: out.path(),
+        host_pack_dir: pack.path(),
+        sdk: SdkTarget::Device,
+        host_target: Target::MacArm64,
+        host_env: HostEnvironment::default(),
+        expected_commit: Some(COMMIT_A),
+        allow_unpinned_host_pack: false,
+        bundle_id_override: None,
+        version_override: None,
+        build_number_override: None,
+        part_pin: None,
+    };
+    assert_eq!(stamp(&req, |_| {}).unwrap_err().code, "stamp.not-stampable");
+    let run = || {
+        assemble(
+            &req,
+            |_| {},
+            Tools {
+                link: Some(&|input| {
+                    assert_eq!(input.plan.modules.len(), 1);
+                    assert!(!input.bundle.join("Hello").exists());
+                    fs::write(input.bundle.join(&input.plist.executable_name), b"linked").unwrap();
+                    fs::write(input.bundle.join("ExactModules.json"), b"receipt").unwrap();
+                    Ok(())
+                }),
+                sign: None,
+                archive: Some(&|bundle, dest| {
+                    assert!(bundle.join("exact-cohort.json").exists());
+                    fs::write(dest, fs::read(bundle.join("ExactModules.json")).unwrap()).unwrap();
+                    Ok(())
+                }),
+            },
+        )
+    };
+    let result = run().unwrap();
+    assert_eq!(
+        result.cohort.executable_sha256,
+        format!("{:x}", Sha256::digest(b"linked"))
+    );
+    assert!(!result.classification.stampable);
+    let path = result.product.ipa.unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"receipt");
+    run().unwrap();
+    fs::create_dir(app.path().join("worlds")).unwrap();
+    assert!(run().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"receipt");
+}

@@ -884,6 +884,15 @@ compile_host() {
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }
 
+# A provider edit invokes two short-lived JVMs. Avoid optimizing the compilers themselves.
+app_java() {
+    if [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls" != "00" ] &&
+        java -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -version >/dev/null 2>&1; then
+        set -- -XX:TieredStopAtLevel=1 -XX:+UseSerialGC "$@"
+    fi
+    java "$@"
+}
+
 if host_dex load; then
     echo "Reusing verified host DEX."
     rm "$stage/dex-key"
@@ -908,7 +917,7 @@ else
             set -- "$@" "$nvf"
         done
         if [ -n "$kotlin_compiler_jar" ]; then
-            java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+            app_java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
                 -module-name exact-app-modules \
                 -jvm-target 17 \
                 -no-stdlib \
@@ -952,7 +961,7 @@ else
                 set -- "$@" "$lib"
             done
         fi
-        java -cp "$r8_jar" com.android.tools.r8.R8 "$@" "$kotlin_stdlib"
+        app_java -cp "$r8_jar" com.android.tools.r8.R8 "$@" "$kotlin_stdlib"
     else
         set -- "$stage/app-classes.jar"
         if [ "$has_app_modules_jar" = "1" ]; then

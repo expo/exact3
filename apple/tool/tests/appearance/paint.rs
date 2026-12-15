@@ -190,6 +190,8 @@ fn window_appearance_repaints_inherited_layers_and_respects_a_pinned_scope() -> 
             ("initial", false),
             ("window dark", true),
             ("window light", false),
+            ("box dark", true),
+            ("box inherited", false),
             ("route pinned", false),
             ("route inherited", true),
             ("Light", false),

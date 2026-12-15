@@ -4322,7 +4322,7 @@ Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profil
 
 Use --release with play or app-store, --store-input, --expect and a fresh
 --out. --plan checks inputs offline without signing. A blocked plan exits zero.
-Use ios-dev-host or ios-sim-host for development.
+Xcode links local Swift modules. Use --profile app-drop for a device IPA.
 
 Hosts: web, ios, android, macos, windows; optional (with none, serves the app interactively).
 Target: none.
@@ -4339,9 +4339,9 @@ Arguments:
   --notary-profile <string>  optional. Submit a direct macOS release to Apple with this Keychain profile, then staple and verify tickets.
   --sign-identity <string>  optional. Codesign identity for macOS --release hardened-runtime signing.
 Flags:
-  --release                   Request release packaging. Use --plan to inspect mobile blockers.
-  --plan                      Show stampability, host template and blockers without a build or download.
-  --unsigned                  Emit an unsigned .app bundle and entitlements.plist without running codesign.
+  --release                   Request release packaging.
+  --plan                      Show the host and blockers without building or downloading.
+  --unsigned                  Emit an unsigned .app and entitlements.plist.
   --allow-unpinned-host-pack  Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
   --export-host-pack          Save this macOS release Core archive and manifest in MacHostPack.
   --dmg                       Package a macOS --release .app bundle into a UDZO .dmg image.
@@ -4452,11 +4452,20 @@ Its result, when it passes:
         "null"
       ]
     },
+    "ipa": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "macos_host_pack": {
       "type": [
         "string",
         "null"
       ]
+    },
+    "module_link": {
+      "type": "boolean"
     },
     "native_reasons": {
       "type": "array"
@@ -4873,6 +4882,12 @@ Its result, when it passes:
       "type": "array"
     },
     "link": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "linked_capabilities": {
       "items": {
         "type": "string"
       },

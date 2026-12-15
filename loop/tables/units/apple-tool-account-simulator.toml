@@ -10,6 +10,7 @@ package = "exact-apple-tool"
 paths = [
   "apple",
   "apps/notes/release",
+  "apps/frame",
   "apps/hello",
   "apps/notes",
   "apps/notes/fixtures/local",
@@ -17,6 +18,7 @@ paths = [
   "contract/cli/tests/fixtures/standard_modules",
   "contract/corpus/segments.contract",
   "contract/tests/fixtures/account",
+  "delivery/tests/common",
   "host/macos/tests/mail/clip.mp4",
   "kernel/tables/schema.json",
   "loader/tests/refused_history.rs",

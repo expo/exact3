@@ -304,7 +304,13 @@ fn mobile_plans_admit_the_source_without_running_a_builder() {
         assert!(r["blockers"].as_array().unwrap().len() >= 1);
         assert!(r["symbol_archive"].is_null());
     }
+    let device = mobile(app, "build ios --profile app-drop --plan", false);
+    assert_eq!(device["verdict"], "pass", "{device}");
+    assert_eq!(device["result"]["profile"], "app-drop");
+    assert_eq!(device["result"]["distributable"], false);
     for args in [
+        "ios --profile app-drop --sdk simulator",
+        "android --profile app-drop",
         "ios --release --profile play",
         "android --release --profile app-store",
         "ios --profile app-store",

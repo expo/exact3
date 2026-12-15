@@ -8,16 +8,19 @@ impl Packages {
     pub fn url_schemes(&self) -> Vec<String> {
         self.routes.keys().chain(&self.callbacks).cloned().collect()
     }
+    pub(super) fn register_routes(&self, library: &mut String) {
+        library.push_str(&mapper(&self.routes, &self.callbacks, true));
+    }
     pub(super) fn route_source(
         &self,
         mac: bool,
         registration: Option<&mut String>,
     ) -> Option<String> {
-        if self.routes.is_empty() && (mac || self.callbacks.is_empty()) {
+        if !self.installed_abi && self.routes.is_empty() && (mac || self.callbacks.is_empty()) {
             return None;
         }
         let mut code = if let Some(library) = registration {
-            library.push_str(&mapper(&self.routes, &self.callbacks, true));
+            self.register_routes(library);
             String::new()
         } else {
             mapper(&self.routes, &self.callbacks, false)
@@ -35,6 +38,11 @@ fn mapper(
     let mut swift = String::from("import Foundation\n");
     if separate {
         swift.push_str("@inline(never) public ");
+    }
+    if routes.is_empty() && callbacks.is_empty() {
+        swift
+            .push_str("func appProtocolRoute(_ raw: String, recipients: Int) -> String? { raw }\n");
+        return swift;
     }
     swift.push_str(
         r#"func appProtocolRoute(_ raw: String, recipients: Int) -> String? {

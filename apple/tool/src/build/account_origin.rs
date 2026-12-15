@@ -264,7 +264,8 @@ pub(super) fn entitle(args: &mut Vec<String>, bundle: &Path, identifier: &str) -
     );
     fs::write(&xml, plist).map_err(|e| format!("{}: {e}", xml.display()))?;
     let (xml, der) = (xml.display().to_string(), der.display().to_string());
-    run(
+    crate::run_in(
+        out,
         "/usr/bin/derq",
         &strings(&["query", "-f", "xml", "-i", &xml, "-o", &der, "--raw"]),
     )?;

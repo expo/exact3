@@ -8,8 +8,11 @@ use super::check_admit as admit;
 use exact_apple_stamp::classify::{classify, ClassifyRequest, DevelopmentHost};
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::BundleOverrides;
-use exact_apple_stamp::stamp::{stamp_with_signer, SignBundle, StampRequest};
+use exact_apple_stamp::stamp::{
+    assemble, ArchiveBundle, LinkModules, SignBundle, StampRequest, Tools,
+};
 use exact_apple_stamp::{SdkTarget, StepEvent};
+use exact_apple_tool::build::module_pack;
 use exact_delivery::{
     check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest, FaultRecord,
     SymbolArchive,
@@ -293,9 +296,17 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         }
     };
 
+    let module_link = classification.module_link
+        && matches!(
+            profile,
+            DistributionProfile::AppDrop | DistributionProfile::Direct
+        );
+    let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
     if plan_only {
         let flavor = classification.flavor;
-        let summary = if let Some(host) = classification
+        let summary = if module_link {
+            format!("build ios --plan ({}): link local Swift providers with the installed module SDK and Xcode",sdk.as_str())
+        } else if let Some(host) = classification
             .host
             .as_ref()
             .filter(|_| classification.stampable)
@@ -325,6 +336,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
                 "permits_native_code_ota": profile.permits_native_code_ota(),
                 "distributable": false,
                 "stampable": classification.stampable,
+                "module_link": module_link,
                 "plan_digest": classification.plan_digest,
                 "host": classification.host,
                 "native_reasons": classification.native_reasons,
@@ -350,7 +362,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         ))]);
     }
 
-    if !classification.stampable {
+    if !classification.stampable && !module_link {
         let detail = classification
             .native_reasons
             .iter()
@@ -367,6 +379,13 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             Applicability::None,
             ["exact", "build", "ios", "--plan", "--json"],
         ))]);
+    }
+
+    if (module_link || archive) && !cfg!(target_os = "macos") {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::BUILD_HOST_UNAVAILABLE,
+            "Local Swift modules and AppDrop device archives require macOS with Xcode.",
+        )]);
     }
 
     if !unsigned && !cfg!(target_os = "macos") {
@@ -397,9 +416,18 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         });
 
     let sign = |bundle: &Path, entitlements: &Path| {
-        let status = std::process::Command::new("/usr/bin/codesign")
-            .args(["--force", "--sign", "-", "--entitlements"])
-            .arg(entitlements)
+        if module_link {
+            exact_apple_tool::build::native_views::sign_frameworks(bundle, "-", false)
+                .map_err(|e| exact_apple_stamp::StampError::new("stamp.signing", e))?;
+        }
+        let mut signer = std::process::Command::new("/usr/bin/codesign");
+        signer.args(["--force", "--sign", "-"]);
+        // Simulator reads entitlements from the linker sections. Signing with
+        // the device entitlement file can make the installed app unlaunchable.
+        if sdk == SdkTarget::Device {
+            signer.arg("--entitlements").arg(entitlements);
+        }
+        let status = signer
             .arg(bundle)
             .status()
             .map_err(|e| exact_apple_stamp::StampError::new("stamp.signing", e.to_string()))?;
@@ -411,7 +439,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         }
         Ok(())
     };
-    let stamped = match stamp_with_signer(
+    let stamped = match assemble(
         &StampRequest {
             app_dir: &request.cwd,
             host_pack_dir: &host_pack_dir,
@@ -427,7 +455,11 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             part_pin: resolved_pin.as_ref(),
         },
         |ev| emit_step_event(&ev),
-        (!unsigned).then_some(&sign as &SignBundle),
+        Tools {
+            link: module_link.then_some(&module_pack::link as &LinkModules),
+            sign: (!unsigned).then_some(&sign as &SignBundle),
+            archive: archive.then_some(&module_pack::archive as &ArchiveBundle),
+        },
     ) {
         Err(e) if e.code == "stamp.signing" => {
             return Outcome::refused(vec![Diagnostic::new(
@@ -463,10 +495,12 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             "flavor": "development",
             "sdk": sdk.as_str(),
             "profile": profile.as_str(),
-            "build_mode": "local-stamp",
+            "build_mode": if module_link {"local-xcode"}else{"local-stamp"},
             "permits_native_code_ota": profile.permits_native_code_ota(),
             "distributable": false,
-            "stampable": true,
+            "stampable": stamped.classification.stampable,
+            "module_link": module_link,
+            "ipa": stamped.product.ipa,
             "plan_digest": stamped.classification.plan_digest,
             "host": stamped.classification.host,
             "native_reasons": [],
@@ -484,14 +518,20 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             "steps": stamped.build_record.steps,
         }),
         format!(
-            "build ios ({}, {}): stamped {}",
+            "build ios ({}, {}): {} {}",
             sdk.as_str(),
             if stamped.product.signed {
                 "signed"
             } else {
                 "unsigned"
             },
-            stamped.bundle_path.display()
+            if module_link { "linked" } else { "stamped" },
+            stamped
+                .product
+                .ipa
+                .as_ref()
+                .unwrap_or(&stamped.bundle_path)
+                .display()
         ),
     )
 }
@@ -573,11 +613,15 @@ fn build_mobile(
     release: bool,
 ) -> Outcome {
     let ios = platform == ReleasePlatform::Ios;
+    let app_drop = ios
+        && profile == DistributionProfile::AppDrop
+        && SdkTarget::parse(request.string("sdk").unwrap_or("device")).ok()
+            == Some(SdkTarget::Device);
     if (ios && profile == DistributionProfile::Play)
         || (!ios && profile == DistributionProfile::AppStore)
-        || (!release && profile != DistributionProfile::Direct)
+        || (!release && profile != DistributionProfile::Direct && !app_drop)
     {
-        return usage("Use app-store for an iOS release, play for an Android release, or direct for development.");
+        return usage("Use app-store for an iOS release, play for an Android release, direct for development, or app-drop for iOS devices.");
     }
     if ios && release && request.string("sdk").is_some_and(|sdk| sdk != "device") {
         return usage("An iOS release requires --sdk device.");

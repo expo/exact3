@@ -1,9 +1,13 @@
 //! Resolve one static SwiftPM graph and one set of resources per Apple app.
 use super::local::Build;
-use crate::{run, strings};
+use crate::strings;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
+    crate::run_in(Path::new("."), program, args)
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Graph {

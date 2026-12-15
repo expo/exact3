@@ -2,6 +2,10 @@
 use super::*;
 
 fn packages(app: &Path, selected: &[&str], route: &str) -> Packages {
+    macos(&provider_plan(app, selected, route), app).unwrap()
+}
+
+fn provider_plan(app: &Path, selected: &[&str], route: &str) -> Plan {
     let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let manifest = serde_json::json!({
         "app":{"id":"dev.exact.orders","name":"Orders"},
@@ -44,7 +48,7 @@ final class {name}Module: ExactModule {{
         )
         .unwrap();
     }
-    macos(&plan, app).unwrap()
+    plan
 }
 
 const HOST: &str = r#"import AppKit
@@ -153,34 +157,7 @@ fn seeded_relink_adds_and_removes_providers_against_the_same_host_object() {
                 let file = format!("{name}.swiftinterface");
                 fs::copy(out.join(&file), public.join(file)).unwrap();
             }
-            let harness = dir.join("Host.swift");
-            fs::write(&harness, HOST).unwrap();
-            let mut command = strings(&[
-                "swiftc",
-                "-parse-as-library",
-                "-whole-module-optimization",
-                "-swift-version",
-                "5",
-                "-sdk",
-                &sdk,
-                "-target",
-                triple,
-                "-I",
-                public.to_str().unwrap(),
-                "-c",
-                harness.to_str().unwrap(),
-                "-o",
-                object.to_str().unwrap(),
-            ]);
-            for source in sources {
-                if matches!(
-                    source.file_name().unwrap().to_str().unwrap(),
-                    "NativeProviders.swift" | "AppModules.swift"
-                ) {
-                    command.push(source.display().to_string());
-                }
-            }
-            run_swift(&command, dir).unwrap();
+            build_host(dir, &sdk, triple, &object, &public, sources);
         }
         let bin = out.join("order");
         let mut command = strings(&[
@@ -236,4 +213,130 @@ fn clipboard_writer_keeps_providers_private_to_registration() {
     assert!(out.join("ExactRegistration.swiftinterface").is_file());
     let source = fs::read_to_string(out.join("AppModules.swift")).unwrap();
     assert!(!source.contains("LocalOne"));
+}
+
+fn build_host(
+    dir: &Path,
+    sdk: &str,
+    triple: &str,
+    object: &Path,
+    public: &Path,
+    sources: Vec<PathBuf>,
+) {
+    let harness = dir.join("Host.swift");
+    fs::write(&harness, HOST).unwrap();
+    let mut command = strings(&[
+        "swiftc",
+        "-parse-as-library",
+        "-whole-module-optimization",
+        "-swift-version",
+        "5",
+        "-sdk",
+        sdk,
+        "-target",
+        triple,
+        "-I",
+        public.to_str().unwrap(),
+        "-c",
+        harness.to_str().unwrap(),
+        "-o",
+        object.to_str().unwrap(),
+    ]);
+    for source in sources {
+        if matches!(
+            source.file_name().unwrap().to_str().unwrap(),
+            "NativeProviders.swift" | "AppModules.swift"
+        ) {
+            command.push(source.display().to_string());
+        }
+    }
+    run_swift(&command, dir).unwrap();
+}
+
+#[test]
+#[ignore = "links two installed Swift registrations against the same host and SDK"]
+fn seeded_installed_provider_cannot_import_a_removed_sibling() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let sdk = crate::run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
+    let out = dir.join("work");
+    let public = dir.join("sdk");
+    fs::create_dir(&out).unwrap();
+    fs::create_dir(&public).unwrap();
+    let ctx = Build {
+        out: &out,
+        cache: dir,
+        resources: &out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        clipboard: false,
+    };
+    let mut template = packages(dir, &["one"], "template");
+    template.routes.clear();
+    template.enable_installed_abi();
+    let mut sources = vec![];
+    template.attach_development(&ctx, &mut sources).unwrap();
+    let api = fs::read_to_string(out.join("ExactAppModules.swiftinterface")).unwrap();
+    assert!(api.contains("func authenticate(") && api.contains("func request("));
+    for name in ["ExactModules", "ExactAppModules"] {
+        for file in [
+            format!("{name}.swiftinterface"),
+            format!("{name}.swiftmodule"),
+            format!("lib{name}.a"),
+        ] {
+            fs::copy(out.join(&file), public.join(file)).unwrap();
+        }
+    }
+    let interface = "ExactRegistration.swiftinterface";
+    fs::copy(out.join(interface), public.join(interface)).unwrap();
+    let host = dir.join("Host.o");
+    build_host(dir, &sdk, ctx.triple, &host, &public, sources);
+    fs::remove_file(public.join(interface)).unwrap();
+
+    for (route, slug, missing) in [("other", "two", "LocalOne"), ("back", "one", "LocalTwo")] {
+        let plan = provider_plan(dir, &[slug], route);
+        let build = || macos(&plan, dir).unwrap().attach_installed(&ctx, &public);
+        let provider = dir.join(format!("modules/{slug}/macos/Provider.swift"));
+        let contents = fs::read_to_string(&provider).unwrap();
+        fs::write(&provider, "invalid Swift").unwrap();
+        let before = fs::read(out.join("ExactModules.json")).unwrap();
+        let error = build().unwrap_err();
+        assert_eq!(before, fs::read(out.join("ExactModules.json")).unwrap());
+        assert!(error.contains("compile Swift package Local"), "{error}");
+        fs::write(
+            &provider,
+            format!("{contents}\n#if canImport({missing})\n#error(\"stale sibling\")\n#endif\n"),
+        )
+        .unwrap();
+        let links = build().unwrap();
+        let receipt = fs::read(out.join("ExactModules.json")).unwrap();
+        assert_eq!(
+            Some(receipt),
+            local::release(dir, &plan, Target::Macos).unwrap()
+        );
+        assert!(!links.iter().any(|s| s.contains(missing)
+            || s.contains("libExactModules")
+            || s.contains("libExactAppModules")));
+        let bin = out.join("Orders");
+        let mut cmd = strings(&[
+            "swiftc",
+            "-sdk",
+            &sdk,
+            "-target",
+            ctx.triple,
+            host.to_str().unwrap(),
+            "-o",
+            bin.to_str().unwrap(),
+        ]);
+        cmd.extend(links);
+        for name in ["ExactModules", "ExactAppModules"] {
+            cmd.push(public.join(format!("lib{name}.a")).display().to_string());
+        }
+        run_swift(&cmd, dir).unwrap();
+        assert_eq!(
+            crate::run(bin.to_str().unwrap(), &strings(&[route, slug])).unwrap(),
+            "linked"
+        );
+    }
 }

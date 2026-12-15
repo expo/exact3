@@ -105,7 +105,7 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
         text.push_str(&format!("Wrote {output}\n"));
     }
     Ok(Outcome::new(
-        json!({"target":name,"link":linked,"surface":release,"files":files}),
+        json!({"target":name,"link":linked,"linked_capabilities":release.delivery_capabilities(),"surface":release,"files":files}),
         text,
     ))
 }

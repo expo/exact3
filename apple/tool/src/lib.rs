@@ -62,9 +62,14 @@ pub(crate) fn raise_open_file_limit() {
 /// Runs a tool with the supplied arguments. A launch error is an environment failure.
 /// A nonzero exit retains the command, status and output for the caller.
 pub fn run(program: &str, args: &[String]) -> Result<String> {
+    run_in(&root(), program, args)
+}
+
+/// Installed compilers have all their inputs in the toolchain and the app directory.
+pub fn run_in(directory: &Path, program: &str, args: &[String]) -> Result<String> {
     let output = tool_command(program)
         .args(args)
-        .current_dir(root())
+        .current_dir(directory)
         .output()
         .map_err(|e| {
             Failure::environment(format!(
@@ -92,10 +97,14 @@ pub fn swift_module_cache(out: &Path) -> PathBuf {
 
 /// Pass one module cache to every Swift compiler invocation in this build row.
 pub fn run_swift(args: &[String], out: &Path) -> Result<String> {
+    run_swift_in(&root(), args, out)
+}
+
+pub fn run_swift_in(directory: &Path, args: &[String], out: &Path) -> Result<String> {
     let cache = swift_module_cache(out);
     let mut args = args.to_vec();
     args.extend(["-module-cache-path".into(), cache.display().to_string()]);
-    run("xcrun", &args)
+    run_in(directory, "xcrun", &args)
 }
 
 /// Runs an SDK or simulator query whose refusal means the machine lacks what it names.

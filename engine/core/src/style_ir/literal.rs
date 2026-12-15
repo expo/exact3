@@ -400,10 +400,13 @@ pub fn value_in(
             (n.is_finite() && (0.0..=1.0).contains(&n)).then_some(V::Factor(n.to_bits()))
         }
         #[cfg(any(not(exact_core_product), exact_button_metrics))]
-        (P::CONTROL_SIZE, Literal::Str(s)) => ["small", "medium", "large"]
-            .iter()
-            .position(|&word| word == s)
-            .map(|index| V::Keyword(index as u16 + 1)),
+        (P::CONTROL_SIZE, Literal::Str(s)) => Some(V::Keyword(match s {
+            "small" => 1,
+            // Named state and derives keep their authored strings.
+            "medium" | "regular" => 2,
+            "large" => 3,
+            _ => return None,
+        })),
         (P::FIELD_SIZING, Literal::Str(s)) => match s {
             "fixed" => Some(V::Keyword(0)),
             "content" => Some(V::Keyword(1)),

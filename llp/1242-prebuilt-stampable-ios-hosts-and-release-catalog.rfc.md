@@ -70,6 +70,8 @@ This RFC resolves all nine gaps through six decisions (**D1–D6**) sequenced in
    - **Unsigned Mach-O enforcement in `payload.rs`:** For `IosDevHost` and `IosSimHost`, reject BOTH any `_CodeSignature/` directory AND any Mach-O executable carrying an **`LC_CODE_SIGNATURE` (`0x1D`)** load command (skipping the unconditional ad-hoc `codesign` at `apple/tool/src/build.rs:1447` when building `dev-sim` for packing). Also extend `payload.rs:208-214` to admit template metadata/ledger files (`ledger.json`, `Info.plist`, `PkgInfo`) while Mach-O-verifying every executable/dylib inside `.app/`.
    - Keep full `link.map` and dSYM artifacts in `Component::DebugSymbols` (`LLP 1209.004` D1), storing only a compact precomputed `ledger.json` per host template inside `ios-dev-host` / `ios-sim-host`.
 
+   - A development part can also carry `apple/modules/index.json` and the fixed Swift SDK, host object and static archives it names. Verify the complete member set, target, ABI, commit and file digests. Validate each object for the selected SDK. Device Rust archive members can carry the legacy iPhone deployment command. Executables still require the platform build command. The core ships the standard package declarations used by the Contract compiler.
+
 2. **Target-neutral manifest targets across ALL toolchain call sites:**
    - Introduce `ArtifactTarget` in `toolchain/api/src/lib.rs` (keeping `Target` strictly for developer host triples) and thread component-to-target validation through **every** call site: `toolchain/src/lib.rs:130, 247, 291`, `toolchain/src/payload.rs:109`, `toolchain/src/release.rs:321, 332`, `toolchain/src/parts.rs:79`, `toolchain/src/cache.rs:294`, and `toolchain/src/main.rs:171-185`:
      - `Core`, `Javascript`, `ManagedRust`, and future `TsTools`: developer host triple (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`).
@@ -157,6 +159,10 @@ The device and simulator development templates link the UIKit readers for select
    - Extend the `build` row with flags (`--release`, `--plan`, `--unsigned`, `--allow-unpinned-host-pack`) and args (`--profile`, `--sdk`, `--out`, `--host-pack`, `--bundle-id`, `--version`, `--build-number`).
    - Add a directory-capable argument kind (or `type = "string"` with explicit path validation) for `--out` and `--host-pack` because `cli/src/parse.rs:230-231` restricts `ArgKind::Path` to existing regular files (`is_file()`).
    - Update `operations.toml` output schemas (`additionalProperties: false` on `build` and `update`), `help_bytes` budget (`cli/tests/table.rs:91`), and `REFERENCE.md` in the same slice.
+
+For local Swift providers, `--plan` reports `module_link` separately from `stampable`. On a Mac with Xcode, `exact build ios` may satisfy provider, vector and clipboard requirements with the selected development part's module SDK. Use a fresh staging directory. Compile only selected providers and registration, link the prebuilt objects and record the linked executable's digest, resources and module receipt. Refuse unsupported host features, a missing SDK or a mismatched part. A failed build preserves the previous output. No Rust toolchain or checkout is required at the app.
+
+The direct and AppDrop development profiles support local linking. A device build with `--profile app-drop` also wraps the same bundle in `Payload/<name>.app` in a sibling IPA, before publishing the output directory. AppDrop supplies distribution signing. This path neither submits a store release nor publishes an update.
 
 ### D4. Single schema-generated `P15` manifest-key impact table and zero-subprocess `--plan` (`LLP 1172.010` Q1)
 

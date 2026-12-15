@@ -372,8 +372,13 @@ fn build_compiled(
     let stage_root = stage.path();
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
-    let delivery_json = delivery::prepare(app_dir, &mut delivery_header, &mut delivery_sources)
-        .map_err(|e| format!("configure Mac updates: {e:?}"))?;
+    let delivery_json = delivery::prepare(
+        app_dir,
+        &mut delivery_header,
+        &mut delivery_sources,
+        &packages,
+    )
+    .map_err(|e| format!("configure Mac updates: {e:?}"))?;
     if delivery_json.is_some() && selected.origin {
         return Err("macOS signed updates require an ordinary plan. Remove delivery.json from this Origin build.".into());
     }

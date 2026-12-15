@@ -99,6 +99,17 @@ fn emit_pack(out: &Path, commit: &str, spec: PackSpec<'_>) -> Result<PathBuf> {
             fs::remove_file(&p).map_err(|e| e.to_string())?;
         }
     }
+    // The local simulator product is ad hoc signed. The signature is also
+    // embedded in its Mach-O, independently of the bundle's signature files.
+    if spec.simulator {
+        run(
+            "/usr/bin/codesign",
+            &[
+                "--remove-signature".into(),
+                bundle_dst.join("Hello").display().to_string(),
+            ],
+        )?;
+    }
     let exec_bytes = fs::read(bundle_dst.join("Hello")).map_err(|e| e.to_string())?;
     let host_bytes = exec_bytes.len() as u64;
     let executable_sha256 = sha256_hex(&exec_bytes);
@@ -134,6 +145,7 @@ fn emit_pack(out: &Path, commit: &str, spec: PackSpec<'_>) -> Result<PathBuf> {
             symbols_id: Some(format!("exact-symbols-{}-{commit}.tar.zst", spec.id)),
         }],
     };
+    module_pack::pack(out, &manifest, spec.simulator)?;
     let manifest_path = out.join(HOST_MANIFEST_REL_PATH);
     fs::write(
         &manifest_path,

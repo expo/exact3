@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 pub struct Packages {
     providers: Vec<Provider>,
-    receipt: Option<Vec<u8>>,
+    pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
     operations: Vec<super::calls::Operation>,
@@ -21,6 +21,7 @@ pub struct Packages {
     pub purposes: BTreeMap<String, String>,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
+    pub(super) installed_abi: bool,
     pub views: bool,
     pub calls: bool,
 }
@@ -42,6 +43,10 @@ pub fn has_views(plan: &Plan) -> bool {
     plan.views
         .iter()
         .any(|v| plan.str(v.package).starts_with("local/"))
+}
+
+pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
+    resolve(plan, app, Target::Ios)
 }
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
@@ -226,15 +231,35 @@ pub struct Build<'a> {
     pub clipboard: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Product {
+    Archive,
+    PublicAPI,
+    InstalledProvider,
+    InstalledRegistration,
+}
+
 impl Build<'_> {
+    fn compile_registration(
+        &self,
+        registry: String,
+        search: &[String],
+        product: Product,
+        flags: &[String],
+    ) -> Result<PathBuf, String> {
+        let source = self.out.join("ExactRegistration.swift");
+        fs::write(&source, registry).map_err(|e| e.to_string())?;
+        self.compile("ExactRegistration", &[source], search, product, flags)
+    }
+
     fn compile(
         &self,
         name: &str,
         sources: &[PathBuf],
         search: &[String],
-        stable: bool,
+        product: Product,
         compiler_flags: &[String],
-    ) -> Result<(), String> {
+    ) -> Result<PathBuf, String> {
         let mut command = strings(&["swiftc", "-parse-as-library"]);
         command.extend_from_slice(compiler_flags);
         command.extend(strings(&[
@@ -247,21 +272,36 @@ impl Build<'_> {
             self.sdk,
             "-target",
             self.triple,
-            "-I",
-            &self.out.display().to_string(),
-            "-emit-library",
-            "-static",
-            "-emit-module",
-            "-emit-module-path",
-            &self
-                .out
-                .join(format!("{name}.swiftmodule"))
-                .display()
-                .to_string(),
         ]));
-        if stable {
+        let archive = matches!(product, Product::Archive | Product::PublicAPI);
+        let output = if archive {
+            command.extend(strings(&[
+                "-I",
+                &self.out.display().to_string(),
+                "-emit-library",
+                "-static",
+            ]));
+            self.out.join(format!("lib{name}.a"))
+        } else {
+            command.push("-emit-object".into());
+            self.out.join(format!("{name}.o"))
+        };
+        if !matches!(product, Product::InstalledRegistration) {
+            command.extend(strings(&[
+                "-emit-module",
+                "-emit-module-path",
+                &self
+                    .out
+                    .join(format!("{name}.swiftmodule"))
+                    .display()
+                    .to_string(),
+            ]));
+        }
+        if matches!(product, Product::PublicAPI | Product::InstalledRegistration) {
+            command.push("-enable-library-evolution".into());
+        }
+        if matches!(product, Product::PublicAPI) {
             command.extend([
-                "-enable-library-evolution".into(),
                 "-emit-module-interface-path".into(),
                 self.out
                     .join(format!("{name}.swiftinterface"))
@@ -270,20 +310,85 @@ impl Build<'_> {
             ]);
         }
         command.extend_from_slice(search);
-        command.extend(sources.iter().map(|p| p.display().to_string()));
-        command.extend([
-            "-o".into(),
-            self.out.join(format!("lib{name}.a")).display().to_string(),
-        ]);
-        run_swift(&command, self.cache)
-            .map(drop)
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        command.extend(sources.iter().map(|p| {
+            if !archive {
+                if let Ok(relative) = p.strip_prefix(&cwd) {
+                    return Path::new(".").join(relative).display().to_string();
+                }
+            }
+            p.display().to_string()
+        }));
+        command.extend(["-o".into(), output.display().to_string()]);
+        let result = if archive {
+            run_swift(&command, self.cache)
+        } else {
+            crate::run_swift_in(Path::new("."), &command, self.cache)
+        };
+        result
+            .map(|_| output)
             .map_err(|e| format!("compile Swift package {name}: {e:?}"))
     }
 }
 
+#[derive(Clone, Copy)]
+enum Composition<'a> {
+    Embedded,
+    Development,
+    Installed(&'a Path),
+}
+
 impl Packages {
+    /// Publish a fixed registration surface even when the sample app does not use every entry.
+    pub(in crate::build) fn enable_installed_abi(&mut self) {
+        self.installed_abi = true;
+        self.calls = true;
+        self.views = true;
+    }
+
+    /// Compile only the selected app code. The caller supplies the matching host
+    /// object and links the two SDK archives once in the final executable.
+    pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
+        if !self.can_reuse_host() {
+            return Err("installed Swift providers require local packages without legacy modules/apple sources".into());
+        }
+        for name in ["ExactModules", "ExactAppModules"] {
+            for file in [format!("{name}.swiftmodule"), format!("lib{name}.a")] {
+                let path = sdk_dir.join(file);
+                if !path.is_file() {
+                    return Err(format!(
+                        "missing installed Swift SDK input {}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
+        let mode = Composition::Installed(sdk_dir);
+        let mut flags = strings(&["-Onone"]);
+        // Swift otherwise embeds absolute provider paths in runtime diagnostics.
+        if let Some(root) = self.lock.parent().and_then(Path::parent) {
+            for arg in ["-file-prefix-map", "-debug-prefix-map"] {
+                flags.extend([arg.into(), format!("{}=app", root.display())]);
+            }
+            flags.extend(strings(&["-file-compilation-dir", "app"]));
+        }
+        let mut registry = String::new();
+        self.register_routes(&mut registry);
+        let (mut args, mut search) = self.compile_providers(ctx, mode, &flags, &mut registry)?;
+        self.emit_registration(&mut registry, mode);
+        // Providers see only the SDKs. Only registration imports the selected
+        // providers, so a removed provider cannot leak into a later build.
+        search.extend(["-I".into(), ctx.out.display().to_string()]);
+        let object =
+            ctx.compile_registration(registry, &search, Product::InstalledRegistration, &flags)?;
+        args.insert(0, object.display().to_string());
+        self.write_receipt(ctx)?;
+        Ok(args)
+    }
+
     pub fn local_views(&self) -> bool {
-        !self.bindings.is_empty()
+        self.installed_abi || !self.bindings.is_empty()
     }
 
     pub fn selected(&self) -> bool {
@@ -310,6 +415,103 @@ impl Packages {
         self.attach_swift(ctx, sources, self.can_reuse_host())
     }
 
+    fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
+        if let Some(bytes) = &self.receipt {
+            fs::write(ctx.resources.join("ExactModules.json"), bytes).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn compile_providers(
+        &self,
+        ctx: &Build<'_>,
+        mode: Composition<'_>,
+        flags: &[String],
+        registry: &mut String,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
+        let mut graph = self.graph.clone();
+        let mut args = Vec::new();
+        let mut search = Vec::new();
+        if let Some(root) = &self.legacy_root {
+            graph.frameworks(root, ctx.sdk_name)?;
+        }
+        if self.providers.is_empty() {
+            graph.link(ctx.resources, ctx.triple, &mut args)?;
+            return Ok((args, search));
+        }
+        let separate = !matches!(mode, Composition::Embedded);
+        let product = if let Composition::Installed(sdk) = mode {
+            search.extend(["-I".into(), sdk.display().to_string()]);
+            Product::InstalledProvider
+        } else {
+            Product::Archive
+        };
+        if separate {
+            registry.push_str("import ExactAppModules\n");
+        } else {
+            registry.push_str("@_exported import ExactAppModules\n");
+        }
+        for provider in &self.providers {
+            graph.frameworks(&provider.directory, ctx.sdk_name)?;
+        }
+        let mut libs = vec![];
+        search.extend(graph.build(ctx, &self.lock, &mut libs)?);
+        let mut frameworks = vec![];
+        graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
+        if !separate {
+            args.extend_from_slice(&search);
+        }
+        search.extend(
+            frameworks
+                .chunks_exact(2)
+                .filter(|x| x[0] == "-F")
+                .flatten()
+                .cloned(),
+        );
+        for provider in &self.providers {
+            let name = &provider.module;
+            if separate {
+                registry.push_str("internal ");
+            }
+            writeln!(registry, "import {name}").unwrap();
+            let glue = ctx.out.join(format!("{name}Bindings.swift"));
+            fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
+            let mut files = provider.sources.clone();
+            files.push(glue);
+            let output = ctx.compile(name, &files, &search, product, flags)?;
+            args.push(if matches!(product, Product::InstalledProvider) {
+                output.display().to_string()
+            } else {
+                format!("-l{name}")
+            });
+        }
+        args.extend(libs);
+        args.extend(frameworks);
+        Ok((args, search))
+    }
+
+    fn emit_registration(&self, registry: &mut String, mode: Composition<'_>) {
+        let installed = matches!(mode, Composition::Installed(_));
+        let separate = !matches!(mode, Composition::Embedded);
+        if self.calls || installed {
+            super::calls::registry(&self.operations, &self.commands, separate, registry);
+        }
+        if self.views || installed {
+            registry.push_str("@MainActor ");
+            if separate {
+                registry.push_str("@inline(never) public ");
+            }
+            registry.push_str("func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? {\n  switch tag {\n");
+            registry.push_str(&self.bindings);
+            if self.legacy.is_empty() {
+                registry.push_str("  default: return nil\n");
+            } else {
+                registry.push_str("  default: return (exactModule, tag)\n");
+            }
+            registry.push_str("  }\n}\n");
+        }
+    }
+
     fn attach_swift(
         &self,
         ctx: &Build<'_>,
@@ -327,32 +529,19 @@ impl Packages {
         if !self.selected() {
             return Ok(Vec::new());
         }
-        if let Some(bytes) = &self.receipt {
-            fs::write(ctx.resources.join("ExactModules.json"), bytes).map_err(|e| e.to_string())?;
-        }
         let sdk = root().join("modules/apple-runtime");
         let mut args = Vec::new();
-        let mut search = Vec::new();
-        let mut graph = self.graph.clone();
-        if let Some(root) = &self.legacy_root {
-            graph.frameworks(root, ctx.sdk_name)?;
-        }
         let mut flags = strings(&["-Osize"]);
-        if separate {
+        let mode = if separate {
             flags.extend(
                 super::reuse::cache_flags(ctx.cache)
                     .map_err(|e| format!("probe Swift compiler: {e:?}"))?,
             );
-        }
-        // On AppKit, scanning the small app targets for replay cost more than
-        // compiling them directly. Keep the API and host on the compiler cache.
-        let app_flags = if separate && ctx.sdk_name == "macosx" {
-            strings(&["-Onone"])
+            Composition::Development
         } else {
-            flags.clone()
+            Composition::Embedded
         };
         if self.providers.is_empty() {
-            graph.link(ctx.resources, ctx.triple, &mut args)?;
             sources.push(sdk.join("ExactAppModules.swift"));
         } else {
             if !ctx.clipboard {
@@ -360,7 +549,7 @@ impl Packages {
                     "ExactModules",
                     &[sdk.join("ExactModules.swift")],
                     &[],
-                    true,
+                    Product::PublicAPI,
                     &flags,
                 )?;
             }
@@ -368,82 +557,44 @@ impl Packages {
                 sdk.join("ExactAppModules.swift"),
                 sdk.join("ExactSDK.swift"),
             ];
-            if !self.purposes.is_empty() {
+            // The published SDK must support later grants, independent of the
+            // example app. Each service checks the current call and manifest.
+            if self.installed_abi || !self.purposes.is_empty() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
             }
-            if !self.callbacks.is_empty() {
+            if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
             }
-            ctx.compile("ExactAppModules", &runtime, &[], true, &flags)?;
+            ctx.compile("ExactAppModules", &runtime, &[], Product::PublicAPI, &flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));
             if separate {
                 args.push("-lExactRegistration".into());
-                registry.push_str("import ExactAppModules\n");
-            } else {
-                registry.push_str("@_exported import ExactAppModules\n");
             }
-            for provider in &self.providers {
-                graph.frameworks(&provider.directory, ctx.sdk_name)?;
-            }
-            let mut libs = vec![];
-            search = graph.build(ctx, &self.lock, &mut libs)?;
-            let mut frameworks = vec![];
-            graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
-            if !separate {
-                args.extend_from_slice(&search);
-            }
-            search.extend(
-                frameworks
-                    .chunks_exact(2)
-                    .filter(|x| x[0] == "-F")
-                    .flatten()
-                    .cloned(),
-            );
-            for provider in &self.providers {
-                let name = &provider.module;
-                if separate {
-                    registry.push_str("internal ");
-                }
-                writeln!(registry, "import {name}").unwrap();
-                let glue = ctx.out.join(format!("{name}Bindings.swift"));
-                fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
-                let mut files = provider.sources.clone();
-                files.push(glue);
-                ctx.compile(name, &files, &search, false, &app_flags)?;
-                args.push(format!("-l{name}"));
-            }
-            args.extend(libs);
-            args.extend(frameworks);
+        }
+        // On AppKit scanning tiny app targets for replay costs more than compiling them.
+        if separate && ctx.sdk_name == "macosx" {
+            flags = strings(&["-Onone"]);
+        }
+        let (links, search) = self.compile_providers(ctx, mode, &flags, &mut registry)?;
+        args.extend(links);
+        if !self.providers.is_empty() {
             args.push("-lExactAppModules".into());
             if !ctx.clipboard {
                 args.push("-lExactModules".into());
             }
         }
-        sources.push(root().join("apple/native-views/NativeProviders.swift"));
+        let host = root().join("apple/native-views");
+        sources.push(host.join("NativeProviders.swift"));
         if self.calls {
-            sources.push(root().join("apple/native-views/NativeCalls.swift"));
-            super::calls::registry(&self.operations, &self.commands, separate, &mut registry);
+            sources.push(host.join("NativeCalls.swift"));
         }
         if self.views {
-            sources.push(root().join("apple/native-views/NativeMount.swift"));
-            registry.push_str("@MainActor ");
-            if separate {
-                registry.push_str("@inline(never) public ");
-            }
-            registry.push_str("func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? {\n  switch tag {\n");
-            registry.push_str(&self.bindings);
-            if self.legacy.is_empty() {
-                registry.push_str("  default: return nil\n");
-            } else {
-                sources.extend(self.legacy.iter().cloned());
-                registry.push_str("  default: return (exactModule, tag)\n");
-            }
-            registry.push_str("  }\n}\n");
+            sources.push(host.join("NativeMount.swift"));
+            sources.extend(self.legacy.iter().cloned());
         }
+        self.emit_registration(&mut registry, mode);
         if separate {
-            let source = ctx.out.join("ExactRegistration.swift");
-            fs::write(&source, registry).map_err(|e| e.to_string())?;
-            ctx.compile("ExactRegistration", &[source], &search, true, &app_flags)?;
+            ctx.compile_registration(registry, &search, Product::PublicAPI, &flags)?;
             registry =
                 "@_exported import ExactAppModules\n@_exported import ExactRegistration\n".into();
             if self.calls {
@@ -453,6 +604,7 @@ impl Packages {
         let path = ctx.out.join("AppModules.swift");
         fs::write(&path, registry).map_err(|e| e.to_string())?;
         sources.push(path);
+        self.write_receipt(ctx)?;
         Ok(args)
     }
 }
@@ -490,7 +642,7 @@ component App:
         )
         .unwrap();
         let plan = contract::compile_path(&entry).unwrap();
-        let local = resolve(&plan, root, Target::Ios).unwrap();
+        let local = ios(&plan, root).unwrap();
         assert!(local.providers[0].bindings.contains("AsyncStream<String>"));
         assert!(local.calls);
     }

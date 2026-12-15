@@ -67,6 +67,7 @@ pub struct PlanClassification {
     pub flavor: Flavor,
     pub sdk: SdkTarget,
     pub stampable: bool,
+    pub module_link: bool,
     pub build_mode: Option<HostBuildMode>,
     pub plan_digest: String,
     pub host: Option<ClassifiedHost>,
@@ -250,6 +251,7 @@ pub(crate) fn classify_and_compile(
             flavor,
             sdk: req.sdk,
             stampable,
+            module_link: module_link(&plan, &reasons),
             build_mode,
             plan_digest,
             host,
@@ -505,6 +507,40 @@ fn scan_dir(
         }
     }
     Ok(())
+}
+
+// A local link can satisfy only the named gaps in the stamp template. In particular
+// the simulator template has a different engine from the module host.
+fn module_link(plan: &Plan, reasons: &[NativeReason]) -> bool {
+    let packages = plan.package_extensions();
+    if !packages.values().any(|id| id.starts_with("local/"))
+        || packages.values().any(|id| {
+            !id.starts_with("local/") && *id != exact_core_plan::clipboard_identity::PACKAGE_ID
+        })
+        || exact_core_link::admit_ios(plan, false).is_err()
+        || plan
+            .nodes
+            .iter()
+            .any(|n| n.node_type == exact_schema::NodeType::Image as u8)
+        || exact_core_link::plan_uses_video(plan)
+        || exact_core_link::plan_uses_material(plan)
+        || exact_core_link::plan_uses_native_tab_bar(plan)
+        || exact_core_link::plan_uses_custom_fonts(plan)
+    {
+        return false;
+    }
+    reasons.iter().all(|r| match r.kind.as_str() {
+        "native_module_dir" => r.path.as_deref() == Some("modules"),
+        "manifest_native_binary" => {
+            matches!(r.key.as_deref(), Some("/apple" | "/grants" | "/packages"))
+        }
+        "surface_not_linked"
+        | "native_views_unsupported"
+        | "svg_vectors_unsupported"
+        | "clipboard_writer_unlinked"
+        | "core_engine_unsupported" => true,
+        _ => false,
+    })
 }
 
 /// An initial end position requires a host that answers placement requests

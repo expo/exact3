@@ -136,6 +136,9 @@ pub(super) fn select_opt_in_hosts(
         }
     }
     own.packages = native_views::select(plan, app_dir, canvas, resident)?;
+    if own.module_host {
+        own.packages.enable_installed_abi();
+    }
     let native_views = own.packages.views;
     if native_views {
         sources.push(root().join("apple/native-views/NativeViewHost.swift"));
@@ -428,7 +431,7 @@ pub(super) fn compile_and_link(
         "-import-objc-header",
     ]);
     args.push(ctx.out.join("Bridge.h").display().to_string());
-    let separate = development
+    let separate = (development || ctx.own.module_host)
         && !ctx.compile_only
         && !ctx.sdui
         && ctx.resident.is_none()
@@ -620,7 +623,7 @@ pub(super) fn compile_and_link(
     if ctx.observed || ctx.notes_checks {
         sources.push(root().join("apple/swift/Observation.swift"));
     }
-    if simulator {
+    if simulator && !ctx.own.module_host {
         if ctx.nested_paging_fixture {
             sources.extend(
                 ["Witness.swift", "PlacementWitness.swift"]
@@ -785,6 +788,10 @@ fn link_and_finalize(
                 ctx.clipboard_writer || ctx.test_identifiers || ctx.text_styles || ctx.navigation,
             )?
         };
+        if let BuildAction::ModuleHost(dir) = action {
+            module_pack::export(ctx.out, &archive, dir)?;
+            return Ok(None);
+        }
         if !archive.is_file() {
             return Err(Failure::environment(format!(
                 "missing archive for {target}; run exact-apple-tool prebuild {}",

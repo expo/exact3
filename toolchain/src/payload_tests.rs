@@ -716,3 +716,192 @@ fn seeded_ios_dev_and_sim_hosts_enforce_platform_unsigned_and_cross_host_install
     .expect_err("mismatched part for Use::IosDeviceStamp must fail closed");
     assert_eq!(err.code, "toolchain.unused-part");
 }
+
+#[test]
+fn seeded_ios_module_kit_checks_inventory_and_target_without_replacing_the_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let object = |platform, signed| {
+        let mut object = build_macho64_with_sig(0x0100_000C, Some(platform), signed);
+        object[12..16].copy_from_slice(&1u32.to_le_bytes());
+        object
+    };
+    for (part, target, platform, other, suffix) in [
+        (Component::IosDevHost, "aarch64-apple-ios", 2, 7, ""),
+        (
+            Component::IosSimHost,
+            "aarch64-apple-ios-sim",
+            7,
+            2,
+            "-simulator",
+        ),
+    ] {
+        let root = tmp.path().join(target);
+        let kit = root.join("apple/modules");
+        fs::create_dir_all(&kit).unwrap();
+        let host = root.join("apple/Hello");
+        let manifest = root.join("apple/manifest.json");
+        let commit = "c".repeat(40);
+        fs::write(
+            &manifest,
+            serde_json::json!({"commit": commit, "target": target}).to_string(),
+        )
+        .unwrap();
+        let good = object(platform, false);
+        fs::write(&host, &good).unwrap();
+        let valid = build_bsd_archive(&[("first.o", &good), ("second.o", &good)]);
+        let mut files = BTreeMap::new();
+        files.insert("ExactHost.o".to_string(), good.clone());
+        for library in [
+            "Session",
+            "Modules",
+            "AppModules",
+            "Vectors",
+            "ClipboardAdapter",
+        ] {
+            files.insert(format!("libExact{library}.a"), valid.clone());
+        }
+        let triple = format!("arm64-apple-ios16.0{suffix}");
+        let interface = |module: &str, target: &str| {
+            format!(
+                "// swift-interface-format-version: 1.0\n\
+                 // swift-module-flags: -target {target} -module-name {module}\n"
+            )
+            .into_bytes()
+        };
+        let binary = |module: &str, target: &str| {
+            [
+                b"\xe2\x9c\xa8\x0e".as_slice(),
+                module.as_bytes(),
+                b"\0",
+                target.as_bytes(),
+                b"\0",
+            ]
+            .concat()
+        };
+        for module in ["ExactModules", "ExactAppModules"] {
+            files.insert(
+                format!("{module}.swiftinterface"),
+                interface(module, &triple),
+            );
+            files.insert(format!("{module}.swiftmodule"), binary(module, &triple));
+        }
+        let index = kit.join("index.json");
+        let stage = |files: &BTreeMap<String, Vec<u8>>| {
+            let mut hashes = BTreeMap::new();
+            for (name, bytes) in files {
+                fs::write(kit.join(name), bytes).unwrap();
+                hashes.insert(name, crate::digest(bytes));
+            }
+            let record =
+                serde_json::json!({"abi":1,"commit":commit,"target":target,"files":hashes});
+            fs::write(&index, record.to_string()).unwrap();
+            record
+        };
+        let verify = || payload::verify_directory(part, &root, target, true);
+        let refuse = |seed| {
+            let refusal = verify().expect_err(seed);
+            assert_eq!(refusal.code, "toolchain.payload-invalid", "{seed}");
+        };
+        let record = stage(&files);
+        verify().expect("complete SDK kit and host");
+        // Device Rust archives can target iOS 10.0 with LC_VERSION_MIN_IPHONEOS.
+        let mut legacy = good[..48].to_vec();
+        for (offset, value) in [(20, 16u32), (32, 0x25), (36, 16), (40, 10 << 16)] {
+            legacy[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let rust = build_bsd_archive(&[("compiler_builtins.o", &legacy)]);
+        let mut older = files.clone();
+        older.insert("libExactSession.a".into(), rust.clone());
+        stage(&older);
+        if platform == 2 {
+            verify().expect("device Rust objects carrying LC_VERSION_MIN_IPHONEOS");
+        } else {
+            refuse("device-only deployment command in a simulator archive");
+        }
+        stage(&files);
+        fs::write(&host, &legacy).unwrap();
+        refuse("legacy command in the prebuilt executable");
+        fs::write(&host, &good).unwrap();
+        fs::remove_file(&index).unwrap();
+        refuse("missing index");
+        for (key, wrong) in [
+            ("abi", serde_json::json!(2)),
+            ("target", serde_json::json!("aarch64-apple-darwin")),
+            ("commit", serde_json::json!("a".repeat(40))),
+            ("extra", serde_json::json!(true)),
+        ] {
+            let mut changed = record.clone();
+            changed[key] = wrong;
+            fs::write(&index, changed.to_string()).unwrap();
+            refuse(key);
+        }
+        fs::write(&index, record.to_string()).unwrap();
+        fs::remove_file(&host).unwrap();
+        refuse("the kit cannot replace the executable");
+        fs::write(&host, &good).unwrap();
+        let outside = root.join("apple/ExactModules.swiftmodule");
+        fs::write(&outside, &files["ExactModules.swiftmodule"]).unwrap();
+        refuse("Swift module outside the kit");
+        fs::write(&outside, &good).unwrap();
+        refuse("native object disguised as a Swift module outside the kit");
+        fs::remove_file(outside).unwrap();
+        fs::write(kit.join("ExactHost.o"), [&good[..], &[0]].concat()).unwrap();
+        refuse("stale digest on a well-formed object");
+        stage(&files);
+        for (name, bad) in [
+            ("ExactHost.o", object(other, false)),
+            ("ExactHost.o", legacy),
+            ("libExactVectors.a", rust),
+            ("Clock.o", good.clone()),
+            (
+                "libExactModules.a",
+                build_bsd_archive(&[("first.o", &good), ("wrong.o", &object(other, false))]),
+            ),
+            (
+                "libExactSession.a",
+                build_bsd_archive(&[("signed.o", &object(platform, true))]),
+            ),
+            ("libExactAppModules.a", good.clone()),
+            (
+                "ExactModules.swiftinterface",
+                files["ExactAppModules.swiftinterface"].clone(),
+            ),
+            ("ExactAppModules.swiftmodule", good.clone()),
+            (
+                "ExactModules.swiftmodule",
+                [&files["ExactAppModules.swiftmodule"][..], b"ExactModules"].concat(),
+            ),
+            (
+                "ExactModules.swiftmodule",
+                binary("ExactModules", "arm64-apple-macos14.0"),
+            ),
+            (
+                "ExactModules.swiftinterface",
+                interface("ExactModules", "arm64-apple-macos14.0"),
+            ),
+            (
+                "ExactModules.swiftinterface",
+                interface(
+                    "ExactModules",
+                    &format!("{triple} -target x86_64-apple-macos14.0"),
+                ),
+            ),
+            (
+                "Other.swiftmodule",
+                files["ExactModules.swiftmodule"].clone(),
+            ),
+            ("Other.json", b"{}".to_vec()),
+        ] {
+            let mut changed = files.clone();
+            changed.insert(name.to_string(), bad);
+            stage(&changed);
+            refuse(name);
+            fs::remove_file(kit.join(name)).unwrap();
+        }
+        let name = "ExactModules.swiftmodule";
+        fs::remove_file(kit.join(name)).unwrap();
+        files.remove(name);
+        stage(&files);
+        refuse("missing Swift module even when omitted from index");
+    }
+}

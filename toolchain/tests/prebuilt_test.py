@@ -92,7 +92,8 @@ def examine_pack(pack):
     assert "web-bake" not in record["parts"] or "managed-rust" in record["parts"]
     print(f"pack {record['commit']}, bootstrap {record['bootstrap_bytes']} bytes {record['bootstrap_sha256']}")
     required = {
-        "core": {"bin/exact", "docs/REFERENCE.md", "examples/hello/app.contract",
+        "core": {"bin/exact", "docs/REFERENCE.md", "modules/registry/declarations/clipboard.json",
+                 "examples/hello/app.contract",
                  "examples/hello/app.json", "examples/notes/app.contract",
                  "examples/notes/app.json", "examples/notes/app.forma"},
         "managed-rust": {"rust/bin/rustc"},

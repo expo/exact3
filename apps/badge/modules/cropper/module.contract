@@ -1,0 +1,9 @@
+type Crop = {
+  token: string,
+  size: string,
+}
+
+module:
+  present edit() -> Crop
+  view badge-preview:
+    prop token: string

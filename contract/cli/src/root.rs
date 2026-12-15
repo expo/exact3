@@ -13,9 +13,20 @@ static ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// this library was compiled in. The second is right for an app's build
 /// script, which Cargo compiles in the checkout that runs it.
 pub fn sdk_root() -> &'static Path {
-    ROOT.get()
-        .map(PathBuf::as_path)
-        .unwrap_or(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")))
+    ROOT.get_or_init(|| {
+        // The bootstrap supplies the installed core. A directly invoked
+        // bin/exact reads the same declarations next to its binary.
+        std::env::var_os("EXACT_TOOLCHAIN_ROOT")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let exe = std::env::current_exe().ok()?;
+                let bin = exe.parent()?;
+                let core = bin.parent()?;
+                (bin.ends_with("bin") && core.join("modules/registry/declarations").is_dir())
+                    .then(|| core.to_path_buf())
+            })
+            .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")))
+    })
 }
 
 /// For an executable, first thing in `main`: the checkout is `EXACT_ROOT`

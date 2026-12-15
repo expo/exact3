@@ -2,12 +2,14 @@
 #![forbid(unsafe_code)]
 
 use crate::{Component, Refusal, Result, Target};
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 const PAGE_16K: u64 = 16_384;
 const CPU_TYPE_ARM64: u32 = 0x0100_000C;
+const MH_OBJECT: u32 = 1;
 const LC_CODE_SIGNATURE: u32 = 0x1D;
 const LC_VERSION_MIN_MACOSX: u32 = 0x24;
+const LC_VERSION_MIN_IPHONEOS: u32 = 0x25;
 const LC_BUILD_VERSION: u32 = 0x32;
 const PLATFORM_IOS: u32 = 2;
 const PLATFORM_IOSSIMULATOR: u32 = 7;
@@ -17,8 +19,7 @@ const MAX_FAT_ARCHES: usize = 64;
 enum MachoPolicy {
     MacHost,
     IosArchiveOrBinary,
-    IosDeviceUnsigned,
-    IosSimUnsigned,
+    IosUnsigned { simulator: bool, object: bool },
 }
 
 const ANDROID_NDK_ALLOWED: &[&str] = &[
@@ -123,6 +124,161 @@ fn has_code_signature_component(rel: &str) -> bool {
         .any(|c| c.as_os_str() == "_CodeSignature")
 }
 
+// Layout exported by apple/tool/src/build/module_pack.rs. Host verification also
+// runs on non-Apple platforms, without a Swift compiler or the Apple builder.
+const IOS_MODULE_INPUTS: &[&str] = &[
+    "ExactHost.o",
+    "libExactSession.a",
+    "libExactModules.a",
+    "libExactAppModules.a",
+    "libExactVectors.a",
+    "libExactClipboardAdapter.a",
+    "ExactModules.swiftmodule",
+    "ExactAppModules.swiftmodule",
+    "ExactModules.swiftinterface",
+    "ExactAppModules.swiftinterface",
+];
+
+const REPACK: &str = "rebuild the complete module kit with its unsigned iOS development host";
+
+#[derive(serde::Deserialize)]
+struct AppleHost {
+    commit: String,
+    target: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModuleIndex {
+    abi: u32,
+    commit: String,
+    target: String,
+    files: BTreeMap<String, String>,
+}
+
+#[derive(Default)]
+struct ModuleKit {
+    index: Option<ModuleIndex>,
+    files: BTreeMap<String, String>,
+}
+
+#[derive(Default)]
+struct Checked {
+    mobile: usize,
+    host: Option<AppleHost>,
+    modules: Option<ModuleKit>,
+}
+
+impl ModuleKit {
+    fn add(&mut self, path: &str, bytes: &[u8], simulator: bool) -> Result<()> {
+        let name = path.strip_prefix("apple/modules/").unwrap();
+        if name == "index.json" {
+            self.index = Some(serde_json::from_slice(bytes).map_err(|e| bad(path, e, REPACK))?);
+            return Ok(());
+        }
+        if !IOS_MODULE_INPUTS.contains(&name) {
+            return Err(bad(path, "unexpected module kit input", REPACK));
+        }
+        let policy = MachoPolicy::IosUnsigned {
+            simulator,
+            object: true,
+        };
+        if name.ends_with(".a") {
+            verify_bsd_archive(bytes, path, policy)?;
+        } else if name.ends_with(".o") {
+            verify_macho_thin(bytes, path, policy)?;
+        } else if !swift_metadata_matches(name, bytes, simulator) {
+            return Err(bad(
+                path,
+                "expected matching ARM64 Swift module metadata",
+                REPACK,
+            ));
+        }
+        self.files.insert(name.to_owned(), crate::digest(bytes));
+        Ok(())
+    }
+
+    fn verify(self, host: Option<AppleHost>, target: &str) -> Result<()> {
+        let path = "apple/modules/index.json";
+        let Some(index) = self.index else {
+            return Err(bad(path, "missing module kit index", REPACK));
+        };
+        let Some(host) = host else {
+            return Err(bad("apple/manifest.json", "missing host identity", REPACK));
+        };
+        if index.abi != 1
+            || index.target != target
+            || host.target != target
+            || index.commit != host.commit
+            || !crate::hex(&host.commit, 40)
+        {
+            return Err(bad(
+                path,
+                "module ABI, commit or target differs from the host",
+                REPACK,
+            ));
+        }
+        if self.files.len() != IOS_MODULE_INPUTS.len() || index.files != self.files {
+            return Err(bad(
+                path,
+                "incomplete or mismatched module kit inventory",
+                REPACK,
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn swift_metadata_matches(name: &str, bytes: &[u8], simulator: bool) -> bool {
+    let (module, extension) = name.split_once('.').unwrap();
+    let target_ok = |triple: &str| {
+        let Some(ios) = triple.strip_prefix("arm64-apple-ios") else {
+            return false;
+        };
+        let Some(version) = ios.strip_suffix(if simulator { "-simulator" } else { "" }) else {
+            return false;
+        };
+        version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if extension == "swiftmodule" {
+        // In a serialized Swift module the module name precedes the target.
+        // After it, a matching name might only identify an import.
+        let prefix = b"arm64-apple-";
+        let Some(start) = bytes.windows(prefix.len()).position(|s| s == prefix) else {
+            return false;
+        };
+        let triple = bytes[start..].split(|b| *b == 0).next().unwrap();
+        return bytes.starts_with(b"\xe2\x9c\xa8\x0e")
+            && bytes[..start]
+                .windows(module.len())
+                .any(|s| s == module.as_bytes())
+            && std::str::from_utf8(triple).is_ok_and(target_ok);
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let Some(flags) = text
+        .lines()
+        .find_map(|line| line.strip_prefix("// swift-module-flags: "))
+    else {
+        return false;
+    };
+    let words: Vec<_> = flags.split_ascii_whitespace().collect();
+    let argument = |flag| {
+        let mut positions = words.iter().enumerate().filter(|(_, word)| **word == flag);
+        let (i, _) = positions.next()?;
+        if positions.next().is_some() {
+            return None;
+        }
+        words.get(i + 1).copied()
+    };
+    text.starts_with("// swift-interface-format-version: ")
+        && argument("-module-name") == Some(module)
+        && argument("-target").is_some_and(target_ok)
+}
+
 /// Verifies every staged native binary in `directory` for `component` and `target`.
 pub fn verify_directory(
     component: Component,
@@ -131,19 +287,22 @@ pub fn verify_directory(
     strict_host: bool,
 ) -> Result<()> {
     component.validate_pack_target(target)?;
-    let mut verified_mobile = 0usize;
+    let mut checked = Checked::default();
     verify_walk(
         component,
         directory,
         directory,
         target,
         strict_host,
-        &mut verified_mobile,
+        &mut checked,
     )?;
+    if let Some(modules) = checked.modules {
+        modules.verify(checked.host, target)?;
+    }
     if matches!(
         component,
         Component::AndroidHost | Component::IosHost | Component::IosDevHost | Component::IosSimHost
-    ) && verified_mobile == 0
+    ) && checked.mobile == 0
     {
         return Err(bad(
             &directory.display().to_string(),
@@ -185,7 +344,7 @@ fn verify_walk(
     dir: &Path,
     target: &str,
     strict_host: bool,
-    verified_mobile: &mut usize,
+    checked: &mut Checked,
 ) -> Result<()> {
     let entries = fs::read_dir(dir).map_err(|e| {
         bad(
@@ -230,17 +389,25 @@ fn verify_walk(
                 "copy the target regular file instead of staging a symlink",
             ));
         }
+        let apple_dev = matches!(component, Component::IosDevHost | Component::IosSimHost);
+        if apple_dev && rel == "apple/modules" {
+            if !meta.is_dir() {
+                return Err(bad(rel, "expected module kit directory", REPACK));
+            }
+            checked.modules = Some(ModuleKit::default());
+        }
         if meta.is_dir() {
-            if matches!(component, Component::IosDevHost | Component::IosSimHost)
-                && has_code_signature_component(rel)
-            {
+            if apple_dev && rel.starts_with("apple/modules/") {
+                return Err(bad(rel, "unexpected directory in module kit", REPACK));
+            }
+            if apple_dev && has_code_signature_component(rel) {
                 return Err(bad(
                     rel,
                     "prebuilt iOS host payload must not contain _CodeSignature",
                     "pack unsigned prebuilt iOS hosts without code signature directories",
                 ));
             }
-            verify_walk(component, root, &path, target, strict_host, verified_mobile)?;
+            verify_walk(component, root, &path, target, strict_host, checked)?;
             continue;
         }
         if !meta.is_file() {
@@ -261,7 +428,7 @@ fn verify_walk(
             Component::AndroidHost => {
                 if is_android_so_path(rel) || bytes.starts_with(b"\x7fELF") {
                     verify_android_so(&bytes, rel)?;
-                    *verified_mobile += 1;
+                    checked.mobile += 1;
                 } else if !is_metadata_path(rel) {
                     return Err(bad(
                         rel,
@@ -274,10 +441,11 @@ fn verify_walk(
                 if !is_metadata_path(rel) {
                     let is_ar = rel.ends_with(".a");
                     verify_ios_binary(&bytes, rel, is_ar)?;
-                    *verified_mobile += 1;
+                    checked.mobile += 1;
                 }
             }
-            Component::IosDevHost => {
+            Component::IosDevHost | Component::IosSimHost => {
+                let simulator = component == Component::IosSimHost;
                 if has_code_signature_component(rel) {
                     return Err(bad(
                         rel,
@@ -285,22 +453,22 @@ fn verify_walk(
                         "pack unsigned prebuilt iOS hosts without code signature files",
                     ));
                 }
-                if !is_dev_host_metadata_path(rel) {
-                    verify_ios_unsigned_binary(&bytes, rel, false)?;
-                    *verified_mobile += 1;
-                }
-            }
-            Component::IosSimHost => {
-                if has_code_signature_component(rel) {
+                if rel.starts_with("apple/modules/") {
+                    checked
+                        .modules
+                        .get_or_insert_default()
+                        .add(rel, &bytes, simulator)?;
+                } else if rel == "apple/manifest.json" {
+                    checked.host = serde_json::from_slice(&bytes).ok();
+                } else if rel.ends_with(".swiftmodule") || rel.ends_with(".swiftinterface") {
                     return Err(bad(
                         rel,
-                        "prebuilt iOS simulator host payload must not contain _CodeSignature",
-                        "pack unsigned prebuilt iOS simulator hosts without code signature files",
+                        "Swift module metadata outside the module kit",
+                        REPACK,
                     ));
-                }
-                if !is_dev_host_metadata_path(rel) {
-                    verify_ios_unsigned_binary(&bytes, rel, true)?;
-                    *verified_mobile += 1;
+                } else if !is_dev_host_metadata_path(rel) {
+                    verify_ios_unsigned_binary(&bytes, rel, simulator)?;
+                    checked.mobile += 1;
                 }
             }
             Component::Core
@@ -616,16 +784,25 @@ fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()
     if policy == MachoPolicy::MacHost {
         return Ok(());
     }
-    let want_platform = match policy {
-        MachoPolicy::IosArchiveOrBinary | MachoPolicy::IosDeviceUnsigned => PLATFORM_IOS,
-        MachoPolicy::IosSimUnsigned => PLATFORM_IOSSIMULATOR,
+    let (want_platform, reject_code_signature, rust_device_object) = match policy {
+        MachoPolicy::IosArchiveOrBinary => (PLATFORM_IOS, false, false),
+        MachoPolicy::IosUnsigned { simulator, object } => {
+            if object && r32(12) != Some(MH_OBJECT) {
+                return Err(bad(path, "expected a relocatable Mach-O object", REPACK));
+            }
+            (
+                if simulator {
+                    PLATFORM_IOSSIMULATOR
+                } else {
+                    PLATFORM_IOS
+                },
+                true,
+                !simulator && object && path == "apple/modules/libExactSession.a",
+            )
+        }
         MachoPolicy::MacHost => unreachable!(),
     };
-    let reject_code_signature = matches!(
-        policy,
-        MachoPolicy::IosDeviceUnsigned | MachoPolicy::IosSimUnsigned
-    );
-    let mut found_build_version = false;
+    let mut found_platform = false;
     let mut pos = 32usize;
     for _ in 0..ncmds {
         if pos + 8 > cmds_end {
@@ -650,7 +827,23 @@ fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()
                 "link prebuilt iOS host binaries unsigned with -no_adhoc_codesign and skip codesign before packing",
             ));
         }
+        if cmd == LC_VERSION_MIN_IPHONEOS {
+            // The Rust device archive includes arm64 objects targeting iOS 10,
+            // before LC_BUILD_VERSION. Keep this form out of the executable,
+            // the Swift libraries and every simulator input.
+            if !rust_device_object
+                || found_platform
+                || cmdsize != 16
+                || !(0x0007_0000..0x000C_0000).contains(&r32(pos + 8).unwrap())
+            {
+                return Err(bad(path, "unexpected LC_VERSION_MIN_IPHONEOS", fix));
+            }
+            found_platform = true;
+        }
         if cmd == LC_BUILD_VERSION {
+            if found_platform {
+                return Err(bad(path, "multiple Mach-O platform commands", fix));
+            }
             if cmdsize < 12 {
                 return Err(bad(path, "truncated LC_BUILD_VERSION command", fix));
             }
@@ -675,11 +868,11 @@ fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()
                     remedy,
                 ));
             }
-            found_build_version = true;
+            found_platform = true;
         }
         pos += cmdsize;
     }
-    if !found_build_version {
+    if !found_platform {
         return Err(bad(
             path,
             "iOS Mach-O payload is missing required LC_BUILD_VERSION load command",
@@ -875,10 +1068,9 @@ pub fn verify_ios_binary(bytes: &[u8], path: &str, is_archive: bool) -> Result<(
 /// Verifies an unsigned prebuilt iOS device (`simulator == false`) or iOS Simulator
 /// (`simulator == true`) ARM64 Mach-O binary (`LLP 1242` D1).
 pub fn verify_ios_unsigned_binary(bytes: &[u8], path: &str, simulator: bool) -> Result<()> {
-    let policy = if simulator {
-        MachoPolicy::IosSimUnsigned
-    } else {
-        MachoPolicy::IosDeviceUnsigned
+    let policy = MachoPolicy::IosUnsigned {
+        simulator,
+        object: false,
     };
     if let Some(magic) = u32_be(bytes, 0) {
         if matches!(magic, 0xCAFE_BABE | 0xBEBA_FECA | 0xCAFE_BABF | 0xBFBA_FECA) {

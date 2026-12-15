@@ -499,6 +499,13 @@ final class AppearanceChecks {
     sample("window dark")
     window.overrideUserInterfaceStyle = .light
     sample("window light")
+    // A sheet can finish inheriting its appearance after the host's layout pass.
+    // Only the card changes traits. Its controller and scene revision stay put.
+    let card = view("first")
+    card?.overrideUserInterfaceStyle = .dark
+    sample("box dark")
+    card?.overrideUserInterfaceStyle = .unspecified
+    sample("box inherited")
     // Let the route inherit the new appearance after the session has laid out.
     if let button = button("Dark"),
       let route = sequence(first: button as UIResponder, next: \.next)

@@ -365,6 +365,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [41, "Build local Swift providers and device IPAs from installed parts (LLP 1242)."],
   [3, "List app URL handlers in the linked package inspection (LLP 1172.008.003 D6)."],
   [88, "Publish a verified Android test APK through the build command (LLP 1172.008.003 D3)."],
   [235, "Create app packages, inspect target selections and check native update candidates (LLP 1172.008.003 D1 and D6)."],
@@ -510,6 +511,7 @@ seeded = "cargo test -p exact-apple-stamp seeded_"
 interface = "apple/stamp/src/lib.rs"
 ceiling = 2550
 grow = [
+  [124, "Classify local links and publish device IPAs with the matching receipt (LLP 1242)."],
   [65, "Replace PlanFormatDigests with Format-7 PlanFormatContract (core digest, admitted_tables_mask, optional_table_digests) and per-plan table admission in apple/stamp (LLP 1248 Wave 4)."],
   [13, "Fail closed on prebuilt iOS hosts that do not link native video playback when a plan uses <video> (LLP 1042)."],
   [15, "Fail closed on prebuilt iOS hosts that do not link native glass/material views when a plan uses backgroundMaterial, glassGroup, -exact-glass-tint, or buttonStyle (LLP 1053.000)."],
@@ -551,6 +553,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [632, "Ship the iOS development link kit, select provider inputs and bind updates to linked provider digests (LLP 1242 and 1172.008.003 D6)."],
   [23, "Admit local views alongside UIKit paint diagnostics and establish their bounds before window attachment (LLP 1172.008.003 D5)."],
   [79, "Separate the selected clipboard and vector SDK imports from app providers and verify the registration boundary (LLP 1172.008.002 D5)."],
   [627, "Use the shared Swift module context for AppKit startup, launch timing, observation and rejection recovery on views (LLP 1172.008.003 D4)."],
@@ -1114,6 +1117,7 @@ grow = [
   [768, "Prepare UIKit button configurations and pass their immutable metrics to the session or worker (LLP 1258.004)."],
   [206, "Resolve local Mac store libraries and link their Cargo inputs into the Apple archive. LLP 1252 D1."],
   [31, "Resolve moved UIKit lists without requiring controller reports. LLP 1245.000 S3."],
+  [11, "Repaint a retained UIKit card when it finishes inheriting a sheet's appearance."],
 ]
 
 [[piece]]
@@ -1675,6 +1679,7 @@ grow = [
   [545, "Commit the wake result with its mounted holders, admit wakelock where a consumer reads it, and answer the hostless wake question (LLP 1172.008.001 D1, D2)."],
   [274, "Admit sized buttons and retain each face receipt throughout layout and environment changes (LLP 1258.004)."],
   [8, "Round fractional native button titles out to a whole point before adding control chrome."],
+  [3, "Check every reachable control size before preparing native button measurements (LLP 1258.004)."],
 ]
 
 [[piece]]
@@ -1950,7 +1955,8 @@ check = "cargo test -p exact-toolchain"
 seeded = "cargo test -p exact-toolchain seeded_"
 interface = "toolchain/api/src/lib.rs"
 ceiling = 10750
-grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."], [62, "Refuse a TLS client that cannot be built as toolchain.origin-tls with its error kept, and give a Linux trust store that loads no certificate a remedy naming the variables that chose it."],
+grow = [
+  [176, "Verify the iOS module kit and its Swift targets in development host parts (LLP 1242)."],[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."], [62, "Refuse a TLS client that cannot be built as toolchain.origin-tls with its error kept, and give a Linux trust store that loads no certificate a remedy naming the variables that chose it."],
   [188, "Add ArtifactTarget, IosDevHost/IosSimHost parts, unsigned LC_CODE_SIGNATURE and required LC_BUILD_VERSION payload checks, pack.py --external-parts, and cross-host seeded tests (LLP 1242 D1)."],
   [13, "Add HostBuildMode::LocalStampPrebuiltHost and plan_ios_build_mode (LLP 1242 D1)."],
   [1331, "Add immutable per-head hash-chained signed release catalog, publish/withdraw derivation, exact-bootstrap --releases, cohort resolution, and W1 seeded tests (LLP 1242 D5)."],
@@ -2765,6 +2771,7 @@ seeded = "cargo test -p exact-module-registry --lib seeded_"
 interface = "modules/schema/src/lib.rs"
 ceiling = 40000
 grow = [
+  [34, "Derive delivery capabilities from the linked provider receipt (LLP 1172.008.003 D6)."],
   [4126, "Add the Beta Slice 2 background, notifications, photos and webview packages beside Slice 1's: native hosts, Swift adapters, Web providers and Android manifest fragments."],
   [390, "Add LLP 1020/1210.000 Tier 2b artifact jail module and seeded tests in modules/packages/webview."],
   [386, "Generate each slice's exact reachable enums and shapes, deduplicated multi-slice Kotlin/Swift package builds with normalized name-collision refusals and read-only Kotlin callback budgets, @exact/media stopAudioRecording through ModuleDoor, and five Android slice refusals (LLP 1172.008 E3, E7, P9)."],
@@ -3043,6 +3050,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [5, "Bind delivery to the compiled local providers (LLP 1172.008.003 D6)."],
   [2, "Link the clipboard adapter separately from the reusable host (LLP 1172.008.002 D5)."],
   [28, "Reuse Swift and C host objects for local providers and verify a signed provider edit (LLP 1172.008.002 D2)."],
   [21, "Hand open URLs to one window and stamp approved callback schemes (LLP 1172.008.003 D4)."],

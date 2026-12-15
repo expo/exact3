@@ -44,6 +44,7 @@ impl Own {
 /// it is, if either, whether it reports the host's launch mark on a device, and the core
 /// links generated for its plan.
 pub(super) struct Selected {
+    pub(super) module_host: bool,
     pub(super) packages: super::native_views::local::Packages,
     development: bool,
     own: Option<Own>,
@@ -174,12 +175,14 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
+            BuildAction::ModuleHost(_) => (Some(Own::DynamicCore), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             _ => (None, false),
         };
         Self {
             own,
+            module_host: matches!(action, BuildAction::ModuleHost(_)),
             packages: Default::default(),
             development: false,
             observed,
@@ -201,7 +204,7 @@ impl Selected {
 
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
-        matches!(self.own, Some(Own::Core | Own::Tier2))
+        self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
     }
 
     /// Whether the product selects the Tier-2 inline text stack (`LLP 1186.003` D4).
@@ -239,6 +242,7 @@ impl Selected {
         match self.own {
             None => self.own = Some(Own::Core),
             Some(Own::Core | Own::Tier2) => {}
+            Some(Own::DynamicCore) if self.module_host => {}
             Some(Own::Seed | Own::DynamicCore) => {
                 return Err(
                     "Swift providers require a per-app core or Tier-2 UIKit archive".into(),
@@ -495,7 +499,9 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece)),
+            Some(Own::DynamicCore) => {
+                dynamic_archive(out, options, (catalogue, piece), self.module_host)
+            }
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
@@ -799,11 +805,22 @@ fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
+    module_host: bool,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
     let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, &[]);
+    if module_host {
+        args.extend(strings(&[
+            "--features",
+            if piece == "session" {
+                "app-modules,clipboard-writer"
+            } else {
+                "exact-apple-session/app-modules,clipboard-writer"
+            },
+        ]));
+    }
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)

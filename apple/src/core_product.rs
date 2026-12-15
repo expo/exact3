@@ -25,7 +25,8 @@ const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
     exact_core_dynamic,
     not(exact_canvas_images)
 ))]
-const LINKS: exact_core_plan::Links = exact_core_link::dynamic(COLUMN);
+const LINKS: exact_core_plan::Links =
+    exact_core_link::dynamic(COLUMN).with_clipboard_writer(cfg!(feature = "clipboard-writer"));
 #[cfg(all(
     exact_core_product,
     not(exact_apple_world),

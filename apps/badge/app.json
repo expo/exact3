@@ -1,0 +1,4 @@
+{
+  "app": { "name": "Badge", "id": "dev.exact.badge" },
+  "packages": ["local/cropper"]
+}

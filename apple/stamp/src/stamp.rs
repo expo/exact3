@@ -57,6 +57,8 @@ pub struct StampedProduct {
     pub flavor: String,
     pub distributable: bool,
     pub signed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipa: Option<PathBuf>,
     pub unpinned_host_pack: bool,
     pub executable_bytes: u64,
     pub bundle_bytes: u64,
@@ -120,14 +122,50 @@ pub type SignBundle<'a> = dyn Fn(&Path, &Path) -> Result<(), StampError> + 'a;
 
 pub fn stamp_with_signer(
     req: &StampRequest<'_>,
-    mut on_step: impl FnMut(StepEvent),
+    on_step: impl FnMut(StepEvent),
     signer: Option<&SignBundle<'_>>,
 ) -> Result<StampResult, StampError> {
+    assemble(
+        req,
+        on_step,
+        Tools {
+            sign: signer,
+            ..Default::default()
+        },
+    )
+}
+
+pub struct LinkInput<'a> {
+    pub request: &'a StampRequest<'a>,
+    pub host: &'a HostPackManifest,
+    pub plan: &'a exact_plan::Plan,
+    pub manifest: &'a contract::Manifest,
+    pub bundle: &'a Path,
+    pub plist: &'a mut crate::plist::PlistOptions,
+}
+
+pub type LinkModules<'a> = dyn Fn(LinkInput<'_>) -> Result<(), StampError> + 'a;
+pub type ArchiveBundle<'a> = dyn Fn(&Path, &Path) -> Result<(), StampError> + 'a;
+
+#[derive(Default)]
+pub struct Tools<'a> {
+    pub link: Option<&'a LinkModules<'a>>,
+    pub sign: Option<&'a SignBundle<'a>>,
+    pub archive: Option<&'a ArchiveBundle<'a>>,
+}
+
+/// Host-specific operations see only the staged bundle. No partial product replaces a good build.
+pub fn assemble(
+    req: &StampRequest<'_>,
+    mut on_step: impl FnMut(StepEvent),
+    tools: Tools<'_>,
+) -> Result<StampResult, StampError> {
+    let signer = tools.sign;
     let mut steps = Vec::with_capacity(4);
 
     on_step(StepEvent::start("verify-host"));
     let t0 = Instant::now();
-    let verified = HostPackManifest::load_and_verify(
+    let mut verified = HostPackManifest::load_and_verify(
         req.host_pack_dir,
         req.expected_commit,
         req.allow_unpinned_host_pack,
@@ -147,7 +185,7 @@ pub fn stamp_with_signer(
 
     on_step(StepEvent::start("compile"));
     let t1 = Instant::now();
-    let compiled = classify_and_compile(&ClassifyRequest {
+    let mut compiled = classify_and_compile(&ClassifyRequest {
         app_dir: req.app_dir,
         overrides: BundleOverrides {
             bundle_id: req.bundle_id_override,
@@ -162,7 +200,8 @@ pub fn stamp_with_signer(
             part_pin: req.part_pin,
         }),
     })?;
-    if !compiled.classification.stampable {
+    let link = tools.link.filter(|_| compiled.classification.module_link);
+    if link.is_none() && !compiled.classification.stampable {
         let summary = compiled
             .classification
             .native_reasons
@@ -190,12 +229,13 @@ pub fn stamp_with_signer(
 
     on_step(StepEvent::start("vectors"));
     let t2 = Instant::now();
+    let interim = link.is_none() && verified.template.engine == "interim";
     let has_svg = crate::vectors::needed(&compiled.plan);
     let vector_data = if has_svg {
         crate::vectors::bake(&compiled.plan).map_err(|e| {
             StampError::new("stamp.svg-bake-failed", format!("SVG bake failed: {e}"))
         })?
-    } else if verified.template.engine == "interim" {
+    } else if interim {
         // An empty baked vector catalogue has a 4-byte LE count = 0 header (`apple/vectors/Host.swift`).
         0u32.to_le_bytes().to_vec()
     } else {
@@ -224,9 +264,42 @@ pub fn stamp_with_signer(
     let stem = sanitize_bundle_stem(&compiled.manifest.name);
     let bundle_name = format!("{stem}.app");
     let bundle_path = output.path().join(&bundle_name);
-    copy_dir_confined(&verified.bundle_dir, &bundle_path, true)?;
     let mut plist_opts = compiled.plist;
-    plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
+    if let Some(linker) = link {
+        fs::create_dir(&bundle_path).map_err(|e| StampError::new("stamp.io", e.to_string()))?;
+        plist_opts.executable_name = stem.clone();
+        plist_opts.url_schemes.clear();
+        plist_opts = plist_opts.with_url_schemes(&compiled.manifest);
+        linker(LinkInput {
+            request: req,
+            host: &verified.manifest,
+            plan: &compiled.plan,
+            manifest: &compiled.manifest,
+            bundle: &bundle_path,
+            plist: &mut plist_opts,
+        })?;
+        let bytes = read_no_follow(&bundle_path.join(&plist_opts.executable_name))?;
+        read_no_follow(&bundle_path.join("ExactModules.json"))?;
+        let template = &mut verified.template;
+        template.id = format!("modules-{}", req.sdk.as_str());
+        template.engine = "core".into();
+        template.executable_name = plist_opts.executable_name.clone();
+        template.executable_sha256 = crate::host_manifest::sha256_hex(&bytes);
+        template.host_bytes = bytes.len() as u64;
+        verified.ledger = BTreeMap::from([("linked-executable".into(), template.host_bytes)]);
+        compiled.classification.symbol_archive = None;
+        if let Some(host) = &mut compiled.classification.host {
+            host.host_id = template.id.clone();
+            host.engine = template.engine.clone();
+            host.host_digest = template.executable_sha256.clone();
+            host.core_admission_digest = None;
+        }
+    } else {
+        copy_dir_confined(&verified.bundle_dir, &bundle_path, true)?;
+    }
+    if plist_opts.asset_icon.is_none() {
+        plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
+    }
     plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);
 
     write_file_mode(
@@ -243,7 +316,7 @@ pub fn stamp_with_signer(
     if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
         write_file_mode(&bundle_path.join("font-stacks.json"), &stacks_json, false)?;
     }
-    if !vector_data.is_empty() || verified.template.engine == "interim" {
+    if !vector_data.is_empty() || interim {
         write_file_mode(&bundle_path.join("vectors.bin"), &vector_data, false)?;
     }
     let sites = compiled
@@ -251,7 +324,7 @@ pub fn stamp_with_signer(
         .development_table(&compiled.plan_bytes, req.app_dir)
         .map_err(|e| StampError::new("stamp.sites-failed", e))?;
     write_file_mode(&bundle_path.join("hello.sites"), &sites, false)?;
-    if verified.template.engine == "interim" {
+    if interim {
         let sel = compiled
             .map
             .selection_table(&compiled.plan_bytes, req.app_dir)
@@ -297,7 +370,10 @@ pub fn stamp_with_signer(
         &mut on_step,
         "bundle-assembly",
         BuildStatus::Rebuilt,
-        format!("stamped unsigned `{stem}.app`"),
+        format!(
+            "{} unsigned `{stem}.app`",
+            if link.is_some() { "linked" } else { "stamped" }
+        ),
         t3,
     );
     if let Some(sign) = signer {
@@ -313,6 +389,13 @@ pub fn stamp_with_signer(
             started,
         );
     }
+    let ipa = if let Some(archive) = tools.archive {
+        let name = format!("{stem}.ipa");
+        archive(&bundle_path, &output.path().join(&name))?;
+        Some(req.out_dir.join(name))
+    } else {
+        None
+    };
     let executable_path = bundle_path.join(&verified.template.executable_name);
     let executable_bytes = fs::metadata(&executable_path)
         .map_err(|e| StampError::new("stamp.io", format!("stat executable: {e}")))?
@@ -341,6 +424,7 @@ pub fn stamp_with_signer(
         flavor: "development".into(),
         distributable: false,
         signed: signer.is_some(),
+        ipa,
         unpinned_host_pack: verified.unpinned_host_pack,
         executable_bytes,
         bundle_bytes,

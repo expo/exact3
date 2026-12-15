@@ -1,5 +1,6 @@
 //! Stage the selected Mach-O slices and seal nested code before its enclosing app.
-use crate::{run, strings};
+use super::sdk::run;
+use crate::strings;
 use exact_module_schema::local::mac_framework_alias;
 use std::collections::BTreeMap;
 use std::fs;

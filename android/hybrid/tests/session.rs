@@ -526,6 +526,46 @@ printf '%s' "$out_apk"
 }
 
 #[test]
+fn development_compilers_keep_release_and_unsupported_jvms_unchanged() {
+    let script = include_str!("../build.sh");
+    let start = script
+        .find("app_java() {")
+        .expect("app compiler JVM selection");
+    let end = script[start..].find("\n}\n").unwrap();
+    let launch = &script[start..start + end + 2];
+    let probe = format!(
+        r#"set -eu
+{launch}
+java() {{
+    if [ "$3" = -version ]; then return "$unsupported"; fi
+    printf '<%s>' "$@"
+}}
+profile=host-dev
+has_native_views=1
+has_local_calls=0
+unsupported=0
+args() {{ app_java -cp 'jar with spaces' Main; }}
+plain='<-cp><jar with spaces><Main>'
+fast="<-XX:TieredStopAtLevel=1><-XX:+UseSerialGC>$plain"
+test "$(args)" = "$fast"
+has_native_views=0
+test "$(args)" = "$plain"
+has_local_calls=1
+test "$(args)" = "$fast"
+unsupported=1
+test "$(args)" = "$plain"
+unsupported=0
+for profile in release web; do test "$(args)" = "$plain"; done
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
 fn seeded_hybrid_host_classes_reject_stale_or_damaged_products() {
     let script = include_str!("../build.sh");
     let start = script

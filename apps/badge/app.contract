@@ -1,0 +1,58 @@
+use { badge-preview, edit, Crop } from "local/cropper"
+
+style Pill:
+  appearance="none"
+  display="flex"
+  align-items="center"
+  justify-content="center"
+  border-radius=28
+  height=56
+  gap=10
+
+component App:
+  state token = ""
+  state size = "Original"
+  state cancelled = false
+  mutation result as shape Crop then finish
+
+  action crop:
+    send result = edit()
+  action finish:
+    match result:
+      some(value):
+        cancelled = value.token == ""
+        if value.token != "":
+          token = value.token
+          size = value.size
+      none:
+        cancelled = true
+  action reset:
+    token = ""
+    size = "Original"
+    cancelled = false
+
+  view:
+    column(
+      box-sizing="border-box", height="100%", padding-left=24, padding-right=24,
+      padding-top="env(safe-area-inset-top)", padding-bottom="env(safe-area-inset-bottom)",
+      background-color="light-dark(#FFFFFF, #000000)", color="light-dark(#1D1B2D, #FCF9FF)"
+    ):
+      row(height=82, align-items="center", justify-content="space-between", flex-shrink=0):
+        text("Badge", font-size=34, font-weight=800, letter-spacing=-1)
+        row(background-color="light-dark(#F0EBFF, #302747)", border-radius=20, padding="7px 13px", align-items="center"):
+          text(size, font-size=14, font-weight=600)
+      badge-preview(token=token, width="100%", min-height=0, flex=1, aria-label="Badge preview")
+      column(gap=12, padding-top=22, padding-bottom=22, align-items="center", flex-shrink=0):
+        text("Midnight", font-size=25, font-weight=700)
+        text(
+          (failed(result) ? "Editor unavailable. Try again." : cancelled ? "Cancelled. Your badge is unchanged." : token == "" ? "Crop the illustration into a round badge." : "Badge ready. Edit again or start over."),
+          text-align="center", color="light-dark(#676176, #B9B1C9)", font-size=15
+        )
+      row(gap=12, padding-bottom=22, flex-shrink=0):
+        if token != "":
+          button(press=reset, testId="reset", style=[Pill], flex=1, background-color="light-dark(#F0EBFF, #302747)", color="light-dark(#1D1B2D, #FCF9FF)"):
+            text("Reset", font-size=17, font-weight=600)
+        button(press=crop, testId="edit", style=[Pill], flex=2, background-color="light-dark(#6339DD, #AC95FF)", color="light-dark(#FFFFFF, #180F2D)"):
+          svg(width=22, height=22, viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width=2, stroke-linecap="round"):
+            path(d="M6 2V16Q6 18 8 18H22 M2 6H16Q18 6 18 8V22")
+          text((token == "" ? "Crop badge" : "Edit again"), font-size=17, font-weight=600)
