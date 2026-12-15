@@ -448,9 +448,11 @@ test('a typed package write continues only on a valid receipt and refreshes the 
   };
 }`);
     writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.notes', name: 'Notes' }, packages: [name] }));
+    writeFileSync(join(app, 'app.ts'), 'export function label() { return "local ready"; }');
     writeFileSync(join(app, 'app.contract'), `use readNote, writeNote from "@fixture/notes"
 component App:
   resource note = readNote() as shape string
+  resource local = label() as shape string
   mutation receipt as shape bool refreshes note then saved
   state saves = 0
   action saved:
@@ -459,7 +461,8 @@ component App:
     send receipt = writeNote(title="updated")
   view:
     column:
-      text note
+      text (failed(note) ? "package offline" : note) testId="package"
+      text (failed(local) ? "local offline" : local) testId="local"
       text saves testId="saves"
       match failure(receipt):
         some(f):
@@ -482,6 +485,43 @@ component App:
       await page.getByRole('button', { name: 'Save' }).click();
       await page.getByText(answer, { exact: true }).waitFor();
       expect(await page.getByTestId('saves').textContent()).toBe(answer === 'updated' ? '1' : '0');
+    }
+    await page.context().close();
+    for (const [blocked, independent, initial, dependent, failed] of [
+      ['**/exact-modules.mjs', 'local', 'local ready', 'package', 'package offline'],
+      ['**/exact-pkg/*.mjs', 'local', 'local ready', 'package', 'package offline'],
+      ['**/assets/app.*.mjs', 'package', 'original', 'local', 'local offline'],
+    ]) {
+      const view = await browser.newPage();
+      const pageErrors = [];
+      view.on('pageerror', error => pageErrors.push(error.message));
+      try {
+        const intercepted = Promise.withResolvers(), release = Promise.withResolvers();
+        await view.route(blocked, async route => {
+          intercepted.resolve();
+          await release.promise;
+          await route.abort();
+        });
+        await view.goto(server.url.href, { waitUntil: 'commit' });
+        try {
+          await intercepted.promise;
+          await view.getByTestId(independent).filter({hasText:initial}).waitFor({timeout:2000});
+        } finally { release.resolve(); }
+        await view.getByTestId(dependent).filter({hasText:failed}).waitFor({timeout:2000});
+        await view.getByRole('button', {name:'Save'}).click();
+        await view.getByText('error', {exact:true}).waitFor();
+        if (independent === 'package') {
+          for (const expected of ['shape', 'updated']) {
+            await view.getByRole('button', {name:'Save'}).click();
+            await view.getByText(expected, {exact:true}).waitFor();
+          }
+          expect(await view.getByTestId('saves').textContent()).toBe('1');
+        } else {
+          expect(await view.getByTestId('saves').textContent()).toBe('0');
+          expect(await view.getByTestId('local').textContent()).toBe('local ready');
+        }
+        expect(pageErrors).toEqual([]);
+      } finally { await view.context().close(); }
     }
   } finally {
     await browser?.close();

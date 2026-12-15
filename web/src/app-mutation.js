@@ -2,7 +2,7 @@ async function appMutationStart(entry) {
   const {appSource, args} = entry.request;
   let reply;
   try {
-    const module = await $appLoad();
+    const module = await $appLoad(appSource);
     if (hidden || !mutations[entry.mutation].active.includes(entry)) return;
     const call = module[appSource];
     reply = {value: await call(...args)};

@@ -925,23 +925,34 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             let extension = quote(plan.str(row.extension));
             let operation = quote(plan.str(row.declared));
             providers.push(format!(
-                "[{}]:(...a)=>h.call({extension},{operation},a).then(answer)",
+                "[{}]:(...a)=>$modHost.call({extension},{operation},a).then(answer)",
                 quote(name)
             ));
         }
     }
     let has_provider = !providers.is_empty();
+    let mut dispatch = String::new();
     if has_provider {
         let operations = providers.join(",");
         // Native adapters can report a refusal as an error record.
-        let answer =
-            "function answer(v){if(typeof v?.error==='string')throw Error(v.error);return v}";
-        load = if module.asset_path.is_empty() {
-            format!("$modReady.then(h=>{{{answer}return {{{operations}}}}})")
+        dispatch = format!(
+            "function answer(v){{if(typeof v?.error==='string')throw Error(v.error);return v}}\
+             const $packageCalls={{{operations}}};"
+        );
+        let package = "$modReady.then(()=>$packageCalls)";
+        if module.asset_path.is_empty() {
+            load = package.into();
         } else {
-            format!("Promise.all([$modReady,{load}]).then(([h,m])=>{{{answer}return {{...m,{operations}}}}})")
-        };
+            dispatch.push_str(&format!(
+                "function $appLoad(name){{return Object.hasOwn($packageCalls,name)?{package}:$loadLocal();}}"
+            ));
+        }
     }
+    let loader = if has_provider && !module.asset_path.is_empty() {
+        "$loadLocal"
+    } else {
+        "$appLoad"
+    };
     let release = if page_calls(plan) {
         concat!(
             "const byIndex=new Map(jobs.map(job=>[job[0],job]));",
@@ -980,7 +991,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     format!(
         "function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
          let $appMod=null,$appModP=null,$appSeq=0,$appPending=[];\
-         function $appLoad(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}\
+         {dispatch}function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}\
          function appEsmSync(clear=true{selection}){{\
            if(clear)$appPending=[];\
            let esmChanged=false;\
@@ -1027,7 +1038,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                  {member}turn(()=>{{}});\
                }}\
              }};\
-             (prom||$appLoad().then(m=>{{{before_call}const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return fn(...args);}})).then(v=>settle(true,v),e=>settle(false,e));\
+             (prom||$appLoad(fnName).then(m=>{{{before_call}const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return fn(...args);}})).then(v=>settle(true,v),e=>settle(false,e));\
            }}\
          }}"
     )

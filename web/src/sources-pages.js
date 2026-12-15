@@ -198,7 +198,7 @@ function releasePageApp(entry){
       turn(()=>{});
     }
   };
-  return $appLoad().then(mod=>current()?mod[source](...entry.request.pageArgs):null).then(value=>{
+  return $appLoad(source).then(mod=>current()?mod[source](...entry.request.pageArgs):null).then(value=>{
     if(!current())return;
     const row=resources[entry.resource];
     let decoded;
