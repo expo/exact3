@@ -650,17 +650,19 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
   let browser;
   try {
     mkdirSync(join(app, 'modules/web'), { recursive: true });
-    writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
+    writeFileSync(join(app, 'modules/web/index.mjs'), `await new Promise(resolve => window.enablePicker = resolve);
+    export function implementation() {
       return {
-        load: () => "Attach",
         pickFiles: files => Array.from(files, f => ({ path: 'picked', name: f.name, type: f.type, size: f.size })),
-        saveFile: (path, name) => window.saved = [path, name],
+        saveFile: (path, name) => (window.saved ??= []).push([path, name]),
       }
     }`);
     writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.files', name: 'Files' }, modules: ['app-sources'] }));
     writeFileSync(join(app, 'app.contract'), `component App:
-  resource label = load() as shape string
   state result = ""
+  state shown = true
+  action toggle:
+    shown = !shown
   action pick:
     showPicker("files")
   action receive(files: Picked[]):
@@ -671,19 +673,30 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
       case none
   view:
     column:
-      button press=pick:
-        text label
-      input id="files" aria-label="Files" type="file" multiple=true display="none" change=receive
+      button "Attach" press=pick
+      button "Toggle picker" press=toggle
+      if shown:
+        input id="files" aria-label="Files" type="file" multiple=true display="none" change=receive
       text result
 `);
     browser = await suiteBrowser();
     const page = await publishedPage(app, site, browser);
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Attach' }).click();
-    await (await chooser).setFiles({ name: 'memo.txt', mimeType: 'text/plain', buffer: Buffer.from('memo') });
+    async function pick(name) {
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Attach' }).click();
+      await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('memo') });
+    }
+    await pick('retired.txt');
+    const toggle = page.getByRole('button', { name: 'Toggle picker' });
+    await toggle.click();
+    await page.locator('input[type=file]').waitFor({ state: 'detached' });
+    await toggle.click();
+    await pick('memo.txt');
+    await page.waitForFunction(() => typeof window.enablePicker === 'function');
+    await page.evaluate(() => window.enablePicker());
     await page.getByText('memo.txt text/plain').waitFor();
     await page.waitForFunction(() => window.saved);
-    expect(await page.evaluate(() => window.saved)).toEqual(['picked', 'memo.txt']);
+    expect(await page.evaluate(() => window.saved)).toEqual([['picked', 'memo.txt']]);
   } finally {
     await browser?.close();
     rmSync(app, { recursive: true, force: true });

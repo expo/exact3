@@ -628,7 +628,7 @@ pub(crate) fn plan_element_in(
     let kind = NodeType::from_wire(node.node_type).ok_or("unknown node kind")?;
     if kind == NodeType::Control
         && props.str(PropId::Type) == Some("file")
-        && !plan.facts.app_module.has_owned_sources()
+        && !plan.facts.modules.file_picker
     {
         return Err(FILE_INPUT.into());
     }

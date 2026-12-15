@@ -425,7 +425,9 @@ pub(crate) fn lower(
         ("showModal" | "close", [_]) if plan.facts.mounted_refs => {
             return Ok(target_command("mountedDialog"));
         }
-        ("saveFile", [_, path, file]) if plan.facts.app_module.has_owned_sources() => {
+        ("saveFile", [_, path, file])
+            if plan.facts.modules.file_picker || plan.facts.app_module.has_owned_sources() =>
+        {
             return Ok(format!(
                 "browserCommands.push([moduleCommand,['app','saveFile',[{path},{file}]]]);"
             ));

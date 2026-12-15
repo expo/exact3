@@ -1297,7 +1297,7 @@ pub(crate) fn attribute_at(
     if tag == "input"
         && id == PropId::Type
         && value.as_str() == Some("file")
-        && !plan.facts.app_module.has_owned_sources()
+        && !plan.facts.modules.file_picker
     {
         return Err(super::nodes::FILE_INPUT.into());
     }

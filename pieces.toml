@@ -361,6 +361,7 @@ grow = [
   [1935, "Map numeric ranges into their results, update selected rows by key and share fixed text across accepted turns (LLP 1172.011 E4, E10)."],
   [1, "Keep the projection API for HTML escaping after moving it to the web sanitizer (LLP 1191 D2.4)."],
   [165, "Publish independent viewport size choices as media rules and keep mixed reads in one turn (LLP 1172.011 E3)."],
+  [42, "Select the app-owned file picker independently of resources and deliver file changes to the surviving input after the module loads."],
 ]
 
 [[piece]]

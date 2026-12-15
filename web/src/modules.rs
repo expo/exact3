@@ -38,6 +38,7 @@ pub(crate) struct Modules {
     /// The standard clipboard adapter selected by a reachable, granted host command.
     clipboard: Option<String>,
     needs_activation: bool,
+    pub(crate) file_picker: bool,
     /// Native view tag -> `(extension, view_name)` for both package views and app-owned `modules/web/`.
     pub(crate) views: BTreeMap<String, (String, String)>,
 }
@@ -98,7 +99,7 @@ impl Modules {
 
     fn read(
         manifest: &Value,
-        plan: &exact_plan::Plan,
+        plan: &Plan,
         map: &contract::SourceMap,
         app: &Path,
         assets: &mut BTreeMap<String, Vec<u8>>,
@@ -254,6 +255,21 @@ impl Modules {
             .collect::<Vec<_>>()
             .join("\n");
 
+        let file_picker = loaders.contains_key("app")
+            && manifest["modules"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|t| t == "app-sources"))
+            && plan.view_nodes().any(|(site, node)| {
+                node.node_type == exact_kernel_style::NodeType::Control as u8
+                    && crate::projection::props::literal(
+                        plan,
+                        site,
+                        exact_kernel_style::PropId::Type,
+                    )
+                    .as_deref()
+                        == Some("file")
+            });
+
         Ok(Self {
             loaders,
             configs,
@@ -261,6 +277,7 @@ impl Modules {
             ops,
             clipboard,
             needs_activation,
+            file_picker,
             views,
         })
     }
@@ -401,6 +418,20 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.modules.is_local(plan, plan.str(row.source))
 }
 
+pub(crate) fn handler(
+    plan: &Plan,
+    h: &exact_plan::HandlersRow,
+    event: crate::events::Lowered,
+    handler: String,
+) -> Result<String, String> {
+    if event.carried == crate::events::Carried::Files
+        && plan.action(h.action).params.len > h.args.len
+    {
+        return Ok(format!("fileChange({handler})"));
+    }
+    local::handler(plan, h, handler)
+}
+
 pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     if !plan.facts.modules.enabled() {
         return String::new();
@@ -436,6 +467,11 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     );
     let grants = quote(&m.grants);
     let host_url = import("exact-modules.mjs");
+    let picker = if m.file_picker {
+        include_str!("file-picker.js")
+    } else {
+        ""
+    };
     let view_helpers = if m.has_views() {
         "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
@@ -452,7 +488,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         const value=row.decode(v);if(turn(()=>{{row.value=value;row.pending=false;row.failed=false;row.failure=null;}})!=='Accepted')throw Error('module sample refused');}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
         $modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v))).then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
-        {view_helpers}\
+        {view_helpers}{picker}\
         addEventListener('pagehide',e=>{{if(!e.persisted)$modHost?.destroy();}});"
     )
 }

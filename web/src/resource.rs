@@ -42,6 +42,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::list_window::enabled(plan)
         || crate::web_persist::has_persisted_slots(plan)
         || crate::app_data::esm::enabled(plan)
+        || plan.facts.modules.file_picker
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
@@ -826,7 +827,7 @@ fn nested(
             if captures_row {
                 press = format!("(($ids)=>{press})($ids.slice())");
             }
-            press = crate::modules::local::handler(plan, &h, press)?;
+            press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
                 handlers.push(format!(
                     "{{press:{press}{}}}",
