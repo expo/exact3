@@ -198,7 +198,11 @@ impl SizeIndex {
         dead_code,
         reason = "the incremental core includes this file and calls it; the runner's own callers are tests"
     )]
-    pub fn replace_keys(&mut self, keys: Vec<Rc<str>>) -> Result<(), IndexError> {
+    pub fn replace_keys(
+        &mut self,
+        keys: Vec<Rc<str>>,
+        anchor: Option<&mut Anchor>,
+    ) -> Result<(), IndexError> {
         if self.same_order_keys(&keys) {
             return Ok(());
         }
@@ -210,6 +214,13 @@ impl SizeIndex {
             if positions.insert(key.clone(), i).is_some() {
                 return Err(IndexError::DuplicateKey(key.to_string()));
             }
+        }
+        if let Some(anchor) = anchor {
+            self.retarget_anchor(anchor, |old| {
+                (old..self.len())
+                    .chain((0..old).rev())
+                    .find(|&i| self.key(i).is_some_and(|key| positions.contains_key(key)))
+            });
         }
         self.replace_keys_indexed(keys, positions)
     }
@@ -915,6 +926,21 @@ impl SizeIndex {
         })
     }
 
+    /// Preserve the replacement key's own screen coordinate while the old extents are available.
+    pub(crate) fn retarget_anchor(
+        &self,
+        anchor: &mut Anchor,
+        survivor: impl FnOnce(usize) -> Option<usize>,
+    ) {
+        let Some(old) = anchor.row.filter(|_| !anchor.follows_end) else {
+            return;
+        };
+        if let Some(next) = survivor(old).filter(|&next| next != old) {
+            anchor.within += self.tree.prefix(old) - self.tree.prefix(next);
+            anchor.row = Some(next);
+        }
+    }
+
     /// Resolve the old row only when the port needs its position.
     pub fn restore_anchor(
         &self,
@@ -1131,7 +1157,7 @@ include!("sum_tree.rs");
 fn growing_either_end_keeps_the_membership_in_place() {
     let mut index = SizeIndex::new(44.).unwrap();
     let key = Rc::from("old");
-    index.replace_keys(vec![Rc::clone(&key)]).unwrap();
+    index.replace_keys(vec![Rc::clone(&key)], None).unwrap();
     let before = index.fingerprint();
     let owners = Rc::strong_count(&key);
     for push in [SizeIndex::push_back, SizeIndex::push_front] {

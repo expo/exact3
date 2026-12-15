@@ -776,7 +776,7 @@ impl List {
             }
         }
         let mut index = geometry.borrow_mut();
-        let anchor = self
+        let mut anchor = self
             .port
             .map(|(port, ..)| index.capture_anchor(self.offset, port, self.options.follow_end))
             .transpose()
@@ -785,13 +785,15 @@ impl List {
         // Fast path: pure end append, prepend, or end trim with unique, item-only keys.
         if let Some(runs) = found.runs.as_deref() {
             if let &[(old_start, new_start, count)] = runs {
+                let mut run_anchor = anchor.clone();
+                if let Some(anchor) = &mut run_anchor {
+                    index.retarget_anchor(anchor, |old| {
+                        (count > 0).then(|| old.clamp(old_start, old_start + count - 1))
+                    });
+                }
                 let finish = |list: &mut Self, index: &SizeIndex, ran| -> Result<_, Trap> {
-                    if let (Some(anchor), Some((port, ..))) = (&anchor, list.port) {
-                        // A trim replaces a deleted anchor with the nearest surviving row.
-                        let resolve = |i: usize| {
-                            (count != 0)
-                                .then(|| new_start + i.saturating_sub(old_start).min(count - 1))
-                        };
+                    if let (Some(anchor), Some((port, ..))) = (&run_anchor, list.port) {
+                        let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
                         let offset = index
                             .restore_anchor(anchor, port, resolve)
                             .map_err(corrupt)?;
@@ -948,7 +950,9 @@ impl List {
             visits += copied_count;
         }
         let keys = items.iter().map(|r| Rc::from(r.identity.as_str()));
-        index.replace_keys(keys.collect()).map_err(corrupt)?;
+        index
+            .replace_keys(keys.collect(), anchor.as_mut())
+            .map_err(corrupt)?;
         let position = |i| index.position(&self.row(i).identity);
         let new_between = |range: Range<usize>| {
             !(0..old_len)
@@ -1015,16 +1019,10 @@ impl List {
             if moved {
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
-                // A deleted key falls back to its next surviving neighbour, then its previous one.
-                let resolve = |old| {
-                    (old..old_len)
-                        .chain((0..old).rev())
-                        .find_map(|i| index.position(&self.row(i).identity))
-                };
                 let mut shifted = false;
                 let offset = index
                     .restore_anchor(&anchor, port, |old| {
-                        let next = resolve(old);
+                        let next = index.position(&self.row(old).identity);
                         shifted = next.is_some_and(|new| new != old);
                         next
                     })

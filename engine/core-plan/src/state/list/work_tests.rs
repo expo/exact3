@@ -501,7 +501,8 @@ fn keyed_membership_edits_and_a_width_change_bound_work_at_each_length() {
             assert_eq!(list.len(), size);
             let at = session.window_position(id).unwrap().0;
             eprintln!("work {n} {kind} {work:?}, anchor {anchor} at {pos}, offset {at}");
-            assert_eq!(at, (pos * 24) as f64 + 3.);
+            let old_screen_displacement = (anchor - mid) * 24;
+            assert_eq!(at, (pos * 24 - old_screen_displacement) as f64 + 3.);
             if kind == "width" {
                 assert_eq!(list.port.unwrap().1, 80.);
             }

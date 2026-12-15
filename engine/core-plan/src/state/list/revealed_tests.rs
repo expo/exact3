@@ -62,6 +62,44 @@ fn replacing_every_list_key_clamps_the_previous_reading_offset() {
     }
 }
 
+#[test]
+fn removing_reading_rows_keeps_the_surviving_row_at_its_screen_position() {
+    let mut s = boot(
+        r#"component App
+  state rows = range(80)
+  action replace(items: number[])
+    rows = items
+  view
+    list listStyle="none" virtualized=true estimated-item-height=20 height=100 width=120 testId="list"
+      for i in rows key=i
+        view height=(i == 21 ? 38 : 20)
+"#,
+    );
+    let id = s.target("list").unwrap();
+    settle(&mut s, id, 425.);
+    let position = |s: &Session, row| {
+        let list = s.list(id).unwrap();
+        list.index.borrow().prefix(row).unwrap() - list.offset
+    };
+    let before = position(&s, 23);
+    assert_eq!(before, 53.);
+    let keys = (0..80).filter(|i| *i != 21 && *i != 22);
+    let items = Value::list(keys.map(|i| Value::Number(i.into())).collect());
+    s.action(exact_plan::ActionsId(0), &[items]).unwrap();
+    assert_eq!(position(&s, 21), before);
+
+    let replace_range = |s: &mut Session, keys: Range<i32>| {
+        let items = Value::list(keys.map(|i| Value::Number(i.into())).collect());
+        s.action(exact_plan::ActionsId(0), &[items]).unwrap();
+        drain(s);
+    };
+    replace_range(&mut s, 0..80);
+    replace_range(&mut s, -20..80);
+    settle(&mut s, id, 25.);
+    replace_range(&mut s, -18..80);
+    assert_eq!(s.window_position(id).unwrap().0, 0.);
+}
+
 #[cfg(exact_host_appkit)]
 #[test]
 fn mac_reading_row_tracks_keyed_edits_between_scroll_reports() {
