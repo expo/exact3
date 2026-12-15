@@ -1,8 +1,8 @@
 //! Glass materials and groups carried by classes, and a material's tint
 //! (`-exact-glass-tint`) and interactivity (`glassInteractive`).
 
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel_style::{Color, ColorValue, PropId, PropValue, StyleId};
 use exact_plan::Value;
 
@@ -181,6 +181,40 @@ fn material_classes_keep_the_direct_attributes_context_checks() {
             assert_eq!(error.id, error_id, "{source}: {error}");
         }
     }
+}
+
+#[test]
+fn self_drawing_content_keeps_its_material_on_an_enclosing_box() {
+    let leaves = [
+        r#"text "Title""#,
+        "image",
+        "canvas",
+        "video",
+        r#"p "Caption""#,
+    ];
+    let attrs = [
+        r#"backgroundMaterial=(on ? "thin" : "none")"#,
+        "glassGroup=4",
+        "glassInteractive=false",
+        r#"-exact-glass-tint="red""#,
+    ];
+    for leaf in leaves {
+        for attr in attrs {
+            let app =
+                |node: &str| format!("component App\n  state on = true\n  view\n    {node}\n");
+            let error = contract::compile(&app(&format!("{leaf} {attr}"))).unwrap_err();
+            assert!(
+                error.message.contains("enclosing"),
+                "{leaf} {attr}: {error}"
+            );
+            contract::compile(&app(&format!("row {attr}\n      {leaf}"))).unwrap();
+        }
+    }
+    let class = "style Surface\n  backgroundMaterial=\"glass\"\ncomponent App\n  view\n    text \"Title\" class=Surface\n";
+    assert!(contract::compile(class)
+        .unwrap_err()
+        .message
+        .contains("enclosing"));
 }
 
 /// The tint is a colour row of the box's own, unset by default; the

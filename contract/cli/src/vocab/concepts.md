@@ -1251,7 +1251,7 @@ surface of your own takes `backgroundMaterial`: `"glass"` or `"glass-clear"` is
 `"dark"`, `"light"`, `"extra-light"`, `"regular"` and `"prominent"` its plain blurs (`UIBlurEffect`
 `.dark` and so on: no material's grey wash, as 's `tint="dark"`), and `"sidebar"`,
 `"menu"`, `"popover"`, `"hud-window"` the Mac's. On macOS, `"sidebar"` blends with the
-content behind the window. The node's own fill and content still paint above it.
+content behind the window. Put the material on the box around a text, image, canvas or video so its content paints above the material.
 The web and Linux draw a blur that approximates each. A glass button is `buttonStyle="glass"` or
 `"prominent-glass"`, and `glassGroup=<points>` on a box merges the glass inside it as
 `GlassEffectContainer` does. On iOS a glass a tap adds to a group grows out of the

@@ -647,7 +647,7 @@ fn prop_fed_literal_attributes_match_inline() {
             "backgroundMaterial",
             "string",
             r#""nope""#,
-            "text id testId=id backgroundMaterial=value",
+            "column testId=id backgroundMaterial=value",
             Some("lower-attr-value"),
         ),
         (

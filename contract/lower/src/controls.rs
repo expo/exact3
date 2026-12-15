@@ -62,6 +62,66 @@ fn canonical_type_expr(value: &Expr) -> Option<Expr> {
     }
 }
 
+fn material_attribute(name: &str) -> bool {
+    matches!(
+        name,
+        "backgroundMaterial" | "glassGroup" | "glassInteractive" | "-exact-glass-tint"
+    )
+}
+
+/// A backdrop sits behind a box's children. A leaf paints on its own layer,
+/// beneath any backdrop inserted as a child (LLP 1053.000).
+pub(crate) fn check_material_placement(
+    tag: &str,
+    kind: NodeType,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    if matches!(
+        kind,
+        NodeType::Text | NodeType::Image | NodeType::Canvas | NodeType::Video
+    ) {
+        if let Some(attr) = attrs.iter().find(|a| material_attribute(&a.name)) {
+            let id = if attr.name == "glassGroup" {
+                "lower-glass-group"
+            } else {
+                "lower-material-placement"
+            };
+            return err(
+                id,
+                format!(
+                    "Move `{}` from `{tag}` to an enclosing `box`, `row` or `column`.",
+                    attr.name
+                ),
+                attr.span,
+            );
+        }
+    }
+    let Some(group) = attrs.iter().find(|a| a.name == "glassGroup") else {
+        return Ok(());
+    };
+    let refuse = |why: &str| {
+        err(
+            "lower-glass-group",
+            format!("`glassGroup` {why}"),
+            group.span,
+        )
+    };
+    if let Some(m) = attrs
+        .iter()
+        .find(|a| a.name == "backgroundMaterial" || a.name == "backdrop-filter")
+    {
+        return refuse(&format!(
+            "and `{}` on one element: the group's glass would fuse with the element's own; put the group on the parent",
+            m.name
+        ));
+    }
+    let scrolls = super::overflow::Overflow::of(attrs, "visible").may_scroll();
+    if kind.scrolls_by_default() || scrolls {
+        return refuse("on an element that scrolls: put the group on a child inside the scroll");
+    }
+    Ok(())
+}
+
 pub(crate) fn check_link_interactions(
     tag: &str,
     kind: NodeType,
@@ -922,7 +982,7 @@ impl Lowerer<'_> {
                         format!("a native button's role is `button`, `tab`, `radio`, `menuitem`, `menuitemcheckbox` or `menuitemradio`, written as a literal or a choice: {alternative}"),
                     )
                 }
-                "backgroundMaterial" | "glassGroup" | "glassInteractive" | "-exact-glass-tint" => {
+                name if material_attribute(name) => {
                     return refuse(
                         "lower-button-style-attr",
                         format!("a native button draws its own glass: no `{name}` on it (put a `glassGroup` on its parent); {alternative}"),

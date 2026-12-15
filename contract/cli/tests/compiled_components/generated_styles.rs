@@ -45,6 +45,7 @@ fn authored(property: &str) -> String {
         "scroll-timeline" | "scroll-timeline-name" | "scroll-timeline-axis" | "scroll-snap-type" =>
             format!("view overflow=\"auto\" width=32 height=32 testId=id {property}=value\n      view width=64 height=64"),
         "zoom" => "iframe \"https://fixture.example/\" testId=id zoom=value".into(),
+        "-exact-glass-tint" => format!(r#"box backgroundMaterial="glass" testId=id {property}=value"#),
         "-exact-safe-area" => "view role=\"tabpanel\" testId=id -exact-safe-area=value".into(),
         "-exact-mode" => "text \"Label\" testId=id color=\"ink\" -exact-mode=value".into(),
         "vertical-align" => "text\n      image \"app:/picture.png\" testId=id vertical-align=value".into(),
@@ -63,6 +64,7 @@ fn examples(property: &str) -> Option<(&'static str, &'static str)> {
     Some(match property {
         "flex" => ("1 0 auto", "0 1 auto"),
         "padding" | "margin" => ("4px 8px", "2px 6px"),
+        "-exact-scroll-edge-effect" | "-exact-scroll-edge-effect-style" => ("soft", "hard"),
         "content-visibility" => ("visible", "auto"),
         "contain-intrinsic-height" => ("auto 32px", "auto 48px"),
         "resize" => ("none", "vertical"),

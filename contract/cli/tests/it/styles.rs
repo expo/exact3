@@ -700,7 +700,7 @@ fn a_glass_group_is_a_spacing_and_refused_where_it_cannot_group() {
         r#"component App
   state gap = 8
   view
-    column
+    column position="relative"
       row testId="group" glassGroup=12
         box testId="lit" backgroundMaterial="glass"
         box position="absolute"
@@ -758,7 +758,7 @@ fn a_glass_group_is_a_spacing_and_refused_where_it_cannot_group() {
         (
             "canvas glassGroup=4",
             "lower-glass-group",
-            "child of the canvas",
+            "enclosing `box`",
         ),
     ] {
         let error =
