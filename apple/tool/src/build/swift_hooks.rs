@@ -704,7 +704,7 @@ impl SwiftHooks {
         }
         if self.field {
             if !self.padded_fields {
-                out.push_str("  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n");
+                out.push_str("  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             }
             let listens = self.field_input
                 || self.development

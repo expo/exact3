@@ -9,8 +9,8 @@ final class SceneTextArea: UITextView, TextInputView {
   override init(frame: CGRect, textContainer: NSTextContainer?) {
     super.init(frame: frame, textContainer: textContainer)
     backgroundColor = .clear
-    textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
-    self.textContainer.lineFragmentPadding = 4
+    textContainerInset = .zero
+    self.textContainer.lineFragmentPadding = 0
     (isScrollEnabled, alwaysBounceVertical) = (true, false)
     (placeholderLabel.numberOfLines, placeholderLabel.textColor) = (0, .placeholderText)
     (placeholderLabel.isUserInteractionEnabled, placeholderLabel.isAccessibilityElement) = (
@@ -40,13 +40,12 @@ final class SceneTextArea: UITextView, TextInputView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let pad = textContainer.lineFragmentPadding
     let inset = textContainerInset
-    let availW = max(0, bounds.width - inset.left - inset.right - pad * 2)
+    let availW = max(0, bounds.width - inset.left - inset.right)
     let size = placeholderLabel.sizeThatFits(
       CGSize(width: availW, height: .greatestFiniteMagnitude))
     placeholderLabel.frame = CGRect(
-      x: inset.left + pad, y: inset.top, width: availW,
+      x: inset.left, y: inset.top, width: availW,
       height: min(size.height, max(0, bounds.height - inset.top - inset.bottom)))
   }
 
@@ -73,6 +72,8 @@ final class SceneTextArea: UITextView, TextInputView {
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
+    let insets = textInputHost?.fieldContentInsets(UInt32(clamping: tag)) ?? .zero
+    if textContainerInset != insets { textContainerInset = insets }
     adjustsFontForContentSizeCategory = adjustsFont
     if self.font != font { self.font = font }
     if textColor != color { textColor = color }

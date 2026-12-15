@@ -32,13 +32,15 @@ extension SessionView {
   typealias PlatformTextField = InsetTextField
 
   func applyFieldInsets(_ field: UITextField, _ id: UInt32) {
-    guard let field = field as? InsetTextField else { return }
+    (field as? InsetTextField)?.contentInsets = fieldContentInsets(id)
+  }
+
+  func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets {
     let edges: ExactSceneFieldInsets? = snapshot?.row(id, .fieldinsets)
-    field.contentInsets =
-      edges.map {
-        UIEdgeInsets(
-          top: CGFloat($0.top), left: CGFloat($0.left),
-          bottom: CGFloat($0.bottom), right: CGFloat($0.right))
-      } ?? .zero
+    return edges.map {
+      UIEdgeInsets(
+        top: CGFloat($0.top), left: CGFloat($0.left),
+        bottom: CGFloat($0.bottom), right: CGFloat($0.right))
+    } ?? .zero
   }
 }
