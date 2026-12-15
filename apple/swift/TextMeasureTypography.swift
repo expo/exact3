@@ -162,8 +162,10 @@ final class TextMeasurementResources {
         height.flatMap { $0 > 0 && m.height > 0 ? $0 * max(1, (m.height / $0).rounded()) : nil }
         ?? m.height
       let mh = fittedHeight(h)
+      // TextKit keeps the inline advance of preserved editor lines between physical pixels.
+      let preservesWidth = minimum || p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
       return ExactSceneMetrics(
-        width: minimum ? layoutAdvance(m.width) : Float(ceil(m.width)), height: mh,
+        width: preservesWidth ? layoutAdvance(m.width) : Float(ceil(m.width)), height: mh,
         baseline: clampBaseline(baseline, height: mh))
     }
     let label = configured ?? TypographyLabel()

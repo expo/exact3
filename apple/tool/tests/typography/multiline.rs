@@ -644,7 +644,49 @@ struct MultilineLineHeightMain {
       "word crossing runs \(result.width) vs \(naturalWord.width)")
   }
 
+  static func editorRectangles() {
+    let font = UIFont.systemFont(ofSize: 16)
+    let pixel = 1 / UIScreen.main.scale
+    for pitch: CGFloat? in [nil, 12, 28] {
+      for inset in [UIEdgeInsets.zero, UIEdgeInsets(top: 4, left: 9, bottom: 8, right: 5)] {
+        for count in [1, 4] {
+          let text = Array(repeating: "Composer", count: count).joined(separator: "\n")
+          let width: CGFloat = 180 - inset.left - inset.right
+          let measured = measure(text, fontSize: 16, lineHeight: pitch.map(Float.init),
+            width: Float(width), whitespace: SceneKernelWhiteSpace.prewrap.rawValue)
+          let height = CGFloat(measured.height) + inset.top + inset.bottom
+          let editor = UITextView(frame: CGRect(x: 0, y: 0, width: 180, height: height))
+          editor.textContainerInset = inset
+          editor.textContainer.lineFragmentPadding = 0
+          editor.isScrollEnabled = false
+          editor.font = font
+          editor.text = text
+          applyEditorLineMetrics(editor, font, pitch)
+          editor.layoutIfNeeded()
+          guard let layout = editor.textLayoutManager, let content = layout.textContentManager else {
+            check(false, "composer has no TextKit layout manager")
+            return
+          }
+          layout.ensureLayout(for: content.documentRange)
+          var box = CGRect.null
+          var lines = 0
+          layout.enumerateTextLayoutFragments(from: content.documentRange.location, options: [.ensuresLayout]) { fragment in
+            box = box.union(fragment.layoutFragmentFrame)
+            lines += fragment.textLineFragments.count
+            return true
+          }
+          let fitted = editor.sizeThatFits(CGSize(width: 180, height: CGFloat.greatestFiniteMagnitude))
+          check(lines == count && abs(box.minY) <= pixel && abs(box.height - CGFloat(measured.height)) <= pixel
+            && abs(box.minX) <= pixel && abs(box.width - CGFloat(measured.width)) <= pixel
+            && abs(fitted.height - height) <= pixel,
+            "editor lines=\(lines), TextKit=\(box), measured=\(measured), fitted=\(fitted), insets=\(inset)")
+        }
+      }
+    }
+  }
+
   static func main() {
+    editorRectangles()
     intrinsicWidths()
     // Stack a body and caption across many rows. Rounding each box changes the last baseline.
     for scale: CGFloat in [3, 2, 1, 3] {

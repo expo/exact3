@@ -40,6 +40,19 @@ func lineAttributes(
   return attributes
 }
 
+@MainActor
+func applyEditorLineMetrics(_ editor: UITextView, _ font: UIFont, _ height: CGFloat?) {
+  let attributes = lineAttributes(font, height, editor.textAlignment)
+  let range = NSRange(location: 0, length: editor.textStorage.length)
+  if let paragraph = attributes[.paragraphStyle] {
+    editor.textStorage.addAttribute(.paragraphStyle, value: paragraph, range: range)
+    editor.typingAttributes[.paragraphStyle] = paragraph
+  }
+  // A baseline offset shortens TextKit's editor line fragment even with a fixed paragraph height.
+  editor.textStorage.removeAttribute(.baselineOffset, range: range)
+  editor.typingAttributes.removeValue(forKey: .baselineOffset)
+}
+
 // Keep soft break hints in the layout copy. The published string still owns
 // accessibility, inline attributes, selection and copy offsets.
 func prewrappedLayout(

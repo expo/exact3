@@ -42,14 +42,7 @@ final class GrowingTextArea: SceneTextArea {
 
     private func applyLineMetrics() {
       guard let font else { return }
-      let attributes = lineAttributes(font, line?.height, textAlignment)
-      // Keep the selected range, undo history, and the editor's typing color.
-      for key in [NSAttributedString.Key.paragraphStyle, .baselineOffset] {
-        guard let value = attributes[key] else { continue }
-        textStorage.addAttribute(
-          key, value: value, range: NSRange(location: 0, length: textStorage.length))
-        typingAttributes[key] = value
-      }
+      applyEditorLineMetrics(self, font, line?.height)
     }
 
     private func stylePlaceholder() {
