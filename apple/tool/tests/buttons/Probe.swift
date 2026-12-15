@@ -90,7 +90,7 @@ struct Probe {
           let natural = await worker(snapshot, face, text, dimensions, -1)
           let minimum = await worker(snapshot, face, text, dimensions, 0)
           precondition(minimum.size.width <= natural.size.width + 1 / scale)
-          for width: CGFloat in [148, 320] {
+          for width: CGFloat in [70, 112, 148, 320] {
             let first = await worker(snapshot, face, text, dimensions, width)
             let identity = "\(category.rawValue) \(face) \(text) image=\(image) width=\(width)"
             let oracle = UIButton(type: .system)

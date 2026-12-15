@@ -87,9 +87,9 @@ final class ButtonSnapshot {
 
     let minimum = fit()
     configuration.title = "M"
-    guard fit().height > 0, let font = button.titleLabel?.font else { return nil }
+    guard fit().height > 0, let label = button.titleLabel, let font = label.font else { return nil }
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineBreakStrategy = .pushOut
+    paragraph.lineBreakStrategy = label.lineBreakStrategy
     let lineHeight = CTFontGetAscent(font) + CTFontGetDescent(font)
     guard lineHeight.isFinite, lineHeight > 0 else { return nil }
 
@@ -181,8 +181,9 @@ final class ButtonSnapshot {
     } else {
       // The paragraph engine accounts for trailing whitespace in visual
       // order and applies last-line push-out before measuring the widest line.
-      let limit =
-        width < 0 ? CGFloat.greatestFiniteMagnitude : max(1 / scale, CGFloat(width) / 64 - extra)
+      let contentWidth = CGFloat(width) / 64 - extra
+      // UIKit measures the natural title when the face leaves it no width.
+      let limit = contentWidth > 0 ? contentWidth : CGFloat.greatestFiniteMagnitude
       let bounds = string.boundingRect(
         with: CGSize(width: limit, height: .greatestFiniteMagnitude),
         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
