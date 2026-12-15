@@ -406,6 +406,27 @@ extension ExactMacAppDelegate {
     checkEdges(pane.safeAreaInsets.top, allocation.size)
     precondition(editor.superview === pane)
     func labels() -> [String] { paneWindow.toolbar?.items.map(\.label) ?? [] }
+    func sendKey(_ text: String, code: UInt16, to target: NSWindow) {
+      let key = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+        keyCode: code)!
+      target.sendEvent(key)
+    }
+    func checkKeys(_ expected: String) {
+      until("sheet keys \(expected)") {
+        find("sheet-keys").flatMap { host.snapshot?.text($0) } == expected
+      }
+    }
+    guard let field = (mounted("sheet-draft") as? SceneTextAreaScroll)?.textArea,
+      paneWindow.makeFirstResponder(field)
+    else { fatalError("cannot focus message") }
+    sendKey("j", code: 38, to: paneWindow)
+    until("native message edit") { field.string.contains("j") }
+    precondition(paneWindow.makeFirstResponder(nil))
+    sendKey("j", code: 38, to: paneWindow)
+    checkKeys("Ej")
     checkProjection("save")
     precondition(labels().contains("Save"), "missing sheet action \(labels())")
     func button(_ owner: NSWindow, _ label: String) -> NSButton {
@@ -453,6 +474,8 @@ extension ExactMacAppDelegate {
     precondition(labels().contains("Back"))
     let lock = mounted("lock")!
     precondition(paneWindow.makeFirstResponder(lock), "Lock focus refused")
+    sendKey("j", code: 38, to: paneWindow)
+    checkKeys("EjAj")
     func checkCapture(_ content: NSView, dark: Bool? = nil) {
       let url = FileManager.default.temporaryDirectory.appendingPathComponent(
         "\(UUID().uuidString).png")
@@ -495,6 +518,10 @@ extension ExactMacAppDelegate {
     else { fatalError("Missing nested sheet") }
     precondition(macInputWindow(host) === inner && inner.title == "Confirm address")
     precondition(inner.toolbar?.items.map(\.label) == ["Close"])
+    precondition(inner.makeFirstResponder(nil))
+    sendKey("j", code: 38, to: paneWindow)
+    sendKey("j", code: 38, to: inner)
+    checkKeys("EjAjCj")
     checkProjection("close-confirmation")
     inner.setContentSize(NSSize(width: 272, height: 172))
     inner.layoutIfNeeded()
@@ -515,7 +542,7 @@ extension ExactMacAppDelegate {
     _ = button(inner, "Close")
     _ = NSApp.sendAction(oldBack.action!, to: oldBack.target, from: oldBack)
     precondition(macInputWindow(host) === inner)
-    inner.cancelOperation(nil)
+    sendKey("\u{1B}", code: 53, to: inner)
     var captured = false
     host.runProbeScriptAsync("") { _ in
       precondition(inner.sheetParent == nil && macInputWindow(host) === paneWindow)
@@ -532,6 +559,8 @@ extension ExactMacAppDelegate {
     precondition(pane.effectiveAppearance.name == .darkAqua && inner.appearance == nil)
     window.appearance = originalAppearance
     precondition(paneWindow.firstResponder === lock, "Lost focus after nested sheet")
+    sendKey("j", code: 38, to: paneWindow)
+    checkKeys("EjAjCjAj")
     precondition(mounted("address") === address && labels().contains("Accept") && editor.isHidden)
     let visit = host.snapshot!.entries.first { $0.node == addressKey.node }!.visit
 
@@ -562,7 +591,8 @@ extension ExactMacAppDelegate {
     paneWindow.setContentSize(allocation.size)
     paneWindow.layoutIfNeeded()
     until("restore replacement allocation") { address.bounds.size == allocation.size }
-    precondition(host.performAccessiblePress(find("lock")!))
+    precondition(paneWindow.makeFirstResponder(lock))
+    sendKey(" ", code: 49, to: paneWindow)
     until("disabled modal Back") { appToolbarBack(host)?.enabled == false }
     paneWindow.toolbar?.validateVisibleItems()
     guard let item = paneWindow.toolbar?.items.first, item.label == "Back", !item.isEnabled,
@@ -570,6 +600,7 @@ extension ExactMacAppDelegate {
     else { fatalError("disabled modal Back left the address picker") }
     precondition(host.performAccessiblePress(find("lock")!))
     until("enabled modal Back") { appToolbarBack(host)?.enabled == true }
+    checkKeys("EjAjCjAj")
     paneWindow.toolbar?.validateVisibleItems()
     precondition(paneWindow.toolbar?.items.first === item && item.isEnabled)
     let retiredAccept = button(paneWindow, "Accept")

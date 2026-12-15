@@ -216,6 +216,18 @@ final class MacRouteSheet: NSWindow {
     if !live { orderOut(nil) }
   }
 
+  // The document's SessionView is outside the sheet's responder chain.
+  override func keyDown(with event: NSEvent) {
+    guard let host, !host.routeSheets.transitioning, macInputWindow(host) === self,
+      event.window == nil || event.window === self
+    else { return }
+    if event.keyCode == 53 && appOpenDialogsCount(host) == 0 {
+      cancelOperation(nil)
+      return
+    }
+    if !host.dispatchMacKeyEvent(event) { super.keyDown(with: event) }
+  }
+
   override func cancelOperation(_ sender: Any?) {
     guard let host, !host.routeSheets.transitioning, macInputWindow(host) === self else { return }
     _ = host.performNavigationBack()

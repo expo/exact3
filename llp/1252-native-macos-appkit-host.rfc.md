@@ -340,10 +340,18 @@ dismissal before closing or replacing the presenter, even if the same
 revision removed both from the scene. On return, restore the
 previous responder only if its window is exposed and still owns it.
 
+A sheet has its own responder chain. Let the focused control handle
+the key first. Pass remaining keys from the foreground sheet to the
+session's key dispatcher. Ignore keys from a covered or closing sheet.
+Escape cancels the topmost dialog or, if none is open, invokes Back.
+
 The direct and worker `mail::list_navigation` exercises open Compose
 through a route, push an address picker and open a nested confirmation.
 Check actual AppKit windows, independent sizes and insets, toolbar
 buttons, enabled and disabled Back, focus on return and reopening.
+Type in the message editor, press Space on the focused button and send
+J with and without a focused control. Check which page receives each J
+before and after Escape closes the nested sheet.
 Switch the picker between all and recent addresses on the same visit.
 The page and actions change while the sheet retains its window and
 responds to local inset and size changes. Exercise a generation-only

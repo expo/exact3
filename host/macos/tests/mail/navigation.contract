@@ -7,6 +7,13 @@ routes nav:
   detail "/detail"
   map "/map"
 component App:
+  state keys = ""
+  action editorKey(k: string):
+    keys = keys + "E" + k
+  action addressKey(k: string):
+    keys = keys + "A" + k
+  action confirmKey(k: string):
+    keys = keys + "C" + k
   state taps = ""
   action tap(name: string):
     taps = taps + name
@@ -70,7 +77,7 @@ component App:
             link href="/compose" testId="compose":
               text "Compose"
         if e.name == "compose":
-          column navigationKey=`${e.id}` position="absolute" inset=0 testId="editor":
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="editor" keydown=editorKey:
             header:
               h1 "Compose"
               button press=previous testId="save":
@@ -81,6 +88,8 @@ component App:
               text "Choose address"
             button commandfor="send-review" command="show-modal" testId="review-send":
               text "Review"
+            text keys testId="sheet-keys"
+            textarea(value=draft, input=compose, aria-label="Message", testId="sheet-draft", width=180, height=36)
             dialog id="send-review" role="dialog" aria-label="Send message?" testId="review-dialog":
               button commandfor="send-review" command="close" press=send testId="send-message":
                 text "Send"
@@ -101,7 +110,7 @@ component App:
                 text "All"
             column testId="recent-top" width=4 height="var(--exact-safe-area-inset-top, 0px)"
         if e.name == "address" && !recent:
-          column navigationKey=`${e.id}` position="absolute" top=0 bottom=0 left=0.3125 width="100%" testId="address":
+          column navigationKey=`${e.id}` position="absolute" top=0 bottom=0 left=0.3125 width="100%" testId="address" keydown=addressKey:
             header:
               button id="back" press=previous disabled=paused testId="cancel":
                 text "Compose"
@@ -116,7 +125,7 @@ component App:
             link href="/compose/address/confirm" testId="confirm-link":
               text "Confirm address"
         if e.name == "confirm":
-          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="light-dark(#ff0000, #0000ff)" testId="confirmation":
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="light-dark(#ff0000, #0000ff)" testId="confirmation" keydown=confirmKey:
             header:
               h1 "Confirm address"
               button press=previous testId="close-confirmation":
