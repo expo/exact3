@@ -492,6 +492,12 @@ component App:
         }
         let mut expected = positive.clone();
         if host == AdmissionHost::UIKit {
+            assert!(matches!(
+                lookup("style.field_sizing"),
+                Some(Lower::Style(
+                    exact_core::style_ir::StylePropId::FIELD_SIZING
+                ))
+            ));
             expected.extend(apple_keys.map(String::from));
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
             assert!(matches!(
@@ -499,6 +505,8 @@ component App:
                 Some(Lower::Paint(_))
             ));
         } else {
+            assert!(expected.remove("style.field_sizing"));
+            assert!(lookup("style.field_sizing").is_none());
             if host == AdmissionHost::AppKit {
                 expected.extend(apple_keys.map(String::from));
                 assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
