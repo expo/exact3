@@ -32,10 +32,8 @@ fn run() -> Result<()> {
             println!("{} {sizes:?}", directory.join(product.apk_name()).display());
         }
         [command, app_dir, out_dir] if command == "gen-world-table" => {
-            let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .canonicalize()
-                .map_err(|e| format!("resolve workspace: {e}"))?;
+            // The generator resolves the checkout only after it finds a world.
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             match generate_world_table(&workspace, Path::new(app_dir), Path::new(out_dir))? {
                 Some(gen) => {
                     println!("world_package={}", gen.spec.package);

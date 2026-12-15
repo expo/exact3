@@ -1161,9 +1161,58 @@ fn scene_activity_preserves_url_components_and_window_precedence() {
     let start = delegate.find("private func activityLocation(").unwrap();
     let end = start + delegate[start..].find("\n  }\n").unwrap() + "\n  }".len();
     let method = &delegate[start..end];
+    let fields = &delegate[delegate.find("private var nextSessionId").unwrap()
+        ..delegate.find("func sharedExactApp(").unwrap()];
+    let connect = &delegate[delegate
+        .find("let activity = options.userActivities.first")
+        .unwrap()
+        ..delegate.find("prepareAppTransport(controller)").unwrap()];
+    let start = delegate
+        .find("private func supportsWindowRestoration")
+        .unwrap();
+    let end = start + delegate[start..].find("\n}").unwrap() + "\n}".len();
+    let fallback = &delegate[start..end];
+    let support = include_str!("../swift/WindowHost.swift")
+        .lines()
+        .find(|line| line.contains("func supportsWindowRestoration("))
+        .unwrap();
     let probe = r#"
 import Foundation
+var cli: String?
+func argument(_ name: String) -> String? { name == "--url" ? cli : nil }
+final class AppDelegate {
+  FIELDS
+}
+final class UIApplication {
+  static let shared = UIApplication()
+  var delegate: Any? = AppDelegate()
+  let connectedScenes = [1]
+}
+class UIViewController {}
+FALLBACK
+SUPPORT
+struct UIWindowScene {}
+struct Context { let url: URL }
+struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context] }
+struct Session { let stateRestorationActivity = NSUserActivity(activityType: "saved") }
+final class ScreenController: UIViewController {
+  var location = ""
+  var rootedLaunch = false
+  var isPrimaryScene = false
+  var restorationActivity: NSUserActivity?
+}
 struct Scene {
+  func sceneLocation(_ controller: ScreenController, _ raw: String, _ count: Int) -> String? {
+    count > 1 || raw.hasPrefix("callback:") ? nil : raw
+  }
+  func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil) {
+    let scene: Any = UIWindowScene()
+    let session = Session()
+    let options = Options(userActivities: [activity].compactMap { $0 },
+                          urlContexts: urls.map { Context(url: URL(string: $0)!) })
+    CONNECT
+    print(controller.location, controller.restorationActivity === session.stateRestorationActivity)
+  }
   METHOD
   func check() {
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
@@ -1179,12 +1228,38 @@ struct Scene {
     }
     activity.userInfo = ["exactUrl": "/window?x=2#state"]
     print(activityLocation(activity) ?? "none")
+    cli = "exact3:///cli"
+    UIApplication.shared.delegate = AppDelegate()
+    connect(["exact3:///context"], activity)
+    connect()
+    connect([], activity)
+    activity.userInfo = nil
+    connect([], activity)
+    connect(["callback:///done"])
+    connect(["exact3:///a", "exact3:///b"])
+    UIApplication.shared.delegate = AppDelegate()
+    connect()
+    connect()
+    cli = "exact3:///"
+    UIApplication.shared.delegate = AppDelegate()
+    connect()
+    connect()
+    cli = ""
+    UIApplication.shared.delegate = AppDelegate()
+    connect()
   }
 }
 Scene().check()
+print(supportsWindowRestoration(UIViewController()))
 "#;
+    let probe = probe
+        .replace("METHOD", method)
+        .replace("FIELDS", fields)
+        .replace("SUPPORT", support)
+        .replace("FALLBACK", fallback)
+        .replace("CONNECT", connect);
     let result = std::process::Command::new("xcrun")
-        .args(["swift", "-e", &probe.replace("METHOD", method)])
+        .args(["swift", "-e", &probe])
         .output()
         .unwrap();
     assert!(
@@ -1204,6 +1279,18 @@ Scene().check()
             "/?x=1&x=2#top",
             "/",
             "/window?x=2#state",
+            "exact3:///context false",
+            "exact3:/// true",
+            "/window?x=2#state false",
+            "/ false",
+            "exact3:/// true",
+            "exact3:/// true",
+            "exact3:///cli false",
+            "exact3:/// true",
+            "exact3:/// false",
+            "exact3:/// true",
+            "exact3:/// true",
+            "false",
         ]
     );
 }

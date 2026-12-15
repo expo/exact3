@@ -1,0 +1,12 @@
+{
+  "name": "Stocktake",
+  "app": { "name": "Stocktake", "id": "dev.exact.stocktake" },
+  "packages": ["local/camera", "local/labels", "local/stock", "local/pasteboard"],
+  "grants": ["media.camera", "clipboard.write"],
+  "android": { "permissions": ["android.permission.CAMERA"] },
+  "apple": {
+    "permissions": {
+      "NSCameraUsageDescription": "Scan product labels. Images stay on this device."
+    }
+  }
+}

@@ -69,10 +69,45 @@ if [ -f "$app_dir/app.json" ]; then
 fi
 pkg=$(printf '%s' "${pkg:-org.exact.app}" | tr '-' '_')
 app_name="${app_name:-Exact}"
-out_apk="${out_apk:-$root/target/android/$pkg.apk}"
+installed=0
+storage="$root/target/android"
+export_kit="${EXACT_ANDROID_EXPORT:-}"
+if [ -f "$root/android/recipe" ]; then
+    installed=1
+    storage="${XDG_CACHE_HOME:-$HOME/.cache}/exact/android"
+    if [ -n "$play_input$export_kit" ] || [ "$use_core" != 1 ]; then
+        echo "Use a source builder to prepare Play inputs or export a host." >&2
+        exit 2
+    fi
+fi
+host_tool() (
+    name=$1
+    shift
+    if [ "$installed" = 1 ]; then
+        exec "$root/bin/android/$name" "$@"
+    fi
+    exec cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+        -p "$name" --bin "$name" -- "$@"
+)
+android_recipe() {
+    # The version script's contents matter. Its absolute producer path does not.
+    python3 -I - "$stage" "$1" "$profile" "${rustflags% -C link-arg=-Wl,--version-script=*}" "$cargo_feature_flags" <<'PYEOF'
+from hashlib import sha256
+from pathlib import Path
+import sys
+stage = Path(sys.argv[1])
+key = sha256()
+for arg in sys.argv[3:]:
+    key.update(arg.encode() + b"\0")
+for path in (stage / "jni.map", stage / "core-links.rs", Path(sys.argv[2])):
+    key.update(sha256(path.read_bytes()).digest())
+print(key.hexdigest())
+PYEOF
+}
+out_apk="${out_apk:-$storage/$pkg.apk}"
 
 out_dir=$(dirname -- "$out_apk")
-mkdir -p "$out_dir" "$root/target/android"
+mkdir -p "$out_dir" "$storage"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
 out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
@@ -81,12 +116,15 @@ trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
 # Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
-cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-android-tool --bin exact-android-tool -- \
+host_tool exact-android-tool \
     gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
 
 world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
 world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+if [ -n "$export_kit" ] && [ "$use_core:$world_game:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
+    echo "Export a core APK without worlds or Cargo target directory overrides." >&2
+    exit 2
+fi
 if [ -n "$play_input" ]; then
     if [ "$profile:$use_core:$allow_cleartext:$origin_set:$world_game" != "release:1:0:0:" ]; then
         echo "Play needs a core release without a local origin or world renderer" >&2
@@ -213,7 +251,7 @@ android_jar="$platform/android.jar"
 echo "[1/6] Compiling Contract plan from $app_dir/app.contract..."
 # `--json` reports refusals and warnings as one value, before the plan-size prose; it is shown
 # only when the build refuses.
-if ! cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p contract --bin contract -- \
+if ! host_tool contract \
     build "$app_dir/app.contract" --target android -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
     cat "$stage/contract.json" >&2
     exit 1
@@ -221,15 +259,13 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
-cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-android-tool --bin exact-android-tool -- \
+host_tool exact-android-tool \
     gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
-    KOTLIN_STDLIB="$kotlin_stdlib" cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-android-tool --bin exact-android-tool -- \
+    KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 if [ -f "$nv_stage/src/ExactModules.json" ]; then
     cp "$nv_stage/src/ExactModules.json" "$stage/assets/"
@@ -248,8 +284,7 @@ fi
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 # Decode the plan once. The answers follow the query order.
-cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
+host_tool exact-core-link \
     --has-images --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
     --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs \
     "$stage/assets/app.plan" > "$stage/plan-flags"
@@ -265,8 +300,7 @@ else
     rm -f "$stage/assets/app.ibc"
 fi
 if [ "$has_vectors" = "1" ]; then
-    cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
-        -p exact-android-tool --bin exact-android-tool -- \
+    host_tool exact-android-tool \
         bake-vectors "$stage/assets/app.plan" "$stage/assets/vectors.bin" >/dev/null
 fi
 has_scene_admission=0
@@ -283,8 +317,7 @@ if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir
     fi
 fi
 if [ "$has_fonts" = "1" ]; then
-    cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-        -p exact-core-link --bin exact-core-link -- \
+    host_tool exact-core-link \
         --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
 fi
 if [ "$force_tier2" = "1" ]; then
@@ -360,9 +393,9 @@ fi
 if [ "$has_clipboard" = "1" ]; then
     cargo_feature_flags="$cargo_feature_flags --features clipboard-writer"
 fi
-jni_map_file="$root/target/android/jni.map"
+jni_map_file="$storage/jni.map"
 if [ "$has_dialogs" = "1" ]; then
-    jni_map_file="$root/target/android/jni-dialogs.map"
+    jni_map_file="$storage/jni-dialogs.map"
 fi
 if [ "$has_layout_motion" = "1" ]; then
     jni_map_file="${jni_map_file%.map}-layout.map"
@@ -419,7 +452,7 @@ fi
     echo "};"
 } > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
-    jni_map_tmp=$(mktemp "$root/target/android/.jni-map.XXXXXX")
+    jni_map_tmp=$(mktemp "$storage/.jni-map.XXXXXX")
     cp "$stage/jni.map" "$jni_map_tmp"
     mv "$jni_map_tmp" "$jni_map_file"
 fi
@@ -459,20 +492,38 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-# shellcheck disable=SC2086
-CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}" RUSTFLAGS="$link_cfg" \
-cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-core-link --bin exact-core-link -- \
-    "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
+selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}"
+link_dir="$root/target/android/core-link-$selection"
+if [ "$installed" = 1 ]; then
+    if [ -n "$world_game" ] || [ "$(cat "$root/android/selection")" != "$link_cfg" ]; then
+        echo "This plan needs a different Android host selection. Request a matching kit." >&2
+        exit 1
+    fi
+    # shellcheck disable=SC2086
+    "$root/bin/android/android-link" "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
+else
+    # shellcheck disable=SC2086
+    (
+        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg"
+        host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
+    )
+fi
 links=""
 if [ "$use_core" = "1" ]; then
     links="$stage/core-links.rs"
     rustflags="--cfg exact_core_product $rustflags"
 fi
-sysroot=$(rustc --print sysroot 2>/dev/null || true)
+sysroot=""
+if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sysroot 2>/dev/null || true); fi
 # All packages build and copy the same Cargo cdylib.
 android_lock="$root/target/android/android-target.lock"
-if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
+if [ "$installed" = 1 ]; then
+    cp "$root/android/libexact_android.so" "$stage/unstripped/libexact_android.so"
+    if [ "$(android_recipe "$stage/unstripped/libexact_android.so")" != "$(cat "$root/android/recipe")" ]; then
+        echo "Android host, profile or app links changed. Request a matching kit." >&2
+        exit 1
+    fi
+elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
     # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
     (
         # shellcheck disable=SC2086
@@ -728,7 +779,7 @@ printf '%s\0' "$@" > "$stage/kt-sources.list"
 # The only app inputs used to compile the Android host are its selected features.
 # A class hit restores both jars together. It never restores providers, SDKs, R or DEX.
 host_product() {
-    python3 -I - "$1" "$2" "$stage" "$nv_stage" "$root" "$kotlinc" \
+    EXACT_HOST_CACHE="${storage:-$root/target/android}" python3 -I - "$1" "$2" "$stage" "$nv_stage" "$root" "$kotlinc" \
         "$kotlin_compiler_cp" "$kotlin_stdlib" "$android_jar" "$r8_jar" <<'PYEOF'
 from hashlib import sha256
 from pathlib import Path
@@ -785,7 +836,7 @@ for path in inputs:
     key.update(digest.digest())
 
 before = stage / (kind + "-key")
-cache = root / "target/android" / ("host." + kind)
+cache = Path(os.environ["EXACT_HOST_CACHE"]) / ("host." + kind)
 try:
     if mode == "load":
         before.write_bytes(key.digest())
@@ -1083,7 +1134,7 @@ fi
 
 "$build_tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
 
-keystore="$root/target/android/debug.keystore"
+keystore="$storage/debug.keystore"
 if [ ! -f "$keystore" ]; then
     keytool -genkeypair -v -keystore "$stage/debug.keystore" -storepass android -keypass android \
         -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
@@ -1119,9 +1170,18 @@ if [ "$allow_cleartext" = "1" ]; then
     set -- "$@" --allow-cleartext
 fi
 if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
-cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
-    -p exact-android-tool --bin exact-android-tool -- "$@"
+host_tool exact-android-tool "$@"
 
+if [ -n "$export_kit" ]; then
+    mkdir "$export_kit"
+    cp "$root"/target/host-dev/contract "$root"/target/host-dev/exact-core-link \
+        "$root"/target/host-dev/exact-android-tool "$export_kit/"
+    cp "$link_dir/host-dev/exact-core-link" "$export_kit/android-link"
+    cp "$stage/unstripped/libexact_android.so" "$export_kit/"
+    printf '%s\n' "$link_cfg" > "$export_kit/selection"
+    android_recipe "$export_kit/libexact_android.so" > "$export_kit/recipe"
+    git -C "$root" rev-parse HEAD > "$export_kit/commit"
+fi
 mv "$stage/signed.apk" "$out_apk"
 if [ -f "$stage/classes-key" ] && ! host_product classes save; then
     echo "Published $out_apk without updating the Android host classes." >&2

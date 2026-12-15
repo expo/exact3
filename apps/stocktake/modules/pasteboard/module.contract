@@ -1,0 +1,3 @@
+module:
+  requires clipboard.write
+  present copyLabel(text: string) -> bool

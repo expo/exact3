@@ -164,6 +164,8 @@ For local Swift providers, `--plan` reports `module_link` separately from `stamp
 
 The direct and AppDrop development profiles support local linking. A device build with `--profile app-drop` also wraps the same bundle in `Payload/<name>.app` in a sibling IPA, before publishing the output directory. AppDrop supplies distribution signing. This path neither submits a store release nor publishes an update.
 
+The linked module host opens `vectors.bin` at launch. When the application has no drawings, write a four-byte zero record count before signing. Templates without a vector reader still omit the file.
+
 ### D4. Single schema-generated `P15` manifest-key impact table and zero-subprocess `--plan` (`LLP 1172.010` Q1)
 
 1. **Reconcile all three `app.json` key sources into ONE schema that generates the Rust `P15` table (`P15`):**

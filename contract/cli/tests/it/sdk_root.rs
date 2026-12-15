@@ -37,6 +37,7 @@ fn build(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Output {
         .args(["build", "app.contract", "-o", "app.plan"])
         .current_dir(app)
         .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
         .env_remove("EXACT_ROOT");
     for (key, value) in env {
         command.env(key, value);
@@ -67,6 +68,15 @@ fn under_exact_root_a_standard_module_is_that_checkouts() {
         contract::reached_module_slices(&plan),
         vec![("@exact/root-probe".into(), "core".into())]
     );
+
+    // An installed core supplies declarations and contains no Cargo checkout.
+    std::fs::remove_file(root.0.join("contract/cli/Cargo.toml")).unwrap();
+    let installed = build(binary, &app.0, &[("EXACT_TOOLCHAIN_ROOT", &root.0)]);
+    assert!(installed.status.success(), "{installed:?}");
+    std::fs::remove_dir_all(root.0.join("modules")).unwrap();
+    let missing = build(binary, &app.0, &[("EXACT_TOOLCHAIN_ROOT", &root.0)]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("declarations"));
 
     // Its own checkout, found from the binary's directory, has no such module.
     let own = build(binary, &app.0, &[]);

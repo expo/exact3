@@ -235,8 +235,9 @@ pub fn assemble(
         crate::vectors::bake(&compiled.plan).map_err(|e| {
             StampError::new("stamp.svg-bake-failed", format!("SVG bake failed: {e}"))
         })?
-    } else if interim {
-        // An empty baked vector catalogue has a 4-byte LE count = 0 header (`apple/vectors/Host.swift`).
+    } else if interim || link.is_some() {
+        // Both the interim template and the module host load a catalogue at launch.
+        // A plan with no drawings still needs the little-endian record count.
         0u32.to_le_bytes().to_vec()
     } else {
         Vec::new()
@@ -316,7 +317,7 @@ pub fn assemble(
     if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
         write_file_mode(&bundle_path.join("font-stacks.json"), &stacks_json, false)?;
     }
-    if !vector_data.is_empty() || interim {
+    if !vector_data.is_empty() {
         write_file_mode(&bundle_path.join("vectors.bin"), &vector_data, false)?;
     }
     let sites = compiled

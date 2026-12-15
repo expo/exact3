@@ -29,13 +29,22 @@ pub fn sdk_root() -> &'static Path {
     })
 }
 
-/// For an executable, first thing in `main`: the checkout is `EXACT_ROOT`
+/// An installed executable uses the core chosen by the bootstrap.
+/// For a source build the checkout is `EXACT_ROOT`
 /// when it is set; else the nearest ancestor holding `contract/cli` of
 /// `CARGO_MANIFEST_DIR` (which `cargo run` and `cargo test` set), then of the
 /// executable's own directory (a `target/<profile>/` binary run directly).
 /// A binary kept for the machine, or copied from another one, so never reads
 /// the checkout that compiled it. Errs when none is found.
 pub fn find_for_executable() -> Result<(), String> {
+    if let Some(installed) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") {
+        let root = PathBuf::from(installed);
+        if !root.join("modules/registry/declarations").is_dir() {
+            return Err("installed toolchain is missing modules/registry/declarations".into());
+        }
+        let _ = ROOT.set(root);
+        return Ok(());
+    }
     let found = match std::env::var_os("EXACT_ROOT") {
         Some(named) => {
             let named = std::path::absolute(&named).unwrap_or_else(|_| named.into());

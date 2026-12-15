@@ -135,9 +135,10 @@ Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 
 For additional capabilities, supply an existing distribution-signed
-device `.xcarchive` from your trusted build instead. Include one signed application, its Exact `hello.plan` and
-`launch.exls`, a compiled app icon, a reviewed privacy manifest and its
-matching dSYM. Check the compiled plan against the known source revision.
+device `.xcarchive` from your trusted build instead. Include one signed
+application, its Exact `hello.plan`, a compiled app icon, a reviewed
+privacy manifest and its matching dSYM. Include `launch.exls` when the
+compiler emits it. Check the compiled plan against the known source revision.
 The importer records your approval of the archive. It cannot infer the
 source of an arbitrary binary.
 

@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) func supportsWindowRestoration(_: ScreenController) -> Bool { true }
+
 /// Instance-owned Apple multi-window host (`LLP 1212.000` D1, D3, D4, `LLP 1212.003` D2; `P12`).
 @MainActor
 final class WindowHost {

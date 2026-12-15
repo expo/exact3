@@ -23,22 +23,43 @@ pub(crate) struct Sdk {
     pub strip: PathBuf,
     pub nm: PathBuf,
     pub zip: PathBuf,
+    pub rust: Option<RustTools>,
+}
+
+pub(crate) struct RustTools {
     pub cargo: PathBuf,
-    pub rust_channel: String,
+    pub channel: String,
+}
+
+fn rust_tools(paths: &[PathBuf], source: Option<(&Path, bool)>) -> Result<Option<RustTools>> {
+    let Some((workspace, needs_rust_src)) = source else {
+        return Ok(None);
+    };
+    Ok(Some(RustTools {
+        cargo: on_path(paths, "cargo")?,
+        channel: rust_channel(workspace, needs_rust_src)?,
+    }))
+}
+
+#[test]
+fn only_a_source_build_or_world_verification_requires_cargo() {
+    assert!(rust_tools(&[], None).unwrap().is_none());
+    for needs_src in [false, true] {
+        assert!(rust_tools(&[], Some((Path::new("."), needs_src))).is_err());
+    }
 }
 
 impl Sdk {
     pub fn resolve(workspace: &Path, needs_rust_src: bool) -> Result<Self> {
-        Self::resolve_with_platform(workspace, needs_rust_src, false)
+        Self::resolve_with_platform(Some((workspace, needs_rust_src)), false)
     }
 
-    pub fn resolve_allow_newer_platform(workspace: &Path, needs_rust_src: bool) -> Result<Self> {
-        Self::resolve_with_platform(workspace, needs_rust_src, true)
+    pub fn for_verification(world_workspace: Option<&Path>) -> Result<Self> {
+        Self::resolve_with_platform(world_workspace.map(|path| (path, false)), true)
     }
 
     fn resolve_with_platform(
-        workspace: &Path,
-        needs_rust_src: bool,
+        source: Option<(&Path, bool)>,
         allow_newer_platform: bool,
     ) -> Result<Self> {
         let sdk = exact_toolchain_api::android_sdk::root()
@@ -84,8 +105,7 @@ impl Sdk {
             strip: executable(ndk_bin.join("llvm-strip"), &ndk)?,
             nm: executable(ndk_bin.join("llvm-nm"), &ndk)?,
             zip: on_path(&paths, "zip")?,
-            cargo: on_path(&paths, "cargo")?,
-            rust_channel: rust_channel(workspace, needs_rust_src)?,
+            rust: rust_tools(&paths, source)?,
         })
     }
 

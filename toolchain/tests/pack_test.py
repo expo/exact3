@@ -20,6 +20,28 @@ pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
 class PackHost(unittest.TestCase):
+    def test_module_builder_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp) / "core"
+            pack.stage_mac_sources(core)
+            for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
+                         "apple/include/Session.h", "apple/swift/Clock.c"]:
+                self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
+            self.assertFalse(list(core.rglob("*.rs")))
+            kit = Path(tmp) / "kit"
+            kit.mkdir()
+            (kit / "commit").write_text("wrong")
+            with self.assertRaisesRegex(SystemExit, "revision"):
+                pack.stage_android(core, kit, "expected")
+            (kit / "commit").write_text("expected")
+            for name in ("contract", "exact-core-link", "exact-android-tool", "android-link",
+                         "libexact_android.so", "recipe", "selection", "debug.keystore"):
+                (kit / name).write_text(name)
+            pack.stage_android(core, kit, "expected")
+            self.assertEqual((core / "bin/android/contract").read_text(), "contract")
+            self.assertTrue((core / "android/hybrid/build.sh").is_file())
+            self.assertFalse(list(core.rglob("debug.keystore")))
+
     @unittest.skipUnless(os.name == "nt", "Windows byte-range lock")
     def test_windows_origin_lock_excludes_another_writer_until_close(self):
         import msvcrt

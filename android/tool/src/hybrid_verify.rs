@@ -171,7 +171,7 @@ pub(crate) trait HybridTools {
 
 struct LiveTools<'a> {
     sdk: &'a Sdk,
-    workspace: &'a Path,
+    workspace: Option<&'a Path>,
     apk: &'a Path,
     scratch: &'a Path,
 }
@@ -237,6 +237,9 @@ impl HybridTools for LiveTools<'_> {
         bytes: &[u8],
         assets: Option<(&str, &[u8])>,
     ) -> Result<()> {
+        let workspace = self
+            .workspace
+            .ok_or("world verification needs a source checkout")?;
         let path = self.extract(entry_name, bytes)?;
         if let Some(spec) = BUILT_IN_WORLDS
             .iter()
@@ -247,8 +250,8 @@ impl HybridTools for LiveTools<'_> {
                 Some((aname, abytes)) => Some(self.extract(aname, abytes)?),
                 None => None,
             };
-            let mut cmd = self.sdk.command(&self.sdk.cargo);
-            cmd.current_dir(self.workspace)
+            let mut cmd = crate::build::cargo(workspace, self.sdk);
+            cmd.current_dir(workspace)
                 .args([
                     "run",
                     "--offline",
@@ -273,7 +276,7 @@ impl HybridTools for LiveTools<'_> {
             )?;
             Ok(())
         } else {
-            game::verify_bundles_with(self.workspace, self.sdk, &[path])
+            game::verify_bundles_with(workspace, self.sdk, &[path])
         }
     }
 }
@@ -690,18 +693,22 @@ fn is_bundled_font_asset(name: &str) -> bool {
 
 /// Verify a hybrid or embedded-world APK end to end using live SDK tools.
 pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
-    let workspace = crate::workspace()?;
-    let sdk = Sdk::resolve_allow_newer_platform(&workspace, false)?;
+    let expected = resolve_expectations(options)?;
+    let workspace = expected
+        .world
+        .is_some()
+        .then(crate::workspace)
+        .transpose()?;
+    let sdk = Sdk::for_verification(workspace.as_deref())?;
     let bytes = fs::read(&options.apk)
         .map_err(|e| format!("read staged APK {}: {e}", options.apk.display()))?;
     let scratch = tempfile::tempdir().map_err(|e| format!("create verify scratch dir: {e}"))?;
     let tools = LiveTools {
         sdk: &sdk,
-        workspace: &workspace,
+        workspace: workspace.as_deref(),
         apk: &options.apk,
         scratch: scratch.path(),
     };
-    let expected = resolve_expectations(options)?;
     verify_hybrid_with(&bytes, options, &expected, &tools)
 }
 

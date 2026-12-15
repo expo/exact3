@@ -27,6 +27,13 @@ func afterFrameCommit(_ action: @escaping () -> Void) -> CFRunLoopObserver? {
 final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
   private var exactApp: UnsafeMutableRawPointer?
   private var nextSessionId: UInt64 = 0
+  private var didConnectWindow = false
+  func takeLaunchURL() -> String? {
+    guard !didConnectWindow else { return nil }
+    didConnectWindow = true
+    guard let url = argument("--url"), !url.isEmpty else { return nil }
+    return url
+  }
   func sharedExactApp() -> UnsafeMutableRawPointer? {
     ensureSharedExactApp(self, &exactApp)
   }
@@ -66,8 +73,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
     guard let scene = scene as? UIWindowScene else { return }
     let controller = ScreenController()
-    let incoming = url ?? argument("--url") ?? "exact3:///"
-    let location = sceneLocation(controller, incoming, options.urlContexts.count)
+    let restorable = supportsWindowRestoration(controller)
+    let incoming: String?
+    if restorable {
+      // Consume the process argument even when this window has its own destination.
+      let launchURL = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
+      incoming = url ?? launchURL
+    } else {
+      incoming = url ?? argument("--url") ?? "exact3:///"
+    }
+    let location = sceneLocation(controller, incoming ?? "exact3:///", options.urlContexts.count)
     controller.location = location ?? "exact3:///"
     #if OBSERVATION
       logEvent([
@@ -78,7 +93,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       (activity?.userInfo?["rooted"] as? Bool) ?? (activity?.userInfo?["exactUrl"] != nil)
     controller.rootedLaunch = rooted
     controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
-    controller.restorationActivity = session.stateRestorationActivity
+    if restorable, incoming == nil || location == nil {
+      controller.restorationActivity = session.stateRestorationActivity
+    }
     prepareAppTransport(controller)
     #if FIELD_KEYS
       let window = KeyWindow(windowScene: scene)
@@ -565,3 +582,6 @@ private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
 @inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always) private func supportsWindowRestoration<T: UIViewController>(_: T) -> Bool {
+  false
+}

@@ -1386,6 +1386,10 @@ fn module_link_checks_the_plan_and_publishes_the_linked_binary_and_ipa_together(
                 }),
                 sign: None,
                 archive: Some(&|bundle, dest| {
+                    assert_eq!(
+                        fs::read(bundle.join("vectors.bin")).unwrap(),
+                        0u32.to_le_bytes()
+                    );
                     assert!(bundle.join("exact-cohort.json").exists());
                     fs::write(dest, fs::read(bundle.join("ExactModules.json")).unwrap()).unwrap();
                     Ok(())

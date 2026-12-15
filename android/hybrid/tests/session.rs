@@ -393,11 +393,50 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
 }
 
 #[test]
+fn android_pack_must_match_the_link_recipe_and_native_library() {
+    let script = include_str!("../build.sh");
+    let start = script.find("android_recipe() {").unwrap();
+    let end = script[start..].find("\n}\n").unwrap();
+    let helper = &script[start..start + end + 2];
+    let probe = format!(
+        r#"set -eu
+{helper}
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+printf api > "$stage/jni.map"
+printf original > "$stage/core-links.rs"
+printf library > "$stage/libexact_android.so"
+profile=host-dev
+rustflags="--cfg exact_native"
+cargo_feature_flags=app-modules
+rec() {{ android_recipe "$stage/libexact_android.so"; }}
+expected=$(rec)
+test -n "$expected"
+test "$expected" = "$(rec)"
+test "$expected" != "$(profile=release rec)"
+test "$expected" != "$(rustflags=other rec)"
+test "$expected" != "$(cargo_feature_flags=other rec)"
+for file in jni.map core-links.rs libexact_android.so; do
+    cp "$stage/$file" "$stage/save"
+    printf changed > "$stage/$file"
+    test "$expected" != "$(rec)"
+    mv "$stage/save" "$stage/$file"
+done
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
 fn apk_contract_build_selects_android_package_admission() {
     let script = include_str!("../build.sh").replace("\\\n", " ");
     let command = script
         .lines()
-        .find_map(|line| line.split_once("--bin contract --"))
+        .find_map(|line| line.split_once("host_tool contract"))
         .unwrap()
         .1;
     let args: Vec<_> = command.split_whitespace().collect();
@@ -414,7 +453,9 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
         .split_once("\n\n")
         .unwrap()
         .0;
-    let (_, publish) = script.rsplit_once(" -- \"$@\"\n").unwrap();
+    let (_, publish) = script
+        .rsplit_once("host_tool exact-android-tool \"$@\"\n")
+        .unwrap();
     let tmp = std::env::temp_dir().join(format!("exact-hybrid-out-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let spaced = tmp.join("work dir");
@@ -423,6 +464,8 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     let probe = format!(
         r#"set -eu
 root={tmp:?}
+storage="$root/target/android"
+export_kit=""
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
 {stage}

@@ -1,0 +1,9 @@
+type Count = {
+  code: string,
+  quantity: string,
+  total: string,
+  summary: string,
+}
+
+module:
+  async tally(code: string, change: string) -> Count

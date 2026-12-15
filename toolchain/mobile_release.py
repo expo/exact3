@@ -178,8 +178,10 @@ def elf(data, symbols):
 def android_input(root):
     base = root / "base.zip"
     names = members(base)
-    required = {"manifest/AndroidManifest.xml", "resources.pb", LIB, "assets/app.plan",
-                "assets/launch.exls", "dex/classes.dex"}
+    required = {"manifest/AndroidManifest.xml", "resources.pb", LIB, "assets/app.plan", "dex/classes.dex"}
+    # The compiler omits the launch manifest for plans without launch requests.
+    if "assets/launch.exls" in names:
+        required.add("assets/launch.exls")
     check(required <= names and all(n in required or n.startswith(("assets/", "res/"))
           or re.fullmatch(r"dex/classes[0-9]+\.dex", n) for n in names), "invalid base module")
     check("assets/exact-origin.txt" not in names, "origin override in bundle")
@@ -427,8 +429,11 @@ def apple_files(app, meta, signed):
     check(executable and executable == Path(executable).name, "invalid bundle executable")
     binary = app / executable
     plan = app / "hello.plan"
-    for path in (binary, plan, app / "launch.exls"):
-        nonempty(path)
+    nonempty(binary)
+    nonempty(plan)
+    launch = app / "launch.exls"
+    if launch.exists():
+        nonempty(launch)
     if meta.get("product") == "ios":
         require_simple_app(info, signed, inventory(app))
     if signed or meta.get("product") == "ios":
@@ -488,6 +493,11 @@ def apple_archive(archive, meta, signed=True):
     return native, plan
 
 
+def apple_resources(app):
+    launch = app / "launch.exls"
+    return sha(app / "PrivacyInfo.xcprivacy"), sha(launch) if launch.exists() else None
+
+
 def sign_apple(root, meta, work, out):
     check(not meta["rehearsal"], "cannot distribute a rehearsal archive")
     archive = root / "App.xcarchive"
@@ -495,7 +505,7 @@ def sign_apple(root, meta, work, out):
     unsigned = meta["product"] == "ios"
     check(apple_archive(archive, meta, signed=not unsigned) == expected, "device archive mismatch")
     original = only(archive / "Products/Applications", "*.app")
-    approved = {name: sha(original / name) for name in ("launch.exls", "PrivacyInfo.xcprivacy")}
+    approved = apple_resources(original)
     if unsigned:
         identity, profile = sign_archive(archive, meta, work)
         check(apple_archive(archive, meta) == expected, "signing changed the archive")
@@ -522,7 +532,7 @@ def sign_apple(root, meta, work, out):
     check(binary == Path(binary).name, "invalid app executable")
     (app / binary).chmod(0o755)
     check(apple_product(app, meta, True) == expected, "export changed native identity or plan")
-    check(all(sha(app / name) == value for name, value in approved.items()),
+    check(apple_resources(app) == approved,
           "export changed approved launch or privacy resources")
     if unsigned:
         shutil.make_archive(str(out / "signed.xcarchive"), "zip", root, archive.name)

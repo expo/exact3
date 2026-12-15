@@ -346,6 +346,45 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
             managed_rust=managed_rust,
         )
 
+def stage_mac_sources(core):
+    # The imported archive supplies the engine. Xcode still builds the app's Swift surface.
+    for pattern in (
+        "host/macos/swift/*.swift", "apple/include/*.h", "apple/swift/Clock.c",
+        "apple/native-views/*.swift", "modules/apple-runtime/*.swift",
+        "apple/transport/Carrier.*", "apple/worker/CoreTextMeasure.swift",
+        "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
+        "modules/packages/webview/swift/ExactWebView.swift",
+    ):
+        for source in ROOT.glob(pattern):
+            dest = core / source.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest)
+
+def stage_android(core, kit, commit):
+    if (kit / "commit").read_text().strip() != commit:
+        raise SystemExit("toolchain.android-revision: rebuild the Android kit for this revision")
+    tools = core / "bin/android"
+    tools.mkdir(parents=True)
+    for name in ("contract", "exact-core-link", "exact-android-tool", "android-link"):
+        dest = tools / name
+        shutil.copyfile(kit / name, dest)
+        dest.chmod(0o755)
+    for name in ("libexact_android.so", "recipe", "selection"):
+        dest = core / "android" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(kit / name, dest)
+    for name in ("android/hybrid/build.sh", "android/hybrid/compile/ExactProtocol.kt",
+                 "modules/packages/clipboard/android/ClipboardText.kt"):
+        dest = core / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, dest)
+    app = Path("android/hybrid/app")
+    for source in (ROOT / app).rglob("*"):
+        if source.is_file() and source.suffix in (".kt", ".pro", ".xml"):
+            dest = core / source.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest)
+
 def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, external_parts=None, version=None, managed_rust=None, web_bake=None):
     bootstrap = stage / built_bootstrap.name
     shutil.copyfile(built_bootstrap, bootstrap)
@@ -371,6 +410,10 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
     packed_exact = core / "bin" / executable.name
     shutil.copyfile(executable, packed_exact)
     packed_exact.chmod(0o755)
+    if core_target == "aarch64-apple-darwin":
+        stage_mac_sources(core)
+    if kit := os.environ.get("EXACT_ANDROID_KIT"):
+        stage_android(core, Path(kit), commit)
     # Only the browser session driver runs JavaScript; static builds measure Brotli in process.
     bun_name = "bun.exe" if core_target == WINDOWS_X64 else "bun"
     bun = shutil.which(bun_name)

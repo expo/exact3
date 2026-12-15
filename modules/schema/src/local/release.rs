@@ -169,10 +169,12 @@ fn implementation(
     files: Vec<PathBuf>,
 ) -> Result<String, String> {
     let mut digest = Sha256::new();
-    let provider = Path::new("modules").join(slug(id)?).join(target.as_str());
+    let root = Path::new("modules").join(slug(id)?);
+    let provider = root.join(target.as_str());
+    let shared = root.join("apple");
     for file in files {
         let path = file.strip_prefix(app).map_err(|e| e.to_string())?;
-        if !path.starts_with(&provider) {
+        if !path.starts_with(&provider) && !(target.is_apple() && path.starts_with(&shared)) {
             continue;
         }
         let name = path

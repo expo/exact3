@@ -1,0 +1,129 @@
+use { Count, tally } from "local/stock"
+use { requestCamera, camera-box } from "local/camera"
+use item-label from "local/labels"
+use copyLabel from "local/pasteboard"
+
+style Key:
+  appearance="none"
+  height=48
+  border-radius=14
+  background-color="#DDE6D8"
+  color="#17392D"
+  font-weight=600
+  font-size=16
+  padding-left=16
+  padding-right=16
+
+component App:
+  mutation entry as shape Count then counted
+  mutation allowed as shape bool then start
+  mutation copied as shape bool then didCopy
+  state code = ""
+  state current = ""
+  state total = ""
+  state quantity = ""
+  state summary = ""
+  state notice = "Enter a product code or scan a label."
+  state live = false
+  state listing = false
+
+  action typeCode(value: string):
+    code = value
+  action add:
+    send entry = tally(code=code.trim(), change="add")
+  action demo:
+    code = "LIME-42"
+    send entry = tally(code="LIME-42", change="add")
+  action less:
+    send entry = tally(code=current, change="remove")
+  action more:
+    send entry = tally(code=current, change="add")
+  action list:
+    send entry = tally(code="", change="list")
+  action counted:
+    match entry:
+      some(item):
+        total = item.total
+        summary = item.summary
+        listing = item.code == ""
+        current = item.code
+        quantity = item.quantity
+        code = ""
+        notice = item.code == "" ? "Saved on this device" : "Count saved on this device"
+      none:
+        notice = "Could not save count."
+  action camera:
+    send allowed = requestCamera()
+  action start:
+    live = allowed ?? false
+    notice = (allowed ?? false) ? "Point at a product code" : "Camera unavailable. Enter a code instead."
+  action stop:
+    live = false
+    notice = "Scanner closed"
+  action unavailable(reason: string):
+    live = false
+    notice = reason
+  action scanned(value: string):
+    live = false
+    send entry = tally(code=value.trim(), change="add")
+  action back:
+    listing = false
+    notice = "Enter a product code or scan a label."
+  action copy:
+    send copied = copyLabel(text=current)
+  action didCopy:
+    notice = (copied ?? false) ? "Label copied" : "Could not copy"
+
+  view:
+    column(
+      width="100%", height="100%", box-sizing="border-box", background-color="#F4F5ED", color="#17392D",
+      padding-top="env(safe-area-inset-top)", padding-bottom="env(safe-area-inset-bottom)",
+      padding-left=20, padding-right=20, gap=14
+    ):
+      row(height=76, align-items="center", justify-content="space-between"):
+        text("Stocktake", font-size=31, font-weight=800, letter-spacing=-1)
+        if !live:
+          if listing:
+            button("Done", press=back, style=[Key])
+          else:
+            button("All counts", press=list, style=[Key], testId="list")
+      if live:
+        camera-box(width="100%", height=300, scanned=scanned, unavailable=unavailable, presentationFailed=unavailable)
+        button("Stop scanning", press=stop, style=[Key], testId="stop")
+      else:
+        row(gap=8):
+          input(
+            type="text", value=code, input=typeCode, placeholder="Product code", aria-label="Product code",
+            testId="code", flex=1, min-width=0, height=52, border="1px solid #BBC9BA",
+            border-radius=14, padding-left=14, background-color="#FFFFFF", color="#17392D", font-size=17
+          )
+          button("Add", press=add, testId="add", style=[Key], background-color="#17392D", color="#FFFFFF", height=52)
+        button("Scan label", press=camera, testId="scan", style=[Key], height=54, background-color="#D0F567", font-size=18)
+      text(
+        (failed(entry) ? "Use 1–48 letters, digits, dots, underscores or dashes." : failed(allowed) ? "Camera unavailable" : failed(copied) ? "Could not copy" : notice),
+        color="#4F655E", font-size=14, testId="notice"
+      )
+      if !live:
+        if listing:
+          column(flex=1, min-height=0, overflow-y="auto", gap=10):
+            text("All counts", font-size=22, font-weight=700)
+            text((summary == "" ? "No items counted yet" : summary), white-space="pre-wrap", font-size=17, line-height="28px", testId="summary")
+            button("Back to scanner", press=back, style=[Key])
+        elif current != "":
+          column(background-color="#FFFFFF", border-radius=22, padding=16, gap=14):
+            row(align-items="center", gap=14):
+              item-label(code=current, width=118, height=118, aria-label="QR label")
+              column(flex=1, min-width=0, gap=10):
+                text(current, font-size=19, font-weight=700, testId="selected")
+                button("Copy code", press=copy, style=[Key], testId="copy")
+            row(gap=10, align-items="center", justify-content="space-between"):
+              button("−", press=less, style=[Key], aria-label="Subtract one", testId="less")
+              text(quantity, font-size=32, font-weight=800, testId="quantity")
+              button("+", press=more, style=[Key], aria-label="Add one", testId="more")
+        else:
+          column(flex=1, gap=14, justify-content="center", align-items="center"):
+            item-label(code="LIME-42", width=154, height=154, aria-label="Sample product QR label")
+            text("No label handy?", font-size=21, font-weight=700)
+            button("Try LIME-42", press=demo, testId="sample", style=[Key])
+        if total != "":
+          text(`Total units · ${total}`, font-size=16, font-weight=600, testId="total")

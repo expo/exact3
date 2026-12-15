@@ -184,11 +184,36 @@ fn source_files(
     target: Target,
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<Vec<String>, String> {
-    let dir = root.join(target.as_str());
-    if !dir.try_exists().map_err(|e| e.to_string())? {
+    let mut paths = provider_files(root, target, target.as_str(), consulted)?;
+    if matches!(target, Target::Ios | Target::Macos) {
+        paths.extend(provider_files(root, target, "apple", consulted)?);
+        let mut names = BTreeSet::new();
+        for source in &paths {
+            if !names.insert(Path::new(source).file_name()) {
+                return Err(format!(
+                    "duplicate Swift filename {source:?} in shared and platform sources"
+                ));
+            }
+        }
+        let modules = root.parent().ok_or("missing modules directory")?;
+        if !paths.is_empty() && modules.join("Package.resolved").exists() {
+            consulted.insert(child(modules, "Package.resolved")?);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn provider_files(
+    root: &Path,
+    target: Target,
+    folder: &str,
+    consulted: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<String>, String> {
+    if !root.join(folder).try_exists().map_err(|e| e.to_string())? {
         return Ok(vec![]);
     }
-    let dir = child(root, target.as_str())?;
+    let dir = child(root, folder)?;
     let mut paths = vec![];
     for entry in dir
         .read_dir()
@@ -205,7 +230,8 @@ fn source_files(
             Target::Linux | Target::Windows | Target::Tvos => false,
             _ => name.ends_with(".swift"),
         };
-        if (matches!(target, Target::Ios | Target::Macos)
+        if (folder != "apple"
+            && matches!(target, Target::Ios | Target::Macos)
             && matches!(
                 name.as_str(),
                 "SDK" | "Frameworks" | "Resources" | "Package.resolved"
@@ -228,18 +254,11 @@ fn source_files(
             if !child(&dir, &name)?.is_file() || name.contains(['\n', '\r', '\\']) {
                 return Err(format!("invalid provider source {name:?}"));
             }
-            paths.push(format!("{}/{name}", target.as_str()));
+            paths.push(format!("{folder}/{name}"));
         }
     }
-    paths.sort();
     if target == Target::Web && paths.len() > 1 {
         return Err(format!("{}: select one web entry file", dir.display()));
-    }
-    if matches!(target, Target::Ios | Target::Macos) && !paths.is_empty() {
-        let modules = root.parent().ok_or("missing modules directory")?;
-        if modules.join("Package.resolved").exists() {
-            consulted.insert(child(modules, "Package.resolved")?);
-        }
     }
     Ok(paths)
 }

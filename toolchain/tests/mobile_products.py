@@ -474,7 +474,16 @@ class Products(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 self.preview(root, meta, self.root)
             out = self.root / "new" / "publish"
+            with ZipFile(root / "base.zip") as z:
+                inputs = {n: z.read(n) for n in z.namelist() if n != "assets/launch.exls"}
+            with ZipFile(root / "base.zip", "w") as z:
+                for name, data in inputs.items():
+                    z.writestr(name, data)
             result = self.preview(root, meta, out)
+            with ZipFile(root / "base.zip", "a") as z:
+                z.writestr("assets/launch.exls", b"")
+            with self.assertRaisesRegex(ValueError, "empty"):
+                self.preview(root, meta, out)
             self.assertFalse(out.parent.exists())
             self.assertIn("native-symbols", result["checked"])
             self.assertIn("signing", result["pending"])
@@ -518,6 +527,8 @@ class Products(unittest.TestCase):
             with self.assertRaises(ValueError, msg=str(path)):
                 self.preview(root, meta)
             path.write_bytes(content)
+        (app / "launch.exls").unlink()
+        self.assertIn("archive-layout", self.preview(root, meta)["checked"])
         (archive / "Info.plist").write_bytes(plist({
             "ApplicationProperties": {"ApplicationPath": "Applications/Other.app"}}))
         with self.assertRaisesRegex(ValueError, "archive path"):

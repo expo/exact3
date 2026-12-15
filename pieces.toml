@@ -554,6 +554,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [3, "Resolve macOS host sources from the installed compiler core (LLP 1172.008.002 D5)."],
   [3, "Keep Swift provider source lines in device dSYMs (LLP 1265.000 D1)."],
   [632, "Ship the iOS development link kit, select provider inputs and bind updates to linked provider digests (LLP 1242 and 1172.008.003 D6)."],
   [23, "Admit local views alongside UIKit paint diagnostics and establish their bounds before window attachment (LLP 1172.008.003 D5)."],
@@ -1128,6 +1129,7 @@ grow = [
   [17, "Select the bytecode carrier for standalone Canvas products that bundle app calls (LLP 1266.000 D1)."],
   [4, "Keep Canvas haptic and snapshot entries distinct from the captured and image archives (LLP 1266.000 D1)."],
   [215, "Present opt-in UIKit document selection and exercise all-or-nothing imports and release linkage (LLP 1069.002)."],
+  [22, "Respect explicit iOS scene destinations across restoration. LLP 1212.003."],
   [120, "Decode bound outlines and metrics on existing layers, exercising Core Graphics and device object generation (LLP 1177.019)."],
 ]
 
@@ -2789,6 +2791,7 @@ seeded = "cargo test -p exact-module-registry --lib seeded_"
 interface = "modules/schema/src/lib.rs"
 ceiling = 40000
 grow = [
+  [20, "Share Swift providers and track shared files in both Apple receipts (LLP 1172.008.003 D3)."],
   [34, "Derive delivery capabilities from the linked provider receipt (LLP 1172.008.003 D6)."],
   [4126, "Add the Beta Slice 2 background, notifications, photos and webview packages beside Slice 1's: native hosts, Swift adapters, Web providers and Android manifest fragments."],
   [390, "Add LLP 1020/1210.000 Tier 2b artifact jail module and seeded tests in modules/packages/webview."],
@@ -2928,6 +2931,7 @@ seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
 grow = [
+  [22, "Resolve Rust tools only for a source build or world verification (LLP 1172.008.002 D5)."],
   [62, "Check callback routes against the plan before staging and during APK verification (LLP 1172.008.003 D4)."],
   [196, "Generate and verify the app's VIEW filters and matching route templates (LLP 1172.008.003 D4)."],
   [348, "Link namespaced AAR resources and check release DEX identity (LLP 1172.008.003 D3 and D6)."],

@@ -24,6 +24,9 @@ use std::{
 };
 
 pub fn root() -> PathBuf {
+    if let Some(installed) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") {
+        return installed.into();
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()

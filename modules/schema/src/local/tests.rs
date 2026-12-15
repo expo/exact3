@@ -413,3 +413,33 @@ fn callback_schemes_are_disjoint_from_app_navigation() {
         assert_eq!(linked, record("ret").unwrap());
     }
 }
+
+#[test]
+fn shared_swift_sources_bind_both_apple_receipts_and_neither_other_host() {
+    let app = App::new();
+    let id = "local/scanner";
+    let record = |target| release_for(&app.0, target, "shop", &[id]).unwrap();
+    app.file("modules/scanner/android/Scan.kt", "// Android");
+    app.file("modules/scanner/web/index.mjs", "export {}");
+    let android = record(Target::Android);
+    let web = record(Target::Web);
+    app.file("modules/scanner/apple/Code.swift", "// one");
+    let ios = record(Target::Ios);
+    let mac = record(Target::Macos);
+    let ios_schema = load(&app.0, id, Target::Ios).unwrap();
+    assert_eq!(
+        ios_schema.slices[0].adapter_sources(Target::Ios).unwrap(),
+        ["apple/Code.swift", "ios/Scanner.swift"]
+    );
+    app.file("modules/scanner/apple/Code.swift", "// two");
+    assert!(ios.check(&record(Target::Ios)).is_err());
+    assert!(mac.check(&record(Target::Macos)).is_err());
+    assert_eq!(android, record(Target::Android));
+    assert_eq!(web, record(Target::Web));
+    app.file(
+        "modules/scanner/apple/Scanner.swift",
+        "// duplicate basename",
+    );
+    assert!(load(&app.0, id, Target::Ios).is_err());
+    assert!(load(&app.0, id, Target::Macos).is_ok());
+}

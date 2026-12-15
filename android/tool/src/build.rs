@@ -256,10 +256,11 @@ pub(crate) fn compile_plan(workspace: &Path, sdk: &Sdk, source: &Path, plan: &Pa
 }
 
 pub(crate) fn cargo(workspace: &Path, sdk: &Sdk) -> Command {
-    let mut command = sdk.command(&sdk.cargo);
+    let rust = sdk.rust.as_ref().expect("a source build resolves Rust");
+    let mut command = sdk.command(&rust.cargo);
     command
         .current_dir(workspace)
-        .env("RUSTUP_TOOLCHAIN", &sdk.rust_channel);
+        .env("RUSTUP_TOOLCHAIN", &rust.channel);
     command
 }
 

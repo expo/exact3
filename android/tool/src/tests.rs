@@ -258,7 +258,7 @@ fn android_piece_ceilings_are_independent() {
         // Android native-view confined staging, entry codegen, and DEX/.dynsym verification grow android/tool (LLP 1024);
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
         ("android", 2895, false),
-        ("android/tool", 5570, false),
+        ("android/tool", 5592, false),
         ("android/hello", 85, true),
         ("android/shell", 5308, false),
     ] {
