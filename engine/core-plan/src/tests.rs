@@ -515,8 +515,6 @@ component App:
                 Some(Lower::Paint(_))
             ));
         } else {
-            assert!(expected.remove("style.control_size"));
-            assert!(lookup("style.control_size").is_none());
             assert!(expected.remove("style.field_sizing"));
             assert!(lookup("style.field_sizing").is_none());
             assert!(expected.remove("style.control_size"));

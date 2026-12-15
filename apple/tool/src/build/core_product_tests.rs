@@ -332,6 +332,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vectors",
         "exact_vector_images",
         "exact_canvas_images",
+        "exact_bound_path",
         "exact_file_input",
         "exact_date_input",
     ] {
@@ -346,7 +347,8 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         &["exact_host_appkit"],
     );
     assert!(
-        !mac.iter().any(|arg| arg.contains("exact_file_input")),
+        !mac.iter()
+            .any(|arg| arg.contains("exact_file_input") || arg.contains("exact_bound_path")),
         "{mac:?}"
     );
 }
