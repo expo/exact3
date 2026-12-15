@@ -398,6 +398,7 @@ grow = [
   [14, "Report unavailable build hosts as environment findings with the setup reason."],
   [1, "Report the rejected distribution profile on build and push."],
   [7, "Locate rejected Contract tools at their declared names."],
+  [10, "Report each build target’s mode or missing prerequisite in terminal setup from the same host matrix as JSON (LLP 1209.002 D1)."],
 ]
 
 [[piece]]

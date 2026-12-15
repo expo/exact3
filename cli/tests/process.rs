@@ -571,14 +571,16 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     let scratch = tempfile::tempdir().unwrap();
     let sdk = scratch.path().join("sdk");
     std::fs::create_dir(&sdk).unwrap();
-    let run = |args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+    let command = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
             .current_dir(scratch.path())
             .env("ANDROID_HOME", &sdk)
-            .args(args)
-            .arg("--json")
-            .output()
-            .unwrap();
+            .args(args);
+        command
+    };
+    let run = |args: &[&str]| {
+        let output = command(args).arg("--json").output().unwrap();
         (
             output.status.code().unwrap(),
             serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
@@ -587,6 +589,23 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     let (status, setup) = run(&["setup", "--check"]);
     assert_eq!(status, 0);
     assert_eq!(setup["result"]["targets"]["android"]["ready"], false);
+    let terminal = || {
+        let output = command(&["setup", "--check"]).output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let missing = terminal();
+    for (name, status) in setup["result"]["targets"].as_object().unwrap() {
+        let detail = if let Some(remedy) = status["remedy"].as_str() {
+            format!("{name} unavailable — {remedy}")
+        } else {
+            format!("{name} ready ({})", status["mode"].as_str().unwrap())
+        };
+        assert!(
+            missing.lines().any(|line| line.trim() == detail),
+            "{detail} missing from {missing}"
+        );
+    }
     let (status, build) = run(&["build", "android", "--release"]);
     assert_eq!(status, 3);
     assert_eq!(build["findings"][0]["actual"], "setup.missing-android-sdk");
@@ -602,6 +621,9 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         run(&["setup", "--check"]).1["result"]["targets"]["android"]["ready"],
         true
     );
+    assert!(terminal()
+        .lines()
+        .any(|line| line.trim() == "android ready (local-android-sdk)"));
     let (status, build) = run(&["build", "android", "--plan"]);
     assert_eq!(status, 0);
     assert_eq!(build["result"]["build_mode"], "local-android-sdk");

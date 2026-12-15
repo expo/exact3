@@ -58,23 +58,33 @@ fn host_unavailable(refusal: exact_toolchain_api::Refusal) -> Outcome {
 pub fn setup(request: &Request) -> Outcome {
     let host = current_target();
     let env = detect_host_env(None);
-    let probe = |platform: ReleasePlatform| match plan_host_target(host, platform, env) {
-        Ok(mode) => json!({ "ready": true, "mode": mode, "remedy": null }),
-        Err(refusal) => json!({ "ready": false, "mode": null, "remedy": refusal.reason }),
-    };
-    let check_only = request.flag("check");
-    Outcome::new(
-        json!({
-            "host": host.tag(),
-            "check_only": check_only,
-            "targets": {
-                "web": probe(ReleasePlatform::Web),
-                "ios": probe(ReleasePlatform::Ios),
-                "macos": probe(ReleasePlatform::Macos),
-                "android": probe(ReleasePlatform::Android),
+    let mut targets = serde_json::Map::new();
+    let mut lines = vec![format!("setup ({})", host.tag())];
+    for (name, platform) in [
+        ("web", ReleasePlatform::Web),
+        ("ios", ReleasePlatform::Ios),
+        ("macos", ReleasePlatform::Macos),
+        ("android", ReleasePlatform::Android),
+    ] {
+        let row = match plan_host_target(host, platform, env) {
+            Ok(mode) => {
+                let mode = json!(mode);
+                let tag = mode
+                    .as_str()
+                    .expect("host build modes serialize as strings");
+                lines.push(format!("  {name} ready ({tag})"));
+                json!({ "ready": true, "mode": mode, "remedy": null })
             }
-        }),
-        format!("setup ({}): web ready", host.tag()),
+            Err(refusal) => {
+                lines.push(format!("  {name} unavailable — {}", refusal.reason));
+                json!({ "ready": false, "mode": null, "remedy": refusal.reason })
+            }
+        };
+        targets.insert(name.to_owned(), row);
+    }
+    Outcome::new(
+        json!({ "host": host.tag(), "check_only": request.flag("check"), "targets": targets }),
+        lines.join("\n"),
     )
 }
 
