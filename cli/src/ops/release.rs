@@ -466,6 +466,11 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
     )
 }
 
+fn profile_refusal(raw: &str, refusal: exact_toolchain_api::Refusal) -> Outcome {
+    let finding = Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, refusal.reason).actual(raw);
+    Outcome::refused(vec![finding])
+}
+
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
     let host_str = request.host.as_deref().unwrap_or("web");
@@ -485,9 +490,7 @@ pub fn build(request: &Request) -> Outcome {
     let profile_raw = request.string("profile").unwrap_or("direct");
     let profile = match DistributionProfile::parse(profile_raw) {
         Ok(p) => p,
-        Err(e) => {
-            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
-        }
+        Err(refusal) => return profile_refusal(profile_raw, refusal),
     };
     let release = request.flag("release");
     let dmg = request.flag("dmg");
@@ -804,9 +807,7 @@ pub fn push(request: &Request) -> Outcome {
     let profile_raw = request.string("profile").unwrap_or("app-store");
     let profile = match DistributionProfile::parse(profile_raw) {
         Ok(p) => p,
-        Err(e) => {
-            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
-        }
+        Err(refusal) => return profile_refusal(profile_raw, refusal),
     };
     let mut verdict = "admitted-no-evolution-check";
     if let (Some(rec_path), Some(cand_path)) = (request.path("recovery"), request.path("candidate"))

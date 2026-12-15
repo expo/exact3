@@ -396,6 +396,7 @@ grow = [
   [13, "Locate clipboard grant failures at the native action entries that require the writer."],
   [21, "Locate unsupported translation calls and locale catalogs in host admission findings."],
   [14, "Report unavailable build hosts as environment findings with the setup reason."],
+  [1, "Report the rejected distribution profile on build and push."],
 ]
 
 [[piece]]

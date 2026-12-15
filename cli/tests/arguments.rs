@@ -66,6 +66,21 @@ fn an_integer_outside_its_range_is_refused_by_name() {
 }
 
 #[test]
+fn release_verbs_report_an_unknown_profile_as_usage() {
+    for args in [
+        &["build", "android", "--profile", "Preview", "--json"][..],
+        &["push", "--profile", "Preview", "--json"],
+    ] {
+        let envelope = exact(args);
+        assert_eq!(envelope["verdict"], "usage", "{envelope}");
+        let finding = &envelope["findings"][0];
+        assert_eq!(finding["id"], "cli.argument-malformed");
+        assert_eq!(finding["actual"], "Preview");
+        assert!(finding["message"].as_str().unwrap().contains("app-store"));
+    }
+}
+
+#[test]
 #[cfg(unix)]
 fn exact_holds_the_session_mode() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
