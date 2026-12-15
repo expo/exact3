@@ -1,19 +1,10 @@
 #![cfg(target_os = "macos")]
 
-//! Compiled iOS Simulator + iPhone Duo (`iOS 27.1`) verification for LLP 1245.000 S1:
-//! compiles the real production `apple/swift/FoldHost.swift` + `apple/swift/Viewport.swift`
-//! against `apple/include/Session.h` and the selected `iphonesimulator` SDK, and
-//! runs them on a real iOS Simulator (preferring iPhone Duo `iOS 27.1` when available, else
-//! the newest available/booted iOS 26+/27+ simulator) via `xcrun simctl spawn` with paired
-//! W1 negative controls:
-//! 1. Layout region sampling: verifies `ExactLayoutRegions` is populated (`present == true`) on
-//!    iOS 26+/27+ via `UIView.LayoutRegion`, and fallback handling when `present == false`.
-//! 2. Fold segment division math: continuous 1×1, vertical Duo fold 2×1 with fractional `455.5`
-//!    segments, zero-width separating crease, and horizontal tabletop fold 1×2.
-//! 3. `Viewport.swift` + `FoldHost.swift` `sendViewportSample` hook end-to-end (including
-//!    fixed-size fold refresh via `foldSampleNeedsReport` and default no-op fallback).
-//! 4. Paired W1 negative controls: forgetting `out.present = true` and dropping horizontal
-//!    division handling MUST fail closed.
+//! LLP 1245.000 S1 and S3 on the iOS simulator, preferring Duo.
+//! Compile the fold, controller and scroll hosts with navigation chrome.
+//! Check segment and region changes at fixed size, controller-local insets,
+//! route moves, keyboard overlap and native scroll adjustment. Negative
+//! controls remove region presence, horizontal folds or local sampling.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -326,7 +317,13 @@ ExactViewportSample probe_last_sample(void);
         "-import-objc-header".to_owned(),
         probe_h.to_str().unwrap().to_owned(),
     ];
-    for def in ["VIEWPORT", "REFERENCE", "NAVIGATION", "SCROLL"] {
+    for def in [
+        "VIEWPORT",
+        "REFERENCE",
+        "NAVIGATION",
+        "SCROLL",
+        "NAV_CHROME",
+    ] {
         args.push("-D".to_owned());
         args.push(def.to_owned());
     }
@@ -1341,6 +1338,7 @@ struct FoldHostProbeMain {
       && port.contentOffset.y == 900, "guarded pop changed the outgoing list before detachment")
     check(view.scrollInsets.applied.isEmpty && view.scrollInsets.routes.isEmpty,
       "outgoing list left a contribution on a reusable id")
+    movingScrollGroup()
     headerSearchOrigin()
     movingTitle()
     FoldHost.detach(from: view)

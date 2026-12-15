@@ -23,12 +23,17 @@ extension FoldHostProbeMain {
     page.navigationItem.searchController = search
     host.controllers[42] = page
     host.snapshot?.header.revision = 9
-    host.scrollInsets.locate(11, route: 7)
+    let pane = SceneContent(frame: host.bounds)
+    pane.tag = 7
+    page.view = pane
+    host.addSubview(pane)
     let list = UIScrollView(frame: host.bounds)
     list.contentInsetAdjustmentBehavior = .never
     list.contentSize = CGSize(width: 390, height: 2108)
     host.views[11] = list
-    host.addSubview(list)
+    pane.addSubview(list)
+    host.locateScrollInset(11, under: pane)
+    host.applyScrollInsets(cover: true, barChanges: [])
 
     func apply(_ height: Float) {
       host.terms.keyboard.bottom = height
@@ -66,6 +71,14 @@ extension FoldHostProbeMain {
     check(list.contentOffset.y == 1629, "search restored a stale list extent")
     list.contentSize.height += 48
     focusAtEnd()
+    host.addSubview(list)
+    apply(0)
+    pane.addSubview(list)
+    apply(347)
+    check(
+      list.contentOffset.y == 1677 && search.events.origin == nil,
+      "search restored a position saved before the list left its route")
+    focusAtEnd()
     host.entryByNode[7]?.visit = 43
     apply(347)
     check(list.contentOffset.y == 1677, "search reused a retired visit")
@@ -83,7 +96,7 @@ extension FoldHostProbeMain {
     }
     atEnd()
     check(list.contentOffset.y == 1650, "search changed an overlapping list on another route")
-    host.scrollInsets.locate(11, route: nil)
+    host.addSubview(list)
     atEnd()
     check(list.contentOffset.y == 1330, "overlaid search shifted the reader to the keyboard")
     check(list.contentInset.bottom == 386, "overlaid search lost the final row")
@@ -119,10 +132,13 @@ extension FoldHostProbeMain {
     check(list.contentOffset.y == 1650, "find restored a resigned field")
     field.reportsFocus = true
     clampAtFocus()
-    host.scrollInsets.locate(11, route: 8)
+    let other = SceneContent(frame: host.bounds)
+    other.tag = 8
+    host.addSubview(other)
+    other.addSubview(list)
     apply(320)
     check(list.contentOffset.y == 1650, "find restored a moved list")
-    host.scrollInsets.locate(11, route: nil)
+    host.addSubview(list)
     clampAtFocus()
     host.views[19] = FindField()
     apply(320)

@@ -138,3 +138,151 @@ extension FoldHostProbeMain {
       "the reported right edge disturbed the leading origin: \(strip.horizontalMoves)")
   }
 }
+
+private final class MovingList: UIScrollView {
+  var policyWrites = 0
+  var originChanges = 0
+  override var contentInsetAdjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior {
+    didSet { policyWrites += 1 }
+  }
+  override var contentOffset: CGPoint {
+    didSet { if oldValue != contentOffset { originChanges += 1 } }
+  }
+}
+
+extension SessionView {
+  func chrome(_ route: UInt32) -> (bar: UInt8, mode: UInt8, scroll: UInt32)? {
+    switch route {
+    case 71: return (1, 2, 11)
+    case 73: return (1, 0, 11)
+    default: return nil
+    }
+  }
+}
+
+extension FoldHostProbeMain {
+  static func movingScrollGroup() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    host.snapshot?.header.revision = 9
+    host.terms.overlap.top = 64
+    let clear = SceneContent(frame: host.bounds)
+    let plain = SceneContent(frame: host.bounds)
+    clear.tag = 71
+    plain.tag = 72
+    let opaque = SceneContent(frame: host.bounds)
+    opaque.tag = 73
+    host.addSubview(opaque)
+    host.addSubview(clear)
+    host.addSubview(plain)
+    let group = UIView(frame: clear.bounds)
+    let list = MovingList(frame: group.bounds)
+    list.contentSize = CGSize(width: 390, height: 1800)
+    group.addSubview(list)
+    clear.addSubview(group)
+    host.views[11] = list
+    host.locateScrollInset(11, under: group)
+    var distance: CGFloat = 0
+    func inspect(_ owner: SceneContent?, _ label: String) {
+      let overlay = owner === clear
+      let route = owner.map { UInt32($0.tag) }
+      print(
+        "group route", label, host.scrollInsets.routes[11] as Any,
+        list.contentInsetAdjustmentBehavior.rawValue, list.adjustedContentInset.top,
+        list.contentOffset.y)
+      check(
+        list.contentOffset.y + list.adjustedContentInset.top == distance,
+        label + " moved the reader relative to the leading edge")
+      check(list.adjustedContentInset.top == (overlay ? 0 : 64), label + " used the wrong bar")
+      check(
+        list.contentInsetAdjustmentBehavior == (overlay || owner === opaque ? .automatic : .never),
+        label + " kept the wrong adjustment policy")
+      check(
+        host.scrollInsets.routes[11] == .some(route)
+          && host.scrollInsets.scrolls[route] == [11]
+          && host.scrollInsets.scrolls.count == 1, label + " retained the old route")
+    }
+    host.applyScrollInsets(cover: true, barChanges: [])
+    inspect(clear, "initial")
+    distance = 135
+    list.contentOffset.y = distance
+    group.removeFromSuperview()
+    host.applyScrollInsets(cover: true, barChanges: [])
+    inspect(clear, "detached group")
+    plain.addSubview(group)
+    host.applyReportedInsets(within: plain)
+    inspect(plain, "local move")
+    check(host.scrollInsets.mounted[11] == nil, "scoped report left a pending move")
+    clear.addSubview(group)
+    host.applyScrollInsets(cover: true, barChanges: [])
+    inspect(clear, "window move")
+    distance = 30
+    list.contentOffset.y = distance
+    host.addSubview(group)
+    host.applyScrollInsets(cover: true, barChanges: [])
+    inspect(nil, "document")
+    clear.addSubview(group)
+    host.applyReportedInsets(within: clear)
+    inspect(clear, "back from document")
+    let writes = list.policyWrites
+    opaque.addSubview(group)
+    list.originChanges = 0
+    host.applyReportedInsets(within: opaque)
+    inspect(opaque, "same policy")
+    check(list.policyWrites == writes && list.originChanges == 1, "redundant adjustment on move")
+    clear.addSubview(group)
+    host.applyReportedInsets(within: clear)
+    inspect(clear, "same policy return")
+    distance = 0
+    list.contentOffset.y = 0
+    plain.addSubview(group)
+    host.applyReportedInsets(within: plain)
+    inspect(plain, "top edge")
+    list.originChanges = 0
+    host.applyReportedInsets(within: plain)
+    inspect(plain, "repeat")
+    check(list.originChanges == 0 && list.policyWrites == writes + 1, "repeated adjustment")
+
+    let window = UIWindow(frame: host.bounds)
+    let root = UIViewController()
+    root.view = host
+    window.rootViewController = root
+    root.additionalSafeAreaInsets.top = 32
+    window.isHidden = false
+    window.layoutIfNeeded()
+    distance = 30
+    list.contentOffset.y = distance - list.adjustedContentInset.top
+    for pane in [clear, plain, clear, plain] {
+      pane.addSubview(group)
+      window.layoutIfNeeded()
+      host.applyReportedInsets(within: pane)
+      window.layoutIfNeeded()
+      inspect(pane, "windowed move")
+      check(list.safeAreaInsets.top >= 32, "missing native safe area")
+      if pane === clear {
+        check(
+          list.adjustedContentInset.top - list.contentInset.top == list.safeAreaInsets.top,
+          "transparent bar lost UIKit adjustment")
+      }
+    }
+    window.isHidden = true
+
+    // A scoped report may arrive before either list gets its first policy.
+    host.retireScrollInset(11, list, keepingDisplay: false)
+    clear.addSubview(group)
+    list.contentInsetAdjustmentBehavior = .automatic
+    host.locateScrollInset(11, under: group)
+    let neighbor = UIScrollView(frame: clear.bounds)
+    clear.addSubview(neighbor)
+    host.views[12] = neighbor
+    host.locateScrollInset(12, under: clear)
+    plain.addSubview(group)
+    host.queries.removeAll()
+    host.applyReportedInsets(within: plain)
+    check(
+      list.contentInsetAdjustmentBehavior == .never && host.scrollInsets.mounted[11] == nil,
+      "moved list missed its first adjustment")
+    check(
+      host.queries == [11] && host.scrollInsets.mounted[12] == true,
+      "scoped move consumed a neighboring mount")
+  }
+}

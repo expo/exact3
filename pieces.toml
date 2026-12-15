@@ -1096,6 +1096,7 @@ grow = [
   [10, "Fit detached native views to the scene before UIKit window attachment. LLP 1172.001 E5."],
   [18, "Keep the shared UIKit split stable until compact layout settles. LLP 1263.001 D1 and LLP 1212.003 D2."],
   [1, "Encode the resolved Mac field selection in the ordered host command stream. LLP 1258.001 D3."],
+  [21, "Keep scroll insets and origin with the live controller as a group moves. LLP 1245.000 S3."],
   [30, "Compile authored iOS call providers and stage their bytecode with the delivery digest."],
 ]
 

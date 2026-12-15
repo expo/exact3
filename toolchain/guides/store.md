@@ -41,7 +41,29 @@ In [the CI example](ci-release.yml), bind `IOS_STORE_INPUT` and
 `CERT_SHA256` to the approved certificate digest. For example,
 `IOS_STORE_CERT_SHA256` identifies the distribution certificate.
 Run the export steps only in protected jobs with the matching tools and
-signing environment described below. The earlier plan steps require no keys.
+signing environment described below. The plan step checks both inputs
+before either export. It needs no signing keys. For a worker that signs
+its inputs, set `EXACT_WORKER_PUBLIC_KEY` to the trusted key and supply
+`IOS_WORKER_SIGNATURE` and `ANDROID_WORKER_SIGNATURE` separately.
+Each platform uses the same signature in planning and export.
+
+## Check an approved input
+
+Run the same export command with `--plan` first. It reads the input,
+checks its approval and matches the app, source and plan digest. With
+`--out` it also rejects an occupied path or one inside the app or worker
+directory. It creates no output. A plan without `--store-input` only
+describes the build route.
+
+In JSON, `result.store.checked` names the checks that passed.
+`result.store.pending` names work that still requires the publisher or
+the store. Android checks the base module, 16 KiB alignment and matching
+native symbols. The linked manifest and bundle validation wait for export.
+iOS checks the archive path, bundle metadata, plan, launch data, icon,
+privacy manifest and presence of the executable, signing files and dSYM.
+The Mac publisher verifies the device platform, UUIDs, profile and signer.
+Both exports check the approved files again before signing. A successful
+plan leaves `signed` and `store_qualified` false.
 
 ## Export for Play
 
@@ -55,13 +77,12 @@ and `EXACT_STORE_PASSWORD` through your release environment. Set
 digest without separators. Keep private material outside the checkout.
 
 In the matching app directory set `approval` to the independently recorded
-digest and run the following commands. The plan checks source and inputs
-without probing the signing environment. Supply `--version` and
+digest and run the following commands. Supply `--version` and
 `--build-number` to require an exact match.
 
 ```sh
 exact build android --release --profile play --store-input /tmp/shop-module \
-  --expect "$approval" --plan --json
+  --expect "$approval" --version 1.0.1 --build-number 1 --out /tmp/shop-play --plan --json
 exact build android --release --profile play --store-input /tmp/shop-module \
   --expect "$approval" --version 1.0.1 --build-number 1 --out /tmp/shop-play --json
 ```
@@ -102,6 +123,8 @@ python3 -B toolchain/mobile_worker.py ios-archive "$app" \
   --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
   --version 1.0.1 --build-number 1 --out /tmp/device-input
 cd "$app"
+exact build ios --release --profile app-store --store-input /tmp/device-input \
+  --expect "$approval" --out /tmp/ios-store --plan --json
 exact build ios --release --profile app-store --store-input /tmp/device-input \
   --expect "$approval" --out /tmp/ios-store --json
 ```

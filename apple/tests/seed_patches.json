@@ -2389,8 +2389,8 @@
         "viewport-loses-scroll-origin"
       ],
       "infrastructure": false,
-      "find": "      let returning = !created && policy == .automatic\n",
-      "replace": "      let returning = !created && policy == .automatic && !seeded(\"viewport-loses-scroll-origin\")\n"
+      "find": "      let rebase = moved || (write && !created && policy == .automatic)\n",
+      "replace": "      let rebase = (moved || (write && !created && policy == .automatic)) && !seeded(\"viewport-loses-scroll-origin\")\n"
     },
     {
       "file": "Viewport.swift",

@@ -112,7 +112,8 @@ def verify(root, approval):
     data = (root / "input.json").read_bytes()
     check(digest(data) == approval, "worker manifest changed")
     record = json.loads(data)
-    check(record["schema"] == 1 and record["files"] == files, "worker contents changed")
+    check(type(record["schema"]) is int and record["schema"] == 1 and record["files"] == files,
+          "worker contents changed")
     return record
 
 
@@ -130,10 +131,14 @@ def members(path):
     return names
 
 
-@contextmanager
-def publish(out):
+def fresh_output(out):
     if out.exists() or out.is_symlink():
         raise FileExistsError(f"choose a new output directory ({out})")
+
+
+@contextmanager
+def publish(out):
+    fresh_output(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "ready"
@@ -199,12 +204,19 @@ def android_manifest(xml, meta):
           "unexpected release manifest")
 
 
+def android_product(root, meta):
+    files = set(meta["files"])
+    check({"base.zip", SYMBOL} <= files, "expected base.zip and arm64 symbols")
+    check(files <= {"base.zip", SYMBOL, "symbols/mapping.txt"}, "extra worker files")
+    check("-" not in meta["id"], "invalid Android application ID")
+    check(android_input(root) == (meta["native"], meta["plan"]), "worker plan or native mismatch")
+
+
 def sign_android(root, meta, work, out):
+    android_product(root, meta)
     tool = Path(require("EXACT_BUNDLETOOL"))
     check(sha(tool) == BUNDLETOOL, "expected bundletool-all-1.18.3.jar")
     bundletool = ["java", "-jar", tool]
-    check(set(meta["files"]) <= {"base.zip", SYMBOL, "symbols/mapping.txt"}, "extra worker files")
-    check(android_input(root) == (meta["native"], meta["plan"]), "worker plan or native mismatch")
     config = work / "config.json"
     config.write_bytes(encode({
         "optimizations": {"uncompressNativeLibraries": {
@@ -273,7 +285,11 @@ def distribution(app, meta):
         run("openssl", "x509", "-inform", "der", "-in", leaf, "-checkend", "0", "-noout")
 
 
-def apple_product(app, meta, signed):
+def nonempty(path):
+    check(path.is_file() and path.stat().st_size > 0, f"missing or empty {path.name}")
+
+
+def apple_files(app, meta, signed):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     check(info["CFBundleIdentifier"] == meta["id"] and info["CFBundleVersion"] == meta["build"]
           and info["CFBundleShortVersionString"] == meta["version"] and info["CFBundlePackageType"] == "APPL",
@@ -281,20 +297,33 @@ def apple_product(app, meta, signed):
     executable = info["CFBundleExecutable"]
     check(executable and executable == Path(executable).name, "invalid bundle executable")
     binary = app / executable
-    platforms = re.findall(r"^\s*platform (\S+)", run("xcrun", "vtool", "-show-build", binary), re.M)
-    check(platforms == ["IOS"], "requires an iOS device executable")
     plan = app / "hello.plan"
-    check(plan.stat().st_size > 0 and (app / "launch.exls").stat().st_size > 0, "missing plan or launch data")
+    for path in (binary, plan, app / "launch.exls"):
+        nonempty(path)
     if signed:
-        check(info.get("CFBundleIcons") and (app / "Assets.car").is_file(), "missing application icon")
+        check(info.get("CFBundleIcons"), "missing application icon")
+        for path in ("Assets.car", "embedded.mobileprovision", "_CodeSignature/CodeResources"):
+            nonempty(app / path)
         check(isinstance(plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes()), dict),
               "missing privacy manifest")
+    return binary, sha(plan)
+
+
+def apple_native(app, binary, meta, signed):
+    platforms = re.findall(r"^\s*platform (\S+)", run("xcrun", "vtool", "-show-build", binary), re.M)
+    check(platforms == ["IOS"], "requires an iOS device executable")
+    if signed:
         distribution(app, meta)
     else:
         check(not (app / "_CodeSignature").exists() and not (app / "embedded.mobileprovision").exists()
               and "LC_CODE_SIGNATURE" not in run("xcrun", "otool", "-l", binary),
               "expected an unsigned device payload")
-    return uuid(binary), sha(plan)
+    return uuid(binary)
+
+
+def apple_product(app, meta, signed):
+    binary, plan = apple_files(app, meta, signed)
+    return apple_native(app, binary, meta, signed), plan
 
 
 def only(folder, pattern):
@@ -303,10 +332,21 @@ def only(folder, pattern):
     return matches[0]
 
 
-def apple_archive(archive, meta):
+def archive_files(archive, meta):
     app = only(archive / "Products/Applications", "*.app")
-    native, plan = apple_product(app, meta, True)
-    check(uuid(only(archive / "dSYMs", "*.app.dSYM")) == native, "dSYM UUID mismatch")
+    info = plistlib.loads((archive / "Info.plist").read_bytes())
+    check(info["ApplicationProperties"]["ApplicationPath"] == f"Applications/{app.name}",
+          "archive path does not identify the application")
+    symbols = only(archive / "dSYMs", "*.app.dSYM")
+    binary, plan = apple_files(app, meta, signed=True)
+    nonempty(symbols / "Contents/Resources/DWARF" / binary.name)
+    return app, binary, symbols, plan
+
+
+def apple_archive(archive, meta):
+    app, binary, symbols, plan = archive_files(archive, meta)
+    native = apple_native(app, binary, meta, signed=True)
+    check(uuid(symbols) == native, "dSYM UUID mismatch")
     return native, plan
 
 
@@ -349,6 +389,16 @@ def approve(app, root, approval, platform, version, build):
     version_check(meta["version"], meta["build"])
     check((not version or version == meta["version"]) and (not build or build == meta["build"]),
           "version or build number differs from worker")
+    fields = {"schema", "files", "id", "name", "version", "build", "source", "platform",
+              "product", "rehearsal", "compiler", "native", "plan"}
+    check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
+          and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
+    check(meta["rehearsal"] or not meta["id"].startswith("com.example."),
+          "example IDs require a rehearsal")
+    if platform == "ios":
+        check(all(name.startswith("App.xcarchive/") for name in meta["files"]), "extra worker files")
+        check(re.fullmatch(r"[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", meta["native"]),
+              "invalid archive UUID")
     origin = "local-unattested"
     if os.getenv("EXACT_WORKER_PUBLIC_KEY") or os.getenv("EXACT_WORKER_SIGNATURE"):
         run("openssl", "dgst", "-sha256", "-verify", require("EXACT_WORKER_PUBLIC_KEY"),
@@ -357,14 +407,32 @@ def approve(app, root, approval, platform, version, build):
     return {**meta, "origin": origin, "input": approval}
 
 
+def inspect_input(root, meta):
+    checked = ["inventory", "source", "app-identity", "plan-digest"]
+    pending = ["signing", "store-acceptance"]
+    if meta["platform"] == "android":
+        android_product(root, meta)
+        checked.extend(["base-module", "arm64-alignment", "native-symbols"])
+        pending.extend(["linked-manifest", "bundle-validation"])
+    else:
+        _, _, _, plan = archive_files(root / "App.xcarchive", meta)
+        check(plan == meta["plan"], "archive plan mismatch")
+        checked.extend(["archive-layout", "bundle-metadata", "symbol-files"])
+        pending.extend(["device-platform", "native-uuid", "distribution-profile"])
+    result = {k: v for k, v in meta.items() if k != "files"}
+    return dict(result, checked=checked, pending=pending, store_qualified=False)
+
+
 def main(platform, directory, approval, output, version, build, mode):
     app, root, out = Path.cwd(), Path(directory), Path(output)
     check(platform in ("android", "ios") and mode in ("plan", "export"), "invalid publisher mode")
     meta = approve(app, root, approval, platform, version, build)
+    if output or mode == "export":
+        check(not any(out.resolve().is_relative_to(p.resolve()) for p in (app, root)),
+              "choose a fresh output outside the app and worker input")
+        fresh_output(out)
     if mode == "plan":
-        return {k: v for k, v in meta.items() if k != "files"}
-    check(not any(out.resolve().is_relative_to(p.resolve()) for p in (app, root)),
-          "choose a fresh output outside the app and worker input")
+        return inspect_input(root, meta)
     with publish(out) as dest, tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         snapshot = work / "input"

@@ -8,14 +8,22 @@ steps:
       exact verify --json
   - name: Build Web
     run: exact build web --release --profile direct --json
-  - name: Inspect mobile packaging
+  - name: Inspect both approved inputs before signing
     run: |
-      exact build ios --release --profile app-store --plan --json
-      exact build android --release --profile play --plan --json
+      set -eu
+      EXACT_WORKER_SIGNATURE="${IOS_WORKER_SIGNATURE:-${EXACT_WORKER_SIGNATURE:-}}" \
+      exact build ios --release --profile app-store --plan \
+        --store-input "${IOS_STORE_INPUT:?}" --expect "${IOS_STORE_APPROVAL:?}" \
+        --out "${IOS_STORE_OUT:?}" --json
+      EXACT_WORKER_SIGNATURE="${ANDROID_WORKER_SIGNATURE:-${EXACT_WORKER_SIGNATURE:-}}" \
+      exact build android --release --profile play --plan \
+        --store-input "${ANDROID_STORE_INPUT:?}" --expect "${ANDROID_STORE_APPROVAL:?}" \
+        --out "${ANDROID_STORE_OUT:?}" --json
   - name: Export approved app-store package
     run: |
       set -eu
       export EXACT_STORE_CERT_SHA256="${IOS_STORE_CERT_SHA256:?}"
+      EXACT_WORKER_SIGNATURE="${IOS_WORKER_SIGNATURE:-${EXACT_WORKER_SIGNATURE:-}}" \
       exact build ios --release --profile app-store \
         --store-input "${IOS_STORE_INPUT:?}" --expect "${IOS_STORE_APPROVAL:?}" \
         --out "${IOS_STORE_OUT:?}" --json
@@ -23,6 +31,7 @@ steps:
     run: |
       set -eu
       export EXACT_STORE_CERT_SHA256="${ANDROID_STORE_CERT_SHA256:?}"
+      EXACT_WORKER_SIGNATURE="${ANDROID_WORKER_SIGNATURE:-${EXACT_WORKER_SIGNATURE:-}}" \
       exact build android --release --profile play \
         --store-input "${ANDROID_STORE_INPUT:?}" --expect "${ANDROID_STORE_APPROVAL:?}" \
         --out "${ANDROID_STORE_OUT:?}" --json

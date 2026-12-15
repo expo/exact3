@@ -1,6 +1,7 @@
 """Worker and publisher invariants. Run with python3 toolchain/tests/mobile_products.py."""
 import hashlib
 import json
+import shlex
 from pathlib import Path
 import sys
 import tarfile
@@ -267,6 +268,114 @@ class Products(unittest.TestCase):
                          ("<application ", '<application android:usesCleartextTraffic="true" ')]:
             with self.assertRaises(ValueError):
                 release.android_manifest(xml.replace(old, bad), meta)
+
+    def test_ci_plans_the_exact_inputs_it_exports(self):
+        guide = Path(__file__).resolve().parents[1] / "guides/ci-release.yml"
+        lines = guide.read_text().replace("\\\n", " ").splitlines()
+        commands = [shlex.split(line) for line in lines if "--store-input" in line]
+        self.assertEqual(len(commands), 4)
+        for plan, export in zip(commands[:2], commands[2:]):
+            plan.remove("--plan")
+            self.assertEqual(plan, export)
+            platform = plan[plan.index("build") + 1].upper()
+            self.assertIn(platform + "_WORKER_SIGNATURE", plan[0])
+            for option, suffix in (("--store-input", "INPUT"), ("--expect", "APPROVAL"),
+                                   ("--out", "OUT")):
+                self.assertEqual(plan[plan.index(option) + 1],
+                                 "${" + platform + "_STORE_" + suffix + ":?}")
+
+    def prepared(self, platform):
+        root = self.root / platform
+        root.mkdir()
+        meta = dict(id="dev.exact.shop", name="Shop", platform=platform, version="1.0",
+                    build="1", rehearsal=False, source=self.source, compiler="a" * 40,
+                    plan=release.digest(b"plan"), product="android" if platform == "android"
+                    else "ios-archive", native="b" * 40 if platform == "android"
+                    else "12345678-1234-1234-1234-123456789ABC")
+        return root, meta
+
+    def preview(self, root, meta, out=""):
+        (root / "input.json").unlink(missing_ok=True)
+        approval = release.seal(root, meta)
+        with patch.object(Path, "cwd", return_value=self.app), \
+             patch.dict(release.os.environ, {}, clear=True), \
+             patch.object(release, "run", side_effect=AssertionError("unexpected SDK or signer")):
+            return release.main(meta["platform"], root, approval, out, "", "", "plan")
+
+    def test_plan_refuses_approved_but_unusable_android_modules(self):
+        root, meta = self.prepared("android")
+        with self.assertRaisesRegex(ValueError, "base.zip"):
+            self.preview(root, meta)
+        with ZipFile(root / "base.zip", "w") as z:
+            z.writestr("assets/app.plan", b"plan")
+        symbols = root / release.SYMBOL
+        symbols.parent.mkdir(parents=True)
+        symbols.write_bytes(b"symbols")
+        with self.assertRaisesRegex(ValueError, "base module"):
+            self.preview(root, meta)
+        with ZipFile(root / "base.zip", "a") as z:
+            for name in ("manifest/AndroidManifest.xml", "resources.pb", "assets/launch.exls",
+                         "dex/classes.dex", release.LIB):
+                z.writestr(name, b"file")
+        with self.assertRaisesRegex(ValueError, "arm64"):
+            self.preview(root, meta)
+        with patch.object(release, "elf", return_value=(meta["native"], "code")):
+            for change in (dict(native="c" * 40), dict(plan="d" * 64)):
+                with self.assertRaisesRegex(ValueError, "plan or native"):
+                    self.preview(root, dict(meta, **change))
+            with self.assertRaisesRegex(ValueError, "output"):
+                self.preview(root, meta, self.app / "nested")
+            with self.assertRaises(FileExistsError):
+                self.preview(root, meta, self.root)
+            out = self.root / "new" / "publish"
+            result = self.preview(root, meta, out)
+            self.assertFalse(out.parent.exists())
+            self.assertIn("native-symbols", result["checked"])
+            self.assertIn("signing", result["pending"])
+            self.assertFalse(result["store_qualified"])
+            self.assertNotIn("files", result)
+
+    def test_plan_checks_apple_archive_before_requesting_signing_tools(self):
+        root, meta = self.prepared("ios")
+        archive = root / "App.xcarchive"
+        app = archive / "Products/Applications/Shop.app"
+        app.mkdir(parents=True)
+        plist = release.plistlib.dumps
+        (archive / "Info.plist").write_bytes(plist({
+            "ApplicationProperties": {"ApplicationPath": "Applications/Shop.app"}}))
+        info = dict(CFBundleIdentifier=meta["id"], CFBundleVersion="1",
+                    CFBundleShortVersionString="1.0", CFBundlePackageType="APPL",
+                    CFBundleExecutable="Shop", CFBundleIcons={"CFBundlePrimaryIcon": {}})
+        (app / "Info.plist").write_bytes(plist(info))
+        (app / "PrivacyInfo.xcprivacy").write_bytes(plist({}))
+        (app / "_CodeSignature").mkdir()
+        for name in ("Shop", "hello.plan", "launch.exls", "Assets.car",
+                     "embedded.mobileprovision", "_CodeSignature/CodeResources"):
+            (app / name).write_bytes(b"plan")
+        with self.assertRaisesRegex(ValueError, "dSYM"):
+            self.preview(root, meta)
+        dwarf = archive / "dSYMs/Shop.app.dSYM/Contents/Resources/DWARF/Shop"
+        dwarf.parent.mkdir(parents=True)
+        dwarf.write_bytes(b"debug info")
+        result = self.preview(root, meta)
+        self.assertIn("archive-layout", result["checked"])
+        self.assertIn("native-uuid", result["pending"])
+        self.assertIn("signing", result["pending"])
+        for change, reason in ((dict(plan="c" * 64), "plan"), (dict(build="2"), "identity"),
+                               (dict(store_qualified=True), "metadata")):
+            with self.assertRaisesRegex(ValueError, reason):
+                self.preview(root, dict(meta, **change))
+        for path in (dwarf, app / "Shop", app / "Assets.car", app / "embedded.mobileprovision",
+                     app / "launch.exls", app / "_CodeSignature/CodeResources"):
+            content = path.read_bytes()
+            path.write_bytes(b"")
+            with self.assertRaises(ValueError, msg=str(path)):
+                self.preview(root, meta)
+            path.write_bytes(content)
+        (archive / "Info.plist").write_bytes(plist({
+            "ApplicationProperties": {"ApplicationPath": "Applications/Other.app"}}))
+        with self.assertRaisesRegex(ValueError, "archive path"):
+            self.preview(root, meta)
 
     def test_wrong_version_and_payload_cannot_enter_signer(self):
         for product in ("android", "ios-payload"):
