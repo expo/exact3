@@ -40,15 +40,13 @@ fn caltrain_release_names_the_missing_app_source_carrier() {
     let compile_out = out.join("compile-only/device-caltrain-release");
     let product_out = out.join("device-caltrain-release");
     let release_diagnostic = |names: &str| {
-        format!("iOS release cannot answer app-source calls from {names}. Build a plan without app sources until a device carrier is available.")
+        format!("iOS release cannot answer app-source calls from {names}. Supply app.ts or precompiled app.ibc beside app.contract.")
     };
     let check = |refusal: &str| -> std::result::Result<(), String> {
         let names = refusal
             .strip_prefix("iOS release cannot answer app-source calls from ")
             .and_then(|line| {
-                line.strip_suffix(
-                    ". Build a plan without app sources until a device carrier is available.",
-                )
+                line.strip_suffix(". Supply app.ts or precompiled app.ibc beside app.contract.")
             })
             .ok_or_else(|| format!("unexpected release diagnostic: {refusal}"))?;
         let mut names: Vec<_> = names.split(", ").collect();
