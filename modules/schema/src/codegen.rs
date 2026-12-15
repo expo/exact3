@@ -508,7 +508,7 @@ fn emit_swift_validation(out: &mut String, name: &str, ty: &TypeRef, optional: b
     }
 }
 
-fn swift_type(ty: &TypeRef, optional: bool) -> String {
+pub fn swift_type(ty: &TypeRef, optional: bool) -> String {
     let base = match ty {
         TypeRef::Unit => "Void".into(),
         TypeRef::Bool => "Bool".into(),
@@ -1040,7 +1040,7 @@ fn ts_type(ty: &TypeRef) -> String {
     }
 }
 
-fn pascal_slug(s: &str) -> String {
+pub fn pascal_slug(s: &str) -> String {
     s.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|part| !part.is_empty())
         .map(pascal_ident)

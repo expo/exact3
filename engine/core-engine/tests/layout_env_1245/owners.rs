@@ -692,14 +692,18 @@ routes nav
 component App
   view
     main width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
-          scroll flex=1 testId="list"
-            text "A row whose text must wrap when its available width becomes narrower." testId="row"
-            column height=1200
+      column width=230 height=263
+        column width=227 height=250
+          column height=30
+          for e in stack(nav) key=e.id
+            column navigationKey=`${e.id}` width="100%" height=180 testId="owner"
+              scroll flex=1 testId="list"
+                text "A row whose text must wrap when its available width becomes narrower." testId="row"
+                column height=1200
+          column height=10 testId="after"
 "#,
     );
-    for cover in [1, 0] {
+    for (cover, keyboard) in [(1, None), (1, Some(0.)), (0, None)] {
         let mut inputs = host(sample_at(466., 678.).viewport());
         let calls = Rc::new(Cell::new(0));
         inputs.platform = Box::new(Count {
@@ -711,6 +715,8 @@ component App
         let mut scene = Snapshot::default();
         sync_snapshot(&mut engine, &mut scene);
         let id = mounted(&mut engine, &scene, "owner");
+        let flow = ["owner", "after", "row"].map(|id| node_frame(&mut engine, &scene, id));
+        assert_eq!(flow[0], (0., 30., 227., 180.));
         let mut report = OwnerSample {
             width: 466.,
             height: 678.,
@@ -723,7 +729,7 @@ component App
             },
         };
         assert!(matches!(
-            engine.update_owner(id, Some(report)),
+            engine.update_controller(id, report, keyboard, [16., 16.]),
             Verdict::Accepted | Verdict::Idle
         ));
         sync_snapshot(&mut engine, &mut scene);
@@ -733,14 +739,20 @@ component App
         assert!(settled > 0);
         for top in [98., 90., 82., 47., 106.] {
             report.safe_area.top = top;
-            let result = engine.update_owner(id, Some(report));
+            let result = engine.update_controller(id, report, keyboard, [16., 16.]);
+            let work = engine.work().unwrap().1;
             assert!(matches!(result, Verdict::Accepted | Verdict::Idle));
             sync_snapshot(&mut engine, &mut scene);
             let terms = engine.scroll_terms(scene.header.revision, list).unwrap();
             if cover == 1 {
                 assert_eq!(result, Verdict::Idle);
+                assert_eq!(work.containers_laid_out, 0);
+                assert_eq!(work.child_visits, 0);
+                assert_eq!(work.solver_work, 0);
                 assert_eq!(terms.overlap.top, top);
             } else {
+                #[cfg(debug_assertions)]
+                assert!(work.solver_work > 0);
                 assert_eq!(node_frame(&mut engine, &scene, "owner").1, top);
                 assert_eq!(terms.overlap.top, 0.);
             }
@@ -751,11 +763,38 @@ component App
                 "remeasured at top={top} cover={cover}"
             );
         }
+        if keyboard.is_some() {
+            assert_eq!(
+                engine.update_controller(id, report, Some(280.), [16., 16.]),
+                Verdict::Accepted
+            );
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(node_frame(&mut engine, &scene, "owner").3, 398.);
+        } else if cover == 0 {
+            // Equal available height can still mean a different origin.
+            report.safe_area.top -= 20.;
+            report.safe_area.bottom += 20.;
+            assert_eq!(
+                engine.update_controller(id, report, keyboard, [16., 16.]),
+                Verdict::Accepted
+            );
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(
+                node_frame(&mut engine, &scene, "owner"),
+                (0., 86., 382., 538.)
+            );
+        }
         report.width = 215.;
         assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
         sync_snapshot(&mut engine, &mut scene);
         assert!(calls.get() > settled);
         assert!(node_frame(&mut engine, &scene, "row").3 > first.3);
+        assert_eq!(engine.update_owner(id, None), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(
+            ["owner", "after", "row"].map(|id| node_frame(&mut engine, &scene, id)),
+            flow
+        );
     }
 }
 

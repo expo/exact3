@@ -1,0 +1,11 @@
+module:
+  async read(label: string) -> string
+  view counter-box:
+    prop count: number
+    event changed(value: string)
+    command highlight() once
+  view preview-box:
+    prop count: number
+    event changed(value: string)
+    event presentationFailed(reason: string)
+  stream samples: string lossless(2)

@@ -20,6 +20,9 @@ internal class ExactVideoHost(
     fun resetAll() {}
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
     fun isVideoAncestor(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
+    fun isAnyVideoSpecAncestor(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
+    fun hasLiveVideoSpec(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
+    fun isVideoVisible(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
     fun punchVideoDescendants(
         @Suppress("UNUSED_PARAMETER") canvas: Canvas,
         @Suppress("UNUSED_PARAMETER") container: SceneNode,

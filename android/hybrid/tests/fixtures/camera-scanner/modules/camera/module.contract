@@ -1,0 +1,7 @@
+module:
+  requires media.camera
+  present requestCamera() -> bool
+  view camera-box:
+    event scanned(value: string)
+    event unavailable(reason: string)
+    event presentationFailed(reason: string)

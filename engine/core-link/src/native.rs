@@ -27,7 +27,16 @@ pub fn emit_native_with_colours(
         scene_admission: Some(scene_admission),
         host: AdmissionHost::Portable,
     });
-    emit_for(p, false, with_images, tier2, native_cfg, literal_colours).map(|(src, _)| src)
+    emit_for(
+        p,
+        false,
+        with_images,
+        tier2,
+        native_cfg,
+        literal_colours,
+        false,
+    )
+    .map(|(src, _)| src)
 }
 
 #[derive(Clone, Copy)]
@@ -44,11 +53,33 @@ pub fn emit_uikit(
     native: bool,
     scene_admission: bool,
 ) -> Result<String, String> {
+    uikit(p, with_images, tier2, native, scene_admission, false)
+}
+
+/// Use the same admission and feature selection with development expression bodies.
+pub fn emit_uikit_development(
+    p: &Plan,
+    with_images: bool,
+    tier2: bool,
+    native: bool,
+    scene_admission: bool,
+) -> Result<String, String> {
+    uikit(p, with_images, tier2, native, scene_admission, true)
+}
+
+fn uikit(
+    p: &Plan,
+    with_images: bool,
+    tier2: bool,
+    native: bool,
+    scene_admission: bool,
+    development: bool,
+) -> Result<String, String> {
     let target = Some(NativeTarget {
         scene_admission: native.then_some(scene_admission),
         host: AdmissionHost::UIKit,
     });
-    emit_for(p, false, with_images, tier2, target, true).map(|(src, _)| src)
+    emit_for(p, false, with_images, tier2, target, true, development).map(|(src, _)| src)
 }
 
 /// Emit links with the command vocabulary and literal colours of the Mac archive.
@@ -59,11 +90,85 @@ pub fn emit_appkit(
     native: bool,
     scene_admission: bool,
 ) -> Result<String, String> {
+    appkit(p, with_images, tier2, native, scene_admission, false)
+}
+
+/// Use the same admission and feature selection with development expression bodies.
+pub fn emit_appkit_development(
+    p: &Plan,
+    with_images: bool,
+    tier2: bool,
+    native: bool,
+    scene_admission: bool,
+) -> Result<String, String> {
+    appkit(p, with_images, tier2, native, scene_admission, true)
+}
+
+fn appkit(
+    p: &Plan,
+    with_images: bool,
+    tier2: bool,
+    native: bool,
+    scene_admission: bool,
+    development: bool,
+) -> Result<String, String> {
     let target = Some(NativeTarget {
         scene_admission: native.then_some(scene_admission),
         host: AdmissionHost::AppKit,
     });
-    emit_for(p, false, with_images, tier2, target, true).map(|(src, _)| src)
+    emit_for(p, false, with_images, tier2, target, true, development).map(|(src, _)| src)
+}
+
+/// Android supplies its native selection via the tool's own build configuration.
+pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<String, String> {
+    emit_for(
+        p,
+        false,
+        images || exact_core_plan::IMAGE_NODES,
+        tier2,
+        None,
+        false,
+        true,
+    )
+    .map(|(src, _)| src)
+}
+
+pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<String, String> {
+    use std::fmt::Write;
+    let mut out = String::from("exact_core_plan::Links {\n");
+    let mut bodies = std::collections::BTreeSet::new();
+    if session {
+        p.each_code(&mut |row| {
+            if row.len > 0 {
+                bodies.insert(p.code(row));
+            }
+        });
+    }
+    // Local packages can relocate every string operand without changing a host feature.
+    // Validate the same code as a release, then resolve it from the current plan on boot.
+    if session && development {
+        for bytes in bodies {
+            exact_core_eval::lower(bytes)?;
+        }
+        out.push_str(
+            "    body: exact_core_eval::lower,\n    opcodes: exact_core_eval::supports,\n",
+        );
+    } else {
+        out.push_str("    body: |wire| match wire {\n");
+        for bytes in bodies {
+            let code = exact_core_eval::linked_body(bytes)?;
+            writeln!(
+                out,
+                "        {bytes:?} => Ok(({}).to_vec()),",
+                code.trim_end()
+            )
+            .unwrap();
+        }
+        out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
+        // A product's bodies are its admission of instructions.
+        out.push_str("    opcodes: |_| true,\n");
+    }
+    Ok(out)
 }
 
 pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {

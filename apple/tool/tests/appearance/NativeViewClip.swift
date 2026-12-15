@@ -13,7 +13,16 @@ final class ClipModule: ExactModule {
 }
 
 final class ClipPanel: ExactNativeInstance {
-  private let child = UIView()
+  private final class Face: UIView {
+    private(set) var firstSize: CGSize?
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window != nil && firstSize == nil { firstSize = bounds.size }
+    }
+  }
+
+  private let child = Face()
   override var view: UIView { child }
 
   override init(events: ExactNativeEvents) {
@@ -30,6 +39,13 @@ final class ClipPanel: ExactNativeInstance {
       else {
         self.finish("scene clips")
         return
+      }
+      for panel in mounted {
+        let face = panel.instance?.view as? Face
+        guard face?.firstSize == CGSize(width: 200, height: 56) else {
+          self.finish("first mount \(String(describing: face?.firstSize))")
+          return
+        }
       }
       self.finish(Self.check() ?? "visible")
     }

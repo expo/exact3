@@ -34,7 +34,13 @@ component App:
   action edge(k: string):
     edges = edges + k
   action editorKey(k: string):
-    keys = keys + "E" + k
+    if k == "/":
+      focus("message")
+    else:
+      keys = keys + "E" + k
+  action messageKey(k: string):
+    if k == "Escape":
+      blur()
   action addressKey(k: string):
     keys = keys + "A" + k
   action confirmKey(k: string):
@@ -143,7 +149,7 @@ component App:
             button press=edge("P") pan=slide pancancel=cancelSlide pointerdown=contact pointermove=edge("M") pointerup=edge("U") position="absolute" left=220 top=168 width=160 height=40 testId="picker-row":
               text "Select landmark"
             text edges testId="sheet-edges" position="absolute" left=220 top=220
-            textarea(value=draft, input=compose, aria-label="Message", testId="sheet-draft", width=180, height=36)
+            textarea(id="message", value=draft, input=compose, keydown=messageKey, aria-label="Message", testId="sheet-draft", width=180, height=36)
             dialog id="send-review" role="dialog" aria-label="Send message?" testId="review-dialog":
               button commandfor="send-review" command="close" press=send testId="send-message":
                 text "Send"

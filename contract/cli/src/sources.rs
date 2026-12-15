@@ -77,6 +77,7 @@ pub(crate) struct Sources {
     pub(crate) manifest: Option<crate::Manifest>,
     pub(crate) manifest_bytes: Vec<u8>,
     pub(crate) package_admission: Vec<crate::module_targets::SavedPackage>,
+    pub(crate) linked_locals: std::collections::BTreeSet<String>,
     pub(crate) absent_package_designs: HashSet<PathBuf>,
     pub(crate) endorsed: HashMap<usize, Vec<crate::declaration::Endorsed>>,
     pub(crate) admission_importer: PathBuf,
@@ -722,6 +723,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 manifest: None,
                 manifest_bytes: Vec::new(),
                 package_admission: Vec::new(),
+                linked_locals: Default::default(),
                 absent_package_designs: HashSet::new(),
                 endorsed: HashMap::new(),
                 admission_importer: PathBuf::new(),
@@ -1194,6 +1196,12 @@ impl Loader<'_, '_> {
         if let Some(s) = (self.units.iter().skip(1)).find_map(|u| u.file.sources.first()) {
             let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are (LLP 1162.001 D1)", s.name);
             return Err(vec![name_error("contract-source-root", why, s.span)]);
+        }
+        let mut shared = HashSet::new();
+        for (unit, origin) in self.units.iter_mut().zip(&self.sources.origins) {
+            if matches!(origin, Origin::Pinned(id) if id.starts_with("local/")) {
+                unit.file.shapes.retain(|s| shared.insert(s.name.clone()));
+            }
         }
         self.splice_members();
         Ok((self.merge(), scopes))

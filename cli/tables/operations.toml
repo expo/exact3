@@ -79,7 +79,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 51 # Add `feedback` for Authoring Diaries v2 cross-ecosystem feedback, audit, and staging (snapback6 LLP 5000.033 Phase 2).
+verbs = 52 # Create a local package with module new (LLP 1172.008.003 D1).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -102,7 +102,9 @@ verbs = 51 # Add `feedback` for Authoring Diaries v2 cross-ecosystem feedback, a
 # +260 buys `build` macOS `--dmg`, `--sign-identity`, and `dev macos` native-only note (`LLP 1258.002`).
 # +255 buys `check [host]` optional target-admission host list and description (`LLP 1258.003` D4.2).
 # +306 covers Mac prebuilt archive selection, export and opt-in notarization (LLP 1258.002).
-help_bytes = 45379
+# +668 covers module new and native receipt admission (LLP 1172.008.003 D1, D6).
+# +280 covers inspecting a target and exporting a native update candidate (LLP 1172.008.003 D6).
+help_bytes = 46327
 
 [[flag]]
 name = "json"
@@ -2274,8 +2276,8 @@ handler = "crate::ops::release::push"
 hosts = []
 args = [
   { name = "profile", type = "string", required = false, help = "E7 distribution profile (default app-store)." },
-  { name = "recovery", type = "path", required = false, help = "Recovery EvolutionManifest JSON path." },
-  { name = "candidate", type = "path", required = false, help = "Candidate EvolutionManifest JSON path." },
+  { name = "recovery", type = "path", required = false, help = "Recovery evolution or ExactModules.json path." },
+  { name = "candidate", type = "path", required = false, help = "Candidate evolution or ExactModules.json path." },
 ]
 side_effects = []
 progress = "none"
@@ -2410,4 +2412,28 @@ output = '''
     "data": {}
   }
 }
+'''
+
+[[operation]]
+verb = "module"
+summary = "Create or inspect app-owned native modules."
+description = """
+`exact module new barcode` adds local/barcode to app.json and writes
+module.contract and web, iOS, Android and macOS providers in modules/barcode.
+`exact module inspect ios` lists public members and grants.
+Add --receipt candidate.json to export a candidate for push."""
+handler = "crate::ops::module::run"
+hosts = []
+target = { name = "action", required = true, help = "Use new or inspect." }
+args = [
+  { name = "name", type = "string", required = true, help = "Slug for new or ios, android, macos or web for inspect.", positional = true },
+  { name = "receipt", type = "string", required = false, help = "Write the candidate to a new file." },
+  { name = "app", type = "string", required = false, help = "The app directory." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '''
+{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"files":{"type":"array","items":{"type":"string"}}}}
 '''

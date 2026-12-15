@@ -715,6 +715,55 @@ fn seeded_status_bar_follows_the_manifest_across_builds() {
 }
 
 #[test]
+fn manifest_orientation_keeps_phone_and_tablet_policies_distinct() {
+    let portrait = "UIInterfaceOrientationPortrait";
+    let upside_down = "UIInterfaceOrientationPortraitUpsideDown";
+    let left = "UIInterfaceOrientationLandscapeLeft";
+    let right = "UIInterfaceOrientationLandscapeRight";
+    let all = [portrait, upside_down, left, right];
+    let xml_array = |key: &str, values: &[&str]| {
+        let values = values
+            .iter()
+            .map(|v| format!("<string>{v}</string>"))
+            .collect::<String>();
+        format!("<key>{key}</key><array>{values}</array>")
+    };
+    for (word, phone) in [
+        ("any", &all[..]),
+        ("natural", &[portrait][..]),
+        ("portrait", &[portrait, upside_down]),
+        ("landscape", &[left, right]),
+        ("portrait-primary", &[portrait]),
+        ("portrait-secondary", &[upside_down]),
+        ("landscape-primary", &[left]),
+        ("landscape-secondary", &[right]),
+    ] {
+        let mut manifest = contract::Manifest::default();
+        manifest.json["orientation"] = word.into();
+        let mut options =
+            PlistOptions::minimal("com.example.rotate", "Rotate").with_app_preferences(&manifest);
+        let phone_key = "UISupportedInterfaceOrientations";
+        let ipad_key = "UISupportedInterfaceOrientations~ipad";
+        let plist = render_info_plist(&options);
+        assert!(
+            plist.contains(&xml_array(phone_key, phone)),
+            "{word}: {plist}"
+        );
+        if phone != all {
+            assert!(
+                plist.contains(&xml_array(ipad_key, &all)),
+                "{word}: {plist}"
+            );
+        }
+        options.device_family = vec![1];
+        assert!(!render_info_plist(&options).contains(ipad_key));
+    }
+    let defaults = PlistOptions::minimal("com.example.rotate", "Rotate")
+        .with_app_preferences(&contract::Manifest::default());
+    assert!(!render_info_plist(&defaults).contains("UISupportedInterfaceOrientations"));
+}
+
+#[test]
 fn seeded_minimum_os_respects_the_host_floor_and_manifest() {
     use exact_apple_stamp::plist::minimum_os;
     let dir = TempDir::new().unwrap();
@@ -885,6 +934,11 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     assert!(plist.contains("<key>CFBundleShortVersionString</key><string>2.5.0</string>"));
     assert!(plist.contains("<key>CFBundleVersion</key><string>42</string>"));
     assert!(plist.contains("<key>CFBundleDisplayName</key><string>Alder &amp; Spindle</string>"));
+    assert!(plist.contains(concat!(
+        "<key>UISupportedInterfaceOrientations</key><array>",
+        "<string>UIInterfaceOrientationPortrait</string>",
+        "<string>UIInterfaceOrientationPortraitUpsideDown</string></array>"
+    )));
     let expected_names = concat!(
         "<key>INAlternativeAppNames</key><array>",
         "<dict><key>INAlternativeAppName</key><string>Alder &amp; Ink</string>",

@@ -1,3 +1,4 @@
+import {controlAppearance} from './support/control-appearance.mjs';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -732,6 +733,7 @@ test('numeric styles reject unknown units and keep the last valid width', async 
   });
 });
 
+controlAppearance(publish,visit);
 test('numeric styles project a shared transform and keyed resource values', async () => {
   const { result, out } = build('graph', `type Point = { x: number }
 component App:

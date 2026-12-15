@@ -15,15 +15,17 @@ pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>
     session: &mut crate::SessionState<E>,
     carrier: &mut AppleIbexCarrier,
 ) -> bool {
-    let Ok(loaded) = session.engine() else {
-        return false;
-    };
     let mut delivered = false;
     for _ in 0..64 {
-        let calls = loaded.engine.take_calls();
+        let Ok(calls) = session.ordinary_calls() else {
+            break;
+        };
         if calls.is_empty() {
             break;
         }
+        let Ok(loaded) = session.engine() else {
+            break;
+        };
         for call in calls {
             let reply = carrier.call(&call.source, &call.args);
             let _ = loaded.engine.deliver(&call.capability, reply);

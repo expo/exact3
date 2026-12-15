@@ -1,5 +1,6 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
+pub(crate) mod local;
 use crate::{plan::Plan, resource::quote};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
 use exact_plan::{NodesRow, Opcode, ResourcesRow, StrId};
@@ -36,6 +37,7 @@ pub(crate) struct Modules {
     ops: BTreeMap<String, usize>,
     /// The standard clipboard adapter selected by a reachable, granted host command.
     clipboard: Option<String>,
+    needs_activation: bool,
     /// Native view tag -> `(extension, view_name)` for both package views and app-owned `modules/web/`.
     pub(crate) views: BTreeMap<String, (String, String)>,
 }
@@ -43,6 +45,11 @@ pub(crate) struct Modules {
 impl Modules {
     pub(crate) fn enabled(&self) -> bool {
         !self.loaders.is_empty()
+    }
+
+    /// Held clicks in a shared document cannot supply transient activation.
+    pub(crate) fn can_share_data(&self) -> bool {
+        !self.needs_activation && self.loaders.keys().all(|id| id.starts_with("local/"))
     }
 
     pub(crate) fn has_views(&self) -> bool {
@@ -109,10 +116,12 @@ impl Modules {
                 .insert(slice.as_str());
         }
         let mut loaders = BTreeMap::new();
+        let mut local_grants = BTreeSet::new();
         let mut configs = BTreeMap::new();
         let mut ops = BTreeMap::new();
         let mut views: BTreeMap<String, (String, String)> = BTreeMap::new();
         let mut needs_auth_callback = false;
+        let mut needs_activation = false;
 
         for (index, row) in plan.modules.iter().enumerate() {
             let source = plan.str(plan.sources[row.source.0 as usize].name);
@@ -138,7 +147,12 @@ impl Modules {
                 .split_once('/')
                 .filter(|(scope, _)| *scope == "@exact")
                 .map_or(ext, |(_, name)| name);
-            if BETA_SLUGS.contains(&slug) {
+            if pkg.starts_with("local/") {
+                let (path, activation) =
+                    local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
+                needs_activation |= activation;
+                loaders.insert(ext.to_owned(), path);
+            } else if BETA_SLUGS.contains(&slug) {
                 let web_dir = sdk_root.join("modules/packages").join(slug).join("web");
                 let slices = slices_by_pkg.get(pkg);
                 let (entry_file, extras): (&str, &[&str]) = match slug {
@@ -207,10 +221,13 @@ impl Modules {
             return Ok(Self::default());
         }
 
-        assets.insert(
-            "exact-modules.mjs".into(),
-            include_str!("modules.js").as_bytes().to_vec(),
-        );
+        let local = loaders.keys().any(|id| id.starts_with("local/"));
+        let mut runtime =
+            crate::routes::select_template(include_str!("modules.js"), "local", local);
+        if local {
+            runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
+        }
+        assets.insert("exact-modules.mjs".into(), runtime.into_bytes());
         if needs_auth_callback {
             let auth_dir = sdk_root.join("modules/web");
             for (src, dst) in [
@@ -223,7 +240,19 @@ impl Modules {
             }
         }
 
-        let grants = grant_lines(manifest).collect::<Vec<_>>().join("\n");
+        // Legacy and standard providers consume the application's grant list.
+        // A publication with only typed local providers needs their subset.
+        let app_grants = loaders.keys().any(|id| !id.starts_with("local/"));
+        let grants = grant_lines(manifest)
+            .filter(|line| {
+                app_grants
+                    || line
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|name| local_grants.contains(name))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
 
         Ok(Self {
             loaders,
@@ -231,6 +260,7 @@ impl Modules {
             grants,
             ops,
             clipboard,
+            needs_activation,
             views,
         })
     }
@@ -266,9 +296,15 @@ impl Modules {
             .map(|r| r.source)
             .chain(sends)
             .map(|id| plan.str(id))
-            .filter(|name| self.has_operation(name))
+            .filter(|name| self.has_operation(name) && !self.is_local(plan, name))
             .map(str::to_owned)
             .collect()
+    }
+
+    pub(crate) fn is_local(&self, plan: &Plan, name: &str) -> bool {
+        self.ops
+            .get(name)
+            .is_some_and(|&i| plan.str(plan.modules[i].package).starts_with("local/"))
     }
 
     pub(crate) fn has_command(&self, name: &str) -> bool {
@@ -302,8 +338,13 @@ impl Modules {
         };
         let row = &plan.modules[index];
         let values = crate::app_data::esm::source_arguments(plan, name, args)?;
+        let command = serde_json::from_str::<Value>(plan.str(row.substitute))
+            .ok()
+            .and_then(|doc| doc.get("viewCommand").cloned())
+            .map(|v| format!(",{}", crate::sanitize::escape_inline_script(&v.to_string())))
+            .unwrap_or_default();
         Ok(Some(format!(
-            "{},{},[{values}]",
+            "{},{},[{values}]{command}",
             quote(plan.str(row.extension)),
             quote(plan.str(row.declared)),
         )))
@@ -357,7 +398,7 @@ fn resolve_interface_provider(
 }
 
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
-    plan.facts.modules.enabled() && plan.facts.modules.has_operation(plan.str(row.source))
+    plan.facts.modules.is_local(plan, plan.str(row.source))
 }
 
 pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
@@ -371,7 +412,20 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let bound = m
         .loaders
         .iter()
-        .map(|(ext, path)| format!("{}:()=>import({})", quote(ext), import(path)))
+        .map(|(ext, path)| {
+            if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
+                use base64::Engine;
+                let hex = asset.rsplit('/').next().unwrap().trim_end_matches(".mjs");
+                let bytes = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect::<Vec<_>>();
+                let sri = base64::engine::general_purpose::STANDARD.encode(bytes);
+                format!("{}:()=>pinned({},'sha256-{sri}')", quote(ext), import(path))
+            } else {
+                format!("{}:()=>import({})", quote(ext), import(path))
+            }
+        })
         .collect::<Vec<_>>()
         .join(",");
     let configs = crate::sanitize::escape_inline_script(
@@ -383,15 +437,21 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let grants = quote(&m.grants);
     let host_url = import("exact-modules.mjs");
     let view_helpers = if m.has_views() {
-        "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){h({target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,stopPropagation(){}});}}\
+        "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
         function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}"
     } else {
         ""
     };
     format!(
-        "let $modHost=null;const $modReady=import({host_url}).then(m=>{{$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=import({host_url}).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}}});$modHost(r);return $modHost;}});\
         function moduleCommand([ext,op,args]){{$modReady.then(h=>h?.command(ext,op,args),()=>{{}});}}\
+        function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
+        function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
+        function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
+        const value=row.decode(v);if(turn(()=>{{row.value=value;row.pending=false;row.failed=false;row.failure=null;}})!=='Accepted')throw Error('module sample refused');}}\
+        function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
+        $modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v))).then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
         {view_helpers}\
         addEventListener('pagehide',e=>{{if(!e.persisted)$modHost?.destroy();}});"
     )
@@ -649,6 +709,16 @@ component App
         });
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         assert!(out.join("exact-modules.mjs").is_file());
+        let host = std::fs::read_to_string(out.join("exact-modules.mjs")).unwrap();
+        for helper in [
+            "function pinned",
+            "function latestValues",
+            "function localCall",
+            "function convert",
+        ] {
+            assert!(!host.contains(helper), "legacy view loaded {helper}");
+        }
+        assert!(host.len() < 13_000, "legacy host: {} bytes", host.len());
         assert!(out.join("exact-app-modules/index.js").is_file());
         assert!(out.join("exact-app-modules/helper.js").is_file());
         let html = std::fs::read_to_string(out.join("index.html")).unwrap();
@@ -671,3 +741,6 @@ component App
         );
     }
 }
+
+#[cfg(test)]
+mod local_tests;

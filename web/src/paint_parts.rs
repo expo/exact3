@@ -61,7 +61,11 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
         return Err(format!("invalid {part}"));
     }
     let mut rules = plan.facts.part_rules.borrow_mut();
-    if property == "box-shadow" {
+    if property == "transition" {
+        for pseudo in ["::-webkit-slider-thumb", "::-moz-range-thumb"] {
+            rules.insert(format!("@media (prefers-reduced-motion:no-preference) and (forced-colors:none){{input[{name}=\"{value}\"]{pseudo}{{transition:{value}}}}}"));
+        }
+    } else if property == "box-shadow" {
         // Active wins over hover regardless of the order of the collected rules.
         let state = match part.split_once("::").map(|(state, _)| state) {
             Some(":active") => ":enabled:active",

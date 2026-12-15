@@ -63,12 +63,32 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
         [source.canonicalize().unwrap()]
     );
     admit_plan(&plan, app, false).unwrap();
+    // Registration is generated separately from the host's scene hooks.
+    let out = tempfile::tempdir().unwrap();
+    let build = exact_apple_tool::build::native_views::local::Build {
+        out: out.path(),
+        cache: out.path(),
+        resources: out.path(),
+        sdk: "",
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14.0",
+        clipboard: false,
+    };
+    let mut sources = Vec::new();
+    exact_apple_tool::build::native_views::local::macos(&plan, app)
+        .unwrap()
+        .attach(&build, &mut sources)
+        .unwrap();
+    assert!(sources.contains(&source.canonicalize().unwrap()));
+    assert!(fs::read_to_string(out.path().join("AppModules.swift"))
+        .unwrap()
+        .contains("exactModule"));
     let cfg = MacosAppConfig::load(app).unwrap();
     for release in [false, true] {
         let selected = select_for_plan(&plan, &cfg, release);
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
-        assert!(swift.contains("exactModule"));
+        assert!(swift.contains("SceneNativeViewContainer"));
         let (_, plain_swift) = emit_links(&select_for_plan(&plain, &cfg, release));
         assert!(!plain_swift.contains("exactModule") && !plain_swift.contains("NativeViewHost"));
     }

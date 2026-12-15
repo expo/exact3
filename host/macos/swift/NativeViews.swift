@@ -27,7 +27,7 @@ import AppKit
   if let snapshot = host.snapshot {
     container.applyNativeClip(snapshot.row(node.node, .cliprect), snapshot.row(node.node, .paint))
   }
-  try host.syncNativeViewFace(node.node, moduleType: exactModule)
+  try host.syncNativeViewFace(node.node)
   return true
 }
 
@@ -63,7 +63,7 @@ extension SessionView {
         container.nonce == nonce, views[id] === container
       else { return }
       do {
-        try syncNativeViewFace(id, moduleType: exactModule)
+        try syncNativeViewFace(id, accepted: true)
       } catch {
         presentRefusal(String(describing: error))
       }

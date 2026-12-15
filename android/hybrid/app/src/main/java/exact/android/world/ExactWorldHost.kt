@@ -100,7 +100,12 @@ internal class ExactWorldHost {
             host.onDestroy()
             return
         }
-        host.attachTo(rootLayout)
+        val surfaceView = host.attachTo(rootLayout)
+        // Keep the background world surface strictly below negative-Z video/native-view underlays
+        // so touches declined by ExactCanvasView reach interactive underlays first.
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            surfaceView.z = -1_000_000f
+        }
         // Wake the owner thread so any boot messages queued while unattached flush immediately.
         onWake()
     }

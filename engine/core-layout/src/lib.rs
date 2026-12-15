@@ -1332,10 +1332,6 @@ impl LayoutDriver for CoreLayoutDriver {
         owner: Option<exact_core::layout_seam::OwnerBlock>,
         container: Option<(i32, Option<i32>)>,
     ) {
-        // An absolute route may be placed by the viewport across an unpositioned outlet.
-        if let Some(parent) = self.nodes.find(&slot_key(id)).and_then(|m| m.placed_parent) {
-            self.job.mark_dirty(parent);
-        }
         let state = Rc::make_mut(self.observations.get_or_insert_with(Default::default));
         if let Some(size) = container {
             state.containers.insert(id, size);

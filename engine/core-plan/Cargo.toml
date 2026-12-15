@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+app-modules = ["exact-core-regions/app-modules"]
+
 [dependencies]
 exact-core-regions = { path = "../core-regions" }
 exact-core-eval = { path = "../core-eval" }

@@ -418,6 +418,7 @@ pub(crate) fn script(
         keyed: crate::resource::sources::keyed(plan),
         mutations: !plan.mutations.is_empty(),
         app_mutations,
+        modules: !plan.modules.is_empty(),
     };
     if !transport.decode_from_row() {
         js.push_str(&format!(

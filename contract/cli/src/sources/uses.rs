@@ -637,7 +637,52 @@ pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
 
 impl Loader<'_, '_> {
     pub(super) fn import_scopes(&mut self) -> Result<ImportScopes, Vec<CompileError>> {
-        let unique = self.unique_names();
+        let mut unique = self.unique_names();
+        let mut shapes = HashMap::new();
+        for (index, names) in unique.iter_mut().enumerate() {
+            let Origin::Pinned(id) = &self.sources.origins[index] else {
+                continue;
+            };
+            if !id.starts_with("local/") {
+                continue;
+            }
+            let error = |why| {
+                vec![name_error(
+                    "contract-use-declaration",
+                    why,
+                    contract_syntax::Span::at(1, 0, 0, index as u32),
+                )]
+            };
+            let declaration: serde_json::Value = serde_json::from_str(&self.sources.texts[index])
+                .map_err(|e| error(e.to_string()))?;
+            // One declaration per originating package and shape, even when
+            // two providers share a record through a type-only import.
+            for shape in &self.units[index].file.shapes {
+                let owner = declaration["shapeOrigins"][&shape.name]
+                    .as_str()
+                    .unwrap_or(id);
+                let key = (Kind::Call, shape.name.clone());
+                let name = shapes
+                    .entry((owner.to_owned(), shape.name.clone()))
+                    .or_insert_with(|| names[&key].clone());
+                names.insert(key, name.clone());
+            }
+            for (declared, view) in
+                crate::package_views::local(id, &declaration, names).map_err(error)?
+            {
+                for ((kind, name), to) in names.iter_mut() {
+                    if *kind == Kind::Call
+                        && name
+                            .split_once('.')
+                            .is_some_and(|(owner, _)| owner == declared)
+                    {
+                        *to = format!("@{id}/{name}");
+                    }
+                }
+                names.insert((Kind::Component, declared), view.tag.clone());
+                self.sources.views.insert(view.tag.clone(), view);
+            }
+        }
         let mut scopes: Vec<Option<Scope>> = (0..self.units.len()).map(|_| None).collect();
         let mut by_local: Vec<Option<ByLocal>> = (0..self.units.len()).map(|_| None).collect();
         self.sources.imports.clear();
@@ -746,6 +791,32 @@ impl Loader<'_, '_> {
                         self.edge_errors.push(error);
                     }
                     for (kind, to) in found {
+                        if kind == Kind::Component
+                            && self.sources.views.contains_key(&to)
+                            && !contract_lower::is_module_tag(n.local())
+                        {
+                            return Err(name_error(
+                                "contract-use-view-tag",
+                                format!(
+                                    "Give `{}` a lowercase, hyphenated view tag with `as`.",
+                                    n.name
+                                ),
+                                n.span,
+                            ));
+                        }
+                        if kind == Kind::Component && self.sources.views.contains_key(&to) {
+                            for ((namespace, name), command) in &from.names {
+                                let Some((owner, member)) = name.split_once('.') else {
+                                    continue;
+                                };
+                                if *namespace == Kind::Call && owner == n.name {
+                                    names.insert(
+                                        (Kind::Call, format!("{}.{member}", n.local())),
+                                        command.clone(),
+                                    );
+                                }
+                            }
+                        }
                         let key = (kind, n.local().to_owned());
                         match names.get(&key) {
                         Some(prior) if *prior == to => {}

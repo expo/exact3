@@ -5,7 +5,7 @@ import UIKit
 final class SplitHost {
   private var columnNavs: [UInt64: UINavigationController] = [:]
   private var activeColumns: [UInt32: [UInt32]] = [:]
-  private var columnWidths: [UInt32: [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)]] = [:]
+  private var fallbackWidths: [UInt32: [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)]] = [:]
 
   private func key(_ outlet: UInt32, _ column: UInt32) -> UInt64 {
     (UInt64(outlet) << 8) | UInt64(column)
@@ -50,7 +50,7 @@ final class SplitHost {
     }
     let activeCols = grouped.keys.sorted()
     activeColumns[outlet] = activeCols
-    columnWidths[outlet] = specs
+    fallbackWidths[outlet] = specs
     for existing in Array(columnNavs.keys)
     where (existing >> 8) == UInt64(outlet) && !activeCols.contains(UInt32(existing & 0xff)) {
       removeNav(forKey: existing)
@@ -82,6 +82,7 @@ final class SplitHost {
   func layoutColumns(_ view: SessionView, outlet: UInt32) {
     guard let activeCols = activeColumns[outlet], activeCols.count > 1 else { return }
     let frames = computeFrames(view: view, outlet: outlet, activeCols: activeCols)
+    guard frames.count == activeCols.count else { return }
     place(view, outlet, activeCols, frames)
   }
 
@@ -107,14 +108,14 @@ final class SplitHost {
 
   func teardownSecondaryColumns(outlet: UInt32) {
     activeColumns.removeValue(forKey: outlet)
-    columnWidths.removeValue(forKey: outlet)
+    fallbackWidths.removeValue(forKey: outlet)
     for k in Array(columnNavs.keys) where (k >> 8) == UInt64(outlet) { removeNav(forKey: k) }
   }
 
   func dispose() {
     for k in Array(columnNavs.keys) { removeNav(forKey: k) }
     activeColumns.removeAll()
-    columnWidths.removeAll()
+    fallbackWidths.removeAll()
   }
 
   private func computeFrames(view: SessionView, outlet: UInt32, activeCols: [UInt32]) -> [CGRect] {
@@ -122,9 +123,12 @@ final class SplitHost {
     let height = max(0, view.bounds.height)
     let engineFrames = engineSplitColumnFrames(view, activeCols: activeCols, height: height)
     if engineFrames.count == activeCols.count {
+      fallbackWidths.removeValue(forKey: outlet)
       return engineFrames
     }
-    let specs = columnWidths[outlet] ?? [:]
+    // After a measured placement, missing rows can mean the engine
+    // has folded the stack but the host still has two controllers.
+    guard let specs = fallbackWidths[outlet] else { return [] }
     let count = activeCols.count
     var widths = [CGFloat](repeating: 0, count: count)
     var used: CGFloat = 0

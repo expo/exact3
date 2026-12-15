@@ -115,6 +115,7 @@ pub(super) fn select_opt_in_hosts(
     resident: bool,
     dynamic_core: bool,
     sources: &mut Vec<PathBuf>,
+    own: &mut core_product::Selected,
 ) -> Result<OptInHosts> {
     let uses_video = exact_core_link::plan_uses_video(plan);
     if canvas && uses_video {
@@ -134,10 +135,10 @@ pub(super) fn select_opt_in_hosts(
             sources.push(root().join("apple/video/PlaybackControls.swift"));
         }
     }
-    let (native_views, app_native_sources) = native_views::select(plan, app_dir, canvas, resident)?;
+    own.packages = native_views::select(plan, app_dir, canvas, resident)?;
+    let native_views = own.packages.views;
     if native_views {
         sources.push(root().join("apple/native-views/NativeViewHost.swift"));
-        sources.extend(app_native_sources);
     }
     let select_control = crate::selection::select_control(plan, canvas, resident || dynamic_core);
     if select_control {
@@ -371,6 +372,14 @@ pub(super) fn compile_and_link(
     } else {
         bridge.into()
     };
+    if ctx.own.packages.calls {
+        bridge.push_str(native_views::calls::HEADER);
+        if ctx.ibex_carrier {
+            bridge.push_str(native_views::calls::WORKER);
+            sources.retain(|p| !p.ends_with("apple/swift/IbexCarrier.swift"));
+            sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
+        }
+    }
     if ctx.resident.is_some_and(|(_, _, kind)| kind.calls()) {
         sources.push(root().join("apple/development/AppCalls.swift"));
         bridge += &format!(
@@ -418,7 +427,28 @@ pub(super) fn compile_and_link(
         "-import-objc-header",
     ]);
     args.push(ctx.out.join("Bridge.h").display().to_string());
+    let separate = development
+        && !ctx.compile_only
+        && !ctx.sdui
+        && ctx.resident.is_none()
+        && ctx.canvas_product.is_none()
+        && ctx.own.packages.can_reuse_host();
     source_paths(&mut args, ctx.out, ctx.sdk);
+    let mut link = Vec::new();
+    if separate {
+        link.extend(strings(&[
+            "--sdk",
+            ctx.sdk_name,
+            "swiftc",
+            "-sdk",
+            ctx.sdk,
+            "-target",
+            ctx.triple,
+        ]));
+        paths::link_paths(&mut link);
+    } else {
+        paths::link_paths(&mut args);
+    }
     if ctx.clipboard_writer {
         super::clipboard::attach(
             ctx.out,
@@ -426,10 +456,26 @@ pub(super) fn compile_and_link(
             ctx.triple,
             ctx.swift_cache_root,
             &mut args,
+            separate.then_some(&mut link),
         )?;
     }
-    if ctx.native_views {
-        native_views::link_frameworks(ctx.app_dir, ctx.sdk_name, ctx.bundle, &mut args)?;
+    let package_build = native_views::local::Build {
+        out: ctx.out,
+        cache: ctx.swift_cache_root,
+        resources: ctx.bundle,
+        sdk: ctx.sdk,
+        sdk_name: ctx.sdk_name,
+        triple: ctx.triple,
+        clipboard: ctx.clipboard_writer,
+    };
+    if separate {
+        link.extend(
+            ctx.own
+                .packages
+                .attach_development(&package_build, &mut sources)?,
+        );
+    } else {
+        args.extend(ctx.own.packages.attach(&package_build, &mut sources)?);
     }
     for directory in [ctx.out.to_path_buf(), root().join("apple/include")] {
         args.extend(["-I".into(), directory.display().to_string()]);
@@ -462,9 +508,11 @@ pub(super) fn compile_and_link(
             ctx.triple,
             development,
             ctx.swift_cache_root,
+            separate.then_some(&mut args),
         )?;
         if !ctx.compile_only {
-            args.push(archive.display().to_string());
+            let linker = if separate { &mut link } else { &mut args };
+            linker.push(archive.display().to_string());
         }
         args.extend(["-I".into(), ctx.out.display().to_string()]);
     }
@@ -612,19 +660,30 @@ pub(super) fn compile_and_link(
             ctx.sdk,
             ctx.out,
             ctx.compile_only,
-            &mut args,
+            separate,
+            if separate { &mut link } else { &mut args },
         )?;
     }
     prebuilt::status_observation(simulator, ctx.app, ctx.app_dir, &mut sources, &mut args);
     seed_patches::stage_development_sources(development, &mut sources, ctx.out)?;
-    args.extend(
-        sources
-            .iter()
-            .filter(|path| {
-                !ctx.compile_only || path.extension().is_none_or(|extension| extension != "a")
-            })
-            .map(|path| path.display().to_string()),
-    );
+    if separate {
+        let (swift, libraries): (Vec<_>, Vec<_>) = sources
+            .into_iter()
+            .partition(|p| p.extension().is_some_and(|ext| ext == "swift"));
+        let object = native_views::reuse::host_object(ctx.out, &args, &swift)?;
+        link.push(object.display().to_string());
+        link.extend(libraries.iter().map(|p| p.display().to_string()));
+        args = link;
+    } else {
+        args.extend(
+            sources
+                .iter()
+                .filter(|path| {
+                    !ctx.compile_only || path.extension().is_none_or(|extension| extension != "a")
+                })
+                .map(|path| path.display().to_string()),
+        );
+    }
     let piece = select_piece(ctx);
     if ctx.compile_only && !reference {
         captured_inputs::check_clock(ctx.clock, ctx.selected_inputs, piece, &args)?;
@@ -965,6 +1024,14 @@ fn link_and_finalize(
         ctx.manifest,
     );
     opts.minimum_os = ctx.minimum_os.to_owned();
+    opts.usage_descriptions
+        .extend(ctx.own.packages.purposes.clone());
+    opts.authentication_schemes = ctx.own.packages.callbacks.iter().cloned().collect();
+    for scheme in ctx.own.packages.url_schemes() {
+        if !opts.url_schemes.contains(&scheme) {
+            opts.url_schemes.push(scheme);
+        }
+    }
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));

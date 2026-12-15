@@ -89,6 +89,9 @@ describe('shop publication', () => {
         fetch(request) {
           const path = new URL(request.url).pathname;
           if (/^\/regions\/[\w-]+\.js$/.test(path)) return new Response(Bun.file(join(site, path)));
+          if (path === '/exact-modules.mjs' || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
+            return new Response(Bun.file(join(site, path)));
+          }
           const row = documentFor(routes, path);
           return new Response(Bun.file(join(site, row.document)), {status: row.status ?? 200});
         },
@@ -135,6 +138,19 @@ describe('shop publication', () => {
     await node.waitFor();
     return node;
   }
+
+  test('an item code goes through the app-owned input and normalization service', async () => {
+    await visit('release', '/search', (operation) => ({
+      status: 200, json: {data: read(operation === 'Home' ? 'home' : 'search-1')},
+    }), async (page, requests) => {
+      const input = page.getByRole('textbox', {name: 'Enter item code'});
+      await input.fill('  jkt-12  ');
+      await input.press('Enter');
+      await page.waitForFunction(() => document.querySelector('[data-testid="search-input"]')?.value === 'JKT-12');
+      await page.getByTestId('search-count').waitFor();
+      expect(requests.some(r => r.operationName === 'Search' && r.variables.query === 'JKT-12')).toBe(true);
+    });
+  }, 20000);
 
   const lists = [
     {operation: 'CollectionProducts', path: '/collection/outer-layers', list: 'product-grid',

@@ -227,6 +227,8 @@ pub struct CoreEngine<
     kept: Option<Box<KeptStore>>,
     #[cfg(not(exact_core_no_std))]
     calls: CallMetrics,
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    module_samples: std::collections::BTreeMap<usize, (u64, u64)>,
     #[cfg(not(exact_core_no_std))]
     inspect: InspectionState,
     #[cfg(test)]
@@ -447,6 +449,8 @@ where
             kept: None,
             #[cfg(not(exact_core_no_std))]
             calls: CallMetrics::default(),
+            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+            module_samples: Default::default(),
             #[cfg(not(exact_core_no_std))]
             inspect: InspectionState::default(),
             #[cfg(test)]
@@ -495,6 +499,46 @@ where
             });
             Verdict::Queued
         }
+    }
+
+    /// A widget can publish its natural size only for its accepted mount.
+    /// Hosts must also check their instance token before forwarding a callback.
+    #[cfg(exact_native)]
+    pub fn set_native_intrinsic(
+        &mut self,
+        target: exact_scene::Target,
+        size: (f32, f32),
+    ) -> Verdict {
+        if self.view.status.in_flight()
+            || self
+                .receiver
+                .refused
+                .binary_search(&target.revision)
+                .is_ok()
+        {
+            return Verdict::Dropped;
+        }
+        let Some(id) = self.displayed(target, |scene, t| {
+            t.revision != 0
+                && t.revision == scene.header.revision
+                && scene.item(t.node).is_some_and(|item| {
+                    item.node.kind == exact_scene::Kind::NativeView as u32
+                        && item.node.generation == t.generation
+                })
+        }) else {
+            return Verdict::Dropped;
+        };
+        if !(size.0.is_finite() && size.1.is_finite() && size.0 > 0. && size.1 > 0.) {
+            return Verdict::AppRefused;
+        }
+        let Some(session) = &mut self.session else {
+            return Verdict::Ended;
+        };
+        if session.set_intrinsic_size(id, Some(size)).is_err() {
+            return Verdict::AppRefused;
+        }
+        self.view.status.changed(false);
+        Verdict::Accepted
     }
 
     /// Set the display grid before opening this session. Sibling scenes inherit it.
@@ -756,6 +800,8 @@ where
         {
             self.host.image_intrinsics.clear();
             self.calls.reset();
+            #[cfg(feature = "app-modules")]
+            self.module_samples.clear();
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         self.sync_dialog_open();

@@ -14,6 +14,9 @@ use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
+mod local;
+pub use local::{LocalCall, LocalRequest};
+
 struct SourceSpec {
     params: Vec<TypesId>,
     signature: CallSignature,

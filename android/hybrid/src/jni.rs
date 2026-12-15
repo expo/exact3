@@ -1048,6 +1048,29 @@ pub unsafe extern "C" fn Java_exact_android_Native_fieldEditQueued(
     u8::from(session.field_edit_queued(revision as u64, node as u32, generation as u32))
 }
 
+#[cfg(all(exact_native, exact_native_views))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_NativeMeasurement_report(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+    width: JFloat,
+    height: JFloat,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
+    u8::from(
+        session.engine.set_native_intrinsic(target, (width, height))
+            == exact_engine_api::Verdict::Accepted,
+    )
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_nativeEvent(
     env: JNIEnv,
@@ -1361,4 +1384,59 @@ pub unsafe extern "C" fn Java_exact_android_Native_destroy(
     if handle != 0 {
         drop(Box::from_raw(handle as *mut Session));
     }
+}
+
+#[cfg(exact_local_calls)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_LocalCalls_take(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JByteArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let bytes = (&mut *(handle as *mut Session)).take_local_calls();
+    if bytes.is_empty() {
+        ptr::null_mut()
+    } else {
+        new_byte_array(env, &bytes)
+    }
+}
+
+#[cfg(exact_local_calls)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_LocalCalls_complete(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    id: JLong,
+    reply: JByteArray,
+    now: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let bytes = read_byte_array(env, reply).filter(|b| !b.is_empty());
+    (&mut *(handle as *mut Session)).complete_local_call(id as u64, bytes, now as u64) as JBoolean
+}
+
+#[cfg(all(exact_local_calls, feature = "app-modules"))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_LocalCalls_sample(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    ticket: JLong,
+    sequence: JLong,
+    bytes: JByteArray,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let Some(bytes) = read_byte_array(env, bytes) else {
+        return 0;
+    };
+    (&mut *(handle as *mut Session)).publish_local_sample(ticket as u64, sequence as u64, &bytes)
+        as JBoolean
 }

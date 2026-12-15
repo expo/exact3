@@ -1,0 +1,19 @@
+use samples, read, openPicker from "local/counter"
+
+component App:
+  mutation greeting as shape string
+  state running = false
+  resource last = samples() when running as shape string else empty()
+  action toggle:
+    running = !running
+  action activate:
+    send greeting = read(label="Shop")
+  action open:
+    send greeting = openPicker()
+  view:
+    column height="100%" padding=16 gap=12:
+      button "Activate" press=activate
+      text (greeting ?? "Waiting")
+      button "Stream" testId="stream" press=toggle
+      text last testId="sample"
+      button "Open" testId="open" press=open

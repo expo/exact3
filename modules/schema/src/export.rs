@@ -190,7 +190,7 @@ fn packaging_inputs(row: &mut Value, contributions: &[BundleContribution]) {
     }
 }
 
-fn type_string(ty: &TypeRef, enums: &BTreeMap<&str, &[String]>) -> Result<String, String> {
+pub fn type_string(ty: &TypeRef, enums: &BTreeMap<&str, &[String]>) -> Result<String, String> {
     Ok(match ty {
         TypeRef::Bool => "bool".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } => "number".into(),

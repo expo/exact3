@@ -40,6 +40,7 @@ class GestureController(
     private val onAutoScroll: (SceneNode, Boolean) -> Unit = { _, _ -> },
     private val onTransformsChanged: () -> Unit = {},
 ) {
+    internal var onTransformUpdated: (() -> Unit)? = null
     class TransformState {
         var tx: Float = 0f
         var ty: Float = 0f
@@ -179,6 +180,9 @@ class GestureController(
             if (sampleReorderNow(nowS)) anyActive = true
             if (sampleVisuals(nowS)) anyActive = true
             hostView.invalidate()
+            if (EXACT_NATIVE_VIEWS_ENABLED) {
+                onTransformUpdated?.let { if (registrations.isNotEmpty() || scales.isNotEmpty() || reorderActive || hasReorderLists()) it() }
+            }
             if (anyActive) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
@@ -192,6 +196,17 @@ class GestureController(
     fun hasReorderLists(): Boolean = scene.reorderLists.isNotEmpty()
 
     fun isAnimating(): Boolean = animating
+
+    fun hasActiveTransforms(): Boolean {
+        if (animating || reorderSiblingOffsets.isNotEmpty()) return true
+        for (t in transforms.values) {
+            if (t.hasNonIdentity() || !t.heightOverride.isNaN()) return true
+        }
+        for (slot in scales.values) {
+            if (slot.sample.hasNonIdentity() || !slot.sample.heightOverride.isNaN()) return true
+        }
+        return false
+    }
 
     fun isReorderAutoScrolling(): Boolean = autoScrollListId != 0
 
@@ -558,6 +573,7 @@ class GestureController(
         val nowS = nowSeconds()
         Native.gestureReorderRejectHold(h, nowS)
         if (sampleReorderNow(nowS)) ensureAnimating()
+        onTransformUpdated?.invoke()
         hostView.invalidate()
         onTransformsChanged()
     }
@@ -916,6 +932,7 @@ class GestureController(
                     reorderDragging = true
                     sampleReorderNow(nowS)
                     ensureAnimating()
+                    onTransformUpdated?.invoke()
                     hostView.invalidate()
                     return TouchDecision.CLAIMED
                 }
@@ -951,6 +968,7 @@ class GestureController(
                     onTransformsChanged()
                 }
                 scheduleDeadline(nowS)
+                onTransformUpdated?.invoke()
                 hostView.invalidate()
                 return if (wasDragging) TouchDecision.CLAIMED else null
             }
@@ -1130,6 +1148,7 @@ class GestureController(
         sampleVisuals(nowS)
         hostView.invalidate()
         onTransformsChanged()
+        onTransformUpdated?.let { if (registrations.isNotEmpty() || scales.isNotEmpty() || reorderActive || hasReorderLists()) it() }
     }
 
     private fun drainCommits() {

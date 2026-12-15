@@ -525,6 +525,87 @@ printf '%s' "$out_apk"
     );
 }
 
+#[test]
+fn seeded_hybrid_host_classes_reject_stale_or_damaged_products() {
+    let script = include_str!("../build.sh");
+    let start = script
+        .find("host_product() {")
+        .expect("host archive boundary");
+    let end = script[start..].find("\n}\n").unwrap();
+    let cache = &script[start..start + end + 2];
+    let tmp = std::env::temp_dir().join(format!("exact-host-classes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    // Use the real shell function with stand-in files. No SDK or compiler runs in this test.
+    let probe = format!(
+        r#"set -eu
+root=$PWD
+stage="$root/with space"
+nv_stage="$root/modules"
+mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
+export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh
+chmod +x jdk/bin/java jdk/bin/javac
+world_game=""
+kotlin_compiler_cp="$root/compiler.jar"
+kotlinc=""
+android_jar="$root/android.jar"
+kotlin_stdlib="$root/kotlin.jar"
+r8_jar=""
+touch Host.kt compiler.jar android.jar kotlin.jar
+printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
+printf host > "$stage/app-classes.jar"
+printf api > "$nv_stage/exact-native-api.jar"
+{cache}
+miss() {{
+    if host_product classes load; then echo "unexpected reuse for $1" >&2; exit 1; fi
+}}
+miss cold
+host_product classes save
+printf modified > "$nv_stage/provider.kt"
+printf shifted > "$nv_stage/R.jar"
+printf old > "$stage/app-classes.jar"
+printf old > "$nv_stage/exact-native-api.jar"
+host_product classes load
+test "$(cat "$stage/app-classes.jar")" = host
+test "$(cat "$nv_stage/exact-native-api.jar")" = api
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh; do
+    printf changed > "$file"
+    miss "$file"
+    : > "$file"
+    host_product classes load
+done
+(JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
+touch World.java
+printf '%s\0' "$root/World.java" > "$stage/java-sources.list"
+miss java-added
+host_product classes save
+host_product classes load
+printf changed > World.java
+miss java-source
+: > World.java
+printf damaged >> target/android/host.classes
+miss damaged
+printf changed > Host.kt
+if host_product classes save; then exit 1; fi
+miss concurrent
+"#
+    );
+    let result = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .current_dir(&tmp)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(tmp);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[cfg(exact_native)]
 #[test]
 fn closing_press_checks_the_live_button_and_publishes_the_edits() {

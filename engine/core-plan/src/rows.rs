@@ -109,6 +109,11 @@ impl<'a> Sources<'a> {
             kinds.insert(p.str(p.sources[f.source.0 as usize].name), "fetches");
         }
         for m in &p.modules {
+            // App providers use the ordinary request/reply carrier. Their
+            // package row still excludes them from the JavaScript directory.
+            if !m.live && p.str(m.package).starts_with("local/") {
+                continue;
+            }
             let kind = if m.live { "modules.live" } else { "modules" };
             kinds.insert(p.str(p.sources[m.source.0 as usize].name), kind);
         }

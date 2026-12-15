@@ -1018,7 +1018,14 @@ fn lower_checked(
                         .ok_or("send arguments")?;
                     let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
-                    if plan.facts.app_module.has_source(name) {
+                    if plan.facts.modules.is_local(plan, name) {
+                        let call = plan
+                            .facts
+                            .modules
+                            .call(plan, name, &args)?
+                            .ok_or("missing local module")?;
+                        statements.push_str(&format!("moduleSend({id},{call});"));
+                    } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
                         statements.push_str(&format!("send({id},{},[{args}]);", quote(name)));
                     } else {

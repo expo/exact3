@@ -1,0 +1,45 @@
+use counter-box, preview-box, samples from "local/counter"
+
+component App:
+  mutation greeting as shape string
+  state count = 1
+  state events = 0
+  state blocked = false
+  state streaming = false
+  resource last = samples() when streaming as shape string else empty()
+  action toggle:
+    blocked = !blocked
+  action collect:
+    streaming = !streaming
+  state lastMsg = "none"
+  action onMsg(payload: string):
+    lastMsg = payload
+    events = events + 1
+    send greeting = lookup()
+  action bump:
+    count = count + 1
+  action highlight:
+    counter-box.highlight(target="widget")
+  view:
+    column height="100%" padding=12 gap=8:
+      text (greeting ?? "Waiting") testId="reply"
+      text `Count:${count} Events:${events} Msg:${lastMsg}` testId="status"
+      row gap=14:
+        button "Sheet" commandfor="modal" command="show-modal"
+        button "Rotate" press=highlight
+        button "Fail" press=toggle
+        button "Live" press=collect
+      column position="relative" width=330 height=330:
+        scroll width=330 height=330:
+          column gap=10:
+            counter-box id="widget" count=count changed=onMsg width=300 height=200 testId="nv-counter"
+            preview-box count=88 opacity=(blocked ? 0.6 : 1) changed=onMsg presentationFailed=onMsg width=300 height=120
+            text "Scroll test" height=400
+        column position="absolute" top=0 left=0 height=70 width=300 background-color="#0066ff66" pointer-events="none"
+        button position="absolute" top=78 left=90 width=150 height=48 background-color="#ffffff" press=bump:
+          text "Bump" color="#111111"
+      text last
+      dialog id="modal" width=280 height=260:
+        column:
+          text "Sheet"
+          button "Done" commandfor="modal" command="close"

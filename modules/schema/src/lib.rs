@@ -8,6 +8,7 @@ pub mod closure;
 pub mod codegen;
 pub mod digest;
 pub mod export;
+pub mod local;
 pub mod predicates;
 pub mod support;
 pub use predicates::{
@@ -1069,7 +1070,8 @@ impl ModuleSchema {
     ) {
         let mut vseen = BTreeSet::new();
         for v in &self.views {
-            if !is_ident(&v.name) || !vseen.insert(v.name.as_str()) {
+            let tag = self.kind == ModuleKind::AppLocal && v.name.contains('-') && is_slug(&v.name);
+            if !(is_ident(&v.name) || tag) || !vseen.insert(v.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.view",
                     path: format!("views.{}", v.name),

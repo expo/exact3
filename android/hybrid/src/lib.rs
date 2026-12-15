@@ -13,6 +13,8 @@ use exact_loader::Loader;
 #[cfg(exact_native)]
 use exact_scene::{FieldHints, Gesture};
 use exact_scene::{Snapshot, Target};
+#[cfg(all(exact_native, exact_native_views))]
+use std::collections::BTreeMap;
 use std::collections::{BTreeSet, HashMap};
 
 mod core_engine;
@@ -33,9 +35,13 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
+#[cfg(exact_local_calls)]
+mod local_calls;
 #[cfg(exact_native)]
 mod material;
 mod measure;
+#[cfg(all(exact_native, exact_native_views))]
+pub mod native_views;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -180,12 +186,18 @@ pub struct Session {
     pub(crate) live_vectors: BTreeSet<u32>,
     #[cfg(feature = "ibex-carrier")]
     pub(crate) ibex: Option<exact_core_engine::ibex_carrier::IbexAppCarrier>,
+    #[cfg(exact_local_calls)]
+    local_calls: local_calls::LocalCalls,
     #[cfg(all(exact_native, exact_transforms))]
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_hrefs))]
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub(crate) live_native_views: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -375,6 +387,8 @@ impl Session {
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]
             ibex: None,
+            #[cfg(exact_local_calls)]
+            local_calls: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_hrefs))]
@@ -384,6 +398,10 @@ impl Session {
                 dialog_commands_enabled,
                 ..Default::default()
             },
+            #[cfg(all(exact_native, exact_native_views))]
+            live_native_views: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_native_views))]
+            live_native_view_flags: BTreeMap::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -431,7 +449,9 @@ impl Session {
         {
             self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
         }
-        #[cfg(feature = "ibex-carrier")]
+        #[cfg(exact_local_calls)]
+        self.pump_with_local_calls(now_ms);
+        #[cfg(all(feature = "ibex-carrier", not(exact_local_calls)))]
         core_engine::pump_loader_with_ibex(
             &mut self.engine,
             &mut self.loader,
@@ -439,7 +459,7 @@ impl Session {
             &mut self.ibex,
             now_ms,
         );
-        #[cfg(not(feature = "ibex-carrier"))]
+        #[cfg(not(any(feature = "ibex-carrier", exact_local_calls)))]
         let _ = self
             .loader
             .pump(&mut self.engine, &mut self.transport, now_ms);
@@ -528,7 +548,7 @@ impl Session {
         let event = Event::Press { node };
         #[cfg(exact_native)]
         {
-            self.run_displayed(revision, generation, event.into(), now_ms)
+            self.run_displayed(revision, generation, event.into(), now_ms, true)
         }
         #[cfg(not(exact_native))]
         {
@@ -548,6 +568,7 @@ impl Session {
         generation: u32,
         input: exact_engine_api::ShownInput,
         now_ms: u64,
+        _activates: bool,
     ) -> bool {
         if exact_engine_api::ShownInputs::post_shown(
             &mut self.engine,
@@ -560,6 +581,13 @@ impl Session {
             return false;
         }
         let v = self.drain_engine();
+        #[cfg(exact_local_calls)]
+        if _activates {
+            self.pump_after_activation(v, now_ms);
+        } else {
+            self.pump_loader(now_ms);
+        }
+        #[cfg(not(exact_local_calls))]
         self.pump_loader(now_ms);
         matches!(v, Verdict::Accepted | Verdict::Idle)
     }
@@ -602,7 +630,7 @@ impl Session {
         #[cfg(exact_native)]
         {
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
-            self.run_displayed(revision, generation, input, now_ms)
+            self.run_displayed(revision, generation, input, now_ms, false)
         }
         #[cfg(not(exact_native))]
         {
@@ -637,6 +665,9 @@ impl Session {
                 return false;
             }
             let v = self.drain_engine();
+            #[cfg(exact_local_calls)]
+            self.pump_after_activation(v, now_ms);
+            #[cfg(not(exact_local_calls))]
             self.pump_loader(now_ms);
             v == Verdict::Accepted
         }

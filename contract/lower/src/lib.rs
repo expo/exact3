@@ -656,6 +656,7 @@ fn lower_body<'a>(
         // @ref LLP 1035.005.000 D1 — the VM's allowlist is exactly what the
         // body assigns or sends through every branch, in slot order.
         let mut writes: Vec<_> = a.effects().iter().map(|e| l.slot_named(e.target)).collect();
+        l.local_write(&a.body, &mut writes);
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);

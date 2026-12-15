@@ -22,11 +22,17 @@ struct AppShortcutInput {
     if !events.isEmpty { _ = waiting(session) }
   }
 
+  @MainActor private static func keyWindow(_ host: SessionView) -> NSWindow? {
+    guard let window = macInputWindow(host) else { return nil }
+    if window === host.window { return host.isWindowKey ? window : nil }
+    return window === host.routeSheets.front ? window : nil
+  }
+
   @MainActor mutating func postKey(
     _ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget,
     _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false
   ) -> Bool {
-    let ordered = host.isWindowKey && macInputWindow(host) === host.window
+    let ordered = Self.keyWindow(host) != nil
     if ordered && hold(event, session) { return true }
     next &+= 1
     let payload = macKeyboardPayload(event, composing: composing)
@@ -74,7 +80,7 @@ struct AppShortcutInput {
   // Let the window-update drain unwind before an editor can publish another change.
   @MainActor mutating func finish(_ host: SessionView, _ request: UInt64) {
     guard pending == request else { return }
-    guard !events.isEmpty, let window = host.window else {
+    guard !events.isEmpty, let window = Self.keyWindow(host) else {
       cancel()
       return
     }
@@ -86,7 +92,7 @@ struct AppShortcutInput {
         if host.shortcutInput.pending == nil { host.shortcutInput.cancel() }
       }
       while host.shortcutInput.pending == nil, let input = host.shortcutInput.events.popFirst() {
-        guard !host.retired, host.isWindowKey, host.window === window else { return }
+        guard !host.retired, Self.keyWindow(host) === window else { return }
         switch input {
         case .key(let event):
           guard event.window == nil || event.window === window else { return }

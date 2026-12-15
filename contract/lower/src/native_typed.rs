@@ -38,6 +38,10 @@ pub struct DeclaredView {
     /// Each declared prop's type as the interface writes it
     /// (`option<MapMarker[]>`).
     pub props: BTreeMap<String, String>,
+    /// Props that each placement must supply.
+    pub required: Vec<String>,
+    /// Typed literal defaults for omitted props.
+    pub defaults: serde_json::Map<String, Json>,
     /// Each event beyond the nine every module view sends, with its
     /// arguments' types.
     pub events: BTreeMap<String, Vec<String>>,
@@ -63,9 +67,13 @@ pub(crate) fn used_extensions(
 
 /// Whether the package view `tag` declares a prop named `name`.
 pub(crate) fn declares_prop(cx: &LowerCx, tag: &str, name: &str) -> bool {
-    cx.declared_views
-        .get(tag)
-        .is_some_and(|v| v.props.contains_key(name))
+    cx.declared_views.get(tag).is_some_and(|v| {
+        if v.extension.starts_with("local/") {
+            v.props.contains_key(name) || v.events.contains_key(name)
+        } else {
+            v.props.contains_key(name) && crate::tags::renamed(name).is_none()
+        }
+    })
 }
 
 /// Whether string literal `value` is one of the cases enum declaration `decl` (or its option) names: a literal

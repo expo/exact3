@@ -38,8 +38,38 @@ pub(crate) fn render_plan_plist(
     has_bundled_fonts: bool,
     plan: &exact_plan::Plan,
 ) -> Result<String, String> {
+    render_plan_permissions(
+        config,
+        has_bundled_fonts,
+        plan,
+        &Default::default(),
+        &Default::default(),
+    )
+}
+
+pub(crate) fn render_plan_permissions(
+    config: &MacosAppConfig,
+    has_bundled_fonts: bool,
+    plan: &exact_plan::Plan,
+    purposes: &std::collections::BTreeMap<String, String>,
+    callbacks: &std::collections::BTreeSet<String>,
+) -> Result<String, String> {
     use exact_schema::PropId;
     let mut menus = String::new();
+    if !callbacks.is_empty() {
+        menus.push_str("  <key>ExactAuthenticationSchemes</key><array>\n");
+        for scheme in callbacks {
+            menus.push_str(&format!("    <string>{}</string>\n", xml_escape(scheme)));
+        }
+        menus.push_str("  </array>\n");
+    }
+    for (name, value) in purposes {
+        menus.push_str(&format!(
+            "  <key>{}</key>\n  <string>{}</string>\n",
+            xml_escape(name),
+            xml_escape(value)
+        ));
+    }
     for binding in plan.bindings.iter() {
         if binding.kind != exact_plan::BindingKind::Prop {
             continue;
@@ -181,4 +211,23 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
         config.window.min_width,
         config.window.min_height,
     ))
+}
+
+pub(crate) fn capture_entitlements(
+    purposes: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let mut xml =
+        String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
+    for (usage, name) in [
+        ("NSCameraUsageDescription", "camera"),
+        ("NSMicrophoneUsageDescription", "audio-input"),
+    ] {
+        if purposes.contains_key(usage) {
+            xml.push_str(&format!(
+                "<key>com.apple.security.device.{name}</key><true/>"
+            ));
+        }
+    }
+    xml.push_str("</dict></plist>");
+    xml
 }

@@ -1,0 +1,12 @@
+{
+  "name": "CameraScanner",
+  "app": {
+    "id": "dev.exact.camerascanner",
+    "name": "CameraScanner"
+  },
+  "packages": ["local/camera"],
+  "grants": ["media.camera"],
+  "android": {
+    "permissions": ["android.permission.CAMERA"]
+  }
+}

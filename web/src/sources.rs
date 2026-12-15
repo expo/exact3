@@ -88,6 +88,10 @@ pub(crate) fn has_record(plan: &Plan) -> bool {
     plan.resources.iter().any(|r| contains(plan, r.ty, 0))
 }
 pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -> Checked<String> {
+    // The compiler's private unit receiver commits an effect without a result slot.
+    if path == Some("@local/effects") && plan.type_(ty).kind == TypeKind::Unit {
+        return Ok("null".into());
+    }
     decode_reply(plan, ty, value, path, false)
 }
 fn decode_reply(

@@ -5,7 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+app-modules = ["dep:exact-js-value", "dep:serde_json"]
+
 [dependencies]
+exact-js-value = { path = "../../js/value", optional = true }
+serde_json = { version = "1", optional = true }
 exact-core = { path = "../core" }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }

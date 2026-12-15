@@ -293,10 +293,9 @@ impl Loader<'_, '_> {
             names.extend(wrist.map(|watch| watch.component.clone()));
             (primary || wrist.is_none(), names)
         };
-        let clipboard = crate::preflight::lists_package(&manifest, "@exact/clipboard");
         let calls = src.map_or_else(BTreeSet::new, |src| {
             let (primary, names) = roots(key);
-            self.load_for_admission(key, src, primary, &names, data_module, clipboard)
+            self.load_for_admission(key, src, primary, &names, data_module, &manifest)
         });
         let mut other_results = Vec::new();
         let mut provider_lookups = self.cx.observed_paths.as_ref().map(|_| Vec::new());
@@ -341,7 +340,7 @@ impl Loader<'_, '_> {
                             primary,
                             &names,
                             Some(&app_root.join("app.ts")),
-                            clipboard,
+                            &manifest,
                         );
                         let complete = loader.complete();
                         let borrowed_pkgs = loader.packages(&calls);
@@ -423,6 +422,7 @@ impl Loader<'_, '_> {
                 }
             }
         }
+        self.check_local_tags(&manifest);
         let own = self.packages(&calls);
         // Each loaded interface's web provider is selected once: admission
         // checks its requirements and the package record keeps the same one.
@@ -541,8 +541,9 @@ impl Loader<'_, '_> {
         primary: bool,
         roots: &[String],
         data_module: Option<&Path>,
-        clipboard: bool,
+        manifest: &Manifest,
     ) -> BTreeSet<String> {
+        let clipboard = crate::preflight::lists_package(manifest, "@exact/clipboard");
         self.keep_going = true;
         if let Err(errors) = self.load_source(key, src, 0) {
             self.edge_errors.extend(errors);
@@ -554,6 +555,11 @@ impl Loader<'_, '_> {
         if let Err(errors) = self.prepare_members() {
             self.edge_errors.extend(errors);
         }
+        if primary {
+            if let Err(errors) = self.link_locals(manifest) {
+                self.edge_errors.extend(errors);
+            }
+        }
         if let Some(module) = data_module.filter(|_| primary) {
             if let Err(errors) = self.load_data_packages(module) {
                 self.edge_errors.extend(errors);
@@ -563,12 +569,16 @@ impl Loader<'_, '_> {
         let (roots, reached) = self.reached(imports.as_ref(), primary, roots);
         let tags = reached
             .iter()
-            .flat_map(|&(unit, index)| Node::walk(&self.units[unit].file.components[index].view))
-            .filter_map(|node| match node {
-                Node::Element { tag, .. } if contract_lower::is_module_tag(tag) => {
-                    Some(tag.clone())
-                }
-                _ => None,
+            .flat_map(|&(unit, index)| {
+                let imports = imports.as_ref();
+                Node::walk(&self.units[unit].file.components[index].view).filter_map(move |node| {
+                    match node {
+                        Node::Element { tag, .. } if contract_lower::is_module_tag(tag) => {
+                            Some(scoped(imports, unit, super::Kind::Component, tag).to_owned())
+                        }
+                        _ => None,
+                    }
+                })
             })
             .collect();
         let before = self.units.len();
@@ -599,6 +609,14 @@ impl Loader<'_, '_> {
                 Err(errors) => self.edge_errors.extend(errors),
             }
         }
+        calls.extend(tags);
+        calls.extend(
+            self.sources
+                .views
+                .values()
+                .filter(|view| self.sources.linked_locals.contains(&view.package))
+                .map(|view| view.tag.clone()),
+        );
         self.imports = imports;
         self.keep_going = false;
         let sources = &self.sources;
@@ -843,6 +861,49 @@ impl Loader<'_, '_> {
             .collect()
     }
 
+    fn check_local_tags(&mut self, manifest: &Manifest) {
+        let Some((_, scopes)) = &self.imports else {
+            return;
+        };
+        if !self
+            .sources
+            .views
+            .values()
+            .any(|v| v.package.starts_with("local/"))
+        {
+            return;
+        }
+        let legacy = crate::native::roster(manifest).unwrap_or_default();
+        for (unit, scope) in self.units.iter().zip(scopes) {
+            for (tag, span) in contract_lower::module_tags(&unit.file) {
+                let binding = scope.names.get(&(super::Kind::Component, tag.clone()));
+                let bound = binding.unwrap_or(&tag);
+                if self
+                    .sources
+                    .views
+                    .get(bound)
+                    .is_some_and(|v| v.package.starts_with("local/"))
+                {
+                    let why = if binding.is_none() {
+                        format!("`{tag}` is a generated tag. Import the view by its declared name.")
+                    } else if legacy.contains(&tag)
+                        || (tag != *bound && self.sources.views.contains_key(&tag))
+                    {
+                        format!("`{tag}` already names another view. Rename the import with `as`.")
+                    } else {
+                        continue;
+                    };
+                    self.edge_errors
+                        .push(self.sources.resolve(super::name_error(
+                            "contract-use-view-tag",
+                            why,
+                            span,
+                        )));
+                }
+            }
+        }
+    }
+
     fn packages<'a>(&'a self, calls: &BTreeSet<String>) -> Vec<(usize, PackageUse<'a>)> {
         self.package_metadata
             .iter()
@@ -851,7 +912,7 @@ impl Loader<'_, '_> {
                     Origin::Pinned(name) | Origin::Package { name, .. } => name,
                     _ => return None,
                 };
-                let operations = self.units[index]
+                let mut operations: BTreeSet<_> = self.units[index]
                     .file
                     .modules
                     .iter()
@@ -865,6 +926,16 @@ impl Loader<'_, '_> {
                     })
                     .map(|m| m.declared.as_str())
                     .collect();
+                if name.starts_with("local/") {
+                    if let Some((unique, _)) = &self.imports {
+                        operations.extend(unique[index].iter().filter_map(
+                            |((kind, declared), tag)| {
+                                (*kind == super::Kind::Component && calls.contains(tag))
+                                    .then_some(declared.as_str())
+                            },
+                        ));
+                    }
+                }
                 Some((
                     index,
                     PackageUse {

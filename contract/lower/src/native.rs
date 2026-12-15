@@ -81,7 +81,6 @@ pub(crate) fn declared(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> bool {
         && a.name != "class"
         && a.name != "gesture"
         && crate::dataset::word(&a.name).is_none()
-        && tags::renamed(&a.name).is_none()
         && crate::native_typed::declares_prop(cx, tag, &a.name)
 }
 
@@ -93,10 +92,30 @@ pub(crate) fn split_declared(
     tag: &str,
     attrs: &[Attr],
 ) -> Option<(Vec<Attr>, Vec<Attr>)> {
-    attrs
-        .iter()
-        .any(|a| declared(cx, tag, a))
-        .then(|| attrs.iter().cloned().partition(|a| declared(cx, tag, a)))
+    let view = cx.declared_views.get(tag)?;
+    let mount = view
+        .extension
+        .starts_with("local/")
+        .then(|| {
+            attrs
+                .iter()
+                .find(|a| a.name == "id" && matches!(a.value, contract_syntax::Expr::Str(..)))
+        })
+        .flatten();
+    if mount.is_none() && !attrs.iter().any(|a| declared(cx, tag, a)) {
+        return None;
+    }
+    let (mut props, rest): (Vec<_>, Vec<_>) =
+        attrs.iter().cloned().partition(|a| declared(cx, tag, a));
+    // Keep the box id and send the same literal through the native prop
+    // channel so hosts can resolve committed view commands.
+    if let Some(id) = mount {
+        props.push(Attr {
+            name: "@exact:id".into(),
+            ..id.clone()
+        });
+    }
+    Some((props, rest))
 }
 
 /// A known attribute a module tag cannot use, refused by name. The table
@@ -285,7 +304,10 @@ impl Lowerer<'_> {
         for a in leftovers {
             match view.events.get(&a.name) {
                 Some(args) => self.view_event(tag, args, a, handlers)?,
-                None if is_package_view && !view.props.contains_key(&a.name) => {
+                None if is_package_view
+                    && a.name != "@exact:id"
+                    && !view.props.contains_key(&a.name) =>
+                {
                     return err(
                         "lower-native-attr",
                         format!(
@@ -299,6 +321,42 @@ impl Lowerer<'_> {
                     keyed.insert(a.name.as_str(), a);
                 }
             }
+        }
+        let at = leftovers.first().map_or_else(Span::default, |a| a.span);
+        for name in &view.required {
+            if !keyed.contains_key(name.as_str()) {
+                return err(
+                    "contract-view-prop",
+                    format!("`{tag}` requires the prop `{name}`"),
+                    at,
+                );
+            }
+        }
+        let mut defaults = Vec::new();
+        for (name, default) in &view.defaults {
+            use contract_syntax::Expr;
+            let value = match default {
+                serde_json::Value::String(v) => Expr::Str(v.clone(), at),
+                serde_json::Value::Number(v) => Expr::Number(v.as_f64().unwrap(), at),
+                serde_json::Value::Bool(v) => Expr::Bool(*v, at),
+                serde_json::Value::Null => continue,
+                _ => {
+                    return err(
+                        "contract-view-prop",
+                        format!("Invalid default for `{tag}` prop `{name}`"),
+                        at,
+                    )
+                }
+            };
+            defaults.push(Attr {
+                name: name.clone(),
+                value,
+                written: false,
+                span: at,
+            });
+        }
+        for a in &defaults {
+            keyed.entry(&a.name).or_insert(a);
         }
         let mut asm = Asm::new();
         let mut depth = locals;
@@ -383,6 +441,84 @@ pub fn names_tokens_outside_views(file: &File, root: &contract_types::ComponentT
             .keys()
             .any(|s| !exact_plan::host_owned_source(s))
         || !module_tags(file).is_empty()
+}
+
+/// A view command names a single placement by literal id. The host
+/// captures its current incarnation when the action commits.
+pub(crate) fn check_command(
+    plan: &exact_plan::Plan,
+    view: &[Node],
+    name: &str,
+    args: &[contract_syntax::Expr],
+    span: Span,
+) -> Result<(), LowerError> {
+    use contract_syntax::Expr;
+    let Some(module) = plan.module_named(name) else {
+        return err(
+            "contract-view-command",
+            "Missing view command declaration",
+            span,
+        );
+    };
+    let sub: serde_json::Value =
+        serde_json::from_str(plan.str(module.substitute)).unwrap_or_default();
+    let Some(tag) = sub["viewCommand"]["tag"].as_str() else {
+        return err("contract-view-command", "Missing view command target", span);
+    };
+    let target = match args {
+        [Expr::Call(_, fields, _)] => fields.iter().find_map(|arg| {
+            let Expr::NamedArg(key, value, _) = arg else {
+                return None;
+            };
+            match value.as_ref() {
+                Expr::Str(id, _) if key == "target" && !id.is_empty() => Some(id.as_str()),
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    let Some(id) = target else {
+        return err(
+            "contract-view-command",
+            "Give the view command a literal target id",
+            span,
+        );
+    };
+    let mut stack = vec![(view, false)];
+    let mut found = false;
+    while let Some((nodes, repeated)) = stack.pop() {
+        for node in nodes {
+            if let Node::Element {
+                tag: placed, attrs, ..
+            } = node
+            {
+                if attrs
+                    .iter()
+                    .any(|a| a.name == "id" && matches!(&a.value, Expr::Str(s, _) if s == id))
+                {
+                    if found || placed != tag || repeated {
+                        return err(
+                            "contract-view-command",
+                            format!("`{id}` must identify exactly one `{tag}`"),
+                            span,
+                        );
+                    }
+                    found = true;
+                }
+            }
+            for list in node.child_lists() {
+                stack.push((list, repeated || matches!(node, Node::Each { .. })));
+            }
+        }
+    }
+    if !found {
+        return err(
+            "contract-view-command",
+            format!("No `{tag}` has id `{id}`"),
+            span,
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

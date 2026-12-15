@@ -61,6 +61,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
+  module           Create or inspect app-owned native modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -4537,8 +4538,8 @@ Hosts: none; it takes no host.
 Target: none.
 Arguments:
   --profile <string>  optional. E7 distribution profile (default app-store).
-  --recovery <path>  optional. Recovery EvolutionManifest JSON path.
-  --candidate <path>  optional. Candidate EvolutionManifest JSON path.
+  --recovery <path>  optional. Recovery evolution or ExactModules.json path.
+  --candidate <path>  optional. Candidate evolution or ExactModules.json path.
 Flags:
   --check  Validate the profile and supplied manifests.
 Global flags: --json, --strict, --help.
@@ -4739,6 +4740,66 @@ Its result, when it passes:
     "action",
     "ok",
     "data"
+  ],
+  "type": "object"
+}
+```
+
+## `module`
+
+```text
+exact module: Create or inspect app-owned native modules.
+
+Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
+
+`exact module new barcode` adds local/barcode to app.json and writes
+module.contract and web, iOS, Android and macOS providers in modules/barcode.
+`exact module inspect ios` lists public members and grants.
+Add --receipt candidate.json to export a candidate for push.
+
+Hosts: none; it takes no host.
+Target: <action>, required. Use new or inspect.
+Arguments:
+  <name>  required. Slug for new or ios, android, macos or web for inspect.
+  --receipt <string>  optional. Write the candidate to a new file.
+  --app <string>  optional. The app directory.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "files": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "link": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "package": {
+      "type": "string"
+    },
+    "surface": {
+      "type": "object"
+    },
+    "target": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "files"
   ],
   "type": "object"
 }

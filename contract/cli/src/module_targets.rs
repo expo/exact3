@@ -28,6 +28,11 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
 pub fn reached_module_slices(plan: &Plan) -> Vec<(String, String)> {
     reached(plan)
         .map(|(pkg, _, slice, _)| (pkg.into(), slice.into()))
+        .chain(plan.views.iter().filter_map(|view| {
+            let pkg = plan.str(view.package);
+            pkg.starts_with("local/")
+                .then(|| (pkg.into(), "core".into()))
+        }))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -222,6 +227,8 @@ struct SavedAdmission<T> {
     importer: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     source_root: String,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    linked_locals: BTreeSet<String>,
     packages: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     declarations: Option<String>,
@@ -292,6 +299,12 @@ fn encode_admission(
                 .collect();
             row.operations.retain(|name| {
                 operations.contains(name.as_str())
+                    || (row.name.starts_with("local/")
+                        && plan.views.iter().any(|view| {
+                            plan.str(view.package) == row.name
+                                && plan.str(view.tag)
+                                    == exact_module_schema::local::view_tag(&row.name, name)
+                        }))
                     || (row.name == "@exact/clipboard"
                         && name == "writeText"
                         && uses_clipboard_writer(plan))
@@ -303,6 +316,7 @@ fn encode_admission(
         role: role.into(),
         importer: portable_path(&sources.admission_importer),
         source_root: portable_path(&sources.admission_root),
+        linked_locals: sources.linked_locals.clone(),
         packages,
         declarations,
     })
@@ -653,6 +667,23 @@ fn saved_requirements(
         let mut error = name_error(
             "manifest-app-id-mismatch",
             format!("saved plan names app `{}` but the selected manifest names `{}`; select its app or rebuild from source", plan.app_id, document.0.id),
+            Span::default(),
+        );
+        error.file = Some(document.1.clone().into());
+        return Err(vec![error]);
+    }
+    if role == "app"
+        && document
+            .0
+            .linked_locals()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>()
+            != record.linked_locals
+    {
+        let mut error = name_error(
+            "manifest-link-changed",
+            "The saved plan links a different set of app-owned packages. Rebuild from source."
+                .into(),
             Span::default(),
         );
         error.file = Some(document.1.clone().into());

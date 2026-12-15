@@ -39,6 +39,7 @@ pub fn attach(
     triple: &str,
     swift_cache_root: &Path,
     args: &mut Vec<String>,
+    link: Option<&mut Vec<String>>,
 ) -> Result<()> {
     let package = root().join("modules/packages/clipboard/swift");
     let include = package.join("include");
@@ -50,6 +51,11 @@ pub fn attach(
     )
     .map_err(|e| e.to_string())?;
     fs::write(&generated, schema.content).map_err(|e| format!("{}: {e}", generated.display()))?;
+    let flags = if link.is_some() {
+        native_views::reuse::cache_flags(swift_cache_root)?
+    } else {
+        vec![]
+    };
     for (module, sources) in [
         (
             "ExactModules",
@@ -61,7 +67,12 @@ pub fn attach(
         ),
     ] {
         let archive = out.join(format!("lib{module}.a"));
-        let module_path = out.join(format!("{module}.swiftmodule"));
+        let module_dir = if link.is_some() && module == "ExactClipboardAdapter" {
+            native_views::reuse::sdk_directory(out, module, args)?
+        } else {
+            out.to_path_buf()
+        };
+        let module_path = module_dir.join(format!("{module}.swiftmodule"));
         let mut command = strings(&[
             "swiftc",
             "-parse-as-library",
@@ -85,13 +96,22 @@ pub fn attach(
             "-emit-module-path",
             &module_path.display().to_string(),
         ]);
+        command.extend_from_slice(&flags);
+        if link.is_some() && module == "ExactModules" {
+            command.extend([
+                "-enable-library-evolution".into(),
+                "-emit-module-interface-path".into(),
+                out.join("ExactModules.swiftinterface")
+                    .display()
+                    .to_string(),
+            ]);
+        }
         command.extend(sources.iter().map(|s| s.display().to_string()));
         command.extend(["-o".into(), archive.display().to_string()]);
         run_swift(&command, swift_cache_root)?;
     }
-    args.extend(strings(&[
-        "-I",
-        &include.display().to_string(),
+    args.extend(strings(&["-I", &include.display().to_string()]));
+    link.unwrap_or(args).extend(strings(&[
         "-L",
         &out.display().to_string(),
         "-lExactClipboardAdapter",

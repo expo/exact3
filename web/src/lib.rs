@@ -414,6 +414,7 @@ fn prepare_inner(
         census.additional_refusals = addresses;
         return Err(last.into());
     }
+    let authored = compiled;
     let mut compiled = compiled.clone();
     admission::auth::lower(&mut compiled, manifest);
     admission::authored_data(manifest)?;
@@ -511,15 +512,16 @@ fn prepare_inner(
     })?;
     let mut readers = markup::row::Readers::inspect(&readers_plan, map, &app, &mut replies)?;
     let mut app_module = app_data::esm::AppModule::default();
+    let mut type_warning = None;
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
             app_data::specialize(plan, map, &app, manifest, resolve)
         })? {
-            Some(app_data::Input::TypeScript(bytes)) => {
-                inputs.insert(app_data::MODULE.into(), bytes);
-                None
-            }
-            Some(app_data::Input::TypeScriptEsm(modules, module)) => {
+            Some(app_data::Input::TypeScript(modules, module)) => {
+                // bundle_local_esm already checks against the generated local module interfaces.
+                if !module.local_imports {
+                    type_warning = app_data::types::check(authored, map, &modules)?;
+                }
                 inputs.extend(modules);
                 app_module = module;
                 None
@@ -854,11 +856,11 @@ fn prepare_inner(
     plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
     let mut tabs_by_document = BTreeMap::new();
     let mut document_files = std::collections::BTreeSet::new();
-    let supports_regions = options.fragment.is_none()
+    let full_documents = options.fragment.is_none()
         && census.embed.is_none()
         && snapshot.is_none()
-        && !routes::split::selected(&plan)
-        && !drawing::Drawings::any_surface(&plan);
+        && !routes::split::selected(&plan);
+    let supports_regions = full_documents && !drawing::Drawings::any_surface(&plan);
     let literal_regions = supports_regions
         && routed
         && matches!(cold_entries, ColdEntries::Automatic)
@@ -882,7 +884,8 @@ fn prepare_inner(
     ) && !uses_sdui;
     census.tx_split = tx_split;
     let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
-    census.data_regions = supports_regions
+    census.data_regions = full_documents
+        && drawing::Drawings::can_share_data(&plan)
         && routed
         && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
@@ -1405,6 +1408,7 @@ fn prepare_inner(
         .into_iter()
         .map(|site| control::readonly_diagnostic(site, map, &app))
         .collect();
+    warnings.extend(type_warning);
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, &app));
     }

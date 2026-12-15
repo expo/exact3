@@ -274,6 +274,7 @@ pub(super) struct SwiftHooks {
     pub symbol_paint: bool,
     pub video: bool,
     pub native_views: bool,
+    pub app_modules: bool,
     pub select_control: bool,
     pub slider: bool,
     pub switch_control: bool,
@@ -1051,9 +1052,6 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func resetRecycledVideo(_ view: SessionView, _ child: UIView) { view.resetRecycledVideoView(child) }\n",
             );
         }
-        if self.native_views {
-            out.push_str(super::native_views::NATIVE_VIEW_HOOKS);
-        }
         if self.material {
             out.push_str(
                 "@MainActor @inline(__always) func materialFace(_ view: SessionView, _ id: UInt32) { view.syncMaterialFace(id) }\n\
@@ -1172,10 +1170,15 @@ impl SwiftHooks {
         if self.ibex_carrier {
             out.push_str(
                 "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
-                 func pumpIbexCarrier(_ view: SessionView) -> Bool { IbexCarrierHost.attached(to: view)?.pumpSession(view.session) ?? false }\n\
                  func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
             );
         }
+        super::native_views::calls::pump(
+            self.app_modules,
+            self.ibex_carrier,
+            self.native_views,
+            out,
+        );
         if self.window_host && self.in_app_abi {
             window_hooks::emit_app_hooks(out, shared_delivery, self.ibex_carrier);
         }

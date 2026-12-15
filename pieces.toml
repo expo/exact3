@@ -66,6 +66,13 @@ seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 46250
 grow = [
+  [19, "Bind local calls to the active resource and dispatch typed providers alongside browser module exports (LLP 1172.008.003 D2)."],
+  [79, "Cancel idle streams and retire per-resource TypeScript calls while keeping local code out of legacy hosts (LLP 1172.008.003 D4)."],
+  [28, "Keep eligible local providers on shared route documents and guard pinned imports (LLP 1172.008.003 D5–D6)."],
+  [29, "Limit grant lines to selected app packages and retire retry buttons with their widgets (LLP 1172.008.003 D2 and D5)."],
+  [33, "Keep the newest pending sample until a browser frame and flush on completion (LLP 1172.008.003 D4)."],
+  [185, "Validate events with the provider schema and assemble typed requests for live resources (LLP 1172.008.003 D4)."],
+  [420, "Bundle selected providers and bind their resources, view events and commands to the browser session (LLP 1172.008.003 D3–D5)."],
   [234, "Share URL code and cold route settlements across parameter shells, with counted publication work"],
   [328, "Authenticate deferred templates through the shared module and count work at publication boundaries"],
   [55, "Reuse checked router metadata across cold boots and count constructions in the publication walk"],
@@ -340,6 +347,10 @@ grow = [
   [19, "Correlate game send refusals and wake the current Contract canvas once when input capacity returns (LLP 1183.011 B9)."],
   [3, "Watch the web TypeScript entry and its relative imports through publication (LLP 1199 D4)."],
   [19, "Keep date and time values in the native control session from the first edit through publication (LLP 1172.011.000 D2)."],
+  [63, "Distinguish live Markdown rows from precomputed rows and validate the selected text, wrapper and plain neighbors (LLP 1264.002 D4)."],
+  [88, "Check publication inputs against Contract declarations and report skipped checks (LLP 1172.011 E10)."],
+  [30, "Reach stream commands and project opt-in hint tracking, keyboard rings and numeric appearance (LLP 1172.011, 1183.011)."],
+  [5, "Project explicit browser font smoothing and limit thumb transitions to shadow changes with motion enabled (LLP 1172.011)."],
 ]
 
 [[piece]]
@@ -354,6 +365,9 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [3, "List app URL handlers in the linked package inspection (LLP 1172.008.003 D6)."],
+  [88, "Publish a verified Android test APK through the build command (LLP 1172.008.003 D3)."],
+  [235, "Create app packages, inspect target selections and check native update candidates (LLP 1172.008.003 D1 and D6)."],
   [15, "Check the selected macOS SDK without invoking developer tools during setup (LLP 1252 D1)."],
   [14, "Add exact fmt and exact check CLI verbs for Beta table-generated editor basics (LLP 1209.009 D3)."],
   [226, "Add exact setup, build, push, symbolicate, and migrate verbs for LLP 1209.002/004/008."],
@@ -518,6 +532,7 @@ grow = [
   [9, "Honor the iOS status bar preference for both stamped and linked apps. LLP 1242."],
   [8, "Keep generic UIKit style checks outside authored SVG trees, including drawings the vector compiler refuses (LLP 1258.003 D4)."],
   [2, "Stamp open_url.schemes into the Info.plist of linked hosts too, where the UIKit opener reads them. LLP 1258.001 D3."],
+  [15, "Write manifest orientation sets for iPhone and iPad in linked and stamped bundles (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
@@ -527,6 +542,19 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [23, "Admit local views alongside UIKit paint diagnostics and establish their bounds before window attachment (LLP 1172.008.003 D5)."],
+  [79, "Separate the selected clipboard and vector SDK imports from app providers and verify the registration boundary (LLP 1172.008.002 D5)."],
+  [627, "Use the shared Swift module context for AppKit startup, launch timing, observation and rejection recovery on views (LLP 1172.008.003 D4)."],
+  [4, "Compile small AppKit development providers and registration directly while preserving replay of the stable SDK and host (LLP 1172.008.002 D6)."],
+  [394, "Separate development registration, host object and linker inputs. Prove compiler replay respects public imports and resolved headers (LLP 1172.008.002 D2-D3)."],
+  [131, "Bind declared URL schemes to a single scene and keep callback schemes separate (LLP 1172.008.003 D4)."],
+  [615, "Validate, embed and sign framework dependencies and recheck the recipient before callback delivery (LLP 1172.008.003 D3–D4)."],
+  [7, "Select submission gestures only on hosts that carry native input (LLP 1172.008.003 D4)."],
+  [316, "Carry live module calls and correlated replies through the release list worker (LLP 1172.008.003 D4)."],
+  [34, "Flush the newest Swift sample on frame and share the signed permission projection (LLP 1172.008.003 D4 and D6)."],
+  [73, "Dispatch permission and authentication requests through the owning presenter (LLP 1172.008.003 D4)."],
+  [105, "Require a purpose for camera and microphone use and bind the presentation to a live request (LLP 1172.008.003 D4)."],
+  [650, "Compile generated providers and route native calls and mounts to their Apple session (LLP 1172.008.003 D3–D5)."],
   [97, "Share native view lifetimes and Swift source discovery with AppKit (LLP 1252 D1)."],
   [3, "Keep startup sources for the apple module out of native view discovery (LLP 1252 D1)."],
   [22, "Recover rejected native view updates and keep pointer hits inside the view (LLP 1172.008 E4)."],
@@ -1062,6 +1090,8 @@ grow = [
   [17, "Report SVG compiler refusals and their source nodes during UIKit target admission (LLP 1258.003 D4)."],
   [16, "Keep UIKit paragraph ink at the content start in tall text boxes (LLP 1172.004 E8)."],
   [-41, "Share UIKit label updates and recycling while retaining tracking history for projected text (LLP 1172.004 E8)."],
+  [10, "Fit detached native views to the scene before UIKit window attachment. LLP 1172.001 E5."],
+  [18, "Keep the shared UIKit split stable until compact layout settles. LLP 1263.001 D1 and LLP 1212.003 D2."],
   [30, "Compile authored iOS call providers and stage their bytecode with the delivery digest."],
 ]
 
@@ -1119,6 +1149,8 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [35, "Keep typed provider delivery and conditional clipboard admission alongside native list feedback and its checks (LLP 1172.008.003 D4)."],
+  [120, "Select development evaluation while preserving platform-specific admission, settings and measurements (LLP 1172.008.002 D1)."],
   [2, "Guard the terminal wake and dispose of caught callback payloads."],
   [3367, "Complete Core program: bounded turns, cost laws, calibration, corpus admission, and progress controls (LLP 1190)."],
   [79, "Poll retained text comparisons and histogram compaction, and select the session measurer before edits."],
@@ -1615,6 +1647,8 @@ grow = [
   [6, "Keep measured Mac rows ahead after a quiet reversal past a viewport from the edge (LLP 1190 C10)."],
   [11, "Spread growth of the dense AppKit list buffer across two fast refills (LLP 1190 C10)."],
   [41, "Select the built-in or package clipboard admission check only for products that declare it."],
+  [13, "Keep measured rows through accelerating returns in dense AppKit lists and split the next refill (LLP 1190 C10)."],
+  [-4, "Let placement styles invalidate the containing block on controller updates. LLP 1245.000 S3."],
 ]
 
 [[piece]]
@@ -2321,6 +2355,7 @@ grow = [
   [1, "Expose available development frame reports on the mounted game handle (LLP 1183.011 B4)."],
     [7, "Distinguish a full game input tick from invalid or oversized messages before encoding (LLP 1183.011 B9)."],
   [14, "Share a capacity promise across blocked inputs and release it on actual progress (LLP 1183.011 B9)."],
+  [13, "Defer layout measurements while the worker decides a scale request and remeasure on either outcome (LLP 1183.011)."],
 ]
 
 [[piece]]
@@ -2772,6 +2807,8 @@ seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
+  [4, "Carry native view measurements through the current layout and motion paths (LLP 1172.008.003 D4)."],
+  [750, "Publish Android widgets and deliver native events and single-use replies through the session (LLP 1172.008.003 D4–D5)."],
   [130, "Support live dark-mode palette switching, single-line text drawing, nested RenderNode caching, and edge-to-edge system bars."],
   [158, "Add bitmask delta wire encoding, pooled SceneNode/UTF-8 decoding, tactile press ripple overlay, and build-std/version-script release stripping."],
   [574, "Project Table::Gesture into hybrid deltas and add session-scoped HybridGestureSession with Choreographer spring sampling, scroll=handoff, and haptics (LLP 1215.002)."],
@@ -2838,7 +2875,12 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."], [2, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Android hybrid release binaries in android/tool/src/hybrid_verify.rs."], [10, "Widen Android hybrid_verify.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."], [50, "Allow hybrid APK verification to fall back from Android platform TARGET_SDK to the highest installed platforms/android-N (N >= TARGET_SDK) while preserving the strict pin for Hello and game builds."], [40, "Allow bundled local image assets under assets/app_assets/ in hybrid APK verification with preserved <=16 non-image entry bound, uncompressed-size empty check, and path traversal/extension validation."], [19, "LLP 1239 D3: support [package.metadata.exact.world] capabilities = true in android/tool/src/world_table.rs."], [7, "LLP 1239 D3: dispatch vector-swarm Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [37, "Add gen-launch-exls CLI and hybrid_verify.rs EXLS v1 allowlist, digest verification, and P9 zero-launch enforcement (LLP 1240.002 D3)."], [7, "LLP 1244 D1: verify P9 zero-world DEX isolation for ExactWorldGlyphs in android/tool/src/hybrid_verify.rs."], [1, "Dispatch chronobounce Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [38, "Allow uncompressed bundled .mp4/.m4v assets under assets/app_assets/ with per-clip and total size caps and seeded tests in android/tool/src/hybrid_verify.rs (LLP 1042)."], [48, "Allow uncompressed bundled .ttf/.otf font assets and JSON-validated assets/font-stacks.json with per-file/total caps and seeded tests in android/tool/src/hybrid_verify.rs (LLP 1019)."], [8, "Require uncompressed storage for assets/app.plan and assets/font-stacks.json in verify-hybrid so JSON and EXLS plan-digest validation always run."], [24, "Unify all 5 built-in worlds in check_surface_world_isolation and switch verify-hybrid check_cleartext to a fail-closed allowlist."], [97, "Bake and verify SVG assets against the compiled plan (LLP 1115.003)."], [92, "Check plan, bytecode and Android native entry points together (LLP 1208)."], [238, "Check palette selection against the Android package and source plan (LLP 1095)."], [13, "Refuse missing project directories and unreadable or non-file app manifests in hybrid verification."]]
+grow = [
+  [62, "Check callback routes against the plan before staging and during APK verification (LLP 1172.008.003 D4)."],
+  [196, "Generate and verify the app's VIEW filters and matching route templates (LLP 1172.008.003 D4)."],
+  [348, "Link namespaced AAR resources and check release DEX identity (LLP 1172.008.003 D3 and D6)."],
+  [950, "Select app libraries, compile the public API and verify Android release packages (LLP 1172.008.003 D3)."],
+  [13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."], [2, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Android hybrid release binaries in android/tool/src/hybrid_verify.rs."], [10, "Widen Android hybrid_verify.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."], [50, "Allow hybrid APK verification to fall back from Android platform TARGET_SDK to the highest installed platforms/android-N (N >= TARGET_SDK) while preserving the strict pin for Hello and game builds."], [40, "Allow bundled local image assets under assets/app_assets/ in hybrid APK verification with preserved <=16 non-image entry bound, uncompressed-size empty check, and path traversal/extension validation."], [19, "LLP 1239 D3: support [package.metadata.exact.world] capabilities = true in android/tool/src/world_table.rs."], [7, "LLP 1239 D3: dispatch vector-swarm Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [37, "Add gen-launch-exls CLI and hybrid_verify.rs EXLS v1 allowlist, digest verification, and P9 zero-launch enforcement (LLP 1240.002 D3)."], [7, "LLP 1244 D1: verify P9 zero-world DEX isolation for ExactWorldGlyphs in android/tool/src/hybrid_verify.rs."], [1, "Dispatch chronobounce Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [38, "Allow uncompressed bundled .mp4/.m4v assets under assets/app_assets/ with per-clip and total size caps and seeded tests in android/tool/src/hybrid_verify.rs (LLP 1042)."], [48, "Allow uncompressed bundled .ttf/.otf font assets and JSON-validated assets/font-stacks.json with per-file/total caps and seeded tests in android/tool/src/hybrid_verify.rs (LLP 1019)."], [8, "Require uncompressed storage for assets/app.plan and assets/font-stacks.json in verify-hybrid so JSON and EXLS plan-digest validation always run."], [24, "Unify all 5 built-in worlds in check_surface_world_isolation and switch verify-hybrid check_cleartext to a fail-closed allowlist."], [97, "Bake and verify SVG assets against the compiled plan (LLP 1115.003)."], [92, "Check plan, bytecode and Android native entry points together (LLP 1208)."], [238, "Check palette selection against the Android package and source plan (LLP 1095)."], [13, "Refuse missing project directories and unreadable or non-file app manifests in hybrid verification."]]
 
 [[piece]]
 path = "android/hello"
@@ -2972,6 +3014,14 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [2, "Link the clipboard adapter separately from the reusable host (LLP 1172.008.002 D5)."],
+  [28, "Reuse Swift and C host objects for local providers and verify a signed provider edit (LLP 1172.008.002 D2)."],
+  [21, "Hand open URLs to one window and stamp approved callback schemes (LLP 1172.008.003 D4)."],
+  [12, "Resolve framework paths and sign framework bundles inside the AppKit package (LLP 1172.008.003 D3)."],
+  [9, "Select worker module delivery for AppKit releases (LLP 1172.008.003 D4)."],
+  [34, "Pass accepted input to native calls and link selected SDK services (LLP 1172.008.003 D4)."],
+  [10, "Write selected permission descriptions into the signed app (LLP 1172.008.003 D3)."],
+  [65, "Register app libraries and native child views in the selected window (LLP 1172.008.003 D5)."],
   [654, "Link app-owned views and launch parts, stage declared resources and select navigation cover hooks on AppKit (LLP 1252 D1)."],
   [13, "Keep a closing session until its queued teardown or application termination (LLP 1252 D1)."],
   [46, "Apply scene clips, defer ordinary factories and recover refused native view revisions (LLP 1252 D1)."],
@@ -3237,6 +3287,7 @@ grow = [
   [-24, "Share the Mac field and box border renderer with labels, images and video (LLP 1252 D3)."],
   [56, "Keep measured document sizes and report inset-only horizontal travel without changing a virtual list’s axis. LLP 1252 D3."],
   [18, "Place detached native containers and fit their children before AppKit window attachment. LLP 1252 D1."],
+  [15, "Keep editor keys in order through focus changes in the active AppKit route sheet. LLP 1252 D3 and LLP 1258.001 D2.1."],
 ]
 
 [[piece]]

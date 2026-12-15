@@ -9,6 +9,7 @@ use crate::verify::{
     attribute, directory, elf, entry, half, inspect, launchable, native_extraction, signature,
 };
 use crate::{Result, PAGE};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
@@ -585,11 +586,13 @@ pub(crate) fn asset_bundle(name: &str, bytes: &[u8]) -> Result<()> {
     }
 }
 
-/// Validate `dex`'s header and class-definition tables and report whether `class` is defined.
+/// Validate `dex`'s header (`035`..=`041`) and class-definition tables, inserting defined
+/// dot-separated class names (e.g. `"exact.android.ExactModule"`) into `out`.
 /// Fails closed (`Err`) on unsupported DEX versions, invalid headers, undeclared trailing bytes,
-/// out-of-range table extents, header-pointing string offsets, invalid indices, or non-canonical
-/// MUTF-8/ULEB128 string lengths (`P13`).
-pub(crate) fn defines_checked(dex: &[u8], class: &str) -> Result<bool> {
+/// out-of-range table extents, header-pointing string offsets, invalid indices, non-canonical
+/// MUTF-8/ULEB128 string lengths, malformed class descriptors, or duplicate class definitions
+/// (`P13`).
+pub(crate) fn collect_dex_classes(dex: &[u8], out: &mut HashSet<String>) -> Result<()> {
     if dex.len() < 0x70 || &dex[..4] != b"dex\n" || dex[7] != 0 {
         return Err("malformed DEX: invalid magic or header shorter than 112 bytes".into());
     }
@@ -662,8 +665,22 @@ pub(crate) fn defines_checked(dex: &[u8], class: &str) -> Result<bool> {
     let (type_count, type_off) = check_table(0x40, 0x44, 4, "type_ids")?;
     let (def_count, def_off) = check_table(0x60, 0x64, 32, "class_defs")?;
 
-    let descriptor = format!("L{};", class.replace('.', "/"));
-    let mut found = false;
+    let decode_3 = |slice: &[u8]| -> Result<u32> {
+        if slice.len() < 3
+            || (slice[0] & 0xF0) != 0xE0
+            || (slice[1] & 0xC0) != 0x80
+            || (slice[2] & 0xC0) != 0x80
+        {
+            return Err("malformed DEX: invalid 3-byte MUTF-8 sequence".into());
+        }
+        if slice[0] == 0xE0 && slice[1] < 0xA0 {
+            return Err("malformed DEX: overlong 3-byte MUTF-8 sequence".into());
+        }
+        Ok(((u32::from(slice[0] & 0x0F)) << 12)
+            | ((u32::from(slice[1] & 0x3F)) << 6)
+            | u32::from(slice[2] & 0x3F))
+    };
+
     for def in 0..def_count {
         let class_idx = word(def_off + def * 32)?;
         if class_idx >= type_count {
@@ -715,11 +732,14 @@ pub(crate) fn defines_checked(dex: &[u8], class: &str) -> Result<bool> {
             .position(|&b| b == 0)
             .ok_or("malformed DEX: string_data missing NUL terminator")?;
         let raw = &rest[..nul];
+        let mut desc = String::with_capacity(raw.len());
         let mut units = 0usize;
         let mut p = 0usize;
         while p < raw.len() {
             let b0 = raw[p];
             if b0 < 0x80 {
+                desc.push(char::from(b0));
+                units += 1;
                 p += 1;
             } else if (b0 & 0xE0) == 0xC0 {
                 if p + 1 >= raw.len() || (raw[p + 1] & 0xC0) != 0x80 {
@@ -729,31 +749,73 @@ pub(crate) fn defines_checked(dex: &[u8], class: &str) -> Result<bool> {
                 if b0 < 0xC2 && !(b0 == 0xC0 && b1 == 0x80) {
                     return Err("malformed DEX: overlong 2-byte MUTF-8 sequence".into());
                 }
+                let cp = (u32::from(b0 & 0x1F) << 6) | u32::from(b1 & 0x3F);
+                desc.push(char::from_u32(cp).ok_or("malformed DEX: invalid MUTF-8 scalar")?);
+                units += 1;
                 p += 2;
             } else if (b0 & 0xF0) == 0xE0 {
-                if p + 2 >= raw.len() || (raw[p + 1] & 0xC0) != 0x80 || (raw[p + 2] & 0xC0) != 0x80
-                {
-                    return Err("malformed DEX: invalid 3-byte MUTF-8 sequence".into());
-                }
-                if b0 == 0xE0 && raw[p + 1] < 0xA0 {
-                    return Err("malformed DEX: overlong 3-byte MUTF-8 sequence".into());
-                }
+                let cp = decode_3(
+                    raw.get(p..p + 3)
+                        .ok_or("malformed DEX: invalid 3-byte MUTF-8 sequence")?,
+                )?;
                 p += 3;
+                if (0xD800..=0xDBFF).contains(&cp) {
+                    let lo = decode_3(
+                        raw.get(p..p + 3)
+                            .ok_or("malformed DEX: invalid 3-byte MUTF-8 sequence")?,
+                    )?;
+                    if !(0xDC00..=0xDFFF).contains(&lo) {
+                        return Err("malformed DEX: unpaired high surrogate in MUTF-8".into());
+                    }
+                    p += 3;
+                    let scalar = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    desc.push(
+                        char::from_u32(scalar).ok_or("malformed DEX: invalid surrogate pair")?,
+                    );
+                    units += 2;
+                } else if (0xDC00..=0xDFFF).contains(&cp) {
+                    return Err("malformed DEX: unpaired low surrogate in MUTF-8".into());
+                } else {
+                    desc.push(char::from_u32(cp).ok_or("malformed DEX: invalid MUTF-8 scalar")?);
+                    units += 1;
+                }
             } else {
                 return Err("malformed DEX: invalid MUTF-8 leading byte".into());
             }
-            units += 1;
         }
         if units != utf16_len {
             return Err(format!(
                 "malformed DEX: string_data utf16_size {utf16_len} != decoded {units}"
             ));
         }
-        if raw == descriptor.as_bytes() {
-            found = true;
+        let inner = desc
+            .strip_prefix('L')
+            .and_then(|s| s.strip_suffix(';'))
+            .filter(|s| {
+                !s.is_empty()
+                    && !s.starts_with('/')
+                    && !s.ends_with('/')
+                    && !s.contains("//")
+                    && !s
+                        .bytes()
+                        .any(|b| b < 0x20 || b == b';' || b == b'[' || b == b'.')
+            })
+            .ok_or("malformed DEX: invalid class descriptor")?;
+        let class_name = inner.replace('/', ".");
+        if !out.insert(class_name) {
+            return Err(
+                "hybrid APK contains duplicate DEX class definitions; rebuild the APK".into(),
+            );
         }
     }
-    Ok(found)
+    Ok(())
+}
+
+/// Validate `dex`'s header and class-definition tables and report whether `class` is defined.
+pub(crate) fn defines_checked(dex: &[u8], class: &str) -> Result<bool> {
+    let mut classes = HashSet::new();
+    collect_dex_classes(dex, &mut classes)?;
+    Ok(classes.contains(class))
 }
 
 /// `classes.dex` is a DEX file whose class definitions include `class`.

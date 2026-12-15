@@ -205,6 +205,13 @@ fn build_for_checked(
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));
                     }
                     outcome.result["closure"] = prepared.closure;
+                    for warning in &prepared.warnings {
+                        if warning.id == crate::app_data::types::SKIPPED.name {
+                            outcome
+                                .text
+                                .push_str(&format!("\nwarning: {}", warning.message));
+                        }
+                    }
                     outcome.findings = prepared.warnings;
                     if !prepared.control_needs.is_empty() {
                         outcome.text += &control::admission::notes(

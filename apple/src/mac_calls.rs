@@ -1,7 +1,7 @@
 //! Off-main app work for native Mac windows (LLP 1252, P2, P14).
 //! Only owned requests cross the thread boundary. Session pointers stay on the caller's thread.
 use crate::{CoreEngine, Session};
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Calls, Engine, Reply};
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
 use std::{
     ffi::{c_char, c_void, CStr},
     slice,
@@ -81,6 +81,7 @@ impl Runtime {
         Value::from_bytes(&bytes).ok() == Some(Value::Bool(true))
     }
 
+    #[cfg(any(exact_mac_store, not(feature = "app-modules")))]
     fn call(&mut self, name: &str, args: &[u8]) -> Reply {
         // The compiled archive fixes which calls may reach local storage. A JavaScript
         // exception must never cause a request to fall through to the other provider.
@@ -105,7 +106,12 @@ impl Runtime {
     }
 }
 
+#[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+mod modules;
+
 enum Request {
+    #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+    Complete(modules::Completion),
     Calls(Batch),
     #[cfg(exact_mac_store)]
     Discard(Wake),
@@ -114,7 +120,9 @@ enum Request {
 struct Worker {
     requests: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Answers>,
-    busy: bool,
+    waiting: usize,
+    #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+    nested: mpsc::Receiver<modules::Dispatch>,
 }
 
 impl Worker {
@@ -126,32 +134,40 @@ impl Worker {
     ) -> Result<Self, String> {
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
+        #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+        let (dispatch, nested) = mpsc::channel();
         thread::Builder::new()
             .name("exact.mac.calls".into())
             .spawn(move || {
                 let mut runtime = Runtime::open(&plan, bytecode, library);
                 drop(plan);
+                #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+                let mut jobs = modules::Jobs::new(dispatch);
                 #[cfg(feature = "ibex-carrier")]
                 if runtime.ibex.is_err() {
                     wake.post(true);
                 }
                 for request in receive {
-                    let batch = match request {
-                        Request::Calls(batch) => batch,
+                    let answers = match request {
+                        #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+                        Request::Complete(done) => jobs.complete(done),
+                        #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+                        Request::Calls(batch) => jobs.start(&mut runtime, batch),
+                        #[cfg(not(all(feature = "app-modules", feature = "ibex-carrier")))]
+                        Request::Calls(batch) => batch
+                            .into_iter()
+                            .map(|call| {
+                                let result = runtime.call(&call.source, &call.args);
+                                (call.capability, result)
+                            })
+                            .collect::<Answers>(),
                         #[cfg(exact_mac_store)]
                         Request::Discard(done) => {
                             done.post(!runtime.discard());
                             continue;
                         }
                     };
-                    let answers = batch
-                        .into_iter()
-                        .map(|call| {
-                            let result = runtime.call(&call.source, &call.args);
-                            (call.capability, result)
-                        })
-                        .collect();
-                    if send.send(answers).is_err() {
+                    if !answers.is_empty() && send.send(answers).is_err() {
                         break;
                     }
                     wake.post(false);
@@ -161,7 +177,9 @@ impl Worker {
         Ok(Self {
             requests,
             replies,
-            busy: false,
+            waiting: 0,
+            #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+            nested,
         })
     }
 
@@ -170,27 +188,38 @@ impl Worker {
         next: impl FnOnce(Answers) -> Result<Batch, String>,
     ) -> Result<(), String> {
         let mut answers = Vec::new();
-        if self.busy {
-            answers = match self.replies.try_recv() {
-                Ok(replies) => replies,
-                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+        while self.waiting != 0 {
+            match self.replies.try_recv() {
+                Ok(replies) => {
+                    self.waiting -= replies.len();
+                    answers.extend(replies);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     return Err("Mac app worker stopped".into())
                 }
             };
-            self.busy = false;
+        }
+        #[cfg(not(all(feature = "app-modules", feature = "ibex-carrier")))]
+        if self.waiting != 0 {
+            return Ok(());
         }
         let calls = next(answers)?;
         if !calls.is_empty() {
+            self.waiting += calls.len();
             self.requests
                 .send(Request::Calls(calls))
                 .map_err(|_| "Mac app worker closed")?;
-            self.busy = true;
         }
         Ok(())
     }
 
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
+        #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+        for work in self.nested.try_iter() {
+            let pending = session.modules.as_mut().ok_or("provider host missing")?;
+            pending.inbox.push(work.bind(self.requests.clone()));
+        }
         self.exchange(|answers| {
             for (ticket, reply) in answers {
                 // Only the engine can decide whether a reply still applies after navigation.
@@ -202,9 +231,32 @@ impl Worker {
                     settle(loaded);
                 }
             }
-            Ok(session.engine()?.engine.take_calls())
+            session.ordinary_calls()
         })
     }
+}
+
+/// Forward nested app.ts calls to the thread that owns the plan and engine.
+///
+/// # Safety
+/// The live app worker belongs to the session and is exclusively borrowed on main.
+#[doc(hidden)]
+#[cfg(feature = "app-modules")]
+pub unsafe fn take_worker_modules(raw: *mut c_void, inbox: &mut crate::app_modules::Inbox) -> bool {
+    #[cfg(feature = "ibex-carrier")]
+    if let Some(worker) = raw.cast::<Worker>().as_mut() {
+        let before = inbox.requests.len();
+        inbox.requests.extend(
+            worker
+                .nested
+                .try_iter()
+                .map(|work| work.bind(worker.requests.clone())),
+        );
+        return inbox.requests.len() != before;
+    }
+    #[cfg(not(feature = "ibex-carrier"))]
+    let _ = (raw, inbox);
+    false
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -288,7 +340,7 @@ pub unsafe extern "C" fn exact_mac_calls_pump(raw: *mut c_void, session: *mut c_
 pub unsafe extern "C" fn exact_mac_calls_idle(raw: *mut c_void) -> bool {
     raw.cast::<Worker>()
         .as_ref()
-        .is_some_and(|worker| !worker.busy)
+        .is_some_and(|worker| worker.waiting == 0)
 }
 
 /// An acknowledged discard is never queued behind a save already publishing.
@@ -311,7 +363,7 @@ pub unsafe extern "C" fn exact_mac_calls_discard(
     let Some(worker) = raw.cast::<Worker>().as_mut() else {
         return;
     };
-    if !worker.busy
+    if worker.waiting == 0
         && env!("EXACT_MAC_STORE_SOURCES")
             .lines()
             .any(|name| name == "discardDraft")

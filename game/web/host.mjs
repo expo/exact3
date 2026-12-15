@@ -139,7 +139,9 @@ export async function open(canvas, options = {}) {
   /* PAGE_STORE_STARTED */
   if (ASSETS) Object.assign(canvas.dataset, { first: started.first, uploads: started.uploads });
   /* PAGE_DEVICES_GAMEPAD */
+  let resizing = false;
   const resized = () => {
+    if (resizing || closing) return;
     const next = size(); if (JSON.stringify(next) === JSON.stringify(facts) || !next.width || !next.height) return;
     facts = next; request('resize', { facts: next }).catch(failure);
   };
@@ -151,8 +153,19 @@ export async function open(canvas, options = {}) {
       if (!Object.keys(next).length) return { maxPixelRatio: scaled.max, renderScale: scaled.factor, ratio: facts.ratio };
       const chosen = checkScale(next.maxPixelRatio === undefined ? scaled.max : next.maxPixelRatio, next.renderScale === undefined ? scaled.factor : next.renderScale), nextFacts = size(chosen);
       if (!nextFacts.width || !nextFacts.height) fail('zero canvas size; fix: size canvas before renderScale');
-      if (JSON.stringify(nextFacts) !== JSON.stringify(facts)) { await request('resize', { facts: nextFacts }); facts = nextFacts; }
-      Object.assign(scaled, chosen); resized();
+      // During a scale request the observer still sees the previous density.
+      // Remeasure after the reply, including layout changes during a refusal.
+      resizing = true;
+      try {
+        if (JSON.stringify(nextFacts) !== JSON.stringify(facts)) {
+          await request('resize', { facts: nextFacts });
+          facts = nextFacts;
+        }
+        Object.assign(scaled, chosen);
+      } finally {
+        resizing = false;
+        resized();
+      }
       return { maxPixelRatio: scaled.max, renderScale: scaled.factor, ratio: facts.ratio };
     };
     const pendingScale = scaling.then(run, run); scaling = pendingScale.catch(() => {}); return pendingScale;

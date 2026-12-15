@@ -7,6 +7,7 @@ publish = false
 
 [features]
 default = []
+app-modules = ["exact-core-plan/app-modules"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 ssr = ["dep:exact-core-eval", "dep:exact-kernel-style", "dep:exact-plan-analysis", "dep:exact-plan-kernel-helpers", "dep:serde_json"]
 development = ["ssr", "dep:contract", "dep:exact-plan-observe"]

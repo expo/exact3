@@ -26,6 +26,9 @@ pub fn compile(
     release: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let has_ts = dir.join("app.ts").is_file();
+    if origin && exact_apple_tool::build::native_views::local::has_calls(plan) {
+        return Err("macOS Origin collections cannot run app-owned Swift calls yet".into());
+    }
     if origin && (has_ts || config.store) {
         return Err("macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.".into());
     }
@@ -178,10 +181,12 @@ pub(crate) fn emit(
 "#);
     }
     if !calls {
-        swift.push_str(
-            "@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n\
-             @inline(__always) func pumpMacCalls(_ host: SessionView) {}\n",
-        );
+        swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
+        swift.push_str(if selected.archive_plan.app_modules {
+            "@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"
+        } else {
+            "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n"
+        });
         return;
     }
     header.push_str(
@@ -225,9 +230,19 @@ pub(crate) fn emit(
     swift.push_str(
         r#"  return MacCalls.start(host, plan: plan, bytes: bytes, library: library)
 }
-func pumpMacCalls(_ host: SessionView) {
-  (host.callsStorage as? MacCalls)?.pump(host)
-}
 "#,
     );
+    if selected.archive_plan.app_modules {
+        swift.push_str(
+            r#"@MainActor func pumpMacCalls(_ host: SessionView) {
+  for _ in 0..<2 {
+    host.pumpAppModules()
+    (host.callsStorage as? MacCalls)?.pump(host)
+  }
+}
+"#,
+        );
+    } else {
+        swift.push_str("func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n");
+    }
 }

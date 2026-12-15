@@ -1297,6 +1297,24 @@ impl Plan {
             .collect()
     }
 
+    /// A package event's sole compiled argument names the wire event.
+    pub fn view_event_name(&self, handler: &HandlersRow) -> Option<&str> {
+        if handler.event != EventKind::Message || handler.args.len != 1 {
+            return None;
+        }
+        let body = self.arg(handler.args.iter().next()?).expr;
+        let mut code = bytecode::instructions(self.code(body));
+        let name = code.next()?.ok()?;
+        if name.op != Opcode::Str
+            || code.next()?.ok()?.op != Opcode::Return
+            || code.next().is_some()
+        {
+            return None;
+        }
+        self.str(StrId(name.args[0] as u32))
+            .strip_prefix("exact:event:")
+    }
+
     /// Declare a package's view, after lowering: the row comes from the
     /// package's `exact.json`, not from Contract (LLP 1133.001 D1).
     pub fn add_view(

@@ -511,6 +511,7 @@ fn closure_isolates_audio_slice_and_maplibre_provider_and_checks_e14_containment
         slice: "camera".into(),
         symbol_kind: "operation".into(),
         symbol_name: "takePhoto".into(),
+        view_commands: vec![],
         target_schema_digest: "0".repeat(64),
     });
     let err = check_ota_containment(&resolved.artifact_surfaces, &unlinked).unwrap_err();

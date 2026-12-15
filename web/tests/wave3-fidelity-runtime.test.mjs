@@ -397,3 +397,177 @@ test('route-session.js routeAncestor skips ancestor URL shadowed by an earlier l
     ['edit', '/item/42/edit'],
   ]);
 });
+
+function localFixture(loader) {
+  const host = modules({}, { 'local/meter': loader }, { 'meter-view': ['local/meter', 'meter'] });
+  const node = { isConnected: true, closest: () => null, getClientRects: () => [1], children: [] };
+  return { host, node };
+}
+const meterApi = {
+  props: { meter: {} }, commands: { meter: { focus: {} } }, events: { meter: { frame: { kind: 'bytes' } } },
+  ops: {}, values: {}, streams: { samples: [{kind: 'string'}, {kind: 'lossless', capacity: 1}] },
+};
+
+test('a queued command cannot follow a reused view across a prop revision', async () => {
+  let calls = 0;
+  const { host, node } = localFixture(() => ({
+    __exact: meterApi, roster: { meter: { view: class { command() { calls++; } } } },
+  }));
+  await host.mountView(node, 'meter-view', {'@exact:id': 'first'});
+  const pending = host.call('local/meter', 'focus', [{target:'first'}], undefined, {tag:'meter-view', command:'focus'});
+  await host.mountView(node, 'meter-view', {'@exact:id': 'second'});
+  await expect(pending).rejects.toThrow();
+  expect(calls).toBe(0);
+  host.destroy();
+});
+
+test('retiring a lease during delivery prevents a second pull and closes the iterator', async () => {
+  let closed = false, pulls = 0;
+  const { host } = localFixture(() => ({
+    __exact: meterApi, async *samples() {
+      try { pulls++; yield 'first'; pulls++; yield 'late'; }
+      finally { closed = true; }
+    },
+  }));
+  const c = new AbortController();
+  await expect(host.call('local/meter','samples',[],c.signal,undefined,() => c.abort())).rejects.toThrow();
+  expect(closed).toBe(true);
+  expect(pulls).toBe(1);
+  host.destroy();
+});
+
+test('a failed view can be remounted and bytes are snapshotted before emission', async () => {
+  let attempts = 0;
+  const { host, node } = localFixture(() => ({
+    __exact: meterApi, roster: { meter: { view: class {
+      constructor({events}) {
+        if (++attempts === 1) throw Error('unavailable');
+        const bytes = new Uint8Array([0,255]);
+        events.emit('frame', bytes);
+        bytes.fill(0);
+        events.emit('frame', 'invalid');
+      }
+    } } },
+  }));
+  const received = [];
+  const mount = () => host.mountView(node, 'meter-view', {}, (...event) => received.push(event));
+  await mount().catch(() => {});
+  await mount();
+  expect(attempts).toBe(2);
+  expect(received).toEqual([['exact:event:frame', ['AP8=']]]);
+  host.destroy();
+});
+
+test('a session reserves its own presenter, rejects background calls and aborts its provider on close', async () => {
+  const activation = {isActive: false};
+  const root = {ownerDocument: {hidden:false, defaultView:{navigator:{userActivation:activation}}}};
+  let started = 0;
+  const loader = () => ({
+    __exact: {...meterApi, ops: {open: [{}, {kind:'string'}, true]}},
+    async open(_, {signal, document}) {
+      expect(document).toBe(root.ownerDocument);
+      started++;
+      return new Promise(resolve => signal.addEventListener('abort', () => resolve('late'), {once:true}));
+    },
+  });
+  const a = localFixture(loader).host, b = localFixture(loader).host;
+  a(root);
+  b(root);
+  const start = h => h.call('local/meter', 'open');
+  await expect(start(a)).rejects.toThrow('user activation');
+  activation.isActive = true;
+  const first = start(a), second = start(b);
+  await Promise.all([a.ready(),b.ready()]);
+  await expect(start(a)).rejects.toThrow('busy');
+  expect(started).toBe(2);
+  a.destroy();
+  await expect(first).rejects.toThrow('module-cancelled');
+  await expect(start(b)).rejects.toThrow('busy');
+  b.destroy();
+  await expect(second).rejects.toThrow('module-cancelled');
+});
+
+for (const kind of ['latest-value','lossless']) {
+  test(kind+' closes an idle provider exactly once on retirement', async () => {
+    let started, closes = 0;
+    const opened = new Promise(resolve => { started = resolve; });
+    const {host} = localFixture(() => ({
+      __exact: {...meterApi, streams:{samples:[{kind:'string'}, {kind}]}},
+      samples() {
+        return {
+          [Symbol.asyncIterator]() { return this; },
+          next() { started(); return new Promise(() => {}); },
+          return() { closes++; return Promise.resolve({done:true}); },
+        };
+      },
+    }));
+    host({ownerDocument:{defaultView:{}}});
+    const abort = new AbortController();
+    const call = host.call('local/meter','samples',[],abort.signal,undefined,()=>{throw Error('late')});
+    await opened;
+    abort.abort();
+    await expect(call).rejects.toThrow('module-cancelled');
+    host.destroy();
+    await Bun.sleep(0);
+    expect(closes).toBe(1);
+  });
+}
+
+test('latest-value coalesces a burst and leaves no idle frame when the lease ends', async () => {
+  let nextFrame, frames = 0, release;
+  const queue = new Promise(resolve => { release = resolve; });
+  const clock = {
+    requestAnimationFrame(fn) { frames++; nextFrame = fn; return frames; },
+    cancelAnimationFrame() { nextFrame = null; },
+  };
+  const {host} = localFixture(() => ({
+    __exact: {...meterApi, streams:{samples:[{kind:'string'}, {kind:'latest-value',window_ms:16}]}},
+    async *samples() {
+      yield 'first';
+      yield 'second';
+      await queue;
+      yield 'terminal';
+    },
+  }));
+  host({ownerDocument:{defaultView:clock}});
+  const samples = [];
+  const call = host.call('local/meter','samples',[],undefined,undefined,x=>samples.push(x));
+  await Bun.sleep(1);
+  expect(samples).toEqual([]);
+  expect(frames).toBe(1);
+  nextFrame();
+  await Bun.sleep(1);
+  expect(samples).toEqual(['second']);
+  expect(frames).toBe(1);
+  release();
+  expect(await call).toBe('terminal');
+  expect(samples).toEqual(['second','terminal']);
+  expect(nextFrame).toBeNull();
+  host.destroy();
+});
+
+test('a recovered widget replaces the fallback and retirement invalidates its retry', async () => {
+  let attempts=0;
+  const {host,node} = localFixture(()=>({
+    __exact:meterApi, roster:{meter:{view:class {
+      constructor(){ if (++attempts % 2 === 1) throw Error('not ready'); }
+    }}},
+  }));
+  node.ownerDocument = {createElement: () => ({
+    remove() { node.children = node.children.filter(child=>child!==this); this.parentNode = null; },
+  })};
+  node.replaceChildren = retry => {retry.parentNode = node; node.children = [retry];};
+  await host.mountView(node,'meter-view');
+  expect(node.children).toHaveLength(1);
+  await host.mountView(node,'meter-view');
+  expect(node.children).toHaveLength(0);
+  host.unmountView(node);
+  await host.mountView(node,'meter-view');
+  const retry = node.children[0];
+  host.unmountView(node);
+  retry.onclick?.();
+  await host.ready();
+  expect(attempts).toBe(3);
+  expect(node.children).toHaveLength(0);
+  host.destroy();
+});

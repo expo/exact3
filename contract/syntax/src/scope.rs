@@ -1,8 +1,5 @@
-//! Module scope (LLP 1091 D1/D4/D5): each file's names are its own
-//! declarations and what its `use` lines name. The loader gives every
-//! declaration a program-unique name and rewrites each file through its own
-//! scope before the files are merged, so every later pass sees one flat
-//! namespace in which a name means one declaration.
+//! Module scope (LLP 1091 D1/D4/D5). The loader rewrites each file's own
+//! declarations and imports to program-unique names before merging files.
 
 use crate::ast::*;
 use crate::parser::SyntaxError;
@@ -992,6 +989,9 @@ impl Rewriter<'_> {
                     children,
                     ..
                 } => {
+                    if let Some(to) = self.scope.get(Kind::Component, tag) {
+                        *tag = to.to_owned();
+                    }
                     self.exprs(positional)?;
                     self.element_attrs(tag == "canvas", attrs)?;
                     self.nodes(children)?;

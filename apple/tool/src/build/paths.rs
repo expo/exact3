@@ -19,13 +19,11 @@ pub(super) fn source_paths(args: &mut Vec<String>, out: &Path, sdk: &str) {
             args.extend([flag.into(), format!("{from}={to}")]);
         }
     }
-    args.extend(strings(&[
-        "-file-compilation-dir",
-        "exact3",
-        "-Xlinker",
-        "-oso_prefix",
-        "-Xlinker",
-    ]));
+    args.extend(strings(&["-file-compilation-dir", "exact3"]));
+}
+
+pub(super) fn link_paths(args: &mut Vec<String>) {
+    args.extend(strings(&["-Xlinker", "-oso_prefix", "-Xlinker"]));
     args.push(format!("{}/", root().display()));
 }
 

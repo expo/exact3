@@ -154,6 +154,8 @@ pub struct SurfaceEntry {
     pub provider: String,
     pub slice: String,
     pub symbol_kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub view_commands: Vec<String>,
     pub symbol_name: String,
     pub target_schema_digest: String,
 }
@@ -527,6 +529,7 @@ pub fn solve_closure(
                     provider: provider.name.clone(),
                     slice: slice_name.clone(),
                     symbol_kind: "operation".into(),
+                    view_commands: vec![],
                     symbol_name: op.name.clone(),
                     target_schema_digest: digest.clone(),
                 });
@@ -537,6 +540,7 @@ pub fn solve_closure(
                     provider: provider.name.clone(),
                     slice: slice_name.clone(),
                     symbol_kind: "stream".into(),
+                    view_commands: vec![],
                     symbol_name: st.name.clone(),
                     target_schema_digest: digest.clone(),
                 });
@@ -547,6 +551,7 @@ pub fn solve_closure(
                     provider: provider.name.clone(),
                     slice: slice_name.clone(),
                     symbol_kind: "view".into(),
+                    view_commands: v.commands.iter().map(|cmd| cmd.name.clone()).collect(),
                     symbol_name: v.name.clone(),
                     target_schema_digest: digest.clone(),
                 });
@@ -561,6 +566,7 @@ pub fn solve_closure(
                     provider: provider.name.clone(),
                     slice: slice_name.clone(),
                     symbol_kind: "published-value".into(),
+                    view_commands: vec![],
                     symbol_name: pv.name.clone(),
                     target_schema_digest: digest.clone(),
                 });

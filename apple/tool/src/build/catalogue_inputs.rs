@@ -22,6 +22,7 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
             "apple/src/revision.rs",
             "apple/src/snapshot.rs",
         ],
+        "exact-core-plan" => &["modules/packages/clipboard/src/identity.rs"],
         "exact-image-api" => &["engine/api/src/images.rs"],
         "exact-schema" => &[
             "kernel/tables/schema.json",

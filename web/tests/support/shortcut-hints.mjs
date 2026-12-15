@@ -147,6 +147,13 @@ export async function followingHints(build, visit) {
       expect(await tip.count()).toBe(0);
       await page.clock.runFor(1);
       await center(anchor);
+      await anchor.evaluate(n=>n.style.transform='translateX(74px)');
+      await page.clock.runFor(50);
+      await center(anchor);
+      expect(await anchor.evaluate(n=>document.activeElement===n)).toBe(true);
+      await anchor.evaluate(n=>n.style.transform='');
+      await page.clock.runFor(50);
+      await center(anchor);
       await page.evaluate(() => {
         window.resized = new Promise(resolve => window.addEventListener('resize', () => resolve(true), {once:true}));
       });

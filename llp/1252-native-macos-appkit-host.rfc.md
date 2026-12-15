@@ -410,7 +410,8 @@ previous responder only if its window is exposed and still owns it.
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the
 session's key dispatcher. Ignore keys from a covered or closing sheet.
-Escape cancels the topmost dialog or, if none is open, invokes Back.
+A focused editor can handle Escape to blur. An unhandled Escape
+cancels the topmost dialog or, if none is open, invokes Back.
 
 Keep a sheet's Tab cycle inside its pane. Use the same rank and
 reading order rules as the document. When the sheet window holds
@@ -422,7 +423,10 @@ The direct and worker `mail::list_navigation` exercises open Compose
 through a route, push an address picker and open a nested confirmation.
 Check actual AppKit windows, independent sizes and insets, toolbar
 buttons, enabled and disabled Back, focus on return and reopening.
-Type in the message editor, press Space on the focused button and send
+Type immediately after requesting editor focus, then issue a page
+command immediately after Escape blurs the editor. In the worker
+exercise, resign the sheet with a character waiting and check that
+it never reaches the draft. Press Space on the focused button and send
 J with and without a focused control. Check which page receives each J
 before and after Escape closes the nested sheet. Check that a handled
 Tab leaves focus in place. On the Recent page, exercise both directions
@@ -2011,6 +2015,10 @@ If a dense list needs to extend the buffer during a fast movement,
 doing all the work in one refill can delay the rows needed first.
 Away from the ends, Core can spread the growth across two movements
 while keeping the next two steps covered within the lead limit.
+As a dense list slows into an edge, keep the measured rows that fit in
+the clipped part of the three-step buffer. A return can accelerate before
+the worker replies. Carry the reserve forward for up to three current
+steps and release it as movement slows (LLP 1190 C10).
 AppKit continues to report the actual clip position.
 
 The mail test holds the quiet interval fixed near the end of the list.

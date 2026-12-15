@@ -969,6 +969,7 @@ pub(super) fn compile_clock_object(
     sdk: &str,
     out: &Path,
     compile_only: bool,
+    reuse: bool,
     args: &mut Vec<String>,
 ) -> Result<()> {
     let mut clock = strings(&[
@@ -986,10 +987,13 @@ pub(super) fn compile_clock_object(
         root().join("apple/swift/Clock.c").display().to_string(),
         "-I".into(),
         root().join("apple/include").display().to_string(),
-        "-o".into(),
-        out.join("Clock.o").display().to_string(),
     ]);
-    run("xcrun", &clock)?;
+    if reuse {
+        super::native_views::reuse::clock_object(out, &clock)?;
+    } else {
+        clock.extend(["-o".into(), out.join("Clock.o").display().to_string()]);
+        run("xcrun", &clock)?;
+    }
     if !compile_only {
         args.push(out.join("Clock.o").display().to_string());
     }

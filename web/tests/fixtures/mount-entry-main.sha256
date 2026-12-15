@@ -3,14 +3,14 @@
 # Resource-only transactions omit mutation queues and their slot lookup in both modes (LLP 1172.011 E10).
 # The keyed fixture records the failed member before the recovery snapshot (LLP 1262 §4).
 # Read-only keyed responses reuse the source name and origin stored with each row.
-# Development metadata includes per-edge style and visibility (LLP 1172.002 E7).
+# Development metadata includes per-edge style and visibility (LLP 1172.002 E7) and the web font smoothing property (LLP 1172.011).
 # Updated for 64 MiB streaming response body ceiling (LLP 1241 / I027), auth.js pagehide teardown (LLP 1245 Wave 2),
 # static-web release CSS/single-session specialization, release request retirement out of `book` (LLP 1247.002),
 # Format-7 development site metadata (LLP 1248), development console.error logging for unobserved resource failures,
 # bounded release resource.js history, and auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
 6f0e5e3ddb2762ca44637ed335a203aca637325bbdb51f674353f7a465dc9d56  root-false
-ced63a6284861bebdadff13013d33931f15cc5f805989e4045422cbdc75dddd7  root-true
+96a8b1e1ed818a6dfc3839db7b44d505a85483d28a28610d6d28bfc2e61fd454  root-true
 115a1121a644d8b6c4b3de735b9065282e9537145833ce1e026d9364582457bf  keyed-false
-4d7bcc5eaa5859527ecd4107488b5d83530f1872434ce2249ac51fc987b28389  keyed-true
+c5a815128494420aa9f574f97c8365a94bc6f279316bab8e10996c0e5eb80873  keyed-true
 3ab340cbe7e4440f469500c43262032e131900acbab4f83e6bb6088321cb13f3  auth-false
-d39d54ae6c4121df3d1a1d25158fbad12dd67f5d045ffc5775c71e24638fd154  auth-true
+c1b9f34c01a033f68bc6eb636372a9b3a6e61b8cb016e0e787e1c1b415d9afd7  auth-true

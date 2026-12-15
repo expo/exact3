@@ -83,6 +83,22 @@ pub fn check_colour_boot_admission(
     Ok(())
 }
 
+/// Non-product `android/hybrid` builds without `--cfg exact_native --cfg exact_native_views`
+/// compile out `EXNV` native-view projection, so fail closed (P13) when a plan places native
+/// views. Product builds (`exact_core_product`) derive `--cfg exact_native_views` and verify
+/// `assets/app.plan` at build time (`exact-android-tool verify-hybrid`), keeping plain products
+/// at zero startup cost (`P9`).
+#[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
+fn refuse_unlinked_native_views(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_native_views(plan) {
+        return Err(
+            "plan uses node.NativeView, which requires --cfg exact_native --cfg exact_native_views on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
@@ -132,6 +148,16 @@ fn from_plan(
         cfg!(exact_dynamic_colours),
         cfg!(all(exact_native, exact_scene_admission)),
     )?;
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
+    refuse_unlinked_native_views(plan)?;
+    #[cfg(not(exact_local_calls))]
+    if plan
+        .modules
+        .iter()
+        .any(|row| plan.str(row.package).starts_with("local/"))
+    {
+        return Err("Android app-owned operations require exact_local_calls".into());
+    }
     let host = HostInputs {
         viewport,
         platform,
@@ -158,6 +184,11 @@ fn from_plan(
     {
         engine.install_field_policy();
         engine.install_field_submit();
+    }
+    #[cfg(all(exact_native, exact_native_views))]
+    {
+        engine.install_key_receiver();
+        engine.install_hover_receiver();
     }
     Ok(engine)
 }
@@ -221,7 +252,7 @@ pub(crate) fn refuse_unlinked_ibc(engine: &CoreEngine, ibc: Option<Vec<u8>>) -> 
     Ok(())
 }
 
-#[cfg(feature = "ibex-carrier")]
+#[cfg(all(feature = "ibex-carrier", not(exact_local_calls)))]
 pub(crate) fn pump_loader_with_ibex<T: exact_loader::Transport>(
     engine: &mut CoreEngine,
     loader: &mut exact_loader::Loader<<CoreEngine as exact_engine_api::Engine>::Capability>,

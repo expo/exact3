@@ -638,6 +638,16 @@ internal class PredictiveBackController {
     fun isIncomingNode(nodeId: Int): Boolean =
         isActive && (target?.containsIncoming(nodeId) == true)
 
+    fun anyIncomingMatches(predicate: (Int) -> Boolean): Boolean {
+        if (isActive && target != null) {
+            val ids = target?.incomingNodeIds ?: return false
+            for (i in ids.indices) {
+                if (predicate(ids[i])) return true
+            }
+        }
+        return false
+    }
+
     fun isBypassCacheNode(nodeId: Int): Boolean {
         val ids = bypassCacheIds
         for (i in ids.indices) {
@@ -1111,7 +1121,8 @@ internal class PredictiveBackController {
     ): Boolean {
         for (i in nodeIds.indices) {
             val id = nodeIds[i]
-            if (scene.nodes[id]?.kind == KIND_VIDEO || videoAncestorCheck?.invoke(id) == true) return true
+            val kind = scene.nodes[id]?.kind
+            if (kind == KIND_VIDEO || (EXACT_NATIVE_VIEWS_ENABLED && kind == KIND_NATIVE_VIEW) || videoAncestorCheck?.invoke(id) == true) return true
         }
         return false
     }

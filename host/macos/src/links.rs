@@ -124,7 +124,7 @@ func workerTextFrame(
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
-    crate::native_views::emit(selected.native_views, &mut swift);
+    crate::native_views::emit(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
     crate::links_optional::emit_optional_host_links(selected, &mut header, &mut swift);
     crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);

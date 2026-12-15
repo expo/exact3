@@ -899,21 +899,26 @@ impl List {
         let fast = step.abs() > height;
         let shortfall = 2. * step.abs() - height * self.lead_mult[forward];
         let dense = self.options.estimate <= height * APPKIT_OPENING_RESERVE;
-        if (fast || (dense && shortfall >= self.options.estimate))
-            && old.lead_mult.iter().any(|&lead| lead >= 1.5)
-        {
+        let previous = old.lead_mult[forward];
+        let burst = (3. * step.abs() / height).min(3.2);
+        let grow = fast || (dense && shortfall >= self.options.estimate);
+        if (grow && old.lead_mult.iter().any(|&lead| lead >= 1.5)) || (dense && previous > 1.5) {
             // Several clip movements can arrive before the next worker reply.
             // Leave the last viewport to the usual edge refill so reaching the
             // end of the quiet interval still records the approach.
             let remaining = if step > 0. { total - end } else { self.offset } / height;
-            let mut lead = (3. * step.abs() / height).min(3.2);
+            // A quiet turn can hide part of a step. Keep the previous
+            // reserve ahead, limited to three steps at the current speed.
+            let mut lead = if grow { burst } else { previous.min(burst) };
             // A fast step already replaces one step of rows. Split any
             // growth over two refills while covering the next two steps.
             let two_steps = 2. * step.abs() / height;
-            let previous = old.lead_mult[forward];
+            // A return can already cover two steps and still be short of
+            // halfway from the usual 1.5 viewports to the full lead.
+            let halfway = (1.5 + lead) / 2.;
             if dense
                 && old.lead_mult[1 - forward] <= 1.
-                && previous < two_steps
+                && previous < two_steps.max(halfway)
                 && remaining >= 1. + lead
             {
                 lead = lead.min(two_steps.max((previous + lead) / 2.));
@@ -938,19 +943,27 @@ impl List {
                 return;
             }
         }
+        // A slowing approach can reach the edge before the next report.
+        // Spend the clipped part of three steps on rows already loaded.
+        let travel = if dense && previous >= 1.5 {
+            3. * step
+        } else {
+            0.
+        };
         let [above, below] = self.lead_mult.map(|lead| lead * height);
         let top = self.offset - above;
         let bottom = end + below;
         // Keep mounted rows within the clipped part of the forward buffer.
         if top < 0. && bottom < total {
             if let Some(last) = self.mounted.iter().rev().find_map(row) {
-                let keep = (index.prefix(last + 1).unwrap() - bottom).clamp(0., height.min(-top));
+                let keep = (index.prefix(last + 1).unwrap() - bottom)
+                    .clamp(0., height.min(above.max(-travel) - self.offset));
                 self.lead_mult[1] = (below + keep) / height;
             }
         } else if bottom > total && top > 0. {
             if let Some(first) = self.mounted.iter().find_map(row) {
-                let keep =
-                    (top - index.prefix(first).unwrap()).clamp(0., height.min(bottom - total));
+                let keep = (top - index.prefix(first).unwrap())
+                    .clamp(0., height.min(below.max(travel) + end - total));
                 self.lead_mult[0] = (above + keep) / height;
             }
         } else if top >= 0. && bottom <= total {

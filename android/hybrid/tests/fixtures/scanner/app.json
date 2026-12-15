@@ -1,0 +1,8 @@
+{
+  "name": "ScannerFixture",
+  "app": {
+    "id": "dev.exact.scannerfixture",
+    "name": "ScannerFixture"
+  },
+  "packages": ["local/counter", "local/other"]
+}

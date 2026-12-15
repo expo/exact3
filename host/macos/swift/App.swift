@@ -6,7 +6,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
   private var sessionView: SessionView?
   private let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
-  private var started = false
+  private(set) var started = false
   private var launchParts = MacLaunchParts()
   var retiringSessions: [ObjectIdentifier: SessionView] = [:]
   private var sigtermSource: DispatchSourceSignal?
@@ -38,7 +38,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     startIfNeeded()
   }
 
-  @MainActor private func startIfNeeded() {
+  @MainActor func startIfNeeded(at incoming: String? = nil) {
     guard !started else { return }
     started = true
     installSigtermHandler()
@@ -75,7 +75,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let info = Bundle.main.infoDictionary ?? [:]
     let title =
       (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "Exact"
-    let startURL = (info["ExactStartURL"] as? String) ?? "/"
+    let startURL = incoming ?? macLaunchLocation(self, (info["ExactStartURL"] as? String) ?? "/")
     let winDict = info["ExactWindow"] as? [String: Any] ?? [:]
     let width = (winDict["width"] as? NSNumber)?.doubleValue ?? 900
     let height = (winDict["height"] as? NSNumber)?.doubleValue ?? 640
@@ -242,4 +242,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   } else {
     NSApp.activate(ignoringOtherApps: true)
   }
+}
+
+@inline(__always) private func macLaunchLocation<T: NSObject>(_ app: T, _ raw: String) -> String {
+  raw
 }

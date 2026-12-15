@@ -1,0 +1,11 @@
+module:
+  requires media.camera
+  present enable() -> string
+  view camera-preview:
+    prop feed: string
+    prop grid: boolean
+    event phase(value: string)
+    event picked(value: string)
+    command shutter(delay: boolean) once
+    command retake() once
+    command settings() once

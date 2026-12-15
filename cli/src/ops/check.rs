@@ -240,8 +240,10 @@ pub fn run(request: &Request) -> Outcome {
         target_findings = exact_static_web::check_session(&path, &mut session);
     }
     for mut diagnostic in target_findings {
-        error_count += 1;
-        overall_ok = false;
+        if diagnostic.severity == exact_diag::Severity::Error {
+            error_count += 1;
+            overall_ok = false;
+        }
         if let Some(range) = &mut diagnostic.range {
             if !range.file.starts_with("exact:") {
                 let file = path.parent().unwrap_or(&request.cwd).join(&range.file);

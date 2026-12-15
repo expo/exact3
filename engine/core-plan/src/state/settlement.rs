@@ -11,7 +11,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.settle_with_reply(context, writes, before_settlement, None, false)
+        self.settle_with_reply(
+            context,
+            writes,
+            before_settlement,
+            None,
+            false,
+            #[cfg(feature = "app-modules")]
+            None,
+        )
     }
     pub(super) fn settle_with_reply(
         &mut self,
@@ -20,6 +28,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
+        #[cfg(feature = "app-modules")] sample: Option<(usize, Value)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -189,6 +198,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let clock_changed = state.now_ms != state.settled_ms;
             let mut affected = state.graph.clock_readers(clock_changed);
             let mut candidate = Candidate::default();
+            #[cfg(feature = "app-modules")]
+            if let Some((resource, value)) = sample {
+                data::stage_reply(
+                    &self.plan,
+                    state,
+                    turn,
+                    &mut candidate,
+                    &mut affected,
+                    resource,
+                    Ok(value),
+                )?;
+            }
             let mut questions = BTreeMap::new();
             let mut settled_view = state.settled_guard_resources.clone();
             if did_reset && !self.plan.route_guards.is_empty() {

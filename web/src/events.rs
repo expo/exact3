@@ -575,7 +575,7 @@ fn runtime_for(
         )
     }) && hooks.native_views
     {
-        out.push_str("const mv={click:'press',change:'change',pointerenter:'hover',focus:'focus',blur:'blur',keydown:'key',submit:'submit',load:'load',message:'message'}[row.event[0]];if(mv)(n._modEvents??={})[mv]=row.press;");
+        out.push_str("const mv=row.press.moduleEvent?'exact:event:'+row.press.moduleEvent:{click:'press',change:'change',pointerenter:'hover',focus:'focus',blur:'blur',keydown:'key',submit:'submit',load:'load',message:'message'}[row.event[0]];if(mv)(n._modEvents??={})[mv]=row.press;");
     }
     if hooks.text_input && controls == Some(true) {
         out.push_str(&format!("{attach}const run=e=>{dispatch};"));

@@ -95,6 +95,7 @@ final class AppRouteSheets {
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: style, backing: .buffered, defer: true)
           let previous = host.pointerRoot
+          host.shortcutInput.cancel()
           windows.append(sheet)
           sheet.start(host, root, parent)
           host.movePointerTracking(from: previous)
@@ -218,6 +219,7 @@ final class MacRouteSheet: NSWindow {
   }
 
   func end(live: Bool) {
+    host?.shortcutInput.cancel()
     if let host, host.pointerRoot === pane { host.pointerInput.cancel() }
     appearanceObservation = nil
     observation = nil
@@ -238,6 +240,7 @@ final class MacRouteSheet: NSWindow {
   }
 
   override func resignKey() {
+    if let host, host.routeSheets.front === self { host.shortcutInput.cancel() }
     super.resignKey()
     guard let host = inputHost else { return }
     host.pointerInput.end(host)
@@ -245,7 +248,11 @@ final class MacRouteSheet: NSWindow {
   }
 
   override func sendEvent(_ event: NSEvent) {
-    if let host = inputHost, host.pointerInput.route(host, event, from: self) { return }
+    if let host = inputHost, let session = host.session {
+      if host.shortcutInput.hold(event, session) { return }
+      if host.pointerInput.route(host, event, from: self) { return }
+      if routeAppEditorKey(host, self, event) { return }
+    }
     super.sendEvent(event)
   }
 

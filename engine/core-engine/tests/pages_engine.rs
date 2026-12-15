@@ -183,11 +183,13 @@ component App:
             press(&mut engine, "more");
         }
         let [call] = engine.take_calls().try_into().ok().expect("one call");
+        assert!(engine.accepts_reply(&call.capability));
         let page = Value::record(vec![Value::some(Value::str("same"))]);
         assert_eq!(
             engine.deliver(&call.capability, Reply::Called(Ok(page.to_bytes()))),
             Verdict::Accepted
         );
+        assert!(!engine.accepts_reply(&call.capability));
         assert!(present(&mut engine));
     }
     assert!(engine

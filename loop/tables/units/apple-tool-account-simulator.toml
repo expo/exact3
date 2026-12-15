@@ -20,6 +20,7 @@ paths = [
   "host/macos/tests/mail/clip.mp4",
   "kernel/tables/schema.json",
   "loader/tests/refused_history.rs",
+  "modules/apple-runtime/ExactAppModules.swift",
   "scene/tables/scene.json",
   "session/ios/src",
   "session/ios/tests/nested_paging/placements.contract",

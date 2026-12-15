@@ -82,6 +82,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
     };
     use StyleId::*;
     match id {
+        FontSmoothing => return quoted(&["auto", "antialiased"]),
         Fill | Stroke | StopColor | FloodColor | LightingColor => {
             return quoted(&["red", "#008000", "currentcolor", "none"])
         }

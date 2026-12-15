@@ -14,6 +14,8 @@ use exact_plan::asm::Asm;
 use exact_plan::{ActionsId, Opcode};
 use std::collections::BTreeSet;
 
+const EFFECTS: &str = "@local/effects";
+
 impl Lowerer<'_> {
     pub(crate) fn action_body(
         &mut self,
@@ -101,6 +103,32 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Unit effects share a private receiver. Parallel mode preserves
+    /// multiple sends in one turn, even to the same operation.
+    pub(crate) fn local_write(&mut self, body: &[Stmt], writes: &mut Vec<exact_plan::SlotsId>) {
+        let plan = self.b.plan();
+        if !plan.modules.iter().any(|m| {
+            plan.str(m.package).starts_with("local/")
+                && contract_syntax::inline::commands(body, plan.str(plan.source(m.source).name))
+        }) {
+            return;
+        }
+        let slot = match plan.mutations.iter().find(|m| plan.str(m.name) == EFFECTS) {
+            Some(m) => m.slot,
+            None => {
+                let unit = self.b.primitive(exact_plan::TypeKind::Unit);
+                let ty = self.b.option(unit);
+                let init = self.b.constant(&exact_plan::Value::Option(None));
+                let slot = self.b.slot(EFFECTS, ty, init);
+                let mutation = self.b.mutation(EFFECTS, slot, unit);
+                self.b
+                    .set_mutation_mode(mutation, exact_plan::MutationMode::Parallel);
+                slot
+            }
+        };
+        writes.push(slot);
+    }
+
     fn emit_command(
         &mut self,
         asm: &mut Asm,
@@ -111,6 +139,20 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let argc = arguments(argc, span)?;
         self.record_host_call(action, asm, span);
+        let plan = self.b.plan();
+        if plan
+            .module_named(name)
+            .is_some_and(|m| plan.str(m.package).starts_with("local/"))
+        {
+            let index = plan
+                .mutations
+                .iter()
+                .position(|m| plan.str(m.name) == EFFECTS)
+                .expect("the action declared its effect receiver");
+            let mutation = exact_plan::MutationsId(index as u32);
+            asm.send(mutation, self.b.str(name), argc);
+            return Ok(());
+        }
         self.sets_locale |= name == "setLocale";
         asm.command(self.b.str(name), argc);
         Ok(())
@@ -274,6 +316,15 @@ impl Lowerer<'_> {
                     share_pictures(&self.root.view, args)?;
                 }
                 crate::frames::check_command(&self.root.view, name, args)?;
+                if name.starts_with("@local/") {
+                    crate::native::check_command(
+                        self.b.plan(),
+                        &self.root.view,
+                        name,
+                        args,
+                        *span,
+                    )?;
+                }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
                 let args = expr::command_args(name, args);

@@ -12,6 +12,8 @@ name = "exact"
 path = "src/main.rs"
 
 [dependencies]
+tempfile = "3"
+exact-module-schema = { path = "../modules/schema" }
 contract = { path = "../contract/cli", default-features = false }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
@@ -48,7 +50,7 @@ exact-session-web = { path = "../session/web" }
 # toml and serde_json: the operation table is TOML, with each output schema
 # as JSON, read once at build.
 [dev-dependencies]
-tempfile = "3"
+exact-js-ts-build = { path = "../js/ts-build" }
 exact-studio-api = { path = "../studio/api" }
 exact-session-host = { path = "../session/host" }
 

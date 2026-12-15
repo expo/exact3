@@ -465,7 +465,15 @@ fn compile_loaded_lowered_with_holes(
             }
         }
         let placed = package_views::placed(plan);
-        for v in views.iter().filter(|v| placed.contains(&v.tag)) {
+        let linked = sources
+            .views
+            .values()
+            .filter(|v| !placed.contains(&v.tag) && sources.linked_locals.contains(&v.package));
+        for v in views
+            .iter()
+            .filter(|v| placed.contains(&v.tag))
+            .chain(linked)
+        {
             let binds: Vec<&str> = v.binds.iter().map(String::as_str).collect();
             plan.add_view(
                 &v.tag,

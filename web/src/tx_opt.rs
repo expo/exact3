@@ -1298,6 +1298,9 @@ pub(crate) fn emit_source_tables(
             Some(crate::resource::sources::platform_row(plan, row)?)
         } else if crate::world::resource(plan, row) {
             Some(crate::world::resource_row(plan, row)?)
+        } else if crate::modules::resource(plan, row) {
+            reply_source = true;
+            Some(crate::modules::local::resource_row(plan, row)?)
         } else if crate::app_data::esm::resource(plan, row) {
             Some(crate::app_data::esm::resource_row(plan, row)?)
         } else {

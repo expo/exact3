@@ -81,6 +81,7 @@ extension SessionView {
     drainClipboardWrites(self)
     guard let raw = taken else {
       let error = sessionError()
+      completeModuleCommands(self, error.isEmpty)
       if !error.isEmpty { refuse(error) }
       #if RESIDENT
         #if CANVAS && IMAGES
@@ -185,6 +186,7 @@ extension SessionView {
           return
         }
       #endif
+      completeModuleCommands(self, false)
       refuse(String(describing: error))
       #if DEVELOPMENT
         refusedChanges += 1
@@ -262,6 +264,7 @@ extension SessionView {
         }
       #endif
       self.acknowledgement = nil
+      completeModuleCommands(self, accepted)
       self.fieldCompletionAcknowledged(accepted)
       #if DIALOG_COMMANDS
         let held = self.heldDialogPresses
@@ -360,8 +363,11 @@ extension SessionView {
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
       var press = target
-      if !exact_session_press(session, &press) { refuse(sessionError()) }
-      runPosted()
+      if exact_session_press(session, &press) {
+        runPosted(activation: true)
+      } else {
+        refuse(sessionError())
+      }
     #endif
   }
 
@@ -375,13 +381,14 @@ extension SessionView {
       if !exact_session_press(session, &target, shown.authority.raw, &queued) {
         refuse(sessionError())
       }
-      if queued { runPosted(shown: true) }
+      if queued { runPosted(shown: true, activation: true) }
     }
   #else
     typealias CapturedPress = Never
   #endif
 
-  func runPosted(shown: Bool = false, completion: ((Bool) -> Void)? = nil) {
+  func runPosted(shown: Bool = false, activation: Bool = false, completion: ((Bool) -> Void)? = nil)
+  {
     #if FIELD
       postedRuns += 1
     #endif
@@ -407,6 +414,7 @@ extension SessionView {
         let accepted = exact_session_run(session)
       #endif
       if !accepted { self.refuse(self.sessionError()) }
+      if accepted && publish && activation { activateNativeModules(self) }
       let ibexDelivered = pumpIbexCarrier(self)
       #if FIELD && DEVELOPMENT
         self.worked("input-turn", 0)
@@ -455,3 +463,7 @@ private func beginRefreshPostedTurnHook<T: UIView>(_: T) -> UInt64 { 0 }
 private func reconcileRefreshHost<T: UIView>(_: T, _: UInt64) {}
 
 @inline(__always) private func drainClipboardWrites<T: UIView>(_: T) {}
+
+@inline(__always) private func completeModuleCommands<T: UIView>(_: T, _: Bool) {}
+
+@inline(__always) private func activateNativeModules<T: UIView>(_: T) {}

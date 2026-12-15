@@ -121,6 +121,7 @@ pub struct PlistOptions {
     pub category: Option<String>,
     pub query_schemes: Vec<String>,
     pub url_schemes: Vec<String>,
+    pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
     pub local_network_usage: Option<String>,
@@ -133,6 +134,25 @@ pub struct PlistOptions {
     pub usage_descriptions: BTreeMap<String, String>,
 }
 
+const PORTRAIT: &str = "UIInterfaceOrientationPortrait";
+const UPSIDE_DOWN: &str = "UIInterfaceOrientationPortraitUpsideDown";
+const LANDSCAPE_LEFT: &str = "UIInterfaceOrientationLandscapeLeft";
+const LANDSCAPE_RIGHT: &str = "UIInterfaceOrientationLandscapeRight";
+const ALL_ORIENTATIONS: [&str; 4] = [PORTRAIT, UPSIDE_DOWN, LANDSCAPE_LEFT, LANDSCAPE_RIGHT];
+
+fn phone_orientations(word: Option<&str>) -> &'static [&'static str] {
+    match word {
+        Some("any") => &ALL_ORIENTATIONS,
+        Some("natural" | "portrait-primary") => &[PORTRAIT],
+        Some("portrait-secondary") => &[UPSIDE_DOWN],
+        Some("portrait") => &[PORTRAIT, UPSIDE_DOWN],
+        Some("landscape") => &[LANDSCAPE_LEFT, LANDSCAPE_RIGHT],
+        Some("landscape-primary") => &[LANDSCAPE_LEFT],
+        Some("landscape-secondary") => &[LANDSCAPE_RIGHT],
+        _ => &[],
+    }
+}
+
 impl PlistOptions {
     /// Apply the app's iOS preferences in both linked and stamped bundles.
     pub fn with_app_preferences(mut self, manifest: &contract::Manifest) -> Self {
@@ -141,6 +161,10 @@ impl PlistOptions {
             .pointer("/host/ios/statusBarHidden")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
+        self.orientations = phone_orientations(manifest.json["orientation"].as_str())
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect();
         self.with_app_names(manifest)
     }
 
@@ -218,6 +242,7 @@ impl PlistOptions {
             category: None,
             query_schemes: Vec::new(),
             url_schemes: vec!["exact3".into()],
+            authentication_schemes: Vec::new(),
             allows_local_networking: false,
             allows_arbitrary_loads: false,
             local_network_usage: None,
@@ -247,13 +272,13 @@ impl XmlPlist {
         let tag = if val { "true" } else { "false" };
         let _ = write!(self.0, "<key>{}</key><{tag}/>", xml_escape(key));
     }
-    fn str_array(&mut self, key: &str, vals: &[String]) {
+    fn str_array(&mut self, key: &str, vals: &[impl AsRef<str>]) {
         if vals.is_empty() {
             return;
         }
         let _ = write!(self.0, "<key>{}</key><array>", xml_escape(key));
         for v in vals {
-            let _ = write!(self.0, "<string>{}</string>", xml_escape(v));
+            let _ = write!(self.0, "<string>{}</string>", xml_escape(v.as_ref()));
         }
         self.0.push_str("</array>\n");
     }
@@ -300,6 +325,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         w.bool_entry("UIViewControllerBasedStatusBarAppearance", false);
     }
     w.nl();
+    w.str_array("ExactAuthenticationSchemes", &opts.authentication_schemes);
     if !opts.url_schemes.is_empty() {
         w.0.push_str(
             "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array>",
@@ -337,6 +363,11 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         w.nl();
     }
     w.str_array("UISupportedInterfaceOrientations", &opts.orientations);
+    if opts.device_family.contains(&2)
+        && (1..ALL_ORIENTATIONS.len()).contains(&opts.orientations.len())
+    {
+        w.str_array("UISupportedInterfaceOrientations~ipad", &ALL_ORIENTATIONS);
+    }
     if let Some(s) = &opts.user_interface_style {
         w.str_entry("UIUserInterfaceStyle", s);
         w.nl();
@@ -620,17 +651,6 @@ pub(crate) fn options_from_manifest(
         _ => vec![1, 2],
     };
 
-    let orientations = match manifest.json.get("orientation").and_then(|v| v.as_str()) {
-        Some("portrait" | "portrait-primary") => vec!["UIInterfaceOrientationPortrait".into()],
-        Some("portrait-secondary") => vec!["UIInterfaceOrientationPortraitUpsideDown".into()],
-        Some("landscape") => vec![
-            "UIInterfaceOrientationLandscapeLeft".into(),
-            "UIInterfaceOrientationLandscapeRight".into(),
-        ],
-        Some("landscape-primary") => vec!["UIInterfaceOrientationLandscapeLeft".into()],
-        Some("landscape-secondary") => vec!["UIInterfaceOrientationLandscapeRight".into()],
-        _ => Vec::new(),
-    };
     let user_interface_style = match manifest
         .json
         .get("userInterfaceStyle")
@@ -687,11 +707,12 @@ pub(crate) fn options_from_manifest(
         minimum_os,
         device_family,
         status_bar_hidden: false,
-        orientations,
+        orientations: Vec::new(),
         user_interface_style,
         category,
         query_schemes: Vec::new(),
         url_schemes: vec!["exact3".into()],
+        authentication_schemes: Vec::new(),
         allows_local_networking,
         allows_arbitrary_loads,
         local_network_usage,

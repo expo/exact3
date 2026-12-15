@@ -6683,6 +6683,24 @@
    "same": true,
    "absent": true,
    "inherited": false
+  },
+  "font_smoothing=\"auto\"": {
+   "generated": "position:relative;display:flex;-webkit-font-smoothing:auto;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "font_smoothing=\"antialiased\"": {
+   "generated": "position:relative;display:flex;-webkit-font-smoothing:antialiased;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "font_smoothing=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": true
   }
  }
 }

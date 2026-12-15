@@ -94,6 +94,17 @@ impl Sites {
         {
             return Err(EventError::ControlPayload(p.str(control).into()));
         }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if p.view_event_name(&handler).is_some() {
+            let row = occurrence
+                .or_else(|| self.node(target))
+                .ok_or(EventError::UnknownTarget(target))?;
+            let text = payload
+                .as_ref()
+                .and_then(Value::as_str)
+                .ok_or(EventError::MissingHandler(kind))?;
+            return named_event(p, row, text);
+        }
         let run = run.ok_or(EventError::Argument(Trap::Malformed { pc: 0 }))?;
         let mut params = handler
             .args
@@ -120,4 +131,36 @@ impl Sites {
         }
         Ok((handler.action, params))
     }
+}
+
+/// Decode only the handler declared on this mount. The marker occupies an
+/// argument row in the plan but is never a parameter of the authored action.
+#[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+fn named_event(p: &Plan, site: NodesId, text: &str) -> Result<(ActionsId, Vec<Value>), EventError> {
+    use exact_js_value::{from_json, PlanShapes};
+    let invalid = || EventError::ControlPayload("invalid typed view event".into());
+    let event: serde_json::Value = serde_json::from_str(text).map_err(|_| invalid())?;
+    let name = event["exact:event"].as_str().ok_or_else(invalid)?;
+    let args = event["args"].as_array().ok_or_else(invalid)?;
+    let h = p
+        .node(site)
+        .handlers
+        .iter()
+        .map(|id| p.handler(id))
+        .find(|h| p.view_event_name(h) == Some(name))
+        .ok_or(EventError::MissingHandler(EventKind::Message))?;
+    let params = p.action(h.action).params;
+    if args.len() != params.len as usize {
+        return Err(invalid());
+    }
+    let mut shapes = PlanShapes::new(p);
+    let values = params
+        .iter()
+        .zip(args)
+        .map(|(id, json)| {
+            let ty = shapes.shape(p.param(id).ty).map_err(|_| invalid())?;
+            from_json(json, &ty).map_err(|_| invalid())
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((h.action, values))
 }

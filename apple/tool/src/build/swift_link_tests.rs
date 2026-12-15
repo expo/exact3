@@ -203,9 +203,17 @@ fn video_controls_link_only_when_reachable() {
             "component App\n  state shown = false\n  view\n    video \"demo.mp4\" {props} width=160 height=90\n"
         )).unwrap();
         let mut sources = vec![];
-        let selection =
-            super::select_opt_in_hosts(&plan, dir.path(), false, resident, false, &mut sources)
-                .unwrap();
+        let mut own = super::core_product::Selected::of(&super::BuildAction::Link);
+        let selection = super::select_opt_in_hosts(
+            &plan,
+            dir.path(),
+            false,
+            resident,
+            false,
+            &mut sources,
+            &mut own,
+        )
+        .unwrap();
         assert!(selection.video);
         assert_eq!(
             sources

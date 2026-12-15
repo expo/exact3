@@ -79,7 +79,8 @@ object VideoCanvasTest {
         testPrunedPaintOrderTraversalConstantInUnrelatedSubtreeSize()
         testWholeDeltaPreservesSavedPositionsAndHardResetClears()
         testVideoStackZOrderAndPrivacySafeErrorLogs()
-        println("VideoCanvasTest: all 9 suites passed")
+        testLiftedReorderRowExcludedFromVideoOrderAndProjection()
+        println("VideoCanvasTest: all 10 suites passed")
     }
 
     // Authored inert=true must NOT hide video or canvas paint, whereas FLAG_COVERED must.
@@ -562,5 +563,44 @@ object VideoCanvasTest {
             "setup error log must never contain raw URL or exception message: $setupErrLog"
         }
         requireEquals("video setup failed node=7 source=remote error=IllegalStateException", setupErrLog, "bounded setup error log")
+    }
+
+    // Lifted reorder row is excluded from both collectVideoPaintOrder and projectVideoGeometry.
+    private fun testLiftedReorderRowExcludedFromVideoOrderAndProjection() {
+        val scene = SceneState()
+        addNode(scene, 1, w = 300f, h = 300f, children = intArrayOf(2, 4))
+        addNode(scene, 2, parentId = 1, w = 200f, h = 100f, children = intArrayOf(3))
+        val vLifted = addNode(scene, 3, parentId = 2, kind = KIND_VIDEO, w = 120f, h = 60f)
+        val vKeep = addNode(scene, 4, parentId = 1, kind = KIND_VIDEO, y = 120f, w = 120f, h = 60f)
+        scene.roots = intArrayOf(1)
+
+        val videoIds = setOf(3, 4)
+        val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+        val order = ArrayList<Int>()
+        ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
+        requireEquals(listOf(4), order, "lifted reorder row 2 excludes descendant video 3 from paint order")
+        requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vLifted, hiddenReorderRowId = 2), "lifted ancestor suppresses video projection")
+        requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vKeep, hiddenReorderRowId = 4), "lifted video itself suppresses video projection")
+        requireTrue(ExactVideoHost.projectVideoGeometry(scene, vKeep, hiddenReorderRowId = 2) != null) {
+            "uninvolved video continues projecting while another row is lifted"
+        }
+
+        // Wide scene (> 257 video-bearing sibling branches) never truncates earliest branch.
+        val wide = SceneState()
+        val count = 300
+        val ids = IntArray(count) { it + 2 }
+        addNode(wide, 1, w = 400f, h = 400f, children = ids)
+        val wideIds = HashSet<Int>(count * 2)
+        for (id in ids) {
+            addNode(wide, id, parentId = 1, kind = KIND_VIDEO, w = 10f, h = 10f)
+            wideIds.add(id)
+        }
+        wide.roots = intArrayOf(1)
+        val wideAnc = ExactVideoHost.computeVideoAncestors(wide, wideIds)
+        val wideOrder = ArrayList<Int>(count)
+        ExactVideoHost.collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
+        requireEquals(count, wideOrder.size, "wide scene preserves all $count video siblings without stack truncation")
+        requireEquals(2, wideOrder.first(), "earliest sibling preserved in wide scene")
+        requireEquals(count + 1, wideOrder.last(), "latest sibling preserved in wide scene")
     }
 }

@@ -73,6 +73,17 @@ impl Loader<'_, '_> {
             )]);
         }
         if let Some(&used) = self.cache.get(&key) {
+            if self.sources.origins[used] != resolved.origin
+                && [&self.sources.origins[used], &resolved.origin].iter().any(
+                    |o| matches!(o, crate::resolve::Origin::Pinned(id) if id.starts_with("local/")),
+                )
+            {
+                return Err(vec![name_error(
+                    "contract-use-local",
+                    format!("{described}: import app-owned modules by their `local/<slug>` name"),
+                    span,
+                )]);
+            }
             return Ok(used);
         }
         let is_declaration = key.file_name().is_some_and(|f| f == "exact.json")

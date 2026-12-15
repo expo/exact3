@@ -163,44 +163,22 @@ internal class CanvasPrimitives(
     }
 
     fun drawBorders(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
-        val bt = node.borderTop * density
-        val br = node.borderRight * density
-        val bb = node.borderBottom * density
-        val bl = node.borderLeft * density
-        if (bt <= 0f && br <= 0f && bb <= 0f && bl <= 0f) return
-
-        val uniformWidth = bt == br && br == bb && bb == bl && bt > 0f
-        val uniformColor = node.borderColorTop == node.borderColorRight &&
-            node.borderColorRight == node.borderColorBottom &&
-            node.borderColorBottom == node.borderColorLeft
-        if (uniformWidth && uniformColor && node.borderColorTop != 0) {
-            strokePaint.strokeWidth = bt
-            strokePaint.color = node.borderColorTop
-            val half = bt * 0.5f
-            if (hasRadius && uniformRadius(node)) {
-                val r = (node.radiusTL * density - half).coerceAtLeast(0f)
-                canvas.drawRoundRect(half, half, wPx - half, hPx - half, r, r, strokePaint)
-            } else {
-                canvas.drawRect(half, half, wPx - half, hPx - half, strokePaint)
-            }
-            return
-        }
-        if (bt > 0f && node.borderColorTop != 0) {
-            fillPaint.color = node.borderColorTop
-            canvas.drawRect(0f, 0f, wPx, bt, fillPaint)
-        }
-        if (bb > 0f && node.borderColorBottom != 0) {
-            fillPaint.color = node.borderColorBottom
-            canvas.drawRect(0f, hPx - bb, wPx, hPx, fillPaint)
-        }
-        if (bl > 0f && node.borderColorLeft != 0) {
-            fillPaint.color = node.borderColorLeft
-            canvas.drawRect(0f, 0f, bl, hPx, fillPaint)
-        }
-        if (br > 0f && node.borderColorRight != 0) {
-            fillPaint.color = node.borderColorRight
-            canvas.drawRect(wPx - br, 0f, wPx, hPx, fillPaint)
-        }
+        drawBoxBorders(
+            canvas = canvas,
+            wPx = wPx,
+            hPx = hPx,
+            bt = node.borderTop * density,
+            br = node.borderRight * density,
+            bb = node.borderBottom * density,
+            bl = node.borderLeft * density,
+            cTop = node.borderColorTop,
+            cRight = node.borderColorRight,
+            cBottom = node.borderColorBottom,
+            cLeft = node.borderColorLeft,
+            uniformRadiusPx = if (hasRadius && uniformRadius(node)) node.radiusTL * density else 0f,
+            strokePaint = strokePaint,
+            fillPaint = fillPaint,
+        )
     }
 
     fun drawFittedBitmap(

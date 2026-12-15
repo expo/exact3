@@ -3,8 +3,8 @@ use exact_js_admit::GrantedCapabilities;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, CallExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression,
-    ImportDeclaration, ImportExpression, Statement, StringLiteral, TSImportEqualsDeclaration,
-    TSImportType, TSModuleReference, TSType,
+    ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, Statement, StringLiteral,
+    TSImportEqualsDeclaration, TSImportType, TSModuleReference, TSType,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
@@ -22,11 +22,16 @@ pub(super) struct Snapshot {
 
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
+    pub(super) allow_ts_extensions: bool,
     bytes: u64,
     expands_types: bool,
 }
 
 impl CheckerWork {
+    pub(super) fn account(&mut self, bytes: usize) {
+        self.bytes = self.bytes.saturating_add(bytes as u64);
+    }
+
     pub(super) fn small(&self, declarations: usize, harness: usize) -> bool {
         !self.expands_types
             && self
@@ -152,6 +157,7 @@ fn stage(
         roots,
         stage: stage.path().to_path_buf(),
         staged: BTreeSet::new(),
+        locals: BTreeMap::new(),
         work: CheckerWork::default(),
         queue: VecDeque::new(),
         probes,
@@ -168,6 +174,14 @@ fn stage(
     stager.stage_app_package_jsons(&entry_rel)?;
     stager.enqueue_file(&entry_rel)?;
     stager.drain()?;
+    for (id, runtime) in &stager.locals {
+        if let Some(paths) = &mut stager.probes {
+            paths.insert(stager.app.join("app.json"));
+            paths
+                .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
+        }
+        crate::local::stage(&stager.app, &stager.stage, id, *runtime)?;
+    }
     Ok(Snapshot {
         dir: stage,
         work: stager.work,
@@ -180,6 +194,7 @@ struct Stager<'a> {
     roots: Option<&'a mut PackageRoots>,
     stage: PathBuf,
     staged: BTreeSet<PathBuf>,
+    locals: BTreeMap<String, bool>,
     work: CheckerWork,
     queue: VecDeque<(PathBuf, ModuleRefs)>,
     probes: Option<&'a mut BTreeSet<PathBuf>>,
@@ -307,7 +322,7 @@ impl Stager<'_> {
             let text = fs::read_to_string(&canonical)?;
             let (cleaned, refs) = scan_module(text, source_type)?;
             fs::write(&dest, &cleaned)?;
-            self.work.bytes = self.work.bytes.saturating_add(cleaned.len() as u64);
+            self.work.account(cleaned.len());
             self.work.expands_types |= refs.expands_types;
             Ok(Some(refs))
         } else {
@@ -336,7 +351,10 @@ impl Stager<'_> {
                 {
                     continue;
                 }
-                if spec.starts_with('.') {
+                if spec.starts_with("local/") {
+                    let runtime = refs.runtime_locals.contains(&spec);
+                    *self.locals.entry(spec).or_default() |= runtime;
+                } else if spec.starts_with('.') {
                     self.resolve_relative(dir, &spec)?;
                 } else if spec.starts_with('#') {
                     self.resolve_package_import(dir, &spec)?;
@@ -787,6 +805,7 @@ fn collect_types_versions_targets(types_versions: &Value, subpath: Option<&str>)
 struct ModuleRefs {
     expands_types: bool,
     specifiers: Vec<String>,
+    runtime_locals: BTreeSet<String>,
     reference_paths: Vec<String>,
     reference_types: Vec<String>,
 }
@@ -815,15 +834,31 @@ impl<'a> Visit<'a> for ModuleRefs {
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
-        self.specifiers.push(literal_string(&it.source));
+        let id = literal_string(&it.source);
+        if id.starts_with("local/") && !it.import_kind.is_type() &&
+            it.specifiers.iter().flatten().any(|s| !matches!(s,ImportDeclarationSpecifier::ImportSpecifier(row) if row.import_kind.is_type())) {
+            self.runtime_locals.insert(id.clone());
+        }
+        self.specifiers.push(id);
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
-        self.specifiers.push(literal_string(&it.source));
+        let id = literal_string(&it.source);
+        if id.starts_with("local/")
+            && !it.export_kind.is_type()
+            && it.specifiers.iter().any(|s| !s.export_kind.is_type())
+        {
+            self.runtime_locals.insert(id.clone());
+        }
+        self.specifiers.push(id);
     }
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
-        self.specifiers.push(literal_string(&it.source));
+        let id = literal_string(&it.source);
+        if id.starts_with("local/") && !it.export_kind.is_type() {
+            self.runtime_locals.insert(id.clone());
+        }
+        self.specifiers.push(id);
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {

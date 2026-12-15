@@ -4,7 +4,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-tier2 --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-tier2 --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs"
         );
         process::exit(2);
     }
@@ -73,11 +73,15 @@ fn main() {
     let plan = read_plan(&args[1]);
     let images = args.iter().skip(3).any(|a| a == "--images");
     let tier2 = args.iter().skip(3).any(|a| a == "--tier2");
-    let emitted = match (images, tier2) {
-        (true, true) => exact_core_link::emit_images_tier2(&plan),
-        (true, false) => exact_core_link::emit_images(&plan),
-        (false, true) => exact_core_link::emit_tier2(&plan),
-        (false, false) => exact_core_link::emit(&plan),
+    let emitted = if args[3..].iter().any(|s| s == "--app-module-development") {
+        exact_core_link::emit_module_development(&plan, images, tier2)
+    } else {
+        match (images, tier2) {
+            (true, true) => exact_core_link::emit_images_tier2(&plan),
+            (true, false) => exact_core_link::emit_images(&plan),
+            (false, true) => exact_core_link::emit_tier2(&plan),
+            (false, false) => exact_core_link::emit(&plan),
+        }
     };
     match emitted {
         Ok(source) => {

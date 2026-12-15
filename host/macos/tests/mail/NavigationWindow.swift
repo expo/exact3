@@ -456,15 +456,19 @@ extension ExactMacAppDelegate {
     expectMore("DMSKU")
     paneWindow.becomeKey()
     func labels() -> [String] { paneWindow.toolbar?.items.map(\.label) ?? [] }
-    func sendKey(
-      _ text: String, code: UInt16, to target: NSWindow, modifiers: NSEvent.ModifierFlags = []
-    ) {
-      let key = NSEvent.keyEvent(
+    func stroke(
+      _ text: String, _ code: UInt16, _ target: NSWindow, _ modifiers: NSEvent.ModifierFlags = []
+    ) -> NSEvent {
+      NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: modifiers,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
         context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
         keyCode: code)!
-      target.sendEvent(key)
+    }
+    func sendKey(
+      _ text: String, code: UInt16, to target: NSWindow, modifiers: NSEvent.ModifierFlags = []
+    ) {
+      target.sendEvent(stroke(text, code, target, modifiers))
     }
     func checkKeys(_ expected: String) {
       until("sheet keys \(expected)") {
@@ -474,11 +478,40 @@ extension ExactMacAppDelegate {
     guard let field = (mounted("sheet-draft") as? SceneTextAreaScroll)?.textArea,
       paneWindow.makeFirstResponder(field)
     else { fatalError("cannot focus message") }
-    sendKey("j", code: 38, to: paneWindow)
-    until("native message edit") { field.string.contains("j") }
+    let draft = field.string
+    field.setSelectedRange(NSRange(location: (draft as NSString).length, length: 0))
     precondition(paneWindow.makeFirstResponder(nil))
+    if macCoreOffMain {
+      // Post without draining so X is still waiting when the sheet resigns.
+      guard let session = host.session, let snapshot = host.snapshot else { fatalError() }
+      let target = ExactSceneTarget(
+        revision: snapshot.header.revision, node: owner.node, generation: owner.generation)
+      precondition(
+        host.shortcutInput.postKey(host, session, target, snapshot, stroke("/", 44, paneWindow)))
+      sendKey("x", code: 7, to: paneWindow)
+      precondition(host.shortcutInput.hasPendingKey)
+      paneWindow.resignKey()
+      precondition(!host.shortcutInput.hasPendingKey)
+      paneWindow.becomeKey()
+      until("discard typing when the sheet resigns") {
+        paneWindow.firstResponder === field && macEditsSettled(host)
+      }
+      precondition(field.string == draft && paneWindow.makeFirstResponder(nil))
+    }
+    // The first characters can arrive before the worker focuses the editor.
+    sendKey("/", code: 44, to: paneWindow)
+    sendKey("j", code: 38, to: paneWindow)
+    sendKey("k", code: 40, to: paneWindow)
+    until("focus the sheet editor") { paneWindow.firstResponder === field }
+    until("type into the sheet editor") {
+      let keys = find("sheet-keys").flatMap { host.snapshot?.text($0) } ?? ""
+      if !keys.isEmpty { fatalError("typing reached the sheet command handler: \(keys)") }
+      return field.string == draft + "jk"
+    }
+    sendKey("\u{1B}", code: 53, to: paneWindow)
     sendKey("j", code: 38, to: paneWindow)
     checkKeys("Ej")
+    precondition(paneWindow.firstResponder !== field && field.string == draft + "jk")
     checkProjection("save")
     precondition(labels().contains("Save"), "missing sheet action \(labels())")
     func button(_ owner: NSWindow, _ label: String) -> NSButton {

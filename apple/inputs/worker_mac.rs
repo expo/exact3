@@ -768,7 +768,9 @@ pub(super) struct Projection {
     #[cfg(exact_native)]
     keys: KeyCompletion,
     #[cfg(exact_mac_calls)]
-    calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
+    pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
+    #[cfg(exact_mac_modules)]
+    pub(super) modules: modules::Projection,
 }
 
 #[derive(Clone, Default)]
@@ -956,7 +958,7 @@ impl WorkerCore {
         self.meta.0.lock().unwrap().appkit.pending = Some(Arc::new(names));
     }
 
-    #[cfg(exact_mac_calls)]
+    #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
     pub(super) fn publish_calls(&mut self) {
         let calls = self.loaded.engine.take_calls();
         if calls.is_empty() {
@@ -1033,6 +1035,10 @@ pub unsafe extern "C" fn exact_worker_draft_ready(raw: *mut c_void) -> bool {
         return false;
     }
     let meta = s.meta.0.lock().unwrap();
+    #[cfg(exact_mac_modules)]
+    if !meta.appkit.modules.settled() {
+        return false;
+    }
     #[cfg(exact_mac_calls)]
     if !meta.appkit.calls.is_empty() {
         return false;
@@ -1057,6 +1063,13 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     let Some(worker) = &s.worker else {
         return false;
     };
+    #[cfg(exact_mac_modules)]
+    if exact_apple_session::mac_calls::take_worker_modules(
+        raw,
+        &mut s.meta.0.lock().unwrap().appkit.modules.inbox,
+    ) {
+        worker.mailbox().request_revision();
+    }
     let result = exact_apple_session::mac_calls::exchange_worker_calls(raw, |answers| {
         for (cap, reply) in answers {
             let info = CoreEngine::info(&cap);
@@ -1064,6 +1077,8 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                 ticket: info.ticket,
                 info,
                 app_call: Some(cap),
+                #[cfg(exact_mac_modules)]
+                module: None,
             };
             s.pending_replies.push_back((token, reply));
         }

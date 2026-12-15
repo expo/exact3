@@ -14,13 +14,14 @@ pub(crate) mod esm;
 mod rust;
 #[path = "app_data_rust_plan.rs"]
 pub(crate) mod rust_plan;
+#[path = "app_data_types.rs"]
+pub(crate) mod types;
 
 pub(crate) const MODULE: &str = "app.ts";
 pub(crate) const WASM_DIGEST: &str = "app_data_wasm_sha256";
 
 pub(crate) enum Input {
-    TypeScript(Vec<u8>),
-    TypeScriptEsm(esm::Inputs, esm::AppModule),
+    TypeScript(esm::Inputs, esm::AppModule),
     Wasm(String),
 }
 const MODULE_BYTES: u64 = 1024;
@@ -183,13 +184,16 @@ pub(crate) fn specialize(
             let baked = seed_literals(compiled.clone(), &mut data, literals)
                 .map_err(|error| ineligible(&format!("bake failed ({error})")))?;
             *compiled = fold(baked, &reads, &selected).map_err(|reason| ineligible(&reason))?;
-            return Ok(Some(Input::TypeScript(bytes)));
+            return Ok(Some(Input::TypeScript(
+                esm::Inputs::from([(MODULE.into(), bytes)]),
+                esm::AppModule::default(),
+            )));
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let (inputs, module) =
-        esm::prepare(app, &path, bytes, &names, resolve).map_err(|reason| ineligible(&reason))?;
-    Ok(Some(Input::TypeScriptEsm(inputs, module)))
+    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve)
+        .map_err(|reason| ineligible(&reason))?;
+    Ok(Some(Input::TypeScript(inputs, module)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.
 fn seed_literals(

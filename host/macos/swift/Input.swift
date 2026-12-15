@@ -334,6 +334,7 @@ extension SessionView {
     } else if !postAppPress(session, target, snapshot) {
       return false
     }
+    activateNativeModules(self)
     take()
     return true
   }

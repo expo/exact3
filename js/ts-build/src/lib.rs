@@ -3,10 +3,14 @@
 
 mod admit;
 mod check;
+mod collected;
 mod define;
+mod local;
 mod snapshot;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
+pub use collected::check_collected;
 pub use define::{define_args, PublicEnv};
+pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
 
 use exact_js_admit::GrantedCapabilities;
@@ -31,6 +35,11 @@ pub struct Tools {
 }
 
 impl Tools {
+    /// The same pinned bundler used to compile the application.
+    pub fn bundler(&self) -> &Path {
+        &self.bundler
+    }
+
     pub fn resolve() -> Result<Self, BuildError> {
         let var = |k| env::var(k).ok().filter(|v| !v.is_empty());
         if let Some(dir) = var(TOOLS_DIR_ENV) {
@@ -248,7 +257,10 @@ fn build_snapshot(
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let source = fs::read_to_string(&entry)?;
-    let (source, grants) = snapshot::entry_source(&entry, &source, req.grants)?;
+    let (mut source, grants) = snapshot::entry_source(&entry, &source, req.grants)?;
+    if local::enabled(&stage) {
+        source.push_str(local::REEXPORT);
+    }
     fs::write(&entry, &source)?;
     fs::write(stage.join("app.contract.d.ts"), req.contract_dts)?;
     let skip = req.mode
@@ -321,15 +333,13 @@ struct Contribution {
     bytes_in_output: u64,
 }
 
-fn bundle(
+fn run_bundler(
     tools: &Tools,
     stage: &Path,
     req: &BuildRequest<'_>,
     public_env: &PublicEnv,
-    grants: GrantedCapabilities,
-    checker: Option<ToolDigest>,
     output: &ToolOutput<'_>,
-) -> Result<BuiltBundle, BuildError> {
+) -> Result<(Metafile, Output), BuildError> {
     const MAP: &str = "app.bundle.mjs.map";
     let out = output(
         Command::new(&tools.bundler)
@@ -377,7 +387,38 @@ fn bundle(
             "forbidden external/dynamic imports: {paths:?}"
         )));
     }
-    let expected: BTreeSet<_> = req.expected_sources.iter().collect();
+    Ok((meta, out))
+}
+
+fn bundle(
+    tools: &Tools,
+    stage: &Path,
+    req: &BuildRequest<'_>,
+    public_env: &PublicEnv,
+    grants: GrantedCapabilities,
+    checker: Option<ToolDigest>,
+    output: &ToolOutput<'_>,
+) -> Result<BuiltBundle, BuildError> {
+    const MAP: &str = "app.bundle.mjs.map";
+    let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
+    let mut local = local::enabled(stage);
+    // The checker visits imports inside type-only dependencies too. Only
+    // keep the native pump if a binding made it into the executable graph.
+    if local && !out.inputs.keys().any(|p| local::binding(p)) {
+        let entry = snapshot::input(stage, req.entry_file)?;
+        let source = fs::read_to_string(&entry)?;
+        let app = source
+            .strip_suffix(local::REEXPORT)
+            .ok_or_else(|| bundle_error("missing staged native re-export"))?;
+        fs::write(entry, app)?;
+        (meta, out) = run_bundler(tools, stage, req, public_env, output)?;
+        local = false;
+    }
+    let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
+    let pump = "__exactLocalPump".to_owned();
+    if local {
+        expected.insert(&pump);
+    }
     let actual: BTreeSet<_> = out.exports.iter().collect();
     for (diff, label) in [
         (expected.difference(&actual), "missing required"),

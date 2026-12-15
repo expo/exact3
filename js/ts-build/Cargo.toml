@@ -7,6 +7,7 @@ publish = false
 description = "Native TypeScript type-checking, bundling, and origin-aware admission without a JS runtime"
 
 [dependencies]
+exact-module-schema = { path = "../../modules/schema" }
 exact-js-admit = { path = "../admit" }
 exact-js-ibex-compile = { path = "../ibex-compile" }
 exact-js-prelude = { path = "../prelude" }

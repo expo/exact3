@@ -6,6 +6,7 @@
   "display": "standalone",
   "theme_color": "#ffffff",
   "background_color": "#ffffff",
+  "packages": ["local/item-code", "local/item-entry"],
   "app": {
     "id": "com.example.alderandspindle",
     "name": "Alder & Spindle"

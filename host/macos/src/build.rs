@@ -4,6 +4,7 @@
 mod prebuilt;
 #[path = "publish.rs"]
 mod publish;
+use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
 use crate::package::{self, MacosPackage, ReleaseOptions};
@@ -13,12 +14,13 @@ use crate::{
     plist::{render_info_plist_with_fonts, render_plan_plist},
     select, MacosAppConfig, MacosBuildOptions, MacosProduct,
 };
-use exact_apple_tool::build::delivery;
 use exact_apple_tool::{
     build::{
         build_target_core_archive, build_target_dynamic_core_archive,
         build_target_origin_archive_with_options, build_target_world_archive_with_options,
-        core_archive_recipe, scene_headers,
+        core_archive_recipe, delivery,
+        native_views::{local, reuse},
+        scene_headers,
     },
     root, run_swift, sdk_tool, selection, strings,
 };
@@ -91,43 +93,6 @@ pub fn compile_app_plan(app_dir: &Path) -> Result<(Plan, Vec<u8>), String> {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-fn directory_bytes(path: &Path) -> std::io::Result<u64> {
-    let mut total = 0;
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let meta = entry.metadata()?;
-        if meta.is_dir() {
-            total += directory_bytes(&entry.path())?;
-        } else {
-            total += meta.len();
-        }
-    }
-    Ok(total)
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    if !src.is_dir() {
-        return Ok(());
-    }
-    fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
-    for entry in fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        let target = dst.join(entry.file_name());
-        if path.is_dir() {
-            copy_dir_recursive(&path, &target)?;
-        } else {
-            if target.exists() {
-                // Unlink before copying so codesign vnodes never collide (`Exact2 Trap 33`).
-                let _ = fs::remove_file(&target);
-            }
-            fs::copy(&path, &target)
-                .map_err(|e| format!("copy {} -> {}: {e}", path.display(), target.display()))?;
-        }
-    }
-    Ok(())
 }
 
 // Clang records module paths in its cache. An alias of the same directory
@@ -232,7 +197,7 @@ struct PresentedApp {
     plan: Plan,
     plan_bytes: Vec<u8>,
     origin_envelope: Option<Vec<u8>>,
-    native_sources: Vec<PathBuf>,
+    packages: local::Packages,
     resources: crate::resources::Resources,
 }
 
@@ -253,8 +218,7 @@ fn compile_presented_app(
     }
     Ok(PresentedApp {
         resources: crate::resources::plan(app_dir).map_err(BuildError::Admission)?,
-        native_sources: crate::native_views::sources(&plan, app_dir)
-            .map_err(BuildError::Admission)?,
+        packages: local::macos(&plan, app_dir).map_err(BuildError::Admission)?,
         plan_bytes: plan.encode(),
         plan,
         origin_envelope: envelope,
@@ -323,13 +287,13 @@ pub fn build_artifacts(
 
 fn build_compiled(
     app_dir: &Path,
-    config: MacosAppConfig,
+    mut config: MacosAppConfig,
     options: &MacosBuildOptions,
     PresentedApp {
         plan,
         plan_bytes,
         origin_envelope,
-        native_sources,
+        packages,
         resources,
     }: PresentedApp,
     release: &ReleaseOptions<'_>,
@@ -347,7 +311,14 @@ fn build_compiled(
         origin_envelope.is_some(),
         options.release,
     )?;
-    let mut selected = select_for_plan(&plan, &config, options.release);
+    config.url_schemes = packages.url_schemes();
+    let mut selected = select::select_with_modules(
+        &plan,
+        &config,
+        options.release,
+        packages.local_views(),
+        packages.calls,
+    );
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
     }
@@ -439,6 +410,16 @@ fn build_compiled(
         selected.worker_engine = false;
     }
 
+    // Origin, stores, worlds and signed updates can supply app-specific host inputs.
+    let reuse_host = !options.release
+        && !use_pack
+        && !selected.origin
+        && !selected.worlds
+        && !config.store
+        && launch_sources.is_empty()
+        && delivery_json.is_none()
+        && packages.can_reuse_host();
+
     // 1. Build the single Rust staticlib (`exact-apple-origin` for Origin apps, or Core-product).
     let (archive, origin_reg_h, origin_reg_swift) = if let Some(envelope) = &origin_envelope {
         let (arc, rh, rs) = build_target_origin_archive_with_options(
@@ -456,7 +437,12 @@ fn build_compiled(
         .map_err(|e| format!("build macOS Origin staticlib: {e:?}"))?;
         (arc, Some(rh), Some(rs))
     } else {
-        let links_source = exact_core_link::emit_appkit(
+        let emit = if reuse_host {
+            exact_core_link::emit_appkit_development
+        } else {
+            exact_core_link::emit_appkit
+        };
+        let links_source = emit(
             &plan,
             selected.archive_plan.images,
             selected.archive_plan.tier2,
@@ -563,29 +549,36 @@ fn build_compiled(
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))
         .map_err(|e| format!("locate macOS SDK: {e:?}"))?;
     let swift_triple = swift_target_triple(&config.minimum_os);
-    let clock_o = work_dir.join("Clock.o");
-    let clang_status = Command::new("xcrun")
-        .args([
-            "--sdk",
-            "macosx",
-            "clang",
-            "-target",
-            &swift_triple,
-            "-isysroot",
-            &sdk,
-            "-O2",
-            "-I",
-            ws.join("apple/include").to_str().unwrap(),
-            "-c",
-            ws.join("apple/swift/Clock.c").to_str().unwrap(),
-            "-o",
-            clock_o.to_str().unwrap(),
-        ])
-        .status()
-        .map_err(|e| format!("invoke xcrun clang: {e}"))?;
-    if !clang_status.success() {
-        return Err(format!("compiling Clock.c failed with {clang_status}"));
-    }
+    let clock = strings(&[
+        "--sdk",
+        "macosx",
+        "clang",
+        "-target",
+        &swift_triple,
+        "-isysroot",
+        &sdk,
+        "-O2",
+        "-I",
+        ws.join("apple/include").to_str().unwrap(),
+        "-c",
+        ws.join("apple/swift/Clock.c").to_str().unwrap(),
+    ]);
+    let clock_o = if reuse_host {
+        reuse::clock_object(&work_dir, &clock)
+            .map_err(|e| format!("compile macOS Clock.c: {e:?}"))?
+    } else {
+        let path = work_dir.join("Clock.o");
+        let clang_status = Command::new("xcrun")
+            .args(&clock)
+            .arg("-o")
+            .arg(&path)
+            .status()
+            .map_err(|e| format!("invoke xcrun clang: {e}"))?;
+        if !clang_status.success() {
+            return Err(format!("compiling Clock.c failed with {clang_status}"));
+        }
+        path
+    };
 
     let exec_name = config.executable_name();
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
@@ -614,7 +607,6 @@ fn build_compiled(
     }
     if selected.native_views {
         swift_sources.push(ws.join("apple/native-views/NativeViewHost.swift"));
-        swift_sources.extend(native_sources);
     }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
@@ -725,6 +717,7 @@ fn build_compiled(
     )
     .map_err(|e| format!("query macOS Swift compiler: {e:?}"))?;
     let mut clipboard_args = Vec::new();
+    let mut clipboard_links = Vec::new();
     if selected.archive_plan.clipboard_writer {
         exact_apple_tool::build::clipboard::attach(
             &work_dir,
@@ -732,10 +725,25 @@ fn build_compiled(
             &swift_triple,
             &work_dir,
             &mut clipboard_args,
+            reuse_host.then_some(&mut clipboard_links),
         )
         .map_err(|e| format!("compile macOS clipboard adapter: {e:?}"))?;
         swift_sources.push(ws.join("apple/clipboard/ClipboardCommands.swift"));
     }
+    let ctx = local::Build {
+        out: &work_dir,
+        cache: &work_dir,
+        resources: &resources_dir,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: &swift_triple,
+        clipboard: selected.archive_plan.clipboard_writer,
+    };
+    let package_links = if reuse_host {
+        packages.attach_development(&ctx, &mut swift_sources)?
+    } else {
+        packages.attach(&ctx, &mut swift_sources)?
+    };
     let mut swift_args = driver.clone();
     swift_args.extend_from_slice(&clipboard_args);
     swift_args.extend(strings(&[
@@ -753,10 +761,24 @@ fn build_compiled(
     if selected.captured.is_some_and(|c| c.shown) {
         swift_args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
     }
-    for src in &swift_sources {
-        swift_args.push(src.display().to_string());
+    if reuse_host {
+        swift_args.extend(strings(&["-module-name", "ExactHost"]));
+        let object = reuse::host_object(&work_dir, &swift_args, &swift_sources)
+            .map_err(|e| format!("compile macOS Swift development host: {e:?}"))?;
+        swift_args = driver.clone();
+        swift_args.push(object.display().to_string());
+    } else {
+        swift_args.extend(swift_sources.iter().map(|src| src.display().to_string()));
     }
     if options.release {
+        // The separate object build must resolve each provider's imported SDKs.
+        swift_args.extend(
+            package_links
+                .windows(2)
+                .filter(|pair| matches!(pair[0].as_str(), "-I" | "-F"))
+                .flatten()
+                .cloned(),
+        );
         // Keep Swift DWARF available to dsymutil until the linked app is stripped.
         let obj_dir = work_dir.join("obj");
         let _ = fs::remove_dir_all(&obj_dir);
@@ -812,6 +834,8 @@ fn build_compiled(
             "_exact_apple_origin_start",
         ]));
     }
+    swift_args.extend(clipboard_links);
+    swift_args.extend(package_links);
     swift_args.push(clock_o.display().to_string());
     swift_args.push(archive.display().to_string());
     if let Some(updates) = &update_archive {
@@ -905,18 +929,29 @@ fn build_compiled(
     }
     resources.stage(&contents_dir)?;
     let has_bundled_fonts = selected.custom_fonts && resources_dir.join("assets/fonts").is_dir();
-    let plist_xml = render_plan_plist(&config, has_bundled_fonts, &plan)?;
+    let plist_xml = crate::plist::render_plan_permissions(
+        &config,
+        has_bundled_fonts,
+        &plan,
+        &packages.purposes,
+        &packages.callbacks,
+    )?;
     fs::write(contents_dir.join("Info.plist"), plist_xml).map_err(|e| e.to_string())?;
 
     let mut hardened_runtime = false;
     let signed = if !options.unsigned {
         let mut sign_cmd = Command::new("/usr/bin/codesign");
-        if let Some(identity) = options
+        let identity = options
             .signing_identity
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+            .filter(|s| !s.is_empty());
+        exact_apple_tool::build::native_views::sign_frameworks(
+            &contents_dir,
+            identity.unwrap_or("-"),
+            identity.is_some(),
+        )?;
+        if let Some(identity) = identity {
             sign_cmd.args([
                 "--force",
                 "--options",
@@ -925,6 +960,15 @@ fn build_compiled(
                 "--sign",
                 identity,
             ]);
+            if !packages.purposes.is_empty() {
+                let entitlements = work_dir.join("ModuleEntitlements.plist");
+                fs::write(
+                    &entitlements,
+                    crate::plist::capture_entitlements(&packages.purposes),
+                )
+                .map_err(|e| e.to_string())?;
+                sign_cmd.arg("--entitlements").arg(entitlements);
+            }
             hardened_runtime = true;
         } else {
             sign_cmd.args(["--force", "--sign", "-"]);
@@ -1088,7 +1132,7 @@ pub fn build_dev_generation_observing(
     if needs_tier2
         || exact_core_plan::clipboard_writer_required(plan)
         || crate::reader::selected(plan)
-        || !compiled.native_sources.is_empty()
+        || compiled.packages.selected()
         || !compiled.resources.is_empty()
         || !config.launch.is_empty()
         || origin_envelope.is_some()
@@ -1096,6 +1140,7 @@ pub fn build_dev_generation_observing(
         || config.store
         || app_dir.join("delivery.json").is_file()
         || config.workspace.is_some()
+        || !config.url_schemes.is_empty()
         || app_dir.join("app.ts").is_file()
         || exact_core_plan::has_app_sources(plan)
     {

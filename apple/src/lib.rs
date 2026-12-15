@@ -94,7 +94,13 @@ impl Platform for PlatformMeasure {
     }
 }
 
+#[cfg(feature = "app-modules")]
+#[doc(hidden)]
+pub mod app_modules;
+
 pub struct SessionState<E: Engine> {
+    #[cfg(feature = "app-modules")]
+    modules: Option<app_modules::Pending<E::Capability>>,
     engine: Option<SessionLoader<E>>,
     error: String,
     // What a driver step holds of an exchange until a later step answers it.
@@ -156,6 +162,8 @@ impl<E: Engine> SessionState<E> {
             error: String::new(),
             #[cfg(not(exact_core_no_std))]
             carried: BTreeMap::new(),
+            #[cfg(feature = "app-modules")]
+            modules: None,
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
@@ -175,6 +183,8 @@ impl<E: Engine> SessionState<E> {
             error,
             #[cfg(not(exact_core_no_std))]
             carried: BTreeMap::new(),
+            #[cfg(feature = "app-modules")]
+            modules: None,
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
@@ -231,6 +241,18 @@ impl<E: Engine> SessionState<E> {
             self.error.clone()
         };
         self.engine.as_mut().ok_or(fallback)
+    }
+
+    #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
+    fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
+    where
+        E: Calls,
+    {
+        #[cfg(feature = "app-modules")]
+        if let Some(modules) = self.modules.as_mut() {
+            return Ok(std::mem::take(&mut modules.ordinary));
+        }
+        Ok(self.engine()?.engine.take_calls())
     }
 
     pub fn resize(&mut self, width: f32, height: f32, font: f32) -> Result<(), String> {
@@ -980,7 +1002,13 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(all(
     not(exact_apple_canvas),
-    any(exact_mac_store, all(target_os = "macos", feature = "ibex-carrier"))
+    any(
+        exact_mac_store,
+        all(
+            any(target_os = "macos", feature = "app-modules"),
+            feature = "ibex-carrier"
+        )
+    )
 ))]
 pub mod mac_calls;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]

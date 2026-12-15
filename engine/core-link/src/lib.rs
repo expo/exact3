@@ -22,8 +22,9 @@ mod native;
 use exact_core_plan::AdmissionHost;
 use native::NativeTarget;
 pub use native::{
-    app_clipboard_writer, clipboard_writer, emit_appkit, emit_native, emit_native_with_colours,
-    emit_uikit,
+    app_clipboard_writer, clipboard_writer, emit_appkit, emit_appkit_development,
+    emit_module_development, emit_native, emit_native_with_colours, emit_uikit,
+    emit_uikit_development,
 };
 mod predicates;
 mod style;
@@ -412,25 +413,43 @@ pub(crate) use exact_core_plan::literal_value;
 /// A Rust expression for the plan's runtime links. Matching the complete
 /// wire body prevents a different plan's operand from selecting stale code.
 pub fn emit(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, exact_core_plan::IMAGE_NODES, false, None, false).map(|(src, _)| src)
+    emit_for(
+        p,
+        false,
+        exact_core_plan::IMAGE_NODES,
+        false,
+        None,
+        false,
+        false,
+    )
+    .map(|(src, _)| src)
 }
 
 /// Emit product-scoped runtime links for a host whose scene catalogue carries
 /// image nodes and sources (`exact_canvas_images`), even when the build tool
 /// itself is compiled without that cfg.
 pub fn emit_images(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, false, None, false).map(|(src, _)| src)
+    emit_for(p, false, true, false, None, false, false).map(|(src, _)| src)
 }
 
 /// Emit product-scoped Tier-2 runtime links selecting `driver_*_tier2` for `p`'s exact
 /// solver set (`LLP 1236.000` D1, `P9`, `P18`).
 pub fn emit_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, exact_core_plan::IMAGE_NODES, true, None, false).map(|(src, _)| src)
+    emit_for(
+        p,
+        false,
+        exact_core_plan::IMAGE_NODES,
+        true,
+        None,
+        false,
+        false,
+    )
+    .map(|(src, _)| src)
 }
 
 /// Emit product-scoped Tier-2 runtime links with image nodes enabled (`LLP 1236.000` D1).
 pub fn emit_images_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, true, None, false).map(|(src, _)| src)
+    emit_for(p, false, true, true, None, false, false).map(|(src, _)| src)
 }
 
 /// Emit product-scoped terminal [`Links`] for `p` (LLP 1211): selects
@@ -438,13 +457,13 @@ pub fn emit_images_tier2(p: &Plan) -> Result<String, String> {
 /// evaluators, styles, regions, clips, and sources `p` actually uses so shipped TUI
 /// binaries omit `exact-core-link` and the runtime style parser (P9).
 pub fn emit_terminal(p: &Plan) -> Result<String, String> {
-    emit_for(p, true, false, false, None, false).map(|(src, _)| src)
+    emit_for(p, true, false, false, None, false, false).map(|(src, _)| src)
 }
 
 /// Emit a self-contained Rust module defining `LINKS`, `DATA`, `EDITS`, `ROUTES`,
 /// `SELECT`, `TerminalHost`, and `boot` for a product-linked terminal binary.
 pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
-    let (links, uses_data) = emit_for(p, true, false, false, None, false)?;
+    let (links, uses_data) = emit_for(p, true, false, false, None, false, false)?;
     let mut out = String::new();
     writeln!(
         out,
@@ -484,6 +503,7 @@ fn emit_for(
     tier2: bool,
     native_target: Option<NativeTarget>,
     literal_colours: bool,
+    module_development: bool,
 ) -> Result<(String, bool), String> {
     // Admitted as a product carries it: a literal a column decides by its answer for each
     // column, and no other value a column decides. The column is the building process's
@@ -541,27 +561,7 @@ fn emit_for(
         }
     }
     let session = exact_core_plan::needs_session(p, &admission.used, base_links.opcodes);
-    let mut out = String::from("exact_core_plan::Links {\n    body: |wire| match wire {\n");
-    if session {
-        let mut bodies = BTreeSet::new();
-        p.each_code(&mut |row| {
-            if row.len > 0 {
-                bodies.insert(p.code(row));
-            }
-        });
-        for bytes in bodies {
-            let code = exact_core_eval::linked_body(bytes)?;
-            writeln!(
-                out,
-                "        {bytes:?} => Ok(({}).to_vec()),",
-                code.trim_end()
-            )
-            .unwrap();
-        }
-    }
-    out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
-    // A product's bodies are its admission of instructions: it names no opcode.
-    out.push_str("    opcodes: |_| true,\n");
+    let mut out = native::body_links(p, session, module_development)?;
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
     let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
     let layout = if terminal_surface {
@@ -675,7 +675,13 @@ fn emit_for(
     let uses_data = exact_core_plan::uses_data(p, &admission.used);
     let mut data = "None".to_owned();
     if uses_data {
-        let link = if !admission.used.contains_key("opcode.Send") {
+        let local = p
+            .package_extensions()
+            .values()
+            .any(|pkg| pkg.starts_with("local/"));
+        let link = if local {
+            "SOURCES"
+        } else if !admission.used.contains_key("opcode.Send") {
             "READS"
         } else {
             let call_sends = admission.used.contains_key("send.sources")

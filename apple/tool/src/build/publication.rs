@@ -449,6 +449,18 @@ pub(super) fn check_executable_markers(
     Ok(())
 }
 
+/// A new native selection owns its whole bundle, including removed providers.
+pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
+    if bundle.is_symlink() {
+        return Err("product bundle cannot be a symlink".into());
+    }
+    if bundle.join("ExactModules.json").is_file() || bundle.join("Frameworks").is_dir() {
+        fs::remove_dir_all(bundle).map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(bundle).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Strip the linked executable, write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
 pub(super) fn finalize_bundle(
     out: &Path,
@@ -461,6 +473,7 @@ pub(super) fn finalize_bundle(
     crate::run("xcrun", &["strip".into(), executable.display().to_string()])?;
     fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
     if simulator {
+        native_views::sign_frameworks(&bundle, "-", false)?;
         crate::run(
             "/usr/bin/codesign",
             &[

@@ -1275,7 +1275,7 @@ fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr) -> Expr {
 }
 
 /// Whether a statement of `body`, in a called action's too, is `name(…)`.
-fn commands(body: &[Stmt], name: &str) -> bool {
+pub fn commands(body: &[Stmt], name: &str) -> bool {
     body.iter().any(|s| match s {
         Stmt::Command { name: n, .. } => n == name,
         Stmt::If {

@@ -6,8 +6,32 @@ import java.util.Arrays;
  * Minimal real 2D affine Matrix stub for JVM unit tests (replacing android.jar's RuntimeException stub).
  */
 public class Matrix {
+    public static final int MSCALE_X = 0;
+    public static final int MSKEW_X = 1;
+    public static final int MTRANS_X = 2;
+    public static final int MSKEW_Y = 3;
+    public static final int MSCALE_Y = 4;
+    public static final int MTRANS_Y = 5;
+    public static final int MPERSP_0 = 6;
+    public static final int MPERSP_1 = 7;
+    public static final int MPERSP_2 = 8;
+
     // 3x3 row-major: [MSCALE_X, MSKEW_X, MTRANS_X, MSKEW_Y, MSCALE_Y, MTRANS_Y, MPERSP_0, MPERSP_1, MPERSP_2]
     final float[] v = new float[] { 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f };
+
+    public void getValues(float[] values) {
+        System.arraycopy(v, 0, values, 0, 9);
+    }
+
+    public void setValues(float[] values) {
+        System.arraycopy(values, 0, v, 0, 9);
+    }
+
+    public boolean isIdentity() {
+        return v[0] == 1f && v[1] == 0f && v[2] == 0f
+            && v[3] == 0f && v[4] == 1f && v[5] == 0f
+            && v[6] == 0f && v[7] == 0f && v[8] == 1f;
+    }
 
     public Matrix() {}
 

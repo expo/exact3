@@ -1154,6 +1154,8 @@ extension SessionView {
       #endif
       if nativeSearchField(object) { return target }
       if mountTabBarAccessoryHook(self, id, object, frame, framing) { return target }
+      // Insertion can call the native child's didMoveToWindow synchronously.
+      let placed = framing && frameNewNativeView(self, object, frame)
       if tail && !skipOrder {
         worked("parented", id)
         target.addSubview(object)
@@ -1187,8 +1189,8 @@ extension SessionView {
         reordered(target)
         moved = true
       }
-      if framing {
-        worked("framed", id)
+      if framing { worked("framed", id) }
+      if framing && !placed {
         var backing = labelFrame(self, id, object, frame)
         let scale = traitCollection.displayScale
         if object is UILabel, scale > 0 {
@@ -1269,6 +1271,8 @@ private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always)
 private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
 @inline(__always)
 private func retireNativeView<T: UIView>(_: T, _: UIView) {}
 @inline(__always)

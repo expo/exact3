@@ -586,6 +586,37 @@ impl<const SELECT: u32> Session<true, SELECT> {
         receipt.refused.map_or(Ok(receipt.writes), |(_, e)| Err(e))
     }
 
+    /// Commit one subscription value without spending the resource's end token.
+    /// The book still owns cancellation when its gate closes or arguments change.
+    #[cfg(feature = "app-modules")]
+    pub fn publish_module_value(
+        &mut self,
+        cap: Capability,
+        value: Value,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+            return Err(ActionError::MissingRouter);
+        };
+        let row = &self.plan.resources[index];
+        if !matches!(self.work_state(cap), TicketState::Live)
+            || !self
+                .plan
+                .module_named(self.plan.str(row.source))
+                .is_some_and(|m| m.live && self.plan.str(m.package).starts_with("local/"))
+            || !value.conforms(&self.plan, row.ty)
+        {
+            return Err(ActionError::MissingRouter);
+        }
+        self.settle_with_reply(
+            &Context::default(),
+            |_, _| Ok(ActionIntents::default()),
+            |_, _| Ok(()),
+            None,
+            false,
+            Some((index, value)),
+        )
+    }
+
     pub(super) fn settle_reply(
         &mut self,
         cap: Capability,
@@ -599,6 +630,8 @@ impl<const SELECT: u32> Session<true, SELECT> {
             before_settlement,
             Some((cap, value)),
             landed,
+            #[cfg(feature = "app-modules")]
+            None,
         );
         match result {
             Ok(writes) => Ok(Delivered {

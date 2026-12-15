@@ -18,15 +18,25 @@ internal class ExactTransforms {
         val rotated = if (angle != 0f) GestureController.TransformState() else null
         val isNonZero: Boolean
             get() = tx != 0f || ty != 0f || txPct != 0f || tyPct != 0f || tz != 0f || angle != 0f
+
+        fun sameAs(other: Entry): Boolean =
+            tx == other.tx && ty == other.ty && txPct == other.txPct && tyPct == other.tyPct && tz == other.tz && angle == other.angle
     }
 
     private val entries = HashMap<Int, Entry>(16)
+    internal var version: Int = 0
+        private set
 
     fun clear() {
+        if (EXACT_NATIVE_VIEWS_ENABLED && entries.isNotEmpty()) version++
         entries.clear()
     }
 
-    fun removeNode(id: Int): Boolean = entries.remove(id) != null
+    fun removeNode(id: Int): Boolean {
+        val removed = entries.remove(id) != null
+        if (EXACT_NATIVE_VIEWS_ENABLED && removed) version++
+        return removed
+    }
 
     fun hasTransform(id: Int): Boolean = entries.containsKey(id)
 
@@ -92,27 +102,38 @@ internal class ExactTransforms {
             upsertEntries[i] = Entry(tx, ty, txPct, tyPct, tz, if (angles) readFinite(buf) else 0f)
         }
         var topologyChanged = false
+        var valueChanged = false
         if (whole && entries.isNotEmpty()) {
             for (id in entries.keys) scene.markEnclosingRowDirty(id)
             entries.clear()
             topologyChanged = true
+            valueChanged = true
         }
         for (id in removed) {
             if (entries.remove(id) != null) {
                 scene.markEnclosingRowDirty(id)
                 topologyChanged = true
+                valueChanged = true
             }
         }
         for (i in 0 until upsertCount) {
             val id = upsertIds[i]
             val entry = upsertEntries[i]!!
             if (entry.isNonZero) {
-                if (entries.put(id, entry) == null) topologyChanged = true
+                val prev = entries.put(id, entry)
+                if (prev == null) {
+                    topologyChanged = true
+                    if (EXACT_NATIVE_VIEWS_ENABLED) valueChanged = true
+                } else if (EXACT_NATIVE_VIEWS_ENABLED && !prev.sameAs(entry)) {
+                    valueChanged = true
+                }
             } else if (entries.remove(id) != null) {
                 topologyChanged = true
+                if (EXACT_NATIVE_VIEWS_ENABLED) valueChanged = true
             }
             scene.markEnclosingRowDirty(id)
         }
+        if (EXACT_NATIVE_VIEWS_ENABLED && valueChanged) version++
         return topologyChanged
     }
 

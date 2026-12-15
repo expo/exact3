@@ -30,13 +30,21 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
   func share(_ primary: UINavigationController, frames: [CGRect]) -> Bool {
     guard frames.count == 2, !frames[0].isEmpty, !frames[1].isEmpty,
       frames[0].maxX == frames[1].minX || frames[1].maxX == frames[0].minX,
-      let parent, let host, traitCollection.horizontalSizeClass == .regular,
+      let parent, let host,
       sidebar === primary || (primary.parent === parent && primary.view.superview === host)
     else {
       releaseSidebar()
       return false
     }
     let frame = frames[0].union(frames[1])
+    if traitCollection.horizontalSizeClass != .regular {
+      // UIKit can publish compact traits before it collapses or the columns resize.
+      if sidebar === primary && (!isCollapsed || frame.width > host.bounds.width.rounded(.up)) {
+        return true
+      }
+      releaseSidebar()
+      return false
+    }
     if sidebar === primary, view.frame == frame, preferredPrimaryColumnWidth == frames[0].width {
       return true
     }
@@ -142,6 +150,12 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
       guard let self, self.parent != nil, self.view.window != nil,
         let host = self.host, let snapshot = host.snapshot
       else { return }
+      // A trait-only collapse need not trigger another host resize.
+      if self.isCollapsed, let primary = self.sidebar,
+        let outlet = host.navigation.first(where: { $0.value === primary })?.key
+      {
+        host.layoutSplitColumns(outlet)
+      }
       // An expansion can move an already presented sheet. If UIKit
       // declines the inspector the same visit must remain on screen.
       if syncInspector(host, snapshot.entries) == nil { host.presentWaitingModals() }

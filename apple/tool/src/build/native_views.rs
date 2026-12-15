@@ -1,6 +1,14 @@
 //! App-owned Apple Swift native module/view discovery (`modules/apple/*.swift`, `LLP 1024`).
 //! Confines every discovered source file inside `app_dir/modules/apple/` and never leaks
 //! native-view symbols into apps that declare no `NativeView` nodes (`P9`, `P12`).
+pub mod calls;
+mod frameworks;
+pub use frameworks::sign_frameworks;
+pub mod local;
+pub mod reuse;
+mod routes;
+mod sdk;
+mod views;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,8 +16,14 @@ use std::path::{Path, PathBuf};
 /// Generated `Links.swift` hooks bridging `SessionView` call sites to `NativeViewHost.swift`.
 pub const NATIVE_VIEW_HOOKS: &str = "\
 @MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
+@MainActor func frameNewNativeView(_ host: SessionView, _ view: UIView, _ frame: CGRect) -> Bool {\n\
+  guard let box = view as? SceneNativeViewContainer, box.superview == nil else { return false }\n\
+  host.frameView(box, frame)\n\
+  box.fitChild()\n\
+  return true\n\
+}\n\
 @MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) {\n\
-  do { try view.syncNativeViewFace(id, moduleType: exactModule) }\n\
+  do { try view.syncNativeViewFace(id) }\n\
   catch { view.refuse(String(describing: error)) }\n\
 }\n\
 @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
@@ -18,95 +32,17 @@ pub const NATIVE_VIEW_HOOKS: &str = "\
 @MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeViewChild(child) }\n";
 
-/// Link static framework slices supplied alongside app-owned Swift views.
-pub(super) fn link_frameworks(
+/// Exercise the production graph for a simulator slice.
+#[cfg(test)]
+fn link_frameworks(
     app_dir: &Path,
     sdk: &str,
     bundle: &Path,
     args: &mut Vec<String>,
 ) -> Result<(), String> {
-    let module_dir = app_dir
-        .join("modules/apple")
-        .canonicalize()
-        .map_err(|err| err.to_string())?;
-    let sdk_dir = module_dir.join("Frameworks").join(sdk);
-    if !sdk_dir.try_exists().map_err(|e| e.to_string())? {
-        return Ok(());
-    }
-    let sdk_dir = sdk_dir.canonicalize().map_err(|err| err.to_string())?;
-    if !sdk_dir.starts_with(&module_dir) {
-        return Err("native framework directory escapes modules/apple".into());
-    }
-    let mut frameworks = Vec::new();
-    let mut bundles = std::collections::BTreeMap::new();
-    for entry in fs::read_dir(&sdk_dir).map_err(|err| err.to_string())? {
-        let path = entry.map_err(|err| err.to_string())?.path();
-        if path
-            .extension()
-            .is_none_or(|extension| extension != "framework")
-        {
-            continue;
-        }
-        if !path
-            .canonicalize()
-            .map_err(|err| err.to_string())?
-            .starts_with(&sdk_dir)
-        {
-            return Err(format!(
-                "{} escapes the native framework directory",
-                path.display()
-            ));
-        }
-        let name = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or("native framework name must be UTF-8")?;
-        // A static framework has no runtime framework directory. Its resource
-        // bundles must be discoverable in the main app before code signing.
-        for resource in fs::read_dir(&path).map_err(|e| e.to_string())? {
-            let resource = resource.map_err(|e| e.to_string())?;
-            if resource
-                .path()
-                .extension()
-                .is_some_and(|ext| ext == "bundle")
-                && resource.file_type().map_err(|e| e.to_string())?.is_dir()
-            {
-                if bundles
-                    .insert(resource.file_name(), resource.path())
-                    .is_some()
-                {
-                    return Err(format!(
-                        "duplicate resource bundle {}",
-                        resource.path().display()
-                    ));
-                }
-            }
-        }
-        frameworks.push(name.to_owned());
-    }
-    for (name, source) in bundles {
-        let destination = bundle.join(name);
-        if destination.is_symlink() {
-            return Err("resource bundle destination is a symlink".into());
-        }
-        if destination.is_dir() {
-            fs::remove_dir_all(&destination).map_err(|e| e.to_string())?;
-        }
-        super::resident::copy_dir(&source, &destination, false)?;
-    }
-    if !frameworks.is_empty() {
-        args.extend([
-            "-F".into(),
-            sdk_dir.display().to_string(),
-            "-Xlinker".into(),
-            "-ObjC".into(),
-        ]);
-        frameworks.sort();
-        for name in frameworks {
-            args.extend(["-framework".into(), name]);
-        }
-    }
-    Ok(())
+    let mut graph = sdk::Graph::default();
+    graph.frameworks(&app_dir.join("modules/apple"), sdk)?;
+    graph.link(bundle, "arm64-apple-ios17.0-simulator", args)
 }
 
 /// Return sorted canonical paths to `modules/apple/*.swift` confined inside `app_dir/modules/apple`.
@@ -164,6 +100,18 @@ fn walk_swift(
                 path.display()
             ));
         }
+        if path.is_symlink() {
+            if seen.contains(&canon) {
+                return Err(format!(
+                    "remove the directory cycle in modules/apple at {}",
+                    path.display()
+                ));
+            }
+            return Err(format!(
+                "native Swift source {} may not be a symlink",
+                path.display()
+            ));
+        }
         // The launch module named "apple" lives under the view source root.
         if canon.starts_with(base.join("apple/launch")) {
             continue;
@@ -178,17 +126,16 @@ fn walk_swift(
 }
 
 /// Discover and validate app-owned Apple native view Swift sources for `plan`.
-/// Returns `(native_views_enabled, extra_swift_sources)`.
 pub(crate) fn select(
     plan: &exact_plan::Plan,
     app_dir: &Path,
     canvas: bool,
     resident: bool,
-) -> Result<(bool, Vec<PathBuf>), String> {
-    if !exact_core_link::plan_uses_native_views(plan) {
-        return Ok((false, Vec::new()));
+) -> Result<local::Packages, String> {
+    let packages = local::resolve(plan, app_dir, exact_module_schema::Target::Ios)?;
+    if !packages.selected() {
+        return Ok(packages);
     }
-    let swift_files = discover_swift_sources(app_dir)?;
     if canvas {
         return Err(
             "plans combining Canvas and app-owned native views are not yet supported on Apple"
@@ -198,10 +145,7 @@ pub(crate) fn select(
     if resident {
         return Err("resident iOS sessions cannot link app-owned Swift native views; build a standalone iOS app instead".into());
     }
-    if swift_files.is_empty() {
-        return Err("app places a native view tag on iOS, but no `modules/apple/*.swift` implementation was found (define `ExactModule` and `let exactModule: ExactModule.Type = ...`)".into());
-    }
-    Ok((true, swift_files))
+    Ok(packages)
 }
 
 #[cfg(test)]
@@ -216,6 +160,7 @@ mod framework_tests {
         for sdk in ["iphoneos", "iphonesimulator"] {
             let dir = base.join(sdk).join("Tiles.framework");
             fs::create_dir_all(dir.join("Tiles.bundle")).unwrap();
+            fs::write(dir.join("Tiles"), b"!<arch>\n").unwrap();
             fs::write(dir.join("Tiles.bundle/icon"), sdk).unwrap();
             fs::write(dir.join("internal.swift"), "").unwrap();
         }
@@ -228,7 +173,154 @@ mod framework_tests {
             "iphonesimulator"
         );
         let duplicate = base.join("iphonesimulator/Other.framework/Tiles.bundle");
-        fs::create_dir_all(duplicate).unwrap();
+        fs::create_dir_all(&duplicate).unwrap();
+        fs::write(duplicate.parent().unwrap().join("Other"), b"!<arch>\n").unwrap();
         assert!(link_frameworks(app.path(), "iphonesimulator", bundle.path(), &mut args).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn versioned_archives_own_resources_only_at_their_real_version() {
+        use std::os::unix::fs::symlink;
+        let app = tempfile::tempdir().unwrap();
+        let root = app.path();
+        let base = root.join("Frameworks/macosx/StaticMap.framework");
+        let version = base.join("Versions/A");
+        let target = root.join("Contents/Resources");
+        fs::create_dir_all(version.join("Resources/Map.bundle")).unwrap();
+        fs::write(version.join("Resources/Map.bundle/marker"), "map").unwrap();
+        fs::write(version.join("StaticMap"), b"!<arch>\n").unwrap();
+        symlink("A", base.join("Versions/Current")).unwrap();
+        symlink("Versions/Current/StaticMap", base.join("StaticMap")).unwrap();
+        let link = || {
+            let mut graph = sdk::Graph::default();
+            graph.frameworks(root, "macosx")?;
+            graph.link(&target, "arm64-apple-macos14", &mut vec![])
+        };
+        symlink("Versions/A/Resources", base.join("Resources")).unwrap();
+        assert!(link().is_err());
+        fs::remove_file(base.join("Resources")).unwrap();
+        symlink("Versions/Current/Resources", base.join("Resources")).unwrap();
+        link().unwrap();
+        assert!(target.join("Map.bundle/marker").is_file());
+        assert!(!root.join("Contents/Frameworks").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sdk_rejects_an_unloadable_framework_and_embeds_only_the_requested_slice() {
+        use std::process::Command;
+        let app = tempfile::tempdir().unwrap();
+        let root = app.path();
+        let dir = root.join("modules/apple/Frameworks/iphonesimulator/Tiles.framework");
+        let bundle = root.join("Demo.app");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Info.plist"),r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Tiles</string><key>CFBundleIdentifier</key><string>dev.tiles</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleVersion</key><string>1</string></dict></plist>"#).unwrap();
+        let source = root.join("tiles.c");
+        fs::write(&source, "int tiles(void) {return 7;}").unwrap();
+        let binary = dir.join("Tiles");
+        let compile = |sdk: &str, triple: &str, install_name: &str, dep: Option<&Path>| {
+            let mut build = Command::new("xcrun");
+            build
+                .args([
+                    "--sdk",
+                    sdk,
+                    "clang",
+                    "-target",
+                    triple,
+                    "-dynamiclib",
+                    "-install_name",
+                    install_name,
+                    "-o",
+                ])
+                .arg(&binary)
+                .arg(&source);
+            if let Some(dep) = dep {
+                build
+                    .arg("-Xlinker")
+                    .arg("-needed_library")
+                    .arg("-Xlinker")
+                    .arg(dep);
+            }
+            assert!(build.status().unwrap().success());
+        };
+        let link = || {
+            let mut args = vec![];
+            link_frameworks(root, "iphonesimulator", &bundle, &mut args)?;
+            Ok::<_, String>(args)
+        };
+        let id = "@rpath/Tiles.framework/Tiles";
+        let triple = "arm64-apple-ios17.0-simulator";
+        compile("iphonesimulator", triple, "/tmp/Tiles", None);
+        assert!(link().unwrap_err().contains("@rpath"));
+        compile("iphoneos", "arm64-apple-ios17.0", id, None);
+        assert!(link().unwrap_err().contains("IOSSIMULATOR"));
+        compile("iphonesimulator", "arm64-apple-ios26.0-simulator", id, None);
+        assert!(link().unwrap_err().contains("minimum"));
+        compile(
+            "iphonesimulator",
+            triple,
+            "@rpath/Peer.framework/Peer",
+            None,
+        );
+        let peer = root.join("Peer");
+        fs::rename(&binary, &peer).unwrap();
+        compile("iphonesimulator", triple, id, Some(&peer));
+        assert!(link().unwrap_err().contains("Peer.framework/Peer"));
+        compile(
+            "iphonesimulator",
+            "x86_64-apple-ios17.0-simulator",
+            id,
+            None,
+        );
+        assert!(link().unwrap_err().contains("no arm64 slice"));
+        let intel = root.join("intel");
+        fs::rename(&binary, &intel).unwrap();
+        compile("iphonesimulator", triple, id, None);
+        assert!(Command::new("xcrun")
+            .args(["lipo", "-create"])
+            .arg(&binary)
+            .arg(&intel)
+            .arg("-output")
+            .arg(&binary)
+            .status()
+            .unwrap()
+            .success());
+        fs::create_dir_all(dir.join("Nested.framework")).unwrap();
+        assert!(link().unwrap_err().contains("Nested.framework"));
+        fs::remove_dir(dir.join("Nested.framework")).unwrap();
+        fs::create_dir_all(dir.join("Icons.bundle")).unwrap();
+        fs::write(dir.join("Icons.bundle/label"), "marker").unwrap();
+        let args = link().unwrap();
+        assert!(args.iter().any(|a| a == "@executable_path/Frameworks"));
+        assert!(!bundle.join("Icons.bundle").exists());
+        let embedded = bundle.join("Frameworks/Tiles.framework");
+        assert!(embedded.join("Tiles").is_file());
+        let arches = Command::new("xcrun")
+            .args(["lipo", "-archs"])
+            .arg(embedded.join("Tiles"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(arches.stdout).unwrap().trim(), "arm64");
+        assert_eq!(
+            fs::read_to_string(embedded.join("Icons.bundle/label")).unwrap(),
+            "marker"
+        );
+        sign_frameworks(&bundle, "-", false).unwrap();
+        let verify = || {
+            Command::new("/usr/bin/codesign")
+                .arg("--verify")
+                .arg(&embedded)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(verify());
+        fs::write(embedded.join("Icons.bundle/label"), "changed").unwrap();
+        assert!(!verify());
+        super::super::publication::prepare_bundle(&bundle).unwrap();
+        assert!(!embedded.exists());
     }
 }

@@ -29,7 +29,7 @@ pub use capsec::{
     BudgetDebit, BudgetLease, CapSecResolver, CapSecSession, DenialReason, DenialRecord,
     DenialSink, RevocationReport,
 };
-pub use carrier::{IbexAppCarrier, IbexCarrierWorker};
+pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod host;
 mod runtime;
 mod turn_host;

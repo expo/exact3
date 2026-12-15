@@ -762,3 +762,83 @@ export function probe(): boolean { return typeof process === "undefined"; }
     .unwrap_err();
     assert_eq!(err.code(), "contract-ts-admission");
 }
+
+#[test]
+fn hoisted_local_imports_follow_runtime_edges_and_ignore_installed_namesakes() {
+    use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
+    use std::fs;
+    let Some(_) = resolve_tools_or_skip("hoisted_local_imports") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let app = workspace.join("app");
+    let module = app.join("modules/one");
+    let installed = workspace.join("node_modules/local");
+    fs::create_dir_all(&module).unwrap();
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(
+        installed.join("one.ts"),
+        "export function read(){throw new Error('wrong')}",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.count","name":"Count"},"packages":["local/one"]}"#,
+    )
+    .unwrap();
+    let declaration = module.join("module.contract");
+    fs::write(
+        &declaration,
+        "type Code = { value: string }\nmodule:\n  async read(value: string) -> number\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("helper.ts"),
+        r#"
+import {read, type Code} from "local/one";
+export type Shared = Code;
+export async function forwarded(value:string) { return read({value}) }
+"#,
+    )
+    .unwrap();
+    with_source(
+        &app,
+        r#"
+import type { Shared } from "./helper";
+export function countLetters(text:string) {
+  const local: Shared = {value:text};
+  return local.value.length;
+}
+"#,
+        |req| {
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert_eq!(bundle.manifest.exports, ["countLetters"]);
+            assert!(bundle
+                .manifest
+                .modules
+                .iter()
+                .all(|m| !m.path.contains("local/")));
+            let inputs = watch_hoisted_inputs(&app, "app.ts");
+            assert!(inputs.contains(&declaration));
+            assert!(!inputs.contains(&installed.join("one.ts")));
+        },
+    );
+    with_source(
+        &app,
+        r#"
+import { forwarded } from "./helper";
+export async function countLetters(text:string) { return forwarded(text) }
+"#,
+        |req| {
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert!(bundle
+                .manifest
+                .exports
+                .iter()
+                .any(|n| n == "__exactLocalPump"));
+            fs::remove_file(&declaration).unwrap();
+            assert!(build_with_hoisted_packages(&req).is_err());
+        },
+    );
+}

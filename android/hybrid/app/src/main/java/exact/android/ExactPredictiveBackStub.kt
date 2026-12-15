@@ -83,6 +83,7 @@ internal class PredictiveBackController {
 
     fun isIncomingNode(nodeId: Int): Boolean = false
     fun isBypassCacheNode(nodeId: Int): Boolean = false
+    fun anyIncomingMatches(predicate: (Int) -> Boolean): Boolean = false
 
     fun onStarted(
         scene: SceneState,

@@ -83,17 +83,30 @@ internal class ExactVideoHost(
     private val bindings = HashMap<Int, VideoBinding>(4)
     private val savedPositions = VideoPositionStore()
     private val ancestors = HashSet<Int>(16)
+    private var visibleAncestors: HashSet<Int>? = null
     private val paintOrder = ArrayList<Int>(4)
     private var pausedByLifecycle = false
     private var destroyed = false
     private var hardwareLayerInstalled = false
 
     fun clear() {
+        val hadSpecs = specs.isNotEmpty()
         for (aid in ancestors) {
             scene.nodes[aid]?.renderDirty = true
         }
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            visibleAncestors?.let { vis ->
+                for (aid in vis) {
+                    scene.nodes[aid]?.renderDirty = true
+                }
+                vis.clear()
+            }
+        }
         specs.clear()
         ancestors.clear()
+        if (EXACT_NATIVE_VIEWS_ENABLED && hadSpecs && scene.trackNativeViews) {
+            scene.nativeViewLayoutSeq++
+        }
     }
 
     /** Full reset used on decode failure before requesting a fresh snapshot. */
@@ -102,7 +115,15 @@ internal class ExactVideoHost(
         savedPositions.clear()
     }
 
-    fun isVideoAncestor(nodeId: Int): Boolean = ancestors.contains(nodeId)
+    fun isVideoAncestor(nodeId: Int): Boolean =
+        if (EXACT_NATIVE_VIEWS_ENABLED) visibleAncestors?.contains(nodeId) == true else ancestors.contains(nodeId)
+
+    fun isAnyVideoSpecAncestor(nodeId: Int): Boolean =
+        specs.containsKey(nodeId) || ancestors.contains(nodeId)
+
+    fun hasLiveVideoSpec(nodeId: Int): Boolean = specs.containsKey(nodeId)
+
+    fun isVideoVisible(nodeId: Int): Boolean = bindings.containsKey(nodeId)
 
     fun punchVideoDescendants(
         canvas: Canvas,
@@ -127,6 +148,7 @@ internal class ExactVideoHost(
             transformFor = transformFor,
             ancestorCheck = ::isVideoAncestor,
             punchLeaf = punchLeaf,
+            isVisible = if (EXACT_NATIVE_VIEWS_ENABLED) ::isVideoVisible else { _ -> true },
         )
     }
 
@@ -145,14 +167,18 @@ internal class ExactVideoHost(
         }
         check(buf.remaining() >= 9) { "truncated EXVD video tail header" }
         val whole = buf.get().toInt() != 0
-        if (whole) clear()
+        var membershipChanged = false
+        if (whole) {
+            if (specs.isNotEmpty()) membershipChanged = true
+            clear()
+        }
         val remCount = buf.int
         check(remCount >= 0 && remCount.toLong() * 4L <= buf.remaining().toLong()) {
             "invalid EXVD removal count $remCount"
         }
         for (i in 0 until remCount) {
             val removedId = buf.int
-            specs.remove(removedId)
+            if (specs.remove(removedId) != null) membershipChanged = true
             savedPositions.remove(removedId)
         }
         check(buf.remaining() >= 4) { "truncated EXVD upsert count" }
@@ -167,12 +193,15 @@ internal class ExactVideoHost(
             check(slen >= 0 && slen <= buf.remaining()) { "invalid EXVD src length $slen" }
             val raw = ByteArray(slen)
             buf.get(raw)
-            val src = String(raw, StandardCharsets.UTF_8)
-            val nextSpec = VideoSpec(flags, fit, src)
+            val nextSpec = VideoSpec(flags, fit, String(raw, StandardCharsets.UTF_8))
             val prevSpec = specs.put(nodeId, nextSpec)
+            if (prevSpec == null) membershipChanged = true
             if (prevSpec != null && (prevSpec.src != nextSpec.src || prevSpec.bundled != nextSpec.bundled)) {
                 savedPositions.remove(nodeId)
             }
+        }
+        if (EXACT_NATIVE_VIEWS_ENABLED && membershipChanged && scene.trackNativeViews) {
+            scene.nativeViewLayoutSeq++
         }
         rebuildAncestors()
     }
@@ -202,15 +231,22 @@ internal class ExactVideoHost(
         val viewHeightDp = if (density > 0f) canvasView.height / density else 0f
         val live = HashSet<Int>(specs.size)
 
+        val hiddenReorderRowId = if (EXACT_NATIVE_VIEWS_ENABLED) canvasView.hiddenReorderRowId() else 0
+        var visibilityChanged = false
         paintOrder.clear()
         if (specs.isNotEmpty()) {
-            collectVideoPaintOrder(scene, specs.keys, ancestors, paintOrder)
+            collectVideoPaintOrder(scene, specs.keys, ancestors, paintOrder, hiddenReorderRowId)
         }
 
         for (id in paintOrder) {
             val spec = specs[id] ?: continue
             val node = scene.nodes[id] ?: continue
-            val projection = projectVideoGeometry(scene, node, canvasView::gestureTransform) ?: continue
+            val projection = projectVideoGeometry(
+                scene = scene,
+                node = node,
+                hiddenReorderRowId = hiddenReorderRowId,
+                transformFor = canvasView::gestureTransform,
+            ) ?: continue
 
             if (scene.coveredByLaterSibling(
                     id,
@@ -220,6 +256,8 @@ internal class ExactVideoHost(
                     projection.visBottom,
                     canvasView::gestureTransform,
                     viewHeightDp,
+                    strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED,
+                    hiddenReorderRowId = hiddenReorderRowId,
                 )
             ) {
                 continue
@@ -239,6 +277,7 @@ internal class ExactVideoHost(
                     bindings.remove(id)
                 }
                 isNew = true
+                visibilityChanged = true
                 createBinding(id, node.generation).also { bindings[id] = it }
             }
             syncGeometry(
@@ -263,6 +302,7 @@ internal class ExactVideoHost(
                     liveSpec.src == binding.spec.src &&
                     liveSpec.bundled == binding.spec.bundled
                 retireBinding(binding, savePosition = retainPosition)
+                visibilityChanged = true
                 if (!retainPosition) {
                     savedPositions.remove(entry.key)
                 }
@@ -279,10 +319,25 @@ internal class ExactVideoHost(
                 liveSpec.bundled == saved.bundled
         }
         syncStackOrder(live)
-        if (bindings.isEmpty() && hardwareLayerInstalled) {
-            hardwareLayerInstalled = false
-            canvasView.setLayerType(View.LAYER_TYPE_NONE, null)
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            val nextVisibleAnc = computeVideoAncestors(scene, bindings.keys)
+            val prevVisibleAnc = visibleAncestors
+            if (prevVisibleAnc == null || nextVisibleAnc != prevVisibleAnc) {
+                if (prevVisibleAnc != null) {
+                    for (aid in prevVisibleAnc) {
+                        if (!nextVisibleAnc.contains(aid)) scene.nodes[aid]?.renderDirty = true
+                    }
+                }
+                for (aid in nextVisibleAnc) {
+                    if (prevVisibleAnc == null || !prevVisibleAnc.contains(aid)) {
+                        scene.nodes[aid]?.renderDirty = true
+                    }
+                }
+                visibleAncestors = nextVisibleAnc
+            }
         }
+        if (bindings.isEmpty()) releaseHardwareLayerIfHeld()
+        if (EXACT_NATIVE_VIEWS_ENABLED && visibilityChanged) canvasView.invalidate()
     }
 
     private fun syncStackOrder(live: Set<Int>) {
@@ -294,7 +349,11 @@ internal class ExactVideoHost(
             }
         }
         if (desiredOrder.isEmpty()) return
-        val zPlan = computeVideoStackZ(desiredOrder)
+        val zPlan = if (EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews) {
+            scene.rootUnderlayStackZ()
+        } else {
+            computeVideoStackZ(desiredOrder)
+        }
         for (id in desiredOrder) {
             val view = bindings[id]?.view ?: continue
             val z = zPlan[id] ?: continue
@@ -333,15 +392,26 @@ internal class ExactVideoHost(
         bindings.clear()
         specs.clear()
         ancestors.clear()
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            visibleAncestors?.clear()
+        }
         savedPositions.clear()
+        releaseHardwareLayerIfHeld()
+    }
+
+    private fun releaseHardwareLayerIfHeld() {
+        if (hardwareLayerInstalled) {
+            hardwareLayerInstalled = false
+            canvasView.releaseHardwareLayer()
+        }
     }
 
     private fun ensureHardwareLayer() {
         if (!hardwareLayerInstalled) {
             hardwareLayerInstalled = true
-            // Hardware offscreen layer allows PorterDuff.Mode.CLEAR punch-holes on KIND_VIDEO
-            // so overlays painted after the video composite cleanly on top of the TextureView.
-            canvasView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // Hardware offscreen layer (LAYER_TYPE_HARDWARE) allows PorterDuff.Mode.CLEAR punch-holes
+            // on KIND_VIDEO so overlays painted after the video composite cleanly on top of TextureView.
+            canvasView.acquireHardwareLayer()
         }
     }
 
@@ -924,6 +994,7 @@ internal class ExactVideoHost(
             ancestorCheck: (Int) -> Boolean,
             punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
             depth: Int = 0,
+            isVisible: (Int) -> Boolean = { true },
         ) {
             if (depth >= MAX_SCENE_DEPTH || container.children.isEmpty()) return
             val scSave = canvas.save()
@@ -950,10 +1021,10 @@ internal class ExactVideoHost(
                 val cgt = transformFor(child.id)
                 if (cgt != null && cgt.opacity <= 0f) continue
                 val colEntry = scene.columnOf(child.id)
-                val cxPx = (child.x + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
-                val cyPx = (child.y + scene.transforms.dy(child)) * density
-                val cwPx = child.width * density
-                val cEffH = cgt.heightOr(child.height)
+                val cxPx = (child.shownX + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
+                val cyPx = (child.shownY + scene.transforms.dy(child)) * density
+                val cwPx = child.shownWidth * density
+                val cEffH = cgt.heightOr(child.shownHeight)
                 val chPx = cEffH * density
                 val cSave = canvas.save()
                 if (cgt != null && cgt.hasNonIdentity()) {
@@ -966,7 +1037,7 @@ internal class ExactVideoHost(
                 if (colEntry != null && colEntry.colW > 0f) {
                     canvas.clipRect(0f, 0f, colEntry.colW * density, chPx.coerceAtLeast(viewHeightPx))
                 }
-                if (isVideo) punchLeaf(canvas, child, cwPx, chPx)
+                if (isVideo && isVisible(child.id)) punchLeaf(canvas, child, cwPx, chPx)
                 if (isAncestor) {
                     punchVideoDescendants(
                         canvas,
@@ -981,6 +1052,7 @@ internal class ExactVideoHost(
                         ancestorCheck,
                         punchLeaf,
                         depth + 1,
+                        isVisible,
                     )
                 }
                 canvas.restoreToCount(cSave)
@@ -1011,19 +1083,25 @@ internal class ExactVideoHost(
             videoIds: Set<Int>,
             ancestors: Set<Int>,
             out: MutableList<Int>,
+            hiddenReorderRowId: Int = 0,
         ): Int {
             if (videoIds.isEmpty()) return 0
-            val stackIds = IntArray(MAX_SCENE_DEPTH + 1)
-            val stackDepths = IntArray(MAX_SCENE_DEPTH + 1)
+            var stackIds = IntArray(64)
+            var stackDepths = IntArray(64)
             var sp = 0
+            fun push(id: Int, depth: Int) {
+                if (sp == stackIds.size) {
+                    stackIds = stackIds.copyOf(stackIds.size * 2)
+                    stackDepths = stackDepths.copyOf(stackDepths.size * 2)
+                }
+                stackIds[sp] = id
+                stackDepths[sp] = depth
+                sp++
+            }
             for (i in scene.roots.size - 1 downTo 0) {
                 val rootId = scene.roots[i]
                 if (!videoIds.contains(rootId) && !ancestors.contains(rootId)) continue
-                if (sp < stackIds.size) {
-                    stackIds[sp] = rootId
-                    stackDepths[sp] = 0
-                    sp++
-                }
+                push(rootId, 0)
             }
             var visited = 0
             while (sp > 0) {
@@ -1033,7 +1111,7 @@ internal class ExactVideoHost(
                 if (depth >= MAX_SCENE_DEPTH) continue
                 val node = scene.nodes[id] ?: continue
                 visited++
-                if (node.isCovered || node.isDialogRoot || node.opacity <= 0f) continue
+                if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || (hiddenReorderRowId != 0 && id == hiddenReorderRowId)) continue
                 if (node.kind == KIND_VIDEO && videoIds.contains(id)) {
                     out.add(id)
                 }
@@ -1042,10 +1120,7 @@ internal class ExactVideoHost(
                     for (i in children.size - 1 downTo 0) {
                         val cid = children[i]
                         if (!videoIds.contains(cid) && !ancestors.contains(cid)) continue
-                        if (sp >= stackIds.size) break
-                        stackIds[sp] = cid
-                        stackDepths[sp] = depth + 1
-                        sp++
+                        push(cid, depth + 1)
                     }
                 }
             }
@@ -1060,13 +1135,16 @@ internal class ExactVideoHost(
         fun projectVideoGeometry(
             scene: SceneState,
             node: SceneNode,
+            hiddenReorderRowId: Int = 0,
             transformFor: (Int) -> GestureController.TransformState? = { null },
         ): VideoProjection? {
-            if (node.kind != KIND_VIDEO || node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.width <= 0f) {
+            if (node.kind != KIND_VIDEO || node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.shownWidth <= 0f ||
+                (hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
+            ) {
                 return null
             }
             val gtSelf = transformFor(node.id)
-            val effH = gtSelf.heightOr(node.height)
+            val effH = gtSelf.heightOr(node.shownHeight)
             if (effH <= 0f) return null
             var effAlpha = node.opacity * (gtSelf?.opacity ?: 1f)
             if (effAlpha <= 0f) return null
@@ -1075,6 +1153,7 @@ internal class ExactVideoHost(
             var depth = 0
             var pid = node.parentId
             while (pid != 0 && depth < MAX_SCENE_DEPTH) {
+                if (hiddenReorderRowId != 0 && pid == hiddenReorderRowId) return null
                 val p = scene.nodes[pid] ?: return null
                 if (p.isCovered || p.isDialogRoot || p.opacity <= 0f) return null
                 val pgt = transformFor(pid)
@@ -1097,15 +1176,15 @@ internal class ExactVideoHost(
                 val p = scene.nodes[aid] ?: return null
                 val pgt = transformFor(aid)
                 val col = scene.columnOf(aid)
-                val pH = pgt.heightOr(p.height)
-                m.preTranslate(p.x + scene.transforms.dx(p) + (col?.colX ?: 0f) + (pgt?.tx ?: 0f), p.y + scene.transforms.dy(p) + (pgt?.ty ?: 0f))
+                val pH = pgt.heightOr(p.shownHeight)
+                m.preTranslate(p.shownX + scene.transforms.dx(p) + (col?.colX ?: 0f) + (pgt?.tx ?: 0f), p.shownY + scene.transforms.dy(p) + (pgt?.ty ?: 0f))
                 if (pgt != null && pgt.hasNonIdentity()) {
                     if (pgt.rotateDeg != 0f) {
-                        m.preRotate(pgt.rotateDeg, p.width * 0.5f, pH * 0.5f)
+                        m.preRotate(pgt.rotateDeg, p.shownWidth * 0.5f, pH * 0.5f)
                         effRotate += pgt.rotateDeg
                     }
                     if (pgt.scale != 1f) {
-                        m.preScale(pgt.scale, pgt.scale, p.width * 0.5f, pH * 0.5f)
+                        m.preScale(pgt.scale, pgt.scale, p.shownWidth * 0.5f, pH * 0.5f)
                     }
                 }
                 if (col != null && col.colW > 0f) {
@@ -1114,7 +1193,7 @@ internal class ExactVideoHost(
                     clipRight = min(clipRight, bounds[2])
                 }
                 if (p.isScrollable) {
-                    m.mapRectBounds(0f, 0f, p.width, pH, bounds)
+                    m.mapRectBounds(0f, 0f, p.shownWidth, pH, bounds)
                     clipLeft = max(clipLeft, bounds[0])
                     clipTop = max(clipTop, bounds[1])
                     clipRight = min(clipRight, bounds[2])
@@ -1131,14 +1210,14 @@ internal class ExactVideoHost(
 
             // Apply the video node's own placement, column offset, and gesture transform.
             val selfCol = scene.columnOf(node.id)
-            m.preTranslate(node.x + scene.transforms.dx(node) + (selfCol?.colX ?: 0f) + (gtSelf?.tx ?: 0f), node.y + scene.transforms.dy(node) + (gtSelf?.ty ?: 0f))
+            m.preTranslate(node.shownX + scene.transforms.dx(node) + (selfCol?.colX ?: 0f) + (gtSelf?.tx ?: 0f), node.shownY + scene.transforms.dy(node) + (gtSelf?.ty ?: 0f))
             if (gtSelf != null && gtSelf.hasNonIdentity()) {
                 if (gtSelf.rotateDeg != 0f) {
-                    m.preRotate(gtSelf.rotateDeg, node.width * 0.5f, effH * 0.5f)
+                    m.preRotate(gtSelf.rotateDeg, node.shownWidth * 0.5f, effH * 0.5f)
                     effRotate += gtSelf.rotateDeg
                 }
                 if (gtSelf.scale != 1f) {
-                    m.preScale(gtSelf.scale, gtSelf.scale, node.width * 0.5f, effH * 0.5f)
+                    m.preScale(gtSelf.scale, gtSelf.scale, node.shownWidth * 0.5f, effH * 0.5f)
                 }
             }
             if (selfCol != null && selfCol.colW > 0f) {
@@ -1148,10 +1227,10 @@ internal class ExactVideoHost(
             }
 
             // Compute exact transformed video center and bounding box in root dp.
-            val centerX = m.mapX(node.width * 0.5f, effH * 0.5f)
-            val centerY = m.mapY(node.width * 0.5f, effH * 0.5f)
+            val centerX = m.mapX(node.shownWidth * 0.5f, effH * 0.5f)
+            val centerY = m.mapY(node.shownWidth * 0.5f, effH * 0.5f)
             val effScale = hypot(m.a.toDouble(), m.b.toDouble()).toFloat().coerceAtLeast(0.0001f)
-            m.mapRectBounds(0f, 0f, node.width, effH, bounds)
+            m.mapRectBounds(0f, 0f, node.shownWidth, effH, bounds)
             val visLeft = max(bounds[0], clipLeft)
             val visTop = max(bounds[1], clipTop)
             val visRight = min(bounds[2], clipRight)
@@ -1160,14 +1239,14 @@ internal class ExactVideoHost(
 
             // Position the TextureView so its center (where Android's View scale/rotation pivots
             // by default) sits at (centerX, centerY) in root dp.
-            val leftDp = centerX - node.width * 0.5f
+            val leftDp = centerX - node.shownWidth * 0.5f
             val topDp = centerY - effH * 0.5f
 
             // Project the root-space visible intersection back into the TextureView's local
             // unscaled coordinates for `View.clipBounds`.
             var localClipL = 0f
             var localClipT = 0f
-            var localClipR = node.width
+            var localClipR = node.shownWidth
             var localClipB = effH
             if (visLeft > bounds[0] + 0.01f || visTop > bounds[1] + 0.01f ||
                 visRight < bounds[2] - 0.01f || visBottom < bounds[3] - 0.01f
@@ -1176,9 +1255,9 @@ internal class ExactVideoHost(
                 if (m.invertTo(inv)) {
                     val localBounds = FloatArray(4)
                     inv.mapRectBounds(visLeft, visTop, visRight, visBottom, localBounds)
-                    localClipL = localBounds[0].coerceIn(0f, node.width)
+                    localClipL = localBounds[0].coerceIn(0f, node.shownWidth)
                     localClipT = localBounds[1].coerceIn(0f, effH)
-                    localClipR = localBounds[2].coerceIn(localClipL, node.width)
+                    localClipR = localBounds[2].coerceIn(localClipL, node.shownWidth)
                     localClipB = localBounds[3].coerceIn(localClipT, effH)
                 }
             }
@@ -1186,7 +1265,7 @@ internal class ExactVideoHost(
             return VideoProjection(
                 leftDp = leftDp,
                 topDp = topDp,
-                widthDp = node.width,
+                widthDp = node.shownWidth,
                 heightDp = effH,
                 visLeft = visLeft,
                 visTop = visTop,

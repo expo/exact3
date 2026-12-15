@@ -38,6 +38,8 @@ const MODAL_BOUNDS_HARNESS: &str = concat!(
     "\n",
     include_str!("../../../swift/AutomationList.swift"),
     "\nfunc isSceneContentPublisher(_ view: UIView) -> Bool { view is SceneContent }\n",
+    include_str!("../../../swift/SplitHost.swift"),
+    "\n",
     include_str!("ModalBoundsHarness.swift")
 );
 

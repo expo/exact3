@@ -1,3 +1,5 @@
+use normalize as normalizeItemCode from "local/item-code"
+use item-entry from "local/item-entry"
 use { Icon, BackIcon, ProductCard, MiniCard, Skeleton, ErrorState, Spinner } from "./parts.contract"
 use ProductScreen from "./product.contract"
 use {
@@ -158,6 +160,7 @@ component App:
     limit 16
     when submitted != ""
 
+  mutation itemCode as shape string then applyItemCode
   mutation created as shape CartData queue then afterCreate
   mutation added as shape CartData queue then afterAdd
   mutation updated as shape CartData queue then afterUpdate
@@ -203,6 +206,7 @@ component App:
     retryCollection = retryCollection
     query = query
     typed = typed
+    enterCode = enterCode
     found = found
     searchReady = searchReady
     searchEmptyAtLimit = capped(searchPages) && searchItems.length == 0
@@ -242,6 +246,16 @@ component App:
 
   action retryCollection:
     retry collectionPages
+
+  action enterCode(value: string):
+    send itemCode = normalizeItemCode(value=value)
+
+  action applyItemCode:
+    match itemCode:
+      some(code):
+        query = code
+      none:
+        alertText = "The item code could not be read."
 
   action typed(v: string):
     query = v
@@ -671,6 +685,7 @@ component SearchRoute(visitId: string):
   inject:
     query: string
     typed: action(string)
+    enterCode: action(string)
     found: SearchPage
     searchReady: bool
     searchEmptyAtLimit: bool
@@ -707,6 +722,8 @@ component SearchRoute(visitId: string):
               border="none", background-color="transparent", font-size=16, color="#1C1B19"
             )
         if query.trim() == "":
+          view(padding-left=16, padding-right=16):
+            item-entry(prompt="Enter item code", entered=enterCode, width="100%", height=44)
           text(
             "Search products by name.", padding-top=48, padding-bottom=48, padding-left=32,
             padding-right=32, text-align="center", font-size=15, line-height="22px", color="#6E6A63"

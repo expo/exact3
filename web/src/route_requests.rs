@@ -431,6 +431,7 @@ pub(crate) struct Transport {
     pub keyed: bool,
     pub mutations: bool,
     pub app_mutations: bool,
+    pub modules: bool,
 }
 
 impl Transport {
@@ -642,6 +643,13 @@ pub(crate) fn wire_transport(
     } else {
         "sources[source](args)"
     };
+    let module_factory;
+    let factory = if transport.modules {
+        module_factory = format!("Array.isArray(source)?{{module:source,args}}:{factory}");
+        &module_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else {
@@ -694,6 +702,11 @@ pub(crate) fn wire_transport(
          format!("if(entry.request.appSource!==undefined)return appMutationReply(entry,reply);{decode}"))
     } else {
         (send, decode.to_owned())
+    };
+    let send = if transport.modules {
+        format!("if(entry.request.module){{moduleStart(entry);continue;}}{send}")
+    } else {
+        send
     };
     let mut carrier = carrier + "\n";
     if transport.app_mutations {

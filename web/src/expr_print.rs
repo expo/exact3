@@ -200,6 +200,16 @@ pub(crate) fn event_arguments(
     site: &str,
     body: String,
 ) -> String {
+    if plan.view_event_name(handler).is_some() {
+        let params = plan
+            .action(handler.action)
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("const p{i}=e.args[{i}];"))
+            .collect::<String>();
+        return params + &body;
+    }
     let authored = handler.args.len as usize;
     if authored == 0 {
         return body;

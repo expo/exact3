@@ -59,8 +59,72 @@ def check_publications(root, cache, record, env, build):
             assert f"part={name} fetched_bytes={fetched} " in output.stderr
 
 
-def check_pack(origin):
-    record = json.loads((origin / "pack.json").read_bytes())
+def check_catalog(release, origin, anchor, env, raw, record):
+    listing = subprocess.check_output(
+        [release, "--releases", "--airgapped-origin", "--json", origin, anchor],
+        env=env, timeout=30)
+    catalog = json.loads(listing)
+    assert catalog["target"] == record["target"]
+    assert catalog["releases"], "empty release catalog"
+    row = catalog["releases"][0]
+    assert row["status"] == "active" and row["commit"] == record["commit"]
+    assert row["record_sha256"] == hashlib.sha256(raw).hexdigest(), "catalog differs from pack.json"
+    assert (row["core_sha256"], row["core_bytes"]) == (record["hash"], record["archive_bytes"])
+    assert row["parts"] == {
+        name: {"sha256": part["hash"], "archive_bytes": part["archive_bytes"]}
+        for name, part in record["parts"].items()
+    }
+
+
+def check_web_parts(root, origin, cache, record, env, publish):
+    def sample(name):
+        app = root / name
+        shutil.copytree(CHECKOUT / "apps" / name, app, ignore=shutil.ignore_patterns(".exact"))
+        config = json.loads((app / "app.json").read_bytes())
+        config["toolchain"] = "sha256:" + record["hash"]
+        (app / "app.json").write_text(json.dumps(config), encoding="utf-8")
+        return app
+
+    motion = record["parts"]["web-motion"]
+    installed = cache / motion["hash"]
+    for name in ("hello", "shop"):
+        site = root / (name + "-site")
+        result = publish(sample(name), site, env)
+        assert result.returncode == 0 and (site / "index.html").is_file(), result
+        assert not installed.exists() and not (site / "motion.wasm").exists()
+        assert "part=web-motion " not in result.stderr, result
+
+    app = sample("apple-gestures")
+    archive = origin / (motion["hash"] + ".tar.gz")
+    original = archive.read_bytes()
+    archive.unlink()
+
+    def refused(reason):
+        site = root / reason
+        result = publish(app, site, env)
+        assert result.returncode != 0 and reason in result.stdout + result.stderr, result
+        assert not installed.exists() and not (cache / archive.name).exists()
+        assert not (site / "motion.wasm").exists()
+
+    refused("toolchain.archive-unavailable")
+    damaged = bytearray(original)
+    damaged[0] ^= 1
+    archive.write_bytes(damaged)
+    refused("toolchain.hash-mismatch")
+    archive.write_bytes(original)
+
+    for phase, size in (("motion-cold", motion["archive_bytes"]), ("motion-offline", 0)):
+        if phase == "motion-offline":
+            origin.rename(root / "disconnected")
+        site = root / phase
+        result = publish(app, site, env)
+        assert result.returncode == 0 and f"part=web-motion fetched_bytes={size} " in result.stderr, result
+        assert (site / "motion.wasm").read_bytes() == (installed / "motion.wasm").read_bytes()
+
+
+def check_pack(origin, anchor=None):
+    raw = (origin / "pack.json").read_bytes()
+    record = json.loads(raw)
     head, tree = subprocess.check_output(
         ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=CHECKOUT, text=True).splitlines()
     assert (record["commit"], record["tree"]) == (head, tree), "pack the current revision"
@@ -76,19 +140,36 @@ def check_pack(origin):
         if os.name == "nt":
             env.update(SystemRoot=os.environ["SystemRoot"], USERPROFILE=folder)
 
-        def build(app, site, clean):
+        if anchor:
+            check_catalog(release, origin, anchor, env, raw, record)
+            source = origin
+            origin = root / "origin"
+            origin.mkdir()
+            for part in [record] + [record["parts"][k] for k in ("managed-rust", "web-bake", "web-motion")]:
+                assert len(part["hash"]) == 64 and set(part["hash"]) <= set("0123456789abcdef")
+                archive = part["hash"] + ".tar.gz"
+                shutil.copyfile(source / archive, origin / archive)
+
+        def publish(app, site, clean):
             args = [release, app, origin, cache, "--airgapped-origin", "--",
                     "--static-web", "build", app, "--out", site, "--json"]
-            output = subprocess.run(args, cwd=root, env=clean, capture_output=True,
-                                    text=True, encoding="utf-8", timeout=120)
+            return subprocess.run(args, cwd=root, env=clean, capture_output=True,
+                                  text=True, encoding="utf-8", timeout=120)
+
+        def build(app, site, clean):
+            output = publish(app, site, clean)
             assert output.returncode == 0, (site.name, output.stdout, output.stderr)
             return output
 
         check_publications(root, cache, record, env, build)
+        if anchor:
+            check_web_parts(root, origin, cache, record, env, publish)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or not __debug__:
-        raise SystemExit("usage: python -B toolchain/tests/packed_rust.py ORIGIN (assertions required)")
-    check_pack(Path(sys.argv[1]).resolve())
+    if len(sys.argv) not in (2, 3) or not __debug__:
+        raise SystemExit("usage: python -B toolchain/tests/packed_rust.py ORIGIN [ANCHOR] (assertions required)")
+    check_pack(*(Path(arg).resolve() for arg in sys.argv[1:]))
     print("PASS packed Rust: cold, warm, relocated and edited publications")
+    if len(sys.argv) == 3:
+        print("PASS signed catalog, web parts, archive refusals and offline reuse")

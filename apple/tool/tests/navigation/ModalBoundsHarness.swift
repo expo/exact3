@@ -80,7 +80,15 @@ func scheduleModalBoundsSyncHook(_ view: SessionView) {
   view.scheduleModalBoundsSync()
 }
 
+@MainActor func engineSplitColumnFrames(_ host: SessionView, activeCols: [UInt32], height: CGFloat)
+  -> [CGRect]
+{
+  host.reportedColumns
+}
+
 final class SessionView: UIView {
+  var reportedColumns: [CGRect] = []
+  func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { [:] }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
@@ -368,12 +376,56 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(
           pair([leading, trailing]) && nav.viewControllers == stack,
           "changed detail on repeated placement")
+        split.traitOverrides.horizontalSizeClass = .compact
+        split.view.layoutIfNeeded()
+        let settled = await waitUntil { split.isCollapsed && split.transitionCoordinator == nil }
+        check(
+          settled && pair([leading, trailing]) && split.viewController(for: .primary) === sidebar,
+          "released sidebar for stale wide frames")
+        let compact = host.bounds.width
+        let left = CGRect(x: 0, y: 0, width: compact / 2, height: host.bounds.height)
+        let right = left.offsetBy(dx: left.width, dy: 0)
+        check(
+          !pair([left, right]) && sidebar.parent === parent && !pair([left, right]),
+          "shared a settled compact pair")
+        split.traitOverrides.horizontalSizeClass = .regular
+        split.view.layoutIfNeeded()
+        let restored = await waitUntil { !split.isCollapsed && split.transitionCoordinator == nil }
+        check(
+          restored && pair([leading, trailing]) && nav.viewControllers == stack && host.posts == 0,
+          "lost detail during sidebar handoff")
         check(syncInspector(host, snap.entries) == info.visit, "paired inspector unavailable")
         split.willMove(toParent: nil)
         split.view.removeFromSuperview()
         split.removeFromParent()
         check(
           sidebar.parent === parent && sidebar.view.superview === host, "lost sidebar on teardown")
+
+        let columns = SplitHost()
+        host.navigation[100] = sidebar
+        let initial = CGRect(x: 0, y: 0, width: 120, height: 300)
+        let other = CGRect(x: 140, y: 0, width: 180, height: 300)
+        host.reportedColumns = [initial, other]
+        let pages = [UIViewController(), UIViewController()]
+        func installColumns() {
+          _ = columns.syncColumns(
+            host, outlet: 100, entries: [home, detail],
+            buildController: { pages[Int($0.column)] },
+            makeNavController: { _ in UINavigationController() })
+        }
+        installColumns()
+        check(sidebar.view.frame == initial, "missed reported columns")
+        host.reportedColumns = []
+        columns.layoutColumns(host, outlet: 100)
+        check(sidebar.view.frame == initial, "invented columns during collapse")
+        columns.teardownSecondaryColumns(outlet: 100)
+        installColumns()
+        let fallback = sidebar.view.frame
+        check(fallback.width > 0 && fallback != initial, "missing fallback on first placement")
+        host.reportedColumns = [initial, other]
+        columns.layoutColumns(host, outlet: 100)
+        check(sidebar.view.frame == initial, "missed authoritative frames after fallback")
+        columns.teardownSecondaryColumns(outlet: 100)
       } else {
         failures.append("requires iOS 26")
       }

@@ -10,16 +10,16 @@ use crate::{Result, PAGE, TARGET_SDK};
 use std::path::Path;
 
 pub(crate) struct MockTools {
-    badge: String,
-    tree: String,
-    android_needed: String,
-    android_exports: String,
-    surface_needed: String,
-    android_dynamic_symbols: Option<String>,
-    android_symbols: String,
-    surface_symbols: String,
-    inspect_err: Option<String>,
-    shader_err: Option<String>,
+    pub(crate) badge: String,
+    pub(crate) tree: String,
+    pub(crate) android_needed: String,
+    pub(crate) android_exports: String,
+    pub(crate) surface_needed: String,
+    pub(crate) android_dynamic_symbols: Option<String>,
+    pub(crate) android_symbols: String,
+    pub(crate) surface_symbols: String,
+    pub(crate) inspect_err: Option<String>,
+    pub(crate) shader_err: Option<String>,
 }
 
 impl MockTools {

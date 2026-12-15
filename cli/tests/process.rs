@@ -818,3 +818,96 @@ fn web_check_uses_the_entire_unsaved_buffer_set() {
         assert_eq!(invalid["findings"][0]["id"], "cli.argument-malformed");
     }
 }
+
+#[test]
+fn web_checks_the_saved_or_overlaid_contract_against_the_typescript_export() {
+    use serde_json::{json, Value};
+    use std::{fs, io::Write, process::Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Notes","app":{"id":"org.example.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
+    let entry = app.join("app.contract");
+    let bad = r#"component App:
+  state name = "Ada"
+  resource greeting = greet(name) as shape string else empty()
+  view:
+    text greeting
+"#;
+    let good = bad.replace("greet(name)", r#"greet(name, "!")"#);
+    fs::write(app.join("app.ts"), "export function greet(name: string, suffix: string) { return name + suffix.toUpperCase() }\n").unwrap();
+    let run = |build: bool, overlay: Option<&str>, no_tools: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact"));
+        cmd.current_dir(&app);
+        if build {
+            let out = if no_tools { "../unchecked" } else { "../site" };
+            cmd.args(["--static-web", "build", ".", "--out", out, "--json"]);
+        } else {
+            cmd.args(["check", "web", "app.contract", "--json"]);
+        }
+        if no_tools {
+            cmd.env("EXACT_TS_TOOLS_DIR", dir.path().join("absent"));
+        }
+        if overlay.is_some() {
+            cmd.arg("--overlays-stdin");
+        }
+        let mut process = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if let Some(source) = overlay {
+            let buffers = json!({"buffers":[{"path":"app.contract","source":source}]});
+            process
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(buffers.to_string().as_bytes())
+                .unwrap();
+        }
+        let out = process.wait_with_output().unwrap();
+        let result: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+        assert_eq!(out.status.code().unwrap(), result["exit_code"], "{result}");
+        result
+    };
+    fs::write(&entry, bad).unwrap();
+    if exact_js_ts_build::Tools::resolve().is_ok() {
+        for refusal in [run(false, None, false), run(true, None, false)] {
+            assert_eq!(refusal["exit_code"], 1, "{refusal}");
+            let error = &refusal["findings"][0];
+            assert_eq!(error["id"], "contract-ts-typecheck", "{error}");
+            assert!(
+                error["message"].as_str().unwrap().contains("TS2322"),
+                "{error}"
+            );
+            assert_eq!(error["range"]["file"], "app.ts");
+            assert_eq!(error["range"]["line"], 1);
+            assert_eq!(error["range"]["column"], 17);
+        }
+        assert!(!dir.path().join("site").exists());
+        assert_eq!(run(false, Some(&good), false)["exit_code"], 0);
+        assert_eq!(fs::read_to_string(&entry).unwrap(), bad);
+        fs::write(&entry, &good).unwrap();
+        assert_eq!(
+            run(false, Some(bad), false)["findings"][0]["id"],
+            "contract-ts-typecheck"
+        );
+        assert_eq!(run(false, None, false)["exit_code"], 0);
+        assert_eq!(run(true, None, false)["exit_code"], 0);
+    }
+    fs::write(&entry, &good).unwrap();
+    for warning in [run(false, None, true), run(true, None, true)] {
+        assert_eq!(warning["exit_code"], 0, "{warning}");
+        assert_eq!(
+            warning["findings"][0]["id"], "web.ts-check-skipped",
+            "{warning}"
+        );
+        assert_eq!(warning["findings"][0]["severity"], "warning");
+    }
+}

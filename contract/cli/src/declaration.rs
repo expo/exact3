@@ -52,7 +52,11 @@ pub(crate) fn read(
     };
     let declared = json["name"].as_str().unwrap_or_default();
     let first_party = declared.starts_with("@exact/");
-    if (kind == "module-schema" || first_party) && (!first_party || selected != Some(declared)) {
+    let local = declared.starts_with("local/");
+    let app_schema = local && kind == "module-schema" && matches!(origin, Origin::Pinned(_));
+    if (kind == "module-schema" || first_party || local)
+        && (!(first_party || app_schema) || selected != Some(declared))
+    {
         return Err(refuse(format!(
             "declaration `{declared}` does not match the selected first-party package {selected:?}"
         )));

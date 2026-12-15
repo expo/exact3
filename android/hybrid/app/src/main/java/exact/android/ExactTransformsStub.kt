@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
  * bindings (`P9`). Replaced by `transforms/ExactTransforms.kt` when `--has-transforms` is `1`.
  */
 internal class ExactTransforms {
+    internal val version: Int get() = 0
     fun clear() {}
     fun removeNode(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
     fun applyTail(

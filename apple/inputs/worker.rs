@@ -23,30 +23,11 @@ struct WorkerCapability {
     info: CapabilityInfo,
     #[cfg(exact_mac_calls)]
     app_call: Option<<CoreEngine as Engine>::Capability>,
+    #[cfg(exact_mac_modules)]
+    module: Option<modules::Answer>,
 }
 
-/// C wake callback (`ctx`, `wake_fn`, `drop_fn`), invoked off-main when the worker publishes.
-struct HostWake {
-    ctx: usize,
-    wake: Option<unsafe extern "C" fn(*mut c_void)>,
-    drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-impl HostWake {
-    fn call(&self) {
-        if let Some(f) = self.wake {
-            unsafe { f(self.ctx as *mut c_void) };
-        }
-    }
-}
-
-impl Drop for HostWake {
-    fn drop(&mut self) {
-        if let Some(d) = self.drop_fn {
-            unsafe { d(self.ctx as *mut c_void) };
-        }
-    }
-}
+use commands::HostWake;
 
 /// Metadata published atomically alongside each revision so main never blocks on the worker.
 #[derive(Default)]
@@ -177,6 +158,8 @@ struct WorkerCore {
     requests: mac::WindowRequests,
     #[cfg(any(exact_host_appkit, test))]
     recovery: mac::Recovery,
+    #[cfg(exact_mac_modules)]
+    modules: modules::Publisher,
     live_scroll_nodes: BTreeSet<u32>,
     live_exchanges: BTreeMap<Ticket, Exchange>,
 }
@@ -316,7 +299,11 @@ impl Engine for WorkerCore {
     }
 
     fn post(&mut self, event: Event) -> Verdict {
+        #[cfg(exact_mac_modules)]
+        let gesture = modules::gesture(&event);
         let v = self.post_event(event);
+        #[cfg(exact_mac_modules)]
+        self.modules.posted(gesture, v);
         self.refresh_meta();
         v
     }
@@ -332,6 +319,8 @@ impl Engine for WorkerCore {
         self.apply_pending_fixtures();
         self.advance_loader_clock();
         let v = self.loaded.run();
+        #[cfg(exact_mac_modules)]
+        self.modules.committed(v);
         #[cfg(all(exact_host_appkit, exact_native))]
         self.finish_window_input(v);
         let now = self.loaded.now();
@@ -349,6 +338,10 @@ impl Engine for WorkerCore {
     fn deliver(&mut self, capability: &Self::Capability, reply: Reply) -> Verdict {
         self.new_input();
         self.advance_loader_clock();
+        #[cfg(exact_mac_modules)]
+        if let Some(answer) = capability.module {
+            return self.deliver_module(answer, reply);
+        }
         #[cfg(exact_mac_calls)]
         if let Some(ticket) = &capability.app_call {
             let verdict = self.loaded.engine.deliver(ticket, reply);
@@ -442,7 +435,7 @@ impl Engine for WorkerCore {
         self.apply_pending_fixtures();
         self.advance_loader_clock();
         let mut out = Vec::new();
-        #[cfg(exact_mac_calls)]
+        #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
         self.publish_calls();
         for work in self.loaded.take_work() {
             let info = work.capability.info();
@@ -454,6 +447,8 @@ impl Engine for WorkerCore {
                     info,
                     #[cfg(exact_mac_calls)]
                     app_call: None,
+                    #[cfg(exact_mac_modules)]
+                    module: None,
                 },
                 target: work.target,
                 method: work.method,
@@ -626,6 +621,8 @@ impl WorkerSession {
                     requests: mac::WindowRequests::default(),
                     #[cfg(any(exact_host_appkit, test))]
                     recovery: mac::Recovery::Ready,
+                    #[cfg(exact_mac_modules)]
+                    modules: modules::Publisher::default(),
                     live_scroll_nodes: BTreeSet::new(),
                     live_exchanges: BTreeMap::new(),
                 };
@@ -770,7 +767,7 @@ impl WorkerSession {
                     | Verdict::StaleGeneration
                     | Verdict::OwnerGone => {}
                     // A newer edit may supersede a pending app reply.
-                    #[cfg(exact_mac_calls)]
+                    #[cfg(any(exact_mac_calls, exact_mac_modules))]
                     Verdict::Cancelled => {}
                     v => {
                         self.error = format!("worker turn {v:?}");
@@ -1482,6 +1479,9 @@ mod commands;
 #[cfg(any(test, feature = "worker-haptics"))]
 #[path = "worker_haptics.rs"]
 mod haptics;
+#[cfg(exact_mac_modules)]
+#[path = "worker_modules.rs"]
+mod modules;
 #[cfg(any(test, feature = "worker-haptics"))]
 pub use haptics::exact_worker_take_haptics;
 

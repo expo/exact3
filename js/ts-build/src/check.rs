@@ -42,6 +42,7 @@ pub fn types(
     let config = serde_json::json!({
         "compilerOptions": {
             "target": "ES2020", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
+            "allowImportingTsExtensions": work.allow_ts_extensions,
             "noEmit": true, "skipLibCheck": true, "lib": ["ES2020", "DOM"]
         },
         "files": [req.entry_file, "app.contract.d.ts", "__exact_check.ts"]

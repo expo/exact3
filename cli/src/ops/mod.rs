@@ -9,6 +9,7 @@ pub mod feedback;
 pub mod fix;
 pub mod fmt;
 pub mod help;
+pub mod module;
 pub mod operations;
 pub mod release;
 pub mod update;

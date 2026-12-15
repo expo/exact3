@@ -115,6 +115,7 @@ beforeAll(async () => {
       name: 'NativeMap',
       app: { id: 'dev.exact.nativemap', name: 'NativeMap' },
       modules: ['demo-map'],
+      packages: ['local/hardware'],
     }),
   );
   writeFileSync(
@@ -146,9 +147,39 @@ export function destroy(handle) {
 }
 `,
   );
+  const hardware = resolve(nativeApp, 'modules/hardware');
+  mkdirSync(resolve(hardware, 'web'), { recursive: true });
+  writeFileSync(
+    resolve(hardware, 'web/index.mjs'),
+    readFileSync(resolve(root, 'modules/packages/device/web/device.mjs')),
+  );
+  writeFileSync(
+    resolve(hardware, 'module.contract'),
+    `type DeviceInfo = {
+  os: string,
+  arch: string,
+  logicalCpus: int,
+}
+
+module:
+  async getInfo() -> DeviceInfo
+`,
+  );
   writeFileSync(
     resolve(nativeApp, 'app.contract'),
-    `component App
+    `use getInfo, DeviceInfo from "local/hardware"
+
+component App
+  state platform = "Waiting"
+  mutation info as shape DeviceInfo then display
+  action inspect
+    send info = getInfo()
+  action display
+    match info
+      some(device)
+        platform = device.os
+      none
+        platform = "Refused"
   state shown = true
   state zoom = 10
   state loads = 0
@@ -169,6 +200,8 @@ export function destroy(handle) {
         button press=toggleShown testId="toggle"
           text "Toggle"
       text \`loads:\${loads}|msg:\${msg}|zoom:\${zoom}\` testId="state"
+      button "Inspect" press=inspect testId="inspect"
+      text (failed(info) ? "Refused" : platform) testId="platform"
       if shown
         demo-map city="sf" level=zoom load=onLoad message=onMsg width=240 height=120 testId="map"
 `,
@@ -188,12 +221,17 @@ export function destroy(handle) {
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const isNative = url.pathname.startsWith('/native/');
-      const siteRoot = isNative ? nativeSite : mediaSite;
-      const rel = (isNative ? url.pathname.slice('/native'.length) : url.pathname) || '/';
+      const prefix = ['/native/', '/changed/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix ? nativeSite : mediaSite;
+      const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
       const full = resolve(siteRoot, clean);
       try {
+        if (prefix === '/changed/' && rel.startsWith('/exact-pkg/local/hardware/')) {
+          return new Response('globalThis.replaced = true;\n' + readFileSync(full, 'utf8'), {
+            headers: { 'Content-Type': MIME['.mjs'] },
+          });
+        }
         const bytes = readFileSync(full);
         return new Response(bytes, { headers: { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' } });
       } catch {
@@ -305,6 +343,31 @@ test('web <video> plays, dispatches media events, and pauses cleanly across gall
     'video paused again',
     `document.querySelector('[data-testid="v0"]').paused && document.querySelector('[data-testid="status"]').textContent.includes('pause;')`,
   );
+}, 60000);
+
+test('the unchanged device adapter runs as an app-owned package beside a legacy widget', async () => {
+  await openUrl(
+    `http://127.0.0.1:${server.port}/native/`,
+    `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
+  );
+  await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
+  await fixtureReady({ evaluate }, 'device info', `document.querySelector('[data-testid="platform"]').textContent === 'web'`);
+  expect(await evaluate(`performance.getEntriesByType("resource").map(r => new URL(r.name).pathname)
+    .filter(path => path.includes('/exact-pkg/'))`)).toEqual([
+    expect.stringMatching(/\/exact-pkg\/local\/hardware\/[0-9a-f]{64}\.mjs$/),
+  ]);
+}, 60000);
+
+test('a replaced provider never executes and the legacy widget stays interactive', async () => {
+  await openUrl(
+    `http://127.0.0.1:${server.port}/changed/`,
+    `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
+  );
+  await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
+  await fixtureReady({ evaluate }, 'changed asset refused', `document.querySelector('[data-testid="platform"]').textContent === 'Refused'`);
+  expect(await evaluate(`'replaced' in globalThis`)).toBe(false);
+  await evaluate(`document.querySelector('[data-testid="zoom"]').click()`);
+  await fixtureReady({ evaluate }, 'legacy after refusal', `document.querySelector('[data-testid="map"]').textContent === 'sf@11'`);
 }, 60000);
 
 test('web app-owned native view mounts, updates props, emits events, destroys cleanly, and drops stale events', async () => {

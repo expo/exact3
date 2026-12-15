@@ -64,12 +64,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let activity = options.userActivities.first
     let url =
       options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
-    #if OBSERVATION
-      logEvent(["event": "entry", "via": "willConnectTo", "url": url ?? ""])
-    #endif
     guard let scene = scene as? UIWindowScene else { return }
     let controller = ScreenController()
-    controller.location = url ?? argument("--url") ?? "exact3:///"
+    let incoming = url ?? argument("--url") ?? "exact3:///"
+    let location = sceneLocation(controller, incoming, options.urlContexts.count)
+    controller.location = location ?? "exact3:///"
+    #if OBSERVATION
+      logEvent([
+        "event": "entry", "via": "willConnectTo", "url": location == nil ? "" : (url ?? ""),
+      ])
+    #endif
     let rooted =
       (activity?.userInfo?["rooted"] as? Bool) ?? (activity?.userInfo?["exactUrl"] != nil)
     controller.rootedLaunch = rooted
@@ -111,14 +115,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
-    guard let url = contexts.first?.url else { return }
+    guard let url = contexts.first?.url,
+      let controller = window?.rootViewController as? ScreenController,
+      let location = sceneLocation(controller, url.absoluteString, contexts.count)
+    else { return }
     #if OBSERVATION
       logEvent([
         "event": "entry", "via": "openURLContexts", "url": url.absoluteString,
         "connected": window != nil,
       ])
     #endif
-    (window?.rootViewController as? ScreenController)?.open(url.absoluteString)
+    controller.open(location)
   }
   #if DEVELOPMENT
     // The system routes an app's open of its own URL to scene(_:openURLContexts:) without the
@@ -554,4 +561,7 @@ private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
   false
 }
 
+@inline(__always) private func sceneLocation<T: UIViewController>(
+  _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
+) -> String? { raw }
 @inline(__always) private func isDatePicker<T: UIView>(_: T, _: UIView) -> Bool { false }

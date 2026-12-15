@@ -231,8 +231,25 @@ impl PackageRequirements {
 
 impl ModuleRequirements {
     pub(crate) fn read(value: &Value) -> Result<Self, String> {
-        Self::deserialize(value)
-            .map_err(|error| format!("repair the module-schema admission metadata: {error}"))
+        let refuse = |error| format!("repair the module-schema admission metadata: {error}");
+        let mut metadata = Self::deserialize(value).map_err(refuse)?;
+        if value["name"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("local/"))
+        {
+            for field in ["streams", "publishedValues", "views"] {
+                for row in value[field]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|rows| rows.values())
+                {
+                    metadata
+                        .operations
+                        .push(ModuleOperation::deserialize(row).map_err(refuse)?);
+                }
+            }
+        }
+        Ok(metadata)
     }
 }
 
@@ -352,16 +369,18 @@ pub(crate) fn check_packages<'a>(
         .chain(saved)
         .map(|package| package.name)
         .collect();
-    if complete {
-        for (name, entry) in &packages {
-            if !names.contains(name) {
-                issues.named(
-                    "manifest-package-unused",
-                    &entry.pointer,
-                    name,
-                    format!("Remove `{name}` or add a Contract use of it."),
-                );
+    for (name, entry) in &packages {
+        if name.starts_with("local/") {
+            if let Err(why) = exact_module_schema::local::slug(name) {
+                issues.named("contract-use-local", &entry.pointer, name, why);
             }
+        } else if complete && !names.contains(name) {
+            issues.named(
+                "manifest-package-unused",
+                &entry.pointer,
+                name,
+                format!("Remove `{name}` or add a Contract use of it."),
+            );
         }
     }
     for name in &names {
@@ -565,6 +584,10 @@ impl ModuleRequirements {
         targets: &[&str],
     ) {
         let name = package.name;
+        // A shared type's owner contributes its shape without a provider.
+        if name.starts_with("local/") && package.operations.is_empty() {
+            return;
+        }
         for target in targets {
             if let Some(reason) = self.target_refusals.get(*target) {
                 issues.named(

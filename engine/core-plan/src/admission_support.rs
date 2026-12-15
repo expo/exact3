@@ -19,7 +19,14 @@ pub fn needs_data(plan: &Plan) -> bool {
 
 /// The work book is also needed when a decoded action sends to an app source.
 pub fn uses_data(plan: &Plan, used: &Counts) -> bool {
-    needs_data(plan) || used.contains_key("opcode.Send")
+    // A local package links its public siblings, including calls an update
+    // can activate from an artifact that currently uses only a widget.
+    needs_data(plan)
+        || used.contains_key("opcode.Send")
+        || plan
+            .views
+            .iter()
+            .any(|row| plan.str(row.package).starts_with("local/"))
 }
 
 /// Compile a complete admitted stateless plan to the core wire format with the

@@ -177,7 +177,7 @@ fn build_at(
     selected_canvas: Option<&canvas::CanvasProduct>,
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
-    let mut own = core_product::Selected::of(&action);
+    let mut own = core_product::Selected::for_build(&action, options.development);
     let probe = match action {
         BuildAction::LinkOriginProbe(source) => Some(source),
         _ => None,
@@ -251,7 +251,7 @@ fn build_at(
             standalone_drawers = crate::selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
         let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
-        own.select_clipboard_writer(
+        own.select_app_providers(
             &compiled.0,
             &manifest.json,
             resident.is_none() && origin.is_none() && !has_canvas && !has_world,
@@ -372,7 +372,7 @@ fn build_at(
     let swift_cache_root = matrix.as_deref().unwrap_or(&out);
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let bundle = out.join("Hello.app");
-    fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
+    publication::prepare_bundle(&bundle)?;
     let sdk_name = if simulator {
         "iphonesimulator"
     } else {
@@ -505,6 +505,7 @@ fn build_at(
             resident.is_some(),
             dynamic_core,
             &mut sources,
+            &mut own,
         )?;
         let swift_link::OptInHosts {
             video,
@@ -807,7 +808,7 @@ fn build_at(
             && !hrefs
             && !gestures
             && !video
-            && !native_views
+            && !own.packages.selected()
             && !image_events.any()
             && !select_control
             && !slider
@@ -1094,6 +1095,7 @@ fn build_at(
             image_events,
             video,
             native_views,
+            app_modules: own.packages.calls,
             select_control,
             slider,
             switch_control,

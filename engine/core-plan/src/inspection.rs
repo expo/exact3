@@ -173,6 +173,9 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 .is_some_and(|check| check(p, site, writer, &mut required))
     };
     for row in &p.modules {
+        if !row.live && p.str(row.package).starts_with("local/") {
+            continue;
+        }
         catalog::module_features(p, row, &mut |prefix, value| {
             if prefix == "modules.send" && admits_clipboard(ClipboardSite::Module(row)) {
                 return;

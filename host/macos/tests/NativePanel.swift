@@ -118,12 +118,11 @@ final class Panel: ExactNativeInstance {
     var parent = box.superview
     while let view = parent, !(view is SessionView) { parent = view.superview }
     let session = parent as! SessionView
-    let host = NativeViewHost.attached(to: session)!
+    precondition(AppModuleHost.attached(to: session) != nil)
     let container = SceneNativeViewContainer(frame: .zero)
     func bind(_ id: UInt32) throws {
       try container.configure(
-        nodeId: id, tagName: "sample-panel", propsJson: #"{"phase":"reuse"}"#, host: host,
-        sessionView: session)
+        nodeId: id, payload: "sample-panel\0" + #"{"phase":"reuse"}"#, sessionView: session)
     }
     try bind(1)
     let old = container.instance!

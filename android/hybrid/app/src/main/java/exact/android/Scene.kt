@@ -1,7 +1,6 @@
 package exact.android
 
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.graphics.BitmapShader
 import android.graphics.RenderNode
 import android.text.StaticLayout
@@ -20,6 +19,7 @@ const val KIND_SCROLL = 5
 const val KIND_IMAGE = 6
 const val KIND_VIDEO = 7
 const val KIND_SVG = 8
+const val KIND_NATIVE_VIEW = 9
 const val VECTOR_TAIL_MAGIC = 0x45585643
 
 const val FLAG_PRESSABLE = 1 shl 0
@@ -309,11 +309,14 @@ class SceneState {
     var axDeltaSeq: Long = 0L
     /** Enabled lazily while Android accessibility services are active so disabled sessions skip delta bookkeeping. */
     var trackAccessibilityChanges: Boolean = false
+    var trackNativeViews: Boolean = false
+    var nativeViewIds: HashSet<Int>? = null
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
     internal val motionIds = HashSet<Int>()
     val gestureNodeIds = HashSet<Int>(8)
     val gestureAncestors = HashSet<Int>(32)
+    internal var overflowState: Any? = null
     val reorderLists = ArrayList<ReorderListMeta>(4)
     val reorderHandles = ArrayList<ReorderHandleMeta>(32)
     val entries = ArrayList<SceneEntry>(8)
@@ -330,6 +333,24 @@ class SceneState {
     var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
     var vectorClearHook: (() -> Unit)? = null
     var vectorRemoveHook: ((Int) -> Unit)? = null
+    var nativeViewTailHook: ((ByteBuffer, Boolean) -> Unit)? = null
+    var nativeViewClearHook: ((Boolean) -> Unit)? = null
+    var nativeViewLayoutSeq: Int = 0
+    var nativeViewTopologySeq: Int = 0
+    private var cachedRootUnderlayZ: Map<Int, Float>? = null
+    private var cachedRootUnderlayZSeq: Int = 0
+
+    internal fun rootUnderlayStackZ(): Map<Int, Float> {
+        if (!EXACT_NATIVE_VIEWS_ENABLED) return emptyMap()
+        val cur = cachedRootUnderlayZ
+        if (cur != null && cachedRootUnderlayZSeq == nativeViewTopologySeq) {
+            return cur
+        }
+        val computed = computeUnderlayStackZ(this, rootOverride = 0)
+        cachedRootUnderlayZ = computed
+        cachedRootUnderlayZSeq = nativeViewTopologySeq
+        return computed
+    }
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
@@ -378,11 +399,18 @@ class SceneState {
         imageNodesByUrl.clear()
         editableIds.clear()
         _liveRegionIds?.clear()
+        if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) {
+            nativeViewIds?.clear()
+            nativeViewLayoutSeq++
+            nativeViewTopologySeq++
+            cachedRootUnderlayZ = null
+        }
         scrollableIds.clear()
         scrollAncestors.clear()
         motionIds.clear()
         gestureNodeIds.clear()
         gestureAncestors.clear()
+        if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowClear(this)
         reorderLists.clear()
         reorderHandles.clear()
         tier2.clear()
@@ -390,6 +418,7 @@ class SceneState {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
+        if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
 
@@ -424,6 +453,14 @@ class SceneState {
         gesturesChanged = whole
         var scrollableTopologyChanged = whole
         var parentsChanged = removedCount != 0
+        var nvLayoutTouched = false
+        var nvTopologyTouched = false
+        if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) {
+            if (whole || removedCount != 0 || !oldRoots.contentEquals(roots)) {
+                nvLayoutTouched = true
+                nvTopologyTouched = true
+            }
+        }
         val trackAx = trackAccessibilityChanges
         val touchedIds = if (trackAx) (_axTouchedIds ?: HashSet<Int>(16).also { _axTouchedIds = it }) else null
         val stateChanged = if (trackAx) (_axStateChanged ?: HashMap<Int, Int>(8).also { _axStateChanged = it }) else null
@@ -455,6 +492,10 @@ class SceneState {
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (trackAx) _liveRegionIds?.remove(id)
+                if (EXACT_NATIVE_VIEWS_ENABLED) {
+                    if (trackNativeViews) nativeViewIds?.remove(id)
+                    sceneOverflowOnRemove(this, id)
+                }
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (motionIds.remove(id)) gesturesChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
@@ -479,8 +520,9 @@ class SceneState {
             val node = nodes[id]
             if (node != null) {
                 if (node.isScrollable) {
-                    if (trackAx && (node.scrollX != 0f || node.scrollY != 0f)) {
-                        axTopologyChanged = true
+                    if (node.scrollX != 0f || node.scrollY != 0f) {
+                        if (trackAx) axTopologyChanged = true
+                        if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
                     }
                     node.scrollX = 0f
                     node.scrollY = 0f
@@ -496,6 +538,9 @@ class SceneState {
         }
         var expectedValuedIds: HashSet<Int>? = null
         var valuedPrev: HashMap<Int, Int>? = null
+        var ovChildTouched: ArrayList<Int>? = null
+        var ovParentTouched: ArrayList<Int>? = null
+        if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowBeginDelta(this)
         var stamp = 0
         if (nodeCount > 1) {
             if (applyStamp == Int.MAX_VALUE) {
@@ -729,6 +774,7 @@ class SceneState {
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS)) != 0 ||
                         opacityChanged ||
                         ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
+                        (EXACT_NATIVE_VIEWS_ENABLED && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
                         oldX != node.x ||
                         oldY != node.y ||
                         oldW != node.width ||
@@ -742,6 +788,64 @@ class SceneState {
                     )
                 ) {
                     axTopologyChanged = true
+                }
+            }
+            if (EXACT_NATIVE_VIEWS_ENABLED) {
+                val ovChildChanged = isNew || oldParent != node.parentId ||
+                    oldX != node.x || oldY != node.y || oldW != node.width || oldH != node.height
+                val scrollOrClipChanged = oldClipEnabled != node.clipEnabled ||
+                    ((oldFlags xor node.flags) and FLAG_SCROLLS) != 0
+                val ovParentChanged = oldW != node.width || oldH != node.height || scrollOrClipChanged || childrenChanged
+                if (ovChildChanged) {
+                    (ovChildTouched ?: ArrayList<Int>(4).also { ovChildTouched = it }).add(id)
+                }
+                if (ovParentChanged) {
+                    (ovParentTouched ?: ArrayList<Int>(4).also { ovParentTouched = it }).add(id)
+                }
+                val parentChanged = oldParent != node.parentId
+                if (parentChanged || scrollOrClipChanged) {
+                    sceneOverflowMarkDirtyOnTopology(this, id, parentChanged, scrollOrClipChanged)
+                }
+            }
+            if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) {
+                val isNative = node.kind == KIND_NATIVE_VIEW
+                if (isNative) nativeViewIds?.add(id) else nativeViewIds?.remove(id)
+                if (!nvTopologyTouched) {
+                    val topoChanged = isNew ||
+                        oldKind != node.kind ||
+                        oldParent != node.parentId ||
+                        childrenChanged ||
+                        ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT)) != 0
+                    if (topoChanged) nvTopologyTouched = true
+                }
+                if (!nvLayoutTouched) {
+                    val radiiChanged = oldRTL != node.radiusTL ||
+                        oldRTR != node.radiusTR ||
+                        oldRBR != node.radiusBR ||
+                        oldRBL != node.radiusBL
+                    val geomOrClip = isNew ||
+                        oldGen != node.generation ||
+                        oldKind != node.kind ||
+                        oldParent != node.parentId ||
+                        oldInert != node.inert ||
+                        oldFlags != node.flags ||
+                        oldOpacity != node.opacity ||
+                        oldX != node.x ||
+                        oldY != node.y ||
+                        oldW != node.width ||
+                        oldH != node.height ||
+                        oldClipEnabled != node.clipEnabled ||
+                        oldClipX != node.clipX ||
+                        oldClipY != node.clipY ||
+                        oldClipW != node.clipW ||
+                        oldClipH != node.clipH ||
+                        (mask and MASK_SCROLL) != 0 ||
+                        childrenChanged ||
+                        oldBg != node.bgColor ||
+                        radiiChanged ||
+                        (((oldTextFlags xor node.textFlags) and 32) != 0) ||
+                        (isNative && (mask and (MASK_PAINT or MASK_META_STR)) != 0)
+                    if (geomOrClip) nvLayoutTouched = true
                 }
             }
             if (mask and MASK_GEOM != 0 && !isNew) layoutMotion.geometry(node, oldGen, oldParent, oldX, oldY, oldW, oldH)
@@ -758,8 +862,9 @@ class SceneState {
                 val prevScrollY = node.scrollY
                 node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
                 node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
-                if (trackAx && (node.scrollX != prevScrollX || node.scrollY != prevScrollY)) {
-                    axTopologyChanged = true
+                if (node.scrollX != prevScrollX || node.scrollY != prevScrollY) {
+                    if (trackAx) axTopologyChanged = true
+                    if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
                 }
             } else if (scrollableIds.remove(id)) {
                 scrollableTopologyChanged = true
@@ -987,7 +1092,8 @@ class SceneState {
         }
         if (gesturesChanged) gesturesVersion++
         if (gesturesChanged || parentsChanged) rebuildGestureAncestors()
-        val oldEntries: ArrayList<SceneEntry>? = if (trackAx && !axTopologyChanged && entries.isNotEmpty()) {
+        val needEntryDiff = (trackAx && !axTopologyChanged) || (EXACT_NATIVE_VIEWS_ENABLED && (trackNativeViews || entries.isNotEmpty()))
+        val oldEntries: ArrayList<SceneEntry>? = if (needEntryDiff && entries.isNotEmpty()) {
             ArrayList(entries)
         } else {
             null
@@ -1039,11 +1145,11 @@ class SceneState {
             }
         }
         entriesChanged = true
-        if (trackAx && !axTopologyChanged) {
-            if (oldEntries == null) {
-                if (entries.isNotEmpty()) axTopologyChanged = true
-            } else if (oldEntries != entries) {
-                axTopologyChanged = true
+        if (needEntryDiff) {
+            val entriesDiff = if (oldEntries == null) entries.isNotEmpty() else oldEntries != entries
+            if (entriesDiff) {
+                if (trackAx) axTopologyChanged = true
+                if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
             }
         }
         var decodedValuedCount = 0
@@ -1087,11 +1193,36 @@ class SceneState {
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
         vectorTailHook?.invoke(buf) { nid -> markEnclosingRowDirty(nid) }
-        if (transforms.applyTail(buf, this)) rebuildGestureAncestors()
+        val prevTransformVer = if (EXACT_NATIVE_VIEWS_ENABLED && (trackNativeViews || trackAx)) transforms.version else 0
+        if (transforms.applyTail(buf, this)) {
+            rebuildGestureAncestors()
+        }
+        if (EXACT_NATIVE_VIEWS_ENABLED && transforms.version != prevTransformVer) {
+            if (trackNativeViews) nvLayoutTouched = true
+            if (trackAx) axTopologyChanged = true
+        }
         dialogTailHook?.invoke(buf)
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            nativeViewTailHook?.invoke(buf, whole)
+            if (trackNativeViews) {
+                if (nvTopologyTouched) {
+                    nativeViewTopologySeq++
+                    cachedRootUnderlayZ = null
+                }
+                if (nvLayoutTouched || nvTopologyTouched || gesturesChanged) {
+                    nativeViewLayoutSeq++
+                }
+            }
+        }
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            sceneOverflowFinishDelta(this, ovChildTouched, ovParentTouched, oldEntries)
+        }
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
     }
+
+    internal fun isOverflowAncestor(id: Int): Boolean =
+        if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowIsAncestor(this, id) else false
 
     private fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
         var parent = nodes[id]?.parentId ?: 0
@@ -1307,172 +1438,6 @@ class SceneState {
             if (pid == cur || depth >= maxSteps) return true
             cur = pid
             depth++
-        }
-        return false
-    }
-
-    /**
-     * Whether a later opaque sibling of `id` or of one of its ancestors (or an opaque node
-     * within four levels of one) covers the rectangle `[l, t, r, b]` in view dp: a pushed
-     * route or a modal drawn over it. Split columns of one outlet never cover each other.
-     * Native fields and the accessibility tree share this rule.
-     */
-    fun coveredByLaterSibling(
-        id: Int,
-        l: Float,
-        t: Float,
-        r: Float,
-        b: Float,
-        transformFor: (Int) -> GestureController.TransformState? = { null },
-        viewHeightDp: Float = 0f,
-        rootOverride: Int = 0,
-        // Inert content still paints over a video, but cannot take accessibility focus.
-        forAccessibility: Boolean = false,
-    ): Boolean {
-        val chain = IntArray(MAX_SCENE_DEPTH)
-        var depth = 0
-        var at = id
-        while (at != 0 && depth < MAX_SCENE_DEPTH) {
-            chain[depth++] = at
-            if (rootOverride != 0 && at == rootOverride) break
-            at = nodes[at]?.parentId ?: return false
-        }
-        val matrices = arrayOfNulls<Matrix>(5)
-        val parentMatrix = Matrix()
-        var parentAlpha = 1f
-        val hasActiveModal = hasActiveModalEntry()
-        val topIdx = depth - 1
-        if (rootOverride != 0) {
-            val rootNode = nodes[rootOverride] ?: return false
-            if (chain[topIdx] != rootOverride) return false
-            val rootColX = columnOf(rootOverride)?.colX ?: 0f
-            parentMatrix.preTranslate(-rootNode.shownX - rootColX - transforms.dx(rootNode), -rootNode.shownY - transforms.dy(rootNode))
-        }
-        for (i in topIdx downTo 0) {
-            val childId = chain[i]
-            val siblings = if (i == topIdx) {
-                if (rootOverride != 0) intArrayOf(rootOverride) else roots
-            } else {
-                nodes[chain[i + 1]]?.children ?: return false
-            }
-            val myEntry = entryByNode[childId]
-            var seen = false
-            for (sib in siblings) {
-                if (sib == childId) {
-                    seen = true
-                    continue
-                }
-                if (!seen) continue
-                val sibEntry = entryByNode[sib]
-                if (myEntry != null && sibEntry != null &&
-                    myEntry.modalGroup == 0 && sibEntry.modalGroup == 0 &&
-                    myEntry.outlet != 0 && myEntry.outlet == sibEntry.outlet &&
-                    myEntry.column != sibEntry.column
-                ) {
-                    continue
-                }
-                if (subtreeCovers(sib, matrices, parentMatrix, parentAlpha, l, t, r, b, 0, 0, transformFor, viewHeightDp, hasActiveModal, forAccessibility)) return true
-            }
-            val cur = nodes[childId] ?: return false
-            val gt = transformFor(childId)
-            val curH = gt.heightOr(cur.shownHeight)
-            parentAlpha *= cur.opacity * (gt?.opacity ?: 1f)
-            if (parentAlpha <= 0f) return false
-            parentMatrix.preTranslate(cur.shownX + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f), cur.shownY + transforms.dy(cur) + (gt?.ty ?: 0f))
-            if (gt != null) {
-                if (gt.rotateDeg != 0f) parentMatrix.preRotate(gt.rotateDeg, cur.shownWidth * 0.5f, curH * 0.5f)
-                if (gt.scale != 1f) parentMatrix.preScale(gt.scale, gt.scale, cur.shownWidth * 0.5f, curH * 0.5f)
-            }
-            if (cur.isScrollable && (cur.scrollX != 0f || cur.scrollY != 0f)) {
-                parentMatrix.preTranslate(-cur.scrollX, -cur.scrollY)
-            }
-        }
-        return false
-    }
-
-    private fun rectInsideLocalBox(
-        matrix: Matrix,
-        minX: Float,
-        minY: Float,
-        maxX: Float,
-        maxY: Float,
-        l: Float,
-        t: Float,
-        r: Float,
-        b: Float,
-        tol: Float,
-    ): Boolean {
-        val inv = Matrix()
-        if (!matrix.invert(inv)) return false
-        val pts = floatArrayOf(l, t, r, t, l, b, r, b)
-        inv.mapPoints(pts)
-        for (idx in 0 until 8 step 2) {
-            val lx = pts[idx]
-            val ly = pts[idx + 1]
-            if (lx < minX - tol || ly < minY - tol || lx > maxX + tol || ly > maxY + tol) return false
-        }
-        return true
-    }
-
-    private fun subtreeCovers(
-        id: Int,
-        matrices: Array<Matrix?>,
-        parentMatrix: Matrix,
-        parentAlpha: Float,
-        l: Float,
-        t: Float,
-        r: Float,
-        b: Float,
-        depth: Int,
-        nonInertDepth: Int,
-        transformFor: (Int) -> GestureController.TransformState?,
-        viewHeightDp: Float,
-        hasActiveModal: Boolean,
-        forAccessibility: Boolean,
-    ): Boolean {
-        val n = nodes[id] ?: return false
-        val skipInert = forAccessibility && n.inert
-        if (skipInert && !hasActiveModal) return false
-        val solid = !skipInert && (n.bgColor ushr 24 >= OPAQUE_ALPHA_THRESHOLD)
-        val canDescend = depth < nodes.size && (skipInert || nonInertDepth < matrices.lastIndex)
-        if (!solid && (n.children.isEmpty() || !canDescend)) return false
-        val gt = transformFor(id)
-        val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
-        val effH = gt.heightOr(n.shownHeight)
-        if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.shownWidth <= 0f || effH <= 0f) return false
-        val column = columnOf(id)
-        val nodeMatrix = if (depth < matrices.size) {
-            matrices[depth]?.apply { set(parentMatrix) }
-                ?: Matrix(parentMatrix).also { matrices[depth] = it }
-        } else {
-            Matrix(parentMatrix)
-        }
-        nodeMatrix.preTranslate(n.shownX + (column?.colX ?: 0f) + transforms.dx(n) + (gt?.tx ?: 0f), n.shownY + transforms.dy(n) + (gt?.ty ?: 0f))
-        if (gt != null) {
-            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.shownWidth * 0.5f, effH * 0.5f)
-            if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, n.shownWidth * 0.5f, effH * 0.5f)
-        }
-        if (column != null &&
-            !rectInsideLocalBox(nodeMatrix, 0f, 0f, column.colW, maxOf(effH, viewHeightDp), l, t, r, b, 0f)
-        ) {
-            return false
-        }
-        if (solid && effAlpha >= OPAQUE_OPACITY_THRESHOLD && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.shownWidth, effH, l, t, r, b, 1f)) return true
-        if (!canDescend) return false
-        if (n.isScrollable && !rectInsideLocalBox(nodeMatrix, 0f, 0f, n.shownWidth, effH, l, t, r, b, 0f)) {
-            return false
-        }
-        if (!n.isScrollable && n.clipEnabled &&
-            !rectInsideLocalBox(nodeMatrix, n.clipX, n.clipY, n.clipX + n.clipW, n.clipY + n.clipH, l, t, r, b, 0f)
-        ) {
-            return false
-        }
-        if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
-            nodeMatrix.preTranslate(-n.scrollX, -n.scrollY)
-        }
-        val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
-        for (c in n.children) {
-            if (subtreeCovers(c, matrices, nodeMatrix, effAlpha, l, t, r, b, depth + 1, nextNonInertDepth, transformFor, viewHeightDp, hasActiveModal, forAccessibility)) return true
         }
         return false
     }

@@ -64,6 +64,32 @@ impl Loader<'_, '_> {
         self.load_packages(names)
     }
 
+    /// LLP 1172.014 E7. Resolve these roots before name allocation so
+    /// multiple packages can expose the same operation in an update.
+    pub(super) fn link_locals(
+        &mut self,
+        manifest: &crate::Manifest,
+    ) -> Result<(), Vec<crate::CompileError>> {
+        self.sources
+            .linked_locals
+            .extend(manifest.linked_locals().map(str::to_owned));
+        let roots = self
+            .sources
+            .linked_locals
+            .iter()
+            .map(|id| {
+                (
+                    (self.app_root.to_owned(), id.clone()),
+                    ImportedNames {
+                        all: true,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+        self.load_packages(roots)
+    }
+
     pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self.sources.manifest.is_none() {
             if self
@@ -71,6 +97,11 @@ impl Loader<'_, '_> {
                 .file_name()
                 .is_some_and(|name| name == "app.contract")
             {
+                if let Ok((manifest, _)) =
+                    crate::Manifest::read_with_source_in(self.app_root, self.cx.policy.as_mut())
+                {
+                    self.link_locals(&manifest)?;
+                }
                 if let Some(module) = ts_file(&self.app_root.join("app")) {
                     self.load_data_packages(&module)?;
                 }
@@ -121,8 +152,21 @@ impl Loader<'_, '_> {
             selected.insert(name.to_owned(), resolved);
             Some(declaration)
         });
-        self.sources.views =
-            views.map_err(|e| vec![super::name_error(e.id, e.message, Span::default())])?;
+        for (tag, view) in
+            views.map_err(|e| vec![super::name_error(e.id, e.message, Span::default())])?
+        {
+            if let Some(prior) = self.sources.views.get(&tag) {
+                return Err(vec![super::name_error(
+                    "bake-view-twice",
+                    format!(
+                        "`{tag}` is declared by {} and {}",
+                        prior.package, view.package
+                    ),
+                    Span::default(),
+                )]);
+            }
+            self.sources.views.insert(tag, view);
+        }
         let packages: BTreeSet<_> = self
             .sources
             .views
@@ -174,10 +218,13 @@ impl Loader<'_, '_> {
                 self.declaration_files.boundary.is_some(),
             ) {
                 Ok(resolved) => resolved,
-                Err((
-                    id @ ("contract-use-standard-unavailable" | "contract-use-package-outside"),
-                    message,
-                )) => {
+                Err((id, message))
+                    if name.starts_with("local/")
+                        || matches!(
+                            id,
+                            "contract-use-standard-unavailable" | "contract-use-package-outside"
+                        ) =>
+                {
                     self.kept(
                         depth,
                         Err(vec![super::name_error(id, message, Span::at(1, 0, 0, 0))]),
@@ -246,7 +293,9 @@ impl Loader<'_, '_> {
             }
             _ => return Ok(()),
         }
-        let described = if imported.is_some() {
+        let described = if self.sources.linked_locals.contains(name) {
+            format!("`{name}`, which app.json links ahead of use")
+        } else if imported.is_some() {
             format!("`{name}`, which the app's data code imports")
         } else {
             format!("`{name}`, which serves a view the app places")
@@ -268,9 +317,37 @@ impl Loader<'_, '_> {
                 std::iter::once(name.clone()).chain(members.into_iter().flatten())
             })
             .collect();
+        if name.starts_with("local/") {
+            let file = &self.units[unit].file;
+            if let Some(missing) = imported
+                .into_iter()
+                .flat_map(|bindings| &bindings.types)
+                .find(|n| !file.shapes.iter().any(|s| s.name == **n))
+            {
+                return Err(vec![super::name_error(
+                    "contract-use-unknown",
+                    format!("{described}, exports no type named `{missing}`"),
+                    span,
+                )]);
+            }
+            let modules = &file.modules;
+            if let Some(missing) = names
+                .iter()
+                .find(|n| !modules.iter().any(|m| m.declared == **n))
+            {
+                return Err(vec![super::name_error(
+                    "contract-use-unknown",
+                    format!("{described}, exports no value named `{missing}`"),
+                    span,
+                )]);
+            }
+        }
         let all = imported.is_some_and(|bindings| bindings.all);
+        let linked = self.sources.linked_locals.contains(name);
         for module in &mut self.units[unit].file.modules {
-            module.imported |= all || names.contains(&module.declared);
+            if linked || !name.starts_with("local/") || !module.declared.contains('.') {
+                module.imported |= all || names.contains(&module.declared);
+            }
             module.view_only |= view_only;
         }
         Ok(())
@@ -278,7 +355,8 @@ impl Loader<'_, '_> {
 }
 
 /// The package names TypeScript reached from `app.ts` through relative
-/// imports, by importing directory and name: a bare specifier (`@scope/name/subpath` or `name`), never `exact:` or `node:`, and not a type-only import's.
+/// imports, by importing directory and name. App-owned type imports load
+/// the schema so their declarations can be checked without a provider.
 #[cfg(feature = "ts-imports")]
 fn imported(
     module: &Path,
@@ -303,6 +381,7 @@ fn imported(
                 let package = names.entry((dir.to_path_buf(), spec)).or_default();
                 package.all |= bindings.all;
                 package.names.extend(bindings.names);
+                package.types.extend(bindings.types);
             }
         }
     }
@@ -368,6 +447,7 @@ fn ts_file(base: &Path) -> Option<PathBuf> {
 struct ImportedNames {
     all: bool,
     names: BTreeSet<String>,
+    types: BTreeSet<String>,
 }
 
 #[cfg(feature = "ts-imports")]
@@ -406,51 +486,68 @@ impl<'a> Visit<'a> for Imports {
     }
 
     fn visit_import_declaration(&mut self, node: &ImportDeclaration<'a>) {
-        if node.import_kind.is_type() {
+        let source = literal_string(&node.source);
+        let local = source.starts_with("local/");
+        let type_only = node.import_kind.is_type();
+        if type_only && !local {
             return;
         }
         let mut bindings = ImportedNames::default();
         for specifier in node.specifiers.iter().flatten() {
-            match specifier {
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => bindings.all = true,
+            let (name, ty) = match specifier {
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {
+                    bindings.all = !type_only;
+                    continue;
+                }
                 ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => {
-                    bindings.names.insert("default".into());
+                    ("default".into(), type_only)
                 }
-                ImportDeclarationSpecifier::ImportSpecifier(row) if !row.import_kind.is_type() => {
-                    bindings.names.insert(row.imported.name().to_string());
-                }
-                ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+                ImportDeclarationSpecifier::ImportSpecifier(row) => (
+                    row.imported.name().to_string(),
+                    type_only || row.import_kind.is_type(),
+                ),
+            };
+            if ty {
+                bindings.types.insert(name);
+            } else {
+                bindings.names.insert(name);
             }
         }
-        if bindings.all
+        if local
+            || bindings.all
             || !bindings.names.is_empty()
             || node.specifiers.as_ref().is_none_or(|rows| rows.is_empty())
         {
-            self.0.push((literal_string(&node.source), bindings));
+            self.0.push((source, bindings));
         }
     }
 
     fn visit_export_from_declaration(&mut self, node: &ExportFromDeclaration<'a>) {
-        if node.export_kind.is_type() {
+        let source = literal_string(&node.source);
+        let local = source.starts_with("local/");
+        if node.export_kind.is_type() && !local {
             return;
         }
-        let names: BTreeSet<_> = node
-            .specifiers
-            .iter()
-            .filter(|row| !row.export_kind.is_type())
-            .map(|row| row.local.name().to_string())
-            .collect();
-        if !names.is_empty() || node.specifiers.is_empty() {
-            self.0.push((
-                literal_string(&node.source),
-                ImportedNames { all: false, names },
-            ));
+        let mut bindings = ImportedNames::default();
+        for row in &node.specifiers {
+            let name = row.local.name().to_string();
+            if node.export_kind.is_type() || row.export_kind.is_type() {
+                bindings.types.insert(name);
+            } else {
+                bindings.names.insert(name);
+            }
+        }
+        if local || !bindings.names.is_empty() || node.specifiers.is_empty() {
+            self.0.push((source, bindings));
         }
     }
 
     fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
+        let source = literal_string(&node.source);
         if !node.export_kind.is_type() {
-            self.namespace(literal_string(&node.source));
+            self.namespace(source);
+        } else if source.starts_with("local/") {
+            self.0.push((source, ImportedNames::default()));
         }
     }
 }

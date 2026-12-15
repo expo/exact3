@@ -73,6 +73,16 @@ fn read_manifest(
 }
 
 impl Manifest {
+    /// App-owned packages linked ahead of use in the primary executable.
+    pub(crate) fn linked_locals(&self) -> impl Iterator<Item = &str> {
+        self.json["link"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|id| id.starts_with("local/"))
+    }
+
     pub(crate) fn event_streams(
         &self,
         root: Option<&contract_syntax::Component>,

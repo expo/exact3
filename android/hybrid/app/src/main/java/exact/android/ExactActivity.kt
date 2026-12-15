@@ -86,6 +86,8 @@ class ExactActivity : Activity() {
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
+    private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
+    private var nativeViewHost: NativeViewHostSlot? = null
     private lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
@@ -150,6 +152,7 @@ class ExactActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         bootStartMs = SystemClock.uptimeMillis()
 
         darkMode = isNightMode(resources.configuration)
@@ -319,6 +322,7 @@ class ExactActivity : Activity() {
                 syncNativeFields()
                 syncSceneImages()
                 if (::videoHost.isInitialized) videoHost.sync()
+                if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
             },
         )
         scene.layoutMotion.onFrame {
@@ -372,11 +376,30 @@ class ExactActivity : Activity() {
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
         scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
         scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            nativeViewHost = createNativeViewHostSlot(
+                context = this,
+                packageName = packageName,
+                rootLayout = rootLayout,
+                scene = scene,
+                canvasView = canvasView,
+                onNativeEvent = { rev, node, gen, wireKind, payload ->
+                    dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
+                },
+                onHardResetSheets = { if (::dialogHost.isInitialized) dialogHost.resetNativeViews() },
+            )
+            nativeViewHost?.observeNativeUpdates(
+                retry = { targets -> owner.post { localCalls?.refreshTargets(targets) } },
+                measure = { report -> owner.post { if (report(sessionHandle)) drainOwner() } },
+            )
+        }
         dialogHost = ExactDialogHost(
             activity = this,
             scene = scene,
             measurer = measurer,
-            images = images, vectors = vectors, themeState = themeState,
+            images = images,
+            vectors = vectors,
+            themeState = themeState,
             owner = owner,
             handleProvider = { sessionHandle },
             nowMsProvider = ::nowMs,
@@ -385,6 +408,13 @@ class ExactActivity : Activity() {
             onScrollReport = ::dispatchScrollReportOnOwner,
             onGestureCommit = ::dispatchGestureCommitOnOwner,
             onCreateSheetFieldHost = ::createFieldHost,
+            onCreateSheetNativeViewHost = if (EXACT_NATIVE_VIEWS_ENABLED) {
+                nativeViewHost?.let { host ->
+                    { card, cv -> host.createSheetNativeViewHostSlot(card, cv) }
+                }
+            } else {
+                null
+            },
             onSheetLocalScroll = { syncSceneImages() },
             onCaptureHostFieldFocus = { if (::fieldHost.isInitialized) fieldHost.focusedField() else null },
             onCaptureHostAxFocus = { canvasView.focusedAccessibilityTarget() },
@@ -413,6 +443,12 @@ class ExactActivity : Activity() {
         if (videoHost.enabled) {
             canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
             canvasView.videoPreLayerPunch = videoHost::punchVideoDescendants
+            if (EXACT_NATIVE_VIEWS_ENABLED) {
+                canvasView.videoVisibleCheck = videoHost::isVideoVisible
+                canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
+                canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
+                canvasView.setVideoTransformListener { videoHost.sync() }
+            }
         }
         setContentView(rootLayout)
         canvasView.requestFocus()
@@ -640,6 +676,16 @@ class ExactActivity : Activity() {
         super.onStop()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (EXACT_LOCAL_CALLS && localCalls?.activityResult(requestCode, resultCode, data) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (EXACT_LOCAL_CALLS && localCalls?.permissionResult(requestCode, permissions, grantResults) == true) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun onPause() {
         activityPaused = true
         activityResumed = false
@@ -652,6 +698,8 @@ class ExactActivity : Activity() {
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
         if (::dialogHost.isInitialized) dialogHost.onPausePredictiveBack()
         if (::videoHost.isInitialized) videoHost.onPause()
+        if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
+        if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
         worldHost.onPause()
         super.onPause()
     }
@@ -668,6 +716,8 @@ class ExactActivity : Activity() {
             canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
         }
         if (::videoHost.isInitialized) videoHost.onResume()
+        if (EXACT_LOCAL_CALLS) localCalls?.resumeCalls()
+        if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onResumeNativeViewHost()
         worldHost.onResume()
         deadlineWake.onResume()
         syncDynamicPalette()
@@ -711,6 +761,7 @@ class ExactActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        if (EXACT_LOCAL_CALLS) localCalls?.saveRequests(outState)
         outState.putBoolean("exact_primary", isPrimaryWindow)
         outState.putBoolean("exact_rooted", isRootedWindow)
         val h = sessionHandle
@@ -1094,6 +1145,7 @@ class ExactActivity : Activity() {
                 }
             }
         }
+        if (EXACT_LOCAL_CALLS) localCalls?.drainCalls(h, owner, { sessionHandle }, ::nowMs, Native.inFlightSeq(h) != 0L) { drainOwner() }
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             httpCoordinator.tracker.noteInitialHttp()
@@ -1144,14 +1196,19 @@ class ExactActivity : Activity() {
                 if (activityDestroyed) return@postOwnerResult
                 canvasView.syncAccessibilityTrackingBeforeDelta()
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
-                val applied = try {
+                val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null
+                var applied = try {
                     scene.applyDelta(delta)
                     true
                 } catch (e: Throwable) {
                     android.util.Log.e("Exact", "scene applyDelta failed seq=$flightSeq rev=$rev gen=$gen whole=$whole", e)
                     if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
                     if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
-                    scene.resetOnDecodeFailure()
+                    if (EXACT_NATIVE_VIEWS_ENABLED && nvHost != null) {
+                        nvHost.runNativeViewDecodeFailureReset { scene.resetOnDecodeFailure() }
+                    } else {
+                        scene.resetOnDecodeFailure()
+                    }
                     syncBackCallback()
                     if (whole || consecutiveDecodeFailures >= 1) {
                         throw e
@@ -1159,19 +1216,33 @@ class ExactActivity : Activity() {
                     consecutiveDecodeFailures++
                     false
                 }
+                if (applied && nvHost != null) {
+                    val err = nvHost.publishNativeViewScene(
+                        rev = rev,
+                        whole = whole,
+                        onCanvasUpdated = { canvasView.syncGesturesFromScene() },
+                        onSyncDialogs = { if (::dialogHost.isInitialized) dialogHost.sync(darkMode) },
+                    )
+                    if (err != null) {
+                        if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
+                        if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
+                        syncBackCallback()
+                        if (whole || consecutiveDecodeFailures >= 1) throw err
+                        consecutiveDecodeFailures++
+                        applied = false
+                    }
+                }
                 if (applied) {
                     consecutiveDecodeFailures = 0
                     syncSceneImages()
                     if (::videoHost.isInitialized) {
                         videoHost.sync()
                     }
-                    // Sync gesture transforms before dialog sync so dismissing the last dialog
-                    // reactivates canvas accessibility against current gesture/reorder visibility.
-                    canvasView.syncGesturesFromScene()
-                    // Synchronize dialogs before main fields so `dialogHost.hasOpenDialog()`
-                    // reflects the current delta before field accessibility events gate on it.
-                    if (::dialogHost.isInitialized) {
-                        dialogHost.sync(darkMode)
+                    if (nvHost == null) {
+                        // Preserve exact plain-app publication order (images -> video -> gestures
+                        // -> dialogs -> fields) when native views are compiled out.
+                        canvasView.syncGesturesFromScene()
+                        if (::dialogHost.isInitialized) dialogHost.sync(darkMode)
                     }
                     if (scene.editableChanged || scene.editableIds.isNotEmpty()) {
                         syncNativeFields()
@@ -1201,20 +1272,26 @@ class ExactActivity : Activity() {
                             }
                         }
                     }
+                    val targets = if (EXACT_LOCAL_CALLS && EXACT_NATIVE_VIEWS_ENABLED) {
+                        nativeViewHost?.captureCommandTargets()
+                    } else null
                     owner.post {
                         val cur = sessionHandle
                         if (cur != 0L) {
                             val ok = Native.acknowledgeDelta(cur, flightSeq, rev, gen)
                             check(ok) { "failed to acknowledge live flight $flightSeq rev=$rev gen=$gen" }
+                            if (EXACT_LOCAL_CALLS) localCalls?.publishTargets(targets)
                             drainOwner(settledFlightSeq = flightSeq)
                         }
                     }
+                    if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.flushPendingNativeViewEvents()
                 } else {
                     owner.post {
                         val cur = sessionHandle
                         if (cur != 0L) {
                             val ok = Native.refuseDelta(cur, flightSeq, rev, gen)
                             check(ok) { "failed to refuse live flight $flightSeq rev=$rev gen=$gen" }
+                            if (EXACT_LOCAL_CALLS) localCalls?.publishTargets(null)
                             drainOwner(settledFlightSeq = flightSeq)
                         }
                     }
@@ -1319,7 +1396,12 @@ class ExactActivity : Activity() {
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
-        if (::videoHost.isInitialized) videoHost.onDestroy()
+        if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
+        if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
+        if (::videoHost.isInitialized) {
+            if (EXACT_NATIVE_VIEWS_ENABLED) canvasView.setVideoTransformListener(null)
+            videoHost.onDestroy()
+        }
         worldHost.onDestroy()
         foldBridge?.stop()
         foldBridge = null
@@ -1353,12 +1435,6 @@ class ExactActivity : Activity() {
         super.onDestroy()
     }
 
-    internal data class LaunchSpec(
-        val isPrimary: Boolean,
-        val isRooted: Boolean,
-        val initialUrl: String,
-    )
-
     internal companion object {
         const val EXTRA_EXACT_URL = "exact_url"
         const val EXTRA_EXACT_ROOTED = "exact_rooted"
@@ -1369,67 +1445,6 @@ class ExactActivity : Activity() {
             get() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
 
         fun unionInsetPx(systemPx: Int, cutoutPx: Int): Int = maxOf(systemPx, cutoutPx)
-
-        /**
-         * Validate launch Intent extras on an exported Activity (`LLP 1241`).
-         *
-         * Internal multi-window extras (`exact_url`, `exact_rooted`) are honored ONLY when the
-         * Intent carries a single-use random token minted by this process's [ExactAppHost].
-         * External callers cannot spoof rooted mode or arbitrary internal extras; they may only
-         * supply a sanctioned `ACTION_VIEW` deep-link URI whose path/query is normalized for the
-         * app's route table.
-         */
-        fun resolveLaunchIntent(
-            intent: Intent?,
-            savedInstanceState: Bundle?,
-            appHost: ExactAppHost?,
-        ): LaunchSpec {
-            val savedPrimary = savedInstanceState != null && savedInstanceState.containsKey("exact_primary")
-            val savedRooted = savedInstanceState != null && savedInstanceState.containsKey("exact_rooted")
-            val trustedInternal = intent != null &&
-                appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true
-            val rooted = when {
-                savedRooted -> savedInstanceState.getBoolean("exact_rooted")
-                trustedInternal -> intent.getBooleanExtra(EXTRA_EXACT_ROOTED, false)
-                else -> false
-            }
-            val primary = when {
-                savedPrimary -> savedInstanceState.getBoolean("exact_primary")
-                else -> !rooted
-            }
-            val url = when {
-                trustedInternal -> sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL)) ?: "/"
-                else -> extractActionViewRouteUrl(intent) ?: "/"
-            }
-            return LaunchSpec(isPrimary = primary, isRooted = rooted, initialUrl = url)
-        }
-
-        /**
-         * Validate `onNewIntent` delivery: accept `exact_url` only with a valid internal launch
-         * token, or fall back to an external `ACTION_VIEW` deep-link URI.
-         */
-        fun resolveNewIntentUrl(intent: Intent?, appHost: ExactAppHost?): String? {
-            if (intent == null) return null
-            if (appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true) {
-                return sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL))
-            }
-            return extractActionViewRouteUrl(intent)
-        }
-
-        private fun sanitizeInternalUrl(raw: String?): String? {
-            if (raw.isNullOrEmpty()) return null
-            return if (raw.startsWith('/')) raw else null
-        }
-
-        private fun extractActionViewRouteUrl(intent: Intent?): String? {
-            if (intent == null || intent.action != Intent.ACTION_VIEW) return null
-            val uri = intent.data ?: return null
-            val scheme = uri.scheme?.lowercase() ?: return null
-            if (scheme != "https" && scheme != "http") return null
-            val path = uri.encodedPath?.takeIf { it.startsWith('/') } ?: "/"
-            val query = uri.encodedQuery
-            return if (query.isNullOrEmpty()) path else "$path?$query"
-        }
 
         fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
 

@@ -112,7 +112,12 @@ Without one of the two, a reviewer refuses the change.
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
-## Recorded beta waivers (2026-12-04, amended 2026-12-13)
+## Recorded beta waivers (2026-12-04, amended 2026-12-14)
+
+- **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
+  Shop item lookup may use app-local packages on web, iOS and Android.
+  Qualify macOS independently. Keep the thirteen standard packages locked
+  and require separate service and view evidence on each app host.
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.

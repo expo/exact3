@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+mod subscriptions;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -743,6 +745,12 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// A read-only check for hosts cancelling work as its owning screen retires.
+    /// Delivery checks the capability again before applying a reply.
+    pub fn accepts_reply(&self, cap: &Capability) -> bool {
+        self.check_reply_admitted_data(cap).is_ok()
+    }
+
     fn check_reply_admitted_data(&self, cap: &Capability) -> Result<(), Verdict> {
         if cap.info.session != self.view.scene.session() {
             return Err(Verdict::WrongSession);
@@ -1004,24 +1012,12 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> (Verdict, Vec<Write>) {
         let mut writes = Vec::new();
         let empty = |verdict| (verdict, Vec::new());
-        if cap.info.session != self.view.scene.session() {
-            return empty(Verdict::WrongSession);
-        }
-        let (Some(session), Some(epoch)) = (&mut self.session, &self.reply_epoch) else {
-            return empty(Verdict::StaleGeneration);
-        };
-        let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
-            let verdict = match session.work_state(cap.record) {
-                TicketState::Live => Verdict::Queued,
-                TicketState::Consumed => Verdict::Consumed,
-                TicketState::Cancelled => Verdict::Cancelled,
-                TicketState::Unknown => return None,
-            };
-            Some((ticket, verdict))
-        });
-        if verdict != Verdict::Queued {
+        if let Err(verdict) = self.check_reply_admitted_data(cap) {
             return empty(verdict);
         }
+        let Some(session) = self.session.as_mut() else {
+            return empty(Verdict::StaleGeneration);
+        };
         let http = session.is_http(cap.record);
         #[cfg(not(exact_core_no_std))]
         if !http {

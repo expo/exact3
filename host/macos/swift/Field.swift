@@ -953,6 +953,7 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     if postAppFieldSubmit(session, target, snapshot) {
+      activateNativeModules(self)
       take()
     }
   }

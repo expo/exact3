@@ -1,0 +1,4 @@
+module:
+  present openPicker() -> string
+  async read(label: string) -> string
+  stream samples: string lossless(2)

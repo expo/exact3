@@ -162,11 +162,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     let stub_android_classes = stage.0.join("stub-android-classes");
     let full_classes = stage.0.join("full-classes");
     let stub_classes = stage.0.join("stub-classes");
+    let stub_video_classes = stage.0.join("stub-video-classes");
     for d in [
         &shell_classes,
         &stub_android_classes,
         &full_classes,
         &stub_classes,
+        &stub_video_classes,
     ] {
         fs::create_dir_all(d).unwrap();
     }
@@ -210,9 +212,11 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         Some("Stub.kt"),
         &mut full_kt,
     );
+    full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     let full_cp = format!("{}:{}", android_jar.display(), shell_classes.display());
     run_checked(
         Command::new(&kotlinc)
@@ -253,6 +257,205 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         "kotlinc core stub variant",
     );
 
+    // Compile behavioral plain-app tests against `stub_classes` (`EXACT_NATIVE_VIEWS_ENABLED = false`),
+    // then delete the inline-only stub facade class (mirroring `build.sh`) BEFORE executing on `java`
+    // to prove zero runtime references to `ExactNativeViewHostStubKt` (no `NoClassDefFoundError` on D8)
+    // alongside plain-app occlusion/hit-test/video parity.
+    let plain_test_src = stage.0.join("PlainStubParityTest.kt");
+    fs::write(
+        &plain_test_src,
+        r#"package exact.android
+
+import android.view.View
+
+object PlainStubParityTest {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
+        val s = SceneState()
+        val p = SceneNode(1).apply {
+            kind = KIND_BOX
+            width = 200f
+            height = 200f
+            opacity = 0.5f
+            children = intArrayOf(2, 3)
+        }
+        val vid = SceneNode(2).apply {
+            parentId = 1
+            kind = KIND_VIDEO
+            width = 100f
+            height = 100f
+        }
+        val roundedCover = SceneNode(3).apply {
+            parentId = 1
+            kind = KIND_BOX
+            width = 100f
+            height = 100f
+            bgColor = 0xFFFF0000.toInt()
+            radiusTL = 24f
+            radiusTR = 24f
+            radiusBR = 24f
+            radiusBL = 24f
+        }
+        s.nodes[1] = p
+        s.nodes[2] = vid
+        s.nodes[3] = roundedCover
+        s.roots = intArrayOf(1)
+        // Plain video app keeps accumulated parentAlpha occlusion so rounded cover inside a 0.5 group never retires visible video.
+        check(!s.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED)) {
+            "plain stub build must not retire video under rounded cover inside translucent group"
+        }
+        check(!s.isOverflowAncestor(1)) { "plain stub build disables overflow ancestry" }
+        val btn = SceneNode(4).apply {
+            parentId = 1
+            kind = KIND_BUTTON
+            x = 120f
+            y = 10f
+            width = 60f
+            height = 40f
+            flags = FLAG_PRESSABLE
+            label = "Tap"
+        }
+        s.nodes[4] = btn
+        p.children = intArrayOf(2, 3, 4)
+        check(hitTestScene(s, 0, { null }, 150f, 30f).pressableId == 4) { "plain stub hitTest hits button" }
+        check(CanvasAccessibility.hitVirtualAt(s, 150f, 30f, 200f, 200f) == 4) { "plain stub TalkBack hitVirtualAt hits button" }
+        check(CanvasAccessibility.hitVirtualAt(s, 50f, 50f, 200f, 200f) == View.NO_ID) { "plain stub TalkBack hitVirtualAt returns NO_ID on non-exposable box" }
+        // Plain stub build preserves baseline zero-size occlusion stop and baseline opaque-child check.
+        val sZero = SceneState()
+        sZero.nodes[1] = SceneNode(1).apply {
+            kind = KIND_BOX
+            width = 200f
+            height = 200f
+            children = intArrayOf(2, 3)
+        }
+        sZero.nodes[2] = SceneNode(2).apply {
+            parentId = 1
+            kind = KIND_BOX
+            width = 80f
+            height = 80f
+        }
+        sZero.nodes[3] = SceneNode(3).apply {
+            parentId = 1
+            kind = KIND_BOX
+            width = 0f
+            height = 0f
+            children = intArrayOf(4)
+        }
+        sZero.nodes[4] = SceneNode(4).apply {
+            parentId = 3
+            kind = KIND_BOX
+            width = 80f
+            height = 80f
+            bgColor = 0xFF000000.toInt()
+        }
+        sZero.roots = intArrayOf(1)
+        check(!sZero.coveredByLaterSibling(2, 0f, 0f, 80f, 80f)) {
+            "plain stub build keeps baseline zero-size occlusion early exit"
+        }
+        val parentBox = SceneNode(10).apply {
+            kind = KIND_BOX
+            width = 100f
+            height = 100f
+            children = intArrayOf(11)
+        }
+        val opaqueChild = SceneNode(11).apply {
+            parentId = 10
+            kind = KIND_BOX
+            width = 100f
+            height = 100f
+            bgColor = 0xFF000000.toInt()
+        }
+        val sOcc = SceneState().apply {
+            nodes[10] = parentBox
+            nodes[11] = opaqueChild
+            roots = intArrayOf(10)
+        }
+        val movedGt = GestureController.TransformState().apply { tx = 40f }
+        check(isNodeOccludedByOpaqueChild(sOcc, parentBox, false, 0, false) { if (it == 11) movedGt else null }) {
+            "plain stub build keeps baseline opaque-child check"
+        }
+        println("PlainStubParityTest passed")
+    }
+}
+"#,
+    )
+    .unwrap();
+    let plain_test_classes = stage.0.join("plain-test-classes");
+    fs::create_dir_all(&plain_test_classes).unwrap();
+    let plain_compile_cp = format!("{}:{}", stub_classes.display(), android_jar.display());
+    run_checked(
+        Command::new(&kotlinc)
+            .args(["-jvm-target", "17", "-cp", &plain_compile_cp])
+            .arg(format!("-Xfriend-paths={}", stub_classes.display()))
+            .arg(&plain_test_src)
+            .arg("-d")
+            .arg(&plain_test_classes),
+        "kotlinc PlainStubParityTest against stub_classes",
+    );
+    let stub_facade = stub_classes.join("exact/android/ExactNativeViewHostStubKt.class");
+    if stub_facade.exists() {
+        fs::remove_file(&stub_facade).unwrap();
+    }
+    let plain_run_cp = format!(
+        "{}:{}:{}:{}:{}",
+        stub_android_classes.display(),
+        plain_test_classes.display(),
+        stub_classes.display(),
+        android_jar.display(),
+        stdlib.display(),
+    );
+    let plain_stdout = run_checked(
+        Command::new("java").args(["-cp", &plain_run_cp, "exact.android.PlainStubParityTest"]),
+        "java PlainStubParityTest (stub variant with ExactNativeViewHostStubKt.class deleted)",
+    );
+    assert!(
+        plain_stdout.contains("PlainStubParityTest passed"),
+        "unexpected PlainStubParityTest output: {plain_stdout}"
+    );
+
+    // Compile and run VideoCanvasTest against a plain-video stub variant (real ExactVideoHost.kt +
+    // ExactNativeViewHostStub.kt, EXACT_NATIVE_VIEWS_ENABLED = false) with ExactNativeViewHostStubKt.class
+    // deleted to prove plain video apps keep full parity and zero native-view runtime dependencies.
+    let mut stub_video_kt: Vec<PathBuf> = stub_kt
+        .iter()
+        .filter(|p| p.file_name().and_then(|s| s.to_str()) != Some("ExactVideoHostStub.kt"))
+        .cloned()
+        .collect();
+    stub_video_kt
+        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
+    stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
+    stub_video_kt.sort();
+    run_checked(
+        Command::new(&kotlinc)
+            .args(["-jvm-target", "17", "-cp"])
+            .arg(&android_jar)
+            .args(&stub_video_kt)
+            .arg("-d")
+            .arg(&stub_video_classes),
+        "kotlinc plain-video stub variant + VideoCanvasTest",
+    );
+    let stub_video_facade =
+        stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
+    if stub_video_facade.exists() {
+        fs::remove_file(&stub_video_facade).unwrap();
+    }
+    let stub_video_run_cp = format!(
+        "{}:{}:{}:{}",
+        stub_android_classes.display(),
+        stub_video_classes.display(),
+        android_jar.display(),
+        stdlib.display(),
+    );
+    let stub_video_stdout = run_checked(
+        Command::new("java").args(["-cp", &stub_video_run_cp, "exact.android.VideoCanvasTest"]),
+        "java VideoCanvasTest (plain-video stub variant with ExactNativeViewHostStubKt.class deleted)",
+    );
+    assert!(
+        stub_video_stdout.contains("VideoCanvasTest: all 10 suites passed"),
+        "unexpected plain-video stub VideoCanvasTest output: {stub_video_stdout}"
+    );
+
     let run_cp = format!(
         "{}:{}:{}:{}:{}",
         stub_android_classes.display(),
@@ -268,5 +471,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     assert!(
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
+    );
+    let video_stdout = run_checked(
+        Command::new("java").args(["-cp", &run_cp, "exact.android.VideoCanvasTest"]),
+        "java VideoCanvasTest",
+    );
+    assert!(
+        video_stdout.contains("VideoCanvasTest: all 10 suites passed"),
+        "unexpected VideoCanvasTest output: {video_stdout}"
     );
 }

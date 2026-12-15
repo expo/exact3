@@ -320,6 +320,11 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
         "exact-slider-thumb-active-shadow",
         "box-shadow",
     ),
+    (
+        "::slider-thumb transition",
+        "exact-slider-thumb-transition",
+        "transition",
+    ),
     ("::slider-thumb width", "exact-slider-thumb-size", "width"),
     (
         "::slider-thumb background-color",
@@ -351,6 +356,16 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
+        "transition" => {
+            use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
+            !value.contains(['"', '\\', '<', '>'])
+                && !value.chars().any(char::is_control)
+                && Transitions::parse(value).is_ok_and(|ts| {
+                    matches!(ts.0.as_slice(), [t]
+                        if t.property == TransitionProperty::Property(Property::BoxShadow)
+                        && matches!(t.timing, TimingFunction::Easing(_)))
+                })
+        }
         "box-shadow" => {
             !value.contains(['"', '\\', '<', '>'])
                 && !value.chars().any(char::is_control)
@@ -450,7 +465,7 @@ impl Lowerer<'_> {
                     message: if a.name.starts_with("::selection ") {
                         "Use color or background-color in ::selection.".into()
                     } else if slider {
-                        "Use a range input with a literal track height, thumb width, thumb box-shadow or part background-color.".into()
+                        "Use a range input with a literal track height, thumb width, thumb box-shadow, thumb transition on box-shadow or part background-color.".into()
                     } else if swatch {
                         "Use literal border-width or border-radius in whole pixels on an input type=\"color\" ::color-swatch.".into()
                     } else {
@@ -556,6 +571,20 @@ impl Lowerer<'_> {
 #[cfg(test)]
 mod tests {
     use super::{is_word, reserved};
+
+    #[test]
+    fn thumb_transition_is_one_literal_shadow_easing() {
+        assert!(super::part_value("transition", "box-shadow 110ms ease"));
+        for other in [
+            "all 1s",
+            "width 1s",
+            "box-shadow 1s, opacity 1s",
+            "box-shadow 1s; color:red",
+            "box-shadow 1s\n",
+        ] {
+            assert!(!super::part_value("transition", other), "{other}");
+        }
+    }
 
     #[test]
     fn words_are_lowercase_html_data_names() {

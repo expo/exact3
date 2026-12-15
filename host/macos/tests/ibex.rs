@@ -239,3 +239,215 @@ type MustBeNative = TypeScriptSources["loadNote"];"#,
         "{err}"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[path = "../../../apple/tool/tests/native_views/fixture.rs"]
+mod local_fixture;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and opens an isolated AppKit app with two local modules"]
+fn local_packages_deliver_a_typed_event_and_answer_a_call() {
+    let app = tempfile::tempdir().unwrap();
+    local_fixture::create(app.path(), "macos");
+    let cache = app.path().join(".exact/dev-macos");
+    let build = |generation| {
+        exact_macos::build::build_or_stamp_dev_host_generation(app.path(), &cache, Some(generation))
+    };
+    let first = build(1).unwrap();
+    let receipt = |product: &exact_macos::MacosProduct| {
+        fs::read(product.bundle.join("Contents/Resources/ExactModules.json")).unwrap()
+    };
+    let object = cache.join("work/ExactHost.o");
+    let host = fs::read(&object).expect("development must compile the AppKit host separately");
+    assert!(!host.is_empty());
+    verify_view(app.path(), &first, None, "visible");
+    let provider = app.path().join("modules/other/macos/Provider.swift");
+    let source = fs::read_to_string(&provider).unwrap();
+    fs::write(&provider, "not valid Swift").unwrap();
+    let refusal = build(2).unwrap_err();
+    assert!(refusal.contains("LocalOther"), "{refusal}");
+    fs::write(&provider, source.replace("visible", "updated")).unwrap();
+    let edited = build(3).unwrap();
+    assert!(fs::read(&object).unwrap() == host);
+    assert!(receipt(&edited) != receipt(&first));
+    verify_view(app.path(), &edited, None, "updated");
+    verify_view(app.path(), &first, None, "visible");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and opens an isolated AppKit app with a release list worker"]
+fn local_packages_deliver_on_the_release_list_worker() {
+    let app = tempfile::tempdir().unwrap();
+    local_fixture::create(app.path(), "macos");
+    exercise(app, None, true);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a permission-bearing AppKit provider and drives a local press"]
+fn local_presenter_receives_only_a_pressed_mutation() {
+    presenter(false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds an AppKit worker and drives a permission-bearing presentation"]
+fn local_presenter_receives_a_press_from_the_release_list_worker() {
+    presenter(true);
+}
+
+#[cfg(target_os = "macos")]
+fn presenter(release: bool) {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/camera");
+    fs::create_dir_all(dir.join("macos")).unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{
+      "app":{"id":"test.camera","name":"SDK"},"packages":["local/camera"],
+      "grants":["media.camera","auth.redirect"],
+      "apple":{"permissions":{"NSCameraUsageDescription":"Scan an item."}},
+      "protocol_handlers":[{"protocol":"appauth","url":"/authorize?url=%s"}]
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use scan from "local/camera"
+component App:
+  mutation answer as shape string
+  action capture:
+    send answer = scan()
+  view:
+    column:
+      button "Scan" testId="scan" press=capture
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "module:\n  requires media.camera\n  requires auth.redirect\n  present scan() -> string\n",
+    )
+    .unwrap();
+    fs::write(dir.join("macos/Provider.swift"),r#"import Foundation
+import ExactAppModules
+import struct ExactModules.CallContext
+final class CameraModule: ExactModule {
+  func scan(context: CallContext, args: LocalCamera_ScanArgs) async throws -> String {
+    precondition(context.userActivation && context.origin == .userGesture)
+    precondition(Bundle.main.object(forInfoDictionaryKey:"NSCameraUsageDescription") as? String == "Scan an item.")
+    precondition(Bundle.main.object(forInfoDictionaryKey:"NSMicrophoneUsageDescription") == nil)
+    precondition(Bundle.main.object(forInfoDictionaryKey:"ExactAuthenticationSchemes") as? [String] == ["appauth"])
+    let result: String = try await self.context.withSDKResult(context,facility:"scan") { reply in
+      precondition(reply.send("visible") && !reply.send("duplicate"))
+      return {}
+    }
+    let report=URL(fileURLWithPath: ProcessInfo.processInfo.environment["EXACT_TEST_RESULT"]!)
+    try result.write(to: report,atomically:true,encoding:.utf8)
+    return result
+  }
+}
+"#).unwrap();
+    exercise(app, Some("press:scan"), release);
+}
+
+#[cfg(target_os = "macos")]
+fn exercise(app: tempfile::TempDir, script: Option<&str>, release: bool) {
+    if release {
+        let path = app.path().join("app.contract");
+        let mut source = fs::read_to_string(&path)
+            .unwrap()
+            .replace("component App:", "component App:\n  state rows = range(80)");
+        source.push_str(r#"      list virtualized=true listStyle="none" width=240 height=160 estimated-item-height=40:
+        for i in rows key=`row-${i}`:
+          row height=40:
+            text `Item ${i}`
+"#);
+        fs::write(path, source).unwrap();
+        let (plan, _) = compile_app_plan(app.path()).unwrap();
+        let config = exact_macos::MacosAppConfig::load(app.path()).unwrap();
+        assert!(exact_macos::build::select_for_plan(&plan, &config, true).worker_engine);
+    }
+    let product = exact_macos::build_app(
+        app.path(),
+        &exact_macos::MacosBuildOptions {
+            unsigned: true,
+            release,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(product
+        .bundle
+        .join("Contents/Resources/ExactModules.json")
+        .is_file());
+    verify_view(app.path(), &product, script, "visible");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a signed versioned PDFKit framework and loads it in a release app"]
+fn embedded_framework_drives_and_retires_a_pdf_view() {
+    let app = tempfile::tempdir().unwrap();
+    local_fixture::document(app.path(), "macos");
+    let product = exact_macos::build_app(
+        app.path(),
+        &exact_macos::MacosBuildOptions {
+            release: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    local_fixture::verify_document(&product.bundle.join("Contents"));
+    verify_view(app.path(), &product, None, "visible");
+}
+
+#[cfg(target_os = "macos")]
+fn verify_view(
+    app: &Path,
+    product: &exact_macos::MacosProduct,
+    script: Option<&str>,
+    expected: &str,
+) {
+    use std::time::{Duration, Instant};
+    let report = app.join("result");
+    if report.exists() {
+        fs::remove_file(&report).unwrap();
+    }
+    let mut command = std::process::Command::new(&product.executable);
+    if let Some(script) = script {
+        command
+            .arg("--exact-probe")
+            .arg(app.join("probe.json"))
+            .args(["--exact-script", script]);
+    }
+    let mut child = command
+        .arg("--exact-background")
+        .env("EXACT_TEST_RESULT", &report)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while !report.exists() && child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if child.try_wait().unwrap().is_none() {
+        child.kill().unwrap();
+    }
+    child.wait().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(report).as_deref().ok(),
+        Some(expected)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a routed app and checks its first typed request"]
+fn cold_protocol_link_reaches_the_routed_provider() {
+    let app = tempfile::tempdir().unwrap();
+    local_fixture::cold_route(app.path(), "macos");
+    exercise(app, None, false);
+}

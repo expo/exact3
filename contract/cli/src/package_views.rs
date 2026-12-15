@@ -326,3 +326,62 @@ fn carried(root: &Path) -> Vec<Value> {
 pub(crate) fn read(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
+
+/// Local views share the component namespace. Resolve their record names
+/// through the same scope as the package's calls and their arguments.
+pub(crate) fn local(
+    package: &str,
+    declaration: &Value,
+    own: &std::collections::HashMap<(contract_syntax::scope::Kind, String), String>,
+) -> Result<Vec<(String, PackageView)>, String> {
+    use contract_syntax::scope::Kind;
+    use exact_module_schema::TypeRef;
+    let ty = |mut ty: TypeRef| -> Result<String, String> {
+        let mut inner = &mut ty;
+        while let TypeRef::Option { inner: t } | TypeRef::List { item: t, .. } = inner {
+            inner = t;
+        }
+        if let TypeRef::Named { name } = inner {
+            if let Some(unique) = own.get(&(Kind::Call, name.clone())) {
+                name.clone_from(unique);
+            }
+        }
+        exact_module_schema::export::type_string(&ty, &Default::default())
+    };
+    let mut exported = Vec::new();
+    for (name, value) in declaration["views"].as_object().into_iter().flatten() {
+        let view: exact_module_schema::ViewDecl =
+            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let tag = exact_module_schema::local::view_tag(package, name);
+        if !contract_lower::is_module_tag(&tag) {
+            return Err(format!("invalid view tag `{name}` in `{package}`"));
+        }
+        let mut props = BTreeMap::new();
+        let mut required = Vec::new();
+        for field in view.props {
+            if field.name == "id" {
+                return Err(format!("`{name}` reserves `id` for its mount"));
+            }
+            if !field.optional && !matches!(field.ty, TypeRef::Option { .. }) {
+                required.push(field.name.clone());
+            }
+            props.insert(field.name, ty(field.ty)?);
+        }
+        let mut events = Vec::new();
+        for event in view.events {
+            let args = match event.payload {
+                TypeRef::Unit => Vec::new(),
+                payload => vec![ty(payload)?],
+            };
+            events.push(serde_json::json!({"event": event.name, "args": args}));
+        }
+        let interface = serde_json::json!({"views": {&tag: {"props": props, "events": events}}});
+        let mut bound = views(&interface, package, package, &Value::Null)
+            .map_err(|e| e.message)?
+            .remove(0);
+        bound.declared.required = required;
+        bound.declared.defaults = value["defaults"].as_object().cloned().unwrap_or_default();
+        exported.push((name.clone(), bound));
+    }
+    Ok(exported)
+}

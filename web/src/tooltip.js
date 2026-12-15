@@ -43,12 +43,13 @@
     if (current?.tip.matches(':popover-open')) current.tip.hidePopover();
     /*chord{*/current?.tip.removeAttribute('data-tooltip-shortcut');/*}else{*//*}chord*/
     restoreLimits(current);
-    /*follow{*/resizeObserver?.disconnect();/*}else{*//*}follow*/
+    /*follow{*/resizeObserver?.disconnect(); cancelAnimationFrame(tracking);/*}else{*//*}follow*/
     current = undefined;
   }
   function position(entry) {
     const {anchor, tip} = entry;
     const rect = anchor.getBoundingClientRect();
+    /*follow{*/entry.rect = rect;/*}else{*//*}follow*/
     const viewport = window.visualViewport;
     const width = viewport?.width ?? document.documentElement.clientWidth;
     const height = viewport?.height ?? document.documentElement.clientHeight;
@@ -70,7 +71,13 @@
     tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (/*center{*/rect.width <= /*centerWidth*/0 ? 0.5 : /*}else{*//*}center*/entry.fraction) * rect.width - size.width / 2)) + 'px';
     tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';
   }
-  /*follow{*/let resizeObserver;
+  /*follow{*/let resizeObserver, tracking;
+  function trackPosition() {
+    if (!current || !current.tip.matches(':popover-open')) return dismiss();
+    const {left, top} = current.anchor.getBoundingClientRect();
+    if (left !== current.rect.left || top !== current.rect.top) follow();
+    if (current) tracking = requestAnimationFrame(trackPosition);
+  }
   function follow() {
     if (!current) return;
     const {anchor, keyboard, tip} = current;
@@ -99,7 +106,8 @@
       }/*}else{*//*}chord*/
       tip.showPopover();
       position(entry);
-      /*follow{*/resizeObserver = new ResizeObserver(follow);
+      /*follow{*/tracking = requestAnimationFrame(trackPosition);
+      resizeObserver = new ResizeObserver(follow);
       resizeObserver.observe(anchor);
       resizeObserver.observe(tip, {box:'border-box'});
       if (anchor.parentElement) resizeObserver.observe(anchor.parentElement);/*}else{*//*}follow*/

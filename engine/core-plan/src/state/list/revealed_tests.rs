@@ -594,6 +594,60 @@ fn mac_full_speed_return_keeps_the_fast_window_across_a_quiet_turn() {
 
 #[cfg(exact_host_appkit)]
 #[test]
+fn mac_accelerating_return_covers_two_steps_past_the_last_report() {
+    for (edge, direction) in [(0., 1.), (904., -1.)] {
+        let mut s = dense_mac_list();
+        let id = s.target("window").unwrap();
+        let at = |distance: f64| edge + direction * distance;
+        for distance in [328., 252., 181.] {
+            settle(&mut s, id, at(distance));
+        }
+        let approach = mounted_rows(&s, id);
+        // The clip slows into the edge, then crosses the same positions
+        // in reverse. AppKit can skip every report closer than 119.
+        for (distance, future) in [(119., 252.), (181., 328.), (252., 408.)] {
+            settle(&mut s, id, at(distance));
+            let rows = mounted_rows(&s, id);
+            if distance == 119. {
+                let (lo, hi) = s.window_quiet_interval(id).unwrap();
+                assert!(lo <= edge && edge <= hi);
+                // Keep the farthest loaded row without adding more behind it.
+                if direction > 0. {
+                    assert_eq!(rows.last(), approach.last());
+                } else {
+                    assert_eq!(rows.first(), approach.first());
+                }
+            }
+            let start = at(future) as usize;
+            for i in start / 5..(start + 96).div_ceil(5) {
+                assert!(
+                    rows.contains(&i),
+                    "missing row {i} at {future} after {distance}"
+                );
+            }
+            assert!(rows.len() <= 77, "grew past four viewports");
+        }
+        // Acceleration grows the buffer as well as advancing it. Divide
+        // the growth across these two refills and reach full lead by 408.
+        for (distance, limit) in [(328., 23), (408., 26)] {
+            let before = mounted_rows(&s, id);
+            settle(&mut s, id, at(distance));
+            let rows = mounted_rows(&s, id);
+            let entered = rows.iter().filter(|i| !before.contains(i)).count();
+            assert!(entered <= limit, "added {entered} rows at {distance}");
+        }
+        let start = at(648.) as usize;
+        let rows = mounted_rows(&s, id);
+        for i in start / 5..(start + 96).div_ceil(5) {
+            assert!(rows.contains(&i), "missing row {i} after acceleration");
+        }
+        settle(&mut s, id, at(418.));
+        assert!(mounted_rows(&s, id).len() <= 59);
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn mac_quiet_turn_preserves_loaded_rows_past_a_viewport_from_the_edge() {
     let mut s = dense_mac_list();
     let id = s.target("window").unwrap();

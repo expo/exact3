@@ -486,6 +486,16 @@ fn push_str(buf: &mut Vec<u8>, s: &str) {
 
 /// Decode an `EXDG` tail block starting at `slice[0..]` (for hostless tests and wire checks).
 pub fn decode_dialog_tail(slice: &[u8]) -> Option<DialogTail> {
+    let (tail, consumed) = decode_dialog_tail_prefix(slice)?;
+    if consumed != slice.len() {
+        return None;
+    }
+    Some(tail)
+}
+
+/// Decode a framed `EXDG` dialog tail from the start of `slice`, returning the parsed tail and
+/// the exact byte count consumed so callers can parse trailing blocks after `EXDG`.
+pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
     let mut off = 0usize;
     let take_u8 = |off: &mut usize| -> Option<u8> {
         let v = *slice.get(*off)?;
@@ -563,13 +573,13 @@ pub fn decode_dialog_tail(slice: &[u8]) -> Option<DialogTail> {
     for _ in 0..open_count {
         open_stack.push(take_u32(&mut off)?);
     }
-    if off != slice.len() {
-        return None;
-    }
-    Some(DialogTail {
-        dialogs,
-        open_stack,
-    })
+    Some((
+        DialogTail {
+            dialogs,
+            open_stack,
+        },
+        off,
+    ))
 }
 
 impl crate::Session {

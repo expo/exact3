@@ -88,6 +88,7 @@ internal class ExactDialogHost(
     private val onScrollReport: (ExactCanvasView, Int, Float) -> Unit,
     private val onGestureCommit: (ExactCanvasView, Long, Int, Int, Int, String) -> Unit,
     private val onCreateSheetFieldHost: (FrameLayout, ExactCanvasView?, () -> Boolean) -> ExactFieldHost,
+    private val onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> NativeViewHostSlot?)? = null,
     private val onSheetLocalScroll: () -> Unit,
     private val onCaptureHostFieldFocus: () -> ExactFieldHost.SavedFieldFocus? = { null },
     private val onCaptureHostAxFocus: () -> Long = { 0L },
@@ -156,7 +157,9 @@ internal class ExactDialogHost(
         var lastSurfaceBg: Int = Int.MIN_VALUE,
         var lastTopRadius: Float = -1f,
         var lastBottomRadius: Float = -1f,
-    )
+    ) {
+        var sheetNativeViewHost: NativeViewHostSlot? = null
+    }
 
     private class AlertActionAdapter(
         activity: Activity,
@@ -226,6 +229,18 @@ internal class ExactDialogHost(
     fun clear() {
         specs.clear()
         openOrder.clear()
+    }
+
+    /** Reset sheet native-view bindings on publication refusal without dismissing unrelated dialogs. */
+    fun resetNativeViews() {
+        if (!EXACT_NATIVE_VIEWS_ENABLED) return
+        for (record in presented.values.toList()) {
+            try {
+                record.sheetNativeViewHost?.resetAllNativeViews()
+            } catch (t: Throwable) {
+                android.util.Log.w("Exact", "sheet native view reset failed error=${t::class.java.simpleName}")
+            }
+        }
     }
 
     fun isDialogOpen(nodeId: Int): Boolean = specs[nodeId]?.open == true
@@ -317,7 +332,7 @@ internal class ExactDialogHost(
             }
             val spec = specs[id]
             if (spec != null && spec.open) {
-                updateSheet(held, spec, darkMode)
+                updateSheet(held, spec, darkMode, failClosed = false)
             }
         }
     }
@@ -589,6 +604,9 @@ internal class ExactDialogHost(
                     }
                 }
             }
+        } catch (t: Throwable) {
+            if (EXACT_NATIVE_VIEWS_ENABLED) dismissAll()
+            throw t
         } finally {
             syncTargetTopmostId = 0
         }
@@ -1071,6 +1089,7 @@ internal class ExactDialogHost(
             activityActive && recordRef != null && presented[spec.node] === recordRef && isTopmostDialog(spec.node)
         }
         val recreatedSameSheet = preserved != null && !preserved.wasAlert && preserved.generation == spec.generation
+        var sheetNativeViews: NativeViewHostSlot? = null
         sheetCanvas = ExactCanvasView(
             context = activity,
             scene = scene,
@@ -1085,6 +1104,7 @@ internal class ExactDialogHost(
             },
             onLocalScroll = {
                 sheetFields.sync(lastDarkMode)
+                if (EXACT_NATIVE_VIEWS_ENABLED) sheetNativeViews?.syncNativeViewHost()
                 onSheetLocalScroll()
             },
         ).apply {
@@ -1130,7 +1150,7 @@ internal class ExactDialogHost(
                 )
             }
             if (presented[record.spec.node] === record) {
-                updateSheet(record, record.spec, lastDarkMode, density)
+                updateSheet(record, record.spec, lastDarkMode, density, failClosed = false)
             }
             insets
         }
@@ -1179,6 +1199,13 @@ internal class ExactDialogHost(
         }
         dialog.setOnDismissListener {
             detachBackHandler(record)
+            if (EXACT_NATIVE_VIEWS_ENABLED) {
+                try {
+                    sheetNativeViews?.onDestroyNativeViewHost()
+                } catch (t: Throwable) {
+                    android.util.Log.w("Exact", "sheet native view destroy failed error=${t::class.java.simpleName}")
+                }
+            }
             sheetFields.destroy()
             sheetCanvas.destroyGestures()
             if (presented[record.spec.node] === record) {
@@ -1189,14 +1216,42 @@ internal class ExactDialogHost(
                 restoreFocusAfterDismiss(record)
             }
         }
-        presented[spec.node] = record
-        updateSheet(record, spec, darkMode, density)
-        dialog.show()
-        if (recreatedSameSheet) {
-            preserved!!.ownFieldFocus?.let { sheetFields.restoreFocusIfLive(it) }
-            if (preserved.ownAxFocus != 0L) {
-                sheetCanvas.restoreAccessibilityTarget(preserved.ownAxFocus)
+        try {
+            if (EXACT_NATIVE_VIEWS_ENABLED) {
+                sheetNativeViews = onCreateSheetNativeViewHost?.invoke(card, sheetCanvas)
+                record.sheetNativeViewHost = sheetNativeViews
+                if (sheetNativeViews != null) {
+                    sheetCanvas.setNativeViewTransformListener { sheetNativeViews?.syncNativeViewHost() }
+                }
             }
+            presented[spec.node] = record
+            updateSheet(record, spec, darkMode, density)
+            dialog.show()
+            if (recreatedSameSheet) {
+                preserved!!.ownFieldFocus?.let { sheetFields.restoreFocusIfLive(it) }
+                if (preserved.ownAxFocus != 0L) {
+                    sheetCanvas.restoreAccessibilityTarget(preserved.ownAxFocus)
+                }
+            }
+        } catch (t: Throwable) {
+            if (!EXACT_NATIVE_VIEWS_ENABLED) throw t
+            presented.remove(spec.node)
+            detachBackHandler(record)
+            if (EXACT_NATIVE_VIEWS_ENABLED) {
+                try {
+                    sheetNativeViews?.onDestroyNativeViewHost()
+                } catch (dt: Throwable) {
+                    android.util.Log.w("Exact", "sheet native view destroy failed error=${dt::class.java.simpleName}")
+                }
+            }
+            sheetFields.destroy()
+            sheetCanvas.destroyGestures()
+            try {
+                dialog.setOnDismissListener(null)
+                if (dialog.isShowing) dialog.dismiss()
+            } catch (_: Throwable) {
+            }
+            throw t
         }
     }
 
@@ -1205,6 +1260,7 @@ internal class ExactDialogHost(
         spec: DialogSpec,
         darkMode: Boolean,
         density: Float = activity.resources.displayMetrics.density,
+        failClosed: Boolean = true,
     ) {
         val backdrop = record.sheetBackdrop
         backdrop?.isClickable = spec.closedby == 2
@@ -1282,6 +1338,7 @@ internal class ExactDialogHost(
                 applySheetPredictiveBackFrame(record)
             }
         }
+        if (EXACT_NATIVE_VIEWS_ENABLED) record.sheetNativeViewHost?.syncNativeViewHost(failClosed = failClosed)
     }
 
     private fun dismissProgrammatically(id: Int) {
@@ -1299,9 +1356,23 @@ internal class ExactDialogHost(
         }
         held.programmaticDismiss = true
         detachBackHandler(held)
-        try {
-            if (held.dialog.isShowing) held.dialog.dismiss()
-        } catch (_: Throwable) {
+        // Synchronously destroy sheet native views before Dialog.dismiss() posts OnDismissListener,
+        // ensuring ExactNativeInstance.destroy() precedes ExactModule.destroy() and sheet recreation.
+        if (EXACT_NATIVE_VIEWS_ENABLED) {
+            try {
+                held.sheetNativeViewHost?.onDestroyNativeViewHost()
+            } catch (t: Throwable) {
+                android.util.Log.w("Exact", "sheet native view destroy failed error=${t::class.java.simpleName}")
+            }
+        }
+        if (held.dialog.isShowing) {
+            try {
+                held.dialog.dismiss()
+            } catch (_: Throwable) {
+            }
+        } else if (EXACT_NATIVE_VIEWS_ENABLED) {
+            held.sheetFieldHost?.destroy()
+            held.sheetCanvas?.destroyGestures()
         }
     }
 
@@ -1381,98 +1452,7 @@ internal class ExactDialogHost(
             intArrayOf(DESTRUCTIVE_DISABLED_COLOR, DESTRUCTIVE_ENABLED_COLOR),
         )
 
-        /**
-         * Decode an `EXDG` dialog tail from [buf], validating every count against remaining bytes
-         * rather than arbitrary hard-coded caps (`P3`). Returns `null` if [buf] does not start with
-         * `EXDG`.
-         */
-        fun decodeTail(buf: ByteBuffer): Pair<List<DialogSpec>, List<Int>>? {
-            if (buf.remaining() < 4) return null
-            val pos = buf.position()
-            val magic = buf.int
-            if (magic != DIALOG_TAIL_MAGIC) {
-                buf.position(pos)
-                return null
-            }
-            check(buf.remaining() >= 4) { "truncated EXDG dialog tail header" }
-            val count = buf.int
-            check(count >= 0 && count <= buf.remaining() / 12) { "invalid EXDG dialog count $count" }
-            val rows = ArrayList<DialogSpec>(count.coerceAtMost(256))
-            for (i in 0 until count) {
-                check(buf.remaining() >= 12) { "truncated EXDG dialog row header" }
-                val node = buf.int
-                val generation = buf.int
-                val kind = buf.get().toInt() and 0xFF
-                val commanded = buf.get().toInt() != 0
-                val closedby = buf.get().toInt() and 0xFF
-                val open = buf.get().toInt() != 0
-                val title = readUtf8(buf)
-                val message = readUtf8(buf)
-                check(buf.remaining() >= 4) { "truncated EXDG action count" }
-                val actCount = buf.int
-                check(actCount >= 0 && actCount <= buf.remaining() / 10) { "invalid EXDG action count $actCount" }
-                val actions = ArrayList<AlertActionSpec>(actCount.coerceAtMost(64))
-                for (j in 0 until actCount) {
-                    check(buf.remaining() >= 10) { "truncated EXDG action header" }
-                    val actNode = buf.int
-                    val actGen = buf.int
-                    val style = buf.get().toInt() and 0xFF
-                    val enabled = buf.get().toInt() != 0
-                    val actTitle = readUtf8(buf)
-                    val actTestId = readUtf8(buf)
-                    actions.add(AlertActionSpec(actNode, actGen, style, enabled, actTitle, actTestId))
-                }
-                rows.add(
-                    DialogSpec(
-                        node = node,
-                        generation = generation,
-                        kind = kind,
-                        commanded = commanded,
-                        closedby = closedby,
-                        open = open,
-                        title = title,
-                        message = message,
-                        actions = actions,
-                    ),
-                )
-            }
-            check(buf.remaining() >= 4) { "truncated EXDG open stack count" }
-            val openCount = buf.int
-            check(openCount >= 0 && openCount <= buf.remaining() / 4) { "invalid EXDG open stack count $openCount" }
-            val openOrder = ArrayList<Int>(openCount.coerceAtMost(64))
-            for (i in 0 until openCount) {
-                openOrder.add(buf.int)
-            }
-            return rows to openOrder
-        }
-
-        private fun readUtf8(buf: ByteBuffer): String {
-            check(buf.remaining() >= 4) { "truncated EXDG string length" }
-            val len = buf.int
-            check(len >= 0 && len <= buf.remaining()) { "invalid EXDG string length $len" }
-            if (len == 0) return ""
-            val raw = ByteArray(len)
-            buf.get(raw)
-            return String(raw, StandardCharsets.UTF_8)
-        }
-    }
-}
-
-private object Api34SheetBackCallback {
-    fun create(
-        onStarted: (swipeEdge: Int, touchYPx: Float) -> Unit,
-        onProgressed: (progress: Float, swipeEdge: Int, touchYPx: Float) -> Unit,
-        onCancelled: () -> Unit,
-        onInvoked: () -> Unit,
-    ): OnBackInvokedCallback {
-        if (Build.VERSION.SDK_INT < 34) {
-            return OnBackInvokedCallback { onInvoked() }
-        }
-        return object : OnBackAnimationCallback {
-            override fun onBackStarted(backEvent: BackEvent) = onStarted(backEvent.swipeEdge, backEvent.touchY)
-            override fun onBackProgressed(backEvent: BackEvent) = onProgressed(backEvent.progress, backEvent.swipeEdge, backEvent.touchY)
-            override fun onBackCancelled() = onCancelled()
-            override fun onBackInvoked() = onInvoked()
-        }
+        fun decodeTail(buf: ByteBuffer): Pair<List<DialogSpec>, List<Int>>? =
+            decodeDialogTail(buf, DIALOG_TAIL_MAGIC)
     }
 }

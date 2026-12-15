@@ -37,6 +37,7 @@ function harness({ source = hostSource, dpr = 2, width = 1280, height = 832, ref
     transferControlToOffscreen: () => ({}),
   });
   const workers = [], queries = [], errors = [];
+  let observe;
   class Worker {
     constructor() { this.sent = []; this.terminated = 0; workers.push(this); }
     postMessage(data) {
@@ -51,7 +52,7 @@ function harness({ source = hostSource, dpr = 2, width = 1280, height = 832, ref
     ...flags, ...timers, EMBED: embed, Worker, window: win, document: doc, navigator: {}, performance,
     record: (type, data) => ({ type, ...data }),
     console: { error: e => errors.push(String(e)) },
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { constructor(fn) { observe = fn; } observe() {} disconnect() {} },
     matchMedia: () => { const m = target(); queries.push(m); return m; },
   };
   Object.defineProperty(env, 'devicePixelRatio', { get: () => dpr, configurable: true });
@@ -62,6 +63,7 @@ function harness({ source = hostSource, dpr = 2, width = 1280, height = 832, ref
     workers,
     errors,
     setDpr(next) { dpr = next; queries.at(-1)?.dispatch('change'); },
+    layout() { observe(); },
     setSize(w, h) { width = w; height = h; },
     listeners: () => win.count() + doc.count() + canvas.count(),
   };
@@ -165,12 +167,41 @@ test('device and pointerLock pageSeams compose cleanly with renderScale in host.
   }
 });
 
+for (const dpr of [1, 2]) test(`layout follows the accepted scale at DPR ${dpr}`, async () => {
+  const h = harness({ dpr, width: 400, height: 100, hold: m => m.type === 'resize' });
+  const game = await h.open();
+  const worker = h.workers[0];
+  const requests = () => worker.sent.filter(m => m.type === 'resize');
+  const accept = m => worker.onmessage({ data: { type: 'reply', id: m.id, result: {} } });
+  h.setSize(600, 100);
+  const pending = game.renderScale({ renderScale: 0.5 });
+  await turns();
+  h.layout();
+  for (const m of requests()) accept(m);
+  assert.equal((await pending).ratio, dpr / 2);
+  assert.deepEqual(requests().map(m => m.facts), [{ width: 600, height: 100, ratio: dpr / 2 }]);
+  h.setSize(500, 120);
+  h.layout();
+  assert.deepEqual(requests().at(-1).facts, { width: 500, height: 120, ratio: dpr / 2 });
+  accept(requests().at(-1));
+  const change = game.renderScale({ renderScale: 1 });
+  await turns();
+  assert.deepEqual(requests().at(-1).facts, { width: 500, height: 120, ratio: dpr });
+  h.setSize(450, 110);
+  h.layout();
+  accept(requests()[2]);
+  await change;
+  assert.deepEqual(requests().at(-1).facts, { width: 450, height: 110, ratio: dpr });
+  accept(requests().at(-1));
+  await game.close();
+});
+
 // W1 seeded mutation refusals: breaking each invariant must fail the suite.
 for (const [name, from, to] of [
   ['ignores maxPixelRatio/renderScale in size()', 'Math.min(devicePixelRatio, s.max) * s.factor', 'devicePixelRatio'],
   ['leaks maxPixelRatio/renderScale into workerOptions', 'delete workerOptions.maxPixelRatio; delete workerOptions.renderScale;', ''],
   ['accepts renderScale > 4', '|| factor > 4', ''],
-  ['commits scale before worker accepts resize', "if (JSON.stringify(nextFacts) !== JSON.stringify(facts)) { await request('resize', { facts: nextFacts }); facts = nextFacts; }\n      Object.assign(scaled, chosen); resized();", "Object.assign(scaled, chosen);\n      if (JSON.stringify(nextFacts) !== JSON.stringify(facts)) { facts = nextFacts; await request('resize', { facts: nextFacts }); } resized();"],
+  ['commits scale before worker accepts resize', 'resizing = true;', 'resizing = true; Object.assign(scaled, chosen);'],
   ['omits live resize on renderScale()', "await request('resize', { facts: nextFacts });", ''],
 ]) {
   test(`W1 seed refused: ${name}`, async () => {

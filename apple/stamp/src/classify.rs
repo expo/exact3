@@ -731,6 +731,7 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
                 provider: "ios".into(),
                 slice: "default".into(),
                 symbol_kind: kind.into(),
+                view_commands: vec![],
                 symbol_name: sym.into(),
                 target_schema_digest: digest.into(),
             });

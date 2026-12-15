@@ -3,6 +3,7 @@ package exact.android
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 
 /**
  * Multi-window intent routing for [ExactActivity] (`LLP 1212.003` D3): reuses existing
@@ -73,4 +74,71 @@ private fun launchSecondaryWindow(activity: ExactActivity, url: String) {
         addFlags(flags)
     }
     activity.startActivity(launch)
+}
+
+internal data class LaunchSpec(
+    val isPrimary: Boolean,
+    val isRooted: Boolean,
+    val initialUrl: String,
+)
+
+/**
+ * Validate launch Intent extras on an exported Activity (`LLP 1241`).
+ *
+ * Internal multi-window extras (`exact_url`, `exact_rooted`) are honored ONLY when the
+ * Intent carries a single-use random token minted by this process's [ExactAppHost].
+ * External callers can only supply an ACTION_VIEW link to the app's route table.
+ */
+internal fun resolveLaunchIntent(
+    intent: Intent?,
+    savedInstanceState: Bundle?,
+    appHost: ExactAppHost?,
+): LaunchSpec {
+    val savedPrimary = savedInstanceState != null && savedInstanceState.containsKey("exact_primary")
+    val savedRooted = savedInstanceState != null && savedInstanceState.containsKey("exact_rooted")
+    val trustedInternal = intent != null &&
+        appHost?.consumeInternalLaunchToken(intent.getStringExtra(ExactActivity.EXTRA_INTERNAL_TOKEN)) == true
+    val rooted = when {
+        savedRooted -> savedInstanceState.getBoolean("exact_rooted")
+        trustedInternal -> intent.getBooleanExtra(ExactActivity.EXTRA_EXACT_ROOTED, false)
+        else -> false
+    }
+    val primary = when {
+        savedPrimary -> savedInstanceState.getBoolean("exact_primary")
+        else -> !rooted
+    }
+    val url = when {
+        trustedInternal -> sanitizeInternalUrl(intent.getStringExtra(ExactActivity.EXTRA_EXACT_URL)) ?: "/"
+        else -> extractActionViewRouteUrl(intent, restored = savedInstanceState != null) ?: "/"
+    }
+    return LaunchSpec(isPrimary = primary, isRooted = rooted, initialUrl = url)
+}
+
+/**
+ * Validate `onNewIntent` delivery: accept `exact_url` only with a valid internal launch
+ * token, or fall back to an external `ACTION_VIEW` deep-link URI.
+ */
+internal fun resolveNewIntentUrl(intent: Intent?, appHost: ExactAppHost?): String? {
+    if (intent == null) return null
+    if (appHost?.consumeInternalLaunchToken(intent.getStringExtra(ExactActivity.EXTRA_INTERNAL_TOKEN)) == true) {
+        return sanitizeInternalUrl(intent.getStringExtra(ExactActivity.EXTRA_EXACT_URL))
+    }
+    return extractActionViewRouteUrl(intent)
+}
+
+private fun sanitizeInternalUrl(raw: String?): String? {
+    if (raw.isNullOrEmpty()) return null
+    return if (raw.startsWith('/')) raw else null
+}
+
+private fun extractActionViewRouteUrl(intent: Intent?, restored: Boolean = false): String? {
+    if (intent == null || intent.action != Intent.ACTION_VIEW) return null
+    val uri = intent.data ?: return null
+    val scheme = uri.scheme?.lowercase() ?: return null
+    if (scheme != "https" && scheme != "http") {
+        return exactProtocolRoute(uri.toString(), exactProtocolTemplate(scheme), restored)
+    }
+    val path = uri.encodedPath?.takeIf { it.startsWith('/') } ?: "/"
+    val query = uri.encodedQuery
+    return if (query.isNullOrEmpty()) path else "$path?$query"
 }

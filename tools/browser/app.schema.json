@@ -263,6 +263,22 @@
       },
       "x-ios-impact": "native-binary"
     },
+    "android": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9.]+$"
+          },
+          "description": "Android permissions the app approves for selected module manifests (LLP 1172.008.003 D3)."
+        }
+      },
+      "x-ios-impact": "metadata-only"
+    },
     "apple": {
       "type": "object",
       "additionalProperties": false,
@@ -680,48 +696,56 @@
     "link": {
       "type": "array",
       "items": {
-        "enum": [
-          "markdown",
-          "motion",
-          "collections",
-          "drag",
-          "surfaces",
-          "router",
-          "format",
-          "materials",
-          "backdrop",
-          "share",
-          "documents",
-          "picker",
-          "timelines",
-          "text_transform",
-          "effects",
-          "animations",
-          "gradients",
-          "grid",
-          "geometry",
-          "segments",
-          "dataset",
-          "tabs",
-          "grouped_lists",
-          "io",
-          "transitions",
-          "media_picker",
-          "auth_session",
-          "numerals",
-          "dates",
-          "sqlite",
-          "tips",
-          "shadows",
-          "corners",
-          "rotate",
-          "text_stroke",
-          "symbol_palette",
-          "presence"
+        "anyOf": [
+          {
+            "enum": [
+              "markdown",
+              "motion",
+              "collections",
+              "drag",
+              "surfaces",
+              "router",
+              "format",
+              "materials",
+              "backdrop",
+              "share",
+              "documents",
+              "picker",
+              "timelines",
+              "text_transform",
+              "effects",
+              "animations",
+              "gradients",
+              "grid",
+              "geometry",
+              "segments",
+              "dataset",
+              "tabs",
+              "grouped_lists",
+              "io",
+              "transitions",
+              "media_picker",
+              "auth_session",
+              "numerals",
+              "dates",
+              "sqlite",
+              "tips",
+              "shadows",
+              "corners",
+              "rotate",
+              "text_stroke",
+              "symbol_palette",
+              "presence"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^local/[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$"
+          }
         ]
       },
       "uniqueItems": true,
-      "description": "Capabilities a native production build links ahead of use (LLP 1047 D8; LLP 1047.001). Otherwise the composition contains what the plan and grants use: auth.session selects auth_session, sqlite.open selects sqlite, and secret.keep with a presence policy selects presence. Adding a grant changes compatibility and requires a new binary even if its capability was linked ahead. Development links every capability except media_picker, auth_session, numerals and tips, which follow use. Names are the runner's (exact_runner::Capability::name).",
+      "description": "Capabilities a native production build links ahead of use (LLP 1047 D8; LLP 1047.001). Otherwise the composition contains what the plan and grants use: auth.session selects auth_session, sqlite.open selects sqlite, and secret.keep with a presence policy selects presence. Adding a grant changes compatibility and requires a new binary even if its capability was linked ahead. Development links every capability except media_picker, auth_session, numerals and tips, which follow use. Use a runner capability name or a local/<slug> from packages. An app-owned entry includes its whole public surface and requires its declared grants (LLP 1172.008.003 D2).",
       "x-ios-impact": "native-binary"
     },
     "icons": {
@@ -1688,6 +1712,16 @@
         "macos": {
           "type": "object",
           "description": "The macos host's settings.",
+          "properties": {
+            "urlSchemes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"
+              },
+              "description": "Custom callback schemes reserved for selected macOS modules using auth.redirect."
+            }
+          },
           "x-ios-impact": "metadata-only"
         },
         "android": {

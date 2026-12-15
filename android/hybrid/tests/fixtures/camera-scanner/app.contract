@@ -1,0 +1,33 @@
+use requestCamera, camera-box from "local/camera"
+
+component App:
+  mutation allowed as shape bool
+  state running = false
+  state result = "No scan yet"
+  state count = 0
+  action start:
+    send allowed = requestCamera()
+    running = true
+  action stop:
+    running = false
+  action received(code: string):
+    result = code
+    count = count + 1
+  action unavailable(reason: string):
+    running = false
+    result = reason
+  view:
+    column height="100%" padding=16 gap=12:
+      text "Camera scanner"
+      text `Scans ${count} · ${result}` testId="result"
+      row gap=12:
+        button "Start" press=start
+        button "Stop" press=stop
+        button "Sheet" commandfor="modal" command="show-modal"
+      if running:
+        if (allowed ?? false):
+          camera-box width=225 height=300 scanned=received unavailable=unavailable presentationFailed=unavailable
+        else:
+          text "Camera access required"
+      dialog id="modal" width=240 height=160:
+        button "Done" commandfor="modal" command="close"

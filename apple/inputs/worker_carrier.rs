@@ -42,6 +42,10 @@ impl WorkerSession {
             self.work_queue
                 .retain(|request| !retired.remove(&request.capability.ticket));
             self.pending_replies.retain(|(capability, _)| {
+                #[cfg(exact_mac_modules)]
+                if capability.module.is_some() {
+                    return true;
+                }
                 #[cfg(exact_mac_calls)]
                 if capability.app_call.is_some() {
                     return true;

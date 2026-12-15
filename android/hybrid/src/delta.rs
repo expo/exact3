@@ -25,6 +25,8 @@ pub(crate) const MASK_GEOM: u8 = 1 << 0;
 const KIND_VIDEO: u8 = 7;
 #[cfg(exact_vectors)]
 const KIND_SVG: u8 = 8;
+#[cfg(all(exact_native, exact_native_views))]
+const KIND_NATIVE_VIEW: u8 = 9;
 pub(crate) const MASK_PAINT: u8 = 1 << 1;
 pub(crate) const MASK_TEXT_STYLE: u8 = 1 << 2;
 pub(crate) const MASK_CLIP: u8 = 1 << 3;
@@ -284,6 +286,29 @@ impl Session {
         if !whole {
             for &id in self.cover_roots.symmetric_difference(&covered) {
                 add_mask(id, MASK_GEOM);
+            }
+            #[cfg(all(exact_native, exact_native_views))]
+            if (!self.live_native_views.is_empty()
+                || !rev.native_views.is_empty()
+                || rev.nodes.iter().any(|n| n.kind == Kind::NativeView as u32))
+                && (self.cover_roots != covered
+                    || !inert_toggled.is_empty()
+                    || crate::native_views::rev_touches_native_view_paths(
+                        snapshot,
+                        &self.live_native_views,
+                        &self.live_native_view_flags,
+                        rev,
+                    ))
+            {
+                for id in crate::native_views::collect_native_view_flag_updates(
+                    snapshot,
+                    &covered,
+                    Some(rev),
+                    &self.live_native_views,
+                    &self.live_native_view_flags,
+                ) {
+                    add_mask(id, MASK_GEOM);
+                }
             }
             #[cfg(all(exact_native, exact_dialogs))]
             for id in flipped_dialogs {
@@ -789,6 +814,16 @@ impl Session {
                         k if k == Kind::Image as u32 => 6,
                         #[cfg(exact_vectors)]
                         k if k == Kind::Svg as u32 => KIND_SVG,
+                        #[cfg(all(exact_native, exact_native_views))]
+                        k if k == Kind::NativeView as u32
+                            && crate::native_views::live_native_view_payload(
+                                &self.snapshot,
+                                id,
+                            )
+                            .is_some() =>
+                        {
+                            KIND_NATIVE_VIEW
+                        }
                         _ => 0,
                     }
                 };
@@ -1233,6 +1268,40 @@ impl Session {
                 &self.test_ids,
                 &mut self.dialogs,
             );
+        }
+        #[cfg(all(exact_native, exact_native_views))]
+        {
+            let live_set_changed = crate::native_views::encode_native_views_tail(
+                &mut buf,
+                whole,
+                _rev,
+                &self.snapshot,
+                node_entries,
+                &mut self.live_native_views,
+            );
+            if self.live_native_views.is_empty() {
+                self.live_native_view_flags.clear();
+            } else {
+                let nv_flags_need_refresh = whole
+                    || live_set_changed
+                    || self.live_native_view_flags.is_empty()
+                    || _rev.is_some_and(|r| {
+                        crate::native_views::rev_touches_native_view_paths(
+                            &self.snapshot,
+                            &self.live_native_views,
+                            &self.live_native_view_flags,
+                            r,
+                        )
+                    });
+                if nv_flags_need_refresh {
+                    crate::native_views::record_native_view_path_flags(
+                        &self.snapshot,
+                        &self.cover_roots,
+                        &self.live_native_views,
+                        &mut self.live_native_view_flags,
+                    );
+                }
+            }
         }
 
         self.delta_buf = buf;

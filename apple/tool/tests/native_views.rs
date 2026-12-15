@@ -112,7 +112,8 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   func sessionError() -> String { "" }
   func refuse(_ message: String) {}
-  func runPosted() {}
+  func runPosted(activation:Bool = false) {}
+  func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
 }
 "#,
     )
@@ -138,6 +139,7 @@ extension SessionView {
   func verifyNativeViewHooks(_ id: UInt32, _ view: UIView, _ layer: CALayer?) -> Bool {
     _ = nativeViewType(self)
     nativeViewFace(self, id)
+    _ = frameNewNativeView(self, view, .zero)
     clipNativeViewCornersHook(self, id, layer)
     let isNative = isNativeViewHook(self, view)
     retireNativeView(self, view)
@@ -149,6 +151,7 @@ extension SessionView {
 
 @inline(__always) private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
 @inline(__always) private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always) private func retireNativeView<T: UIView>(_: T, _: UIView) {}
@@ -176,6 +179,7 @@ final class DemoMapModule: ExactModule {
   }
 }
 let exactModule: ExactModule.Type = DemoMapModule.self
+@MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? { (exactModule, tag) }
 
 final class DemoMapInstance: ExactNativeInstance {
   private let surface = UIView()
@@ -239,6 +243,9 @@ final class DemoMapInstance: ExactNativeInstance {
         .arg(&stub)
         .arg(&links)
         .arg(&callers)
+        .arg(repo_root().join("modules/apple-runtime/ExactAppModules.swift"))
+        .arg(repo_root().join("apple/native-views/NativeProviders.swift"))
+        .arg(repo_root().join("apple/native-views/NativeMount.swift"))
         .arg(&host_swift)
         .arg(&app_mod)
         .output()
@@ -607,11 +614,23 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
         &name,
         source,
     )?;
-    let mut device = Simulator::named(&name)?;
+    assert_eq!(
+        product.bundle.join("ExactModules.json").is_file(),
+        matches!(fixture, "local-modules" | "document" | "protocol")
+    );
+    if fixture == "document" {
+        local_fixture::verify_document(&product.bundle);
+    }
+    let mut device = Simulator::fresh_named(&name)?;
     let result = (|| -> exact_apple_tool::Result<_> {
         device.install(&product)?;
         let report = device.documents(&product)?.join("result");
-        device.start(&product, &[])?;
+        let args: &[&str] = if fixture == "protocol" {
+            &["--url", "sample://p/abc"]
+        } else {
+            &[]
+        };
+        device.start(&product, args)?;
         let deadline = Instant::now() + Duration::from_secs(12);
         while !report.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
@@ -621,6 +640,89 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
     device.delete()?;
     assert_eq!(result?.as_deref(), Some("visible"));
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[path = "native_views/fixture.rs"]
+mod local_fixture;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds two providers and opens the app on an owned iOS simulator"]
+fn local_packages_deliver_a_typed_event_and_answer_a_call() -> exact_apple_tool::Result<()> {
+    let app = tempfile::tempdir().unwrap();
+    local_fixture::create(app.path(), "ios");
+    use exact_js_ts_build::{build_with_default_tools, compile_to_ibc, BuildMode, BuildRequest};
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    let built = build_with_default_tools(&BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: &contract::typescript(&plan).unwrap(),
+        expected_sources: &["lookup".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    })
+    .unwrap();
+    fs::write(app.path().join("app.ibc"), compile_to_ibc(&built).unwrap()).unwrap();
+    run_native_panel(&app.path().join("app.contract"), "local-modules")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds Shop and opens its search route on an owned iOS simulator"]
+fn shop_loads_local_modules_in_the_search_tab() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build, simulator::Simulator};
+    let name = format!("native-shop-{}", std::process::id());
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        &name,
+        &repo_root().join("apps/shop/app.contract"),
+    )?;
+    let receipt = fs::read_to_string(product.bundle.join("ExactModules.json")).unwrap();
+    assert!(receipt.contains("local/item-entry") && receipt.contains("local/item-code"));
+    let mut device = Simulator::fresh_named(&name)?;
+    let result = (|| -> exact_apple_tool::Result<_> {
+        device.install(&product)?;
+        let (tree, pid) = device.launch(&product, "shop-search.json", &["--url", "/search"])?;
+        device.stop(pid)?;
+        Ok(tree)
+    })();
+    device.delete()?;
+    let tree = result?;
+    let session = &tree["sessions"][0];
+    assert_eq!(session["refusal"], "");
+    let entry = session["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["class"] == "SceneNativeViewContainer")
+        .expect("Shop item-entry mounted");
+    assert_eq!(entry["frame"][3], 44);
+    assert!(entry["frame"][2].as_f64().unwrap() > 0.0);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a signed PDFKit framework and opens it on an owned iOS simulator"]
+fn embedded_framework_drives_and_retires_a_pdf_view() -> exact_apple_tool::Result<()> {
+    let app = tempfile::tempdir().unwrap();
+    local_fixture::document(app.path(), "ios");
+    run_native_panel(&app.path().join("app.contract"), "document")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "launches a routed URL on an owned simulator and checks its first typed request"]
+fn cold_protocol_link_reaches_the_routed_provider() -> exact_apple_tool::Result<()> {
+    let app = tempfile::tempdir().unwrap();
+    local_fixture::cold_route(app.path(), "ios");
+    run_native_panel(&app.path().join("app.contract"), "protocol")
 }
 
 #[cfg(target_os = "macos")]

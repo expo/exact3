@@ -196,6 +196,44 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
         .starts_with(b"\x89PNG\r\n\x1a\n"));
 }
 
+#[test]
+#[ignore = "builds Shop and navigates to its AppKit entry control"]
+fn shop_loads_local_modules_in_the_search_tab() {
+    shop_search(false);
+}
+
+#[test]
+#[ignore = "builds release Shop with the AppKit list worker and navigates to its entry control"]
+fn shop_loads_local_modules_on_the_list_worker() {
+    shop_search(true);
+}
+
+fn shop_search(release: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let product = build_app(
+        &workspace_root().join("apps/shop"),
+        &MacosBuildOptions {
+            release,
+            out_dir: Some(dir.path().join("out")),
+            unsigned: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let receipt =
+        fs::read_to_string(product.bundle.join("Contents/Resources/ExactModules.json")).unwrap();
+    assert!(receipt.contains("local/item-entry") && receipt.contains("local/item-code"));
+    let probe = run_with_probe_and_script(
+        &product.executable,
+        &dir.path().join("report.json"),
+        Some("press:tab-search"),
+    );
+    assert!(
+        probe_texts(&probe).contains(&"Search products by name."),
+        "{probe}"
+    );
+}
+
 fn check_app_modules(cache: &Path) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

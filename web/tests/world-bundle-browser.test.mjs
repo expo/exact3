@@ -94,8 +94,7 @@ component App:
           :active:
             cursor="grabbing"
           :focus-visible:
-            outline="2px solid #ff0000"
-            outline-offset=2
+            ${late ? '' : 'outline="2px solid #ff0000"\n            outline-offset=2'}
             box-shadow="0 0 0 3px #336699"
           button "Add" testId="post" press=post
         ${grouped ? 'for slot in slots key=slot:\n          text slot.toString() testId="neighbor"' : ''}
@@ -186,7 +185,12 @@ component App:
     await wait('scale changed during startup','mounts[1].scales.length===1');
     expect(await evaluate(`const backing=mounts[1].canvas, wrapper=backing.parentElement;
       backing.focus(); [backing.matches(':focus-visible'), getComputedStyle(wrapper).boxShadow.includes('rgb(51, 102, 153)')]`)).toEqual([true,true]);
-    expect(await evaluate("[getComputedStyle(wrapper).outlineStyle,getComputedStyle(wrapper).outlineOffset]")).toEqual(['solid','2px']);
+    if(late){
+      expect(await evaluate('getComputedStyle(backing).outlineStyle')).not.toBe('none');
+    }else{
+      expect(await evaluate("[getComputedStyle(wrapper).outlineStyle,getComputedStyle(wrapper).outlineOffset]")).toEqual(['solid','2px']);
+      expect(await evaluate('getComputedStyle(backing).outlineStyle')).toBe('none');
+    }
     const point=await evaluate(`const rect=backing.getBoundingClientRect(), x=rect.right-8, y=rect.bottom-8;
       [x,y,document.elementFromPoint(x,y)===backing]`);
     expect(point[2]).toBe(true);

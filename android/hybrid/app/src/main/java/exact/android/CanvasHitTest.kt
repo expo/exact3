@@ -16,6 +16,9 @@ internal data class CanvasHitResult(
     val scrollables: ArrayList<Int> = ArrayList(4),
     val gestures: ArrayList<Int> = ArrayList(4),
 ) {
+    var nativeViewId: Int = 0
+    var hitAny: Boolean = false
+
     fun press(node: SceneNode, sx: Float, sy: Float, nx: Float, ny: Float, height: Float) {
         pressableId = node.id
         pressableGen = node.generation
@@ -77,6 +80,8 @@ internal fun hitTestScene(
     transformFor: (Int) -> GestureController.TransformState?,
     xDp: Float,
     yDp: Float,
+    nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
+    hiddenReorderRowId: Int = 0,
 ): CanvasHitResult {
     val result = CanvasHitResult()
     val hasActiveModal = scene.hasActiveModalEntry()
@@ -97,13 +102,30 @@ internal fun hitTestScene(
                 result,
                 hasActiveModal = hasActiveModal,
                 allowDialogRoot = true,
+                nativeViewsEnabled = nativeViewsEnabled,
+                hiddenReorderRowId = hiddenReorderRowId,
             )
         }
         return result
     }
     for (i in scene.roots.size - 1 downTo 0) {
         val root = scene.nodes[scene.roots[i]] ?: continue
-        if (hitTestNode(scene, transformFor, root, xDp, yDp, 0f, 0f, result, hasActiveModal = hasActiveModal)) break
+        if (hitTestNode(
+                scene,
+                transformFor,
+                root,
+                xDp,
+                yDp,
+                0f,
+                0f,
+                result,
+                hasActiveModal = hasActiveModal,
+                nativeViewsEnabled = nativeViewsEnabled,
+                hiddenReorderRowId = hiddenReorderRowId,
+            )
+        ) {
+            break
+        }
     }
     return result
 }
@@ -119,10 +141,17 @@ private fun hitTestNode(
     out: CanvasHitResult,
     hasActiveModal: Boolean,
     allowDialogRoot: Boolean = false,
+    nativeViewsEnabled: Boolean = false,
+    hiddenReorderRowId: Int = 0,
 ): Boolean {
-    if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f) return false
+    if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f ||
+        (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
+    ) {
+        return false
+    }
     if (node.inert && !hasActiveModal) return false
     val gt = transformFor(node.id)
+    if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.opacity <= 0f) return false
     val effH = gt.heightOr(node.shownHeight)
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
@@ -133,6 +162,7 @@ private fun hitTestNode(
     val dxNode = node.shownX + scene.transforms.dx(node)
     val dyNode = node.shownY + scene.transforms.dy(node)
     if (gt != null && gt.hasNonIdentity()) {
+        if (EXACT_NATIVE_VIEWS_ENABLED && gt.scale <= 0f) return false
         val cx = node.shownWidth * 0.5f
         val cy = effH * 0.5f
         val dx = localX - (dxNode + colX + gt.tx + cx)
@@ -140,7 +170,7 @@ private fun hitTestNode(
         val rad = -gt.rotateDeg * (Math.PI / 180.0)
         val c = cos(rad).toFloat()
         val s = sin(rad).toFloat()
-        val sc = gt.scale.coerceAtLeast(0.05f)
+        val sc = if (EXACT_NATIVE_VIEWS_ENABLED) gt.scale else gt.scale.coerceAtLeast(0.05f)
         nx = (dx * c - dy * s) / sc + cx
         ny = (dx * s + dy * c) / sc + cy
         sx = screenOffsetX + dxNode + colX + gt.tx
@@ -151,10 +181,13 @@ private fun hitTestNode(
         sx = screenOffsetX + dxNode + colX
         sy = screenOffsetY + dyNode
     }
-    if (effH <= 0f) return false
-    val inside = nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH
-    if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false
-    if (column != null && nx > column.colW) return false
+    val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() && scene.isOverflowAncestor(node.id)
+    if (effH <= 0f && !allowOverflow) return false
+    val inside = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH
+    if (!allowOverflow) {
+        if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false
+    }
+    if (column != null && (nx > column.colW || (EXACT_NATIVE_VIEWS_ENABLED && (nx < 0f || ny < 0f)))) return false
 
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val childY = if (node.isScrollable) ny + node.scrollY else ny
@@ -166,7 +199,20 @@ private fun hitTestNode(
     for (i in node.children.size - 1 downTo 0) {
         if (clipped) break
         val child = scene.nodes[node.children[i]] ?: continue
-        if (hitTestNode(scene, transformFor, child, childX, childY, childSx, childSy, out, hasActiveModal = hasActiveModal)) {
+        if (hitTestNode(
+                scene,
+                transformFor,
+                child,
+                childX,
+                childY,
+                childSx,
+                childSy,
+                out,
+                hasActiveModal = hasActiveModal,
+                nativeViewsEnabled = nativeViewsEnabled,
+                hiddenReorderRowId = hiddenReorderRowId,
+            )
+        ) {
             if (!node.inert) {
                 out.include(node)
                 if (inside && out.pressableId == 0 && node.isPressable && !node.isDisabled && !node.isPointerNone) {
@@ -177,8 +223,21 @@ private fun hitTestNode(
         }
     }
     if (node.inert || !inside || node.isPointerNone) return false
+    if (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW && node.shownWidth > 0f && effH > 0f) {
+        if (!pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
+        if (!node.isDisabled) out.nativeViewId = node.id
+        out.hitAny = true
+        out.include(node)
+        return true
+    }
     if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!node.isPressable || node.isDisabled) && (node.motion?.touch ?: 0) == 0) return false
+    if (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled &&
+        !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
+        (!node.isPressable || node.isDisabled) && (node.motion?.touch ?: 0) == 0 &&
+        node.shownWidth > 0f && effH > 0f && !pointInsideRoundedNativeNode(node, nx, ny, effH)
+    ) return false
+    if (EXACT_NATIVE_VIEWS_ENABLED) out.hitAny = true
     out.include(node)
     if (node.isPressable && !node.isDisabled && !node.isPointerNone && out.pressableId == 0) {
         out.press(node, sx, sy, nx, ny, effH)

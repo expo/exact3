@@ -74,7 +74,8 @@ mkdir -p "$out_dir" "$root/target/android"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
 out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+nv_stage=""
+trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
 # Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
@@ -170,9 +171,12 @@ if [ ! -x "$kotlinc" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jet
 fi
 kotlin_stdlib="${KOTLIN_STDLIB:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar}"
 if [ ! -f "$kotlin_stdlib" ] && [ -x "$kotlinc" ]; then
-    kdir=$(CDPATH= cd -- "$(dirname -- "$kotlinc")/.." && pwd)
+    real_kotlinc=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$kotlinc" 2>/dev/null || printf '%s' "$kotlinc")
+    kdir=$(CDPATH= cd -P -- "$(dirname -- "$real_kotlinc")/.." && pwd)
     if [ -f "$kdir/lib/kotlin-stdlib.jar" ]; then
         kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
+    elif [ -f "$kdir/libexec/lib/kotlin-stdlib.jar" ]; then
+        kotlin_stdlib="$kdir/libexec/lib/kotlin-stdlib.jar"
     fi
 fi
 if [ ! -f "$kotlin_stdlib" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib" ]; then
@@ -213,6 +217,27 @@ cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-de
     -p exact-android-tool --bin exact-android-tool -- \
     gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
 
+nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
+nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
+EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
+    KOTLIN_STDLIB="$kotlin_stdlib" cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-android-tool --bin exact-android-tool -- \
+    stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
+if [ -f "$nv_stage/src/ExactModules.json" ]; then
+    cp "$nv_stage/src/ExactModules.json" "$stage/assets/"
+fi
+if [ -f "$nv_stage/src/ExactResources.json" ]; then
+    cp "$nv_stage/src/ExactResources.json" "$stage/assets/"
+fi
+has_local_calls=0
+if [ -f "$nv_stage/src/calls.kt" ]; then
+    has_local_calls=1
+fi
+has_native_views=0
+if [ -f "$nv_stage/src/nv_entry.kt" ]; then
+    has_native_views=1
+fi
+
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 # Decode the plan once. The answers follow the query order.
 cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
@@ -222,7 +247,7 @@ cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_ibc has_video has_transforms has_layout_motion has_clipboard has_hrefs has_vectors has_fonts \
     has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs < "$stage/plan-flags"
-rm -f "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
+rm -f "$stage/assets/app.plan.map.json" "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
@@ -301,9 +326,18 @@ if [ "$has_vectors" = "1" ]; then
     fi
     rustflags="$vector_cfg $rustflags"
 fi
+if [ "$has_native_views" = "1" ]; then
+    rustflags="--cfg exact_native_views $rustflags"
+fi
+if [ "$has_local_calls" = 1 ]; then
+    rustflags="--cfg exact_local_calls $rustflags"
+fi
 cargo_feature_flags=""
 if [ "$back_to_first_tab" = "1" ]; then
     cargo_feature_flags="--features back-to-first-tab"
+fi
+if [ "$has_native_views$has_local_calls" != "00" ]; then
+    cargo_feature_flags="$cargo_feature_flags --features app-modules"
 fi
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
@@ -334,6 +368,12 @@ fi
 if [ "$has_hrefs" = "1" ]; then
     jni_map_file="${jni_map_file%.map}-hrefs.map"
 fi
+if [ "$has_native_views" = "1" ]; then
+    jni_map_file="${jni_map_file%.map}-native-views.map"
+fi
+if [ "$has_local_calls" = 1 ]; then
+    jni_map_file="${jni_map_file%.map}-calls.map"
+fi
 if [ "$has_clipboard" = "1" ]; then
     jni_map_file="${jni_map_file%.map}-clipboard.map"
 fi
@@ -359,16 +399,28 @@ fi
     if [ "$has_hrefs" = "1" ]; then
         echo "    Java_exact_android_HrefNative_*;"
     fi
+    if [ "$has_native_views" = "1" ]; then
+        echo "    Java_exact_android_ExactNativeViewHost_nativeCapability;"
+        echo "    Java_exact_android_NativeMeasurement_report;"
+    fi
+    if [ "$has_local_calls" = 1 ]; then
+        echo "    Java_exact_android_LocalCalls_*;"
+    fi
     echo "  local:"
     echo "    *;"
     echo "};"
 } > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
-    mv "$stage/jni.map" "$jni_map_file"
+    jni_map_tmp=$(mktemp "$root/target/android/.jni-map.XXXXXX")
+    cp "$stage/jni.map" "$jni_map_tmp"
+    mv "$jni_map_tmp" "$jni_map_file"
 fi
 rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
 # Admit every plan at build time (P13), including the generic engine.
 link_extra_flags=""
+if [ "$use_core" = 1 ] && [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls" != "00" ]; then
+    link_extra_flags="--app-module-development"
+fi
 if [ "$has_images" = "1" ]; then
     link_extra_flags="$link_extra_flags --images"
 fi
@@ -513,7 +565,7 @@ if [ -n "$world_game" ]; then
 fi
 
 echo "[3/6] Compiling Kotlin/Java sources..."
-kt_sources=""
+set --
 for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     base=$(basename "$f")
     if [ -n "$world_game" ] && [ "$base" = "ExactWorldHostStub.kt" ]; then
@@ -570,154 +622,305 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_predictive_back" = "1" ] && [ "$base" = "ExactPredictiveBackStub.kt" ]; then
         continue
     fi
-    kt_sources="$kt_sources $f"
+    if [ -f "$nv_stage/src/ExactProtocol.kt" ] && [ "$base" = ExactProtocolStub.kt ]; then
+        continue
+    fi
+    if [ "$has_local_calls" = 1 ] && [ "$base" = ExactLocalCallsStub.kt ]; then
+        continue
+    fi
+    if [ "$has_native_views" = "1" ] && [ "$base" = "ExactNativeViewHostStub.kt" ]; then
+        continue
+    fi
+    set -- "$@" "$f"
 done
 if [ "$has_clock" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
 fi
 if [ "$has_video" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
 fi
 if [ "$has_ibc" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
 fi
 if [ "$has_layout_motion" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/layout/LayoutMotion.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/layout/LayoutMotion.kt"
 fi
 if [ "$has_transforms" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/transforms/ExactTransforms.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/transforms/ExactTransforms.kt"
 fi
 if [ "$has_clipboard" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt $root/modules/packages/clipboard/android/ClipboardText.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt" \
+        "$root/modules/packages/clipboard/android/ClipboardText.kt"
 fi
 if [ "$has_hrefs" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/links/ExactExternalLink.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/links/ExactExternalLink.kt"
 fi
 if [ "$has_colour_roles" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/colours/ExactDynamicPalette.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/colours/ExactDynamicPalette.kt"
 fi
 if [ "$has_vectors" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/vectors/ExactVectorRenderer.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/vectors/ExactVectorRenderer.kt"
 fi
 if [ "$has_dialogs" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt $root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
+    set -- "$@" \
+        "$root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt" \
+        "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
 fi
 if [ "$has_predictive_back" = "1" ]; then
     for pbf in "$root"/android/hybrid/app/src/main/java/exact/android/predictiveback/*.kt; do
-        kt_sources="$kt_sources $pbf"
+        set -- "$@" "$pbf"
+    done
+fi
+if [ "$has_local_calls" = 1 ]; then
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"
+    if [ "$has_native_views" = 0 ]; then
+        set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"
+    fi
+fi
+if [ "$has_native_views" = "1" ]; then
+    for nvh in "$root"/android/hybrid/app/src/main/java/exact/android/nativeviews/*.kt; do
+        set -- "$@" "$nvh"
     done
 fi
 if [ "$has_fonts" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
 fi
 if [ "$has_images" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
-        kt_sources="$kt_sources $imf"
+        set -- "$@" "$imf"
     done
 fi
 if [ "$has_paragraphs" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/paragraph/Paragraph.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/paragraph/Paragraph.kt"
 fi
 if [ "$has_tier2" = "1" ]; then
     for tf in "$root"/android/hybrid/app/src/main/java/exact/android/tier2/*.kt; do
-        kt_sources="$kt_sources $tf"
+        set -- "$@" "$tf"
     done
 fi
 if [ -n "$world_game" ]; then
-    javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" \
+    printf '%s\0' \
         "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java" \
-        "$root/android/shell/java/dev/exact/shell/ExactWorldGlyphs.java"
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
+        "$root/android/shell/java/dev/exact/shell/ExactWorldGlyphs.java" > "$stage/java-sources.list"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
 fi
-# Reuse one verified host DEX across Contract edits. Keep the world Java build,
-# custom runners and release profiles on the full compiler path.
-host_dex() {
-    [ "$profile" = host-dev ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
-    # shellcheck disable=SC2086
-    python3 - "$1" "$stage" "$root" "$kotlinc" "$kotlin_stdlib" "$r8_jar" "$android_jar" $kt_sources <<'PYEOF'
+if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
+    if [ "$has_native_views$has_local_calls" = "00" ]; then
+        set -- "$@" "$nv_stage/src/ExactProtocol.kt"
+    else
+        set -- "$@" "$root/android/hybrid/compile/ExactProtocol.kt"
+    fi
+fi
+printf '%s\0' "$@" > "$stage/kt-sources.list"
+
+# The only app inputs used to compile the Android host are its selected features.
+# A class hit restores both jars together. It never restores providers, SDKs, R or DEX.
+host_product() {
+    python3 -I - "$1" "$2" "$stage" "$nv_stage" "$root" "$kotlinc" \
+        "$kotlin_compiler_cp" "$kotlin_stdlib" "$android_jar" "$r8_jar" <<'PYEOF'
 from hashlib import sha256
 from pathlib import Path
 import os, shutil, sys, tempfile
 
-mode, stage, root, compiler, *inputs = sys.argv[1:]
-stage, root = Path(stage), Path(root)
-java = Path(shutil.which("java") or "").resolve()
-modules = java.parent.parent / "lib/modules"
-kotlin = Path(compiler).resolve()
-libs = kotlin.parent.parent / "lib"
-if not modules.is_file() or not (libs / "kotlin-compiler.jar").is_file():
-    sys.exit(1)
-if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resolve() != java:
-    sys.exit(1)
+kind, mode, stage, modules, root, runner, compiler_cp, stdlib, android, r8 = sys.argv[1:]
+stage, modules, root = Path(stage), Path(modules), Path(root)
 if any(os.getenv(k) for k in ("JAVACMD", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
-                               "JDK_JAVA_OPTIONS", "KOTLIN_RUNNER", "KOTLIN_COMPILER", "KOTLIN_TOOL")):
+                               "JDK_JAVA_OPTIONS", "JDK_JAVAC_OPTIONS", "KOTLIN_RUNNER", "KOTLIN_COMPILER",
+                               "KOTLIN_TOOL", "KOTLIN_HOME", "KOTLINC", "ZIPOPT")):
+    sys.exit(1)
+java = Path(shutil.which("java") or "").resolve()
+jdk = java.parent.parent
+if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resolve() != java:
     sys.exit(1)
 
 recipe = root / "android/hybrid"
-key = sha256()
-for path in [recipe / "build.sh", recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro", recipe / "app/proguard-hrefs.pro", java, modules,
-             kotlin, *sorted(libs.glob("*.jar")), *map(Path, inputs)]:
+inputs = [recipe / "build.sh", java, jdk / "lib/modules", Path(stdlib), Path(android)]
+inputs.extend(sorted((jdk / "lib/server").glob("libjvm.*")))
+if compiler_cp:
+    inputs.extend(map(Path, compiler_cp.split(os.pathsep)))
+else:
+    kotlin = Path(runner).resolve()
+    libs = kotlin.parent.parent / "lib"
+    if not (libs / "kotlin-compiler.jar").is_file():
+        sys.exit(1)
+    inputs.extend([kotlin, *sorted(libs.glob("*.jar"))])
+if kind == "dex":
+    inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
+                   recipe / "app/proguard-hrefs.pro"])
+    outputs = [stage / "dex/classes.dex"]
+else:
+    outputs = [stage / "app-classes.jar", modules / "exact-native-api.jar"]
+    if (stage / "java-sources.list").exists():
+        javac = Path(shutil.which("javac") or "").resolve()
+        if javac != jdk / "bin/javac":
+            sys.exit(1)
+        inputs.append(javac)
+for language in ["kt", "java"]:
+    sources = stage / (language + "-sources.list")
+    if language == "kt" or sources.exists():
+        inputs.extend(Path(os.fsdecode(p)) for p in sources.read_bytes().split(b"\0") if p)
+
+key = sha256(kind.encode())
+for path in inputs:
     key.update(os.fsencode(path) + b"\0")
     digest = sha256()
     try:
         with path.open("rb") as f:
             for chunk in iter(lambda: f.read(1024 * 1024), b""):
                 digest.update(chunk)
-    except FileNotFoundError:
+    except OSError:
         sys.exit(1)
     key.update(digest.digest())
 
-dex = stage / "dex/classes.dex"
-before = stage / "dex-key"
-cache = root / "target/android/host.dex"
-if mode == "load":
-    before.write_bytes(key.digest())
-    if not cache.is_file():
-        sys.exit(1)
-    record = cache.read_bytes()
-    key.update(record[32:])
-    if record[:32] != key.digest():
-        sys.exit(1)
-    dex.write_bytes(record[32:])
-elif before.read_bytes() == key.digest() and list(dex.parent.glob("*.dex")) == [dex]:
-    content = dex.read_bytes()
-    key.update(content)
-    try:
+before = stage / (kind + "-key")
+cache = root / "target/android" / ("host." + kind)
+try:
+    if mode == "load":
+        before.write_bytes(key.digest())
+        if not cache.is_file() or cache.stat().st_size > 32 * 1024 * 1024:
+            sys.exit(1)
+        record = cache.read_bytes()
+        key.update(record[32:])
+        if record[:32] != key.digest():
+            sys.exit(1)
+        body = record[32:]
+        for output in outputs:
+            length = int.from_bytes(body[:4], "little")
+            if not length or length + 4 > len(body):
+                sys.exit(1)
+            output.write_bytes(body[4:4+length])
+            body = body[4+length:]
+        if body:
+            sys.exit(1)
+    else:
+        if before.read_bytes() != key.digest():
+            sys.exit(1)
+        if kind == "dex" and list(outputs[0].parent.glob("*.dex")) != outputs:
+            sys.exit(1)
+        body = bytearray()
+        for output in outputs:
+            content = output.read_bytes()
+            body.extend(len(content).to_bytes(4, "little"))
+            body.extend(content)
+        key.update(body)
         with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
             fresh = Path(tmp) / cache.name
-            fresh.write_bytes(key.digest() + content)
+            fresh.write_bytes(key.digest() + body)
             fresh.replace(cache)
-    except OSError as error:
-        sys.exit(str(error))
+except OSError:
+    sys.exit(1)
 PYEOF
 }
 
-if host_dex load; then
-    echo "Reusing verified host DEX."
-    rm "$stage/dex-key"
-else
+# A whole DEX can only stand in for an app with no native providers.
+host_dex() {
+    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls" = "00" ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
+    host_product dex "$1"
+}
+
+compile_host() {
+    if [ -n "$world_game" ]; then
+        xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
+    fi
     compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
     if [ -n "$kotlin_compiler_jar" ]; then
-        # shellcheck disable=SC2086
         java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
             -jvm-target 17 \
             -no-stdlib \
             -no-reflect \
             -classpath "$compile_cp" \
             -d "$stage/classes" \
-            $kt_sources
+            "$@"
     else
-        # shellcheck disable=SC2086
         "$kotlinc" \
             -jvm-target 17 \
             -no-reflect \
             -classpath "$compile_cp" \
             -d "$stage/classes" \
-            $kt_sources
+            "$@"
     fi
 
+    if [ "$has_native_views$has_local_calls" != "00" ]; then
+        mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
+        for cls in \
+            ExactActivityResult ExactOperationEntry ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
+            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt; do
+            for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
+                if [ -f "$cf" ]; then
+                    cp "$cf" "$nv_stage/api/exact/android/"
+                fi
+            done
+        done
+        for km in "$stage"/classes/META-INF/*.kotlin_module; do
+            if [ -f "$km" ]; then
+                cp "$km" "$nv_stage/api/META-INF/"
+            fi
+        done
+        (cd "$nv_stage/api" && zip -q -r "$nv_stage/exact-native-api.jar" .)
+        if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
+            rm "$stage/classes/exact/android/ExactProtocolKt.class"
+        fi
+    fi
+    if [ "$has_local_calls" = 0 ]; then
+        rm -f "$stage/classes/exact/android/ExactLocalCallsStubKt.class"
+    fi
+    if [ "$has_native_views" = "0" ]; then
+        # All stub helpers in ExactNativeViewHostStub.kt are inline; remove the unreferenced
+        # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
+        rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
+    fi
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
+}
+
+if host_dex load; then
+    echo "Reusing verified host DEX."
+    rm "$stage/dex-key"
+else
+    if [ "$has_native_views$has_local_calls" != "00" ] && host_product classes load; then
+        echo "Reusing verified Android host classes and provider API."
+        rm "$stage/classes-key"
+    else
+        compile_host "$@"
+    fi
+
+    if [ "$has_native_views$has_local_calls" != "00" ]; then
+        mkdir -p "$stage/app-module-classes"
+        app_module_cp="$android_jar:$kotlin_stdlib:$nv_stage/exact-native-api.jar"
+        for lib in "$nv_stage"/src/*.jar; do
+            [ -f "$lib" ] || continue
+            app_module_cp="$app_module_cp:$lib"
+        done
+        set --
+        for nvf in "$nv_stage"/src/*.kt; do
+            [ -f "$nvf" ] || continue
+            set -- "$@" "$nvf"
+        done
+        if [ -n "$kotlin_compiler_jar" ]; then
+            java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+                -module-name exact-app-modules \
+                -jvm-target 17 \
+                -no-stdlib \
+                -no-reflect \
+                -classpath "$app_module_cp" \
+                -d "$stage/app-module-classes" \
+                "$@"
+        else
+            "$kotlinc" \
+                -module-name exact-app-modules \
+                -jvm-target 17 \
+                -no-reflect \
+                -classpath "$app_module_cp" \
+                -d "$stage/app-module-classes" \
+                "$@"
+        fi
+    fi
+
+    has_app_modules_jar=0
+    if [ -d "$stage/app-module-classes" ]; then
+        (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
+        has_app_modules_jar=1
+    fi
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro"
@@ -727,36 +930,53 @@ else
         if [ "$has_hrefs" = "1" ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
         fi
-        java -cp "$r8_jar" com.android.tools.r8.R8 "$@" \
-            --output "$stage/dex" \
-            "$stage/app-classes.jar" \
-            "$kotlin_stdlib"
+        set -- "$@" --output "$stage/dex" "$stage/app-classes.jar"
+        if [ "$has_app_modules_jar" = "1" ]; then
+            set -- "$@" "$stage/app-modules.jar"
+            for lib in "$nv_stage"/src/*.jar; do
+                [ -f "$lib" ] || continue
+                set -- "$@" "$lib"
+            done
+        fi
+        java -cp "$r8_jar" com.android.tools.r8.R8 "$@" "$kotlin_stdlib"
     else
+        set -- "$stage/app-classes.jar"
+        if [ "$has_app_modules_jar" = "1" ]; then
+            set -- "$@" "$stage/app-modules.jar"
+            for lib in "$nv_stage"/src/*.jar; do
+                [ -f "$lib" ] || continue
+                set -- "$@" "$lib"
+            done
+        fi
         "$build_tools/d8" \
             --release \
             --min-api "$api_level" \
             --lib "$android_jar" \
             --output "$stage/dex" \
-            "$stage/app-classes.jar" \
+            "$@" \
             "$kotlin_stdlib"
     fi
 fi
 
 echo "[4/6] Packaging APK..."
+manifest="$root/android/hybrid/app/src/main/AndroidManifest.xml"
+if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
+    manifest="$nv_stage/src/AndroidManifest.xml"
+fi
 
-if [ -n "$world_game" ]; then
-    sed -e "s/EXACT_PACKAGE/$pkg/g" \
-        -e "s/EXACT_APP_NAME/$app_name/g" \
-        -e 's/android:minSdkVersion="29"/android:minSdkVersion="33"/' \
-        -e 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />|' \
-        "$root/android/hybrid/app/src/main/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
-else
-    sed -e "s/EXACT_PACKAGE/$pkg/g" -e "s/EXACT_APP_NAME/$app_name/g" \
-        "$root/android/hybrid/app/src/main/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
-fi
-if [ "$allow_cleartext" = "1" ]; then
-    python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.read_text(); p.write_text(s.replace("android:extractNativeLibs=\"false\"", "android:extractNativeLibs=\"false\"\n        android:usesCleartextTraffic=\"true\"", 1))' "$stage/AndroidManifest.xml"
-fi
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" <<'PYEOF'
+from pathlib import Path
+import sys
+from xml.sax.saxutils import quoteattr
+source, output, package, label, game, cleartext = sys.argv[1:]
+xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
+if game:
+    xml = xml.replace('android:minSdkVersion="29"', 'android:minSdkVersion="33"')
+    xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
+if cleartext == '1':
+    xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
+PYEOF
 
 if { [ "$has_images" = "1" ] || [ "$has_video" = "1" ] || [ "$has_fonts" = "1" ]; } && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
     python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" <<'PYEOF'
@@ -790,6 +1010,11 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
 PYEOF
 fi
 
+# Reuse the IDs compiled into the selected libraries' R classes.
+set --
+if [ -f "$nv_stage/src/resources.zip" ]; then
+    set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
+fi
 "$build_tools/aapt2" link \
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \
@@ -810,7 +1035,7 @@ fi
     -0 .otf \
     -0 .TTF \
     -0 .OTF \
-    -o "$stage/unsigned.apk"
+    -o "$stage/unsigned.apk" "$@"
 
 (
     cd "$stage"
@@ -851,6 +1076,11 @@ set -- \
 if [ -n "$world_game" ]; then
     set -- "$@" --unstripped-surface "$stage/unstripped/libexact_surface.so"
 fi
+if [ "$has_native_views" = "1" ]; then
+    set -- "$@" --expect-native-views
+else
+    set -- "$@" --no-native-views
+fi
 if [ "$allow_cleartext" = "1" ]; then
     set -- "$@" --allow-cleartext
 fi
@@ -859,6 +1089,9 @@ cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-de
     -p exact-android-tool --bin exact-android-tool -- "$@"
 
 mv "$stage/signed.apk" "$out_apk"
+if [ -f "$stage/classes-key" ] && ! host_product classes save; then
+    echo "Published $out_apk without updating the Android host classes." >&2
+fi
 if [ -f "$stage/dex-key" ] && ! host_dex save; then
     echo "Published $out_apk without updating the host DEX cache." >&2
 fi

@@ -284,3 +284,23 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
         "{nested:?}"
     );
 }
+
+#[test]
+fn preview_locates_only_the_refused_literal_link_properties() {
+    let source = b"component App:\n  view:\n    column:\n      link href=\"/\":\n        text \"Home\"\n      link href=\"settings\":\n        text \"Settings\"\n      link href=\"details\":\n        text \"Details\"\n";
+    let (check, _) = run("exact check --strict", &[("app.contract", source)]);
+    let [finding] = check.findings.as_slice() else {
+        panic!("{:?}", check.findings)
+    };
+    assert_eq!(finding.actual.as_deref(), Some("value.prop.href"));
+    let ranges: Vec<_> = finding
+        .range
+        .iter()
+        .chain(finding.related.iter().map(|r| &r.range))
+        .map(|r| {
+            assert_eq!(&source[r.start as usize..r.end as usize], b"href");
+            (r.line, r.column)
+        })
+        .collect();
+    assert_eq!(ranges, [(6, 12), (8, 12)]);
+}

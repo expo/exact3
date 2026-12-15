@@ -732,10 +732,10 @@ fn nested(
             if census.development && plan.router.is_some() && tag == "a" {
                 body = "e.preventDefault();".to_owned() + &body;
             }
-            let extra = crate::active::events::extended(h.event);
-            if extra
-                || (h.event == exact_plan::EventKind::Input
-                    && !(census.development || transactional(plan)))
+            if plan.view_event_name(&h).is_none()
+                && (crate::active::events::extended(h.event)
+                    || (h.event == exact_plan::EventKind::Input
+                        && !(census.development || transactional(plan))))
             {
                 let authored = h.args.len as usize;
                 let count = (plan.action(h.action).params.len as usize)
@@ -819,6 +819,7 @@ fn nested(
             if captures_row {
                 press = format!("(($ids)=>{press})($ids.slice())");
             }
+            press = crate::modules::local::handler(plan, &h, press)?;
             if node.handlers.len > 1 {
                 handlers.push(format!(
                     "{{press:{press}{}}}",

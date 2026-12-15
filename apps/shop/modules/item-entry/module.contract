@@ -1,0 +1,4 @@
+module:
+  view item-entry:
+    prop prompt: string
+    event entered(value: string)

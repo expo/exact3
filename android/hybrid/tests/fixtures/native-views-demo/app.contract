@@ -1,0 +1,30 @@
+use counter-box, read, samples, openPicker from "local/counter"
+
+component App:
+  mutation greeting as shape string
+  action open:
+    send greeting = openPicker()
+  state running = false
+  resource last = samples() when running as shape string else empty()
+  action toggle:
+    running = !running
+  state count = 1
+  state loads = 0
+  state lastMsg = "none"
+  action onLoad:
+    loads = loads + 1
+    send greeting = read(label="Shop")
+  action onMsg(payload: string):
+    lastMsg = payload
+  action bump:
+    count = count + 1
+  view:
+    column height="100%" padding=16 gap=12:
+      counter-box count=count load=onLoad changed=onMsg width=260 testId="nv-counter"
+      button press=bump testId="bump-btn":
+        text "Bump"
+      text (greeting ?? "Waiting") testId="reply"
+      text `Loads:${loads} Msg:${lastMsg}` testId="status"
+      button "Stream" testId="stream" press=toggle
+      text last testId="sample"
+      button "Open" testId="open" press=open

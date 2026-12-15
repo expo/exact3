@@ -211,6 +211,16 @@ pub(crate) fn control_paint(
                 .facts
                 .worlds
                 .admits(plan, &plan.node(exact_plan::NodesId(site as u32)));
+            // The wrapper paints the authored ring for its focused backing canvas.
+            if world
+                && selector == ":focus-visible"
+                && b.id == StyleId::OutlineStyle as u16
+                && !matches!(value.as_str(), Some("none" | "hidden"))
+            {
+                rule.push_str(&format!(
+                    "{target}>canvas[data-exact-world]:focus-visible{{outline:none}}"
+                ));
+            }
             let selector = match selector {
                 ":focus-visible" if world => {
                     ":is(:focus-visible,:has(>canvas[data-exact-world]:focus-visible))"
@@ -240,6 +250,18 @@ pub(crate) fn control_paint(
         for id in node.bindings.iter() {
             let mut b = plan.binding(id);
             if b.kind == exact_plan::BindingKind::Style {
+                if b.id == StyleId::Appearance as u16
+                    && super::props::literal(plan, site, exact_kernel_style::PropId::Type)
+                        .as_deref()
+                        == Some("number")
+                    && crate::expr::constant(plan, b.expr, &Default::default())
+                        .is_some_and(|v| matches!(v.as_str(), Some("textfield" | "none")))
+                {
+                    let rule = census.control_paint.entry(site).or_default();
+                    for part in ["inner", "outer"] {
+                        rule.push_str(&format!("input[data-exact-control=\"{site}\"][type=number]::-webkit-{part}-spin-button{{-webkit-appearance:none;margin:0}}"));
+                    }
+                }
                 if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
                     b.id = property as u16;
                     paint(census, site, selector, b)?;
@@ -575,7 +597,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::OutlineColor => Print(Color),
         S::VerticalAlign | S::BaselineShift => NotYet("inline image and atom paint rows need the paragraph atom projection"),
         S::PlaceholderColor => Behaviour("the field paints its hint through ::placeholder"),
-        S::FontSmoothing => NotYet("-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux"),
+        S::FontSmoothing => Print(Keyword),
         S::Rotate => Print(Text),
         S::RotateAxis => MergedInto(S::Rotate),
         S::Translate | S::TranslatePercent | S::TranslateZ => NotYet("translation needs its pixel and percentage rows combined"),
@@ -603,6 +625,7 @@ const fn printed() -> usize {
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
         StyleId::PressHaptic => return "--exact-press-haptic",
+        StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
         StyleId::Rotate => return "rotate",
         StyleId::LineClamp => return "-webkit-line-clamp",

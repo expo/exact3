@@ -175,8 +175,10 @@ final class SessionView: NSView {
       guard let self else { return event }
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
-      // Popovers and sheets can use a window supplied by AppKit.
-      if let owner = event.window, owner !== window, routeAppEditorKey(self, owner, event) {
+      // Only AppKit-supplied windows lack our sendEvent override.
+      if let owner = event.window, owner !== window, owner !== routeSheets.front,
+        routeAppEditorKey(self, owner, event)
+      {
         return nil
       }
       return event
@@ -417,6 +419,7 @@ final class SessionView: NSView {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
       let err = sessionError()
+      completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
         refreshNavigationInsets(self)
@@ -443,7 +446,8 @@ final class SessionView: NSView {
         }
       }
       try apply(revision)
-      _ = acknowledgeAppRevision(self, session, &ack)
+      let accepted = acknowledgeAppRevision(self, session, &ack)
+      completeModuleCommands(self, accepted)
       settleMacAccessory(self)
       viewport.applied(self, session, revision)
       routeSheets.settle(self)
@@ -471,6 +475,7 @@ final class SessionView: NSView {
         }
       }
     } catch {
+      completeModuleCommands(self, false)
       // Other factories in this revision may already have queued events.
       for view in views.values { retireMacNativeView(view) }
       let refused = exact_session_refuse(session, &ack)

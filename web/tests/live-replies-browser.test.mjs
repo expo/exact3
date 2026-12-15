@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -355,18 +355,34 @@ test('a standalone state edit updates the selected preview without a stream',asy
   }
 },30000);
 
-for(const forwarded of [false,true])test('live Markdown follows keyed resource rows, prop='+forwarded,async()=>{
+for(const mode of ['direct','forwarded','siblings','guarded'])test('live Markdown follows keyed resource rows, '+mode,async()=>{
+  const forwarded=mode==='forwarded';
+  const guarded=mode==='guarded';
+  const siblings=mode==='siblings';
+  const row=guarded?`column gap=4 padding=2:
+          text e.id
+          if e.assistant:
+            text e.text markup="markdown" testId=e.id
+          else:
+            text e.text`:siblings?`text e.id
+        text e.text markup="markdown" testId="reply"
+        text "**plain**"`:'text e.text markup="markdown" testId="reply"';
   const app=mkdtempSync(join(tmpdir(),'exact-live-transcript-'));
   const out=join(app,'site');
   let browser;
   try{
     const config={app:{id:'dev.exact.transcript',name:'Transcript'},name:'Transcript',host:{web:{}}};
-    const source=`type Entry = { id: string, text: string }
+    const source=`type Entry = { id: string, text: string, assistant: bool }
 type Reply = { entries: Entry[] }
 
 component App:
   state query = "Hello"
-  resource reply = chat(query) as shape Reply else empty()
+  ${guarded?`state ready = false
+  action start:
+    ready = true
+  action hide:
+    query = "hide"
+  `:''}resource reply = chat(query)${guarded?' when ready':''} as shape Reply else empty()
   action change:
     query = "World"
   action reorder:
@@ -377,7 +393,9 @@ component App:
     query = "literal"
   view:
     column:
-      button "Change" press=change
+      ${guarded?`button "Start" press=start
+      button "Hide" press=hide
+      `:''}button "Change" press=change
       button "Swap" press=reorder
       button "Remove" press=remove
       button "Literal" press=unformatted
@@ -389,12 +407,12 @@ component Transcript:
   view:
     column:
       `:''}for e in ${forwarded?'entries':'reply.entries'} key=e.id:
-        text e.text markup="markdown" testId="reply"
+        ${row}
 `;
     writeFileSync(join(app,'app.ts'),`export function chat(query: string) {
-  const one = {id:"one",text:query === "literal" ? "[inert](https://example.org)" :
+  const one = {id:"one",assistant:query!=="hide",text:query === "literal" ? "[inert](https://example.org)" :
     query === "Hello" ? "**Hello**" : "**World**"};
-  const two = {id:"two",text:"*café*"};
+  const two = {id:"two",assistant:true,text:"*café*"};
   return {entries:query === "swap" ? [two,one] :
     query === "remove" || query === "literal" ? [one] : [one,two]};
 }`);
@@ -403,8 +421,16 @@ component Transcript:
     writeFileSync(join(app,'app.json'),JSON.stringify(config));
     const rejected=check();
     expect(rejected.exitCode).toBe(1);
-    expect(rejected.stdout.toString()).toContain(forwarded?'component property':'not baked');
+    expect(rejected.stdout.toString()).toContain(forwarded?'component property':guarded||siblings?'second node':'not baked');
     writeFileSync(join(app,'app.json'),JSON.stringify({...config,web_live_markdown:true}));
+    if(siblings){
+      for(const extra of ['text e.text markup="markdown"','button "Change" press=change']){
+        writeFileSync(join(app,'app.contract'),source.replace('text "**plain**"',extra));
+        const invalid=check();
+        expect(invalid.exitCode).toBe(1);
+        expect(invalid.stdout.toString()).toContain('row has a second node');
+      }
+    }
     const computed=source.replace('reply.entries','reply.entries.filter(e => e.id != "")');
     writeFileSync(join(app,'app.contract'),computed);
     expect(check().stdout.toString()).toContain('Row Markdown list');
@@ -438,14 +464,19 @@ component Transcript:
         return {instance:{exports:{...reader,parse(){parses++;return reader.parse();}}}};
       };
     });
-    const rows=page.getByTestId('reply');
+    const rows=page.getByTestId(guarded?/^(one|two)$/: 'reply');
     const show=async(texts,n)=>{
       await until(async()=>JSON.stringify(await rows.allTextContents())===JSON.stringify(texts),
         'replies '+texts);
       expect(await page.evaluate(()=>parses)).toBe(n);
+      if(siblings)expect(await page.getByText('**plain**',{exact:true}).count()).toBe(texts.length);
     };
     const click=name=>page.getByRole('button',{name,exact:true}).click();
     await page.goto('https://transcript.example/');
+    if(guarded){
+      await show([],0);
+      await click('Start');
+    }
     await show(['**Hello**','*café*'],0);
     await page.evaluate(()=>loadReader());
     await show(['Hello','café'],2);
@@ -463,7 +494,73 @@ component Transcript:
     expect(await rows.locator('span,a,img').count()).toBe(0);
     await click('Change');
     await show(['World','café'],6);
+    if(guarded){
+      await click('Hide');
+      await show(['café'],6);
+      expect(await page.getByText('**World**',{exact:true}).count()).toBe(1);
+      expect(await page.getByTestId('one').count()).toBe(0);
+      await click('Change');
+      await show(['World','café'],7);
+      expect(await page.getByText('**World**',{exact:true}).count()).toBe(0);
+    }
     expect(errors).toEqual([]);
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test('a stream callback alone can send ordered world messages',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-stream-world-'));
+  const out=join(app,'site');
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      app:{id:'dev.exact.stream',name:'Stream'},name:'Stream',
+      event_streams:{row:{on_event:'sendEdit'}},web_worlds:{world:{dir:'world'}},
+    }));
+    writeFileSync(join(app,'app.contract'),`type Row = { text: string }
+type Game = { live: bool }
+source edits() -> Row:
+  origin serving
+  url "/edits"
+component App:
+  resource game = exactSurface("world") as shape Game
+  resource row = edits() when game.live as shape Row else empty()
+  action sendEdit:
+    sendGameMessage("world", "edit", row.text)
+  view:
+    canvas surface=world() width=100 height=100 aria-label="Preview"
+`);
+    mkdirSync(join(app,'world'));
+    writeFileSync(join(app,'world/bridge.json'),JSON.stringify({files:['embed.mjs'],messagesIn:{edit:'Str'}}));
+    writeFileSync(join(app,'world/embed.mjs'),`export function mount(canvas,{onRecord}){
+      window.log=[];
+      return {
+        ready:Promise.resolve().then(()=>{onRecord({live:true},1);return true}),
+        send(topic,value){log.push([topic,value])},
+        close(){}
+      }
+    }`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1000)).toBe(0);
+    writeFileSync(out+'.json',built.stdout);
+    const serve=staticPublication(out);
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.route('**/*',async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path==='/edits')return route.fulfill({contentType:'text/event-stream',body:frame('first')+frame('second')});
+      const {found}=await serve(path);
+      if(!found)return route.abort();
+      return route.fulfill({contentType:path==='/'?'text/html':'text/javascript',body:found.body});
+    });
+    await page.goto('https://stream.example/');
+    await until(async()=>errors.length || await page.evaluate(()=>window.log?.length>=2),'both messages');
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(()=>window.log)).toEqual([['edit','first'],['edit','second']]);
   }finally{
     await browser?.close();
     rmSync(app,{recursive:true,force:true});

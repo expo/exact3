@@ -1,7 +1,6 @@
 //! Where a `use` specifier leads (LLP 1091 D8/D9): `./` and `../` paths
 //! inside the using file's root (its app, or its package), `exact:` modules
-//! compiled into the compiler, and packages found through `node_modules` as
-//! Node finds them.
+//! built into the compiler, app-owned packages, and installed packages.
 
 use std::{
     collections::BTreeMap,
@@ -35,7 +34,7 @@ pub enum Origin {
     },
     /// An `exact:` module, compiled in.
     Builtin,
-    /// A checkout declaration and the name selected by the package specifier.
+    /// A schema selected by exact package identity, from the SDK or the app.
     Pinned(String),
 }
 
@@ -68,7 +67,11 @@ impl Resolved {
         policy: Option<&mut crate::workspace_policy::ActivePolicy>,
         app: &Path,
     ) -> io::Result<String> {
-        if matches!(self.origin, Origin::Pinned(_)) {
+        if let Origin::Pinned(id) = &self.origin {
+            if id.starts_with("local/") {
+                return exact_module_schema::local::declaration(app, id)
+                    .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why));
+            }
             return crate::workspace_policy::read_bounded_under(
                 policy,
                 &pinned_declarations(),
@@ -245,6 +248,25 @@ pub(crate) fn resolve_reading_in(
             "contract-use-path",
             format!("a built-in module uses only built-ins, not `{spec}`"),
         ));
+    }
+    if let Some(slug) = spec.strip_prefix("local/") {
+        if *from != Origin::App {
+            return Err((
+                "contract-use-local",
+                format!("Import `{spec}` from an app source."),
+            ));
+        }
+        // Resolve the reserved namespace before package lookup, even on a
+        // refusal. The schema reader validates the specifier and the roster.
+        consulted.push(app_root.join("app.json"));
+        let inputs = exact_module_schema::local::inputs(app_root, spec)
+            .map_err(|why| ("contract-use-local", why))?;
+        consulted.extend(inputs);
+        return Ok(Resolved {
+            key: app_root.join("modules").join(slug).join("module.contract"),
+            builtin: None,
+            origin: Origin::Pinned(spec.into()),
+        });
     }
     let importer = from.root(app_root).unwrap_or(app_root);
     let boundary = if importer.starts_with(app_root) {
@@ -686,7 +708,11 @@ fn package(
     let target = found.join(relative);
     // The export by the path the package offers it at: retargeting a link
     // there changes the file without touching the old one.
-    consulted.push(target.clone());
+    // Optional native view discovery also visits ordinary JavaScript
+    // dependencies. A missing Contract entry there is not a publication input.
+    if pins || target.is_file() {
+        consulted.push(target.clone());
+    }
     let key = target.canonicalize().map_err(|e| {
         *unreadable = Some(Unreadable::Export(format!("{name}/{relative}")));
         (

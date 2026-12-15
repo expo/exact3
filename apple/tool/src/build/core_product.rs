@@ -44,6 +44,8 @@ impl Own {
 /// it is, if either, whether it reports the host's launch mark on a device, and the core
 /// links generated for its plan.
 pub(super) struct Selected {
+    pub(super) packages: super::native_views::local::Packages,
+    development: bool,
     own: Option<Own>,
     observed: bool,
     stress_lab: bool,
@@ -159,6 +161,13 @@ pub fn build_observed_pair() -> Result<[Product; 2]> {
 }
 
 impl Selected {
+    pub(super) fn for_build(action: &BuildAction<'_>, development: bool) -> Self {
+        Self {
+            development,
+            ..Self::of(action)
+        }
+    }
+
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
             BuildAction::LinkOwn(own) => (Some(*own), false),
@@ -167,6 +176,8 @@ impl Selected {
         };
         Self {
             own,
+            packages: Default::default(),
+            development: false,
             observed,
             stress_lab: own == Some(Own::Tier2),
             images: false,
@@ -192,23 +203,30 @@ impl Selected {
         self.own == Some(Own::Tier2)
     }
 
-    pub(super) fn select_clipboard_writer(
+    pub(super) fn select_app_providers(
         &mut self,
         plan: &exact_plan::Plan,
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
-        if !super::clipboard::select(plan, manifest, standalone)? {
+        let local = super::native_views::local::has_calls(plan)
+            || super::native_views::local::has_views(plan);
+        if local && !standalone {
+            return Err("Local Swift providers require a standalone UIKit app".into());
+        }
+        self.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
+        if !local && !self.clipboard_writer {
             return Ok(());
         }
         match self.own {
             None => self.own = Some(Own::Core),
             Some(Own::Core | Own::Tier2) => {}
             Some(Own::Seed | Own::DynamicCore) => {
-                return Err("copyText requires a per-app core or Tier-2 UIKit archive".into());
+                return Err(
+                    "Swift providers require a per-app core or Tier-2 UIKit archive".into(),
+                );
             }
         }
-        self.clipboard_writer = true;
         Ok(())
     }
 
@@ -353,13 +371,12 @@ impl Selected {
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.images = images;
             self.select_control = exact_core_link::plan_uses_select(plan);
-            let emitted = crate::admit::ios_links(
-                plan,
-                images,
-                self.is_tier2(),
-                native_hints,
-                scene_admission,
-            );
+            let emit = if self.development && self.packages.can_reuse_host() {
+                exact_core_link::emit_uikit_development
+            } else {
+                crate::admit::ios_links
+            };
+            let emitted = emit(plan, images, self.is_tier2(), native_hints, scene_admission);
             self.links = Some(emitted.map_err(|refusal| {
                 Failure::finding(
                     format!("the incremental core does not admit this plan whole: {refusal}; build it on the current engine"),
@@ -434,6 +451,8 @@ impl Selected {
             mac_reader: false,
             host_requires_std,
             ibex_carrier: self.ibex_carrier,
+            app_modules: self.packages.calls,
+            app_module_views: self.packages.local_views(),
             worker_haptics: self.worker_haptics,
             clipboard_writer: self.clipboard_writer,
             bar_menus: self.bar_menus,
@@ -641,6 +660,18 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "exact-apple-session/gestures".to_owned()
         });
     }
+    if plan.app_modules || plan.app_module_views {
+        let feature = if plan.app_modules {
+            "app-modules"
+        } else {
+            "app-module-views"
+        };
+        features.push(if piece == "session" {
+            feature.to_owned()
+        } else {
+            format!("exact-apple-session/{feature}")
+        });
+    }
     if plan.ibex_carrier {
         features.push(if piece == "session" {
             "ibex-carrier".to_owned()
@@ -809,6 +840,8 @@ pub struct CoreArchivePlan {
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
     pub ibex_carrier: bool,
+    pub app_modules: bool,
+    pub app_module_views: bool,
     pub worker_haptics: bool,
     pub clipboard_writer: bool,
     pub bar_menus: bool,
@@ -830,6 +863,7 @@ impl CoreArchivePlan {
             && !self.tier2
             && !self.gestures
             && !self.ibex_carrier
+            && !self.app_modules
             && !self.clipboard_writer
             && self.mac_store.is_none()
             && self.catalogue == "rust"
@@ -861,6 +895,9 @@ pub fn core_archive_recipe(
         extra_cfgs.push("exact_host_appkit");
         if plan.mac_reader {
             extra_cfgs.push("exact_mac_reader");
+        }
+        if plan.piece == "inputs" && plan.app_modules {
+            extra_cfgs.push("exact_mac_modules");
         }
         // The inputs archive accepts owned replies from either Mac provider.
         if plan.piece == "inputs" && (plan.ibex_carrier || plan.mac_store.is_some()) {

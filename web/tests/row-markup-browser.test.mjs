@@ -39,13 +39,14 @@ function corpus(size, first = 0) {
   });
 }
 
-function build(source, mode, data) {
+function build(source, mode, data, liveMarkdown = false) {
   const app = join(work, `case-${serial++}`);
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
   writeFileSync(join(app, 'app.json'), manifest);
   if (data) {
     const appJson = JSON.parse(manifest);
+    if (liveMarkdown) appJson.web_live_markdown = true;
     appJson.rust = {module: {package: 'row-reader-data'}};
     writeFileSync(join(app, 'app.json'), JSON.stringify(appJson));
     mkdirSync(join(app, 'rust/src'), {recursive: true});
@@ -195,6 +196,14 @@ function fixture(rows, {constant = false, live = false, count = 0, scroller = fa
       : `${indent}  for block in doc.blocks key=block.id:\n${indent}    text block.source markup="markdown" testId="block"\n`
       : `${indent}  text "Home"\n`);
 }
+
+test('the live opt-in cannot discard a baked Markdown row sibling', () => {
+  const rows = ['**Hello**'];
+  const source = fixture(rows).replace('text block.source', 'text "Label"\n          text block.source');
+  const {result} = build(source, 'release', answer(rows), true);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stdout.toString(), /extended row needs a live resource/);
+}, 120000);
 
 async function readRows(page) {
   return page.evaluate(() => {

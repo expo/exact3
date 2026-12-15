@@ -42,9 +42,9 @@ extension SessionView {
     guard postNativeInput(input, kind, request: request, value: value, reportError: reportError)
     else { return false }
     #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      runPosted(shown: true)
+      runPosted(shown: true, activation: kind == .submit)
     #else
-      runPosted()
+      runPosted(activation: kind == .submit)
     #endif
     return true
   }

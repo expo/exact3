@@ -1079,6 +1079,11 @@ impl Parser<'_> {
                 span,
             });
         }
+        let name = if name.contains('-') && self.eat_punct(".") {
+            format!("{name}.{}", self.ident()?.0)
+        } else {
+            name
+        };
         if self.eat_punct("(") {
             let args = self.call_args()?;
             self.item_end()?;
