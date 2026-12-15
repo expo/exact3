@@ -212,10 +212,12 @@ impl Planner {
         self.live || self.touched
     }
 
-    /// Whether core records an answer with this sequence: one older than an
-    /// answer already recorded is stale.
+    /// An epoch notice can begin a newer gesture or settle the current one. Each issued
+    /// sequence advances the applied total at most once.
     pub fn accepts(&self, ack: &Ack) -> bool {
-        !self.retired && (ack.sequence == 0 || ack.sequence >= self.answered)
+        !self.retired
+            && ((ack.sequence == 0 && ack.epoch >= self.epoch)
+                || (self.answered < ack.sequence && ack.sequence <= self.sequence))
     }
 
     /// Whether core should choose the list's window from its end.
@@ -357,21 +359,18 @@ impl Planner {
     /// than an answer already recorded changes nothing. Sequence 0 reports the
     /// input epoch: a newer one begins a gesture, the same one ends it.
     pub fn acknowledge(&mut self, ack: Ack) -> Option<Request> {
-        if self.retired {
+        if !self.accepts(&ack) {
             return None;
         }
         if ack.sequence == 0 {
             self.live = ack.epoch > self.epoch;
             self.touched |= self.live;
-            self.epoch = self.epoch.max(ack.epoch);
+            self.epoch = ack.epoch;
             return (self.end_wanted && !self.live)
                 .then(|| self.want_end())
                 .flatten();
         }
         self.epoch = self.epoch.max(ack.epoch);
-        if !self.accepts(&ack) {
-            return None;
-        }
         self.answered = ack.sequence;
         if !ack.cancelled {
             // The answer observed where the reader now is.

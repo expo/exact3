@@ -746,10 +746,17 @@ fn reordered_answers(mutant: Mutant) -> Checked {
     };
     trace.core.acknowledge(answer(2, 35.));
     trace.core.acknowledge(answer(1, 20.));
+    trace.core.acknowledge(answer(2, 20.));
+    trace.core.acknowledge(answer(4, 47.));
     let unapplied = trace.core.unapplied();
     ensure!(
         unapplied == 12.,
-        "a stale answer left {unapplied} points unapplied"
+        "a stale or unissued answer left {unapplied} points unapplied"
+    );
+    trace.core.acknowledge(answer(3, 47.));
+    ensure!(
+        trace.core.pending().is_none(),
+        "the issued row did not settle"
     );
     Ok(())
 }
@@ -929,7 +936,26 @@ fn a_deferred_anchor_lapses_when_the_reader_leaves_its_window() {
 }
 
 #[test]
-fn an_answer_older_than_a_recorded_one_changes_nothing() {
+fn an_old_gesture_notice_cannot_release_a_new_drag() {
+    let mut trace = Trace::opened(Mutant::None).unwrap();
+    let notice = |epoch| Ack {
+        sequence: 0,
+        epoch,
+        run: 0,
+        applied: 0.,
+        offset: 0.,
+        cancelled: false,
+    };
+    trace.core.acknowledge(notice(1));
+    trace.core.acknowledge(notice(2));
+    assert!(trace.edit(31, 1240., true, 0.).is_none());
+    assert!(trace.core.acknowledge(notice(1)).is_none());
+    let row = trace.core.acknowledge(notice(2)).unwrap();
+    assert_eq!((row.input_epoch, row.payload), (2, Payload::End));
+}
+
+#[test]
+fn only_issued_sequences_advance_the_applied_total() {
     reordered_answers(Mutant::None).unwrap();
 }
 
