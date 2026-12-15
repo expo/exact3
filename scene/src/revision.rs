@@ -48,6 +48,14 @@ pub trait Visit {
     fn side<R: Side>(&mut self);
 }
 
+impl Header {
+    /// A quick test for changed tables. Bit 63 covers every table numbered 63 or
+    /// higher. The typed row arrays and removal records retain the exact identity.
+    pub const fn table_bit(table: u32) -> u64 {
+        1u64 << if table < 63 { table } else { 63 }
+    }
+}
+
 impl Node {
     /// A node's key: its id and its id's generation.
     pub fn key(&self) -> u64 {
@@ -118,7 +126,7 @@ fn encode(
     }
     r.children.extend_from_slice(roots);
     if !items.is_empty() {
-        r.header.tables |= 1u64 << Table::Node as u32;
+        r.header.tables |= Header::table_bit(Table::Node as u32);
         r.nodes.reserve_exact(items.len());
         for item in items {
             let mut node = item.node;
@@ -131,7 +139,7 @@ fn encode(
     let mut feed = sides::Feed(&mut r, sides, Ok(()));
     each_side(&mut feed);
     feed.2?;
-    r.header.tables |= removals.iter().fold(0u64, |m, r| m | (1u64 << r.table));
+    r.header.tables |= removals.iter().fold(0u64, |m, r| m | Header::table_bit(r.table));
     r.removals = removals;
     Ok(r)
 }

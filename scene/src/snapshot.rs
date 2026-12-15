@@ -118,7 +118,7 @@ impl Snapshot {
             if Table::of(x.table).is_none() {
                 return Err(format!("removes {} from table {}, which the scene does not name; rebuild the host's readers", x.key, x.table));
             }
-            removal_mask |= 1u64 << x.table;
+            removal_mask |= Header::table_bit(x.table);
         }
         let empty_delta = !whole
             && h.roots as usize == self.roots.len()
@@ -322,7 +322,7 @@ impl Snapshot {
         // them or sent again. They are indexed once, in the entry table's own map type, so each
         // test is one search and links no B-tree code the table does not already link.
         let mut removed = Rows::<Entry>::new();
-        if removal_mask & (1u64 << Table::Entry as u32) != 0 {
+        if removal_mask & Header::table_bit(Table::Entry as u32) != 0 {
             for r in removals {
                 if r.table == Table::Entry as u32 {
                     removed.insert(r.key, Default::default());
@@ -805,7 +805,7 @@ fn navigation_changes(
             changes.push((old, Some(new)));
         }
     }
-    if removal_mask & (1u64 << Table::Entry as u32) != 0 {
+    if removal_mask & Header::table_bit(Table::Entry as u32) != 0 {
         for removal in removals.iter().filter(|r| r.table == Table::Entry as u32) {
             #[cfg(test)]
             held.count(|sample| sample.entry_reads += 1);

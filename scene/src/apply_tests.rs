@@ -258,6 +258,9 @@ pub(super) fn populate_all_sides_for_node(
             .advisory_titles
             .insert(key, (AdvisoryTitle { node, ..Default::default() }, format!("title-{node}")));
         sides
+            .keyboard_hints
+            .insert(key, (KeyboardHints { node, ..KeyboardHints::default() }, String::new()));
+        sides
             .fields
             .insert(key, (FieldHints { node, ..FieldHints::default() }, format!("ph-{node}")));
         sides.dialogs.insert(key, (Dialog { node, ..Dialog::default() }, format!("dlg-{node}")));
@@ -365,6 +368,48 @@ pub(super) fn populate_all_sides_for_node(
     #[cfg(exact_vectors)]
     {
         sides.vectors.insert(key, (VectorPaint { node, ..VectorPaint::default() }, String::new()));
+    }
+}
+
+#[cfg(exact_scene_colours)]
+#[test]
+fn vector_hit_target_updates_and_removals_keep_their_table_identity() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut scene = Snapshot::default();
+    let mut tables =
+        Tables { roots: vec![1], items: vec![node_item(1, 1, 0., 0, vec![])], ..Tables::default() };
+    tables.sides.labels.insert(1, (Label { node: 1, ..Label::default() }, "target".into()));
+    tables.sides.row_templates.insert(1, (RowTemplate { node: 1, template_id: 7 }, String::new()));
+    let hit = VectorHitTarget {
+        node: 1,
+        point_count: 1,
+        x_max: 1.,
+        y_max: 1.,
+        ..VectorHitTarget::default()
+    };
+    for (i, path) in [Some("first"), Some("second"), None].into_iter().enumerate() {
+        match path {
+            Some(path) => {
+                tables.sides.vector_hit_targets.insert(1, (hit, format!("0,0,0,0,{path}")));
+            }
+            None => {
+                tables.sides.vector_hit_targets.remove(&1);
+            }
+        }
+        let revision = producer.walked(tables.clone()).unwrap().unwrap();
+        if i > 0 {
+            assert_ne!(revision.header.tables, 0);
+            assert_eq!(revision.header.tables & (1 << Table::Node as u32), 0);
+        }
+        scene.apply(&revision).unwrap();
+        assert_eq!(scene.tables(), tables);
+        producer
+            .acknowledge(&Acknowledgement {
+                session: 1,
+                generation: 1,
+                revision: revision.header.revision,
+            })
+            .unwrap();
     }
 }
 

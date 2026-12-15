@@ -550,7 +550,7 @@ fn encode(header: Header, roots: &[u32], change: Change<'_>) -> Result<Revision,
         n.children_count = len(item.children.len())?;
         r.children.extend(&item.children);
         r.nodes.push(n);
-        r.header.tables |= 1 << Table::Node as u32;
+        r.header.tables |= Header::table_bit(Table::Node as u32);
     }
     struct Feed<'a>(&'a mut Revision, &'a Sides, Result<(), String>);
     impl Visit for Feed<'_> {
@@ -566,7 +566,7 @@ fn encode(header: Header, roots: &[u32], change: Change<'_>) -> Result<Revision,
                 row.set_text((at, count));
                 r.utf8.extend_from_slice(text.as_bytes());
                 R::rows_mut(r).push(row);
-                r.header.tables |= 1u64 << R::TABLE as u32;
+                r.header.tables |= Header::table_bit(R::TABLE as u32);
             }
         }
     }
@@ -576,7 +576,7 @@ fn encode(header: Header, roots: &[u32], change: Change<'_>) -> Result<Revision,
     r.header.tables |= change
         .removals
         .iter()
-        .fold(0u64, |m, x| m | (1u64 << x.table));
+        .fold(0u64, |m, x| m | Header::table_bit(x.table));
     r.removals = change.removals;
     r.replaces = change.replaces;
     Ok(r)

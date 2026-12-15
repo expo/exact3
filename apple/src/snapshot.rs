@@ -468,8 +468,8 @@ pub unsafe extern "C" fn exact_snapshot_row(
 }
 
 /// # Safety
-/// Consumer is live. Returns a bitmask where bit `t` (`t < 64`) is set iff `node` has a row
-/// in `Table(t)` (LLP 1250.002 D3). Replaces per-table FFI scans with a single O(tables) check.
+/// Consumer is live. Summarizes node rows using the scene header’s table bits (LLP 1250.002 D3).
+/// A consumer limited to low-numbered tables refuses a node carrying an extended table.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node: u32) -> u64 {
     struct Mask<'a> {
@@ -485,8 +485,8 @@ pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node
             if self.row_template == Some(R::TABLE) {
                 return;
             }
-            if R::BY_NODE && bit < 64 && self.scene.row::<R>(self.node).is_some() {
-                self.mask |= 1u64 << bit;
+            if R::BY_NODE && self.scene.row::<R>(self.node).is_some() {
+                self.mask |= exact_scene::Header::table_bit(bit);
             }
         }
     }

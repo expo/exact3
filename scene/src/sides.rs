@@ -20,7 +20,7 @@ impl Visit for Feed<'_> {
             return;
         }
         let r = &mut self.0;
-        r.header.tables |= 1u64 << R::TABLE as u32;
+        r.header.tables |= Header::table_bit(R::TABLE as u32);
         R::rows_mut(r).reserve_exact(rows.len());
         self.2 = rows.values().try_for_each(|(row, text)| {
             let mut row = *row;
@@ -226,7 +226,7 @@ impl Pass<'_> {
     #[inline(always)]
     fn table<R: Side>(&mut self, commit: bool) {
         let (held, incoming, table) = (R::of_mut(self.held), R::of_mut(self.rows), R::TABLE);
-        if self.removal_mask & (1u64 << table as u32) != 0 {
+        if self.removal_mask & Header::table_bit(table as u32) != 0 {
             for r in self.removals.iter().filter(|r| r.table == table as u32) {
                 #[cfg(any(test, exact_canvas_measure))]
                 {
