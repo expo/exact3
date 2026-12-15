@@ -61,8 +61,8 @@ pub struct ColdObs {
     /// (`fixed[1] = None`, `available[1] = MaxContent`, `ignore_own_size[1] = true`)
     /// and observed the same fragment summary.
     pub measure_unconstrained_block: bool,
-    /// Intrinsic inline min/max sizes observed for this child when its main size came
-    /// from unconstrained leaf measurement (enables short-circuit on text edits).
+    /// Intrinsic widths used to size the child along the main axis of a row
+    /// or the cross axis of a column.
     pub intrinsic_sizes: Option<MinMaxSizes>,
 }
 
@@ -501,9 +501,11 @@ impl<T: LayoutTree> LayoutJob<T> {
             let child_epoch = self.tree.epoch(rec.child);
             let caller = Some((rec.parent, rec.parent_solver, parent_epoch, rec.parent_run));
             if let Some(sizes) = rec.intrinsic_sizes {
+                let space = self.state.arena.space(rec.space);
                 let mut inp = IntrinsicInput {
                     writing: self.tree.style(rec.child).writing,
-                    env: self.state.arena.space(rec.space).env,
+                    env: space.env,
+                    percent_basis: space.percent_basis,
                     epoch: child_epoch,
                     ..Default::default()
                 };

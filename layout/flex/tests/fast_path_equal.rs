@@ -577,6 +577,59 @@ fn nan_padding_refuses_in_fast_path_diagnostic() {
 }
 
 #[test]
+fn column_rechecks_fit_content_width_when_the_leaf_height_stays_fixed() {
+    use std::{pin::pin, rc::Rc};
+
+    struct Text {
+        min: f32,
+        max: f32,
+    }
+    impl MeasureLeaf for Text {
+        fn natural_block_is_final(&self) -> bool {
+            true
+        }
+        fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            let mut metrics = LeafMetrics::fixed([px(self.max), px(16.)]);
+            metrics.contributions[0].min_content = px(self.min);
+            metrics.measure(known)
+        }
+    }
+
+    let mut style = container();
+    style.flex_direction = FlexDirection::Column;
+    style.align_items = AlignItems::Start;
+    let mut label = BoxStyle::default();
+    label.padding[3] = LengthValue::Percent(0.25);
+    let (tree, root) = flat(style, &[label]);
+    let child = tree.children(root)[0];
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_without_inline);
+    registry.flex = flex_factory;
+    registry.register_measured_leaves();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+    let slices = LayoutCheckpoints::default();
+    // The second content width equals the first padded width.
+    for (min, max, expected) in [
+        (25., 25., 50.),
+        (50., 50., 75.),
+        (8., 120., 100.),
+        (8., 32., 57.),
+        (8., 24., 49.),
+    ] {
+        job.begin_txn();
+        job.txn_set_leaf(child, Some(Rc::new(Text { min, max })));
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let leaf = job.arena().get(job.accepted_fragment(child).unwrap());
+        assert_eq!(leaf.size.width, px(expected));
+    }
+}
+
+#[test]
 fn tx_cold_inline_wrapped_and_column_flex_patches_match_fresh_and_rollback() {
     use core::pin::pin;
     let make_registry = || {

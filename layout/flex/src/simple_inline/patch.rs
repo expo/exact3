@@ -179,7 +179,6 @@ pub(super) fn record_flex_child_obs(
                 || (it.size[a].is_some()
                     && (it.target + it.edges[a]) >= it.size[a].unwrap_or(ZERO))));
     let mut measure_unconstrained_block = false;
-    let mut intrinsic_sizes = None;
     if a == 1
         && !c_definite[1]
         && it.is_leaf()
@@ -192,21 +191,23 @@ pub(super) fn record_flex_child_obs(
     {
         measure_unconstrained_block = true;
         main_ok = true;
-    } else if a == 0
+    }
+    let intrinsic_main = a == 0
         && it.is_leaf()
         && !main_ok
         && final_space.fixed[0].is_some()
         && it.measured_unconstrained()
         && !it.has_ratio()
         && !it.nat_block_cap.is_some()
-        && !it.size[0].is_some()
-    {
-        intrinsic_sizes = Some(MinMaxSizes {
-            min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
-            max_content: it.clamp(0, it.nat_w + it.edges[0]),
-        });
-        main_ok = true;
-    }
+        && !it.size[0].is_some();
+    // A column can fix the final width to a fit-content measurement. Replaying
+    // that fixed width alone cannot detect a change in the intrinsic widths.
+    let fitted_cross = a == 1 && it.measured_unconstrained() && it.cross_known.is_some();
+    let intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
+        min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
+        max_content: it.clamp(0, it.nat_w + it.edges[0]),
+    });
+    main_ok |= intrinsic_main;
     let cross_ok = final_space.fixed[b].is_none()
         || it.cross_known.is_some()
         || (single_line && c_inner[b].is_some());

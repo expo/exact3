@@ -1184,12 +1184,14 @@ fn only_measurement_typography_selects_the_layout_payload() {
         ("", false),
         (" text-decoration-line=\"underline\"", false),
         (" letter-spacing=2", true),
+        (" letter-spacing=\"0.125rem\"", true),
     ] {
         let plan = contract::compile(&format!(
             "component App\n  view\n    text \"sample\"{property}\n"
         ))
         .unwrap();
         let generated = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(generated.contains("BODY_READERS"), property.contains("rem"));
         assert_eq!(
             generated.contains("exact_core_layout::with_typography"),
             attaches
@@ -1381,6 +1383,45 @@ fn hostless_text_measurement_honors_nowrap_and_letter_spacing() {
         let layout = session.core().layout_output(row.id).unwrap();
         assert_eq!(layout.rect.width, width * 64, "{style}");
         assert_eq!(layout.rect.height, height * 64, "{style}");
+    }
+}
+
+#[test]
+fn rem_letter_spacing_tracks_the_root_below_a_fixed_font() {
+    use exact_core::{layout_seam::Constraints, style_ir::BodyFont};
+    use exact_core_plan::StyleColumn;
+    let plan = contract::compile(
+        r#"component App:
+  state tight = true
+  action toggle:
+    tight = !tight
+  view:
+    column font-size=16 align-items="start" letter-spacing="0.125rem":
+      text "ABCD" testId="root"
+      text "ABCD" letter-spacing=(tight ? "-0.0625rem" : "2px") testId="choice"
+      text "ABCD" letter-spacing="0.125em" testId="local"
+"#,
+    )
+    .unwrap();
+    let space = Constraints::new(320 * 64, 640 * 64);
+    for column in [StyleColumn::Mac, StyleColumn::Ios, StyleColumn::Web] {
+        let mut app = exact_core_link::boot(&plan, 1, space, column).unwrap();
+        let root = app.reader().node_at(0).unwrap().id;
+        for (size, choice) in [(16., -1.), (32., -2.), (24., 2.)] {
+            if size == 24. {
+                app.action(ActionsId(0), &[]).unwrap();
+            }
+            let body = BodyFont::from_points(size).unwrap();
+            app.resize_session(&[root], space, body).unwrap();
+            for (name, expected) in [("root", size / 8.), ("choice", choice), ("local", 2.)] {
+                let id = app.target(name).unwrap();
+                let row = app.core().computed_style(id).unwrap().typography();
+                assert_eq!(f32::from_bits(row.spacing), expected, "{column:?} {name}");
+                let width = app.core().layout_output(id).unwrap().rect.width;
+                let expected_width = ((8. + expected) * 4. * 64.) as i32;
+                assert_eq!(width, expected_width, "{column:?} {name} {size}");
+            }
+        }
     }
 }
 

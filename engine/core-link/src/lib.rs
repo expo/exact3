@@ -903,6 +903,7 @@ fn style_entries(
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
     let mut lengths = false;
+    let mut body = false;
     // A product whose plan has a guard that calls reads each binding's alternatives, and
     // bakes them, by the links that admit the call.
     let guarded = choices & exact_core_plan::GUARD_CALLS != 0;
@@ -957,6 +958,7 @@ fn style_entries(
             Some(local_id)
         };
         let mut render_decl = |d: Declaration| -> Option<String> {
+            body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
                 Declaration::Set(StyleValue::FlexDirection(d)) => {
@@ -1261,14 +1263,12 @@ fn style_entries(
     } else {
         "None"
     };
-    let named = if named && lengths {
-        "named: Some(exact_core::style_ir::named::WITH_LENGTHS), "
-    } else if lengths {
-        "named: Some(exact_core::style_ir::named::LENGTHS_ONLY), "
-    } else if named {
-        "named: Some(exact_core_plan::NAMED_STYLES), "
-    } else {
-        ""
+    let named = match (named, lengths, body) {
+        (true, true, _) => "named: Some(exact_core::style_ir::named::WITH_LENGTHS), ",
+        (false, true, _) => "named: Some(exact_core::style_ir::named::LENGTHS_ONLY), ",
+        (true, false, _) => "named: Some(exact_core_plan::NAMED_STYLES), ",
+        (false, false, true) => "named: Some(exact_core::style_ir::named::BODY_READERS), ",
+        _ => "",
     };
     let typography_fn = exact_core_plan::measures_typography(p).then_some(if terminal_surface {
         "exact_core_layout::terminal::with_typography"

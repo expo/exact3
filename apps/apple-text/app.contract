@@ -11,7 +11,7 @@ component App:
       row gap=8:
         text "$129.00" text-decoration-line="line-through" testId="old-price"
         text "$099.00" font-variant-numeric="tabular-nums" testId="price"
-      text "NEW ARRIVALS" letter-spacing=2 testId="caption"
+      text "NEW ARRIVALS" letter-spacing="0.125rem" testId="caption"
       text "Made with care" font-style="italic" testId="note"
       text "A comfortable everyday favourite with a generous fit and a soft finish." width=220
         line-height=1.5

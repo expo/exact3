@@ -525,6 +525,7 @@ fn set(
             }
         }
         K::LetterSpacing => match patch.relative.get(id) {
+            Some((Unit::Rem, n)) if n.is_finite() => StyleValue::Rem(n.to_bits()),
             Some((Unit::Em, n)) => StyleValue::Em(n.to_bits()),
             Some(_) => return None,
             None => StyleValue::Factor(patch.letter_spacing.to_bits()),

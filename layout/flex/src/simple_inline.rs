@@ -800,14 +800,13 @@ fn solve_simple_flex_items(
                         it.clamp(0, offer_border.min(max_w + edges[0]).max(min_w + edges[0]));
                     let fit_w = (fit_border - edges[0]).max(ZERO);
                     it.cross_known = OptU::some(fit_border);
-                    if fit_w >= max_w {
-                        it.set_measured_constrained(true);
-                        it.nat_w = fit_w;
-                        it.nat_h = nat_h;
-                        it.nat_baseline = bl;
-                        it.nat_block_cap = OptU::NONE;
+                    it.set_measured_unconstrained(true);
+                    it.nat_min_w = min_w;
+                    it.nat_w = max_w;
+                    let (height, baseline) = if fit_w >= max_w {
+                        (nat_h, bl)
                     } else {
-                        let (_, _, nat_h2, bl2) = measure_leaf_cached(
+                        let (_, _, height, baseline) = measure_leaf_cached(
                             tree,
                             ch,
                             src.as_ref(),
@@ -815,12 +814,12 @@ fn solve_simple_flex_items(
                             [Some(fit_w), None],
                             cold.leaf_memos,
                         )?;
-                        it.set_measured_constrained(true);
-                        it.nat_w = fit_w;
-                        it.nat_h = nat_h2;
-                        it.nat_baseline = bl2;
-                        it.nat_block_cap = OptU::NONE;
-                    }
+                        (height, baseline)
+                    };
+                    it.set_measured_constrained(true);
+                    it.nat_h = height;
+                    it.nat_baseline = baseline;
+                    it.nat_block_cap = OptU::NONE;
                 } else {
                     it.set_measured_unconstrained(true);
                     it.nat_w = max_w;

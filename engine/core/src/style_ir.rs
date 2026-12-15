@@ -238,7 +238,9 @@ impl StylePropId {
                 }
                 _ => false,
             },
-            Self::LETTER_SPACING => matches!(v, Factor(bits) if f32::from_bits(bits).is_finite()),
+            Self::LETTER_SPACING => {
+                matches!(v, Factor(bits) | Rem(bits) if f32::from_bits(bits).is_finite())
+            }
             Self::LINE_CLAMP => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
             Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
