@@ -178,6 +178,69 @@ fn a_button_box_follows_its_parents_display() {
     assert_eq!(rect(&kept, button), rect(&fresh, fresh_button));
 }
 
+#[test]
+fn a_sized_button_caption_reflows_its_glyphs_in_a_flex_row() {
+    let mut s = CoreSession::new(1);
+    let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
+    s.set_layout_driver(Some(exact_core_layout::driver_all_with_inline(shaper)));
+    let caption_style = |width| {
+        site(&[
+            (StylePropId::WIDTH, px(width)),
+            (StylePropId::HEIGHT, px(100)),
+        ])
+    };
+    let label = "Meal plan for Friday";
+    let (button, caption) = s
+        .turn(|t| {
+            let row = t.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::new(320 * 64, 130 * 64),
+                site(&[
+                    (StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+                    (
+                        StylePropId::FLEX_DIRECTION,
+                        StyleValue::FlexDirection(FlexDirection::Row),
+                    ),
+                ]),
+            )?;
+            let button = t.layout_node(
+                "",
+                Some(row),
+                LayoutKind::ButtonBox,
+                NONE,
+                site(&[
+                    (StylePropId::WIDTH, px(160)),
+                    (StylePropId::HEIGHT, px(130)),
+                ]),
+            )?;
+            let caption = t.layout_node(
+                label,
+                Some(button),
+                LayoutKind::Text,
+                NONE,
+                caption_style(150),
+            )?;
+            Ok((button, caption))
+        })
+        .unwrap();
+    let lines = |s: &CoreSession| {
+        let doc = exact_scene::exgl::decode_base64(&s.glyph_lines(caption).unwrap()).unwrap();
+        assert_eq!(doc.source_text, label);
+        doc.lines.len()
+    };
+    let frame = rect(&s, button);
+    assert_eq!((frame.width, frame.height), (160 * 64, 130 * 64));
+    let before = lines(&s);
+    s.turn(|t| t.set_layout_style(caption, caption_style(100)))
+        .unwrap();
+    let resized = rect(&s, caption);
+    assert_eq!((resized.width, resized.height), (100 * 64, 100 * 64));
+    assert_eq!(rect(&s, button), frame);
+    assert!(lines(&s) > before);
+}
+
 /// A host whose first line sits at 8 for a text beginning with `b` and at 12
 /// otherwise, in a box of one size.
 struct Host;

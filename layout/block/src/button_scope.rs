@@ -32,7 +32,6 @@ fn check<'a>(
     }
     let parent = tree.parent(owner);
     let mut columns = false;
-    let mut in_items = false;
     let mut parent_item = false;
     let mut scrolling_item = false;
     let mut outer_button = None;
@@ -69,7 +68,6 @@ fn check<'a>(
             }
         }
         columns |= s.establishes_columns();
-        in_items |= items(s);
         if Some(node) == parent {
             parent_item = items(s);
             scrolling_item = parent_item
@@ -93,7 +91,6 @@ fn check<'a>(
         return Ok(());
     }
     let fixed = !columns
-        && !in_items
         && !button.is_scroll_container()
         && matches!(button.position, Position::Static | Position::Relative)
         && button.size.iter().all(|s| matches!(s, LengthValue::Px(_)));

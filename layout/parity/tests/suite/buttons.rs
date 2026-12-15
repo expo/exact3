@@ -348,3 +348,73 @@ fn rectangle_capture_lays_out_the_same_button() {
     )]));
     assert_eq!(engine::solved(&case).unwrap().nodes[&2], ordinary);
 }
+
+#[test]
+#[ignore = "compares custom button captions with the pinned browser"]
+fn sized_captions_in_flex_and_grid_match_the_browser() {
+    let mut browser = Browser::start().unwrap();
+    for parent in [
+        "display:flex",
+        "display:flex;flex-direction:column",
+        "display:grid;grid-template-columns:1fr 36px",
+    ] {
+        for button in ["block", "flex", "grid"] {
+            for width in [100, 250] {
+                for (wrapper, size) in [
+                    (None, "width:64px;height:36px"),
+                    (Some("flex"), "width:64px"),
+                    (Some("grid"), "height:36px"),
+                ] {
+                    let mut case = generated::document_case();
+                    case.nodes = vec![
+                        Node::view(
+                            1,
+                            None,
+                            format!("{parent};width:{width}px;height:90px;font-size:10px"),
+                        ),
+                        Node {
+                            kind: "Pressable".into(),
+                            ..Node::view(
+                                2,
+                                Some(1),
+                                format!("display:{button};width:120px;height:60px"),
+                            )
+                        },
+                    ];
+                    let owner = if let Some(display) = wrapper {
+                        case.nodes
+                            .push(Node::view(5, Some(2), format!("display:{display}")));
+                        5
+                    } else {
+                        2
+                    };
+                    case.nodes.push(Node {
+                        kind: "Text".into(),
+                        text: "xx xx xx xx".into(),
+                        ..Node::view(3, Some(owner), format!("display:block;{size}"))
+                    });
+                    case.nodes
+                        .push(Node::view(4, Some(1), "width:36px;height:16px".into()));
+                    let observed = browser.measure(&[departures::page(&case)]).unwrap();
+                    let solved = engine::solved(&case).unwrap_or_else(|err| {
+                        panic!("{parent}, {button}, {width}, {size}: {err:?}")
+                    });
+                    let ids: Vec<_> = case.nodes.iter().map(|node| node.id).collect();
+                    let comparison = super::attribution::compare(
+                        &ids,
+                        &observed[0],
+                        &super::attribution::solver_values(&solved),
+                        &solved.scrollers,
+                        super::attribution::Side::Solver,
+                        "solver",
+                    );
+                    assert!(
+                        comparison.disagreements.is_empty(),
+                        "{parent}, {button}, {width}, {size}: {:?}",
+                        comparison.disagreements
+                    );
+                }
+            }
+        }
+    }
+}
