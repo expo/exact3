@@ -303,6 +303,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 .display()
                 .to_string(),
             root()
+                .join("apple/swift/ButtonCaption.swift")
+                .display()
+                .to_string(),
+            root()
                 .join("apple/swift/Button.swift")
                 .display()
                 .to_string(),

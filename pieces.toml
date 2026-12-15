@@ -1035,6 +1035,7 @@ grow = [
   [26, "Bind the name to each AppKit session before its worker starts. LLP 1252 section 8."],
   [102, "Link native playback controls only for UIKit video plans that can show them and preserve the paused playhead when moving between outputs (LLP 1042)."],
   [45, "Refresh UIKit paint when a route inherits a new scheme and apply selected window scheme commands (LLP 1258.001 D3 and 1258.003 D4)."],
+  [17, "Use the first nonempty UIKit button caption for its title font and trim caption fragments as core layout does (LLP 1258.003 D1)."],
 ]
 
 [[piece]]

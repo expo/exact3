@@ -377,10 +377,8 @@ final class GlassHost {
     var config = buttonConfiguration(for: row.button_style)
     if let snapshot = session.snapshot {
       let ids = snapshot.subtree([id])
-      let text = ids.map { snapshot.text($0) }.filter { !$0.isEmpty }.joined(separator: " ")
-      if !text.isEmpty {
-        config.title = text
-      }
+      let caption = snapshot.buttonCaption(ids)
+      if caption.first != nil { config.title = caption.title }
       #if IMAGES
         config.image = button.image(for: .normal)
         config.preferredSymbolConfigurationForImage = button.preferredSymbolConfigurationForImage(
@@ -388,8 +386,7 @@ final class GlassHost {
       #endif
       // UIKit can replace the title label while updating a configuration.
       // Resolve an authored title from the same snapshot as its symbol.
-      let title = ids.first { snapshot.node($0)?.kind == SceneKind.text.rawValue }
-      if let font = title.map({ session.platformFont($0) }) ?? button.titleLabel?.font {
+      if let font = caption.first.map({ session.platformFont($0) }) ?? button.titleLabel?.font {
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
           incoming in
           var out = incoming

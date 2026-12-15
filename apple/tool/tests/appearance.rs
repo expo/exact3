@@ -996,6 +996,10 @@ final class SessionView: UIView {
                 .to_string(),
             root().join("apple/swift/Hover.swift").display().to_string(),
             root()
+                .join("apple/swift/ButtonCaption.swift")
+                .display()
+                .to_string(),
+            root()
                 .join("apple/swift/Button.swift")
                 .display()
                 .to_string(),

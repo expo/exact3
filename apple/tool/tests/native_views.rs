@@ -353,6 +353,7 @@ fn map_overlay(fixture: &str, routes: &str, root: &str) -> exact_apple_tool::Res
     .unwrap();
     let source = app.join("app.contract");
     fs::write(&source, format!(r#"{routes}component App:
+  state intro = "   "
   state open = false
   action toggle:
     open = !open
@@ -365,10 +366,12 @@ fn map_overlay(fixture: &str, routes: &str, root: &str) -> exact_apple_tool::Res
             button press=toggle buttonStyle="filled" width=152 height=46:
               if !open:
                 image "symbol:sf/map.fill" font-size=24 font-weight=700 -exact-tint-color="light-dark(#ff0055, #00ff55)"
-              text "Trail" font-size=14 font-weight=400
+              text intro font-size=36
+              text "  Trail  " font-size=14 font-weight=400
             button press=toggle width=152 height=46:
               image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=24 font-weight=700
-              text "Park" font-size=14 font-weight=400
+              text intro font-size=36
+              text "  Park  " font-size=14 font-weight=400
           column position="absolute" left=32 top=300 align-items="flex-start":
             button press=toggle buttonStyle="prominent-glass":
               text (open ? "View Directions" : "Learn More")

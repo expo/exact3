@@ -537,7 +537,11 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     let recycle_src = fs::read_to_string(swift_dir.join("RowRecycle.swift")).unwrap();
     let typo_src = fs::read_to_string(swift_dir.join("Typography.swift")).unwrap();
     let text_style_src = fs::read_to_string(swift_dir.join("TextStyle.swift")).unwrap();
-    let button_src = fs::read_to_string(swift_dir.join("Button.swift")).unwrap();
+    let button_src = format!(
+        "{}\n{}",
+        fs::read_to_string(swift_dir.join("ButtonCaption.swift")).unwrap(),
+        fs::read_to_string(swift_dir.join("Button.swift")).unwrap()
+    );
     let href_src = fs::read_to_string(swift_dir.join("Href.swift")).unwrap();
 
     let tmp = tempfile::tempdir().unwrap();

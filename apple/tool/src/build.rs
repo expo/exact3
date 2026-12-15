@@ -978,6 +978,9 @@ fn build_at(
         if button || field || select_control || colour_scopes || hrefs {
             sources.push(root().join("apple/swift/Control.swift"));
         }
+        if button || hosts.material {
+            sources.push(root().join("apple/swift/ButtonCaption.swift"));
+        }
         if button {
             sources.push(root().join("apple/swift/Button.swift"));
         }

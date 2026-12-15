@@ -41,16 +41,17 @@ extension SessionView {
       }
     }
     if let label = button.titleLabel { clearAttributedForTypography(self, label) }
-    button.setTitle(
-      ids.map { snapshot.text($0) }.filter { !$0.isEmpty }.joined(separator: " "), for: .normal)
-    let size = ids.compactMap { snapshot.font($0) }.first
+    let caption = snapshot.buttonCaption(ids)
+    button.setTitle(caption.title, for: .normal)
+    let titleNode = caption.first ?? id
+    let size = snapshot.font(titleNode)
     let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
     button.titleLabel?.adjustsFontForContentSizeCategory = size == nil
     button.titleLabel?.font = size.map { body.withSize(CGFloat($0)) } ?? body
     #if TEXT_STYLES
-      if let node = ids.first(where: { textStyle($0) != nil }) {
-        button.titleLabel?.font = platformFont(node)
-        if let label = button.titleLabel { styleText(label, node) }
+      if textStyle(titleNode) != nil {
+        button.titleLabel?.font = platformFont(titleNode)
+        if let label = button.titleLabel { styleText(label, titleNode) }
       }
     #endif
     let ink: ExactSceneTextColour? = ids.compactMap {
