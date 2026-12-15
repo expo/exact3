@@ -1801,8 +1801,8 @@
         "image-full-colour-tint"
       ],
       "infrastructure": false,
-      "find": "      case .success(let loaded):\n        self.image = loaded.image\n        #if COLOUR_SCOPES\n",
-      "replace": "      case .success(let loaded):\n        self.image =\n          self.seeded(\"image-full-colour-tint\")\n          ? loaded.image.withRenderingMode(.alwaysTemplate) : loaded.image\n        #if COLOUR_SCOPES\n"
+      "find": "      case .success(let loaded):\n        self.displayedImage = loaded.image\n        #if COLOUR_SCOPES\n",
+      "replace": "      case .success(let loaded):\n        self.displayedImage =\n          self.seeded(\"image-full-colour-tint\")\n          ? loaded.image.withRenderingMode(.alwaysTemplate) : loaded.image\n        #if COLOUR_SCOPES\n"
     },
     {
       "file": "ImageView.swift",
@@ -1811,7 +1811,7 @@
       ],
       "infrastructure": false,
       "find": "        #endif\n        NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription)\n",
-      "replace": "        #endif\n        if self.seeded(\"image-failed-replacement-cleared\") { self.image = nil }\n        NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription)\n"
+      "replace": "        #endif\n        if self.seeded(\"image-failed-replacement-cleared\") { self.displayedImage = nil }\n        NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription)\n"
     },
     {
       "file": "ImageView.swift",

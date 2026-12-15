@@ -97,6 +97,8 @@ routes nav shell=ShopShell
   notfound NotFound
 ```
 
+When a mounted UIKit tab controller changes tabs, it moves the outlet’s navigation stack into the destination before selecting the tab without animation. A route that hides the tab bar keeps it hidden when the stack enters the controller.
+
 Lowering and sequencing rules:
 
 1. **Pure compiler lowering onto today's visit-keyed stack and arm-owned slots:**

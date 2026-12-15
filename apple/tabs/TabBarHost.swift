@@ -171,12 +171,22 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       }
       // UIKit copies tab identifiers to its buttons when the controller first appears.
       syncTabs(tbc: tbc, items: items, selectedIndex: Int(bar.selected_index), on: session)
+      selectTab(tbc: tbc, index: selectedTabIndex)
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
     }
     syncTabBarScope(
       barNode: bar.node, outletNode: bar.outlet, snapshot: snapshot, tbc: tbc, on: session)
-    adoptOutletNav(outlet: bar.outlet, tbc: tbc, on: session)
+    // The selected slot takes the outlet's navigation controller before UIKit shows it.
+    let entered = adoptOutletNav(
+      outlet: bar.outlet, into: slotControllers[selectedTabIndex], on: session)
+    selectTab(tbc: tbc, index: selectedTabIndex)
+    // On an unfolded iPhone Duo, UIKit needs a visibility refresh when an outside stack enters
+    // a visible tab bar. Showing it on a route that hides the bar causes a flash.
+    if entered, bar.hidden == 0, #available(iOS 18.0, *), !tbc.isTabBarHidden {
+      tbc.setTabBarHidden(true, animated: false)
+      tbc.setTabBarHidden(false, animated: false)
+    }
     syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
@@ -589,9 +599,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
           }
         }
       }
-      if clampedIndex < tbc.tabs.count && tbc.selectedTab !== tbc.tabs[clampedIndex] {
-        tbc.selectedTab = tbc.tabs[clampedIndex]
-      }
       if #unavailable(iOS 18.4), let barItems = tbc.tabBar.items {
         for (idx, spec) in items.enumerated() where idx < barItems.count {
           if barItems[idx].isEnabled != !spec.disabled {
@@ -629,12 +636,26 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
           }
         }
       }
-      if tbc.selectedIndex != clampedIndex {
-        tbc.selectedIndex = clampedIndex
-      }
     }
 
     currentItems = items
+  }
+
+  /// Select tab `index` without animation, so its slot is in the window when the selection returns.
+  private func selectTab(tbc: UITabBarController, index: Int) {
+    let select: () -> Void
+    if #available(iOS 18.0, *) {
+      guard tbc.tabs.indices.contains(index) else { return }
+      let tab = tbc.tabs[index]
+      guard tbc.selectedTab !== tab else { return }
+      select = { tbc.selectedTab = tab }
+    } else {
+      guard tbc.selectedIndex != index else { return }
+      select = { tbc.selectedIndex = index }
+    }
+    updating = true
+    defer { updating = false }
+    UIView.performWithoutAnimation(select)
   }
 
   private func activeContainerController(in tbc: UITabBarController) -> UIViewController? {
@@ -658,11 +679,13 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     return slotControllers.first
   }
 
-  private func adoptOutletNav(outlet: UInt32, tbc: UITabBarController, on session: SessionView) {
+  /// Move the outlet's navigation controllers into `container`, and answer whether one came from
+  /// outside the tab slots.
+  private func adoptOutletNav(
+    outlet: UInt32, into container: UIViewController, on session: SessionView
+  ) -> Bool {
     #if NAVIGATION
-      guard let nav = session.navigation[outlet],
-        let container = activeContainerController(in: tbc)
-      else { return }
+      guard let nav = session.navigation[outlet] else { return false }
       // When multi-column splits are active on this outlet, also adopt secondary column navs
       // into the active tab container so split panes render inside the tab controller.
       var enteredFromOutside = false
@@ -697,15 +720,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
         nav.view.frame = container.view.bounds
       }
       adoptedNav = nav
-      // Hide and show the tab bar after a navigation controller that no tab slot held moves into a
-      // tab. After a shown navigation controller moves into a tab, an unfolded iPhone Duo on iOS
-      // 27.1 shows no floating tab bar until the bar is hidden and shown or the size class changes.
-      if enteredFromOutside, #available(iOS 18.0, *), !tbc.isTabBarHidden {
-        tbc.setTabBarHidden(true, animated: false)
-        tbc.setTabBarHidden(false, animated: false)
-      }
+      return enteredFromOutside
     #else
-      let _ = (outlet, tbc, session)
+      let _ = (outlet, container, session)
+      return false
     #endif
   }
 

@@ -1009,6 +1009,7 @@ grow = [
   [15, "Use the mounted detail page to size search results across split changes. LLP 1263.002."],
   [4, "Apply the committed selection to UIKit buttons. LLP 1172.015 E3."],
   [37, "Deliver local route measurements to the Mac worker. LLP 1250.001 D2."],
+  [18, "Move the outlet's navigation stack into the selected UIKit tab slot before selecting it without animation, and keep a hidden tab bar hidden when a stack enters it."],
 ]
 
 [[piece]]
