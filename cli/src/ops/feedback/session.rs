@@ -75,6 +75,8 @@ pub struct CliTelemetryLine {
     pub epoch: u64,
     pub source: String,
     pub component: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_revision: Option<String>,
     pub verb: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
@@ -95,6 +97,14 @@ pub struct NoteDetail {
     pub workaround: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repro_input: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repro_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CliTelemetryLine>,
 }
 
 impl NoteDetail {
@@ -103,6 +113,9 @@ impl NoteDetail {
             && self.observed.is_none()
             && self.workaround.is_none()
             && self.detail.is_none()
+            && self.repro_input.is_none()
+            && self.repro_url.is_none()
+            && self.command.is_none()
     }
 }
 
@@ -196,7 +209,7 @@ pub struct AuditEvaluation {
     pub receipts: Vec<BlockingReceipt>,
     pub summary: AuditSummary,
     pub telemetry_events: Vec<TelemetryEventExport>,
-    pub cli_commands: usize,
+    pub commands: Vec<CliTelemetryLine>,
     pub cli_failures: usize,
     pub uncoded_cli_failures: usize,
     pub notes: Vec<FeedbackNote>,
@@ -517,9 +530,13 @@ fn local_git_changed_file_count(project_dir: &Path, base_head: Option<&str>) -> 
     files.len()
 }
 
+pub fn command_receipts(project_dir: &Path, session_id: &str) -> Vec<CliTelemetryLine> {
+    read_jsonl(&session_dir(project_dir, session_id).join("telemetry.jsonl"))
+}
+
 pub fn evaluate_session_audit(project_dir: &Path, meta: &SessionMeta) -> AuditEvaluation {
     let dir = session_dir(project_dir, &meta.session_id);
-    let cli_lines = read_jsonl::<CliTelemetryLine>(&dir.join("telemetry.jsonl"));
+    let cli_lines = command_receipts(project_dir, &meta.session_id);
     let notes = read_jsonl::<FeedbackNote>(&dir.join("notes.jsonl"));
     let acks = read_jsonl::<ReceiptAck>(&dir.join("acks.jsonl"));
 
@@ -655,7 +672,7 @@ pub fn evaluate_session_audit(project_dir: &Path, meta: &SessionMeta) -> AuditEv
             uncoded_cli_failures,
         },
         telemetry_events,
-        cli_commands: cli_lines.len(),
+        commands: cli_lines,
         cli_failures,
         uncoded_cli_failures,
         notes,

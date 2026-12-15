@@ -981,6 +981,41 @@ fn native_computed_style_refusals_skip_admitted_bindings() {
 }
 
 #[test]
+fn ios_check_locates_paint_without_a_product_reader() {
+    let source = r##"component App:
+  state ink = "#146428"
+  action change(next: string):
+    ink = next
+  view:
+    main accent-color=ink:
+      input type="text" aria-label="Filter" value=ink input=change
+      text "Status"
+"##;
+    let check = |text: &str| run("exact check ios", &[("app.contract", text.as_bytes())]).0;
+    for value in ["ink", r##"(ink == "" ? "#146428" : ink)"##] {
+        let text = source.replace("accent-color=ink", &format!("accent-color={value}"));
+        let out = check(&text);
+        let finding = out
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some("style-binding.computed"))
+            .expect("identify the accent binding the product cannot read");
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(&text[range.start..range.end], "accent-color");
+        assert!(finding
+            .expected
+            .as_deref()
+            .unwrap()
+            .contains("accent-color=(selected ?"));
+    }
+    let finite = source.replace(
+        "accent-color=ink",
+        r##"accent-color=(ink == "" ? "#146428" : "#ac3085")"##,
+    );
+    assert_eq!(check(&finite).exit_code, 0);
+}
+
+#[test]
 fn native_command_refusals_locate_every_authored_call_once() {
     let entry = r#"use CopyButton from "./copy.contract"
 component App:

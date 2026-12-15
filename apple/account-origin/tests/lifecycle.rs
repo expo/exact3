@@ -1166,11 +1166,30 @@ fn sign_out_and_drop_cancel_stalled_token_refresh_immediately() {
 
 #[test]
 fn notes_release_edits_survive_relaunch_in_the_right_account() {
+    use exact_engine_api::{Answered, Engine as _, Question};
     use exact_plan::Value;
+    fn wait_for(host: &mut Host, ready: impl Fn(&mut Host) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let seen = host.signal.count();
+            host.origin.pump();
+            host.present();
+            if ready(host) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the requested state never appeared"
+            );
+            host.signal.after(seen, deadline);
+        }
+    }
     let world = World::new();
     let mut host = signed_out_cold(&world);
+    host.carrier.hold.store(true, SeqCst);
     host.sign_in("acct-a");
     host.add("original");
+    wait_for(&mut host, |host| host.notes() == ["original"]);
     let Some(Value::List(rows)) = host.engine().slot("notes") else {
         panic!("no notes after add");
     };
@@ -1189,7 +1208,6 @@ fn notes_release_edits_survive_relaunch_in_the_right_account() {
     // Observe the editor before the origin delivers the write result.
     post(host.engine(), "save", None);
     {
-        use exact_engine_api::{Answered, Engine as _, Question};
         let mut visible = |id: &str| {
             matches!(
                 host.engine().sync(Question::Find { test_id: id.into() }),
@@ -1206,17 +1224,46 @@ fn notes_release_edits_survive_relaunch_in_the_right_account() {
         host.engine().slot("title").unwrap().as_str(),
         Some("edited")
     );
-    host.settle();
+    wait_for(&mut host, |host| {
+        matches!(
+            host.engine().sync(Question::Find {
+                test_id: "done".into()
+            }),
+            Ok(Answered::Node(Some(_)))
+        )
+    });
     host.press("done");
     assert_eq!(host.notes(), ["edited"]);
     host.press(&open);
     post(host.engine(), "title", Some("private draft"));
     host.settle();
-    host.press("sign-out");
-    host.sign_in("acct-b");
+    // The transport has already completed the first account's request when sign-out cancels it.
+    let (request, reply) = host.carrier.held.lock().unwrap().pop().unwrap();
+    assert!(request.url.ends_with("/api/me"));
+    host.carrier.hold.store(false, SeqCst);
+    post(host.engine(), "sign-out", None);
+    wait_for(&mut host, |host| host.phase() == Some(Phase::Outside));
+    host.carrier.pick("acct-b");
+    post(host.engine(), "sign-in", None);
+    wait_for(&mut host, |host| {
+        host.phase() == Some(Phase::Inside) && host.profile().as_deref() == Some("acct-b")
+    });
     assert!(host.notes().is_empty());
     assert!(host.draft().is_empty());
+    let stale = host.origin.stale();
+    reply(exact_apple_account_origin::Answer::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: br#"{"subject":"acct-a"}"#.to_vec(),
+    });
+    host.settle();
+    assert!(host.origin.stale() > stale);
+    assert_eq!(host.profile().as_deref(), Some("acct-b"));
     host.add("different");
+    drop(host);
+    world.let_go();
+    let mut host = world.launch(Startup::Active);
+    assert_eq!(host.notes(), ["different"]);
     host.press("sign-out");
     host.sign_in("acct-a");
     assert_eq!(host.notes(), ["edited"]);

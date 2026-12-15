@@ -1,0 +1,1 @@
+{"app":{"name":"Diary preferences","id":"dev.exact.diary.preferences"},"host":{"ios":{"urlSchemes":["exact-diary-preferences"]}},"modules":["diary-preference"]}

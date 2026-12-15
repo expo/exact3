@@ -437,6 +437,7 @@ grow = [
   [27, "Detect Windows preview file replacements that preserve size and write time (LLP 1199 D4)."],
   [1, "Admit wakelock in the UIKit check, which links the wake reader (LLP 1172.008.001 D2)."],
   [1, "Explain UIKit button size and style refusals (LLP 1258.004)."],
+  [57, "Attach the selected command receipt and redacted reproducer to a diary entry (LLP 1266)."],
   [61, "Share the offline publisher with read-only release inspection and explicit export (LLP 1265.000 D2)."],
 ]
 
@@ -1119,6 +1120,8 @@ grow = [
   [206, "Resolve local Mac store libraries and link their Cargo inputs into the Apple archive. LLP 1252 D1."],
   [31, "Resolve moved UIKit lists without requiring controller reports. LLP 1245.000 S3."],
   [11, "Repaint a retained UIKit card when it finishes inheriting a sheet's appearance."],
+  [28, "Report computed paint bindings missing from the selected iOS product (LLP 1266.005)."],
+  [53, "Locate a refused product paint binding in the compiled source at packaging (LLP 1266.005)."],
   [3, "Select the retained box repaint hook with UIKit colour scopes (LLP 1258.003)."],
   [37, "Keep the editing subtree mounted during split changes. LLP 1263.001."],
 ]
@@ -1683,6 +1686,7 @@ grow = [
   [274, "Admit sized buttons and retain each face receipt throughout layout and environment changes (LLP 1258.004)."],
   [8, "Round fractional native button titles out to a whole point before adding control chrome."],
   [3, "Check every reachable control size before preparing native button measurements (LLP 1258.004)."],
+  [70, "Report computed paint bindings missing from the selected iOS product (LLP 1266.005)."],
 ]
 
 [[piece]]

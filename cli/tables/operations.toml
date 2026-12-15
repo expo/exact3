@@ -105,8 +105,9 @@ verbs = 53 # Inspect signing and export approved products (LLP 1265.000 D2).
 # +668 covers module new and native receipt admission (LLP 1172.008.003 D1, D6).
 # +280 covers inspecting a target and exporting a native update candidate (LLP 1172.008.003 D6).
 # +100 covers store input and the approved digest (LLP 1265.000 D2).
+# +176 documents per-entry command evidence and literal sample input.
 # +1129 covers release diagnostics, approval and local export (LLP 1265.000 D2).
-help_bytes = 47556
+help_bytes = 47732
 
 [[flag]]
 name = "json"
@@ -2452,11 +2453,12 @@ args = [
   { name = "workaround", type = "string", required = false, help = "What you did instead." },
   { name = "detail", type = "string", required = false, help = "Optional multi-line narrative detail." },
   { name = "summary", type = "string", required = false, help = "One factual summary line." },
-  { name = "receipt", type = "string", required = false, help = "Receipt id to acknowledge." },
+  { name = "receipt", type = "string", required = false, help = "Command id to attach to a note, or receipt id to acknowledge." },
   { name = "reason", type = "string", required = false, help = "Factual reason for acknowledgement." },
   { name = "label", type = "string", required = false, help = "Cohort project label." },
   { name = "staged", type = "string", required = false, help = "Staged session id to send." },
-  { name = "repro-url", type = "string", required = false, help = "User-hosted https:// repro URL." },
+  { name = "repro-url", type = "string", required = false, help = "HTTPS fixture URL for this note or submission." },
+  { name = "repro-input", type = "string", required = false, help = "Sample input for this note, up to 4096 bytes. Redacted like detail." },
   { name = "agent", type = "string", required = false, help = "Caller label (e.g. agent, human, ci)." },
   { name = "endpoint", type = "string", required = false, help = "Override collector endpoint URL." },
   { name = "id", type = "string", required = false, help = "Diary id for delete." },

@@ -57,6 +57,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
 }
 
 /// The iOS archive omits the scene colour table, even when the build host has one.
+#[cfg(test)]
 pub(crate) fn ios_links(
     plan: &Plan,
     images: bool,
@@ -65,6 +66,23 @@ pub(crate) fn ios_links(
     scene_admission: bool,
 ) -> Result<String, String> {
     exact_core_link::emit_uikit(plan, images, tier2, native_hints, scene_admission)
+}
+
+pub(crate) fn paint_sites(
+    plan: &Plan,
+    gaps: &[exact_plan::BindingsId],
+) -> Vec<(NodesId, exact_plan::BindingsId)> {
+    let gaps: BTreeSet<_> = gaps.iter().copied().collect();
+    plan.nodes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, node)| {
+            node.bindings
+                .iter()
+                .filter(|id| gaps.contains(id))
+                .map(move |id| (NodesId(i as u32), id))
+        })
+        .collect()
 }
 
 fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
@@ -446,7 +464,28 @@ pub fn check_ios_plan(
         || exact_core_link::plan_uses_refresh(plan)
         || crate::selection::viewport(plan);
 
-    if let Err(err) = ios_links(plan, images, tier2, native_hints, scene_admission) {
+    let mut paint_gaps = Vec::new();
+    if let Err(err) = exact_core_link::emit_uikit_with_sites(
+        plan,
+        images,
+        tier2,
+        native_hints,
+        scene_admission,
+        false,
+        &mut paint_gaps,
+    ) {
+        if !paint_gaps.is_empty() {
+            for (node, id) in paint_sites(plan, &paint_gaps) {
+                refusals.push(IosAdmissionRefusal {
+                    key: Some("style-binding.computed".into()),
+                    message: err.clone(),
+                    guidance: Some(exact_core_link::UIKIT_PAINT_REPAIR.into()),
+                    nodes: vec![node],
+                    binding: Some(id),
+                });
+            }
+            return Err(refusals);
+        }
         let raw = err.to_string();
         let (key, guidance) = format_refusal_guidance(&raw);
         let message = match &guidance {

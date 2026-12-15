@@ -1,4 +1,5 @@
-use super::{emit_for, AdmissionHost};
+use super::{emit_for_with_sites, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
+use exact_plan::BindingsId;
 use exact_plan::Plan;
 
 /// Emit product-scoped links for a target native archive whose `exact_native` /
@@ -53,7 +54,15 @@ pub fn emit_uikit(
     native: bool,
     scene_admission: bool,
 ) -> Result<String, String> {
-    uikit(p, with_images, tier2, native, scene_admission, false)
+    emit_uikit_with_sites(
+        p,
+        with_images,
+        tier2,
+        native,
+        scene_admission,
+        false,
+        &mut Vec::new(),
+    )
 }
 
 /// Use the same admission and feature selection with development expression bodies.
@@ -64,22 +73,43 @@ pub fn emit_uikit_development(
     native: bool,
     scene_admission: bool,
 ) -> Result<String, String> {
-    uikit(p, with_images, tier2, native, scene_admission, true)
+    emit_uikit_with_sites(
+        p,
+        with_images,
+        tier2,
+        native,
+        scene_admission,
+        true,
+        &mut Vec::new(),
+    )
 }
 
-fn uikit(
+/// Emit the selected archive links and identify paint bindings that lack a reader.
+pub fn emit_uikit_with_sites(
     p: &Plan,
     with_images: bool,
     tier2: bool,
     native: bool,
     scene_admission: bool,
     development: bool,
+    paint_gaps: &mut Vec<BindingsId>,
 ) -> Result<String, String> {
     let target = Some(NativeTarget {
         scene_admission: native.then_some(scene_admission),
         host: AdmissionHost::UIKit,
     });
-    emit_for(p, false, with_images, tier2, target, true, development).map(|(src, _)| src)
+    paint_gaps.clear();
+    emit_for_with_sites(
+        p,
+        false,
+        with_images,
+        tier2,
+        target,
+        true,
+        development,
+        paint_gaps,
+    )
+    .map(|(src, _)| src)
 }
 
 /// Emit links with the command vocabulary and literal colours of the Mac archive.
@@ -226,4 +256,57 @@ pub fn app_clipboard_writer(plan: &Plan, manifest: &std::path::Path) -> Result<b
         Err(e) => return Err(format!("{}: {e}", manifest.display())),
     };
     clipboard_writer(plan, &data)
+}
+
+/// Inspect and require support under iOS literal-colour admission (`StyleColumn::Ios`,
+/// `allow_roles = false`, `role_paint = false`) so macOS build hosts reject plans that an
+/// iOS archive would refuse at runtime (`P13`).
+pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
+    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
+    if with_images {
+        links.property_mask |= exact_core_plan::IMAGES;
+    }
+    let admission = links
+        .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
+        .with_wakelock(exact_core_plan::wakelock_required(plan))
+        .admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
+    exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
+    Ok(admission)
+}
+
+pub(super) fn emit_for(
+    p: &Plan,
+    terminal: bool,
+    images: bool,
+    tier2: bool,
+    target: Option<NativeTarget>,
+    literal_colours: bool,
+    development: bool,
+) -> Result<(String, bool), String> {
+    emit_for_with_sites(
+        p,
+        terminal,
+        images,
+        tier2,
+        target,
+        literal_colours,
+        development,
+        &mut Vec::new(),
+    )
+}
+
+pub const UIKIT_PAINT_REPAIR: &str = "Choose supported literal values in every branch. For example, use accent-color=(selected ? \"#146428\" : \"#243855\").";
+
+pub(super) fn paint_refusal(p: &Plan, gaps: &[BindingsId]) -> String {
+    let fields: std::collections::BTreeSet<_> = gaps
+        .iter()
+        .filter_map(|&id| {
+            exact_kernel_style::StyleId::from_bit(p.binding(id).id.into())
+                .map(|style| style.name().replace('_', "-"))
+        })
+        .collect();
+    format!(
+        "The specialized iOS product has no paint reader for {}. {UIKIT_PAINT_REPAIR}",
+        fields.into_iter().collect::<Vec<_>>().join(", ")
+    )
 }

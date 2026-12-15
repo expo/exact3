@@ -380,6 +380,7 @@ impl Selected {
     pub(super) fn register(
         &mut self,
         plan: &exact_plan::Plan,
+        map: Option<&contract::SourceMap>,
         router: bool,
         images: bool,
         native_hints: bool,
@@ -393,18 +394,59 @@ impl Selected {
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.images = images;
             self.select_control = exact_core_link::plan_uses_select(plan);
-            let emit = if self.development && self.packages.can_reuse_host() {
-                exact_core_link::emit_uikit_development
-            } else {
-                crate::admit::ios_links
-            };
-            let emitted = emit(plan, images, self.is_tier2(), native_hints, scene_admission);
-            self.links = Some(emitted.map_err(|refusal| {
-                Failure::finding(
-                    format!("the incremental core does not admit this plan whole: {refusal}; build it on the current engine"),
-                    &FIX,
+            let mut gaps = Vec::new();
+            let development = self.development && self.packages.can_reuse_host();
+            self.links = Some(
+                exact_core_link::emit_uikit_with_sites(
+                    plan,
+                    images,
+                    self.is_tier2(),
+                    native_hints,
+                    scene_admission,
+                    development,
+                    &mut gaps,
                 )
-            })?);
+                .map_err(|reason| {
+                    if let Some(map) = map.filter(|_| !gaps.is_empty()) {
+                        let mut findings = Vec::new();
+                        for (node, id) in crate::admit::paint_sites(plan, &gaps) {
+                            let binding = plan.binding(id);
+                            let Some((file, span)) =
+                                map.binding_source(node.0 as usize, binding.kind, binding.id)
+                            else {
+                                continue;
+                            };
+                            let Some((_, text)) =
+                                map.compiled_sources().find(|(path, _)| *path == file)
+                            else {
+                                continue;
+                            };
+                            let Some((start, end)) = contract::edits::span_byte_range(text, span)
+                            else {
+                                continue;
+                            };
+                            let mut finding =
+                                crate::failure::check_failed(&reason, &["exact", "check", "ios"])
+                                    .range(exact_diag::Range::in_text(
+                                        file.to_string_lossy(),
+                                        text,
+                                        start,
+                                        end,
+                                    ));
+                            finding.actual = Some("style-binding.computed".into());
+                            finding.expected = Some(exact_core_link::UIKIT_PAINT_REPAIR.into());
+                            findings.push(finding);
+                        }
+                        if !findings.is_empty() {
+                            return Failure::Admission(findings);
+                        }
+                    }
+                    Failure::finding(
+                        format!("the incremental core does not admit this plan whole: {reason}"),
+                        &FIX,
+                    )
+                })?,
+            );
         }
         header.clear();
         if self.is_tier2() {

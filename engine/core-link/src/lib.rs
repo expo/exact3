@@ -20,12 +20,12 @@ mod fonts;
 mod grid;
 mod native;
 use exact_core_plan::AdmissionHost;
-use native::NativeTarget;
 pub use native::{
-    app_clipboard_writer, clipboard_writer, emit_appkit, emit_appkit_development,
+    admit_ios, app_clipboard_writer, clipboard_writer, emit_appkit, emit_appkit_development,
     emit_module_development, emit_native, emit_native_with_colours, emit_uikit,
-    emit_uikit_development,
+    emit_uikit_development, emit_uikit_with_sites, UIKIT_PAINT_REPAIR,
 };
+use native::{emit_for, NativeTarget};
 mod predicates;
 mod style;
 pub mod tier2;
@@ -290,22 +290,6 @@ pub fn admit(plan: &Plan) -> Result<Admission, String> {
     hostless().admit(plan)
 }
 
-/// Inspect and require support under iOS literal-colour admission (`StyleColumn::Ios`,
-/// `allow_roles = false`, `role_paint = false`) so macOS build hosts reject plans that an
-/// iOS archive would refuse at runtime (`P13`).
-pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
-    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    if with_images {
-        links.property_mask |= exact_core_plan::IMAGES;
-    }
-    let admission = links
-        .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
-        .with_wakelock(exact_core_plan::wakelock_required(plan))
-        .admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
-    exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
-    Ok(admission)
-}
-
 /// Compile a complete admitted stateless plan to the core wire format. Root
 /// constraints are supplied by the host in 1/64 px.
 pub fn translate(plan: &Plan, space: Constraints) -> Result<Vec<u8>, String> {
@@ -497,7 +481,7 @@ pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
     Ok(out)
 }
 
-fn emit_for(
+fn emit_for_with_sites(
     p: &Plan,
     terminal_surface: bool,
     with_images: bool,
@@ -505,6 +489,7 @@ fn emit_for(
     native_target: Option<NativeTarget>,
     literal_colours: bool,
     module_development: bool,
+    paint_gaps: &mut Vec<exact_plan::BindingsId>,
 ) -> Result<(String, bool), String> {
     // Admitted as a product carries it: a literal a column decides by its answer for each
     // column, and no other value a column decides. The column is the building process's
@@ -674,8 +659,12 @@ fn emit_for(
         exact_core_plan::needs_offset_bases(&admission.used),
         terminal_surface,
         literal_colours,
+        paint_gaps,
     )
     .unwrap_or_else(|| "None".into());
+    if host == AdmissionHost::UIKit && !paint_gaps.is_empty() {
+        return Err(native::paint_refusal(p, paint_gaps));
+    }
     let uses_data = exact_core_plan::uses_data(p, &admission.used);
     let mut data = "None".to_owned();
     if uses_data {
@@ -876,6 +865,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         exact_core_plan::needs_offset_bases(&DYNAMIC.admit(p).ok()?.used),
         false,
         false,
+        &mut Vec::new(),
     )
 }
 
@@ -888,6 +878,7 @@ fn style_entries(
     offsets: bool,
     terminal_surface: bool,
     literal_colours: bool,
+    paint_gaps: &mut Vec<exact_plan::BindingsId>,
 ) -> Option<String> {
     use std::fmt::Write;
     let base_links = if terminal_surface {
@@ -1206,9 +1197,9 @@ fn style_entries(
                     bound_paint = true;
                     open_paint = true;
                     open_scalar = true;
-                } else if !paint
-                    && style_operand(id).is_some_and(exact_core_plan::open_style_supported)
-                {
+                } else if paint {
+                    paint_gaps.push(exact_plan::BindingsId(index as u32));
+                } else if style_operand(id).is_some_and(exact_core_plan::open_style_supported) {
                     computed = true;
                     open_scalar = true;
                     if let Some(value) = style::fixed_template(p, &b) {

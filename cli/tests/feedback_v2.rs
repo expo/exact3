@@ -884,3 +884,92 @@ fn feedback_send_refuses_path_traversal_and_endpoint_flag_injection() {
         );
     }
 }
+
+#[test]
+fn note_carries_the_selected_command_revision_and_redacted_repro() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    run_args(dir, &["feedback", "begin"]);
+    run_args(dir, &["check", "ios"]);
+    let audit = run_args(dir, &["feedback", "audit"]);
+    let receipt = &audit.result["data"]["commands"][0];
+    let id = receipt["id"]
+        .as_str()
+        .expect("audit lists the recorded command");
+    let args = [
+        "feedback",
+        "note",
+        "--kind",
+        "rough",
+        "--summary",
+        "Accent on launch",
+        "--receipt",
+        id,
+        "--repro-input",
+        "color=green\nAuthorization: Bearer synthetic_example_9876543210",
+        "--repro-url",
+        "https://user:pass@example.org/fixture?temporary=query#fragment",
+    ];
+    assert_eq!(run_args(dir, &args).exit_code, 0);
+    let oversized = "x".repeat(4097);
+    let mut too_long = args;
+    too_long[9] = &oversized;
+    assert_ne!(run_args(dir, &too_long).exit_code, 0);
+    assert_ne!(
+        run_args(
+            dir,
+            &[
+                "feedback",
+                "note",
+                "--kind",
+                "rough",
+                "--summary",
+                "Missing command",
+                "--receipt",
+                "absent"
+            ]
+        )
+        .exit_code,
+        0
+    );
+    assert_eq!(
+        run_args(
+            dir,
+            &[
+                "feedback",
+                "note",
+                "--kind",
+                "win",
+                "--summary",
+                "Independent entry"
+            ]
+        )
+        .exit_code,
+        0
+    );
+    let mut linked = args.to_vec();
+    linked.extend(["--for", "audit-fixture"]);
+    assert_eq!(run_args(dir, &linked).exit_code, 0);
+    let preview = run_args(dir, &["feedback", "preview"]);
+    let data = &preview.result["data"];
+    let revision = option_env!("EXACT_SOURCE_REVISION");
+    assert_eq!(data["commit"].as_str(), revision);
+    assert_eq!(data["components"][0]["commit"].as_str(), revision);
+    assert_eq!(data["items"].as_array().unwrap().len(), 3);
+    let note = &data["items"][0];
+    assert_eq!(note["receiptRef"], id);
+    let detail = &note["detail"];
+    assert_eq!(detail["command"]["verb"], "check");
+    assert_eq!(detail["command"]["id"], id);
+    assert_eq!(detail["command"]["exactRevision"].as_str(), revision);
+    let sample = detail["reproInput"].as_str().unwrap();
+    assert!(sample.starts_with("color=green\n"));
+    assert!(sample.contains("[redacted]"));
+    assert!(!sample.contains("synthetic_example"));
+    assert_eq!(detail["exactRevision"].as_str(), revision);
+    assert_eq!(detail["reproUrl"], "https://example.org/fixture");
+    assert!(data["items"][1]["detail"].is_null());
+    assert_eq!(data["items"][2]["receiptRef"], "audit-fixture");
+    assert_eq!(data["items"][2]["detail"]["command"]["id"], id);
+    assert!(data["commands"].is_null());
+}
