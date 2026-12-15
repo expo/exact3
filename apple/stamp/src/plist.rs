@@ -148,8 +148,8 @@ fn phone_orientations(word: Option<&str>) -> &'static [&'static str] {
         Some("portrait-secondary") => &[UPSIDE_DOWN],
         Some("portrait") => &[PORTRAIT, UPSIDE_DOWN],
         Some("landscape") => &[LANDSCAPE_LEFT, LANDSCAPE_RIGHT],
-        Some("landscape-primary") => &[LANDSCAPE_LEFT],
-        Some("landscape-secondary") => &[LANDSCAPE_RIGHT],
+        Some("landscape-primary") => &[LANDSCAPE_RIGHT],
+        Some("landscape-secondary") => &[LANDSCAPE_LEFT],
         _ => &[],
     }
 }
