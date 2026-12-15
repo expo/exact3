@@ -82,6 +82,7 @@ struct Locations {
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
 pub struct Compiled {
     directory: PathBuf,
+    manifest: PathBuf,
     plan: Plan,
     locations: Rc<Locations>,
     declarations: Declarations,
@@ -162,6 +163,7 @@ impl Compiled {
         let table = SourceMap::read_development_table(&table_bytes, &bytes)?;
         Ok(Self {
             directory: directory.into(),
+            manifest: map.compiled_app_root().join("app.json"),
             plan,
             locations: Rc::new(Locations { table, uses }),
             declarations,
@@ -287,24 +289,49 @@ impl CoreEngine {
 
     /// Construct a development [`CoreEngine`] from a precompiled [`Compiled`] app.
     pub fn compiled(app: &Compiled, session: u64) -> Result<Self, String> {
-        let host = HostInputs {
-            viewport: DEFAULT_VIEWPORT,
-            platform: Box::new(Monospace),
-            column: exact_core_plan::StyleColumn::Web,
-        };
-        let mut engine = Self::new_origin(app.plan.clone(), session, host, false)?;
-        engine.inspect.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
-        Ok(engine)
+        Self::development(app, session, false, false)
     }
 
     /// Construct a development [`CoreEngine`] with account sources admitted and enabled.
     pub fn compiled_with_accounts(app: &Compiled, session: u64) -> Result<Self, String> {
-        let host = HostInputs {
-            viewport: DEFAULT_VIEWPORT,
-            platform: Box::new(Monospace),
-            column: exact_core_plan::StyleColumn::Web,
+        Self::development(app, session, true, false)
+    }
+
+    /// Authored tests can exercise actions without presenting the native scene.
+    pub fn compiled_for_test(app: &Compiled, session: u64, accounts: bool) -> Result<Self, String> {
+        Self::development(app, session, accounts, true)
+    }
+
+    fn development(
+        app: &Compiled,
+        session: u64,
+        accounts: bool,
+        test: bool,
+    ) -> Result<Self, String> {
+        use exact_core_plan::StyleColumn;
+        let plan = exact_core_plan::PlanRef::new(app.plan.clone());
+        let links = |column| exact_core_link::development(&plan, column, accounts);
+        let start = |column, links| {
+            let host = HostInputs {
+                viewport: DEFAULT_VIEWPORT,
+                platform: Box::new(Monospace),
+                column,
+            };
+            Self::selected(&plan, session, host, links)
         };
-        let mut engine = Self::new_with_accounts(app.plan.clone(), session, host)?;
+        let portable = start(StyleColumn::Web, links(StyleColumn::Web));
+        let mut engine = match (portable, test) {
+            #[cfg(not(exact_native))]
+            (Err(_), true) => {
+                let writer = exact_core_link::app_clipboard_writer(&plan, &app.manifest)?;
+                let ios = Links {
+                    native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+                    ..links(StyleColumn::Ios)
+                };
+                start(StyleColumn::Ios, ios.with_clipboard_writer(writer))?
+            }
+            (result, _) => result?,
+        };
         engine.inspect.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
         Ok(engine)
     }

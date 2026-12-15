@@ -226,8 +226,16 @@ impl Links {
         SELECT & self.property_mask & PAGINATED != 0 && self.data.is_some_and(|link| link.paginated)
     }
 
+    fn admission_host(self) -> AdmissionHost {
+        #[cfg(not(exact_native))]
+        if let Some(native) = self.native {
+            return native.host;
+        }
+        AdmissionHost::CURRENT
+    }
+
     fn lookup<const SELECT: u32>(self) -> impl Fn(&str) -> Option<Lower> {
-        self.target_lookup::<SELECT>(AdmissionHost::CURRENT)
+        self.target_lookup::<SELECT>(self.admission_host())
     }
 
     fn target_lookup<const SELECT: u32>(
@@ -341,7 +349,7 @@ impl Links {
         p: &Plan,
         site: impl FnMut(AdmissionSite, &str),
     ) -> Result<Admission, String> {
-        self.admit_on(AdmissionHost::CURRENT, p, site)
+        self.admit_on(self.admission_host(), p, site)
     }
 
     /// Admission as a product with this source selection inspects it.
@@ -356,7 +364,7 @@ impl Links {
         inspect_selected::<DATA, SELECT>(
             p,
             self.lookup::<SELECT>(),
-            AdmissionHost::CURRENT,
+            self.admission_host(),
             &mut code::Scan::default(),
             self,
             |_, _| {},

@@ -57,3 +57,44 @@ fn compiled_engine_reads_screen_state_scene_and_exclusions() {
     assert_eq!(detail.old[0].as_deref(), Some("0"));
     assert!(engine.excluded("opened").unwrap().is_empty());
 }
+
+#[test]
+fn authored_tests_record_committed_clipboard_text_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"component App:
+  state label = "First"
+  action copy:
+    copyText(label)
+    copyText("Second")
+  view:
+    button "Copy" press=copy testId="copy"
+"#,
+    )
+    .unwrap();
+    let app = Compiled::new(&entry).unwrap();
+    assert!(CoreEngine::compiled(&app, 1).is_err());
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"grants":["clipboard.write"]}"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    engine.open("/").unwrap();
+    let Answered::Node(Some(node)) = engine
+        .sync(Question::Find {
+            test_id: "copy".into(),
+        })
+        .unwrap()
+    else {
+        panic!("copy button missing");
+    };
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let mut writes = Vec::new();
+    engine.take_clipboard_writes(|text| writes.push(text.to_owned()));
+    assert_eq!(writes, ["First", "Second"]);
+    engine.take_clipboard_writes(|_| panic!("delivered twice"));
+}

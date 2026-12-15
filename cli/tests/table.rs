@@ -2,6 +2,8 @@
 //! reference page (P15), and every verb's passing envelope against the
 //! schema generated from its row.
 
+#[path = "table/authored.rs"]
+mod authored;
 mod support;
 
 use exact_cli::table::{BUDGET, OPERATIONS};

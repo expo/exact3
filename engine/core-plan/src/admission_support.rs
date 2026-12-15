@@ -64,7 +64,7 @@ pub(super) fn inspect(
     inspect_selected::<true, { u32::MAX }>(
         p,
         lookup,
-        AdmissionHost::CURRENT,
+        links.admission_host(),
         scan,
         links,
         |_, _| {},

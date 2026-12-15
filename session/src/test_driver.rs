@@ -14,6 +14,7 @@ pub use crate::test_faults::{Failure, Hit};
 #[derive(Clone, Copy)]
 pub enum CompileMode {
     Development,
+    Authored,
     Verification,
 }
 
@@ -30,14 +31,26 @@ impl CompileMode {
         use exact_core_engine::Compiled;
         let entry = entry(app);
         match self {
-            Self::Development => Compiled::with_refusal(&entry, refuse),
+            Self::Development | Self::Authored => Compiled::with_refusal(&entry, refuse),
             Self::Verification => Compiled::verification_with_refusal(&entry, refuse),
         }
     }
 
     /// Start a source-backed engine with this mode's development records.
     pub fn engine(self, app: &Path) -> Result<exact_core_engine::CoreEngine, String> {
-        exact_core_engine::CoreEngine::compiled(&self.compiled(app)?, crate::identity(app))
+        self.start(&self.compiled(app)?, crate::identity(app))
+    }
+
+    pub(crate) fn start(
+        self,
+        app: &exact_core_engine::Compiled,
+        session: u64,
+    ) -> Result<exact_core_engine::CoreEngine, String> {
+        if matches!(self, Self::Authored) {
+            exact_core_engine::CoreEngine::compiled_for_test(app, session, false)
+        } else {
+            exact_core_engine::CoreEngine::compiled(app, session)
+        }
     }
 }
 

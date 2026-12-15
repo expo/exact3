@@ -61,7 +61,7 @@ fn prepare(
 ) -> Result<AppPlan, String> {
     let entry = crate::test_driver::entry(app);
     let compiled = match mode {
-        CompileMode::Development => contract::compile_path_mapped(&entry),
+        CompileMode::Development | CompileMode::Authored => contract::compile_path_mapped(&entry),
         CompileMode::Verification => contract::compile_path_for_verification(&entry),
     };
     match compiled {
@@ -158,7 +158,7 @@ fn start_process(
     };
     drop(map);
     let session = identity(&app);
-    let engine = match CoreEngine::compiled(&compiled, session) {
+    let engine = match mode.start(&compiled, session) {
         Ok(engine) => engine,
         Err(e) => return ready.send(Err(e)).unwrap_or(()),
     };
