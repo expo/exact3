@@ -45,6 +45,26 @@ Use a synthetic service to hold an answer across a commit, sign-out, route chang
 | Swift compilation cost | The single-object invocation succeeded with its existing flags. Both explicit thread counts failed on that same invocation. | The Apple release builder keeps its current compiler command. The diary provides no isolated Notes link measurement (LLP 1266.004). |
 
 
+## Follow-up measurements
+
+A signed release fixture on an iPhone SE reproduced the open-accent failure. The iOS check and release builder accepted a mutable string bound to the root accent. The installed app displayed `style-binding.computed` in place of its status label. The specialized product now refuses a computed paint binding when it can neither bake the possible values nor supply a runtime reader. The repaired fixture chose between two literal colors. Its native switch rendered green and purple on the phone. A simulator test edited the named field and checked the switch pixels for both colors. Keep the shared admission fix and the installed control (LLP 1266.005).
+
+On the same phone, the disable URL reached its Contract route even when the SQLite preference write failed. Foundation's symlink-resolved URL retained a system alias that SQLite refused with `SQLITE_OPEN_NOFOLLOW`. The fixture now calls `realpath` on the trusted Application Support directory, adds only its fixed filename and keeps the no-follow flag. Independent copies of the on-device database contained zero after disable and after a fresh process launch, then one after enable and after another fresh launch. Keep this installed regression and the app-owned example.
+
+The partition writer's SQLite test held two replies for the same preference. After a newer edit, the first reply was refused and the reopened row contained the saved value. After eviction, the second reply was refused and the row remained absent after another reopen. In the release Notes account test, a successful profile reply for the signed-out account arrived after the second account's profile. The second profile survived and both accounts reopened with their own saved edits. Keep both checks. The dashboard's original store and service payload were unavailable for a direct replay.
+
+## Replaying a diary entry
+
+Run `exact feedback audit --json` to find a command in the current session. An author can attach its ID and a small input to one entry:
+
+```sh
+exact feedback note --kind rough --summary "Preference lost on relaunch" \
+  --receipt "$receipt" --repro-input '/settings/enable'
+exact feedback preview --json
+```
+
+The receipt records the verb, target, outcome, diagnostic codes, elapsed time and the Exact build revision when available. A note can also carry a sanitized HTTPS fixture URL through `--repro-url`. The CLI redacts the literal sample input and limits it to 4096 bytes. The preview shows the payload before submission. Old sessions can supply receipts that predate revision recording.
+
 ## Decisions
 
 Keep source-built iOS bytecode, the expiration fence, the sampled navigation check and the native-row example. The first two correct failures reproduced on the comparison revision. The navigation check retained a covered frame after a correct arrival. The settings test exercised three real row activations. Their checks and limits are recorded in LLP 1266.000 through LLP 1266.003.

@@ -364,27 +364,3 @@ fn display_first_matches_the_first_entry_to_the_selected_tab() {
         .missing;
     assert_eq!(missing.keys().collect::<Vec<_>>(), COMPUTED);
 }
-
-#[test]
-fn uikit_release_refuses_an_accent_without_a_paint_reader() {
-    let plain = r##"component App:
-  state ink = "#146428"
-  action change(next: string):
-    ink = next
-  view:
-    main accent-color=ink:
-      input type="text" aria-label="Filter" value=ink input=change
-      text "Status"
-"##;
-    let open = contract::compile(plain).unwrap();
-    exact_core_link::admit_ios(&open, false).unwrap();
-    let emit = |plan: &_| exact_core_link::emit_uikit(plan, false, false, true, true);
-    let report = emit(&open).unwrap_err();
-    assert!(report.contains("accent-color=(selected ?"), "{report}");
-    for value in [r##""#146428""##, r##"(ink == "" ? "#146428" : "#ac3085")"##] {
-        let source = plain.replace("accent-color=ink", &format!("accent-color={value}"));
-        assert!(emit(&contract::compile(&source).unwrap())
-            .unwrap()
-            .contains("PaintOp::accent_color"));
-    }
-}

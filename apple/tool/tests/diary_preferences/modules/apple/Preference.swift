@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 import UIKit
@@ -28,7 +29,8 @@ private final class PreferenceView: ExactNativeInstance {
       label.text = try preference(mode) ? "Preference on" : "Preference off"
       if mode == "enable" || mode == "disable" { events.message(mode) }
     } catch {
-      label.text = "Preference unavailable: \(error.localizedDescription)"
+      let failure = error as NSError
+      label.text = "Preference unavailable (\(failure.domain) \(failure.code))"
     }
   }
 
@@ -36,8 +38,13 @@ private final class PreferenceView: ExactNativeInstance {
     let support = try FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask,
       appropriateFor: nil, create: true
-    ).resolvingSymlinksInPath()
-    let path = support.appendingPathComponent("preference.sqlite").path
+    )
+    // Foundation can present the physical iOS container with its shorter system alias.
+    guard let root = support.withUnsafeFileSystemRepresentation({ realpath($0, nil) }) else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    defer { free(root) }
+    let path = String(cString: root) + "/preference.sqlite"
     var db: OpaquePointer?
     let opened = sqlite3_open_v2(
       path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nil)
