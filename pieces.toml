@@ -3111,6 +3111,7 @@ grow = [
   [107, "Use the hardware clear for complete fill batches and verify the transition to a CPU upload (LLP 1197 D4)."],
   [81, "Borrow consecutive displacements and test missing, repeated, reordered and wrapping node numbers (LLP 1197 D4)."],
   [11, "Select the swap chain alpha mode once from the window’s animation and initial timer (LLP 1197 D4)."],
+  [37, "Sample a bounded run of queued wheel input and keep the next distinct event for dispatch (LLP 1197 D1)."],
 ]
 
 [[piece]]
@@ -3139,6 +3140,7 @@ grow = [
   [44, "Check plain box opacity changes and retain tagged boxes through display companion revisions (LLP 1231 D3)."],
   [39, "Skip line breaking far above the clip while preserving visible wrapped overflow (LLP 1231 D3)."],
   [24, "Prepare windowed list viewports before publishing the first or resized frame (LLP 1231 D2)."],
+  [22, "Resolve consecutive turns on one displayed scrollport before reporting its position (LLP 1231 D11)."],
 ]
 
 [[piece]]

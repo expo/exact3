@@ -32,6 +32,8 @@ use alarm::{channel, Receiver, Sender};
 #[cfg(not(feature = "warp"))]
 use mpsc::{channel, Receiver, Sender};
 
+mod wheel;
+
 const STOPPED: u32 = WM_APP + 1;
 
 fn error(operation: &str) -> String {
@@ -317,6 +319,7 @@ fn engine(
             done.recv().map_err(|_| "presenter stopped")?
         };
         let mut input = Input::Tick;
+        let mut pending = None;
         let mut spare = Vec::new();
         let mut batch = cfg!(feature = "quads").then(Vec::new);
         let mut minimized = false;
@@ -326,6 +329,9 @@ fn engine(
             }
             if let Input::Size(w, h) = input {
                 minimized = w == 0 || h == 0;
+            }
+            if app.animation.is_none() {
+                input = wheel::sample(&mut host, input, &mut pending, || rx.try_recv().ok())?;
             }
             let running = if let Some(batch) = &mut batch {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
@@ -345,19 +351,23 @@ fn engine(
                 .as_ref()
                 .filter(|_| !minimized)
                 .and_then(Animation::deadline);
-            input = match deadline.into_iter().chain(sample).min() {
-                Some(at) => {
-                    let wait = at.saturating_sub(clock);
-                    match rx.recv_timeout(wait) {
-                        Ok(event) => event,
-                        Err(RecvTimeoutError::Timeout) => Input::Tick,
-                        Err(RecvTimeoutError::Disconnected) => break,
+            input = if let Some(event) = pending.take() {
+                event
+            } else {
+                match deadline.into_iter().chain(sample).min() {
+                    Some(at) => {
+                        let wait = at.saturating_sub(clock);
+                        match rx.recv_timeout(wait) {
+                            Ok(event) => event,
+                            Err(RecvTimeoutError::Timeout) => Input::Tick,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
                     }
+                    None => match rx.recv() {
+                        Ok(event) => event,
+                        Err(_) => break,
+                    },
                 }
-                None => match rx.recv() {
-                    Ok(event) => event,
-                    Err(_) => break,
-                },
             };
             // Neither a continuous input stream nor a timer faster than
             // the display should starve the other.

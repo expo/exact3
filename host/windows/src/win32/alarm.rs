@@ -75,6 +75,10 @@ mod native {
             self.rx.recv()
         }
 
+        pub fn try_recv(&self) -> Result<T, mpsc::TryRecvError> {
+            self.rx.try_recv()
+        }
+
         fn handles(&self) -> Option<[HANDLE; 2]> {
             let event = self
                 .signal

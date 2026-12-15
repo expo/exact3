@@ -380,3 +380,18 @@ fn a_press_repaints_only_when_the_visible_focus_changes() {
     host.frame().unwrap();
     assert!(!ringed(&host, "ask"));
 }
+
+#[test]
+fn seeded_nested_wheel_retargets_each_turn_at_the_inner_limit() {
+    let mut host = boot();
+    let inner = shown_port(&host, "inner");
+    let x = inner.x as f32 + 20.;
+    let y = inner.y as f32 + 30.;
+    for (step, outer) in [(25., 0.), (500., 0.), (25., 25.)] {
+        let more = std::iter::from_fn(|| panic!("read past a nested port"));
+        host.wheel_series(x, y, step, more).unwrap();
+        host.frame().unwrap();
+        assert_eq!(offset(&host, "outer"), outer);
+    }
+    assert_eq!(offset(&host, "inner"), 60.);
+}

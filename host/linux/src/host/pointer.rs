@@ -59,8 +59,33 @@ where
     /// The wheel turned over a point by `dy` pixels, down when positive: the innermost
     /// scroller there that can move that way moves.
     pub fn wheel(&mut self, x: f32, y: f32, dy: f32) -> Result<(), String> {
+        self.wheel_series(x, y, dy, std::iter::empty())
+    }
+
+    /// Sample consecutive turns at one point in one direction. Stop polling at
+    /// an edge or on nested ports so the next turn can choose another target.
+    pub fn wheel_series(
+        &mut self,
+        x: f32,
+        y: f32,
+        dy: f32,
+        more: impl Iterator<Item = f32>,
+    ) -> Result<(), String> {
         let scrollers = self.scrollers_at(x, y);
-        if let Some(&scroller) = scrollers.iter().find(|&&s| self.room(s, dy)) {
+        if let [node] = scrollers.as_slice() {
+            if let Some((_, port, content)) = self.port(*node) {
+                let most = (content - port).max(0.);
+                let mut next = self.offset(*node);
+                for delta in std::iter::once(dy).chain(more) {
+                    let before = next;
+                    next = (before + delta).clamp(0., most);
+                    if next == before || next == 0. || next == most {
+                        break;
+                    }
+                }
+                self.scroll_to(*node, next, port, content);
+            }
+        } else if let Some(&scroller) = scrollers.iter().find(|&&s| self.room(s, dy)) {
             self.scroll_node(scroller, dy);
         }
         self.settle()
