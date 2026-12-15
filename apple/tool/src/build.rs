@@ -504,6 +504,7 @@ fn build_at(
             video,
             native_views,
             select_control,
+            file_picker,
             date_picker,
             slider,
             switch_control,
@@ -518,6 +519,7 @@ fn build_at(
             motion,
             ..
         } = hosts;
+        own.file_picker = file_picker;
         own.date_picker = date_picker;
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
@@ -663,6 +665,7 @@ fn build_at(
                 || image_events.any()
                 || slider
                 || switch_control
+                || file_picker
                 || date_picker,
         );
         native_hints |= crate::selection::native_hints(&plan)
@@ -682,6 +685,7 @@ fn build_at(
             || select_control
             || slider
             || switch_control
+            || file_picker
             || date_picker
             || material
             || box_shadow
@@ -807,6 +811,7 @@ fn build_at(
             && !select_control
             && !slider
             && !switch_control
+            && !file_picker
             && !date_picker
             && !share
             && !open_url
@@ -1108,6 +1113,7 @@ fn build_at(
             select_control,
             slider,
             switch_control,
+            file_picker,
             date_picker,
             material,
             box_shadow,
@@ -1391,6 +1397,7 @@ fn build_at(
             video: hosts.video,
             native_views: hosts.native_views,
             select_control: hosts.select_control,
+            file_picker: hosts.file_picker,
             date_picker: hosts.date_picker,
             slider: hosts.slider,
             switch_control: hosts.switch_control,

@@ -23,13 +23,25 @@ impl SwiftHooks {
                 "@MainActor @inline(__always) func selectViewType(_ view: SessionView) -> UIView.Type? {{ SceneSelect.self }}\n                 @MainActor @inline(__always) func makeSelectViewHook(_ view: SessionView, _ type: UIView.Type) -> UIView? {{ guard type == SceneSelect.self else {{ return nil }}; let s = SceneSelect(type: .system); s.host = view; return s }}\n                 @MainActor @inline(__always) func selectFaceHook(_ view: SessionView, _ id: UInt32) {{ view.syncSelectFace(id) }}\n                 @MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child) }}\n                 extension SessionView {{ func deliverSelectValue(_ id: UInt32, _ value: String) {{ guard let session, let snapshot, let n = snapshot.node(id), !snapshot.inert(n.node), n.flags & SceneFlag.disabled == 0 else {{ return }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver} }} }}"
             );
         }
+        if self.file_picker {
+            out.push_str(
+                "@MainActor @inline(__always) func filePickerType(_ view: SessionView) -> UIView.Type? { SceneFilePicker.self }\n\
+                 @MainActor @inline(__always) func filePickerFace(_ view: SessionView, _ id: UInt32) { (view.views[id] as? SceneFilePicker)?.apply(view, id) }\n",
+            );
+        }
         if self.date_picker {
             out.push_str(
                 "@MainActor @inline(__always) func datePickerType(_ view: SessionView) -> UIView.Type? { SceneDatePicker.self }\n\
-                 @MainActor @inline(__always) func datePickerFace(_ view: SessionView, _ id: UInt32) { view.syncDatePicker(id) }\n\
-                 @MainActor @inline(__always) func isDatePicker(_ view: SessionView, _ child: UIView) -> Bool { child is SceneDatePicker }\n",
+                 @MainActor @inline(__always) func datePickerFace(_ view: SessionView, _ id: UInt32) { view.syncDatePicker(id) }\n",
             );
         }
+        let picker = match (self.date_picker, self.file_picker) {
+            (true, true) => "child is SceneDatePicker || child is SceneFilePicker",
+            (true, false) => "child is SceneDatePicker",
+            (false, true) => "child is SceneFilePicker",
+            _ => return,
+        };
+        let _ = writeln!(out, "@MainActor @inline(__always) func isSystemPicker(_ view: SessionView, _ child: UIView) -> Bool {{ {picker} }}");
     }
 }
 

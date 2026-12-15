@@ -60,6 +60,7 @@ pub(super) struct Selected {
     /// the app links `Wakelock.swift`.
     pub(super) wakelock: bool,
     pub(super) bar_menus: bool,
+    pub(super) file_picker: bool,
     pub(super) date_picker: bool,
     select_control: bool,
     pub(super) button_metrics: bool,
@@ -195,6 +196,7 @@ impl Selected {
             clipboard_writer: false,
             wakelock: false,
             bar_menus: false,
+            file_picker: false,
             date_picker: false,
             select_control: false,
             button_metrics: false,
@@ -479,6 +481,7 @@ impl Selected {
             clipboard_writer: self.clipboard_writer,
             wakelock: self.wakelock,
             bar_menus: self.bar_menus,
+            file_picker: self.file_picker,
             date_picker: self.date_picker,
             select_control: self.select_control,
             button_metrics: self.button_metrics,
@@ -748,6 +751,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         if plan.bar_menus {
             flags.extend(["--cfg", "exact_bar_menus"]);
         }
+        if plan.file_picker {
+            flags.extend(["--cfg", "exact_file_input"]);
+        }
         if plan.date_picker {
             flags.extend(["--cfg", "exact_date_input"]);
         }
@@ -788,6 +794,7 @@ fn dynamic_recipe(
         "--cfg",
         "exact_bar_menus",
         "--cfg",
+        "exact_file_input",
         "exact_date_input",
     ];
     if !extra_cfgs.contains(&"exact_host_appkit") {
@@ -890,6 +897,7 @@ pub struct CoreArchivePlan {
     pub clipboard_writer: bool,
     pub wakelock: bool,
     pub bar_menus: bool,
+    pub file_picker: bool,
     pub date_picker: bool,
     pub select_control: bool,
     pub button_metrics: bool,

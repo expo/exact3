@@ -506,6 +506,18 @@ pub(super) fn form_control_row(
                 node, flags, 0.0, 0.0, 1.0, 1.0,
             ))
         }
+        #[cfg(any(not(exact_core_product), exact_file_input))]
+        exact_scene::Kind::File => {
+            let multiple = properties.flag(PropId::Multiple as u16) == Some(true);
+            Some(exact_scene::FormControl::new(
+                node,
+                u32::from(multiple) << 5,
+                0.,
+                0.,
+                0.,
+                0.,
+            ))
+        }
         #[cfg(any(not(exact_core_product), exact_date_input))]
         exact_scene::Kind::Date | exact_scene::Kind::Time => {
             let set = properties.carried()?;
@@ -1396,4 +1408,41 @@ mod material_tests {
         assert_eq!(pos.group, 2, "bound 8 must be explicit");
         assert_eq!(pos.group_spacing, 8.0);
     }
+}
+
+pub(super) fn display_fields(
+    row: &exact_core::scene_delta::TextNode,
+    kind: exact_scene::Kind,
+) -> Result<exact_core::scene_delta::DisplayFields, exact_core::CoreFault> {
+    use exact_core::scene_delta::StringProperty;
+    use exact_scene::Kind;
+    let mut fields = row.display_fields(
+        kind == Kind::Text,
+        matches!(kind, Kind::Field | Kind::Select)
+            || (cfg!(all(
+                exact_native,
+                any(not(exact_core_product), exact_date_input)
+            )) && matches!(kind, Kind::Date | Kind::Time)),
+    )?;
+    #[cfg(all(exact_native, any(not(exact_core_product), exact_file_input)))]
+    if kind == Kind::File {
+        if let Some(exact_core::scene_delta::columns::Value::Str(accept)) = row
+            .properties
+            .carried()
+            .as_ref()
+            .and_then(|set| set.get(exact_core_plan::vocab::PropId::Accept as u16))
+        {
+            fields.text = Some(accept.try_string()?);
+        }
+    }
+    if kind == Kind::Text
+        && fields.label.is_none()
+        && row
+            .properties
+            .string(StringProperty::SemanticTag)
+            .is_some_and(|tag| tag == "option")
+    {
+        fields.label = row.properties.owned(StringProperty::Value)?;
+    }
+    Ok(fields)
 }

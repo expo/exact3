@@ -190,6 +190,7 @@ pub(super) struct SwiftHooks {
     pub select_control: bool,
     pub slider: bool,
     pub switch_control: bool,
+    pub file_picker: bool,
     pub date_picker: bool,
     pub material: bool,
     pub box_shadow: bool,

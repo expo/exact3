@@ -239,7 +239,7 @@ import UIKit
             return children()
           }
           if role == .none {
-            if let view = views[id], isNativeViewHook(self, view) || isDatePicker(self, view) {
+            if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
               return [view]
             }
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
@@ -609,4 +609,4 @@ import UIKit
   false
 }
 
-@inline(__always) private func isDatePicker<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }

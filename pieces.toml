@@ -1124,6 +1124,7 @@ grow = [
   [-19, "Share UIKit corner geometry, layer cleanup and repaint accounting when a card inherits its colour scheme (LLP 1258.003 D2)."],
   [17, "Select the bytecode carrier for standalone Canvas products that bundle app calls (LLP 1266.000 D1)."],
   [4, "Keep Canvas haptic and snapshot entries distinct from the captured and image archives (LLP 1266.000 D1)."],
+  [215, "Present opt-in UIKit document selection and exercise all-or-nothing imports and release linkage (LLP 1069.002)."],
 ]
 
 [[piece]]
@@ -1689,6 +1690,7 @@ grow = [
   [-13, "Use the scene mount generation for Canvas draws and read layout directly for each live drawing (LLP 1172.018 E8)."],
   [2, "Keep the drawing inside a displaced Canvas and check its size against the mounted frame (LLP 1172.018 E8)."],
   [-1, "Share the edge predicate and select the painted scalar binding when a border depends on a runtime value (LLP 1190)."],
+  [100, "Publish file filter and multiplicity, validate selections and build typed Picked arrays for native controls (LLP 1258.001 D1)."],
 ]
 
 [[piece]]

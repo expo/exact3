@@ -442,25 +442,31 @@ fn refuses_uikit_unpresented_popovers_and_admits_alertdialog_close_and_dialogs()
         "orphan literal popovertarget alongside dynamic alertdialog ID must be refused"
     );
 
-    for (ty, expected_key) in [
-        (
-            "datetime-local",
-            "host.ios.unpresented-control.datetime-local",
-        ),
-        ("file", "host.ios.unpresented-control.file"),
-    ] {
-        let src = format!(
-            "component App:\n  view:\n    main:\n      input(aria-label=\"Field\", type=\"{ty}\")\n"
-        );
-        let (dir_ctrl, ctrl_plan) = compile_ios_plan(&src);
-        let ctrl_refusals = admit_ios_plan(&ctrl_plan, dir_ctrl.path(), false).unwrap_err();
-        assert!(
-            ctrl_refusals
-                .iter()
-                .any(|r| r.key.as_deref() == Some(expected_key)),
-            "expected {expected_key} refusal for input type={ty}, got: {ctrl_refusals:?}"
-        );
-    }
+    let (dir, plan) = compile_ios_plan(
+        "component App:\n  view:\n    main:\n      input(aria-label=\"Field\", type=\"datetime-local\")\n",
+    );
+    assert!(admit_ios_plan(&plan, dir.path(), false)
+        .unwrap_err()
+        .iter()
+        .any(|r| r.key.as_deref() == Some("host.ios.unpresented-control.datetime-local")));
+}
+
+#[test]
+fn file_picker_selects_only_uikit_and_delivers_a_typed_list() {
+    let (dir, plan) = compile_ios_plan(
+        r#"component App:
+  state n = 0
+  action picked(files: Picked[]):
+    n = files.length
+  view:
+    input type="file" accept="image/*" multiple change=picked aria-label="Choose Photos"
+"#,
+    );
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    assert!(crate::selection::file_picker(&plan, false, false));
+    assert!(!crate::selection::file_picker(&plan, true, false));
+    let (_, plain) = compile_ios_plan("component App:\n  view:\n    text \"hello\"\n");
+    assert!(!crate::selection::file_picker(&plain, false, false));
 }
 
 #[test]

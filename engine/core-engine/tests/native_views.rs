@@ -1090,3 +1090,88 @@ fn check_picker(
         format!("input {changed} change {changed}")
     );
 }
+
+#[test]
+fn file_picker_publishes_filters_and_preserves_order_across_both_events() {
+    use exact_engine_api::{ShownInput, ShownInputs};
+    let plan=contract::compile(r#"component App:
+  state log = ""
+  action preview(files: Picked[]):
+    log = files.map(f => f.name).join(",")
+  action picked(files: Picked[]):
+    log = log + " " + files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",")
+  view:
+    column:
+      input type="file" accept="image/*" multiple input=preview change=picked aria-label="Choose Photos" testId="files"
+      text log testId="log"
+"#).unwrap();
+    let mut engine = CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: exact_engine_api::DEFAULT_VIEWPORT,
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        },
+    )
+    .unwrap();
+    let identity = engine.shown_identity();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut scene);
+    let mut find = |name: &str| {
+        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+            test_id: name.into(),
+        }) else {
+            panic!("missing {name}")
+        };
+        id
+    };
+    let file = find("files");
+    let log = find("log");
+    let node = scene.item(file).unwrap().node;
+
+    assert_eq!(node.kind, Kind::File as u32);
+    assert_eq!(scene.row::<exact_scene::Text>(file).unwrap().1, "image/*");
+    assert_eq!(
+        scene.row::<exact_scene::FormControl>(file).unwrap().0.flags,
+        32
+    );
+    let target = Target::new(scene.header.revision, file, node.generation);
+    let wire = [
+        "app:/tmp/picked/a/0",
+        "one.png",
+        "image/png",
+        "15",
+        "app:/tmp/picked/a/1",
+        "two.jpg",
+        "image/jpeg",
+        "24",
+    ]
+    .join("\0");
+    for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
+        let event = Event::Native {
+            target,
+            kind,
+            value: wire.clone(),
+            request: 0,
+        };
+        assert_eq!(
+            engine.post_shown(
+                identity,
+                target.revision,
+                target.generation,
+                ShownInput::from(event)
+            ),
+            Verdict::Queued
+        );
+    }
+    for _ in 0..2 {
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+    }
+    assert_eq!(
+        scene.row::<exact_scene::Text>(log).unwrap().1,
+        "one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
+    );
+}

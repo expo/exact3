@@ -654,42 +654,10 @@ where
                         (false, Value::Option(None), String::new())
                     } else {
                         let node_kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
-                        let (payload, raw_str) = match node_kind {
-                            Some(Kind::Checkbox | Kind::Switch) => {
-                                let b = matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "true" | "1" | "on"
-                                );
-                                (
-                                    Value::Bool(b),
-                                    if b {
-                                        "true".to_owned()
-                                    } else {
-                                        "false".to_owned()
-                                    },
-                                )
-                            }
-                            Some(Kind::Range) => {
-                                let Ok(parsed) = value.trim().parse::<f64>() else {
-                                    return Verdict::CommitRefused;
-                                };
-                                if !parsed.is_finite() {
-                                    return Verdict::CommitRefused;
-                                }
-                                let sanitized = session
-                                    .reader()
-                                    .get(id)
-                                    .map(|row| {
-                                        let (min, max, step) =
-                                            crate::carried::range_bounds_from_props(
-                                                &row.properties,
-                                            );
-                                        crate::carried::sanitize_range_value(min, max, step, parsed)
-                                    })
-                                    .unwrap_or(parsed);
-                                (Value::Number(sanitized), format!("{sanitized}"))
-                            }
-                            _ => (Value::str(value), value.clone()),
+                        let Some((payload, raw_str)) = controls::payload(node_kind, value, || {
+                            session.reader().get(id).map(|row| row.properties)
+                        }) else {
+                            return Verdict::CommitRefused;
                         };
                         (true, payload, raw_str)
                     }
@@ -1491,3 +1459,6 @@ pub(crate) mod input_scroll;
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
+
+#[cfg(exact_native)]
+mod controls;

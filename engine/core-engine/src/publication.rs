@@ -1137,25 +1137,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         if site.clips || flags & exact_scene::flag::SCROLLS != 0 {
             publish_overflow::<SELECT>(sides, &host, site.clips, extended, &item)?;
         }
-        let mut fields = row
-            .display_fields(
-                kind == Kind::Text,
-                matches!(kind, Kind::Field | Kind::Select)
-                    || (cfg!(all(
-                        exact_native,
-                        any(not(exact_core_product), exact_date_input)
-                    )) && matches!(kind, Kind::Date | Kind::Time)),
-            )
-            .map_err(fault)?;
-        if kind == Kind::Text
-            && fields.label.is_none()
-            && row
-                .properties
-                .string(StringProperty::SemanticTag)
-                .is_some_and(|tag| tag == "option")
-        {
-            fields.label = row.properties.owned(StringProperty::Value).map_err(fault)?;
-        }
+        let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve: fn(&str) -> &str = if self.portable_symbols {

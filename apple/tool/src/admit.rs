@@ -217,6 +217,9 @@ pub(crate) fn product_refusals(plan: &Plan, has_canvas: bool, has_world: bool) -
     if has_canvas && crate::selection::native(plan, "Time") {
         refusals.push("a time input alongside a Canvas 2D drawer".into());
     }
+    if has_canvas && crate::selection::native(plan, "File") {
+        refusals.push("a file input alongside a Canvas 2D drawer".into());
+    }
     if has_canvas && crate::selection::native(plan, "Date") {
         refusals.push("a date input alongside a Canvas 2D drawer".into());
     }
@@ -401,12 +404,14 @@ pub fn check_ios_plan(
     let select_control = crate::selection::select_control(plan, canvas, false);
     let slider = crate::selection::slider(plan, canvas, false);
     let switch_control = crate::selection::switch_control(plan, canvas, false);
+    let file_picker = crate::selection::file_picker(plan, canvas, false);
     let date_picker = crate::selection::date_picker(plan, canvas, false);
     check_uikit_nodes(
         plan,
         select_control,
         slider,
         switch_control,
+        file_picker,
         date_picker,
         &mut refusals,
     );
@@ -423,6 +428,7 @@ pub fn check_ios_plan(
         || select_control
         || slider
         || switch_control
+        || file_picker
         || date_picker
         || plan
             .bindings
@@ -830,6 +836,7 @@ fn check_uikit_nodes(
     select_control: bool,
     slider: bool,
     switch_control: bool,
+    file_picker: bool,
     date_picker: bool,
     refusals: &mut Vec<IosAdmissionRefusal>,
 ) {
@@ -890,6 +897,7 @@ fn check_uikit_nodes(
                             exact_scene::Kind::Select => select_control,
                             exact_scene::Kind::Range => slider,
                             exact_scene::Kind::Switch => switch_control,
+                            exact_scene::Kind::File => file_picker,
                             exact_scene::Kind::Date | exact_scene::Kind::Time => date_picker,
                             _ => return k.presented(exact_scene::Host::Uikit),
                         };

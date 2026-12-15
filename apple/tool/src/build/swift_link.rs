@@ -95,6 +95,7 @@ pub(super) struct OptInHosts {
     pub select_control: bool,
     pub slider: bool,
     pub switch_control: bool,
+    pub file_picker: bool,
     pub date_picker: bool,
     pub material: bool,
     pub box_shadow: bool,
@@ -155,7 +156,11 @@ pub(super) fn select_opt_in_hosts(
     if switch_control {
         sources.push(root().join("apple/swift/Switch.swift"));
     }
+    let file_picker = crate::selection::file_picker(plan, canvas, resident || dynamic_core);
     let date_picker = crate::selection::date_picker(plan, canvas, resident || dynamic_core);
+    if file_picker {
+        sources.push(root().join("apple/swift/FilePicker.swift"));
+    }
     if date_picker {
         sources.push(root().join("apple/swift/DatePicker.swift"));
     }
@@ -216,6 +221,7 @@ pub(super) fn select_opt_in_hosts(
         select_control,
         slider,
         switch_control,
+        file_picker,
         date_picker,
         material,
         box_shadow,
@@ -287,6 +293,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub select_control: bool,
     pub slider: bool,
     pub switch_control: bool,
+    pub file_picker: bool,
     pub date_picker: bool,
     pub material: bool,
     pub box_shadow: bool,
@@ -919,6 +926,9 @@ fn link_and_finalize(
         return Err(
             "an app without a switch reaches SceneSwitch; select Switch.swift only by use".into(),
         );
+    }
+    if !ctx.file_picker && symbols.contains("SceneFilePicker") {
+        return Err("an app without file inputs reaches SceneFilePicker".into());
     }
     if !ctx.date_picker && symbols.contains("SceneDatePicker") {
         return Err("an app without date or time inputs reaches SceneDatePicker".into());

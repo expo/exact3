@@ -312,12 +312,9 @@ fn ios_check_locates_each_unpresented_control_alongside_engine_refusals() {
         uses("host.ios.unpresented-control.datetime-local"),
         [("app.contract", 4), ("app.contract", 6)]
     );
-    assert_eq!(
-        uses("host.ios.unpresented-control.file"),
-        [("app.contract", 5)]
-    );
+    assert!(uses("host.ios.unpresented-control.file").is_empty());
     assert_eq!(uses("value.style.user_select"), [("app.contract", 7)]);
-    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
+    assert_eq!(out.result["errors"], 2, "{:?}", out.findings);
 }
 
 #[test]

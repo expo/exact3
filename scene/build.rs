@@ -212,7 +212,7 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
         let listed =
             list(&k["presented"]).iter().any(|p| s(p) == name || base.is_some_and(|b| s(p) == b));
         let catalogue_ok = !matches!(name, "uikit" | "appkit") || uikit_catalogue(table, k);
-        let on = listed && catalogue_ok;
+        let on = listed && catalogue_ok && !(name == "appkit" && k["uikit_only"] == true);
         format!("(Self::{}, Host::{}) => {on},", s(k), camel(name))
     });
     let floor = |h: &Value| format!("Host::{} => Tier::{},", camel(s(h)), s(&h["focusable"]));

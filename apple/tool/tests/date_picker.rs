@@ -14,6 +14,18 @@ fn date_picker_release_links_only_for_date_inputs() {
   view:
     input type="date" value=day min="2024-01-01" max="2024-12-31" input=choose change=choose aria-label="Sample date"
 "#).unwrap();
+    let picker = dir.path().join("pick.contract");
+    fs::write(
+        &picker,
+        r#"component App:
+  state count = 0
+  action files(values: Picked[]):
+    count = values.length
+  view:
+    input type="file" multiple accept="image/*" change=files aria-label="Upload"
+"#,
+    )
+    .unwrap();
     for (name, entry, selected) in [
         (
             "date-plain",
@@ -21,6 +33,7 @@ fn date_picker_release_links_only_for_date_inputs() {
             false,
         ),
         ("date-control", source, true),
+        ("file-control", picker, false),
     ] {
         build::compile_app_from(
             Options {
@@ -37,6 +50,13 @@ fn date_picker_release_links_only_for_date_inputs() {
         let nm = Command::new("xcrun").arg("nm").arg(&obj).output().unwrap();
         assert!(nm.status.success());
         let symbols = String::from_utf8(nm.stdout).unwrap();
+        for symbol in ["UIDocumentPickerViewController", "SceneFilePicker"] {
+            assert_eq!(
+                symbols.contains(symbol),
+                name == "file-control",
+                "{name} {symbol}"
+            );
+        }
         for symbol in ["UIDatePicker", "SceneDatePicker"] {
             assert_eq!(symbols.contains(symbol), selected, "{name}: {symbol}");
         }
@@ -77,4 +97,24 @@ fn date_picker_round_trips_iso_days_without_feedback() {
             "{zone}"
         );
     }
+}
+
+#[test]
+fn file_picker_copies_all_files_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.swift");
+    let picker =
+        fs::read_to_string(exact_apple_tool::root().join("apple/swift/FilePicker.swift")).unwrap();
+    let (copy, _) = picker.split_once("final class SceneFilePicker").unwrap();
+    fs::write(
+        &source,
+        copy.replace("import UIKit", "import Foundation") + include_str!("FilePickerHarness.swift"),
+    )
+    .unwrap();
+    assert!(Command::new("xcrun")
+        .arg("swift")
+        .arg(&source)
+        .status()
+        .unwrap()
+        .success());
 }
