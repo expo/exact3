@@ -446,7 +446,35 @@ pub fn check_ios_plan(
         || exact_core_link::plan_uses_refresh(plan)
         || crate::selection::viewport(plan);
 
-    if let Err(err) = ios_links(plan, images, tier2, native_hints, scene_admission) {
+    let mut paint_gaps = Vec::new();
+    if let Err(err) = exact_core_link::emit_uikit_with_sites(
+        plan,
+        images,
+        tier2,
+        native_hints,
+        scene_admission,
+        false,
+        &mut paint_gaps,
+    ) {
+        if !paint_gaps.is_empty() {
+            for id in paint_gaps {
+                let nodes = plan
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, node)| node.bindings.iter().any(|binding| binding == id))
+                    .map(|(index, _)| NodesId(index as u32))
+                    .collect();
+                refusals.push(IosAdmissionRefusal {
+                    key: Some("style-binding.computed".into()),
+                    message: err.clone(),
+                    guidance: Some(exact_core_link::UIKIT_PAINT_REPAIR.into()),
+                    nodes,
+                    binding: Some(id),
+                });
+            }
+            return Err(refusals);
+        }
         let raw = err.to_string();
         let (key, guidance) = format_refusal_guidance(&raw);
         let message = match &guidance {

@@ -1118,6 +1118,7 @@ grow = [
   [206, "Resolve local Mac store libraries and link their Cargo inputs into the Apple archive. LLP 1252 D1."],
   [31, "Resolve moved UIKit lists without requiring controller reports. LLP 1245.000 S3."],
   [11, "Repaint a retained UIKit card when it finishes inheriting a sheet's appearance."],
+  [28, "Report computed paint bindings missing from the selected iOS product (LLP 1266.005)."],
 ]
 
 [[piece]]
@@ -1680,6 +1681,7 @@ grow = [
   [274, "Admit sized buttons and retain each face receipt throughout layout and environment changes (LLP 1258.004)."],
   [8, "Round fractional native button titles out to a whole point before adding control chrome."],
   [3, "Check every reachable control size before preparing native button measurements (LLP 1258.004)."],
+  [70, "Report computed paint bindings missing from the selected iOS product (LLP 1266.005)."],
 ]
 
 [[piece]]

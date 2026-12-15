@@ -4,11 +4,15 @@ routes nav:
     disable "/settings/disable"
 component App:
   state ink = "#146428"
+  state active = true
+  action toggle(next: bool):
+    active = next
   action change(next: string):
     ink = next
   view:
-    main accent-color=(ink == "#146428" ? "#146428" : "#243855"):
+    main accent-color=(ink == "#146428" && top(nav).name != "enable" ? "#146428" : "#ac3085"):
       input aria-label="Filter" type="text" value=ink input=change
+      input type="checkbox" switch checked=active change=toggle aria-label="Accent sample"
       text "Status"
       text `Route ${top(nav).name}`
       diary-preference mode=top(nav).name width="100%" height=48
