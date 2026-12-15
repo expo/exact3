@@ -287,24 +287,51 @@ impl CoreEngine {
 
     /// Construct a development [`CoreEngine`] from a precompiled [`Compiled`] app.
     pub fn compiled(app: &Compiled, session: u64) -> Result<Self, String> {
-        let host = HostInputs {
-            viewport: DEFAULT_VIEWPORT,
-            platform: Box::new(Monospace),
-            column: exact_core_plan::StyleColumn::Web,
-        };
-        let mut engine = Self::new_origin(app.plan.clone(), session, host, false)?;
-        engine.inspect.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
-        Ok(engine)
+        Self::development(app, session, false, false)
     }
 
     /// Construct a development [`CoreEngine`] with account sources admitted and enabled.
     pub fn compiled_with_accounts(app: &Compiled, session: u64) -> Result<Self, String> {
-        let host = HostInputs {
-            viewport: DEFAULT_VIEWPORT,
-            platform: Box::new(Monospace),
-            column: exact_core_plan::StyleColumn::Web,
+        Self::development(app, session, true, false)
+    }
+
+    /// Authored tests can exercise actions without presenting the native scene.
+    pub fn compiled_for_test(app: &Compiled, session: u64, accounts: bool) -> Result<Self, String> {
+        Self::development(app, session, accounts, true)
+    }
+
+    fn development(
+        app: &Compiled,
+        session: u64,
+        accounts: bool,
+        test: bool,
+    ) -> Result<Self, String> {
+        let column = exact_core_plan::StyleColumn::Web;
+        let links = exact_core_link::development(&app.plan, column, accounts);
+        let plan = exact_core_plan::PlanRef::new(app.plan.clone());
+        let start = |links| {
+            let host = HostInputs {
+                viewport: DEFAULT_VIEWPORT,
+                platform: Box::new(Monospace),
+                column,
+            };
+            Self::selected(&plan, session, host, links)
         };
-        let mut engine = Self::new_with_accounts(app.plan.clone(), session, host)?;
+        // A test can run either complete plan. Keep portable plans on their usual
+        // rules and leave committed clipboard commands in the session's queue.
+        let mut engine = match (start(links), test) {
+            #[cfg(not(exact_native))]
+            (Err(_), true) => {
+                let links = Links {
+                    native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+                    ..links
+                };
+                start(
+                    links.with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan)),
+                )?
+            }
+            (result, _) => result?,
+        };
         engine.inspect.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
         Ok(engine)
     }

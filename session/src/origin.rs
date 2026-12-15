@@ -211,6 +211,7 @@ type Report = exact_partition_writer::Report<CollectionCapability>;
 
 pub(super) struct PreparedCollection {
     compiled: contract::CompiledCollection,
+    authored: bool,
     app_id: String,
     path: PathBuf,
     default_path: bool,
@@ -228,7 +229,7 @@ impl PreparedCollection {
     ) -> Result<Self, String> {
         let entry = app.join("app.contract");
         let compiled = match mode {
-            CompileMode::Development => {
+            CompileMode::Development | CompileMode::Authored => {
                 contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?
             }
             CompileMode::Verification => {
@@ -243,7 +244,9 @@ impl PreparedCollection {
                 compiled
             }
         };
-        Self::validate(app, compiled, data)
+        let mut prepared = Self::validate(app, compiled, data)?;
+        prepared.authored = matches!(mode, CompileMode::Authored);
+        Ok(prepared)
     }
 
     pub(super) fn validate(
@@ -290,6 +293,7 @@ impl PreparedCollection {
         }
         Ok(Self {
             compiled,
+            authored: false,
             app_id,
             path,
             default_path,
@@ -544,6 +548,7 @@ pub(crate) fn launch_prepared<D: Door>(
 ) -> Result<Collected<D>, String> {
     let PreparedCollection {
         compiled,
+        authored,
         app_id,
         path,
         default_path,
@@ -580,7 +585,7 @@ pub(crate) fn launch_prepared<D: Door>(
             epoch: launched.epoch,
             draws: Draws::Live(Box::new(draw)),
         };
-        compiled_with_application(&compiled, identity, origin, selection).map(Opened)
+        compiled_with_application(&compiled, identity, origin, selection, authored).map(Opened)
     };
     let refused = |why| rendered(app, &app_id, why);
     let directory = collection_directory(&app_id, &name);

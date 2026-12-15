@@ -63,14 +63,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     /// Admit `p` under `links`, refusing a construct the links do not support.
     pub fn new(p: impl crate::IntoPlan, links: crate::Links) -> Result<Self, String> {
         let plan = p.into_plan();
-        let admission = crate::inspect_selected::<DATA, SELECT>(
-            &plan,
-            links.lookup::<SELECT>(),
-            crate::AdmissionHost::CURRENT,
-            &mut Default::default(),
-            links,
-            |_, _| {},
-        )?;
+        let admission = links.admit_linked::<DATA, SELECT>(&plan)?;
         crate::require_supported::<SELECT>(&admission)?;
         Ok(Self {
             plan,

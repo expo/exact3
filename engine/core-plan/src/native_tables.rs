@@ -144,6 +144,8 @@ pub(crate) fn binding(b: &exact_plan::BindingsRow) -> u8 {
 #[derive(Clone, Copy)]
 pub struct NativeTables {
     mask: u8,
+    #[cfg(not(exact_native))]
+    pub(crate) host: crate::AdmissionHost,
     #[cfg(exact_native)]
     check: Option<fn(&Plan, &mut crate::Admission)>,
     #[cfg(exact_native)]
@@ -165,9 +167,18 @@ pub struct NativeTables {
 }
 
 impl NativeTables {
+    /// The test runner can admit a native scene without installing a presenter.
+    #[cfg(not(exact_native))]
+    pub const UIKIT_TEST: Self = Self {
+        host: crate::AdmissionHost::UIKit,
+        ..Self::select::<{ u8::MAX }>()
+    };
+
     pub const fn select<const MASK: u8>() -> Self {
         Self {
             mask: MASK,
+            #[cfg(not(exact_native))]
+            host: crate::AdmissionHost::CURRENT,
             #[cfg(exact_native)]
             presentation: if MASK & PRESENTATION != 0 {
                 Some(crate::presentation::resolve)

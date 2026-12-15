@@ -1013,6 +1013,48 @@ component App:
 }
 
 #[test]
+fn hostless_tests_run_actions_on_an_ios_card() {
+    let files: Files = &[
+        (
+            "app.contract",
+            br##"component App:
+  state status = "Ready"
+  state x = 0
+  action drag(dx: number, dy: number):
+    x = x + dx
+  action cancel:
+    x = 0
+  action copy:
+    copyText(status)
+    status = "Copied"
+  view:
+    column -exact-layout-transition="300ms ease":
+      box width=80 height=40 pan=drag pancancel=cancel rotate="10deg" background-image="linear-gradient(#112233, #445566)"
+      text status user-select="text" testId="status"
+      button "Copy" press=copy testId="copy"
+"##,
+        ),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.card","name":"Card"},"grants":["clipboard.write"]}"#,
+        ),
+        (
+            "app.test.contract",
+            br#"test "copy the label":
+  expect text "status" == "Ready"
+  tap "copy"
+  expect text "status" == "Copied"
+"#,
+        ),
+    ];
+    let (checked, _) = run("exact check ios app.contract", files);
+    assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
+    let (out, _) = run("exact test app.test.contract", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    assert!(out.result["tests"][0]["checkpoint"].is_string());
+}
+
+#[test]
 fn ios_style_findings_locate_only_refused_declarations() {
     let app = br#"component App:
   view:

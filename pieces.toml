@@ -1040,6 +1040,7 @@ grow = [
     [48, "Resolve inlined component calls against the mounted plan node and show their public source locations (LLP 1172.025)."],
     [8, "Use the same mounted plan node for inspection and provenance lookups (LLP 1172.025)."],
   [20, "Retain the published caller when resolving a browser selection after source edits."],
+  [17, "Select authored test admission for apps, standalone components and collections."],
 ]
 
 [[piece]]
@@ -1524,6 +1525,7 @@ grow = [
   [5, "Publish signed Tab ranks with the AppKit scene (LLP 1172.015 E11)."],
   [23, "Publish Return policy alongside the signed Tab rank in the AppKit scene (LLP 1172.015 E11)."],
   [2, "Mark explicit Tab ranks and retained focus in native keyboard hints (LLP 1172.015 E11)."],
+  [34, "Admit a complete UIKit plan for authored tests and keep committed clipboard writes in the session."],
 ]
 
 [[piece]]

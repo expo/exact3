@@ -105,7 +105,7 @@ pub fn authored_test(request: &Request) -> Outcome {
             }
         }
     };
-    let mode = crate::test_driver::CompileMode::Development;
+    let mode = crate::test_driver::CompileMode::Authored;
     let tests = text.and_then(|text| {
         if let Some(root) = root {
             crate::test_driver::standalone(&root, &mode.engine(&app)?)?;
