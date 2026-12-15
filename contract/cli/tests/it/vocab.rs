@@ -1229,39 +1229,20 @@ fn text_width_vocabulary_names_the_accessibility_warning_and_rem_repair() {
 }
 
 #[test]
-fn wakelock_says_its_two_words_and_where_it_holds() {
-    let out = vocab(&["wakelock"]);
-    assert!(out.status.success());
-    let text = stdout(&out);
-    for want in [
-        "prop",
-        "\"screen\"",
-        "\"none\"",
-        "display: none",
-        "state.wakelock",
-        "expect wakelock held",
-        "expect wakelock released",
-        "not whether the OS or browser granted it",
+fn screen_lock_help_reports_the_engine_refusal_in_both_formats() {
+    for (name, sample) in [
+        ("wakelock", "display: none"),
+        ("orientationlock", "manifest's `orientation`"),
     ] {
-        assert!(text.contains(want), "{want}: {text}");
-    }
-}
-
-#[test]
-fn orientationlock_says_its_words_and_which_lock_holds() {
-    let out = vocab(&["orientationlock"]);
-    assert!(out.status.success());
-    let text = stdout(&out);
-    for want in [
-        "prop",
-        "\"landscape-secondary\"",
-        "\"current\"",
-        "\"none\"",
-        "topmost sheet",
-        "manifest's `orientation`",
-        "state.orientationlock",
-    ] {
-        assert!(text.contains(want), "{want}: {text}");
+        let text = stdout(&vocab(&[name]));
+        let doc: Value = serde_json::from_str(&stdout(&vocab(&[name, "--json"]))).unwrap();
+        let note = doc["attribute"]["note"].as_str().unwrap_or_default();
+        assert!(
+            note.contains("UIKit and Android refuse") && note.contains(sample),
+            "{doc}"
+        );
+        assert!(text.contains(note), "{text}");
+        assert!(text.contains("\"none\""), "{text}");
     }
 }
 

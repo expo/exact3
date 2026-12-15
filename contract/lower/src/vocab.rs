@@ -26,6 +26,19 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
     }
 }
 
+/// Current native target admission for screen lock properties.
+pub fn screen_lock_note(name: &str) -> Option<&'static str> {
+    match name {
+        "wakelock" => Some(
+            r#""screen" requests an awake display while the element is mounted and displayed. An ancestor with `display: none` hides it. "none" withdraws the request. UIKit and Android refuse this property at target admission (LLP 1172.008.001)."#,
+        ),
+        "orientationlock" => Some(
+            r#"A request can narrow the manifest's `orientation`. Contract accepts "portrait", "landscape", their "-primary" and "-secondary" forms, "natural", "any", "current" and "none". A literal outside the manifest's allowed orientations or a lock written inside a dialog or popover fails the bake. UIKit and Android refuse this property at target admission (LLP 1172.008.001)."#,
+        ),
+        _ => None,
+    }
+}
+
 pub use exact_kernel_style::detents::{detent_out_of_order, detent_word};
 
 include!(concat!(env!("OUT_DIR"), "/vocab.rs"));
