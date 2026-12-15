@@ -1410,3 +1410,63 @@ fn module_link_checks_the_plan_and_publishes_the_linked_binary_and_ipa_together(
     assert!(run().is_err());
     assert_eq!(fs::read(&path).unwrap(), b"receipt");
 }
+
+#[test]
+fn seeded_unused_local_packages_leave_the_template_unchanged() {
+    let app = TempDir::new().unwrap();
+    let meta = serde_json::json!({"app":{"id":"com.example.scan","name":"Scan"}});
+    write_hello_app(app.path(), meta.clone());
+    let manifest = HostPackManifest::default_for(SdkTarget::Device);
+    let inspect = || {
+        classify(&ClassifyRequest {
+            app_dir: app.path(),
+            overrides: Default::default(),
+            sdk: SdkTarget::Device,
+            host_target: Target::LinuxX64,
+            host_env: HostEnvironment::default(),
+            development_host: Some(DevelopmentHost {
+                manifest: &manifest,
+                part_pin: None,
+            }),
+        })
+        .unwrap()
+    };
+    let before = inspect();
+    assert!(before.stampable && !before.module_link);
+    let mut listed = meta.clone();
+    listed["packages"] = serde_json::json!([]);
+    write_hello_app(app.path(), listed.clone());
+    assert_eq!(inspect(), before);
+    write_hello_app(app.path(), meta);
+    let package = app.path().join("modules/barcode");
+    fs::create_dir_all(package.join("apple")).unwrap();
+    fs::write(
+        package.join("module.contract"),
+        "module:\n  async read() -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        package.join("apple/Barcode.swift"),
+        "#error(\"unused provider\")",
+    )
+    .unwrap();
+    assert!(!inspect().stampable);
+    listed["packages"] = serde_json::json!(["local/barcode"]);
+    write_hello_app(app.path(), listed.clone());
+    assert_eq!(inspect(), before);
+    let lock = app.path().join("modules/Package.resolved");
+    fs::write(&lock, "{}").unwrap();
+    assert_eq!(inspect(), before);
+    fs::remove_file(lock).unwrap();
+    let other = app.path().join("modules/other");
+    fs::create_dir(&other).unwrap();
+    assert!(!inspect().stampable);
+    fs::remove_dir(other).unwrap();
+    let extra = app.path().join("modules/Extra.swift");
+    fs::write(&extra, "// unrelated native input").unwrap();
+    assert!(!inspect().stampable);
+    fs::remove_file(extra).unwrap();
+    listed["link"] = serde_json::json!(["local/barcode"]);
+    write_hello_app(app.path(), listed);
+    assert!(!inspect().stampable);
+}

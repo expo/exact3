@@ -208,9 +208,10 @@ pub fn stage_android_native_views(
     let mut sources = 0;
     let has_views = exact_core_link::plan_uses_native_views(plan);
     let routes = local::protocol_routes(app)?;
+    let orientation = crate::activity::orientation(app)?;
     protocol::validate(plan, &routes)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
-    if !has_views && !has_local && routes.is_empty() {
+    if !has_views && !has_local && routes.is_empty() && orientation.is_none() {
         return Ok(0);
     }
     let root = app.canonicalize().map_err(|e| e.to_string())?;
@@ -314,10 +315,19 @@ pub fn stage_android_native_views(
         .into_iter()
         .map(|name| exact_module_schema::BundleContribution::AndroidPermission { name })
         .collect::<Vec<_>>();
-    let manifest = exact_module_schema::android::assemble_android_manifest(
-        include_str!("../../hybrid/app/src/main/AndroidManifest.xml"),
-        &contributions,
-    )?;
+    let base = include_str!("../../hybrid/app/src/main/AndroidManifest.xml");
+    let mut manifest =
+        exact_module_schema::android::assemble_android_manifest(base, &contributions)?;
+    if let Some((name, _)) = orientation {
+        let launch = r#"android:name="exact.android.ExactActivity""#;
+        let (before, after) = manifest
+            .split_once(launch)
+            .ok_or("missing Android launch activity")?;
+        manifest = format!(r#"{before}{launch} android:screenOrientation="{name}"{after}"#);
+        if name == "nosensor" {
+            write(dir, "natural-orientation", "")?;
+        }
+    }
     let manifest = protocol::stage(dir, manifest, &routes)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if has_local {

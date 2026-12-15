@@ -831,3 +831,76 @@ fn seeded_protocol_destination_must_open_before_staging() {
         assert!(!out.exists());
     }
 }
+
+#[test]
+fn orientation_is_staged_on_the_launch_activity_without_any_module() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    for (word, android) in [
+        ("any", "fullUser"),
+        ("portrait", "sensorPortrait"),
+        ("landscape", "sensorLandscape"),
+        ("portrait-primary", "portrait"),
+        ("portrait-secondary", "reversePortrait"),
+        ("landscape-primary", "landscape"),
+        ("landscape-secondary", "reverseLandscape"),
+        ("natural", "nosensor"),
+    ] {
+        fs::write(
+            app.join("app.json"),
+            serde_json::json!({"orientation":word}).to_string(),
+        )
+        .unwrap();
+        let out = tmp.path().join(word);
+        assert_eq!(stage_android_native_views(&plan, &app, &out).unwrap(), 0);
+        assert_eq!(out.join("natural-orientation").exists(), word == "natural");
+        let xml = fs::read_to_string(out.join("AndroidManifest.xml"))
+            .expect("an orientation needs a manifest");
+        let (_, activity) = xml
+            .split_once("android:name=\"exact.android.ExactActivity\"")
+            .unwrap();
+        let (attrs, _) = activity.split_once('>').unwrap();
+        assert!(
+            attrs.contains(&format!("android:screenOrientation=\"{android}\"")),
+            "{word}: {attrs}"
+        );
+    }
+    fs::write(app.join("app.json"), "{}").unwrap();
+    let absent = tmp.path().join("absent");
+    stage_android_native_views(&plan, &app, &absent).unwrap();
+    assert!(!absent.exists());
+}
+
+#[test]
+fn packaged_orientation_belongs_to_the_launcher() {
+    let activity = |name: &str, attr: &str| {
+        format!(
+        "          E: activity (line=2)\n            A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"{name}\" (Raw: \"{name}\")\n{attr}"
+    )
+    };
+    let attr = "            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=8\n";
+    let launcher = "exact.android.ExactActivity";
+    let app = tempfile::tempdir().unwrap();
+    let check = |tree: &str, word: Option<&str>| {
+        let manifest = word.map_or_else(
+            || serde_json::json!({}),
+            |word| serde_json::json!({"orientation": word}),
+        );
+        std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        crate::activity::verify_orientation(tree, launcher, Some(app.path()))
+    };
+    let other = activity("org.example.Camera", attr);
+    assert!(check(
+        &format!("{other}{}", activity(launcher, attr)),
+        Some("landscape-secondary")
+    )
+    .is_ok());
+    let absent = format!("{other}{}", activity(launcher, ""));
+    assert!(check(&absent, Some("landscape-secondary")).is_err());
+    assert!(check(&absent, None).is_ok());
+    assert!(check(&activity(launcher, attr), Some("landscape-primary")).is_err());
+    assert!(check(&activity(launcher, attr), None).is_err());
+}

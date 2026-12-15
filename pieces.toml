@@ -512,6 +512,7 @@ seeded = "cargo test -p exact-apple-stamp seeded_"
 interface = "apple/stamp/src/lib.rs"
 ceiling = 2550
 grow = [
+  [49, "Stamp plans with declared but unused local providers (LLP 1242 D3)."],
   [124, "Classify local links and publish device IPAs with the matching receipt (LLP 1242)."],
   [65, "Replace PlanFormatDigests with Format-7 PlanFormatContract (core digest, admitted_tables_mask, optional_table_digests) and per-plan table admission in apple/stamp (LLP 1248 Wave 4)."],
   [13, "Fail closed on prebuilt iOS hosts that do not link native video playback when a plan uses <video> (LLP 1042)."],

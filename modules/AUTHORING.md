@@ -259,6 +259,12 @@ it. To include a package for a later update, list its full ID in
 `app.json` under `link` as well. Every public member of a selected package
 enters its target's linked surface. Every grant must already be approved.
 
+On iOS, you can remove the last runtime import and keep the local packages
+in your project. The development build can use the prebuilt template again
+if nothing else requires a native link. Remove any unused `link` entries
+and native settings. Keep only declared package directories and the optional
+`Package.resolved` file in `modules/`.
+
 For a native update, obtain `ExactModules.json` from the original signed
 artifact. Keep that file as the release baseline. From the updated app
 directory, run these commands, substituting the target of that artifact.
