@@ -286,9 +286,11 @@ def build_web_bake(managed_rust, target, bootstrap, build, env):
     command(str(bootstrap), "verify-payload", "managed-rust", target, str(compiler.parent))
     subprocess.run([*build, "--target", target, "-p", "exact-web-bake", "--bin", "exact-web-bake"],
                    cwd=ROOT, env=host_env(target, env), check=True)
-    wasm_dir = ROOT / BUILD_DIRECTORY / WASM_TARGET
-    compiler_env = dict(env, RUSTC=str(compiler / "bin" / ("rustc" + suffix)))
-    output = subprocess.check_output(["cargo", "build", "--locked", "--target-dir", str(ROOT / BUILD_DIRECTORY),
+    products = ROOT / BUILD_DIRECTORY
+    # Cargo puts the top-level rlib in its target directory and dependencies in its build directory.
+    compiler_env = dict(env, RUSTC=str(compiler / "bin" / ("rustc" + suffix)),
+                        CARGO_BUILD_BUILD_DIR=str(products))
+    output = subprocess.check_output(["cargo", "build", "--locked", "--target-dir", str(products),
                                       "--profile", "web", "--target", WASM_TARGET, "-p", "exact-plan",
                                       "--lib", "--message-format=json-render-diagnostics"],
                                      cwd=ROOT, env=compiler_env, text=True)
@@ -297,10 +299,10 @@ def build_web_bake(managed_rust, target, bootstrap, build, env):
         artifact = json.loads(line)
         if artifact.get("reason") == "compiler-artifact":
             libraries.extend(path for name in artifact["filenames"]
-                             if (path := Path(name)).suffix == ".rlib" and path.is_relative_to(wasm_dir))
+                             if (path := Path(name)).suffix == ".rlib" and path.is_relative_to(products / WASM_TARGET))
     if "libexact_plan.rlib" not in {path.name for path in libraries}:
         raise SystemExit("toolchain.web-bake-incomplete: Cargo did not report the target exact-plan library")
-    helper = ROOT / BUILD_DIRECTORY / target / BUILD_PROFILE / ("exact-web-bake" + suffix)
+    helper = products / target / BUILD_PROFILE / ("exact-web-bake" + suffix)
     return helper, libraries
 
 def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=None):

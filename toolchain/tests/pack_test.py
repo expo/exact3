@@ -737,7 +737,8 @@ class ExternalParts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             compiler = root / "managed"
-            run = lambda: pack.build_web_bake(compiler, target, root / "bootstrap", ["cargo", "build"], {})
+            env = {"CARGO_BUILD_BUILD_DIR": str(root / "builder-cache")}
+            run = lambda: pack.build_web_bake(compiler, target, root / "bootstrap", ["cargo", "build"], env)
             self.assertIsNone(run())
             std = compiler / "rust/lib/rustlib" / pack.WASM_TARGET / "lib"
             std.mkdir(parents=True)
@@ -751,18 +752,26 @@ class ExternalParts(unittest.TestCase):
             directory = root / "target" / pack.WASM_TARGET / "web"
             plan = directory / "libexact_plan.rlib"
             dep = directory / "deps/libexact_num-pin.rlib"
-            files = [str(p) for p in (plan, dep, root / "target/web/libserde.rlib", plan.with_suffix(".rmeta"))]
-            msg = json.dumps({"reason": "compiler-artifact", "filenames": files})
+
+            def artifacts(argv, *, env, **kwargs):
+                output = Path(argv[argv.index("--target-dir") + 1])
+                intermediates = Path(env["CARGO_BUILD_BUILD_DIR"])
+                files = [output / pack.WASM_TARGET / "web/libexact_plan.rlib",
+                         intermediates / pack.WASM_TARGET / "web/deps/libexact_num-pin.rlib",
+                         intermediates / "web/libserde.rlib", plan.with_suffix(".rmeta")]
+                return json.dumps({"reason": "compiler-artifact", "filenames": list(map(str, files))})
+
             with patch.object(pack, "ROOT", root), patch.object(pack, "command") as verify, \
-                    patch.object(pack.subprocess, "run") as native, patch.object(pack.subprocess, "check_output", return_value=msg) as build:
+                    patch.object(pack.subprocess, "run") as native, patch.object(pack.subprocess, "check_output", side_effect=artifacts) as build:
                 helper, libraries = run()
                 verify.assert_called_once_with(str(root / "bootstrap"), "verify-payload", "managed-rust", target, str(compiler))
                 self.assertEqual(libraries, [plan, dep])
                 self.assertEqual(helper, root / "target" / target / ("release/exact-web-bake" + suffix))
-                expected = {"RUSTFLAGS": "-Ctarget-feature=+crt-static"} if suffix else {}
+                expected = {**env, "RUSTFLAGS": "-Ctarget-feature=+crt-static"} if suffix else env
                 self.assertEqual(native.call_args.kwargs["env"], expected)
                 self.assertNotIn("RUSTFLAGS", build.call_args.kwargs["env"])
                 self.assertEqual(build.call_args.kwargs["env"]["RUSTC"], str(compiler / ("rust/bin/rustc" + suffix)))
+                build.side_effect = None
                 build.return_value = json.dumps({"reason": "build-finished"})
                 with self.assertRaisesRegex(SystemExit, "Cargo did not report"):
                     run()
