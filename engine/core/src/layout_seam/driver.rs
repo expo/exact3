@@ -257,6 +257,11 @@ pub trait LayoutDriver: core::any::Any {
         Ok(())
     }
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault>;
+    /// Only caption images need their source before the first layout pass.
+    #[cfg(exact_button_metrics)]
+    fn set_button_symbol(&mut self, _id: SlotId, _source: &str) -> Result<bool, CoreFault> {
+        Ok(false)
+    }
     /// Update or clear a replaced box's host-reported natural size in points.
     fn set_intrinsic_size(
         &mut self,
@@ -318,7 +323,7 @@ pub trait LayoutDriver: core::any::Any {
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1). Off by default so
     /// hostless comparison tests and kernel previews keep exact `64×34 pt` geometry.
     fn set_native_button_sizing(&mut self, _enabled: bool) {}
-    #[cfg(exact_host_appkit)]
+    #[cfg(any(exact_host_appkit, exact_button_metrics))]
     fn remeasure_text(&mut self) {}
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;
 

@@ -7,7 +7,11 @@ pub(crate) mod insets;
 pub use insets::{
     enable as enable_insets, enable_with_env as enable_layout_env, FontCalculation, FontResolver,
 };
+#[cfg(exact_button_metrics)]
+mod button;
 pub mod eligibility;
+#[cfg(exact_button_metrics)]
+pub use button::{ButtonMetrics, ButtonRequest};
 mod kind;
 pub use kind::{form_control_size, native_button_size, LayoutKind};
 mod points;

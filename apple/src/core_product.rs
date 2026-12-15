@@ -49,7 +49,12 @@ pub(super) type Interim = exact_core_engine::CoreEngine<
 pub(super) type Interim = exact_core_engine::CoreEngine;
 
 /// Keep per-app and stamped products on the same style metrics.
-pub(super) const COLUMN: Column = Column::Web;
+pub(super) const COLUMN: Column = if cfg!(all(exact_button_metrics, not(exact_core_product))) {
+    // The portable worker harness requests the same UIKit admission as a device.
+    Column::Ios
+} else {
+    Column::Web
+};
 
 fn product(
     plan: impl exact_core_plan::IntoPlan,

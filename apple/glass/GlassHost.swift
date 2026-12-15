@@ -1,6 +1,10 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func measuredButton<T: UIView>(_: T, _: UInt32, _: UInt32) -> Bool {
+  false
+}
+
 // The two glass materials occupy slots 21 and 22 of the material table.
 private func isGlassMaterial(_ material: UInt32) -> Bool {
   material == 21 || material == 22
@@ -374,19 +378,26 @@ final class GlassHost {
   private func applyButtonStyle(
     _ button: UIButton, id: UInt32, row: ExactSceneMaterial, session: SessionView
   ) {
-    var config = buttonConfiguration(for: row.button_style)
+    var config = buttonConfiguration(
+      style: row.button_style, size: row.control_size, traits: session.traitCollection)
+    let measured = measuredButton(session, row.button_style, row.control_size)
     if let snapshot = session.snapshot {
       let ids = snapshot.subtree([id])
       let caption = snapshot.buttonCaption(ids)
       if caption.first != nil { config.title = caption.title }
       #if IMAGES
         config.image = button.image(for: .normal)
-        config.preferredSymbolConfigurationForImage = button.preferredSymbolConfigurationForImage(
-          in: .normal)
+        config.preferredSymbolConfigurationForImage =
+          measured
+          ? UIImage.SymbolConfiguration(
+            font: .preferredFont(forTextStyle: .body, compatibleWith: session.traitCollection))
+          : button.preferredSymbolConfigurationForImage(in: .normal)
       #endif
       // UIKit can replace the title label while updating a configuration.
       // Resolve an authored title from the same snapshot as its symbol.
-      if let font = caption.first.map({ session.platformFont($0) }) ?? button.titleLabel?.font {
+      if !measured,
+        let font = caption.first.map({ session.platformFont($0) }) ?? button.titleLabel?.font
+      {
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
           incoming in
           var out = incoming
@@ -402,36 +413,6 @@ final class GlassHost {
       config.baseBackgroundColor = dynamicColor(light: row.tint_light, dark: row.tint_dark)
     }
     button.configuration = config
-  }
-
-  private func buttonConfiguration(for style: UInt32) -> UIButton.Configuration {
-    // Ordinals match 1 + index in `kernel/tables/schema.json` `buttonStyles`:
-    // 1 plain, 2 gray, 3 tinted, 4 filled, 5 borderless, 6 bordered,
-    // 7 bordered-tinted, 8 bordered-prominent, 9 glass, 10 prominent-glass,
-    // 11 clear-glass, 12 prominent-clear-glass.
-    switch style {
-    case 1: return .plain()
-    case 2: return .gray()
-    case 3: return .tinted()
-    case 4: return .filled()
-    case 5: return .borderless()
-    case 6: return .bordered()
-    case 7: return .borderedTinted()
-    case 8: return .borderedProminent()
-    case 9:
-      if #available(iOS 26.0, *) { return .glass() }
-      return .bordered()
-    case 10:
-      if #available(iOS 26.0, *) { return .prominentGlass() }
-      return .borderedProminent()
-    case 11:
-      if #available(iOS 26.0, *) { return .clearGlass() }
-      return .bordered()
-    case 12:
-      if #available(iOS 26.0, *) { return .prominentClearGlass() }
-      return .borderedProminent()
-    default: return .plain()
-    }
   }
 
   /// Dynamic `UIColor` that automatically resolves against the view's effective `UITraitCollection`

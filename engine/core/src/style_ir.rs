@@ -4,6 +4,7 @@ const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
 
 mod compute;
 pub use compute::BorderGrid;
+mod controls;
 mod tokens;
 mod typography;
 mod wire;
@@ -96,7 +97,11 @@ impl StylePropId {
     pub const TEXT_BOX_TRIM: Self = Self(85);
     pub const TEXT_BOX_EDGE: Self = Self(86);
     pub const FIELD_SIZING: Self = Self(87);
-    const LAST: Self = Self::FIELD_SIZING;
+    const LAST: Self = if cfg!(any(not(exact_core_product), exact_button_metrics)) {
+        Self::BUTTON_STYLE
+    } else {
+        Self::FIELD_SIZING
+    };
     pub fn font_math(self) -> bool {
         matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
     }
@@ -249,6 +254,10 @@ impl StylePropId {
             Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
+            #[cfg(any(not(exact_core_product), exact_button_metrics))]
+            Self::CONTROL_SIZE => matches!(v, Keyword(1..=3)),
+            #[cfg(exact_button_metrics)]
+            Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
             Self::TEXT_WRAP_STYLE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
             Self::TEXT_BOX_EDGE => matches!(v, Keyword(0..=6)),
@@ -1186,6 +1195,8 @@ impl ComputedStyle {
             && self.grow_bits == other.grow_bits
             && self.flex_basis == other.flex_basis
             && self.extension(StylePropId::SAFE_AREA) == other.extension(StylePropId::SAFE_AREA)
+            && (!cfg!(exact_button_metrics)
+                || self.button_configuration() == other.button_configuration())
             && self.content_sized_field() == other.content_sized_field()
             && self.grid_columns() == other.grid_columns()
             && self.justify_items() == other.justify_items()
@@ -1207,13 +1218,6 @@ impl ComputedStyle {
 
     fn custom_tokens(&self) -> &[(u16, Option<StyleValue>)] {
         &self.tokens[..self.tokens.partition_point(|(id, _)| *id < 0x8000)]
-    }
-
-    pub fn interactive(&self) -> Option<bool> {
-        match self.extension(StylePropId::POINTER_EVENTS) {
-            Some(StyleValue::Keyword(on)) => Some(on != 0),
-            _ => None,
-        }
     }
 
     /// Packed scroll-snap state: low nibble `ScrollSnapType` (0..=6), high nibble `ScrollSnapAlign` (0..=15).
@@ -1240,11 +1244,6 @@ impl ComputedStyle {
             }
             _ => (true, None),
         }
-    }
-
-    pub fn content_sized_field(&self) -> bool {
-        cfg!(exact_native)
-            && self.extension(StylePropId::FIELD_SIZING) == Some(StyleValue::Keyword(1))
     }
 
     pub fn extension(&self, property: StylePropId) -> Option<StyleValue> {
@@ -1434,6 +1433,8 @@ impl ComputedStyle {
                 self.text.start.weight = k;
                 self.text.presence |= 8;
             }
+            #[cfg(any(not(exact_core_product), exact_button_metrics))]
+            (P::CONTROL_SIZE | P::BUTTON_STYLE, v) => self.set_extension(p, v)?,
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {

@@ -35,6 +35,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn set_layout_env_revision(&mut self, rev: u64) {
         self.core.set_layout_env_revision(rev);
     }
+    #[cfg(exact_button_metrics)]
+    pub fn replace_button_metrics(
+        &mut self,
+        next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core.replace_button_metrics(next)
+    }
     #[cfg(exact_host_appkit)]
     pub fn remeasure_text(&mut self) -> Result<(), exact_core::CoreVerdict> {
         self.core.remeasure_text()

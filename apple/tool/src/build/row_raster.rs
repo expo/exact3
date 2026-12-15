@@ -14,16 +14,16 @@ func attachWorkerHost(_ view: SessionView, _ session: UnsafeMutableRawPointer) {
 func closeWorkerHost(_ view: SessionView) { WorkerSessionHost.detach(from: view) }
 ";
 
-/// Returns whether a list app should run the off-main `CoreEngine` worker (`LLP 1250.001`).
+/// Returns whether a list, measured button or animated app should run the off-main `CoreEngine` worker (`LLP 1250.001`).
 ///
-/// Automatically enabled on release core-product virtualized list apps (`reports == true`,
-/// keeping `apps/hello` at 0 B delta, `P9`), unless explicitly disabled via
+/// Automatically enabled on release Core products with lists or button measurements,
+/// keeping `apps/hello` at 0 B delta (P9), unless explicitly disabled via
 /// `EXACT_APPLE_WORKER=0` or `/apple/workerEngine: false` in `app.json`, or when an
 /// unsupported companion feature (`field`, `ibex_carrier`, `tier2`, or `worlds`) would cast
 /// the session handle as `*mut Session<CoreEngine>` instead of `*mut WorkerSession` (`P13`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn worker_engine_enabled(
-    reports: bool,
+    lists_or_buttons: bool,
     uses_transform: bool,
     clock: bool,
     own_core: bool,
@@ -38,7 +38,7 @@ pub(crate) fn worker_engine_enabled(
     simulator: bool,
     app_dir: &Path,
 ) -> bool {
-    if (!reports && !(uses_transform && clock))
+    if !(lists_or_buttons || uses_transform && clock)
         || !own_core
         || !text_styles
         || navigation
@@ -60,7 +60,7 @@ pub(crate) fn worker_engine_enabled(
     {
         return flag;
     }
-    // Auto-enable on release device list builds; keep simulator/development acceptance harnesses
+    // Auto-enable on eligible release device builds; keep simulator/development acceptance harnesses
     // on synchronous main-thread drive unless explicitly opted in.
     !development && !simulator
 }

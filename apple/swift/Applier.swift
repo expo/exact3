@@ -351,15 +351,13 @@ final class SessionView: UIView {
         #if RESIDENT
           let identity = UInt64.random(in: 1...UInt64.max)
         #endif
-        let inAppRaw = exactApp.flatMap {
+        let openImmediately = buttonOpening(self, openAtCreation)
+        var raw = exactApp.flatMap {
           createSessionInApp(
             $0, identity, isPrimary, rooted, Float(viewport.width), Float(viewport.height), font,
-            openAtCreation)
+            openImmediately)
         }
-        let raw: UnsafeMutableRawPointer?
-        if let inAppRaw {
-          raw = inAppRaw
-        } else {
+        if raw == nil {
           let bytes = try loadDeliveryPlan(self) ?? loadBundledPlan()
           #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS || AUTHORED_INERT)
             let flags = bytes.withUnsafeBytes {
@@ -376,7 +374,7 @@ final class SessionView: UIView {
           raw = bytes.withUnsafeBytes({
             createAppSession(
               $0.bindMemory(to: UInt8.self).baseAddress, $0.count, identity,
-              Float(viewport.width), Float(viewport.height), font, openAtCreation)
+              Float(viewport.width), Float(viewport.height), font, openImmediately)
           })
         }
         guard let raw else {
@@ -386,6 +384,7 @@ final class SessionView: UIView {
         defer { if !committed { exact_session_free(raw) } }
         enableListPlacement(raw)
         func rawError() -> String { stringBytes { exact_session_error(raw, $0) } }
+        try prepareButtonMetrics(self, raw, openAtCreation)
         #if DEVELOPMENT
           guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
             throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
@@ -539,6 +538,7 @@ final class SessionView: UIView {
       }
       refreshChromeBadges(self, nil, nil)
     #endif
+    refreshButtonMetrics(self)
     refreshRowRasterTraits(self)
   }
   override func layoutSubviews() {
@@ -799,6 +799,11 @@ private func closeDeliveryHost<T: UIView>(_: T) {}
 private func closeAuthHost<T: UIView>(_: T) {}
 
 @inline(__always) private func closeRowRasterHost<T: UIView>(_: T) {}
+@inline(__always) private func buttonOpening<T: UIView>(_: T, _ open: Bool) -> Bool { open }
+@inline(__always) private func prepareButtonMetrics<T: UIView>(
+  _: T, _: UnsafeMutableRawPointer, _: Bool
+) throws {}
+@inline(__always) private func refreshButtonMetrics<T: UIView>(_: T) {}
 @inline(__always) private func refreshRowRasterTraits<T: UIView>(_: T) {}
 @inline(__always) private func attachWorkerHost<T: UIView>(_: T, _: UnsafeMutableRawPointer) {}
 @inline(__always) private func closeWorkerHost<T: UIView>(_: T) {}

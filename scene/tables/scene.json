@@ -3064,6 +3064,15 @@
             12
           ],
           "0 default, otherwise 1 + index in kernel BUTTON_STYLES"
+        ],
+        [
+          "control_size",
+          "u32",
+          [
+            0,
+            3
+          ],
+          "0 default, 1 small, 2 regular, 3 large"
         ]
       ],
       "raises": {
@@ -4921,8 +4930,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 113,
-  "admission_version": 114,
+  "native_version": 115,
+  "admission_version": 116,
   "field_traits": {
     "content": [
       [
@@ -5407,6 +5416,7 @@
     "color_scheme": "colour_scope",
     "placeholder_color": "fields",
     "field_sizing": "fields",
+    "control_size": "material",
     "opacity": "effects",
     "pointer_events": "effects",
     "scrollbar_width": "indicators",
@@ -5547,8 +5557,8 @@
   },
   "vector_version": 147,
   "typography_vector_version": 191,
-  "native_vector_version": 198,
-  "admission_vector_version": 199,
+  "native_vector_version": 200,
+  "admission_vector_version": 201,
   "vector_kinds": [
     {
       "name": "Svg",

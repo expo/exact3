@@ -62,9 +62,17 @@ enum HostText {
 
 /// Cloneable, `'static` handle to the session's host text measurer.
 #[derive(Default, Clone)]
-pub struct TextSource(Option<Rc<HostText>>);
+pub struct TextSource(
+    Option<Rc<HostText>>,
+    #[cfg(exact_button_metrics)] Option<Rc<ButtonMetrics>>,
+);
 
 impl TextSource {
+    #[cfg(exact_button_metrics)]
+    pub fn buttons(&self) -> Option<&Rc<ButtonMetrics>> {
+        self.1.as_ref()
+    }
+
     /// The session uses the built-in hostless grid.
     pub fn uses_default_grid(&self) -> bool {
         self.0.is_none()
@@ -140,6 +148,8 @@ pub struct SessionInputs {
     pub viewport_preferences: u32,
     pub id: u64,
     pub measure: Option<MeasurePoints>,
+    #[cfg(exact_button_metrics)]
+    pub buttons: Option<Rc<ButtonMetrics>>,
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub border_grid: Option<BorderGrid>,
@@ -160,6 +170,8 @@ impl From<u64> for SessionInputs {
             layout_env: None,
             viewport_preferences: 0,
             measure: None,
+            #[cfg(exact_button_metrics)]
+            buttons: None,
             column: Default::default(),
             body: Default::default(),
             border_grid: None,
@@ -181,6 +193,8 @@ impl SessionInputs {
             layout_env: None,
             viewport_preferences: 0,
             measure: None,
+            #[cfg(exact_button_metrics)]
+            buttons: None,
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),
             border_grid: None,
@@ -211,6 +225,10 @@ impl SessionInputs {
         result.layout_links.text.0 = self
             .measure
             .map(|f| Rc::new(HostText::Platform(points::PlatformText(f))));
+        #[cfg(exact_button_metrics)]
+        {
+            result.layout_links.text.1 = self.buttons;
+        }
         result.layout_links.native_button_sizing = self.native_button_sizing;
         result.set_layout_factory(self.driver);
         result
@@ -337,8 +355,21 @@ impl CoreSession {
             });
         }
     }
+    #[cfg(exact_button_metrics)]
+    pub fn replace_button_metrics(
+        &mut self,
+        next: Rc<ButtonMetrics>,
+    ) -> Result<(), crate::CoreVerdict> {
+        let old = self.layout_links.text.1.replace(next);
+        if let Err(fault) = self.remeasure_text() {
+            self.layout_links.text.1 = old;
+            return Err(fault);
+        }
+        Ok(())
+    }
+
     /// A backing scale change can alter intrinsic widths at a fixed viewport.
-    #[cfg(exact_host_appkit)]
+    #[cfg(any(exact_host_appkit, exact_button_metrics))]
     pub fn remeasure_text(&mut self) -> Result<(), crate::CoreVerdict> {
         self.turn(|turn| {
             let session = &mut *turn.session;
@@ -359,13 +390,25 @@ impl CoreSession {
     }
 
     #[cfg(exact_native)]
-    pub(crate) fn project_editor_text(
+    pub(crate) fn project_control_content(
         &mut self,
         id: SlotId,
         field: crate::scene_delta::StringProperty,
         value: Option<&Text>,
     ) -> Result<(), CoreFault> {
         use crate::scene_delta::StringProperty::{Placeholder, Value};
+        #[cfg(exact_button_metrics)]
+        if field == crate::scene_delta::StringProperty::ImageSource
+            && self.layout_links.text.buttons().is_some()
+        {
+            if let Some(driver) = self.layout_links.driver.as_mut() {
+                self.layout.needs_flush |= match value {
+                    Some(text) => text.with_str(|s| driver.set_button_symbol(id, s))?,
+                    None => driver.set_button_symbol(id, "")?,
+                };
+            }
+            return Ok(());
+        }
         if !matches!(field, Value | Placeholder)
             || !self.layout.rows.get(id).is_some_and(|row| {
                 matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)

@@ -29,22 +29,9 @@ pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
 
-/// Opt-in pre-warm of the `ibex-carrier` staticlibs for full-stack apps (`LLP 1208`, `P9`).
-/// Never run during default `prebuild` so pure Contract+Rust users pay zero Ibex build cost.
-pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
-    let target = catalogue::target(simulator);
-    for piece in ["session", "shown", "images_shown"] {
-        SessionArchive {
-            ibex_carrier: true,
-            ..Default::default()
-        }
-        .build(target, "rust-native", piece)?;
-    }
-    Ok(())
-}
-
 pub(crate) use catalogue::prepare as prepare_catalogue;
 pub use catalogue::prepare_host as prebuild_host;
+pub use session_archive::prebuild_ibex_carrier;
 #[cfg(test)]
 mod tier2_plan_check;
 #[cfg(test)]
@@ -73,6 +60,7 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
+pub(crate) mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
@@ -259,6 +247,9 @@ fn build_at(
             standalone_drawers = crate::selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
         let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
+        if let Some((_, message)) = button_metrics::target_error(&compiled.0, &manifest) {
+            return Err(Failure::finding(message, &fix));
+        }
         own.select_app_providers(
             &compiled.0,
             &manifest.json,
@@ -778,9 +769,9 @@ fn build_at(
                 dialogs.is_some(),
             )
         };
-        let worker_native_hints = native_hints && !uses_transform;
+        let worker_native_hints = native_hints && !uses_transform && !own.button_metrics;
         let worker_engine = swift_hooks::worker_engine_enabled(
-            reports,
+            reports || own.button_metrics,
             uses_transform,
             clock,
             own.is_core(),
@@ -813,7 +804,7 @@ fn build_at(
             && !date_picker
             && !share
             && !open_url
-            && !material
+            && (!material || own.button_metrics)
             && !box_shadow
             && !scroll_edge
             && !refresh
@@ -832,6 +823,15 @@ fn build_at(
         if worker_engine {
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
+        }
+        if own.button_metrics {
+            button_metrics::emit(
+                &plan,
+                worker_engine,
+                &mut sources,
+                &mut header,
+                &mut registry,
+            );
         }
         own.emit_image_sizes(
             images,

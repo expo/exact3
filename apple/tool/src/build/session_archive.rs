@@ -10,6 +10,20 @@ pub(super) struct SessionArchive {
     pub select_control: bool,
 }
 
+/// Opt-in pre-warm of the `ibex-carrier` staticlibs for full-stack apps (`LLP 1208`, `P9`).
+/// Never run during default `prebuild` so pure Contract+Rust users pay zero Ibex build cost.
+pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
+    let target = super::catalogue::target(simulator);
+    for piece in ["session", "shown", "images_shown"] {
+        SessionArchive {
+            ibex_carrier: true,
+            ..Default::default()
+        }
+        .build(target, "rust-native", piece)?;
+    }
+    Ok(())
+}
+
 impl SessionArchive {
     pub(super) fn for_plan(plan: &exact_plan::Plan, ibex_carrier: bool) -> Option<Self> {
         let gestures = swift_hooks::needs_gesture_bridge(plan);

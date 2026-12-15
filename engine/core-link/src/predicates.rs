@@ -149,7 +149,9 @@ pub fn plan_uses_material(p: &Plan) -> bool {
             _ => false,
         },
         BindingKind::Style => {
-            b.id == StyleId::GlassTint as u16 && word_binding_active(&b, is_active_glass_tint)
+            b.id == StyleId::ControlSize as u16
+                || b.id == StyleId::GlassTint as u16
+                    && word_binding_active(&b, is_active_glass_tint)
         }
     })
 }

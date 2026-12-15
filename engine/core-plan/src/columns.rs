@@ -89,6 +89,18 @@ fn publish(
         operand => operand,
     };
     let ok = turn.set_column(store, id, column, kind, operand)?;
+    #[cfg(exact_button_metrics)]
+    if column == crate::vocab::PropId::ButtonStyle as u16 {
+        use exact_core::style_ir::{StyleOperand, StylePropId, StyleValue};
+        let ordinal = value
+            .and_then(Value::as_str)
+            .and_then(|word| exact_schema::BUTTON_STYLES.iter().position(|&s| s == word));
+        turn.set_style_value(
+            id,
+            StylePropId::BUTTON_STYLE,
+            ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
+        )?;
+    }
     if column == crate::vocab::PropId::ViewBox as u16 {
         let size = if ok {
             value.and_then(Value::as_str).and_then(parse_view_box)
@@ -241,6 +253,10 @@ pub fn carried_kind(prop: u16) -> Option<Kind> {
 pub fn needs_columns(p: &Plan) -> bool {
     crate::lists::uses_window(p)
         || authored_columns(p)
+        || (cfg!(any(not(exact_core_product), exact_button_metrics))
+            && p.bindings.iter().any(|b| {
+                b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::ControlSize as u16
+            }))
         || p.nodes.iter().any(|n| {
             crate::sites::form_control(p, &n) == Some(exact_core::layout_seam::LayoutKind::Range)
         })

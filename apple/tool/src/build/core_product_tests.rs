@@ -929,3 +929,271 @@ fn only_products_that_bind_wakelock_compile_the_holders() {
         );
     }
 }
+
+fn button_plan(attributes: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        "component App:\n  view:\n    button \"Go\" appearance=\"auto\" {attributes}\n"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn button_metrics_admit_only_literal_sizes_on_supported_uikit_faces() {
+    use exact_core_plan::{AdmissionHost, StyleColumn};
+    let dir = tempfile::tempdir().unwrap();
+    let glass = button_plan(r#"buttonStyle="glass" -exact-control-size="regular""#);
+    let errors = crate::admit_ios_plan(&glass, dir.path(), false).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("minimumOS")),
+        "{errors:?}"
+    );
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.buttons","name":"Buttons"},"host":{"ios":{"minimumOS":"26.0"}}}"#,
+    )
+    .unwrap();
+    for (name, style) in [
+        ("plain", 1),
+        ("bordered", 6),
+        ("bordered-prominent", 8),
+        ("glass", 9),
+    ] {
+        for (size, code) in [("small", 1), ("regular", 2), ("large", 3)] {
+            let plan = button_plan(&format!(
+                r#"buttonStyle="{name}" -exact-control-size="{size}""#
+            ));
+            crate::admit_ios_plan(&plan, dir.path(), false).unwrap();
+            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+            assert_eq!(
+                button_metrics::content(&plan)
+                    .unwrap()
+                    .titles
+                    .into_keys()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                std::collections::BTreeSet::from([(style, code)])
+            );
+            for host in [
+                AdmissionHost::AppKit,
+                AdmissionHost::AndroidCanvas,
+                AdmissionHost::Portable,
+            ] {
+                let admission = exact_core_link::dynamic(StyleColumn::Web)
+                    .admit_on(host, &plan, |_, _| {})
+                    .unwrap();
+                assert!(admission.missing.contains_key("style.control_size"));
+            }
+        }
+    }
+    let custom = button_plan(r#"font-size=20 -exact-control-size="large""#);
+    let errors = crate::admit_ios_plan(&custom, dir.path(), false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("platform title font")));
+    let plain = button_plan(r#"-exact-control-size="large""#);
+    crate::admit_ios_plan(&plain, dir.path(), false).unwrap();
+    assert_eq!(
+        button_metrics::content(&plain)
+            .unwrap()
+            .titles
+            .into_keys()
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([(1, 3)])
+    );
+    assert!(crate::admit_ios_plan(&plain, dir.path(), true).is_err());
+    for own in [Own::Seed, Own::DynamicCore] {
+        assert!(Selected::of(&BuildAction::LinkOwn(own))
+            .select_app_providers(&plain, &serde_json::Value::Null, true)
+            .is_err());
+    }
+    assert!(Selected::of(&BuildAction::Link)
+        .select_app_providers(&plain, &serde_json::Value::Null, false)
+        .is_err());
+}
+
+#[test]
+fn button_metrics_refuse_unqualified_faces_at_check_and_link() {
+    let dir = tempfile::tempdir().unwrap();
+    for node in [
+        r#"button "Go" -exact-control-size=mode"#,
+        r#"button "Go" -exact-control-size=(active ? "small" : "regular")"#,
+        r#"button "Go" -exact-control-size="mini""#,
+        r#"button "Go" -exact-control-size="giant""#,
+        r#"button "Go" buttonStyle="filled" -exact-control-size="small""#,
+        r#"button "Go" buttonStyle=(active ? "plain" : "tinted") -exact-control-size="small""#,
+        r#"button "Go" appearance="none" -exact-control-size="small""#,
+        r#"text "Go" -exact-control-size="small""#,
+    ] {
+        let source = format!("component App:\n  state mode = \"small\"\n  state active = true\n  view:\n    {node}\n");
+        // Some combinations are already refused by the contract front end.
+        if let Ok(plan) = contract::compile(&source) {
+            assert!(
+                crate::admit_ios_plan(&plan, dir.path(), false).is_err(),
+                "{node}"
+            );
+            assert!(
+                exact_core_link::emit_uikit(&plan, false, false, true, false).is_err(),
+                "{node}"
+            );
+        }
+    }
+}
+
+#[test]
+fn button_metrics_prepare_all_closed_captions_and_refuse_runtime_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component App:
+  state changed = false
+  state title = "Start"
+  action toggle:
+    changed = !changed
+    title = title + "!"
+  view:
+    column:
+      button press=toggle -exact-control-size="small" buttonStyle=(changed ? "plain" : "bordered"):
+        text (changed ? "Done" : "العربية")
+      button "Other" -exact-control-size="regular"
+      button:
+        text title
+"#;
+    let plan = contract::compile(source).unwrap();
+    crate::admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let mut registry = String::new();
+    button_metrics::emit(
+        &plan,
+        true,
+        &mut Vec::new(),
+        &mut String::new(),
+        &mut registry,
+    );
+    for style in [1, 6] {
+        assert!(
+            registry.contains(&format!(
+                r#"ButtonFace(style: {style}, size: 1): ["Done", "العربية"]"#
+            )),
+            "{registry}"
+        );
+    }
+    assert!(registry.contains(r#"ButtonFace(style: 1, size: 2): ["Other"]"#));
+    let open =
+        contract::compile(&source.replace("button:", r#"button -exact-control-size="large":"#))
+            .unwrap();
+    let errors = crate::admit_ios_plan(&open, dir.path(), false).unwrap_err();
+    let refusal = errors
+        .iter()
+        .find(|e| e.message.contains("runtime title"))
+        .unwrap();
+    assert_eq!(refusal.nodes.len(), 1);
+    let binding = refusal.binding.unwrap();
+    assert!(open
+        .node(refusal.nodes[0])
+        .bindings
+        .iter()
+        .any(|id| id == binding));
+    assert_eq!(
+        exact_core_plan::button_size(&open, &open.binding(binding)),
+        Some(3)
+    );
+    let manifest = contract::Manifest::read(dir.path()).unwrap();
+    let (node, message) = button_metrics::target_error(&open, &manifest).unwrap();
+    assert_eq!(node, refusal.nodes[0]);
+    assert_eq!(message, refusal.message);
+}
+
+#[test]
+fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
+    let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+    let button = button_plan(r#"-exact-control-size="regular""#);
+    let mut unsized_product = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    unsized_product
+        .select_app_providers(
+            &button_plan(r#"buttonStyle="plain""#),
+            &serde_json::Value::Null,
+            true,
+        )
+        .unwrap();
+    assert!(!unsized_product.button_metrics);
+    let mut promoted = Selected::of(&BuildAction::Link);
+    promoted
+        .select_app_providers(&button, &serde_json::Value::Null, true)
+        .unwrap();
+    assert!(promoted.is_core() && promoted.button_metrics);
+    let mixed = contract::compile(
+        r#"component App:
+  view:
+    button buttonStyle="bordered" -exact-control-size="small":
+      image "symbol:star-fill"
+      text "Save"
+"#,
+    )
+    .unwrap();
+    let mut registry = String::new();
+    button_metrics::emit(
+        &mixed,
+        false,
+        &mut Vec::new(),
+        &mut String::new(),
+        &mut registry,
+    );
+    assert!(registry.contains("exact_session_button_metrics"));
+    assert!(
+        registry.contains(r#"ButtonFace(style: 6, size: 1): ["Save"]"#),
+        "{registry}"
+    );
+    assert!(registry.contains(r#"("star-fill", "star.fill")"#));
+    for (app, enabled) in [(&hello, false), (&button, true)] {
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let before = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+        own.select_app_providers(app, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(own.button_metrics, enabled);
+        let mut sources = Vec::new();
+        let (mut header, mut registry) = (String::new(), String::new());
+        swift_link::select_opt_in_hosts(
+            app,
+            &root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &mut own,
+        )
+        .unwrap();
+        own.register(
+            app,
+            false,
+            false,
+            enabled,
+            false,
+            &mut header,
+            &mut registry,
+        )
+        .unwrap();
+        if own.button_metrics {
+            button_metrics::emit(app, true, &mut sources, &mut header, &mut registry);
+        }
+        let catalogue = if enabled { "rust-native" } else { "rust" };
+        let product = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "session"), false);
+        let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_button_metrics")),
+            enabled
+        );
+        assert_eq!(header.contains("exact_worker_button_metrics"), enabled);
+        assert_eq!(registry.contains("ButtonFace(style: 1, size: 2)"), enabled);
+        for file in [
+            "ButtonMetrics.swift",
+            "ButtonEnvironment.swift",
+            "ButtonConfiguration.swift",
+            "GlassHost.swift",
+        ] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled, "{file}");
+        }
+        if !enabled {
+            assert_eq!(
+                args,
+                core_archive_recipe("out", &before, Some("links.rs")).unwrap()
+            );
+            assert_eq!(own.links.unwrap(), registered_links(&hello, Own::Core));
+        }
+    }
+}

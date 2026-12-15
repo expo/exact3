@@ -70,7 +70,9 @@ macro_rules! admission {
                     writeln!(out, "(\"style.{name}\", Paint({})),", id as u16).unwrap();
                 }
             }
-            $(if image_nodes || $key != "node.Image" {
+            $(if (image_nodes || $key != "node.Image")
+                && ($key != "style.control_size" || env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                    || env::var_os("CARGO_CFG_EXACT_BUTTON_METRICS").is_some()) {
                 writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();
             })*
             if native { $(writeln!(out,"({:?}, Metadata),",$native).unwrap();)* }
@@ -134,6 +136,8 @@ fn main() {
     let level = rows(&heading["fields"]).find(|f| f[0] == "level").unwrap();
     let bounds = &level[2];
     writeln!(out, "pub const HEADING_LEVEL: [u32; 2] = {bounds};").unwrap();
+    println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
     let native = env::var_os("CARGO_CFG_EXACT_NATIVE").is_some();

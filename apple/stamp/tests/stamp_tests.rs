@@ -470,6 +470,13 @@ fn seeded_stamp_uses_uikit_admission_for_diary_styles() {
         for (refused, style) in [
             (source.replace("blur(2px)", "brightness(2)"), "filter"),
             (
+                source.replace(
+                    "button \"Save\"",
+                    "button \"Save\" -exact-control-size=\"small\"",
+                ),
+                "-exact-control-size",
+            ),
+            (
                 source.replace("text \"Hello\"", "button \"Hello\""),
                 "filter",
             ),

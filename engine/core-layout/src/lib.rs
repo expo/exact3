@@ -1202,6 +1202,20 @@ impl LayoutDriver for CoreLayoutDriver {
         Ok(())
     }
 
+    #[cfg(exact_button_metrics)]
+    fn set_button_symbol(&mut self, id: SlotId, source: &str) -> Result<bool, CoreFault> {
+        let Some(meta) = self.nodes.find(&slot_key(id)) else {
+            return Ok(false);
+        };
+        if !meta.is_caption || meta.kind != LayoutKind::Image || &*meta.text == source {
+            return Ok(false);
+        }
+        self.save_meta(id);
+        self.nodes.find_mut(&slot_key(id)).unwrap().text = DriverText::from_owned(source.into());
+        self.mark_button_dirty(id);
+        Ok(true)
+    }
+
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault> {
         unmounted!(self, "set_text");
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
@@ -1350,7 +1364,7 @@ impl LayoutDriver for CoreLayoutDriver {
         self.apply_covered(id, covered)
     }
 
-    #[cfg(exact_host_appkit)]
+    #[cfg(any(exact_host_appkit, exact_button_metrics))]
     fn remeasure_text(&mut self) {
         self.refresh_text_leaves();
     }

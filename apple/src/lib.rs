@@ -813,6 +813,8 @@ pub use exact_engine_api::{
 };
 pub use viewport::*;
 
+#[cfg(exact_button_metrics)]
+pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
 #[cfg(not(exact_apple_canvas))]

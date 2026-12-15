@@ -130,6 +130,8 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
+        #[cfg(any(not(exact_core_product), exact_button_metrics))]
+        "style.control_size" if !uikit => None,
         "style.field_sizing" if !uikit => None,
         "style.background_image" if !uikit && !appkit => None,
         _ => lookup(key),

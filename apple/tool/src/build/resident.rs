@@ -234,6 +234,10 @@ fn inspect(
     for (_, message) in [command, placement, wake].into_iter().flatten() {
         admission.push(message.into(), message.into());
     }
+    if button_metrics::sized(plan) {
+        let message = button_metrics::UNSUPPORTED;
+        admission.push(message.into(), message.into());
+    }
     if swift_hooks::needs_gesture_bridge(plan) {
         let message = "Gesture programs, drag handles and reorder lists require a per-app iOS gesture bridge. Build a standalone app with `exact-apple-tool build simulator core --app <path/to/app.contract>`.";
         admission.push(

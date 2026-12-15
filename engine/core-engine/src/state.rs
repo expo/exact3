@@ -227,6 +227,8 @@ pub(super) struct HostConfig {
     pub(super) image_intrinsics: alloc::collections::BTreeMap<u32, (u32, (f32, f32))>,
     #[cfg(not(exact_core_no_std))]
     pub(super) platform_dark: bool,
+    #[cfg(exact_button_metrics)]
+    pub(super) buttons: Option<alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>>,
     pub(super) native_button_sizing: bool,
     pub(super) border_grid: Option<exact_core::style_ir::BorderGrid>,
 }
@@ -247,6 +249,8 @@ impl HostConfig {
             image_intrinsics: Default::default(),
             #[cfg(not(exact_core_no_std))]
             platform_dark: false,
+            #[cfg(exact_button_metrics)]
+            buttons: None,
             native_button_sizing: false,
             border_grid: None,
         }
@@ -266,6 +270,8 @@ impl HostConfig {
             column: self.column,
             image_intrinsics: Default::default(),
             platform_dark: self.platform_dark,
+            #[cfg(exact_button_metrics)]
+            buttons: self.buttons.clone(),
             native_button_sizing: self.native_button_sizing,
             border_grid: self.border_grid,
         }
@@ -304,6 +310,10 @@ impl HostConfig {
         inputs.insets = window.insets;
         inputs.layout_env = window.env.as_deref().map(|b| b.env);
         inputs.viewport_preferences = window.preferences();
+        #[cfg(exact_button_metrics)]
+        {
+            inputs.buttons = self.buttons.clone();
+        }
         inputs.native_button_sizing = self.native_button_sizing;
         inputs.border_grid = self.border_grid;
         #[cfg(exact_tier2_text)]

@@ -281,6 +281,53 @@ impl Site {
     }
 }
 
+/// The literal layout operand used by both admission and UIKit product selection.
+pub fn button_size(p: &Plan, b: &exact_plan::BindingsRow) -> Option<u32> {
+    use exact_core::style_ir::{
+        literal::{value_in, Literal},
+        StylePropId, StyleValue,
+    };
+    let id = crate::direct(p.code(b.expr), Opcode::Str)?;
+    let raw = p.str(StrId(id));
+    if crate::theme::any_token(p, raw).is_some() {
+        return None;
+    }
+    match value_in(StylePropId::CONTROL_SIZE, Literal::Str(raw), None)? {
+        StyleValue::Keyword(size) => Some(size.into()),
+        _ => None,
+    }
+}
+
+pub fn measured_button_style(word: &str) -> Option<u32> {
+    if !matches!(word, "plain" | "bordered" | "bordered-prominent" | "glass") {
+        return None;
+    }
+    exact_schema::BUTTON_STYLES
+        .iter()
+        .position(|&s| s == word)
+        .map(|i| i as u32 + 1)
+}
+
+#[cfg(any(not(exact_core_product), exact_button_metrics))]
+pub(super) fn button_sizing(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+) -> bool {
+    button(p, n)
+        && button_size(p, b).is_some()
+        && n.bindings.iter().all(|id| {
+            let style = p.binding(id);
+            if style.kind != BindingKind::Prop || style.id != PropId::ButtonStyle as u16 {
+                return true;
+            }
+            let mut valid = true;
+            crate::closed_string_words(p, &style, |word| {
+                valid &= measured_button_style(word).is_some();
+            }) && valid
+        })
+}
+
 pub(super) fn editor_sizing(
     plan: &Plan,
     node: &exact_plan::NodesRow,

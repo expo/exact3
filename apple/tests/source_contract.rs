@@ -1068,7 +1068,9 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(keys.contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
     assert!(apply.contains("view is UIScrollView && !(view is UITextView)"));
-    assert!(viewport.contains("if views[id] is UITextView { return }"));
+    assert!(viewport.contains(
+        "guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { return }"
+    ));
 
     // 5. WindowHost: never uses withContiguousStorageIfAvailable on bridged Strings.
     let window = include_str!("../swift/WindowHost.swift");

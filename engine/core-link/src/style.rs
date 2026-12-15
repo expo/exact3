@@ -207,6 +207,18 @@ fn set(
             id == K::LayoutTransition,
         )));
     }
+    if id == K::ControlSize {
+        use exact_core::style_ir::{
+            literal::{value_in, Literal},
+            StylePropId,
+        };
+        return value_in(
+            StylePropId::CONTROL_SIZE,
+            Literal::Str(value.as_str()?),
+            None,
+        )
+        .map(Declaration::Set);
+    }
     if id == K::SafeArea {
         let policy = exact_kernel_style::safe_area::Ignore::from_plan(value.as_str()?)?;
         return Some(Declaration::Set(StyleValue::Keyword(policy.bits())));

@@ -37,6 +37,7 @@ impl IosAdmissionRefusal {
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("value.style.control_size", "use a literal small, regular or large size on a native plain, bordered, bordered-prominent or glass button"),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
@@ -313,6 +314,28 @@ pub fn check_ios_plan(
             key: Some(key.into()),
             message: message.into(),
             guidance: None,
+        });
+    }
+    if let Some((node, message)) = crate::build::button_metrics::target_error(plan, &manifest) {
+        let binding = plan.node(node).bindings.iter().find(|&id| {
+            let b = plan.binding(id);
+            b.kind == BindingKind::Style && b.id == exact_schema::StyleId::ControlSize as u16
+        });
+        refusals.push(IosAdmissionRefusal {
+            nodes: vec![node],
+            binding,
+            key: Some("style.control_size".into()),
+            message: message.into(),
+            guidance: Some(message.into()),
+        });
+    }
+    if (canvas || has_world || is_origin) && crate::build::button_metrics::sized(plan) {
+        refusals.push(IosAdmissionRefusal {
+            nodes: Vec::new(),
+            binding: None,
+            key: Some("style.control_size".into()),
+            message: crate::build::button_metrics::UNSUPPORTED.into(),
+            guidance: Some("omit -exact-control-size or use a standalone UIKit product".into()),
         });
     }
     for r in crate::selection::kind_refusals(plan, canvas || has_world) {

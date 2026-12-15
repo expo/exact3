@@ -45,7 +45,7 @@ fn schema_owns_tiering_roles_and_debug_fields() {
     assert!(C_HEADER.contains("uint64_t session;") && C_HEADER.contains("uint32_t text_offset;"));
     assert!(SWIFT.contains("var texts: UnsafeBufferPointer<ExactSceneText>"));
     assert!(SWIFT.contains("case .`button`: return .button"));
-    assert!(SWIFT.contains("case .`switch`: return []"));
+    assert!(SWIFT.contains("case .`switch`: return .button"));
     assert!(SWIFT.contains("case `graphicsdocument` = "));
     assert!(SWIFT.contains("case .`box`: t = .`nothing`"));
 }
@@ -207,20 +207,19 @@ fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
 }
 
 #[test]
-fn appkit_host_inherits_uikit_and_presents_desktop_controls_while_uikit_refuses() {
+fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert!(!Kind::Checkbox.presented(Host::Uikit));
-    assert!(!Kind::Switch.presented(Host::Uikit));
     for host in [Host::Uikit, Host::Appkit] {
+        assert!(Role::Switch.presented(host));
+        assert_eq!(Kind::Switch.presented(host), Kind::Select.presented(host));
         assert_eq!(Kind::Range.presented(host), Kind::Select.presented(host));
         assert_eq!(Role::Slider.presented(host), Kind::Range.presented(host));
     }
     assert!(Kind::Checkbox.presented(Host::Appkit));
-    assert!(Kind::Switch.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
     assert!(!Kind::WebView.presented(Host::Uikit));
     assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
     assert!(Role::Checkbox.presented(Host::Appkit) && !Role::Checkbox.presented(Host::Uikit));
-    assert!(Role::Switch.presented(Host::Appkit) && !Role::Switch.presented(Host::Uikit));
     assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));

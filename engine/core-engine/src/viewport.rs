@@ -117,6 +117,34 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Replace the snapshot only between turns. Every mounted leaf keeps the previous
+    /// generation until the transaction that installs its replacement commits.
+    #[cfg(exact_button_metrics)]
+    pub fn set_button_metrics(
+        &mut self,
+        next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
+    ) -> Verdict {
+        if self
+            .host
+            .buttons
+            .as_ref()
+            .is_some_and(|old| old.generation >= next.generation)
+        {
+            return Verdict::Idle;
+        }
+        if self.session.is_some() {
+            self.drain();
+        }
+        if let Some(session) = &mut self.session {
+            if session.replace_button_metrics(next.clone()).is_err() {
+                return Verdict::CommitRefused;
+            }
+            self.view.status.changed(true);
+        }
+        self.host.buttons = Some(next);
+        Verdict::Accepted
+    }
+
     /// Install the display scale before opening or reflow the mounted window.
     #[cfg(exact_host_appkit)]
     pub fn set_text_scale(&mut self, scale: f32) -> Verdict {

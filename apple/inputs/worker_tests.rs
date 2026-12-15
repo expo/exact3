@@ -1277,3 +1277,92 @@ fn held_scroll(fill_queue: bool) {
         assert!(shown.unwrap().iter().any(|s| s == "60/90"));
     }
 }
+
+#[cfg(all(exact_button_metrics, exact_native, not(exact_host_appkit)))]
+#[test]
+fn button_metrics_reach_the_worker_before_its_first_open() {
+    use std::thread::{self, ThreadId};
+    struct Probe {
+        ui: ThreadId,
+        calls: AtomicUsize,
+        ui_calls: AtomicUsize,
+        released: AtomicUsize,
+    }
+    unsafe extern "C" fn measure(
+        ctx: *mut c_void,
+        style: u32,
+        size: u32,
+        _: *const u8,
+        _: usize,
+        _: i32,
+        _: i32,
+        _: i32,
+        out: *mut Metrics,
+    ) {
+        let probe = &*ctx.cast::<Probe>();
+        if thread::current().id() == probe.ui {
+            probe.ui_calls.fetch_add(1, Ordering::SeqCst);
+        }
+        probe.calls.fetch_add(1, Ordering::SeqCst);
+        if (style, size) == (6, 1) {
+            *out = Metrics {
+                width: 13.,
+                height: 11.,
+                baseline: 8.,
+            };
+        }
+    }
+    unsafe extern "C" fn release(ctx: *mut c_void) {
+        Arc::from_raw(ctx.cast::<Probe>())
+            .released
+            .fetch_add(1, Ordering::SeqCst);
+    }
+    let probe = Arc::new(Probe {
+        ui: thread::current().id(),
+        calls: 0.into(),
+        ui_calls: 0.into(),
+        released: 0.into(),
+    });
+    let bytes = contract::compile(
+        r#"component App:
+  view:
+    column align-items="flex-start":
+      button "Go" buttonStyle="bordered" -exact-control-size="small"
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let s = exact_worker_create_inputs(
+            bytes.as_ptr(),
+            bytes.len(),
+            10,
+            390.,
+            700.,
+            16.,
+            Some(measure_fixed),
+            ptr::dangling_mut(),
+        );
+        let wake = attach_wake(s);
+        assert!(exact_worker_button_metrics(
+            s,
+            1,
+            Arc::into_raw(probe.clone()) as *mut c_void,
+            measure,
+            None,
+            release
+        ));
+        assert!(exact_worker_open(s, b"/".as_ptr(), 1));
+        let first = wait_revision(s, &wake);
+        let mut scene = exact_scene::Snapshot::default();
+        scene.apply(&first).unwrap();
+        let button = scene.item(scene.tables().roots[0]).unwrap().children[0];
+        let frame = &scene.item(button).unwrap().node;
+        assert_eq!((frame.width, frame.height), (13., 11.));
+        assert!(probe.calls.load(Ordering::SeqCst) > 0);
+        assert_eq!(probe.ui_calls.load(Ordering::SeqCst), 0);
+        assert!(exact_worker_take(s).is_null());
+        exact_worker_free(s);
+    }
+    assert_eq!(probe.released.load(Ordering::SeqCst), 1);
+}

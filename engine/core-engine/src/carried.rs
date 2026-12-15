@@ -331,6 +331,15 @@ pub(super) fn material_row(
     } else {
         0
     };
+    #[cfg(exact_button_metrics)]
+    let control_size = computed_style.map_or(0, |s| s.button_configuration()[1]);
+    #[cfg(not(exact_button_metrics))]
+    let control_size = 0;
+    let button_style = if control_size != 0 && button_style == 0 {
+        1
+    } else {
+        button_style
+    };
     // `-exact-glass-tint` and `glassInteractive` apply only while a glass material
     // (`glass` = 21, `glass-clear` = 22) or glass button style (`9..=12`) is active.
     let is_glass = matches!(material, 21 | 22) || matches!(button_style, 9..=12);
@@ -367,6 +376,7 @@ pub(super) fn material_row(
         tint_light,
         tint_dark,
         button_style,
+        control_size,
     ))
 }
 

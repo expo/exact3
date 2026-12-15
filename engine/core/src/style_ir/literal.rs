@@ -399,6 +399,11 @@ pub fn value_in(
             let n = s.parse::<f32>().ok()?;
             (n.is_finite() && (0.0..=1.0).contains(&n)).then_some(V::Factor(n.to_bits()))
         }
+        #[cfg(any(not(exact_core_product), exact_button_metrics))]
+        (P::CONTROL_SIZE, Literal::Str(s)) => ["small", "medium", "large"]
+            .iter()
+            .position(|&word| word == s)
+            .map(|index| V::Keyword(index as u16 + 1)),
         (P::FIELD_SIZING, Literal::Str(s)) => match s {
             "fixed" => Some(V::Keyword(0)),
             "content" => Some(V::Keyword(1)),

@@ -61,6 +61,7 @@ pub(super) struct Selected {
     pub(super) bar_menus: bool,
     pub(super) date_picker: bool,
     select_control: bool,
+    pub(super) button_metrics: bool,
     links: Option<String>,
 }
 
@@ -193,6 +194,7 @@ impl Selected {
             bar_menus: false,
             date_picker: false,
             select_control: false,
+            button_metrics: false,
             links: None,
         }
     }
@@ -213,6 +215,12 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.button_metrics = super::button_metrics::sized(plan);
+        if self.button_metrics
+            && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore)))
+        {
+            return Err(super::button_metrics::UNSUPPORTED.into());
+        }
         let local = super::native_views::local::has_calls(plan)
             || super::native_views::local::has_views(plan);
         if local && !standalone {
@@ -225,7 +233,7 @@ impl Selected {
             }
             self.wakelock = true;
         }
-        if !local && !self.clipboard_writer && !self.wakelock {
+        if !local && !self.clipboard_writer && !self.wakelock && !self.button_metrics {
             return Ok(());
         }
         match self.own {
@@ -469,6 +477,7 @@ impl Selected {
             bar_menus: self.bar_menus,
             date_picker: self.date_picker,
             select_control: self.select_control,
+            button_metrics: self.button_metrics,
             mac_store: None,
             mac_store_sources: Vec::new(),
         }
@@ -723,6 +732,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
+        if plan.button_metrics {
+            flags.extend(["--cfg", "exact_button_metrics"]);
+        }
         if plan.select_control {
             flags.extend(["--cfg", "exact_select_control"]);
         }
@@ -862,6 +874,7 @@ pub struct CoreArchivePlan {
     pub bar_menus: bool,
     pub date_picker: bool,
     pub select_control: bool,
+    pub button_metrics: bool,
     pub mac_store: Option<PathBuf>,
     /// Names of app calls routed to the native store.
     pub mac_store_sources: Vec<String>,
@@ -873,6 +886,7 @@ impl CoreArchivePlan {
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.host_requires_std
+            && !self.button_metrics
             && !self.images
             && !self.worlds
             && !self.tier2

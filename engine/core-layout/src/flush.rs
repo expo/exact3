@@ -32,6 +32,25 @@ impl CoreLayoutDriver {
             // AppKit's push cell adds 24 pt to the rounded title width.
             // The signed window checks this allowance against cellSize.
             let chrome_x = if style.appearance == 2 { 0 } else { 24 * 64 };
+            #[cfg(exact_button_metrics)]
+            let measured = leaf::button::configured(style, &self.measurer.borrow());
+            #[cfg(exact_button_metrics)]
+            if let Some((configuration, metrics)) = measured {
+                let face = symbol
+                    .and_then(|id| {
+                        let child = self.nodes.find(&slot_key(id))?;
+                        metrics.symbol_size(&child.text)
+                    })
+                    .or(face);
+                let leaf = leaf::button::ButtonLeaf::new(configuration, metrics, joined, face);
+                let cell = leaf.first_line.clone();
+                self.install_button_leaf(id, key, Rc::new(leaf), cell);
+                // A new face can change only the cross size of a column child.
+                if let Some(parent) = self.job.tree().parent(key) {
+                    self.job.mark_dirty(parent);
+                }
+                continue;
+            }
             let leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
@@ -47,14 +66,25 @@ impl CoreLayoutDriver {
                 Some(attach) => attach(leaf, style),
                 None => Rc::new(leaf),
             };
-            self.save_meta(id);
-            self.job.txn_set_leaf(key, Some(leaf));
-            if let Some(meta) = self.nodes.find_mut(&slot_key(id)) {
-                meta.first_line = Some(cell);
-                meta.leaf_stale = false;
-            }
-            self.releafed.push(id);
+            self.install_button_leaf(id, key, leaf, cell);
         }
+    }
+
+    #[inline(always)]
+    fn install_button_leaf(
+        &mut self,
+        id: SlotId,
+        key: NodeKey,
+        leaf: Rc<dyn MeasureLeaf>,
+        cell: Rc<Cell<i32>>,
+    ) {
+        self.save_meta(id);
+        self.job.txn_set_leaf(key, Some(leaf));
+        if let Some(meta) = self.nodes.find_mut(&slot_key(id)) {
+            meta.first_line = Some(cell);
+            meta.leaf_stale = false;
+        }
+        self.releafed.push(id);
     }
 
     pub async fn flush_at(

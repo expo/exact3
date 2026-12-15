@@ -435,6 +435,7 @@ grow = [
   [8, "Keep direct APK builds and native module checks in the shared release path (LLP 1209.002.000)."],
   [27, "Detect Windows preview file replacements that preserve size and write time (LLP 1199 D4)."],
   [1, "Admit wakelock in the UIKit check, which links the wake reader (LLP 1172.008.001 D2)."],
+  [1, "Explain UIKit button size and style refusals (LLP 1258.004)."],
 ]
 
 [[piece]]
@@ -539,6 +540,7 @@ grow = [
   [2, "Stamp open_url.schemes into the Info.plist of linked hosts too, where the UIKit opener reads them. LLP 1258.001 D3."],
   [15, "Write manifest orientation sets for iPhone and iPad in linked and stamped bundles (LLP 1172.008.001 D3)."],
   [15, "Require a per-app link for initial list end placement on both prebuilt iOS templates (LLP 1242 D4 and LLP 1172.002.001)."],
+  [7, "Require a per-app archive for measured UIKit buttons (LLP 1258.004)."],
 ]
 
 [[piece]]
@@ -1108,6 +1110,7 @@ grow = [
   [492, "Read committed wake requests in standalone UIKit apps and restore the idle timer after the last foreground holder leaves (LLP 1172.008.001 D2)."],
   [-42, "Retain the last accepted UIKit viewport sample and place fallback split columns in one pass (LLP 1245.000 S1 and LLP 1212.003 D2)."],
   [28, "Compile authored iOS call providers and stage their bytecode with the delivery digest."],
+  [768, "Prepare UIKit button configurations and pass their immutable metrics to the session or worker (LLP 1258.004)."],
 ]
 
 [[piece]]
@@ -1667,6 +1670,7 @@ grow = [
   [22, "Resolve the Mac selectText command with the scene used for focus. LLP 1258.001 D3."],
   [415, "Publish placement requests from the surviving row shift and match host replies to the active windowed list (LLP 1172.002.001 D1 to D3)."],
   [545, "Commit the wake result with its mounted holders, admit wakelock where a consumer reads it, and answer the hostless wake question (LLP 1172.008.001 D1, D2)."],
+  [274, "Admit sized buttons and retain each face receipt throughout layout and environment changes (LLP 1258.004)."],
 ]
 
 [[piece]]
@@ -2695,6 +2699,7 @@ grow = [
   [63, "Resolve Mac inline spaces across runs for Tier 1 measurement while retaining source offsets (LLP 1186.005 D1)."],
   [12, "Resolve UIKit line pitch at the body size only for named styles (LLP 1115 D3)."],
   [54, "Preserve hairlines and compute border widths in physical pixels for opted-in hosts (LLP 1115.000)."],
+  [161, "Cache native button measurements by face, title, symbol, width and environment (LLP 1258.004)."],
 ]
 
 [[piece]]
@@ -3309,6 +3314,7 @@ grow = [
   [18, "Place detached native containers and fit their children before AppKit window attachment. LLP 1252 D1."],
   [15, "Keep editor keys in order through focus changes in the active AppKit route sheet. LLP 1252 D3 and LLP 1258.001 D2.1."],
   [28, "Select text in an active or newly focused Mac editor and preserve marked text. LLP 1258.001 D3."],
+  [2, "Leave UIKit button measurements out of both AppKit archive recipes (LLP 1258.004)."],
 ]
 
 [[piece]]

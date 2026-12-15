@@ -146,6 +146,7 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
             &[("app.contract", source.as_bytes())],
         );
         let ios_only = [
+            ("style.control_size", "-exact-control-size", "default size"),
             (
                 "list.window-policy",
                 "scroll-start",
@@ -158,7 +159,9 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
                 report
                     .findings
                     .iter()
-                    .any(|d| d.actual.as_deref() == Some(key)),
+                    .any(|d| d.actual.as_deref().is_some_and(|actual| {
+                        actual.strip_prefix("value.").unwrap_or(actual) == key
+                    })),
                 host != "ios",
                 "{host} {key} {report:?}"
             );
@@ -173,7 +176,6 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
             } else {
                 ("style.field_sizing", "field-sizing", "rows")
             },
-            ("style.control_size", "-exact-control-size", "default size"),
             ("prop.orientationlock", "orientationlock", "orientation"),
         ]
         .into_iter()

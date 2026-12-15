@@ -1119,6 +1119,16 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         for id in n.bindings.iter() {
             let b = p.binding(id);
             let location = AdmissionSite::NodeBinding(exact_plan::NodesId(i as u32), id);
+            #[cfg(any(not(exact_core_product), exact_button_metrics))]
+            if b.kind == BindingKind::Style
+                && b.id == exact_schema::StyleId::ControlSize as u16
+                && native_tables::uikit_scene(host, links.style_column)
+                && !sites::button_sizing(p, &n, &b)
+            {
+                let key = "value.style.control_size";
+                site(location, key);
+                mapped(key.into(), 1);
+            }
             if b.kind == BindingKind::Style
                 && b.id == exact_schema::StyleId::FieldSizing as u16
                 && native_tables::uikit_scene(host, links.style_column)

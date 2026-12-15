@@ -16,6 +16,8 @@ use exact_core::{
 };
 use exact_layout::*;
 
+#[cfg(exact_button_metrics)]
+pub(super) mod button;
 mod reservation;
 #[cfg(exact_select_control)]
 mod select;
@@ -649,7 +651,7 @@ impl super::CoreLayoutDriver {
         (leaf, first_line)
     }
 
-    #[cfg(exact_host_appkit)]
+    #[cfg(any(exact_host_appkit, exact_button_metrics))]
     pub(crate) fn refresh_text_leaves(&mut self) {
         let leaves: Vec<_> = self
             .nodes
@@ -657,6 +659,10 @@ impl super::CoreLayoutDriver {
             .filter_map(|(_, meta)| {
                 let key = meta.key?;
                 let kind = meta.kind;
+                #[cfg(not(exact_host_appkit))]
+                if kind != LayoutKind::Button {
+                    return None;
+                }
                 if meta.is_caption
                     || !self.uses_measured_leaf(kind, &meta.style)
                     || !(kind.is_text() || kind.is_form_control() || kind == LayoutKind::Button)
