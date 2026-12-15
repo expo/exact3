@@ -647,13 +647,18 @@ where
                 } else {
                     self.go(&canonical, &mut writes)
                 };
+                let turn = self.recorded();
                 self.record(Cause::Open(canonical), verdict, writes);
                 if verdict != Verdict::Accepted {
-                    return Err(Refusal {
-                        reason: Reason::Table,
-                        detail: format!("{verdict:?}"),
-                        fix: verdict.fix(),
-                    });
+                    let refused = self.refusal(turn).and_then(LayoutRefusalKey::named);
+                    return Err(refused.map_or_else(
+                        || Refusal {
+                            reason: Reason::Table,
+                            detail: format!("{verdict:?}"),
+                            fix: verdict.fix(),
+                        },
+                        layout_refusal,
+                    ));
                 }
             }
             return Ok(self.url.clone());

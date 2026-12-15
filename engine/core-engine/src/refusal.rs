@@ -134,6 +134,10 @@ impl Reason {
                 ActionError::StringTooLong { .. } => "action.string-too-long",
                 ActionError::Arity { .. } | ActionError::ArgumentType { .. } => "action.arguments",
                 ActionError::Event(_) => "action.event",
+                // A solver's refusal crosses the seam under its name (LLP 1190).
+                ActionError::Core(exact_core::CoreVerdict::Refused(
+                    exact_core::RefusalCause::Fault(exact_core::CoreFault::LayoutRefused(key)),
+                )) => key.key(),
                 _ => "action.refused",
             },
         }

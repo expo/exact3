@@ -680,3 +680,28 @@ fn a_delivery_a_solver_refuses_keeps_the_refusals_name() {
     let turn = host.engine.next_turn_index() - 1;
     assert_eq!(host.engine.refusal(turn), Some("layout.grid-track-limit"));
 }
+
+/// A pressed action that grows the same grid past 4,096 rows is refused, and its turn keeps
+/// the solver's name, as a delivery's does.
+#[test]
+fn an_action_a_solver_refuses_keeps_the_refusals_name() {
+    let source = "component Grid:\n  state rows = 1\n  action grow:\n    rows = 4097\n  view:\n    view:\n      button \"Grow\" press=grow testId=\"grow\"\n      view display=\"grid\" width=101:\n        for r in range(rows) key=r:\n          view height=1\n";
+    let plan = contract::compile(source).unwrap();
+    let mut host = booted(&plan);
+    assert!(host.apply(&Op::Press("grow")).contains("CommitRefused"));
+    let turn = host.engine.next_turn_index() - 1;
+    assert_eq!(host.engine.refusal(turn), Some("layout.grid-track-limit"));
+}
+
+/// Opening a location through the root's `navigate` handler, onto a screen the solver
+/// refuses, names the solver's refusal to the host, as opening it at launch does.
+#[test]
+fn an_open_a_solver_refuses_names_the_refusal() {
+    let source = "routes nav:\n  home \"/\"\n  big \"/big\"\n\ncomponent Grid:\n  action receive(url: string):\n    nav = go(nav, url)\n  view:\n    main navigationKey=`${top(nav).id}` navigate=receive:\n      if top(nav).name == \"big\":\n        view display=\"grid\" width=101:\n          for r in range(4097) key=r:\n            view height=1\n";
+    let plan = contract::compile(source).unwrap();
+    let mut host = booted(&plan);
+    let refusal = host.engine.open("/big").unwrap_err();
+    assert_eq!(refusal.detail, "layout.grid-track-limit");
+    let turn = host.engine.next_turn_index() - 1;
+    assert_eq!(host.engine.refusal(turn), Some("layout.grid-track-limit"));
+}
