@@ -24,16 +24,27 @@ test('the pinned runtime supports both pixel scales', () => {
     runtimes: [{ ...available, supportedDeviceTypes: types.slice(0, 1) }],
     devicetypes: types,
   })).toThrow(pin.device_type);
+});
+
+test('the installed simulator meets the pin', () => {
   expect(platformRuntime().identifier).toBe(pin.runtime);
 });
 
-test('the pixel entry refuses the missing pin before building', () => {
+test('discovery stops before first-launch setup and the pixel entry refuses a missing pin', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'vectors-runtime-'));
   try {
+    writeFileSync(resolve(dir, 'xcodebuild'), '#!/bin/sh\n[ "$*" = "-checkFirstLaunchStatus" ] || exit 77\nexit "$XCODE_SETUP_STATUS"\n', { mode: 0o755 });
+    writeFileSync(resolve(dir, 'xcrun'), '#!/bin/sh\necho called > "$0.called"\nexit 77\n', { mode: 0o755 });
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, XCODE_SETUP_STATUS: '69' };
+    const pending = spawnSync(process.execPath, [resolve(import.meta.dir, 'runtime.mjs')], { env, encoding: 'utf8' });
+    expect(pending.status).toBe(1);
+    expect(existsSync(resolve(dir, 'xcrun.called'))).toBe(false);
+    expect(pending.stderr).toContain('xcodebuild -runFirstLaunch');
+
+    env.XCODE_SETUP_STATUS = '0';
     writeFileSync(resolve(dir, 'xcrun.json'), JSON.stringify({ runtimes: [], devicetypes: types }));
     writeFileSync(resolve(dir, 'xcrun'), '#!/bin/sh\nif [ "$*" = "simctl list devicetypes runtimes -j" ]; then cat "$0.json"; else echo called > "$0.called"; exit 77; fi\n', { mode: 0o755 });
     writeFileSync(resolve(dir, 'cargo'), '#!/bin/sh\necho called > "$0.called"\nexit 77\n', { mode: 0o755 });
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
     for (const entry of ['pixels.mjs', 'argument-pixels.mjs']) {
       const result = spawnSync(process.execPath, [resolve(import.meta.dir, entry)], { env, encoding: 'utf8' });
       expect(result.status).toBe(1);
@@ -42,5 +53,8 @@ test('the pixel entry refuses the missing pin before building', () => {
       expect(result.stderr).toContain(`requires ${pin.runtime}`);
       expect(result.stderr).toContain('install it in Xcode');
     }
+    writeFileSync(resolve(dir, 'xcrun.json'), JSON.stringify({ runtimes: [available], devicetypes: types }));
+    const ready = spawnSync(process.execPath, [resolve(import.meta.dir, 'runtime.mjs')], { env });
+    expect(ready.status).toBe(0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

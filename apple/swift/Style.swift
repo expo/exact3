@@ -193,11 +193,13 @@ extension SessionView {
       snapshot?.row(id, .cliprect), view as? SceneScroll
     )
     if let scroll, scroll.clipsToBounds != (r != nil) { scroll.clipsToBounds = r != nil }
-    guard let r else {
-      if isVideoViewHook(self, view) { return }
+    func clearClip() {
       if view.layer.mask != nil { view.layer.mask = nil }
       if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
       scroll?.hasClipMask = false
+    }
+    guard let r else {
+      if !isVideoViewHook(self, view) { clearClip() }
       return
     }
     let painted: ExactScenePaint? = snapshot?.row(id, .paint)
@@ -207,12 +209,7 @@ extension SessionView {
         scroll.clipsToBounds && r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width
           && CGFloat(r.height) == view.bounds.height
       {
-        if !rounded {
-          if view.layer.mask != nil { view.layer.mask = nil }
-          if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
-          scroll.hasClipMask = false
-          return
-        }
+        if !rounded { return clearClip() }
         if let layer = layers[id], applyNativeCornerClip(scroll, layer) { return }
       }
     #endif
@@ -244,26 +241,9 @@ extension SessionView {
   private func roundedClipPath(_ p: ExactScenePaint, in r: ExactSceneClipRect, size: CGSize)
     -> CGPath
   {
-    let (w, h) = (size.width, size.height)
-    let raw: [(CGFloat, CGFloat)] = [
-      (CGFloat(max(0, p.top_left_x)), CGFloat(max(0, p.top_left_y))),
-      (CGFloat(max(0, p.top_right_x)), CGFloat(max(0, p.top_right_y))),
-      (CGFloat(max(0, p.bottom_right_x)), CGFloat(max(0, p.bottom_right_y))),
-      (CGFloat(max(0, p.bottom_left_x)), CGFloat(max(0, p.bottom_left_y))),
-    ]
-    let f = min(
-      1, w / max(0.001, raw[0].0 + raw[1].0, raw[3].0 + raw[2].0),
-      h / max(0.001, raw[0].1 + raw[3].1, raw[1].1 + raw[2].1))
-    let (t, rt, b, l) = (
-      CGFloat(max(0, p.top)), CGFloat(max(0, p.right)),
-      CGFloat(max(0, p.bottom)), CGFloat(max(0, p.left))
-    )
-    let inner: [(CGFloat, CGFloat)] = [
-      (max(0, raw[0].0 * f - l), max(0, raw[0].1 * f - t)),
-      (max(0, raw[1].0 * f - rt), max(0, raw[1].1 * f - t)),
-      (max(0, raw[2].0 * f - rt), max(0, raw[2].1 * f - b)),
-      (max(0, raw[3].0 * f - l), max(0, raw[3].1 * f - b)),
-    ]
+    let radii = paintRadii(p)
+    let scale = radiusScale(radii, size.width, size.height)
+    let inner = insetRadii(radii, p, scale)
     return roundedBoxPath(CGFloat(r.x), CGFloat(r.y), CGFloat(r.width), CGFloat(r.height), inner)
   }
   private func clipBoxCorners(_ id: UInt32, _ layer: CALayer?, fallbackRadius: CGFloat = 0) {
@@ -360,10 +340,17 @@ extension SessionView {
     return z
   }
 
+  private func removePaintLayer(_ id: UInt32) {
+    guard let layer = layers.removeValue(forKey: id) else { return }
+    paintCache.removeValue(forKey: ObjectIdentifier(layer))
+    detachBackgroundPaint(self, id)
+    poolRemovedLayer(layer)
+  }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     defer { paintFitSheet(self, id) }
     defer { syncGradient(self, id, snapshot) }
+    defer { boxShadowFaceHook(self, id) }
     let z = applyPaintOrder(id, snapshot)
     if let view = views[id] {
       if !(view is UILabel) { clip(id, view) }
@@ -377,8 +364,7 @@ extension SessionView {
       }
       applySelectableParagraph(self, id, view)
       if let label = view as? UILabel, !paragraphOwner(self, id) {
-        let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
-        let color = labelInk(ink)
+        let color = labelInk(snapshot.row(id, .textcolour))
         if label.textColor != color { label.textColor = color }
       }
     }
@@ -393,11 +379,7 @@ extension SessionView {
     }
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else {
       clearDirectBackground()
-      if let layer = layers.removeValue(forKey: id) {
-        paintCache.removeValue(forKey: ObjectIdentifier(layer))
-        detachBackgroundPaint(self, id)
-        poolRemovedLayer(layer)
-      }
+      removePaintLayer(id)
       #if IMAGES
         (views[id] as? SceneImageView)?.clipCorners(from: nil)
       #endif
@@ -405,14 +387,12 @@ extension SessionView {
       clipNativeViewCornersHook(self, id, nil)
       clipMaterialCornersHook(self, id, nil)
       clipBoxCorners(id, nil)
-      boxShadowFaceHook(self, id)
       return
     }
-    let solidDirect: Bool
     #if COLOUR_SCOPES
-      solidDirect = p.background_light == p.background_dark
+      let solidDirect = p.background_light == p.background_dark
     #else
-      solidDirect = true
+      let solidDirect = true
     #endif
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
       !separateTextPaint(self, view), view.layer.mask == nil,
@@ -422,11 +402,7 @@ extension SessionView {
         && p.top_left_x == p.bottom_right_y && p.top_left_x == p.bottom_left_x
         && p.top_left_x == p.bottom_left_y
     {
-      if let layer = layers.removeValue(forKey: id) {
-        paintCache.removeValue(forKey: ObjectIdentifier(layer))
-        detachBackgroundPaint(self, id)
-        poolRemovedLayer(layer)
-      }
+      removePaintLayer(id)
       let bg = packedColour(p.background_light, p.background_dark).cgColor
       if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
@@ -439,7 +415,6 @@ extension SessionView {
       }
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
       clipBoxCorners(id, nil, fallbackRadius: r)
-      boxShadowFaceHook(self, id)
       return
     }
     clearDirectBackground()
@@ -470,7 +445,6 @@ extension SessionView {
     clipNativeViewCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
     clipBoxCorners(id, layer)
-    boxShadowFaceHook(self, id)
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
@@ -529,10 +503,7 @@ extension SessionView {
     let (w, h) = (size.width, size.height)
     let widths = [p.top, p.right, p.bottom, p.left].map { CGFloat(max(0, $0)) }
     let (t, r, b, l) = (widths[0], widths[1], widths[2], widths[3])
-    let radii = [
-      (p.top_left_x, p.top_left_y), (p.top_right_x, p.top_right_y),
-      (p.bottom_right_x, p.bottom_right_y), (p.bottom_left_x, p.bottom_left_y),
-    ].map { (CGFloat(max(0, $0.0)), CGFloat(max(0, $0.1))) }
+    let radii = paintRadii(p)
     let colours = [
       (p.top_light, p.top_dark), (p.right_light, p.right_dark), (p.bottom_light, p.bottom_dark),
       (p.left_light, p.left_dark),
@@ -541,9 +512,7 @@ extension SessionView {
       let halfShortest = min(w, h) / 2
       let sides = widths.indices.filter { widths[$0] > 0 }
       let (first, radius) = (sides.first ?? 0, radii.map(\.0).max()!)
-      let factor = min(
-        1, w / max(0.001, radii[0].0 + radii[1].0, radii[3].0 + radii[2].0),
-        h / max(0.001, radii[0].1 + radii[3].1, radii[1].1 + radii[2].1))
+      let factor = radiusScale(radii, w, h)
       let scaled = radius * factor
       let native =
         scaled <= halfShortest.nextUp
@@ -591,21 +560,15 @@ extension SessionView {
           })
         return
       }
-    #endif
-    let pt: (CGFloat, CGFloat) -> CGPoint = CGPoint.init
-    func path(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: [(CGFloat, CGFloat)])
-      -> CGPath
-    {
-      let s = min(
-        1, w / max(0.001, max(r[0].0 + r[1].0, r[3].0 + r[2].0)),
-        h / max(0.001, max(r[0].1 + r[3].1, r[1].1 + r[2].1)))
-      return roundedBoxPath(x, y, w, h, r.map { ($0.0 * s, $0.1 * s) })
-    }
-    #if BOX_PAINT
       let useMask = !native
     #else
       let useMask = true
     #endif
+    let pt: (CGFloat, CGFloat) -> CGPoint = CGPoint.init
+    func path(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii) -> CGPath {
+      let s = radiusScale(r, w, h)
+      return roundedBoxPath(x, y, w, h, r.map { ($0.0 * s, $0.1 * s) })
+    }
     if useMask {
       let mask = CAShapeLayer()
       suppressLayerActions(mask)
@@ -617,12 +580,7 @@ extension SessionView {
       )
       layer.sublayers?.forEach { $0.removeFromSuperlayer() }
     }
-    let innerRadii = [
-      (max(0, radii[0].0 - l), max(0, radii[0].1 - t)),
-      (max(0, radii[1].0 - r), max(0, radii[1].1 - t)),
-      (max(0, radii[2].0 - r), max(0, radii[2].1 - b)),
-      (max(0, radii[3].0 - l), max(0, radii[3].1 - b)),
-    ]
+    let innerRadii = insetRadii(radii, p, 1)
     let ring = CGMutablePath()
     if useMask {
       ring.addRect(CGRect(origin: .zero, size: size))
@@ -672,13 +630,32 @@ extension SessionView {
     }
   }
 }
+private typealias Radii = [(CGFloat, CGFloat)]
+
+private func paintRadii(_ p: ExactScenePaint) -> Radii {
+  [
+    (p.top_left_x, p.top_left_y), (p.top_right_x, p.top_right_y),
+    (p.bottom_right_x, p.bottom_right_y), (p.bottom_left_x, p.bottom_left_y),
+  ].map { (CGFloat(max(0, $0.0)), CGFloat(max(0, $0.1))) }
+}
+private func radiusScale(_ r: Radii, _ w: CGFloat, _ h: CGFloat) -> CGFloat {
+  min(
+    1, w / max(0.001, r[0].0 + r[1].0, r[3].0 + r[2].0),
+    h / max(0.001, r[0].1 + r[3].1, r[1].1 + r[2].1))
+}
+private func insetRadii(_ r: Radii, _ p: ExactScenePaint, _ scale: CGFloat) -> Radii {
+  r.indices.map { i in
+    let x = i == 0 || i == 3 ? p.left : p.right
+    let y = i < 2 ? p.top : p.bottom
+    return (
+      max(0, r[i].0 * scale - CGFloat(max(0, x))), max(0, r[i].1 * scale - CGFloat(max(0, y)))
+    )
+  }
+}
 private func roundedBoxPath(
-  _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: [(CGFloat, CGFloat)]
+  _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii
 ) -> CGPath {
-  let scale: (CGFloat, CGFloat) -> CGFloat = { $0 / max(0.001, $1) }
-  let factor = min(
-    1, scale(w, max(r[0].0 + r[1].0, r[3].0 + r[2].0)),
-    scale(h, max(r[0].1 + r[3].1, r[1].1 + r[2].1)))
+  let factor = radiusScale(r, w, h)
   let (r, b, m) = (
     r.map { ($0.0 * factor, $0.1 * factor) }, UIBezierPath(), CGFloat(1 - 0.552284749831)
   )

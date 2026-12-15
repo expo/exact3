@@ -2,6 +2,40 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn canvas_shim_selects_the_call_provider_for_each_host() {
+    let app = root().join("apple/tool/tests/canvas/resident");
+    let out = tempfile::tempdir().unwrap();
+    let canvas: &[_] = &["canvas-draw"];
+    let bundled: &[_] = &["canvas-draw", "ibex-carrier"];
+    let remote: &[_] = &["canvas-draw", "app-calls"];
+    let resident = Host::Resident(ResidentKind::CanvasCalls);
+    for (host, session, development) in [
+        (Host::Standalone { ibex_carrier: true }, bundled, canvas),
+        (
+            Host::Standalone {
+                ibex_carrier: false,
+            },
+            canvas,
+            canvas,
+        ),
+        (resident, canvas, remote),
+    ] {
+        let (path, _) = write_shim(&app, out.path(), host, false).unwrap();
+        let manifest: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        for (name, expected) in [
+            ("exact-apple-session", session),
+            ("exact-apple-development", development),
+        ] {
+            assert_eq!(
+                manifest["dependencies"][name]["features"],
+                toml::Value::try_from(expected).unwrap(),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn canvas_clock_follows_the_plan_without_adding_an_archive() {
     for (source, clock) in [
         (

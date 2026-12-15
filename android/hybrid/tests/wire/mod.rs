@@ -123,6 +123,24 @@ impl Reader<'_> {
     }
 }
 
+/// Decode a single Kotlin operation and return its ticket and activation.
+#[cfg(all(exact_native, exact_local_calls))]
+pub fn local_call(
+    bytes: &[u8],
+    package: &str,
+    operation: &str,
+    args: exact_plan::Value,
+) -> (u64, u64) {
+    let mut r = Reader { bytes, at: 0 };
+    assert_eq!(r.u32() as usize + 4, bytes.len(), "one local call");
+    let ticket = r.u64();
+    let activation = r.u64();
+    assert_eq!(r.string(), package);
+    assert_eq!(r.string(), operation);
+    assert_eq!(exact_plan::Value::from_bytes(&bytes[r.at..]).unwrap(), args);
+    (ticket, activation)
+}
+
 impl Mirror {
     /// Apply one delta as `Scene.applyDelta` does; panics on a malformed buffer.
     pub fn apply(&mut self, bytes: &[u8]) -> Applied {

@@ -96,6 +96,8 @@ macro_rules! core_entries {
         ) -> bool {
             $crate::exact_session_wakelock(raw, out)
         }
+        // Canvas drains haptics from its drawing session through the unprefixed entry.
+        #[cfg(not(exact_apple_canvas))]
         #[export_name = concat!($prefix, "take_haptics")]
         pub unsafe extern "C" fn exact_session_take_haptics(
             raw: *mut $crate::captured_session::Session<$engine>,

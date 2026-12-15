@@ -456,7 +456,7 @@ fn build_at(
             &out,
             options,
             standalone_drawers,
-            ResidentKind::Canvas,
+            canvas::Host::Standalone { ibex_carrier },
             false,
             plan,
         )?)

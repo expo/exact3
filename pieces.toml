@@ -1124,6 +1124,9 @@ grow = [
   [53, "Locate a refused product paint binding in the compiled source at packaging (LLP 1266.005)."],
   [3, "Select the retained box repaint hook with UIKit colour scopes (LLP 1258.003)."],
   [37, "Keep the editing subtree mounted during split changes. LLP 1263.001."],
+  [-19, "Share UIKit corner geometry, layer cleanup and repaint accounting when a card inherits its colour scheme (LLP 1258.003 D2)."],
+  [17, "Select the bytecode carrier for standalone Canvas products that bundle app calls (LLP 1266.000 D1)."],
+  [4, "Keep Canvas haptic and snapshot entries distinct from the captured and image archives (LLP 1266.000 D1)."],
 ]
 
 [[piece]]
@@ -1687,6 +1690,9 @@ grow = [
   [8, "Round fractional native button titles out to a whole point before adding control chrome."],
   [3, "Check every reachable control size before preparing native button measurements (LLP 1258.004)."],
   [70, "Report computed paint bindings missing from the selected iOS product (LLP 1266.005)."],
+  [-13, "Use the scene mount generation for Canvas draws and read layout directly for each live drawing (LLP 1172.018 E8)."],
+  [2, "Keep the drawing inside a displaced Canvas and check its size against the mounted frame (LLP 1172.018 E8)."],
+  [-1, "Share the edge predicate and select the painted scalar binding when a border depends on a runtime value (LLP 1190)."],
 ]
 
 [[piece]]

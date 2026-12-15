@@ -57,6 +57,34 @@ returned focus to Sheet. In the camera fixture, activating Start moved
 focus to the system permission prompt. These checks cover focus and
 actions. Spoken feedback and physical touch exploration remain untested.
 
+## Shop, Frame and TalkBack on API 37
+
+On 2026-12-15 a signed test APK mounted the Android providers for Shop
+and Frame in an isolated arm64 emulator with both cameras disabled.
+These checks exercised the providers separately from the full apps.
+The [canvas accessibility probe](../../assistive/README.md) also passed.
+
+- Shop's keyboard search action submitted `abc42` and the Kotlin service
+  returned `ABC42`. With TalkBack enabled, an injected touch focused Search.
+  A double tap submitted `jkt-12` and the service returned `JKT-12`.
+- Frame captured its sample with the grid enabled. Tapping the sun in
+  the captured image returned `#FF4F27`. Retake restored the sample.
+- A 540 × 300 pixel button used the host's container clip and accessibility
+  delegate. Only the bottom 60 pixels were visible. Android's accessibility
+  tree reported y=1682 to y=1742. Touching that strip with TalkBack enabled
+  drew the focus outline from y=1442 to y=1742, including the hidden area.
+
+Shop uses recorded replies for `https://shop.example/api`. In the separate
+[Android session test](../../apps.rs),
+`shop_item_code_opens_the_product_returned_by_search` sends the input event,
+checks the argument to `normalize` and supplies the `ABC42` reply. It advances
+the search timer, checks the outgoing query and opens the Hearthline Jacket
+from the first page of results.
+
+On physical phones, check TalkBack speech, touch exploration and the visible
+focus outline as the scanner scrolls. Verify camera permission, optical focus
+and capture in Frame.
+
 ## Presentation checks
 
 On an isolated API 36 emulator, the signed native-views-demo launched

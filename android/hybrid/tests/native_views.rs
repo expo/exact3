@@ -214,26 +214,14 @@ mod native_view_tests {
             String::new(),
             10
         ));
-        let frame = session.take_local_calls();
-        let len = u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize;
-        assert_eq!(frame.len(), len + 4);
-        let ticket = u64::from_le_bytes(frame[4..12].try_into().unwrap());
-        assert_eq!(
-            u64::from_le_bytes(frame[12..20].try_into().unwrap()),
-            0,
-            "load events cannot activate presentations"
-        );
-        let mut args = &frame[20..];
-        for expected in ["local/counter", "read"] {
-            let count = u32::from_le_bytes(args[..4].try_into().unwrap()) as usize;
-            assert_eq!(&args[4..4 + count], expected.as_bytes());
-            args = &args[4 + count..];
-        }
         use exact_plan::Value;
-        assert_eq!(
-            Value::from_bytes(args).unwrap(),
-            Value::list(vec![Value::record(vec![Value::from("Shop")])])
+        let (ticket, activation) = super::wire::local_call(
+            &session.take_local_calls(),
+            "local/counter",
+            "read",
+            Value::list(vec![Value::record(vec![Value::from("Shop")])]),
         );
+        assert_eq!(activation, 0, "load events cannot activate presentations");
         assert!(session.take_local_calls().is_empty());
         assert!(!session.complete_local_call(ticket + 1, None, 15));
         assert!(session.complete_local_call(

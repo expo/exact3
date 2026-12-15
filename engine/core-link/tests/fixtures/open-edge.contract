@@ -1,0 +1,10 @@
+component App:
+  state thickness = 0.333
+  state show = true
+  action grow:
+    thickness = thickness + 0.001
+  view:
+    column width=160 border-top-style="solid" border-top-width=thickness border-top-color="#111111":
+      if show:
+        column border-top-style="solid" border-top-width=thickness border-top-color="#111111":
+          view height=16

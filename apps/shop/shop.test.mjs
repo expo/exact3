@@ -139,16 +139,22 @@ describe('shop publication', () => {
     return node;
   }
 
-  test('an item code goes through the app-owned input and normalization service', async () => {
-    await visit('release', '/search', (operation) => ({
-      status: 200, json: {data: read(operation === 'Home' ? 'home' : 'search-1')},
+  test('an item code goes through the app-owned input and service to a product page', async () => {
+    const replies = {Home: 'home', Search: 'search-1', Product: 'product-hearthline'};
+    await visit('release', '/search', operation => ({
+      json: {data: read(replies[operation])},
     }), async (page, requests) => {
       const input = page.getByRole('textbox', {name: 'Enter item code'});
       await input.fill('  jkt-12  ');
       await input.press('Enter');
       await page.waitForFunction(() => document.querySelector('[data-testid="search-input"]')?.value === 'JKT-12');
       await page.getByTestId('search-count').waitFor();
-      expect(requests.some(r => r.operationName === 'Search' && r.variables.query === 'JKT-12')).toBe(true);
+      expect(requests.filter(r => r.operationName === 'Search').map(r => r.variables.query))
+        .toEqual(['JKT-12']);
+      await (await shown(page, 'search-result-0', 'Hearthline Jacket')).click();
+      await shown(page, 'product-title', 'Hearthline Jacket');
+      expect(requests.filter(r => r.operationName === 'Product').map(r => r.variables.handle))
+        .toEqual(['hearthline-jacket']);
     });
   }, 20000);
 

@@ -795,7 +795,7 @@ pub(super) fn stamp_with_session<'a>(
             &host,
             options,
             drawers.clone(),
-            kind,
+            super::canvas::Host::Resident(kind),
             surfaces.has_undrawn,
             &plan,
         )?;

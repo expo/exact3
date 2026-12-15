@@ -128,12 +128,27 @@ impl Configuration {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Host {
+    Standalone { ibex_carrier: bool },
+    Resident(ResidentKind),
+}
+
+impl Host {
+    fn kind(self) -> ResidentKind {
+        match self {
+            Self::Standalone { .. } => ResidentKind::Canvas,
+            Self::Resident(kind) => kind,
+        }
+    }
+}
+
 pub(super) fn prepare(
     app: &Path,
     out: &Path,
     options: Options,
     drawers: Vec<String>,
-    kind: ResidentKind,
+    host: Host,
     has_undrawn: bool,
     plan: &exact_plan::Plan,
 ) -> Result<CanvasProduct> {
@@ -143,9 +158,9 @@ pub(super) fn prepare(
         ..
     } = options;
     let configuration = Configuration::for_plan(plan);
-    let (manifest, features) = write_shim(app, out, kind, has_undrawn)?;
+    let (manifest, features) = write_shim(app, out, host, has_undrawn)?;
     let target = catalogue::target(simulator);
-    let flags = configuration.rust_flags(kind, development);
+    let flags = configuration.rust_flags(host.kind(), development);
     // The hourly guard owns one compiler directory per row. Outside the tier,
     // keep the worktree's Cargo cache for repeated local Canvas builds.
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
@@ -203,7 +218,7 @@ pub(super) fn prepare(
 fn write_shim(
     app: &Path,
     out: &Path,
-    kind: ResidentKind,
+    host: Host,
     has_undrawn: bool,
 ) -> Result<(PathBuf, &'static [&'static str])> {
     let workspace = root();
@@ -214,7 +229,11 @@ fn write_shim(
     )?;
     let shim = out.join("canvas-link");
     fs::create_dir_all(&shim).map_err(|e| e.to_string())?;
-    let features: &[_] = if kind.calls() {
+    let session_features: &[_] = match host {
+        Host::Standalone { ibex_carrier: true } => &["canvas-draw", "ibex-carrier"],
+        _ => &["canvas-draw"],
+    };
+    let features: &[_] = if host.kind().calls() {
         &["canvas-draw", "app-calls"]
     } else {
         &["canvas-draw"]
@@ -223,7 +242,7 @@ fn write_shim(
         "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
          [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n\
          [dependencies]\napp-data = {{ path = {data:?}, package = {package:?} }}\n\
-         exact-apple-session = {{ path = {:?}, features = [\"canvas-draw\"] }}\n\
+         exact-apple-session = {{ path = {:?}, features = {session_features:?} }}\n\
          exact-apple-development = {{ path = {:?}, features = {features:?} }}\n\
          exact-engine-api = {{ path = {:?} }}\n\
          [workspace]\n\n{patches}",
@@ -303,7 +322,7 @@ impl Options {
         target: &str,
     ) -> Result<std::process::Command> {
         let kind = ResidentKind::for_plan(&plan.encode(), true)?;
-        let (manifest, _) = write_shim(app, out, kind, false)?;
+        let (manifest, _) = write_shim(app, out, Host::Resident(kind), false)?;
         let flags = Configuration::for_plan(plan).rust_flags(kind, self.development);
         let workspace = root();
         let mut args = cargo_args(&["build"], target, target_dir, &manifest, &flags)?;
@@ -324,7 +343,7 @@ pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
     if !kind.draws() || !configuration.seek_clock {
         return Err("Caltrain type-check requires its Canvas field and deadline selection".into());
     }
-    let (manifest, _) = write_shim(&app, compiler, kind, canvas.has_undrawn)?;
+    let (manifest, _) = write_shim(&app, compiler, Host::Resident(kind), canvas.has_undrawn)?;
     let clockless = Configuration {
         seek_clock: false,
         ..configuration

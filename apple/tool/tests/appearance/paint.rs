@@ -218,6 +218,7 @@ fn window_appearance_repaints_inherited_layers_and_respects_a_pinned_scope() -> 
             assert_eq!(fills["Pinned"], light, "{stage}: {fills}");
         }
         assert_eq!(row["inherits"], true, "{row}");
+        assert_eq!(row["failures"], serde_json::json!([]), "{row}");
     })
 }
 

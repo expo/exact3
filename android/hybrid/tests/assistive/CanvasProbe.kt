@@ -48,6 +48,8 @@ class ProbeActivity : Activity() {
         lateinit var canvas: ExactCanvasView
         canvas = ExactCanvasView(
             this, scene, TextMeasurer(resources.displayMetrics.density), images,
+            vectors = ExactVectorRenderer(assets),
+            themeState = ExactThemeState(),
             onPress = { _, id, _ ->
                 check(id == 2)
                 add.text = "Added"

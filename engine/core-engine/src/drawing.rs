@@ -272,8 +272,11 @@ where
                 .held(slot)
                 .or_else(|| reader.number(slot))
             {
+                let Some(generation) = self.core.node_generation(node) else {
+                    continue;
+                };
                 live.push((
-                    (node, slot.generation),
+                    (node, generation),
                     SurfaceInputs {
                         node,
                         name,
@@ -288,30 +291,23 @@ where
         self.draws.wake(std::mem::take(&mut self.resources.ready));
     }
 
-    fn drawing_inputs_for(&self, key: CanvasKey) -> Option<(DrawBox, DrawEnvironment)> {
-        let session = self.core.session.as_ref()?;
+    fn drawing_inputs_for(
+        engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        key: CanvasKey,
+    ) -> Option<(DrawBox, DrawEnvironment)> {
+        let session = engine.session.as_ref()?;
+        let slot = session.shown_target(&engine.view.numbers, key.0, key.1)?;
         let core = session.core();
-        let style_reader = session.style_reader();
-        let reader = style_reader.reader();
-        let slot = self.core.view.numbers.resolve(&reader, key.0)?;
-        if slot.generation != key.1 {
-            return None;
-        }
-        let row = reader.get(slot)?;
+        let row = session.reader().get(slot)?;
         let layout = row.layout?;
-        let (x, y, width, height) = (
-            layout.rect.x as f32 / 64.,
-            layout.rect.y as f32 / 64.,
-            layout.rect.width as f32 / 64.,
-            layout.rect.height as f32 / 64.,
-        );
+        let [_, _, width, height] = core.host_frame(&row);
         let content = DrawBox {
-            x,
-            y,
+            x: 0.,
+            y: 0.,
             width,
             height,
         };
-        let dark = self.core.platform_dark();
+        let dark = engine.platform_dark();
         let colour = if layout.text.paired_ink() {
             let rgba = if dark { layout.dark } else { layout.color };
             Some(rgba.to_be_bytes())
@@ -320,29 +316,27 @@ where
         } else {
             None
         };
-        let p3 = self
-            .core
+        let p3 = engine
             .view
             .sites
             .site(core, slot)
-            .and_then(|(_, site)| self.core.plan.nodes.get(site.declaration as usize))
+            .and_then(|(_, site)| engine.plan.nodes.get(site.declaration as usize))
             .is_some_and(|node| {
                 node.bindings.iter().any(|b_id| {
-                    let b = self.core.plan.binding(b_id);
+                    let b = engine.plan.binding(b_id);
                     if b.kind != exact_plan::BindingKind::Prop
                         || b.id != exact_core_plan::vocab::PropId::ColorSpace as u16
                     {
                         return false;
                     }
                     let [op, b0, b1, b2, b3, ret] =
-                        self.core.plan.read_code(self.core.plan.code(b.expr)).0
+                        engine.plan.read_code(engine.plan.code(b.expr)).0
                     else {
                         return false;
                     };
                     *op == exact_plan::Opcode::Str as u8
                         && *ret == exact_plan::Opcode::Return as u8
-                        && self
-                            .core
+                        && engine
                             .plan
                             .str(exact_plan::StrId(u32::from_le_bytes([*b0, *b1, *b2, *b3])))
                             == "display-p3"
@@ -356,35 +350,15 @@ where
         Some((content, environment))
     }
 
-    fn refresh(&mut self) -> Result<(), String> {
+    fn refresh(&mut self) {
         if self.core.session.is_none() {
-            return Ok(());
+            return;
         }
         self.committed_inputs();
-        let dark = self.core.platform_dark();
-        let keys: Vec<(CanvasKey, Option<(DrawBox, DrawEnvironment)>)> = {
-            let session = self.core.session.as_ref().expect("open session");
-            let evaluated =
-                session.evaluate_canvas_surfaces(&self.core.view.sites.roots, &self.drawers);
-            let reader = session.reader();
-            evaluated
-                .into_iter()
-                .filter_map(|(slot, _, _, _)| {
-                    let node = self
-                        .core
-                        .view
-                        .numbers
-                        .held(slot)
-                        .or_else(|| reader.number(slot))?;
-                    let key = (node, slot.generation);
-                    Some((key, self.drawing_inputs_for(key)))
-                })
-                .collect()
-        };
-        self.draws.laid_out(dark, |key| {
-            keys.iter().find(|(k, _)| *k == key).and_then(|(_, v)| *v)
+        let core = &self.core;
+        self.draws.laid_out(core.platform_dark(), |key| {
+            Self::drawing_inputs_for(core, key)
         });
-        Ok(())
     }
 
     fn draw_reply(&mut self, identity: &DrawIdentity, reply: Reply) -> Verdict {
@@ -403,7 +377,7 @@ where
         if let Err(verdict) = self.draws.check(key, identity.version) {
             return self.core.record_external_delivery(ticket, verdict);
         }
-        let inputs = self.drawing_inputs_for(key);
+        let inputs = Self::drawing_inputs_for(&self.core, key);
         if let Err(verdict) = self.draws.check_layout(key, inputs) {
             return self.core.record_external_delivery(ticket, verdict);
         }
@@ -699,7 +673,7 @@ where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
-        self.refresh()?;
+        self.refresh();
         let Some(session) = &self.core.session else {
             return Ok(vec![]);
         };
@@ -755,7 +729,7 @@ where
         if self.flight.is_some() {
             return Ok(None);
         }
-        self.refresh()?;
+        self.refresh();
         #[cfg(exact_canvas_images)]
         if self.waiting_on_canvas_mount() {
             return Ok(None);
@@ -1125,6 +1099,21 @@ component App
             .unwrap()
             .expect("drawing-only revision");
         assert!(engine.drawing_only());
+        let identity = &pub_draw.drawings[0].identity;
+        let mounted = pub1
+            .scene
+            .nodes
+            .iter()
+            .find(|n| n.node == identity.node)
+            .unwrap();
+        assert_eq!(identity.generation, mounted.generation);
+        assert!(mounted.y > 0.);
+        let content = pub_draw.drawings[0].content;
+        assert_eq!((content.x, content.y), (0., 0.));
+        assert_eq!(
+            (content.width, content.height),
+            (mounted.width, mounted.height)
+        );
         assert_eq!(
             engine.refuse_canvas(&pub_draw.acknowledgement),
             Verdict::Accepted

@@ -408,6 +408,68 @@ mod shop {
         shows(p, "best-seller-0", &["Breakwater Jacket", "$142.37"]).unwrap();
     }
 
+    #[cfg(all(
+        exact_native,
+        exact_native_views,
+        exact_local_calls,
+        feature = "app-modules",
+        any(not(exact_core_product), exact_clock)
+    ))]
+    #[test]
+    fn shop_item_code_opens_the_product_returned_by_search() {
+        use exact_plan::Value;
+
+        let mut p = Phone::boot("shop").unwrap();
+        p.session.set_test_clock_ms(0.0);
+        home(&mut p);
+        p.press("tab-search").unwrap();
+        let entry = &p.mirror.native_views.as_ref().unwrap().upserts[0];
+        assert_eq!(entry.tag, "local-s10-item-entry-item-entry");
+        assert!(p.session.native_event(
+            p.mirror.revision,
+            entry.node,
+            p.mirror.nodes[&entry.node].generation,
+            exact_scene::NativeEvent::Message as u32,
+            r#"{"exact:event":"entered","args":["abc42"]}"#.into(),
+            1,
+        ));
+        let (ticket, _) = wire::local_call(
+            &p.session.take_local_calls(),
+            "local/item-code",
+            "normalize",
+            Value::list(vec![Value::record(vec![Value::from("abc42")])]),
+        );
+        assert!(p.requests().is_empty());
+        assert!(p
+            .session
+            .complete_local_call(ticket, Some(Value::from("ABC42").to_bytes()), 1));
+        p.pump();
+        let debounce = p.session.next_deadline().expect("search debounce");
+        p.session.set_test_clock_ms(debounce.at_ms);
+        assert_eq!(
+            p.session
+                .wake_deadline(debounce.token, debounce.at_ms as u64),
+            exact_android::WakeOutcome::Ran
+        );
+        p.pump();
+        let search = one(p.requests());
+        let (name, vars) = op(&search).unwrap();
+        assert_eq!(
+            (name.as_str(), vars["query"].as_str()),
+            ("Search", Some("ABC42"))
+        );
+        p.reply(&search, "search-1.json");
+        p.press("search-result-0").unwrap();
+        let product = one(p.requests());
+        let (name, vars) = op(&product).unwrap();
+        assert_eq!(
+            (name.as_str(), vars["handle"].as_str()),
+            ("Product", Some("hearthline-jacket"))
+        );
+        p.reply(&product, "product-hearthline.json");
+        shows(&p, "product-title", &["Hearthline Jacket"]).unwrap();
+    }
+
     #[test]
     fn shop_home_product_collection_scroll_and_cart_through_the_wire() {
         let mut p = Phone::boot("shop").unwrap();

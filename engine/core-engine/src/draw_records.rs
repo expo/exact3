@@ -10,7 +10,7 @@ use exact_engine_api::{
 use exact_plan::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Stable mounted Canvas identity `(host_node, slot_generation)`.
+/// Stable mounted Canvas identity `(host_node, mount_generation)`.
 pub(super) type CanvasKey = (u32, u32);
 
 #[derive(Clone, PartialEq)]

@@ -795,8 +795,8 @@ fn manifest_orientation_keeps_phone_and_tablet_policies_distinct() {
         ("landscape", &[left, right]),
         ("portrait-primary", &[portrait]),
         ("portrait-secondary", &[upside_down]),
-        ("landscape-primary", &[left]),
-        ("landscape-secondary", &[right]),
+        ("landscape-primary", &[right]),
+        ("landscape-secondary", &[left]),
     ] {
         let mut manifest = contract::Manifest::default();
         manifest.json["orientation"] = word.into();

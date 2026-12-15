@@ -501,11 +501,21 @@ final class AppearanceChecks {
     sample("window light")
     // A sheet can finish inheriting its appearance after the host's layout pass.
     // Only the card changes traits. Its controller and scene revision stay put.
-    let card = view("first")
-    card?.overrideUserInterfaceStyle = .dark
-    sample("box dark")
-    card?.overrideUserInterfaceStyle = .unspecified
-    sample("box inherited")
+    if let card = view("first") {
+      for (style, stage) in [
+        (UIUserInterfaceStyle.dark, "box dark"), (.unspecified, "box inherited"),
+      ] {
+        #if DEVELOPMENT
+          let before = host.revisionWork["scope-paint"]?.count ?? 0
+        #endif
+        card.overrideUserInterfaceStyle = style
+        sample(stage)
+        #if DEVELOPMENT
+          let paints = (host.revisionWork["scope-paint"] ?? []).dropFirst(before)
+          check(paints.map(Int.init) == [card.tag], "\(stage) repainted \(paints)")
+        #endif
+      }
+    }
     // Let the route inherit the new appearance after the session has laid out.
     if let button = button("Dark"),
       let route = sequence(first: button as UIResponder, next: \.next)
@@ -520,7 +530,7 @@ final class AppearanceChecks {
     func choose(_ labels: ArraySlice<String>) {
       guard let label = labels.first else {
         writePaint([
-          "fills": samples, "refusal": host.failure?.text ?? "",
+          "fills": samples, "refusal": host.failure?.text ?? "", "failures": failures,
           "systemDark": window.windowScene?.traitCollection.userInterfaceStyle == .dark,
           "inherits": window.overrideUserInterfaceStyle == .unspecified,
         ])

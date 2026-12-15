@@ -20,6 +20,12 @@ export function requireRuntime({ runtimes, devicetypes }) {
 }
 
 export function platformRuntime() {
+  // After an Xcode update even a read-only simctl query can open an authorization dialog.
+  try {
+    execFileSync('xcodebuild', ['-checkFirstLaunchStatus']);
+  } catch (cause) {
+    throw Error('Finish Xcode setup with xcodebuild -runFirstLaunch before checking the simulator runtime', { cause });
+  }
   const list = execFileSync('xcrun', ['simctl', 'list', 'devicetypes', 'runtimes', '-j']);
   return requireRuntime(JSON.parse(list));
 }
