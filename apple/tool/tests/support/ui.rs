@@ -36,6 +36,12 @@ pub(super) fn run_xctest(device: &Simulator, test: &str, source: &str) -> Result
     let mut args = [common, strings(&["test-without-building"])].concat();
     args.push(format!("-only-testing:Observe/Observe/{test}"));
     let output = run("xcodebuild", &args)?;
+    if !output
+        .lines()
+        .any(|line| line.contains(test) && line.contains("passed"))
+    {
+        return Err(format!("XCTest did not report a pass for {test}").into());
+    }
     for line in output.lines().filter(|line| line.contains("UIKIT FIELD ")) {
         eprintln!("{line}");
     }
