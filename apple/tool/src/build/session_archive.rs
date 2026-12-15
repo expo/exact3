@@ -1,0 +1,69 @@
+//! Standalone sessions that need code outside the prebuilt catalogues.
+use super::{catalogue_flags, core_product, push_rustflags, rust_archive_in, swift_hooks};
+use crate::{run, Failure, Result};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct SessionArchive {
+    pub gestures: bool,
+    pub ibex_carrier: bool,
+    pub select_control: bool,
+}
+
+impl SessionArchive {
+    pub(super) fn for_plan(plan: &exact_plan::Plan, ibex_carrier: bool) -> Option<Self> {
+        let gestures = swift_hooks::needs_gesture_bridge(plan);
+        let select_control = crate::selection::select_control(plan, false, false);
+        (gestures || ibex_carrier || select_control).then_some(Self {
+            gestures,
+            ibex_carrier,
+            select_control,
+        })
+    }
+
+    fn recipe(self, target: &str, catalogue: &str, piece: &str) -> (String, String, Vec<String>) {
+        let mut dir = format!("target/skelios/{catalogue}");
+        let mut features = Vec::new();
+        let prefix = match piece {
+            "session" | "image_reports" => "",
+            _ => "exact-apple-session/",
+        };
+        if self.gestures {
+            dir.push_str("-gestures");
+            features.push(format!("{prefix}gestures"));
+        }
+        if self.ibex_carrier {
+            dir.push_str("-ibex");
+            features.push(format!("{prefix}ibex-carrier"));
+        }
+
+        let mut flags = Vec::new();
+        catalogue_flags(&mut flags, catalogue, false);
+        if catalogue.ends_with("-images") {
+            flags.extend(["--cfg", "exact_vector_images"]);
+        }
+        if self.select_control {
+            dir.push_str("-select");
+            flags.extend(["--cfg", "exact_select_control"]);
+        }
+        let package = format!("exact-apple-{}", piece.replace('_', "-"));
+        let mut args = rust_archive_in(target, &dir, &package);
+        if !features.is_empty() {
+            args.extend(["--features".into(), features.join(",")]);
+        }
+        push_rustflags(&mut args, &flags);
+        args.push("--message-format=json-render-diagnostics".into());
+        (package, format!("exact_apple_{piece}"), args)
+    }
+
+    pub(super) fn build(self, target: &str, catalogue: &str, piece: &str) -> Result<PathBuf> {
+        let (package, library, args) = self.recipe(target, catalogue, piece);
+        let messages = run("cargo", &args)?;
+        core_product::artifact_archive(&messages, &library)
+            .ok_or_else(|| Failure::Internal(format!("Cargo did not report the {package} archive")))
+    }
+}
+
+#[cfg(test)]
+#[path = "session_archive_tests.rs"]
+mod tests;

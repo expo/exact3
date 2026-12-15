@@ -1152,7 +1152,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       await drainPendingMainTurns()
 
       if let nav = host.modals.navigation[2], let vc = host.controllers[2] {
-        check(!recorder.calls.isEmpty, "presenting .pageSheet must report modal container bounds")
+        let reference = UINavigationController(rootViewController: UIViewController())
+        check(
+          nav.modalPresentationStyle == reference.modalPresentationStyle,
+          "a sheet without an explicit size must follow UIKit’s navigation controller sizing")
+        check(!recorder.calls.isEmpty, "presenting a sheet must report modal container bounds")
         if let lastInitial = recorder.calls.last {
           let expectedInitial = host.entryContent(sheet).size
           check(
@@ -1305,7 +1309,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(false, "expected modal navigation controller when presenting with navigation.isEmpty")
       }
 
-      // 2. Animated .pageSheet present, bounds sync, departing layer retention, and animated dismiss.
+      // 2. Animated sheet presentation, bounds sync, departing layer retention, and animated dismiss.
       recorder.calls.removeAll()
       let snap = Snapshot()
       snap.all = [100, 10, 20]
@@ -1333,14 +1337,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let presentCoord = modalNav.transitionCoordinator
         check(
           presentCoord?.isAnimated == true,
-          "missing animated modal .pageSheet presentation"
+          "missing animated modal sheet presentation"
         )
         let settled = await waitUntil(timeoutMs: 2500) {
           modalNav.transitionCoordinator == nil && modalNav.viewIfLoaded?.window != nil
             && !recorder.calls.isEmpty
         }
         await drainPendingMainTurns()
-        check(settled, "animated modal .pageSheet presentation failed to settle")
+        check(settled, "animated modal sheet presentation failed to settle")
         if let lastBounds = recorder.calls.last {
           let expected = host.entryContent(sheet).size
           check(
@@ -1372,7 +1376,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           let dismissCoord = modalNav.transitionCoordinator
           check(
             dismissCoord?.isAnimated == true,
-            "missing animated modal .pageSheet dismissal"
+            "missing animated modal sheet dismissal"
           )
           check(
             modalNav.viewControllers.contains(modalVC),

@@ -24,18 +24,18 @@ final class IbexCarrierHost: @unchecked Sendable {
   private var wake: Wake?
   private weak var owner: SessionView?
 
-  private static var key: UnsafeRawPointer {
+  private static func associationKey() -> UnsafeRawPointer {
     UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
   }
 
   static func attached(to owner: SessionView) -> IbexCarrierHost? {
-    objc_getAssociatedObject(owner, key) as? IbexCarrierHost
+    objc_getAssociatedObject(owner, associationKey()) as? IbexCarrierHost
   }
 
   static func attach(_ carrier: IbexCarrierHost?, to owner: SessionView) {
     if let old = attached(to: owner), old !== carrier { old.close() }
     carrier?.owner = owner
-    objc_setAssociatedObject(owner, key, carrier, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(owner, associationKey(), carrier, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   static func detach(from owner: SessionView) {

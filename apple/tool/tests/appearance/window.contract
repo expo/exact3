@@ -20,7 +20,7 @@ component App:
                 scroll id=`scroll-${e.id}` flex=1 min-height=0:
                   view aria-label=e.name width=80 height=44 background-color="card"
                     border-width=2 border-style="solid" border-color="edge"
-                    box-shadow="inset 0 1px 2px light-dark(#b04728, #eeb859)"
+                    box-shadow="inset 0 1px 2px 4px light-dark(#b04728, #eeb859), inset 0 0 0 9px #3060d080"
                   column color-scheme="light":
                     view aria-label="Pinned" width=80 height=44 background-color="card"
                   button "Dark" press=choose("dark")

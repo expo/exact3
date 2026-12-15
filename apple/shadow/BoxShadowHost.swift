@@ -11,7 +11,7 @@ private final class ShadowHostAssocKey {
 /// Decodes `Table::BoxShadow` via schema-generated `ShadowWire.decode(...)` and renders outer
 /// layers onto dedicated sibling `CALayer` carriers placed directly behind the target view or
 /// paint layer (unclipped by `masksToBounds`), plus inset layers inside the target using an
-/// even-odd inverse rounded-rect shadow path clipped to the inner padding box.
+/// inverse rounded-rect shadow path clipped to the inner padding box.
 @MainActor
 final class BoxShadowHost {
   private struct Carriers {
@@ -124,53 +124,38 @@ final class BoxShadowHost {
       }
     }
 
-    // Render inset layers inside the target box above fill and below children using an even-odd
-    // inverse rounded-rect shadow path clipped to the box's rounded inner rect.
+    // Each new carrier is inserted behind the previous ones and below the children.
+    // Keep them in authored order so the first inset paints on top, even after reuse.
     if let hostLayer = targetHostLayer, !insetSpecs.isEmpty {
       let localBounds = CGRect(origin: .zero, size: frame.size)
       let baseCorner = maxCornerRadius(paint, for: localBounds.size, spread: 0)
-      for (idx, spec) in insetSpecs.reversed().enumerated() {
-        let shape: CAShapeLayer
-        if let existing = entry.inset[idx] as? CAShapeLayer {
-          shape = existing
-        } else {
-          let created = CAShapeLayer()
-          suppressLayerActions(created)
-          entry.inset[idx].removeFromSuperlayer()
-          entry.inset[idx] = created
-          shape = created
-        }
-        suppressLayerActions(shape)
-        shape.frame = localBounds
-        shape.backgroundColor = nil
-        shape.masksToBounds = true
-        shape.cornerRadius = baseCorner
-        shape.cornerCurve = .continuous
+      for (layer, spec) in zip(entry.inset, insetSpecs) {
+        layer.frame = localBounds
+        layer.masksToBounds = true
+        layer.cornerRadius = baseCorner
+        layer.cornerCurve = .continuous
         let color = session.packedColour(spec.lightRgba, spec.darkRgba, in: traits)
-        var alpha: CGFloat = 0
-        color.getRed(nil, green: nil, blue: nil, alpha: &alpha)
-        let opaqueColor = color.withAlphaComponent(1).cgColor
-        shape.fillRule = .evenOdd
-        shape.fillColor = opaqueColor
-        shape.shadowColor = opaqueColor
-        shape.shadowOpacity = Float(max(0, min(1, alpha)))
-        shape.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
-        shape.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
+        layer.shadowColor = color.withAlphaComponent(1).cgColor
+        layer.shadowOpacity = Float(color.cgColor.alpha)
+        let offset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
+        layer.shadowOffset = offset
+        layer.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
         let spread = CGFloat(spec.spread)
         let pad = max(CGFloat(spec.blur) * 2 + abs(spread) + 16, 32)
-        let outerRect = localBounds.insetBy(dx: -pad, dy: -pad)
+        let outerRect = localBounds.insetBy(
+          dx: -pad - abs(offset.width), dy: -pad - abs(offset.height))
         let cutoutRect = localBounds.insetBy(dx: spread, dy: spread)
-        let cutoutCorner = max(
-          0, min(baseCorner - spread, min(cutoutRect.width, cutoutRect.height) * 0.5))
-        let path = CGMutablePath()
-        path.addRect(outerRect)
-        if cutoutRect.width > 0 && cutoutRect.height > 0 {
-          path.addPath(UIBezierPath(roundedRect: cutoutRect, cornerRadius: cutoutCorner).cgPath)
+        // Only cast the shadow. Painting its source would leave an opaque rim wherever
+        // the spread enters the box. Core Animation uses nonzero winding for shadowPath.
+        let path = UIBezierPath(rect: outerRect)
+        if !cutoutRect.isEmpty {
+          let corner = max(
+            0, min(baseCorner - spread, min(cutoutRect.width, cutoutRect.height) * 0.5))
+          path.append(UIBezierPath(roundedRect: cutoutRect, cornerRadius: corner).reversing())
         }
-        shape.path = path
-        shape.shadowPath = nil
-        if shape.superlayer !== hostLayer {
-          hostLayer.insertSublayer(shape, at: 0)
+        layer.shadowPath = path.cgPath
+        if layer.superlayer !== hostLayer {
+          hostLayer.insertSublayer(layer, at: 0)
         }
       }
     } else {

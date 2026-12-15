@@ -9,7 +9,7 @@ use std::{
     time::SystemTime,
 };
 
-type Stamp = (u64, Option<SystemTime>, u64);
+type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
 #[derive(PartialEq, Eq)]
 struct Snapshot {
@@ -112,11 +112,19 @@ impl InputWatch {
     }
 }
 
-fn stamp(meta: &fs::Metadata) -> Stamp {
+fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {
     #[cfg(unix)]
-    let id = std::os::unix::fs::MetadataExt::ino(meta);
-    #[cfg(not(unix))]
-    let id = 0;
+    let id = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino())
+    };
+    #[cfg(not(any(unix, windows)))]
+    let id = (0, 0);
+    // A directory listing on Windows has no file index. Keep size and time
+    // when a sharing restriction prevents opening the file for attributes.
+    #[cfg(windows)]
+    let (meta, id) =
+        exact_filesystem::metadata_with_identity(_path, _follow).unwrap_or((meta, (0, 0)));
     if meta.is_dir() {
         // Only existence and replacement matter. Sibling dependencies change mtime.
         (0, None, id)
@@ -126,7 +134,7 @@ fn stamp(meta: &fs::Metadata) -> Stamp {
 }
 
 fn probe(path: &Path) -> Option<Stamp> {
-    fs::metadata(path).ok().as_ref().map(stamp)
+    Some(stamp(path, fs::metadata(path).ok()?, true))
 }
 
 fn walk(dir: &Path, entries: &mut BTreeMap<PathBuf, Stamp>) {
@@ -145,7 +153,8 @@ fn walk(dir: &Path, entries: &mut BTreeMap<PathBuf, Stamp>) {
         if meta.is_dir() {
             walk(&path, entries);
         } else if meta.is_file() {
-            entries.insert(path, stamp(&meta));
+            let value = stamp(&path, meta, false);
+            entries.insert(path, value);
         }
     }
 }
@@ -271,6 +280,19 @@ mod tests {
             [true],
             "creating the missing import repairs the preview"
         );
+        let staged = first.with_file_name("replacement");
+        fs::write(&staged, card("Other")).unwrap();
+        crate::ops::dev::dev_tests::replace_preserving_time(&staged, &first);
+        results.clear();
+        inputs.rebuild(false, |watch| results.push(publish(watch, &mut server)));
+        assert_eq!(
+            results,
+            [true],
+            "a replacement can keep the size and write time"
+        );
+        let (_, _, html) = crate::ops::dev::dev_tests::http_get(server.port(), "/");
+        assert!(html.contains("Other"));
+
         fs::remove_file(&first).unwrap();
         results.clear();
         inputs.rebuild(false, |watch| results.push(publish(watch, &mut server)));

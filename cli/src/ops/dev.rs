@@ -909,6 +909,20 @@ mod dev_tests {
         dir
     }
 
+    pub(super) fn replace_preserving_time(staged: &Path, path: &Path) {
+        let before = fs::metadata(path).unwrap();
+        let time = before.modified().unwrap();
+        assert_eq!(before.len(), fs::metadata(staged).unwrap().len());
+        fs::File::options()
+            .write(true)
+            .open(staged)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        fs::rename(staged, path).unwrap();
+        assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), time);
+    }
+
     pub(super) fn http_get(port: u16, path: &str) -> (u16, String, String) {
         http_get_on(TcpStream::connect(("127.0.0.1", port)).unwrap(), path)
     }
@@ -1125,15 +1139,10 @@ component Example:
         fs::write(&staged, SAMPLE_MANIFEST.replace("Example", "Updated")).unwrap();
         inputs.rebuild(false, |_| panic!("build output triggered a reload"));
 
-        #[cfg(unix)]
-        {
-            let path = dir.join("app.json");
-            let time = fs::metadata(&path).unwrap().modified().unwrap();
-            fs::File::open(&staged).unwrap().set_modified(time).unwrap();
-            fs::rename(staged, path).unwrap();
-            inputs.rebuild(false, |_| builds += 1);
-            assert_eq!(builds, 3);
-        }
+        let path = dir.join("app.json");
+        replace_preserving_time(&staged, &path);
+        inputs.rebuild(false, |_| builds += 1);
+        assert_eq!(builds, 3);
 
         fs::remove_file(dir.join("app.json")).unwrap();
         let before = builds;

@@ -476,7 +476,20 @@ final class AppearanceChecks {
         let name = snapshot.name(id)
         read(name, layer.backgroundColor)
         read(name + "-border", layer.borderColor)
-        read(name + "-shadow", (layer.sublayers?.first as? CAShapeLayer)?.shadowColor)
+        if name == "first" {
+          let shadows = (layer.sublayers ?? []).filter { $0.shadowPath != nil }
+          read("first-shadow", shadows.last?.shadowColor)
+          read("first-under", shadows.first?.shadowColor)
+          reads["inset-opacity"] = shadows.map { Int(($0.shadowOpacity * 255).rounded()) }
+          // The first declared inset sits on top. Only its shadow may paint the spread.
+          for (index, caster) in shadows.enumerated() {
+            let y = caster.bounds.midY
+            reads["caster-\(index)"] =
+              [2, 6, 40].map { x in
+                caster.shadowPath?.contains(CGPoint(x: x, y: y)) == true ? 1 : 0
+              } + [caster.backgroundColor == nil && (caster as? CAShapeLayer)?.path == nil ? 1 : 0]
+          }
+        }
       }
       samples[stage] = reads
     }

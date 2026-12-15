@@ -604,7 +604,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       case .fullscreen:
         nav.modalPresentationStyle = .fullScreen
       default:
-        nav.modalPresentationStyle = .pageSheet
+        nav.modalPresentationStyle = .automatic
         if let sheet = nav.sheetPresentationController, registered == nil {
           let rootEntry = item.entries.first
           let route = rootEntry?.route ?? 0

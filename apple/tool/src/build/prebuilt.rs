@@ -187,9 +187,9 @@ impl Recipe {
 
     pub(super) fn rust_flags(&self, measure: bool) -> String {
         let selected = match self.kind {
-            ResidentKind::Core => ",'--cfg','exact_vectors','--cfg','exact_vector_images'",
+            ResidentKind::Core => ",'--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_select_control'",
             ResidentKind::Calls => {
-                ",'--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_app_calls'"
+                ",'--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_select_control','--cfg','exact_app_calls'"
             }
             ResidentKind::Canvas => ",'--cfg','exact_canvas_draw','--cfg','exact_apple_canvas'",
             ResidentKind::CanvasCalls => {

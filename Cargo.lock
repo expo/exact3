@@ -1402,6 +1402,7 @@ dependencies = [
  "exact-core-plan",
  "exact-delivery",
  "exact-diag",
+ "exact-filesystem",
  "exact-governs",
  "exact-js-ts-build",
  "exact-location",

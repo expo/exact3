@@ -205,6 +205,14 @@ fn window_appearance_repaints_inherited_layers_and_respects_a_pinned_scope() -> 
             assert_eq!(&fills["first"], fill, "{stage}: {fills}");
             assert_eq!(&fills["first-border"], edge, "{stage}: {fills}");
             assert_eq!(&fills["first-shadow"], edge, "{stage}: {fills}");
+            for (key, expected) in [
+                ("first-under", serde_json::json!([48, 96, 208, 255])),
+                ("inset-opacity", serde_json::json!([128, 255])),
+                ("caster-0", serde_json::json!([1, 1, 0, 1])),
+                ("caster-1", serde_json::json!([1, 0, 0, 1])),
+            ] {
+                assert_eq!(fills[key], expected, "{stage} {key}: {fills}");
+            }
             assert_eq!(fills["Pinned"], light, "{stage}: {fills}");
         }
         assert_eq!(row["inherits"], true, "{row}");

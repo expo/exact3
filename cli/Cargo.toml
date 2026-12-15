@@ -40,6 +40,9 @@ getrandom = "0.3"
 rustix = { version = "1", features = ["event"] }
 sha2 = "0.10"
 
+[target.'cfg(windows)'.dependencies]
+exact-filesystem = { path = "../filesystem" }
+
 [target.'cfg(unix)'.dependencies]
 exact-session = { path = "../session" }
 exact-session-host-engine = { path = "../session/host/engine" }

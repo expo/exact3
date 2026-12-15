@@ -1,12 +1,12 @@
 #![cfg(target_os = "macos")]
 
-//! Automated iOS Simulator regression test for modal `.pageSheet` container bounds propagation
+//! Automated iOS Simulator regression test for modal sheet container bounds propagation
 //! (`apple/swift/Navigation.swift`, `apple/swift/ModalPresent.swift`, `apple/swift/App.swift`).
 //!
 //! Builds a probe `.app` bundle compiling production `Navigation.swift`, `ModalPresent.swift`,
 //! and `SceneContent` inside a real `UIWindowScene` on an owned simulator and verifies:
 //! A separate push case checks initial installation, split collapse, live pushes and late callbacks.
-//! 1. Presenting a `.pageSheet` modal triggers `exact_session_set_modal_bounds` with the actual
+//! 1. Presenting a sheet triggers `exact_session_set_modal_bounds` with the actual
 //!    presented sheet content bounds, followed by `take()`.
 //! 2. Resizing the modal `SceneContent` (simulating a detent drag / container resize) reports
 //!    the updated live bounds to `exact_session_set_modal_bounds` and triggers `take()`.
@@ -351,7 +351,7 @@ fn run_probe(
 }
 
 #[test]
-#[ignore = "creates and deletes its own simulator; verifies modal .pageSheet bounds sync and W1 seeds"]
+#[ignore = "creates and deletes its own simulator; verifies modal sheet bounds sync and W1 seeds"]
 fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resize(
 ) -> exact_apple_tool::Result<()> {
     let swift_dir = repo_root().join("apple/swift");
@@ -710,7 +710,7 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         assert!(
             present_failures
                 .iter()
-                .any(|f| f.contains("presenting .pageSheet must report modal container bounds")),
+                .any(|f| f.contains("presenting a sheet must report modal container bounds")),
             "W1 present seed must fail presentation bounds check, got: {present_failures:?}"
         );
 
@@ -727,13 +727,13 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         assert!(
             modal_anim_failures
                 .iter()
-                .any(|f| f.contains("missing animated modal .pageSheet presentation")),
+                .any(|f| f.contains("missing animated modal sheet presentation")),
             "W1 modal animation seed must fail animated presentation check, got: {modal_anim_failures:?}"
         );
         assert!(
             modal_anim_failures
                 .iter()
-                .any(|f| f.contains("missing animated modal .pageSheet dismissal")),
+                .any(|f| f.contains("missing animated modal sheet dismissal")),
             "W1 modal animation seed must fail animated dismissal check, got: {modal_anim_failures:?}"
         );
         assert!(
