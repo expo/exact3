@@ -538,13 +538,11 @@ fn set(
                 StyleValue::CappedFont(u16::from(i), cap.to_bits())
             }
             Some(_) => return None,
-            None => {
-                let units = f64::from(patch.font_size) * 64.;
-                if units != f64::from(units as i32) || units < 0. {
-                    return None;
-                }
-                StyleValue::Length(units as i32)
-            }
+            None => exact_core::style_ir::literal::value_in(
+                exact_core::style_ir::StylePropId::FONT_SIZE,
+                exact_core::style_ir::literal::Literal::Number(f64::from(patch.font_size)),
+                None,
+            )?,
         },
         K::FontWeight if (1..=1000).contains(&patch.font_weight) => {
             StyleValue::Keyword(patch.font_weight)

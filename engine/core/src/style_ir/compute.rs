@@ -174,6 +174,7 @@ impl StyleSite {
                         }
                         (StylePropId::FONT_SIZE, StyleValue::Points(bits)) => {
                             style.set_font_points(f32::from_bits(bits))?;
+                            style.inherits &= !2;
                         }
                         (StylePropId::SHORTHAND, StyleValue::Keyword(on)) => shorthand = on == 1,
                         (StylePropId::WEIGHT, StyleValue::HeadingWeight) => {

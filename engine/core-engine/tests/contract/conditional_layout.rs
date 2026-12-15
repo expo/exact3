@@ -1,4 +1,4 @@
-use super::{host, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
+use super::{font, host, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
 
 #[test]
 fn optional_display_reflows_the_panel_on_show_and_hide() {
@@ -186,6 +186,43 @@ fn conditional_description_tracks_font_changes_and_replaced_rows() {
                 let detail = scene.item(body.children[1]).unwrap();
                 assert_eq!((detail.node.x, detail.node.width), (indent, 200. - indent));
             }
+        }
+    }
+}
+
+#[test]
+fn fractional_font_sizes_commit_with_the_state_that_changed_them() {
+    let plan = contract::compile(
+        r#"component App:
+  state side = 50
+  action resize:
+    side = 72
+  view:
+    column:
+      button "Resize" press=resize
+      text "Direct" font-size=(side * 0.36)
+      column font-size=max(12, side * 0.32):
+        text "Inherited"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for side in [50., 72.] {
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        assert_eq!(font(&scene, "Direct"), (side * 0.36_f64) as f32);
+        assert_eq!(font(&scene, "Inherited"), (side * 0.32_f64) as f32);
+        if side == 50. {
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            assert_eq!(
+                engine.post(Event::Press {
+                    node: root.children[0]
+                }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
         }
     }
 }

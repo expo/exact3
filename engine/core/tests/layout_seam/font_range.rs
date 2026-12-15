@@ -477,6 +477,7 @@ fn every_producer_of_a_font_size_answers_the_range_or_its_one_refusal() {
     for bits in [f32::NAN.to_bits(), f32::INFINITY.to_bits()] {
         for (p, v) in [
             (StylePropId::FONT_SIZE, StyleValue::Factor(bits)),
+            (StylePropId::FONT_SIZE, StyleValue::Points(bits)),
             (StylePropId::HEIGHT, StyleValue::Em(bits)),
         ] {
             assert_eq!(
