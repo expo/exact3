@@ -1,6 +1,5 @@
 package exact.android
 
-import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -18,6 +17,7 @@ import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import exact.android.images.ImageStore
+import exact.android.orientation.ScreenActivity
 import java.io.FileDescriptor
 import java.io.PrintWriter
 import java.nio.ByteBuffer
@@ -30,7 +30,7 @@ internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : Activity() {
+class ExactActivity : ScreenActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 

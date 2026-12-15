@@ -630,6 +630,9 @@ echo "[3/6] Compiling Kotlin/Java sources..."
 set --
 for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     base=$(basename "$f")
+    if [ "$base" = ScreenActivityStub.kt ] && [ -f "$nv_stage/src/natural-orientation" ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/orientation/ScreenActivity.kt"
+    fi
     if [ -n "$world_game" ] && [ "$base" = "ExactWorldHostStub.kt" ]; then
         continue
     fi
@@ -924,6 +927,8 @@ compile_host() {
             rm "$stage/classes/exact/android/ExactProtocolKt.class"
         fi
     fi
+    # The default activity base is a compile-time Kotlin type alias.
+    rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class"
     if [ "$has_local_calls" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactLocalCallsStubKt.class"
     fi

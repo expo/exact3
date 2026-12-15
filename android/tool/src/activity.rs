@@ -161,3 +161,73 @@ pub(crate) fn compile_classes(
     )?;
     Ok(())
 }
+
+/// The launch activity's Android orientation name and its compiled manifest value.
+pub(crate) fn orientation(app: &Path) -> Result<Option<(&'static str, u32)>> {
+    let path = app.join("app.json");
+    let data = match fs::read(&path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let manifest: serde_json::Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    let Some(word) = manifest.get("orientation") else {
+        return Ok(None);
+    };
+    Ok(Some(match word.as_str() {
+        Some("portrait-primary") => ("portrait", 1),
+        Some("landscape-primary") => ("landscape", 0),
+        Some("portrait-secondary") => ("reversePortrait", 9),
+        Some("landscape-secondary") => ("reverseLandscape", 8),
+        Some("portrait") => ("sensorPortrait", 7),
+        Some("landscape") => ("sensorLandscape", 6),
+        Some("any") => ("fullUser", 13),
+        Some("natural") => ("nosensor", 5),
+        _ => return Err(format!("unsupported app.json orientation {word}")),
+    }))
+}
+
+/// Compare the launch activity’s orientation in the aapt2 XML tree with the source manifest.
+pub(crate) fn verify_orientation(tree: &str, launcher: &str, app: Option<&Path>) -> Result<()> {
+    let Some(app) = app else { return Ok(()) };
+    let expected = orientation(app)?.map(|(_, id)| id);
+    const VALUE: &str = "http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=";
+    if expected.is_none() && !tree.contains(VALUE) {
+        return Ok(());
+    }
+    let mut lines = tree.lines().peekable();
+    let mut found = false;
+    while let Some(line) = lines.next() {
+        if !line.starts_with("          E: activity ") {
+            continue;
+        }
+        let mut name = None;
+        let mut values = Vec::new();
+        while let Some(attr) = lines.next_if(|line| line.starts_with("            A: ")) {
+            let attr = attr.trim_start_matches("            A: ");
+            if let Some(quoted) =
+                attr.strip_prefix("http://schemas.android.com/apk/res/android:name(0x01010003)=")
+            {
+                name = quoted
+                    .strip_prefix('"')
+                    .and_then(|s| s.split_once('"'))
+                    .map(|(name, _)| name);
+            } else if let Some(value) = attr.strip_prefix(VALUE) {
+                values.push(value);
+            }
+        }
+        if name == Some(launcher) {
+            let wanted = expected.map(|v| v.to_string());
+            if found || !values.iter().copied().eq(wanted.iter().map(String::as_str)) {
+                return Err(format!("packaged {launcher} screenOrientation {values:?} differs from app.json ({expected:?})"));
+            }
+            found = true;
+        }
+    }
+    if !found {
+        return Err(format!(
+            "missing launch activity {launcher} for app.json orientation"
+        ));
+    }
+    Ok(())
+}

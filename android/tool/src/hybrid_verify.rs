@@ -1438,6 +1438,7 @@ pub(crate) fn verify_hybrid_with(
     )?;
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
     crate::native_views::protocol::verify(&tree, HYBRID_ACTIVITY, routes)?;
 
     let accounted = sizes.android_library
