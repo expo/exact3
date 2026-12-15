@@ -111,7 +111,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).map(List::len)
     }
 
-    #[cfg(exact_host_appkit)]
     pub fn list_placement(&self, id: SlotId) -> Option<crate::ListPlacement> {
         let list = self.list(id)?;
         Some(crate::ListPlacement {

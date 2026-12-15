@@ -842,7 +842,6 @@ fn native_scroll_range_excludes_list_padding_from_the_signed_row_offset() {
     }
 }
 
-#[cfg(exact_host_appkit)]
 #[test]
 fn native_scroll_range_reports_the_key_preserved_by_reachstart() {
     use exact_scene::Phase::Completed;
@@ -884,7 +883,6 @@ fn native_scroll_range_reports_the_key_preserved_by_reachstart() {
 fn native_scroll_range_accepts_a_fractional_position_in_the_follow_end_margin() {
     let source = VIRTUAL_LIST.replace("virtualized=true", "virtualized=true scrollFollowEnd=true");
     let (mut engine, list) = boot_report(&source);
-    #[cfg(exact_host_appkit)]
     assert_eq!(engine.list_placement(list.node).unwrap().end_slack, 1.);
     for offset in ["0/3000", "2999.5/3000", "3000/3000"] {
         assert_eq!(

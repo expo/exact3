@@ -79,7 +79,6 @@ pub use state::{
 pub use vocab::Column as StyleColumn;
 
 /// A single observation of a mounted list, shared by direct and worker presentation.
-#[cfg(exact_host_appkit)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ListPlacement {
     pub count: usize,
