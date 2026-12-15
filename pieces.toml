@@ -1062,6 +1062,7 @@ grow = [
   [17, "Report SVG compiler refusals and their source nodes during UIKit target admission (LLP 1258.003 D4)."],
   [16, "Keep UIKit paragraph ink at the content start in tall text boxes (LLP 1172.004 E8)."],
   [-41, "Share UIKit label updates and recycling while retaining tracking history for projected text (LLP 1172.004 E8)."],
+  [30, "Compile authored iOS call providers and stage their bytecode with the delivery digest."],
 ]
 
 [[piece]]
@@ -2715,6 +2716,7 @@ grow = [
   [5, "Refuse oversized clipboard writes before allocating a pending pasteboard operation (LLP 1172.008.000)."],
   [32, "Keep module replies queued until granted and validate clipboard wakes before writing."],
   [16, "Measure the full height of local HTML in the AppKit reader. LLP 1253.002 D3."],
+  [14, "Fence wake expiration and completion in the same store section as an outbox claim."],
 ]
 
 [[piece]]
