@@ -22,6 +22,7 @@ paths = [
     "engine/origin-start/Cargo.toml",
     "engine/partition-writer/Cargo.toml",
     "scene/Cargo.toml",
+    "vector/Cargo.toml",
 ]
 
 reason = "A device archive links the origin engine, the partition writer and the start that opens them: no normal dependency graph of the three, on any target, reaches a development session, or a compiler package except by the edges the check awaits under that root (the start awaits none). The unit reads Cargo.lock through the origin engine's closure, which holds both graphs, so a new dependency anywhere in them selects it; the manifests listed are the roots', the interim engine's and each graph package's whose dev- or build-only dependency reaches the compiler, where moving it to [dependencies] leaves the lock unchanged. The check refuses such a manifest left unlisted."
