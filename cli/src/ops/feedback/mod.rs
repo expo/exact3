@@ -89,6 +89,7 @@ pub(crate) fn record_cli_exit(cwd: &Path, verb: &str, host: Option<&str>, envelo
             epoch: now_epoch_secs(),
             source: "cli".to_owned(),
             component: "exact3".to_owned(),
+            exact_revision: option_env!("EXACT_SOURCE_REVISION").map(str::to_owned),
             verb: verb.to_owned(),
             target: host.map(str::to_owned),
             exit: envelope.exit_code,
@@ -288,11 +289,42 @@ fn act_note(cwd: &Path, request: &Request) -> Outcome {
     let mut secret_matches = sr.secret_matches;
     let mut high_entropy_hits = sr.high_entropy_hits;
     let mut detail = NoteDetail::default();
+    let receipt_ref = request.string("for");
+    if let Some(id) = request.string("receipt") {
+        if receipt_ref.is_some_and(|other| other != id) {
+            return malformed("--for and --receipt must refer to the same command");
+        }
+        let command = session::command_receipts(cwd, &meta.session_id)
+            .into_iter()
+            .find(|command| command.id == id);
+        let Some(command) = command else {
+            return malformed("Unknown command receipt in this session. Run `exact feedback audit --json` to list commands.");
+        };
+        detail.command = Some(command);
+    }
+    if let Some(url) = request.string("repro-url") {
+        let Some(url) = sanitize_repro_url(url) else {
+            return malformed("--repro-url requires an HTTPS fixture URL");
+        };
+        let report = redact_text(&url);
+        secret_matches += report.secret_matches;
+        high_entropy_hits += report.high_entropy_hits;
+        detail.repro_url = Some(report.redacted);
+    }
+    if request
+        .string("repro-input")
+        .is_some_and(|input| input.len() > 4096)
+    {
+        return malformed(
+            "--repro-input accepts up to 4096 bytes. Use --repro-url for a larger fixture.",
+        );
+    }
     for (arg_name, slot) in [
         ("expected", &mut detail.expected),
         ("observed", &mut detail.observed),
         ("workaround", &mut detail.workaround),
         ("detail", &mut detail.detail),
+        ("repro-input", &mut detail.repro_input),
     ] {
         if let Some(v) = request.string(arg_name) {
             let r = redact_text(v);
@@ -311,16 +343,15 @@ fn act_note(cwd: &Path, request: &Request) -> Outcome {
         status: None,
         error_code: request.string("code").map(str::to_owned),
         seam: request.string("seam").map(str::to_owned),
-        receipt_ref: request.string("for").map(str::to_owned),
+        receipt_ref: request.string("receipt").or(receipt_ref).map(str::to_owned),
         cost_min: request
             .integer("cost-min")
             .and_then(|v| u32::try_from(v).ok()),
         summary: sr.redacted,
-        detail: if detail.is_empty() {
-            None
-        } else {
-            Some(detail)
-        },
+        detail: (!detail.is_empty()).then(|| {
+            detail.exact_revision = option_env!("EXACT_SOURCE_REVISION").map(str::to_owned);
+            detail
+        }),
         secret_matches,
         high_entropy_hits,
     };
@@ -502,12 +533,19 @@ fn act_audit(cwd: &Path) -> Outcome {
         "sessionId": eval.meta.session_id,
         "summary": eval.summary,
         "receipts": eval.receipts,
+        "commands": eval.commands,
     });
     let mut lines = vec![format!(
         "Session feedback audit (session {}, exact3 {}):",
         eval.meta.session_id,
         crate::VERSION
     )];
+    if let Some(command) = eval.commands.last() {
+        lines.push(format!(
+            "Latest command [{}] exact {} (exit {}). Attach it with feedback note --receipt {}.",
+            command.id, command.verb, command.exit, command.id
+        ));
+    }
     for (idx, r) in eval
         .receipts
         .iter()
@@ -632,12 +670,16 @@ fn build_staged(
         "items": eval.notes,
         "acks": eval.acks,
         "telemetry": {
-            "cliCommands": eval.cli_commands,
+            "cliCommands": eval.commands.len(),
             "cliFailures": eval.cli_failures,
             "uncodedCliFailures": eval.uncoded_cli_failures,
             "events": eval.telemetry_events,
         },
     });
+    if let Some(revision) = option_env!("EXACT_SOURCE_REVISION") {
+        payload["commit"] = json!(revision);
+        payload["components"][0]["commit"] = json!(revision);
+    }
     if let Some(u) = repro_url {
         payload["reproUrl"] = Value::String(u);
     }

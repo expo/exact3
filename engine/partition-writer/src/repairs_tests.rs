@@ -903,3 +903,67 @@ fn worker_never_acknowledges_an_unconfirmed_successor() {
         exercise::<Native>(fault);
     }
 }
+
+#[test]
+fn a_held_preference_reply_cannot_undo_an_edit_or_recreate_an_evicted_row_after_reopen() {
+    use crate::worker_tests::{edit, put};
+
+    let (_root, path, dir, mut writer, shape) = launched::<Lite>();
+    let reopen = || Writer::launch(dir.clone(), &path, partition(&envelope(NOTES))).unwrap();
+    let key = "climate-preference";
+    let committed = |reply| match reply {
+        CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { head, .. })) => head,
+        other => panic!("a deliberate change must commit: {other:?}"),
+    };
+    let saved_values = |writer: &mut Raw<Lite>| match run(writer, read()) {
+        CollectionReply::Read(Ok(window)) => window
+            .rows
+            .into_iter()
+            .map(|r| r.row.fields)
+            .collect::<Vec<_>>(),
+        other => panic!("read the reopened preference: {other:?}"),
+    };
+
+    let before = opened(&mut writer);
+    let epoch = writer.epoch();
+    let loaded = committed(run(
+        &mut writer,
+        edit(before, epoch, 1, vec![put(shape, key, "off")]),
+    ));
+    // Both network requests observed this row before the author saved a replacement.
+    let previous_value = |counter| edit(loaded, epoch, counter, vec![put(shape, key, "off")]);
+    let held_at_edit = previous_value(3);
+    let held_at_retirement = previous_value(4);
+    committed(run(
+        &mut writer,
+        edit(loaded, epoch, 2, vec![put(shape, key, "on")]),
+    ));
+    assert_eq!(
+        refused(&run(&mut writer, held_at_edit)),
+        Some(OriginRefusal::Damaged)
+    );
+    drop(writer);
+
+    let mut writer = reopen();
+    let saved = opened(&mut writer);
+    let key_field = Field::Text(key.to_owned());
+    assert_eq!(
+        saved_values(&mut writer),
+        [vec![key_field.clone(), Field::Text("on".into())]]
+    );
+    let next_epoch = writer.epoch();
+    let removed = committed(run(
+        &mut writer,
+        edit(saved, next_epoch, 1, vec![Write::Remove(vec![key_field])]),
+    ));
+    let late = run(&mut writer, held_at_retirement);
+    assert!(
+        refused(&late).is_some(),
+        "a reply from the retired owner: {late:?}"
+    );
+    drop(writer);
+
+    let mut reader = reopen();
+    assert_eq!(opened(&mut reader), removed);
+    assert!(saved_values(&mut reader).is_empty());
+}

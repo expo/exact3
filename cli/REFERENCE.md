@@ -4769,7 +4769,7 @@ Its result, when it passes:
 ```text
 exact feedback: Capture, audit, stage, and submit Authoring Diaries v2 feedback.
 
-Usage: exact feedback [action] [--kind <string>] [--area <string>] [--capability <string>] [--status <string>] [--code <string>] [--seam <string>] [--for <string>] [--cost-min <integer>] [--expected <string>] [--observed <string>] [--workaround <string>] [--detail <string>] [--summary <string>] [--receipt <string>] [--reason <string>] [--label <string>] [--staged <string>] [--repro-url <string>] [--agent <string>] [--endpoint <string>] [--id <string>] [--surface] [--include-surface] [--yes]
+Usage: exact feedback [action] [--kind <string>] [--area <string>] [--capability <string>] [--status <string>] [--code <string>] [--seam <string>] [--for <string>] [--cost-min <integer>] [--expected <string>] [--observed <string>] [--workaround <string>] [--detail <string>] [--summary <string>] [--receipt <string>] [--reason <string>] [--label <string>] [--staged <string>] [--repro-url <string>] [--repro-input <string>] [--agent <string>] [--endpoint <string>] [--id <string>] [--surface] [--include-surface] [--yes]
 
 Local-first Authoring Diaries v2 capture for exact3 (snapback6 LLP 5000.033).
 Actions: status, begin, note, need, checkpoint, ack, audit, preview, stage,
@@ -4792,11 +4792,12 @@ Arguments:
   --workaround <string>  optional. What you did instead.
   --detail <string>  optional. Optional multi-line narrative detail.
   --summary <string>  optional. One factual summary line.
-  --receipt <string>  optional. Receipt id to acknowledge.
+  --receipt <string>  optional. Command id to attach to a note, or receipt id to acknowledge.
   --reason <string>  optional. Factual reason for acknowledgement.
   --label <string>  optional. Cohort project label.
   --staged <string>  optional. Staged session id to send.
-  --repro-url <string>  optional. User-hosted https:// repro URL.
+  --repro-url <string>  optional. HTTPS fixture URL for this note or submission.
+  --repro-input <string>  optional. Sample input for this note, up to 4096 bytes. Redacted like detail.
   --agent <string>  optional. Caller label (e.g. agent, human, ci).
   --endpoint <string>  optional. Override collector endpoint URL.
   --id <string>  optional. Diary id for delete.

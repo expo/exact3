@@ -1,0 +1,14 @@
+routes nav:
+  settings "/":
+    enable "/settings/enable"
+    disable "/settings/disable"
+component App:
+  state ink = "#146428"
+  action change(next: string):
+    ink = next
+  view:
+    main accent-color=ink:
+      input aria-label="Filter" type="text" value=ink input=change
+      text "Status"
+      text `Route ${top(nav).name}`
+      diary-preference mode=top(nav).name width="100%" height=48

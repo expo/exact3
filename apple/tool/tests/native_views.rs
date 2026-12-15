@@ -733,6 +733,33 @@ mod xctest;
 #[test]
 #[ignore = "taps native settings cells on an owned iOS simulator"]
 fn settings_rows_route_each_selection_once() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "settings-rows",
+        "settings_rows/app.contract",
+        "testSelectRows",
+        include_str!("settings_rows/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens registered URLs in an installed iOS app and reopens its preferences"]
+fn preference_links_survive_a_process_restart() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "diary-preferences",
+        "diary_preferences/app.contract",
+        "testLinksCommitPreferencesAcrossLaunch",
+        include_str!("diary_preferences/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn check_native_fixture(
+    name: &str,
+    contract: &str,
+    test: &str,
+    source: &str,
+) -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build, simulator::Simulator};
     let product = build::build_app_core_from(
         build::Options {
@@ -740,14 +767,13 @@ fn settings_rows_route_each_selection_once() -> exact_apple_tool::Result<()> {
             development: false,
             reference: false,
         },
-        "settings-rows",
-        &repo_root().join("apple/tool/tests/settings_rows/app.contract"),
+        name,
+        &repo_root().join("apple/tool/tests").join(contract),
     )?;
-    let mut device = Simulator::named(&format!("settings-rows-{}", std::process::id()))?;
+    let mut device = Simulator::named(&format!("{name}-{}", std::process::id()))?;
     let result = device.install(&product).and_then(|()| {
-        let source = include_str!("settings_rows/Observe.swift")
-            .replace("PRODUCT_IDENTIFIER", &product.identifier);
-        xctest::run_xctest(&device, "testSelectRows", &source)
+        let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
+        xctest::run_xctest(&device, test, &source)
     });
     device.delete()?;
     result

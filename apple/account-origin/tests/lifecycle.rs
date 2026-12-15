@@ -1169,6 +1169,7 @@ fn notes_release_edits_survive_relaunch_in_the_right_account() {
     use exact_plan::Value;
     let world = World::new();
     let mut host = signed_out_cold(&world);
+    host.carrier.hold.store(true, SeqCst);
     host.sign_in("acct-a");
     host.add("original");
     let Some(Value::List(rows)) = host.engine().slot("notes") else {
@@ -1212,11 +1213,28 @@ fn notes_release_edits_survive_relaunch_in_the_right_account() {
     host.press(&open);
     post(host.engine(), "title", Some("private draft"));
     host.settle();
+    // The transport has already completed the first account's request when sign-out cancels it.
+    let (request, reply) = host.carrier.held.lock().unwrap().pop().unwrap();
+    assert_eq!(request.method, "GET");
+    host.carrier.hold.store(false, SeqCst);
     host.press("sign-out");
     host.sign_in("acct-b");
     assert!(host.notes().is_empty());
     assert!(host.draft().is_empty());
     host.add("different");
+    let stale = host.origin.stale();
+    reply(exact_apple_account_origin::Answer::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: br#"{"subject":"acct-a"}"#.to_vec(),
+    });
+    host.settle();
+    assert!(host.origin.stale() > stale);
+    assert_eq!(host.profile().as_deref(), Some("acct-b"));
+    drop(host);
+    world.let_go();
+    let mut host = world.launch(Startup::Active);
+    assert_eq!(host.notes(), ["different"]);
     host.press("sign-out");
     host.sign_in("acct-a");
     assert_eq!(host.notes(), ["edited"]);
