@@ -883,9 +883,10 @@ test('publications without focus helpers match the base publisher digests', asyn
   const digest = html => createHash('sha256').update(html).digest('hex');
   const fixtures = [
     ['apps/hello', helloPublication.hello],
+    // This dialog has no mutations. Its release page omits the write queue.
     ['apps/web-fixture/dialog-command', {
-      release: 'd17c8eb3fd9d4ce522abcde2f5cc9ec801e020f9c0c91f11a959facf815ce5be',
-      development: '2000f3b700c18d7de5e8ea274b64d5084d6cbea053487a734c626ea2d22cddb2',
+      release: 'af4897f1a9231d562a14c3a0dfde3ab450363caed244ab805a07b15158e5daf5',
+      development: '119fb69a01b5025bace59ce9bd64befda519cf01a785451ccdbfbe37e8499cc6',
     }],
   ];
   for (const [fixture, expected] of fixtures) {
