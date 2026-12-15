@@ -598,3 +598,26 @@ fn range_with_default_bounds_still_selects_the_form_control_row() {
     );
     assert!(exact_core_plan::needs_columns(&plan));
 }
+
+#[test]
+fn svg_path_admission_reports_the_vector_operand_with_and_without_paint() {
+    for paint in ["", " fill=\"gray\""] {
+        let source = format!(
+            "component App:\n  state pathData = \"M0 0 L100 100\"\n  view:\n    svg width=40 height=40 viewBox=\"0 0 100 100\":\n      path d=pathData{paint}\n"
+        );
+        let (dir, plan) = compile_ios_plan(&source);
+        let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        let [issue] = refused.as_slice() else {
+            panic!("{refused:?}")
+        };
+        assert_eq!(issue.key.as_deref(), Some("host.ios.vector"));
+        assert_eq!(issue.nodes, [NodesId(1)]);
+        assert!(
+            issue.message.contains("dynamic") && issue.message.contains("d"),
+            "{issue:?}"
+        );
+        assert!(issue.guidance.is_some(), "{issue:?}");
+        let (dir, fixed) = compile_ios_plan(&source.replace("d=pathData", "d=\"M0 0 L100 100\""));
+        admit_ios_plan(&fixed, dir.path(), false).unwrap();
+    }
+}

@@ -510,6 +510,7 @@ grow = [
   [10, "Validate the deployment requirement once for stamped and linked iOS bundles. LLP 1242 D3."],
   [31, "Limit text box trimming to paragraphs drawn by a single label (LLP 1172.001 E11)."],
   [9, "Honor the iOS status bar preference for both stamped and linked apps. LLP 1242."],
+  [8, "Keep generic UIKit style checks outside authored SVG trees, including drawings the vector compiler refuses (LLP 1258.003 D4)."],
 ]
 
 [[piece]]
@@ -1043,6 +1044,7 @@ grow = [
   [45, "Refresh UIKit paint when a route inherits a new scheme and apply selected window scheme commands (LLP 1258.001 D3 and 1258.003 D4)."],
   [17, "Use the first nonempty UIKit button caption for its title font and trim caption fragments as core layout does (LLP 1258.003 D1)."],
   [16, "Let UIKit adjust nested strips under the route policy and preserve the reader at the right edge. LLP 1245.000 S3."],
+  [17, "Report SVG compiler refusals and their source nodes during UIKit target admission (LLP 1258.003 D4)."],
 ]
 
 [[piece]]

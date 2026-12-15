@@ -250,6 +250,23 @@ pub fn check_ios_plan(
             nodes: r.nodes,
         });
     }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| node.node_type == NodeType::Svg as u8)
+    {
+        let (_, vector_refusals) = exact_vector::lower::lower_plan(plan, None);
+        refusals.extend(
+            vector_refusals
+                .into_iter()
+                .map(|issue| IosAdmissionRefusal {
+                    key: Some("host.ios.vector".into()),
+                    message: format!("UIKit cannot draw {}", issue.what),
+                    guidance: Some(issue.fix),
+                    nodes: vec![NodesId(issue.site)],
+                }),
+        );
+    }
     for (site, name) in crate::selection::style_refusals_for_product(plan, tier2, canvas) {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),

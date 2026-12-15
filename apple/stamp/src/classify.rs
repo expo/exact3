@@ -785,7 +785,18 @@ pub use exact_core_plan::ancestor_nodes;
 /// crossing conditional arms, `component_uses`, and `component_slots`.
 pub fn vector_sites(plan: &Plan) -> BTreeSet<u32> {
     let (records, _) = exact_vector::lower::lower_plan(plan, None);
-    let mut sites: BTreeSet<_> = records.into_iter().map(|r| r.site).collect();
+    vector_descendants(plan, records.into_iter().map(|r| r.site).collect())
+}
+
+/// At admission every SVG subtree answers to the vector compiler, including a refused drawing.
+pub fn authored_vector_sites(plan: &Plan) -> BTreeSet<u32> {
+    let roots = plan.nodes.iter().enumerate().filter_map(|(i, node)| {
+        (node.node_type == exact_schema::NodeType::Svg as u8).then_some(i as u32)
+    });
+    vector_descendants(plan, roots.collect())
+}
+
+fn vector_descendants(plan: &Plan, mut sites: BTreeSet<u32>) -> BTreeSet<u32> {
     if sites.is_empty() {
         return sites;
     }
@@ -889,7 +900,7 @@ pub fn uikit_node_style(
 }
 
 pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
-    let vectors = vector_sites(plan);
+    let vectors = authored_vector_sites(plan);
     plan.nodes
         .iter()
         .enumerate()

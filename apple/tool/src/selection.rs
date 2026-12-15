@@ -765,7 +765,7 @@ pub(crate) fn style_refusals_for_product(
     canvas: bool,
 ) -> Vec<(u32, &'static str)> {
     use exact_schema::StyleId;
-    let vectors = vector_sites(plan);
+    let vectors = exact_apple_stamp::classify::authored_vector_sites(plan);
     // An unrelated promotion can coexist with a native row. A promotion
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
