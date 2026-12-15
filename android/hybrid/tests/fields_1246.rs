@@ -43,6 +43,32 @@ fn repo() -> PathBuf {
 }
 
 #[test]
+fn hybrid_jni_uses_utf16_new_string_and_get_string_region_for_all_strings() {
+    let jni_src = include_str!("../src/jni.rs");
+    assert!(
+        !jni_src.contains("FN_NEW_STRING_UTF")
+            && !jni_src.contains("FN_GET_STRING_UTF_CHARS")
+            && !jni_src.contains("FN_RELEASE_STRING_UTF_CHARS")
+            && !jni_src.contains("new_string_utf("),
+        "android/hybrid/src/jni.rs must use UTF-16 NewString/GetStringRegion instead of NewStringUTF/GetStringUTFChars"
+    );
+    assert!(jni_src.contains("unsafe fn new_jstring("));
+    // Round-trip 4-byte supplementary scalars (emoji, math, CJK Ext B) and embedded NUL through UTF-16.
+    for sample in [
+        "Hello 🚀 world",
+        "Math 𝕳 and CJK 𠀀",
+        "with\0nul\0bytes",
+        "",
+    ] {
+        let units: Vec<u16> = sample.encode_utf16().collect();
+        assert_eq!(
+            exact_android::fields::decode_utf16_strict(&units).as_deref(),
+            Some(sample)
+        );
+    }
+}
+
+#[test]
 fn unknown_partial_node_without_geom_is_refused_by_wire_mirror() {
     // Craft a minimal incremental delta (whole = 0) with 1 node missing MASK_GEOM (mask = 0x80).
     let mut delta = Vec::new();

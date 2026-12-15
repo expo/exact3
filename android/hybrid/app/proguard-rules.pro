@@ -13,6 +13,9 @@
 -keep class exact.android.ExactActivity {
     public *;
 }
+-keep class exact.android.power.WakeNative {
+    public static native <methods>;
+}
 -keep class exact.android.ClipboardNative {
     public static native <methods>;
 }

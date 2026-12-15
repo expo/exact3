@@ -1092,7 +1092,7 @@ fn only_uikit_dialog_sheets_admit_closed_heights_and_grabbers() {
 }
 
 /// LLP 1172.008.001, Delivery 1: `wakelock` is admitted only where a consumer of the wake
-/// result is linked, UIKit or a hostless test, and every other host keeps refusing it.
+/// result is linked and the target delivers it.
 #[test]
 fn wakelock_is_admitted_only_beside_a_linked_consumer() {
     let plan = contract::compile(
@@ -1113,7 +1113,7 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
                 .unwrap()
                 .missing
                 .contains_key("prop.wakelock");
-            let admitted = linked && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
+            let admitted = linked && host != AdmissionHost::AppKit;
             assert_eq!(missing, !admitted, "{name} linked={linked}");
         }
     }

@@ -300,8 +300,7 @@ pub(super) fn check_source(
             } else {
                 exact_core_link::dynamic_images(column)
                     .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan))
-                    // UIKit links the wake reader for a plan that binds `wakelock`.
-                    .with_wakelock(host == "ios")
+                    .with_wakelock(matches!(host, "ios" | "android"))
             };
             let admission_host = match host {
                 "macos" => AdmissionHost::AppKit,

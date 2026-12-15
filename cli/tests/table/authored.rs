@@ -145,48 +145,53 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
             &format!("exact check {host}"),
             &[("app.contract", source.as_bytes())],
         );
-        let ios_only = [
-            ("style.control_size", "-exact-control-size", "default size"),
+        let field = if matches!(host, "ios" | "macos") {
+            (
+                "value.style.field_sizing",
+                "field-sizing",
+                "`input` handler",
+                true,
+            )
+        } else {
+            ("style.field_sizing", "field-sizing", "rows", true)
+        };
+        for (key, spelling, hint, refused) in [
+            (
+                "style.control_size",
+                "-exact-control-size",
+                "default size",
+                host != "ios",
+            ),
             (
                 "list.window-policy",
                 "scroll-start",
                 "scroll-start=\"start\"",
-            ),
-            ("prop.wakelock", "wakelock", "awake"),
-        ];
-        for (key, _, _) in ios_only {
-            assert_eq!(
-                report
-                    .findings
-                    .iter()
-                    .any(|d| d.actual.as_deref().is_some_and(|actual| {
-                        actual.strip_prefix("value.").unwrap_or(actual) == key
-                    })),
                 host != "ios",
-                "{host} {key} {report:?}"
-            );
-        }
-        for (key, spelling, hint) in [
-            if matches!(host, "ios" | "macos") {
-                (
-                    "value.style.field_sizing",
-                    "field-sizing",
-                    "`input` handler",
-                )
-            } else {
-                ("style.field_sizing", "field-sizing", "rows")
-            },
-            ("prop.orientationlock", "orientationlock", "orientation"),
+            ),
+            ("prop.wakelock", "wakelock", "awake", host == "macos"),
+            (
+                "prop.orientationlock",
+                "orientationlock",
+                "orientation",
+                true,
+            ),
+            field,
         ]
         .into_iter()
-        .chain((host == "macos").then_some(("value.style.resize", "resize", "textarea")))
-        .chain(ios_only.into_iter().filter(|_| host != "ios"))
-        {
-            let diagnostic = report
-                .findings
-                .iter()
-                .find(|d| d.actual.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("{host} {key} {report:?}"));
+        .chain((host == "macos").then_some((
+            "value.style.resize",
+            "resize",
+            "textarea",
+            true,
+        ))) {
+            let finding = report.findings.iter().find(|d| {
+                d.actual.as_deref().is_some_and(|actual| {
+                    actual == key || actual.strip_prefix("value.") == Some(key)
+                })
+            });
+            assert_eq!(finding.is_some(), refused, "{host} {key} {report:?}");
+            let Some(diagnostic) = finding else { continue };
+            assert_eq!(diagnostic.actual.as_deref(), Some(key));
             let range = diagnostic.range.as_ref().unwrap();
             assert_eq!(&source[range.start..range.end], spelling, "{host} {key}");
             let repair = diagnostic.expected.as_deref().unwrap_or_default();

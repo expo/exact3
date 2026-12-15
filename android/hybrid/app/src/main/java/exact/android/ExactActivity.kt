@@ -17,7 +17,7 @@ import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import exact.android.images.ImageStore
-import exact.android.orientation.ScreenActivity
+import exact.android.power.*
 import java.io.FileDescriptor
 import java.io.PrintWriter
 import java.nio.ByteBuffer
@@ -30,7 +30,7 @@ internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : ScreenActivity() {
+class ExactActivity : WakeActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -1124,7 +1124,7 @@ class ExactActivity : ScreenActivity() {
     private fun drainOwner(settledFlightSeq: Long = 0L): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
-        val delta = Native.takeDelta(h)
+        val delta = if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         val flightSeq = if (delta != null) Native.inFlightSeq(h) else 0L
         if (flightSeq > lastIssuedFlightSeq) lastIssuedFlightSeq = flightSeq
         val err = Native.lastError(h)

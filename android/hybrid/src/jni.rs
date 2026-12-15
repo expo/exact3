@@ -15,6 +15,10 @@ mod gestures;
 #[cfg(exact_layout_motion)]
 mod layout;
 mod raw;
+#[cfg(test)]
+mod strings_tests;
+#[cfg(exact_wakelock)]
+mod wake;
 use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub(crate) mod tier2;

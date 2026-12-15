@@ -9,6 +9,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+mod jni;
 use crate::build::linked_symbols;
 use crate::game::{self, GAME_MANIFEST, PLATFORM};
 use crate::sdk::{run, Sdk};
@@ -1253,28 +1254,7 @@ pub(crate) fn verify_hybrid_with(
             .modules
             .iter()
             .any(|row| decoded_plan.str(row.package).starts_with("local/"));
-    for name in [
-        "exact.android.LocalCalls",
-        "exact.android.app.GeneratedLocalCalls",
-    ] {
-        if dex_classes.contains(name) != uses_calls {
-            return Err(format!(
-                "Android provider class {name} disagrees with the linked calls"
-            ));
-        }
-    }
-    for method in ["take", "complete", "sample"] {
-        let symbol = format!("Java_exact_android_LocalCalls_{method}");
-        let exported = android_dynsym
-            .lines()
-            .filter_map(parse_nm_symbol_line)
-            .any(|(ty, name)| matches!(ty, 'T' | 'W') && name == symbol);
-        if exported != uses_calls {
-            return Err(format!(
-                "Android provider JNI export {symbol} disagrees with the linked calls"
-            ));
-        }
-    }
+    jni::verify(&decoded_plan, uses_calls, &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {

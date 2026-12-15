@@ -513,8 +513,8 @@ fn emit_for_with_sites(
         AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
     ) && exact_core_plan::clipboard_writer_required(p);
     base_links = base_links.with_clipboard_writer(clipboard_writer);
-    // UIKit is the one native host with a consumer of the wake result (LLP 1172.008.001).
-    let wakelock = host == AdmissionHost::UIKit && exact_core_plan::wakelock_required(p);
+    let wakelock = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
+        && exact_core_plan::wakelock_required(p);
     base_links = base_links.with_wakelock(wakelock);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;

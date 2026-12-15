@@ -341,11 +341,13 @@ impl Links {
         }
     }
 
-    /// Only UIKit and a hostless test read the wake result; every other host refuses the
-    /// property until it has a consumer (LLP 1172.008.001, Delivery 1).
+    /// A target admits a wake holder only alongside its selected consumer (LLP 1172.008.001).
     fn wake_lookup(self, host: AdmissionHost, key: &str) -> Option<Lower> {
         (support::WAKE_ROWS
-            && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable)
+            && matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AndroidCanvas | AdmissionHost::Portable
+            )
             && self.property_mask & WAKELOCK != 0
             && key == support::WAKELOCK_KEY)
             .then_some(support::WAKELOCK_COLUMN)

@@ -17,46 +17,6 @@ pub(crate) type CoreEngine = exact_core_engine::CoreEngine<
 #[cfg(not(exact_core_product))]
 pub(crate) type CoreEngine = exact_core_engine::CoreEngine;
 
-/// Non-product `android/hybrid` builds without `--cfg exact_canvas_images` compile out
-/// `ImageSource`/`ImageStyle` wire projection (`src/lib.rs`), so fail closed (P13) when a
-/// plan contains `node.Image` even though `exact_core_link::DYNAMIC` admits `IMAGES`.
-#[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
-fn refuse_unlinked_images(plan: &exact_plan::Plan) -> Result<(), String> {
-    let image = exact_core_plan::vocab::NodeType::Image as u8;
-    if plan.nodes.iter().any(|n| n.node_type == image) {
-        return Err(
-            "plan uses node.Image, which requires --cfg exact_canvas_images on android/hybrid"
-                .into(),
-        );
-    }
-    Ok(())
-}
-
-/// Non-product `android/hybrid` builds without `--cfg exact_video` compile out video tail
-/// wire projection, so fail closed (P13) when a plan contains `<video>`.
-#[cfg(all(not(exact_core_product), not(exact_video)))]
-fn refuse_unlinked_video(plan: &exact_plan::Plan) -> Result<(), String> {
-    if exact_core_link::plan_uses_video(plan) {
-        return Err(
-            "plan uses node.Video, which requires --cfg exact_video on android/hybrid".into(),
-        );
-    }
-    Ok(())
-}
-
-/// Non-product `android/hybrid` builds without `--cfg exact_dialogs` compile out native dialog
-/// projection, so fail closed (P13) when a plan declares native dialogs or dialog commands.
-#[cfg(all(not(exact_core_product), not(exact_dialogs)))]
-fn refuse_unlinked_dialogs(plan: &exact_plan::Plan) -> Result<(), String> {
-    if exact_core_link::plan_uses_dialogs(plan) {
-        return Err(
-            "plan uses native dialogs, which requires --cfg exact_native --cfg exact_dialogs on android/hybrid"
-                .into(),
-        );
-    }
-    Ok(())
-}
-
 /// Fail closed (`P13`) when a non-product build lacks the dynamic-colour or colour-scope
 /// feature flags required by `plan`.
 #[cfg(not(exact_core_product))]
@@ -77,22 +37,6 @@ pub fn check_colour_boot_admission(
     {
         return Err(
             "plan uses accent-color or color-scheme scopes, which requires --cfg exact_native --cfg exact_scene_admission on android/hybrid"
-                .into(),
-        );
-    }
-    Ok(())
-}
-
-/// Non-product `android/hybrid` builds without `--cfg exact_native --cfg exact_native_views`
-/// compile out `EXNV` native-view projection, so fail closed (P13) when a plan places native
-/// views. Product builds (`exact_core_product`) derive `--cfg exact_native_views` and verify
-/// `assets/app.plan` at build time (`exact-android-tool verify-hybrid`), keeping plain products
-/// at zero startup cost (`P9`).
-#[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
-fn refuse_unlinked_native_views(plan: &exact_plan::Plan) -> Result<(), String> {
-    if exact_core_link::plan_uses_native_views(plan) {
-        return Err(
-            "plan uses node.NativeView, which requires --cfg exact_native --cfg exact_native_views on android/hybrid"
                 .into(),
         );
     }
@@ -120,12 +64,27 @@ fn from_plan(
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
+    // Product links handle admission. The dynamic reader also needs the projections compiled into this host.
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
-    refuse_unlinked_images(plan)?;
+    if exact_core_link::plan_uses_images(plan) {
+        return Err(
+            "plan uses node.Image, which requires --cfg exact_canvas_images on android/hybrid"
+                .into(),
+        );
+    }
     #[cfg(all(not(exact_core_product), not(exact_video)))]
-    refuse_unlinked_video(plan)?;
+    if exact_core_link::plan_uses_video(plan) {
+        return Err(
+            "plan uses node.Video, which requires --cfg exact_video on android/hybrid".into(),
+        );
+    }
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
-    refuse_unlinked_dialogs(plan)?;
+    if exact_core_link::plan_uses_dialogs(plan) {
+        return Err(
+            "plan uses native dialogs, which requires --cfg exact_native --cfg exact_dialogs on android/hybrid"
+                .into(),
+        );
+    }
     #[cfg(all(not(exact_core_product), not(exact_vectors)))]
     if exact_core_link::plan_uses_vectors(plan) {
         return Err("inline SVG requires --cfg exact_vectors on Android".into());
@@ -149,7 +108,12 @@ fn from_plan(
         cfg!(all(exact_native, exact_scene_admission)),
     )?;
     #[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
-    refuse_unlinked_native_views(plan)?;
+    if exact_core_link::plan_uses_native_views(plan) {
+        return Err(
+            "plan uses node.NativeView, which requires --cfg exact_native --cfg exact_native_views on android/hybrid"
+                .into(),
+        );
+    }
     #[cfg(not(exact_local_calls))]
     if plan
         .modules
@@ -165,11 +129,11 @@ fn from_plan(
     };
     #[cfg(exact_core_product)]
     let mut engine = CoreEngine::product(plan.clone(), session_id, host, LINKS)?;
-    #[cfg(all(not(exact_core_product), not(feature = "clipboard-writer")))]
-    let mut engine = CoreEngine::new(plan.clone(), session_id, host)?;
-    #[cfg(all(not(exact_core_product), feature = "clipboard-writer"))]
+    #[cfg(not(exact_core_product))]
     let mut engine = {
-        let mut links = exact_core_link::dynamic(host.column).with_clipboard_writer(true);
+        let mut links = exact_core_link::dynamic(host.column)
+            .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+            .with_wakelock(cfg!(exact_wakelock));
         links.property_mask =
             links.property_mask & !exact_core_plan::TABS | exact_core_plan::tabs(plan);
         CoreEngine::selected(plan.clone(), session_id, host, links)?
