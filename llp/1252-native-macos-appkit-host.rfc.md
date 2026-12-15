@@ -1517,6 +1517,13 @@ only after that turn succeeds, keeps one generation per image node and
 discards entries when their nodes leave the scene or change generation.
 An unchanged batch makes no layout turn.
 
+A plan with image handlers links the shared Apple image result coordinator
+(LLP 1172.023.000 §5). Queue the selected outcomes until the host accepts
+the scene. Discard results that arrive after refusal until the next
+apply begins. Match the mounted view, node generation, source kind and exact
+UTF-8 bytes again before posting. A resize that keeps usable pixels is
+neither a new load nor a terminal failure. Retirement drops pending results.
+
 When the same image view and source survive a generation change, send
 the natural size once for the new generation. The view can reuse a
 matching bitmap. A pending decode reports only to the current generation.

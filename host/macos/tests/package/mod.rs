@@ -334,3 +334,39 @@ enum GateLaunch: ExactLaunchPart {
         }
     }
 }
+
+pub(super) fn check_image_results(app: &Path, out: &Path) {
+    let fixture = r#"component App:
+  state fallback = false
+  state photos = 0
+  state symbols = 0
+  state failures = 0
+  state reason = ""
+  action photoLoaded:
+    photos = photos + 1
+  action symbolLoaded:
+    symbols = symbols + 1
+  action failed(message: string):
+    failures = failures + 1
+    reason = message
+    fallback = true
+  view:
+    column:
+      image (fallback ? "assets/sample.png" : "assets/missing.png") width=80 height=40 load=photoLoaded error=failed
+      image "symbol:sf/star.fill" width=40 height=40 load=symbolLoaded
+      text `${reason} ${failures}, photo ${photos}, symbol ${symbols}`
+"#;
+    fs::write(app.join("app.contract"), fixture).unwrap();
+    let product = build_app(app, &release_in(out.join("image-results-build"))).unwrap();
+    let report = out.join("image-results.json");
+    let mut cmd = Command::new(&product.executable);
+    cmd.args(["--exact-background", "--exact-probe"])
+        .arg(&report)
+        .arg("--exact-snapshot-png")
+        .arg(out.join("image-results.png"))
+        .arg("--exact-exit-after-probe");
+    assert!(run_probe_command(&product.executable, &mut cmd).success());
+    let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let texts = probe_texts(&probe);
+    assert!(texts.contains(&"error 1, photo 1, symbol 1"), "{texts:?}");
+}

@@ -33,6 +33,7 @@ pub struct SelectedPlan {
     pub keep_running: bool,
     pub accessory: bool,
     pub image_edges: bool,
+    pub image_events: exact_apple_tool::build::ImageEvents,
     pub symbol_paint: bool,
     pub field: bool,
     pub recipient_fields: bool,
@@ -428,7 +429,9 @@ pub(crate) fn select_with_modules(
             .iter()
             .any(|node| exact_core_plan::suppress_focus_ring::<{ u32::MAX }>(plan, &node));
     let growing_textarea = selection::growing_textarea(plan);
+    let image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
     let native_hints = native_views
+        || image_events.any()
         || growing_textarea
         || focus_ring_override
         || markdown_editor
@@ -641,6 +644,7 @@ pub(crate) fn select_with_modules(
             b.kind == exact_plan::BindingKind::Style
                 && b.id == exact_schema::StyleId::SymbolRendering as u16
         }),
+        image_events,
         image_edges: plan_uses_prop(plan, PropId::SafeAreaExtend),
         field,
         recipient_fields: text_input_has(PropId::Multiple),
@@ -786,6 +790,10 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         keep_running: true,
         accessory: true,
         image_edges: true,
+        image_events: exact_apple_tool::build::ImageEvents {
+            load: true,
+            error: true,
+        },
         symbol_paint: true,
         field: true,
         recipient_fields: true,

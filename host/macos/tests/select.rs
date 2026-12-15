@@ -329,3 +329,43 @@ fn mac_inline_runs_link_only_for_text_containers() {
         }
     }
 }
+
+#[test]
+fn image_results_link_only_the_events_the_image_reads() {
+    let config =
+        MacosAppConfig::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select")).unwrap();
+    for handlers in [
+        "",
+        "load=loaded",
+        "error=failed",
+        "load=loaded error=failed",
+    ] {
+        let source = format!(
+            r#"component App:
+  state status = ""
+  action loaded:
+    status = "loaded"
+  action failed(message: string):
+    status = message
+  view:
+    column:
+      image "assets/sample.png" {handlers}
+      text status
+"#
+        );
+        let plan = contract::compile(source.trim_end()).unwrap();
+        for release in [true, false] {
+            let selected = select_for_plan(&plan, &config, release);
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("class ImageLoadHost"), !handlers.is_empty());
+            assert_eq!(swift.contains("event: .load)"), handlers.contains("load="));
+            assert_eq!(
+                swift.contains("event: .imageerror)"),
+                handlers.contains("error=")
+            );
+            if !handlers.is_empty() {
+                assert!(selected.native_hints && selected.captured.unwrap().shown);
+            }
+        }
+    }
+}

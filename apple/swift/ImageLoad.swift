@@ -1,21 +1,37 @@
+import Foundation
 import ObjectiveC
-import UIKit
 
-private final class ImageLoadAssocKey {
-  static let token = ImageLoadAssocKey()
-}
+#if !os(macOS)
+  import UIKit
+
+  extension SessionView {
+    fileprivate var imageResultsReady: Bool { acknowledgement == nil }
+
+    fileprivate func postImageResult(_ applied: Snapshot, _ id: UInt32, _ event: SceneNativeEvent)
+      -> Bool
+    {
+      guard let target = applied.nativeTarget(id) else { return false }
+      return nativeInput(target, event)
+    }
+  }
+#endif
 
 private struct ImageLoadIdentity: Equatable {
   let generation: UInt32
   let kind: UInt32
   let source: String
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.generation == rhs.generation && lhs.kind == rhs.kind
+      && lhs.source.utf8.elementsEqual(rhs.source.utf8)
+  }
 }
 
 private struct PendingImageLoad {
   let identity: ImageLoadIdentity
   let event: SceneNativeEvent
   let requiresView: Bool
-  weak var view: UIView?
+  weak var view: AnyObject?
 }
 
 /// Session-scoped coordinator for native image results (`P9`, `P12`).
@@ -25,46 +41,35 @@ final class ImageLoadHost {
   private var delivered: [UInt32: ImageLoadIdentity] = [:]
   private var pending: [UInt32: PendingImageLoad] = [:]
   private var flushPosted = false
+  private enum Phase { case applying, accepted, refused }
+  private var phase = Phase.accepted
 
-  private static func assocKey() -> UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(ImageLoadAssocKey.token).toOpaque())
-  }
+  private static let token = NSObject()
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
   private static func attached(to view: SessionView) -> ImageLoadHost? {
-    objc_getAssociatedObject(view, assocKey()) as? ImageLoadHost
+    objc_getAssociatedObject(view, key) as? ImageLoadHost
   }
 
   private static func ensure(on view: SessionView) -> ImageLoadHost {
     if let existing = attached(to: view) { return existing }
     let created = ImageLoadHost()
-    objc_setAssociatedObject(view, assocKey(), created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(view, key, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return created
   }
 
   static func detach(from view: SessionView) {
-    if let existing = attached(to: view) {
-      existing.delivered.removeAll()
-      existing.pending.removeAll()
-      existing.flushPosted = false
-    }
-    objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    attached(to: view)?.pending.removeAll()
+    objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   static func syncSource(
-    _ view: SessionView,
-    id: UInt32,
-    generation: UInt32,
-    kind: UInt32,
-    source: String
+    _ view: SessionView, id: UInt32, generation: UInt32, kind: UInt32, source: String
   ) {
     guard let host = attached(to: view) else { return }
     let identity = ImageLoadIdentity(generation: generation, kind: kind, source: source)
-    if let previous = host.delivered[id], previous != identity {
-      host.delivered.removeValue(forKey: id)
-    }
-    if let queued = host.pending[id], queued.identity != identity {
-      host.pending.removeValue(forKey: id)
-    }
+    if host.delivered[id] != identity { host.delivered[id] = nil }
+    if host.pending[id]?.identity != identity { host.pending[id] = nil }
   }
 
   static func reset(_ view: SessionView, id: UInt32) {
@@ -79,34 +84,35 @@ final class ImageLoadHost {
     generation: UInt32,
     kind: UInt32,
     source: String,
-    view: UIView?,
+    view: AnyObject?,
     event: SceneNativeEvent
   ) {
     guard !source.isEmpty else { return }
     let host = ensure(on: sessionView)
     let identity = ImageLoadIdentity(generation: generation, kind: kind, source: source)
-    if host.delivered[id] == identity || host.pending[id]?.identity == identity {
-      return
-    }
+    guard host.phase != .refused, host.delivered[id] != identity,
+      host.pending[id]?.identity != identity
+    else { return }
     host.pending[id] = PendingImageLoad(
       identity: identity, event: event, requiresView: view != nil, view: view)
-    if host.flushPosted { return }
-    host.flushPosted = true
-    DispatchQueue.main.async { [weak host, weak sessionView] in
-      host?.flush(sessionView)
-    }
+    host.schedule(sessionView)
+  }
+
+  private func schedule(_ view: SessionView) {
+    guard !flushPosted, phase == .accepted, !pending.isEmpty else { return }
+    flushPosted = true
+    DispatchQueue.main.async { [weak self, weak view] in self?.flush(view) }
   }
 
   static func resume(_ sessionView: SessionView) {
-    guard let host = attached(to: sessionView), !host.pending.isEmpty, !host.flushPosted else {
-      return
-    }
+    guard let host = attached(to: sessionView), !host.flushPosted else { return }
     host.flush(sessionView)
   }
 
   private func flush(_ sessionView: SessionView?) {
     flushPosted = false
-    guard let sessionView, sessionView.session != nil, sessionView.acknowledgement == nil,
+    guard let sessionView, sessionView.session != nil, phase == .accepted,
+      sessionView.imageResultsReady,
       let applied = sessionView.snapshot
     else { return }
     if delivered.count > sessionView.views.count + 64 {
@@ -117,30 +123,22 @@ final class ImageLoadHost {
     for id in pending.keys.sorted() {
       guard let entry = pending.removeValue(forKey: id) else { continue }
       if entry.requiresView {
-        guard let expectedView = entry.view, sessionView.views[id] === expectedView else {
-          continue
-        }
+        guard let view = entry.view, sessionView.views[id] === view else { continue }
       }
-      guard let mounted = applied.node(id), mounted.generation == entry.identity.generation else {
-        continue
-      }
-      guard sessionView.currentImageSource(applied, id) == entry.identity.source else {
-        continue
-      }
-      guard let current: ExactSceneImageSource = applied.row(id, .imagesource),
-        current.kind == entry.identity.kind
+      guard let node = applied.node(id),
+        let row: ExactSceneImageSource = applied.row(id, .imagesource)
       else { continue }
-      guard let target = applied.nativeTarget(id) else { continue }
-      if sessionView.nativeInput(target, entry.event) {
-        delivered[id] = entry.identity
-        if !pending.isEmpty {
-          flushPosted = true
-          DispatchQueue.main.async { [weak self, weak sessionView] in
-            self?.flush(sessionView)
-          }
-        }
+      let current = ImageLoadIdentity(
+        generation: node.generation, kind: row.kind,
+        source: sessionView.currentImageSource(applied, id))
+      guard current == entry.identity else { continue }
+      // The action can synchronously apply a new source, retiring this identity.
+      delivered[id] = entry.identity
+      if sessionView.postImageResult(applied, id, entry.event) {
+        schedule(sessionView)
         return
       }
+      if delivered[id] == entry.identity { delivered.removeValue(forKey: id) }
     }
   }
 }

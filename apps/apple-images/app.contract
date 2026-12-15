@@ -8,6 +8,12 @@ component App:
   state replaced = false
   state visible = true
   state cached = false
+  state ready = false
+  state failure = ""
+  action loaded:
+    ready = true
+  action failed(reason: string):
+    failure = reason
   resource rows = photos() as shape Photo[] else empty()
   action repoint:
     replaced = true
@@ -39,5 +45,9 @@ component App:
         color="red"
         aria-label="Favourite"
         testId="symbol"
-      image "assets/sample.png" width=80 height=40 aria-label="Bundled" testId="asset"
-      image "http://127.0.0.1:1/fail" width=80 height=80 aria-label="Failed" testId="failed"
+      image "assets/sample.png" width=80 height=40 aria-label="Bundled" testId="asset" load=loaded
+      image "http://127.0.0.1:1/fail" width=80 height=80 aria-label="Failed" testId="failed" error=failed
+      if ready:
+        text "Bundled image loaded"
+      if failure != "":
+        text `Remote image: ${failure}`

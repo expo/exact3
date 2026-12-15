@@ -511,6 +511,17 @@ struct ImageLoadMain {
     pump()
     check(!host.eventLog.contains { $0.0 == 16 }, "failure reached a replacement view")
 
+    // Canonical equivalents can address distinct sources. Both misses must reach the handler.
+    host.views[17] = SceneImageView()
+    snap.nodes[17] = ExactSceneNode(node: 17, generation: 1)
+    for name in ["missing.café", "missing.cafe\u{301}"] {
+      snap.setSource(17, kind: 2, source: name)
+      host.imageFace(17)
+      pump()
+    }
+    check(host.eventLog.filter { $0.0 == 17 && $0.3 == .imageerror }.count == 2,
+      "byte-distinct sources shared an image request")
+
     // 6. Detach on session close clears pending loads.
     let v6 = SceneImageView()
     host.views[6] = v6
@@ -856,8 +867,8 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
 
     // W1 seed 2: dropping the stale source fence in ImageLoad.swift must fail.
     let seeded_stale = image_load_src.replacen(
-        "guard sessionView.currentImageSource(applied, id) == entry.identity.source else {",
-        "guard true else {",
+        "sessionView.currentImageSource(applied, id)",
+        "entry.identity.source",
         1,
     );
     assert_ne!(
@@ -872,8 +883,8 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
     );
 
     let swapped = image_load_src.replace(
-        "sessionView.nativeInput(target, entry.event)",
-        "sessionView.nativeInput(target, .load)",
+        "sessionView.postImageResult(applied, id, entry.event)",
+        "sessionView.postImageResult(applied, id, .load)",
     );
     assert_ne!(swapped, image_load_src);
     let bin_swapped = compile(

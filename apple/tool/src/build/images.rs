@@ -40,13 +40,13 @@ pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
 /// Select the callbacks separately. An app that handles only failures
 /// should not queue a native event for every decoded image.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ImageEvents {
-    load: bool,
-    error: bool,
+pub struct ImageEvents {
+    pub load: bool,
+    pub error: bool,
 }
 
 impl ImageEvents {
-    pub(super) fn select(plan: &exact_plan::Plan, images: bool, all: bool) -> Self {
+    pub fn select(plan: &exact_plan::Plan, images: bool, all: bool) -> Self {
         let mut hooks = Self::default();
         if !images {
             return hooks;
@@ -73,7 +73,7 @@ impl ImageEvents {
         hooks
     }
 
-    pub(super) fn any(self) -> bool {
+    pub fn any(self) -> bool {
         self.load || self.error
     }
 

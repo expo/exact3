@@ -75,7 +75,7 @@ pub use core_product::{
 pub mod dev_host;
 pub(crate) mod images;
 pub mod module_pack;
-pub use images::plan_uses_image_load;
+pub use images::{plan_uses_image_load, ImageEvents};
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range};
 mod list_placement;

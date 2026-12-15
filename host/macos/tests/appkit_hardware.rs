@@ -663,6 +663,7 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
         img_views, 3,
         "expected 3 SceneImageView instances (SF Symbol + contain asset + cover asset), got {img_views}"
     );
+    package::check_image_results(&img_dir, &out_root);
     let img_texts = probe_texts(&img_probe);
     assert!(img_texts.contains(&"Tinted"), "{img_texts:?}");
 

@@ -875,6 +875,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
         source, pixels: target.pixels, fit: target.fit, scale: displayScale, done: finish)
     } else {
       loadingRaster = false
+      if currentImage == nil { onNatural?(nil) }
     }
   }
 
@@ -940,7 +941,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     guard
       let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
         .withSymbolConfiguration(cfg)
-    else { return }
+    else {
+      if currentImage == nil { onNatural?(nil) }
+      return
+    }
     let targetSize = refSize.width > 1 && refSize.height > 1 ? refSize : img.size
     // Untinted template SF Symbols default to adaptive light/dark foreground ink instead of
     // hard black so they remain legible in dark mode (`Wave 3b Bug #6`).

@@ -160,6 +160,7 @@ final class SessionView: NSView {
       closeMacVideos(self)
       closeMacReaders(self)
       closeMacNativeViews(self)
+      MacImageResults.detach(from: self)
       closeMacWorldViews(self)
       exact_session_free(s)
       session = nil
@@ -445,8 +446,10 @@ final class SessionView: NSView {
           if pending && !retired { needsLayout = true }
         }
       }
+      MacImageResults.begin(self)
       try apply(revision)
       let accepted = acknowledgeAppRevision(self, session, &ack)
+      MacImageResults.finish(self, accepted)
       completeModuleCommands(self, accepted)
       settleMacAccessory(self)
       viewport.applied(self, session, revision)
@@ -475,6 +478,7 @@ final class SessionView: NSView {
         }
       }
     } catch {
+      MacImageResults.finish(self, false)
       completeModuleCommands(self, false)
       // Other factories in this revision may already have queued events.
       for view in views.values { retireMacNativeView(view) }

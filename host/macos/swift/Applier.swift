@@ -377,6 +377,7 @@ extension SessionView {
   }
 
   private func retireView(_ id: UInt32) {
+    MacImageResults.reset(self, id: id)
     guard let view = views.removeValue(forKey: id) else { return }
     retireMacNativeView(view)
     retireMacVideo(view)

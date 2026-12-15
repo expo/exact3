@@ -198,7 +198,8 @@ final class SceneImageView: UIImageView {
       let nextTint = kind == 2 || displayedImage?.renderingMode == .alwaysTemplate ? tint : nil
       if tintColor != nextTint { tintColor = nextTint }
     #endif
-    let (changed, wasRenewed) = (self.source != source || self.kind != kind, renewed)
+    let changed = self.kind != kind || !self.source.utf8.elementsEqual(source.utf8)
+    let wasRenewed = renewed
     renewed = false
     if changed {
       let previous = displayedImage

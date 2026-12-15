@@ -573,7 +573,7 @@ component App:
 }
 
 #[test]
-fn only_uikit_images_admit_the_error_handler() {
+fn apple_hosts_admit_error_only_on_images() {
     let source = r#"component App:
   state result = ""
   action failed(message: string):
@@ -585,27 +585,23 @@ fn only_uikit_images_admit_the_error_handler() {
 "#;
     let image = contract::compile(source).unwrap();
     let inspect = |host, plan: &Plan| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap();
-    let accepted = inspect(AdmissionHost::UIKit, &image);
-    assert_eq!(accepted.used.get("handlers.event.error"), Some(&1));
-    assert!(!accepted.missing.contains_key("handlers.event.error"));
-    assert!(!accepted.missing.contains_key("handlers.error-target"));
-    for host in [
-        AdmissionHost::Portable,
-        AdmissionHost::AppKit,
-        AdmissionHost::AndroidCanvas,
-    ] {
+    let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let accepted = inspect(host, &image);
+        assert_eq!(accepted.used.get("handlers.event.error"), Some(&1));
+        assert!(!accepted.missing.contains_key("handlers.event.error"));
+        assert!(!accepted.missing.contains_key("handlers.error-target"));
+        assert_eq!(
+            inspect(host, &iframe).missing.get("handlers.error-target"),
+            Some(&1)
+        );
+    }
+    for host in [AdmissionHost::Portable, AdmissionHost::AndroidCanvas] {
         assert_eq!(
             inspect(host, &image).missing.get("handlers.event.error"),
             Some(&1)
         );
     }
-    let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
-    assert_eq!(
-        inspect(AdmissionHost::UIKit, &iframe)
-            .missing
-            .get("handlers.error-target"),
-        Some(&1)
-    );
 }
 
 #[test]
