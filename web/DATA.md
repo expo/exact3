@@ -4,9 +4,22 @@
 
 Author app logic on the `Contract -> .ts -> Rust` ladder:
 
-- **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header "Authorization" "Bearer {secret:name}"`) in Contract and call them from `resource` and `mutation` (`send`).
+- **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header`) in Contract and call them from `resource` and `mutation` (`send`).
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named pure function per declared Contract source. Share helpers with named relative imports such as `import { label } from "./effects/label"`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
+
+### Calling an API after web sign-in
+
+For a page at `https://app.example.org` whose API requires a bearer token, expose the API through a backend on `https://app.example.org`. Configure `auth.web.kind` as `cookie-session` and set its `session`, `signIn` and `signOut` paths. The backend holds the token and sets an `HttpOnly`, `Secure`, `SameSite=Lax` session cookie. The browser sends that cookie to the page’s own origin. The backend checks the session and adds the bearer header when it calls the upstream API.
+
+```contract
+type Profile = { name: string }
+
+source me() -> Profile:
+  url "https://app.example.org/api/me"
+```
+
+Call `me()` from a resource gated on `account.state == "signed-in"`. Send writes to the same backend using a declared source and mutation. A `{secret:…}` source header is refused by the web publisher. The current cookie-session publisher supports an interactive page without Contract routes. See the [account manifest](tests/auth-cookie/app.json) and [working Contract reads and writes](tests/auth-cookie/app.contract).
 
 ### Porting an Exact 2 data module
 

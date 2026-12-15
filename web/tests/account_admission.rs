@@ -282,7 +282,9 @@ fn web_refuses_a_secret_header_in_a_cookie_session_app() {
         assert!(
             findings
                 .iter()
-                .any(|d| d.message.contains("source secret header")),
+                .any(|d| d.message.contains("source secret header")
+                    && d.message.contains("auth.web")
+                    && d.message.contains("same-origin")),
             "{findings:?}"
         );
     }
