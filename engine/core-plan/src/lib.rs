@@ -82,7 +82,7 @@ pub use vocab::Column as StyleColumn;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ListPlacement {
     pub count: usize,
-    /// Cumulative displacement of the reading row across keyed edits.
+    /// Cumulative displacement of the reading row across keyed edits and measurements.
     pub shift: f64,
     /// Exclusive distance from the native end that follows growth. Zero disables following.
     pub end_slack: f64,

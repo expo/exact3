@@ -191,6 +191,9 @@ fn exercise_scroll_actions(worker: bool) {
         r#"component App
   state count = 80
   state older = 0
+  state extra = 0
+  action resizeRows
+    extra = 18 - extra
   state inset = 0
   state landing = "-"
   state starts = 0
@@ -241,13 +244,14 @@ fn exercise_scroll_actions(worker: bool) {
       text `${starts}:${count}:${moves}:${position}` testId="status"
       list id="inbox" virtualized=true listStyle="none" width=320 height=200 flex-shrink=0 box-sizing="border-box" padding-top=inset padding-bottom=(inset == 0 ? 0 : 72 - inset) scroll-padding-top=12 scroll-padding-bottom=28 estimated-item-height=40 testId="rows" reach-margin="40px" reachstart=started reachend=more(10) scroll=moved("row")
         for i in range(count + older) key=`r${i - older}`
-          row width="100%" height=40
+          row width="100%" height=(i - older == 49 || i - older == 52 ? 40 + extra : 40)
             text `Row ${i - older}` testId=`item-${i - older}`
       text `${selected}` testId="selection"
       button "Earlier messages" press=prepend testId="prepend"
       text `${older}` testId="older"
       row
         text landing testId="landing"
+        button "Resize rows" press=resizeRows testId="resize-rows"
         button "Adjust padding" press=pad testId="pad"
         text `${inset}` testId="inset"
         text position testId="reading"

@@ -90,6 +90,7 @@ struct RowHeight {
 #[derive(Debug, Clone)]
 pub struct Anchor {
     row: Option<usize>,
+    prefix: f64,
     within: f64,
     follows_end: bool,
     /// How far past the end the port was (a rubber band under a finger or a
@@ -917,9 +918,11 @@ impl SizeIndex {
         } else {
             self.tree.find(offset, false)
         };
+        let prefix = row.map_or(0., |i| self.tree.prefix(i));
         Ok(Anchor {
             row,
-            within: row.map_or(0.0, |i| (offset - self.tree.prefix(i)).max(0.0)),
+            prefix,
+            within: (offset - prefix).max(0.),
             follows_end,
             beyond: (raw - max).max(0.0),
             raw,
@@ -936,34 +939,38 @@ impl SizeIndex {
             return;
         };
         if let Some(next) = survivor(old).filter(|&next| next != old) {
-            anchor.within += self.tree.prefix(old) - self.tree.prefix(next);
+            let prefix = self.tree.prefix(next);
+            anchor.within += anchor.prefix - prefix;
+            anchor.prefix = prefix;
             anchor.row = Some(next);
         }
     }
 
-    /// Resolve the old row only when the port needs its position.
+    /// Return the restored offset and the movement of its surviving row.
+    /// Clamping the port and following the end do not move a reading row.
     pub fn restore_anchor(
         &self,
         anchor: &Anchor,
         viewport: f64,
         resolve: impl FnOnce(usize) -> Option<usize>,
-    ) -> Result<f64, IndexError> {
+    ) -> Result<(f64, f64), IndexError> {
         valid_geometry(viewport)?;
         let max = self.max_offset(viewport);
         if anchor.follows_end {
-            return Ok(max + anchor.beyond);
+            return Ok((max + anchor.beyond, 0.));
         }
         let Some(old) = anchor.row else {
             if anchor.beyond > 0.0 {
-                return Ok(anchor.raw);
+                return Ok((anchor.raw, 0.));
             }
-            return self.clamp_offset(anchor.raw, viewport);
+            return Ok((self.clamp_offset(anchor.raw, viewport)?, 0.));
         };
         let Some(row) = resolve(old) else {
-            return self.clamp_offset(anchor.raw, viewport);
+            return Ok((self.clamp_offset(anchor.raw, viewport)?, 0.));
         };
-        let offset = self.tree.prefix(row) + anchor.within;
-        Ok(offset.max(-self.leading).min(max) + anchor.beyond)
+        let prefix = self.tree.prefix(row);
+        let offset = (prefix + anchor.within).max(-self.leading).min(max) + anchor.beyond;
+        Ok((offset, prefix - anchor.prefix))
     }
 
     fn band(&self, start: f64, end: f64) -> Range<usize> {

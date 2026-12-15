@@ -609,11 +609,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            next.offset = if !SizeIndex::follows_end(&anchor) && offset <= previous_leading {
-                (offset.max(0.0) - leading).min(index.max_offset(height))
+            if !SizeIndex::follows_end(&anchor) && offset <= previous_leading {
+                next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
             } else {
-                index.restore_anchor(&anchor, height, Some)?
-            };
+                next.apply_anchor(index.restore_anchor(&anchor, height, Some)?);
+            }
             if report {
                 next.observed_offset = (next.offset + leading).max(0.);
             }

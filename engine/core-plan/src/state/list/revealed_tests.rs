@@ -63,6 +63,40 @@ fn replacing_every_list_key_clamps_the_previous_reading_offset() {
 }
 
 #[test]
+fn late_row_heights_preserve_the_reading_row_in_the_native_placement() {
+    let mut s = boot(
+        r#"component App
+  state extra = 0
+  action resize(n: number)
+    extra = n
+  view
+    list listStyle="none" virtualized=true estimated-item-height=20 height=100 width=120 testId="list"
+      for i in range(80) key=i
+        view height=(i == 19 || i == 22 ? 20 + extra : 20)
+"#,
+    );
+    let id = s.target("list").unwrap();
+    settle(&mut s, id, 405.);
+    let initial = s.list_placement(id).unwrap().shift;
+    for extra in [18., 7., 0.] {
+        s.action(exact_plan::ActionsId(0), &[Value::Number(extra)])
+            .unwrap();
+        drain(&mut s);
+        let at = s.window_position(id).unwrap().0;
+        settle(&mut s, id, at);
+        let (offset, maximum) = s.window_position(id).unwrap();
+        assert_eq!((offset, maximum), (405. + extra, 1500. + 2. * extra));
+        assert_eq!(
+            s.first_visible_row(id, offset, 100.),
+            Some((Value::some(Value::str("20")), 5.))
+        );
+        assert_eq!(s.list_placement(id).unwrap().shift - initial, extra);
+        settle(&mut s, id, 405. + extra);
+        assert_eq!(s.list_placement(id).unwrap().shift - initial, extra);
+    }
+}
+
+#[test]
 fn removing_reading_rows_keeps_the_surviving_row_at_its_screen_position() {
     let mut s = boot(
         r#"component App
