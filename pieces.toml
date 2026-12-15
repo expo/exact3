@@ -437,7 +437,7 @@ grow = [
   [27, "Detect Windows preview file replacements that preserve size and write time (LLP 1199 D4)."],
   [1, "Admit wakelock in the UIKit check, which links the wake reader (LLP 1172.008.001 D2)."],
   [1, "Explain UIKit button size and style refusals (LLP 1258.004)."],
-  [58, "Attach the selected command receipt and redacted reproducer to a diary entry (LLP 1266)."],
+  [57, "Attach the selected command receipt and redacted reproducer to a diary entry (LLP 1266)."],
 ]
 
 [[piece]]

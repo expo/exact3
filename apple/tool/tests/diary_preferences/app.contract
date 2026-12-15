@@ -7,7 +7,7 @@ component App:
   action change(next: string):
     ink = next
   view:
-    main accent-color=ink:
+    main accent-color=(ink == "#146428" ? "#146428" : "#243855"):
       input aria-label="Filter" type="text" value=ink input=change
       text "Status"
       text `Route ${top(nav).name}`

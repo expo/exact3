@@ -289,11 +289,7 @@ fn act_note(cwd: &Path, request: &Request) -> Outcome {
     let mut secret_matches = sr.secret_matches;
     let mut high_entropy_hits = sr.high_entropy_hits;
     let mut detail = NoteDetail::default();
-    let receipt_ref = request.string("for");
     if let Some(id) = request.string("receipt") {
-        if receipt_ref.is_some_and(|other| other != id) {
-            return malformed("--for and --receipt must refer to the same command");
-        }
         let command = session::command_receipts(cwd, &meta.session_id)
             .into_iter()
             .find(|command| command.id == id);
@@ -343,7 +339,10 @@ fn act_note(cwd: &Path, request: &Request) -> Outcome {
         status: None,
         error_code: request.string("code").map(str::to_owned),
         seam: request.string("seam").map(str::to_owned),
-        receipt_ref: request.string("receipt").or(receipt_ref).map(str::to_owned),
+        receipt_ref: request
+            .string("for")
+            .or(request.string("receipt"))
+            .map(str::to_owned),
         cost_min: request
             .integer("cost-min")
             .and_then(|v| u32::try_from(v).ok()),

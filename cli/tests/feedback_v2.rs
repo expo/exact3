@@ -947,12 +947,15 @@ fn note_carries_the_selected_command_revision_and_redacted_repro() {
         .exit_code,
         0
     );
+    let mut linked = args.to_vec();
+    linked.extend(["--for", "audit-fixture"]);
+    assert_eq!(run_args(dir, &linked).exit_code, 0);
     let preview = run_args(dir, &["feedback", "preview"]);
     let data = &preview.result["data"];
     let revision = option_env!("EXACT_SOURCE_REVISION");
     assert_eq!(data["commit"].as_str(), revision);
     assert_eq!(data["components"][0]["commit"].as_str(), revision);
-    assert_eq!(data["items"].as_array().unwrap().len(), 2);
+    assert_eq!(data["items"].as_array().unwrap().len(), 3);
     let note = &data["items"][0];
     assert_eq!(note["receiptRef"], id);
     let detail = &note["detail"];
@@ -966,5 +969,7 @@ fn note_carries_the_selected_command_revision_and_redacted_repro() {
     assert_eq!(detail["exactRevision"].as_str(), revision);
     assert_eq!(detail["reproUrl"], "https://example.org/fixture");
     assert!(data["items"][1]["detail"].is_null());
+    assert_eq!(data["items"][2]["receiptRef"], "audit-fixture");
+    assert_eq!(data["items"][2]["detail"]["command"]["id"], id);
     assert!(data["commands"].is_null());
 }
