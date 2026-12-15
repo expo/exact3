@@ -34,8 +34,21 @@ class ExactActivity : Activity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
+    private val results = OwnerResults { presentations.post(it) }
+    private var framePending = false
+    private val presentInput = Runnable {
+        framePending = false
+        if (!activityDestroyed) results.beforeDraw()
+    }
+
+    private fun checkInputFrame() {
+        if (framePending || activityDestroyed || !::canvasView.isInitialized) return
+        framePending = true
+        canvasView.postOnAnimation(presentInput)
+    }
+
     internal fun postOwnerResult(action: Runnable) {
-        presentations.post(action)
+        results.post(action)
     }
 
     private enum class DrainOutcome {
@@ -477,6 +490,7 @@ class ExactActivity : Activity() {
             isSurfaceActive = isSurfaceActive,
             fonts = fonts,
             onDispatchText = { nodeId, rev, gen, value, secure, onSettled ->
+                checkInputFrame()
                 owner.post {
                     val h = sessionHandle
                     var accepted = false
@@ -565,6 +579,7 @@ class ExactActivity : Activity() {
         )
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
+        checkInputFrame()
         owner.execute {
             val h = sessionHandle; if (h == 0L) return@execute
             externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())
@@ -1318,6 +1333,7 @@ class ExactActivity : Activity() {
             (application as? ExactAppHost)?.unregisterActivity(windowSessionId)
         }
         activityDestroyed = true
+        if (framePending) canvasView.removeCallbacks(presentInput)
         if (::keptStore.isInitialized) keptStore.shutdown()
         if (::canvasView.isInitialized) {
             canvasView.cancelPredictiveBackImmediate(clearGestureFence = true)

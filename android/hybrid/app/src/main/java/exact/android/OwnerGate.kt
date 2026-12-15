@@ -91,3 +91,39 @@ internal class OwnerGate(threadName: String) : Executor {
         }
     }
 }
+
+/** The handler always delivers. A pending frame may take the same results first. */
+internal class OwnerResults(private val wake: (Runnable) -> Unit) {
+    @Volatile private var ready: Batch? = null
+
+    private inner class Batch(val first: Runnable) : Runnable {
+        var rest: ArrayList<Runnable>? = null
+
+        override fun run() {
+            synchronized(this@OwnerResults) {
+                if (ready !== this) return
+                ready = null
+            }
+            // Code run here may post another result. It gets a separate wake.
+            first.run()
+            rest?.forEach { it.run() }
+        }
+    }
+
+    fun post(action: Runnable) {
+        val batch = synchronized(this) {
+            val current = ready
+            if (current != null) {
+                val tail = current.rest ?: ArrayList<Runnable>().also { current.rest = it }
+                tail.add(action)
+                return
+            }
+            Batch(action).also { ready = it }
+        }
+        wake(batch)
+    }
+
+    fun beforeDraw() {
+        ready?.run()
+    }
+}

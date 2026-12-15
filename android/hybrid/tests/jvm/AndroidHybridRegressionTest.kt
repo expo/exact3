@@ -51,6 +51,7 @@ object AndroidHybridRegressionTest {
             println("Owner delivery passed")
             return
         }
+        testOwnerResultsBeforeDraw()
         testNativeButtonCaption()
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
@@ -76,6 +77,36 @@ object AndroidHybridRegressionTest {
         testKeptSnapshotReplacement()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
+    }
+
+    private fun testOwnerResultsBeforeDraw() {
+        val messages = ArrayDeque<Runnable>()
+        val results = OwnerResults { messages.addLast(it) }
+        val seen = mutableListOf<Int>()
+        results.post { seen.add(1) }
+        results.post {
+            seen.add(2)
+            results.post { seen.add(3) }
+        }
+        results.beforeDraw()
+        requireHybridEquals(listOf(1, 2), seen, "take only the ready results")
+        requireHybridEquals(2, messages.size, "one wake for each group")
+        messages.removeFirst().run()
+        requireHybridEquals(listOf(1, 2), seen, "an old wake cannot take the next group")
+        messages.removeFirst().run()
+        requireHybridEquals(listOf(1, 2, 3), seen, "deliver without a frame")
+        results.beforeDraw()
+        requireHybridEquals(listOf(1, 2, 3), seen, "a late frame cannot repeat a result")
+        results.post {
+            results.post { seen.add(5) }
+            seen.add(4)
+        }
+        messages.removeFirst().run()
+        requireHybridEquals(listOf(1, 2, 3, 4), seen, "no recursive dispatch")
+        results.beforeDraw()
+        messages.removeFirst().run()
+        requireHybridEquals(listOf(1, 2, 3, 4, 5), seen, "frame and handler complete once")
+        requireHybridTrue(messages.isEmpty()) { "a quiet frame scheduled work" }
     }
 
     // Run with "owner-delivery" on Android. The host SDK supplies only a stub queue.
