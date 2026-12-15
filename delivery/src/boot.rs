@@ -268,6 +268,65 @@ impl Delivery {
         })
     }
 
+    /// Prepare outside this lock. Only an unclaimed activation with the running
+    /// mount as its actual recovery can be adopted (LLP 1265.006.000 D2).
+    pub(crate) fn live_selection(
+        &self,
+        running: ActiveRelease,
+        expected: ActiveRelease,
+        version: u32,
+    ) -> Result<(record::Lock, BootRecord)> {
+        let (lock, boot, binary) = self.lock_boot(Some(version))?;
+        let selected = boot.active.ok_or(Error::StaleRelease)?;
+        let (fallback, schema) = boot
+            .healthy
+            .map_or((ActiveRelease::Embedded, self.embedded), |r| {
+                (ActiveRelease::Staged(r.id), r.schema)
+            });
+        if !matches!(binary, BinarySelection::Current)
+            || boot.selection() != expected
+            || running == expected
+            || fallback != running
+            || boot.stable
+            || boot.pending.is_some()
+            || boot.abnormal != 0
+        {
+            return Err(Error::StaleRelease);
+        }
+        if schema != selected.schema || schema.writes != version {
+            return Err(Error::Schema(
+                "live replacement requires the same on-disk schema",
+            ));
+        }
+        Ok((lock, boot))
+    }
+
+    pub(crate) fn begin_live(
+        &mut self,
+        running: ActiveRelease,
+        expected: ActiveRelease,
+        version: u32,
+        epoch: u64,
+    ) -> Result<(Launch, CrashMarker)> {
+        let (lock, boot) = self.live_selection(running, expected, version)?;
+        if boot.activation != epoch {
+            return Err(Error::StaleRelease);
+        }
+        // Open the marker before committing so a failed open cannot strand
+        // the new launch. This activation has no outstanding boot attempt.
+        let id = BootId(
+            boot.last_boot_id
+                .checked_add(1)
+                .ok_or(Error::BootIdExhausted)?,
+        );
+        let marker = self.open_crash_marker_file(id, None)?;
+        let launch = self.begin_launch_locked(lock, boot, version, PriorTermination::Unknown)?;
+        if launch.boot_id != Some(id) || launch.active != expected {
+            return Err(Error::StaleBoot);
+        }
+        Ok((launch, marker))
+    }
+
     fn launch_lease(&self, activation: u64) -> Result<Option<record::Lock>> {
         let path = self.root.join(format!("launch-{activation}.lock"));
         record::try_lock(record::lock_file(&path)?, false)
@@ -472,7 +531,7 @@ impl Delivery {
         schema_version: u32,
         now_ms: u64,
     ) -> Result<ActiveRelease> {
-        self.report_unhealthy_launch(id, reason, schema_version, now_ms)
+        self.report_unhealthy_launch(id, reason, schema_version, now_ms, false)
             .map(|launch| launch.active)
     }
 
@@ -484,15 +543,17 @@ impl Delivery {
         reason: &str,
         schema_version: u32,
         now_ms: u64,
+        live: bool,
     ) -> Result<Launch> {
         let (_lock, mut boot, _) = self.lock_boot(None)?;
-        let BootStage::PostFirstPixel { first_pixel_ms, .. } =
-            self.owned_attempt(&mut boot, id)?.stage
-        else {
-            return Err(Error::BootStage);
-        };
-        if !inside_window(first_pixel_ms, now_ms) {
-            return Err(Error::BootTime);
+        match self.owned_attempt(&mut boot, id)?.stage {
+            BootStage::PreFirstPixel { armed: true, .. } if live => {}
+            BootStage::PostFirstPixel { first_pixel_ms, .. } => {
+                if !inside_window(first_pixel_ms, now_ms) {
+                    return Err(Error::BootTime);
+                }
+            }
+            _ => return Err(Error::BootStage),
         }
         let quarantine = self
             .demote(&mut boot, reason, schema_version)?

@@ -58,7 +58,7 @@ Verbs:
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
   build            Build Web or Mac, stamp iOS, or export mobile packages.
-  push             Check or stage one mobile update locally.
+  push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
@@ -4676,24 +4676,27 @@ Its result, when it passes:
 ## `push`
 
 ```text
-exact push: Check or stage one mobile update locally.
+exact push: Check, stage or publish local updates.
 
-Usage: exact push [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--stage]
+Usage: exact push [--set <path>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Check before signing. Stage with the comparison digest. Neither mode uploads.
+Check before signing, then stage. Use --set with --check or --publish for a local origin.
 
 Hosts: none; it takes no host.
 Target: none.
 Arguments:
+  --set <path>  optional. Release set JSON.
+  --fleet-sha256 <string>  optional. Require this inventory digest and no exclusions.
   --profile <string>  optional. Policy-only distribution profile.
   --bootstrap <path>  optional. Binary delivery.json.
   --recovery <path>  optional. Prior state, ExactModules.json or signed update.json.
   --candidate <path>  optional. Next evolution, module receipt, manifest or signed update.json.
   --expect <string>  optional. Comparison digest from --check.
-  --out <string>  optional. New local staging directory.
+  --out <string>  optional. Staging directory or local origin.
 Flags:
-  --check  Compare an unsigned manifest before signing.
-  --stage  Verify and stage a signed candidate locally.
+  --check    Compare a pair or signed release set.
+  --publish  Switch a checked local release set.
+  --stage    Verify and stage a signed candidate locally.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -4727,6 +4730,16 @@ Its result, when it passes:
         "published",
         "verdict"
       ]
+    },
+    {
+      "required": [
+        "state",
+        "changed",
+        "excluded",
+        "fleet_sha256",
+        "comparison",
+        "bootstrap_provenance"
+      ]
     }
   ],
   "properties": {
@@ -4741,7 +4754,16 @@ Its result, when it passes:
     "bootstrap_sha256": {
       "type": "string"
     },
+    "changed": {
+      "type": "integer"
+    },
     "comparison": {
+      "type": "string"
+    },
+    "excluded": {
+      "type": "integer"
+    },
+    "fleet_sha256": {
       "type": "string"
     },
     "manifest_bytes": {
@@ -4770,7 +4792,9 @@ Its result, when it passes:
     "state": {
       "enum": [
         "checked",
-        "staged"
+        "staged",
+        "published",
+        "unchanged"
       ]
     },
     "target": {

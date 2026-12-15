@@ -58,7 +58,7 @@ Keep those requirements visible even when the client accepts the file.
 | AppDrop | Unsigned device IPA to a shared, potentially re-signed app | Upload permission, audience and device pairing | Local payload verification and upload command | Recipe |
 | Exact Build | Selected Contract files to an unsigned IPA | Separate service access, SDK and worker time | Approved source archive, SDK version unverified | Blocked |
 | EAS Update | Transport Exact metadata and blobs without changing them | Channel configuration, bandwidth and runtime selection | No qualified transport or rollback chain | Blocked |
-| Exact updates | Staged signed generation to a static directory | Existing publisher and storage | Existing client opens the copied generation | Local |
+| Exact Updates | One static generation or a coordinated local release set | Independent signers and storage | Web and native delivery clients open signed content (LLP 1265.006) | Local |
 | Expo Observe | Release receipt to a correlation record | Local hashing, provider ingest needs separate consent and retention policy | Local record only | Local |
 | EAS Hosting | Static files copied byte for byte | Project, preview deployment and bandwidth | Local file inventory and command | Recipe |
 

@@ -203,6 +203,22 @@ impl Generation {
         }
     }
 
+    pub(crate) fn live_contract(&self) -> Result<Vec<u8>> {
+        let name = "evolution.json";
+        let asset = self
+            .assets
+            .get(name)
+            .ok_or_else(|| Error::MissingAsset(name.into()))?;
+        if asset.bytes > crate::host::METADATA_JSON_LIMIT as u64 {
+            return Err(Error::Schema("live evolution evidence is too large"));
+        }
+        let bytes = self.open_asset(name)?.reader.into_inner();
+        let state: crate::EvolutionManifest = serde_json::from_slice(&bytes)?;
+        crate::check_beta_ota_evolution(&state, &state)
+            .map_err(|_| Error::Schema("invalid live evolution evidence"))?;
+        Ok(bytes)
+    }
+
     /// Returns the immutable bytes that passed verification.
     pub fn open_asset(&self, name: &str) -> Result<Asset> {
         let blob = self

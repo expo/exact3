@@ -12,6 +12,11 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+mod sets;
+#[cfg(unix)]
+pub use sets::{release_set, SetReceipt};
+
 pub struct Comparison {
     pub target: String,
     pub recovery: ReleaseId,
@@ -130,6 +135,50 @@ fn content(
     Ok(files)
 }
 
+fn check_advance(
+    id: ReleaseId,
+    prior: &SignedUpdateMetadata,
+    verified: &exact_trust::VerifiedOutcome,
+    release: ReleaseId,
+    metadata: &SignedUpdateMetadata,
+    now: u64,
+) -> Result<()> {
+    if release.sequence <= id.sequence {
+        return Err(Error::Schema("candidate must follow the recovery sequence"));
+    }
+    if !metadata.root_chain.starts_with(&prior.root_chain) {
+        return Err(Error::Envelope(
+            "candidate root history differs from recovery".into(),
+        ));
+    }
+    let mut next = metadata.clone();
+    next.root_chain.drain(..prior.root_chain.len());
+    authenticate(&verified.next_state, &next, now)?;
+    Ok(())
+}
+
+fn check_data(
+    v: u32,
+    old: &BundleManifest,
+    new: &BundleManifest,
+    old_state: &EvolutionManifest,
+    new_state: &EvolutionManifest,
+) -> Result<()> {
+    if !new.schema.reads(v)
+        || !old.schema.reads(v)
+        || !old.schema.reads(new.schema.writes)
+        || !new.schema.reads(old.schema.writes)
+    {
+        return Err(Error::Schema(
+            "candidate and recovery must read each other's writes and the embedded schema",
+        ));
+    }
+    check_beta_ota_evolution(old_state, new_state)
+        .and_then(|_| check_beta_ota_evolution(new_state, old_state))
+        .map_err(|e| Error::Envelope(format!("incompatible persisted state: {e:?}")))?;
+    Ok(())
+}
+
 fn clock() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -184,37 +233,16 @@ pub fn compare(
     let (release, new) = if let Some(metadata) = &signed {
         let current = authenticate(&state, metadata, now)?;
         let (release, manifest) = verify_head(&current, manifest_bytes, &config.envelope)?;
-        if release.sequence <= id.sequence {
-            return Err(Error::Schema("candidate must follow the recovery sequence"));
-        }
-        if !metadata.root_chain.starts_with(&prior.root_chain) {
-            return Err(Error::Envelope(
-                "candidate root history differs from recovery".into(),
-            ));
-        }
-        let mut next = metadata.clone();
-        next.root_chain.drain(..prior.root_chain.len());
-        authenticate(&verified.next_state, &next, now)?;
+        check_advance(id, &prior, &verified, release, metadata, now)?;
         (Some(release), manifest)
     } else {
         let m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
         check_envelope(&m, &config.envelope)?;
         (None, m)
     };
-    if !new.schema.reads(v)
-        || !old.schema.reads(v)
-        || !old.schema.reads(new.schema.writes)
-        || !new.schema.reads(old.schema.writes)
-    {
-        return Err(Error::Schema(
-            "candidate and recovery must read each other's writes and the embedded schema",
-        ));
-    }
     let src = blobs(candidate)?;
     let new_state = evolution(&src, &new)?;
-    check_beta_ota_evolution(&old_state, &new_state)
-        .and_then(|_| check_beta_ota_evolution(&new_state, &old_state))
-        .map_err(|e| Error::Envelope(format!("incompatible persisted state: {e:?}")))?;
+    check_data(v, &old, &new, &old_state, &new_state)?;
 
     let base = sha256_bytes(&raw);
     let digest = sha256_bytes(manifest_bytes);

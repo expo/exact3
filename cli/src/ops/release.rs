@@ -1,6 +1,8 @@
 //! Release distribution, setup, offline symbolication, and exact2 migration CLI handlers
 //! (`LLP 1209.002` D1–D3, `LLP 1209.004` D1–D2, `LLP 1209.008` D1/D4).
 
+#[path = "sets.rs"]
+mod sets;
 #[path = "store.rs"]
 mod store;
 pub use store::publish;
@@ -1251,6 +1253,12 @@ pub fn push(request: &Request) -> Outcome {
                 ["exact", "help", "push"],
             ))])
     };
+    if request.path("set").is_some()
+        || request.flag("publish")
+        || request.string("fleet-sha256").is_some()
+    {
+        return sets::run(request);
+    }
     if request.path("bootstrap").is_none()
         && !request.flag("stage")
         && request.string("expect").is_none()

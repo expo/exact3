@@ -142,6 +142,7 @@ pub struct HostSession {
     schema_version: u32,
     first_pixel_ms: Option<u64>,
     healthy: bool,
+    live_attempt: Option<BootId>,
 }
 
 fn require_clock(now_secs: Option<u64>) -> Result<u64> {
@@ -182,6 +183,7 @@ impl HostSession {
             schema_version: config.schema_version,
             first_pixel_ms: None,
             healthy: false,
+            live_attempt: None,
         })
     }
 
@@ -332,7 +334,8 @@ impl HostSession {
         Ok(())
     }
 
-    /// Explicitly demotes an unhealthy staged release inside the post-first-pixel stability window
+    /// Demotes a live replacement that cannot draw its first frame, or an
+    /// unhealthy staged release inside the post-first-pixel stability window,
     /// and re-pins the recovered release so subsequent reads reflect it immediately. The launch
     /// takes the boot record's new activation epoch, so a later suspension resumes against it.
     pub fn report_unhealthy(&mut self, reason: &str, now_ms: u64) -> Result<ActiveRelease> {
@@ -342,9 +345,15 @@ impl HostSession {
                 ActiveRelease::Staged(_) => Err(Error::StaleBoot),
             };
         };
-        let next = self
-            .store
-            .report_unhealthy_launch(id, reason, self.schema_version, now_ms)?;
+        let next = self.store.report_unhealthy_launch(
+            id,
+            reason,
+            self.schema_version,
+            now_ms,
+            self.live_attempt == Some(id),
+        )?;
+        self.live_attempt = None;
+        self.first_pixel_ms = None;
         let active = next.active;
         self.launch = next;
         self.marker.set(None);
@@ -453,6 +462,46 @@ impl HostSession {
         reader: impl Read,
     ) -> Result<()> {
         self.store.stage_blob(id, digest, reader)
+    }
+
+    /// At a serialized host boundary, prepare a replacement without side effects.
+    /// Returns the retired value. Refusals preserve the running mount.
+    /// Keep that value through the health window. Bind the new crash slot and
+    /// discard callbacks from previous boot IDs (LLP 1265.006.000 D2–D3).
+    pub fn adopt_live<T>(
+        &mut self,
+        expected: ReleaseId,
+        mounted: &mut T,
+        prepare: impl FnOnce(&Generation, &T) -> Result<T>,
+    ) -> Result<T> {
+        if self.first_pixel_ms.is_none() || !self.healthy {
+            return Err(Error::BootStage);
+        }
+        let running = self.launch.active;
+        let selected = ActiveRelease::Staged(expected);
+        let old = self.generation.as_ref().ok_or(Error::StaleRelease)?;
+        let epoch = self
+            .store
+            .live_selection(running, selected, self.schema_version)?
+            .1
+            .activation;
+        let generation = self.store.open_generation(selected)?;
+        if old.live_contract()? != generation.live_contract()? {
+            return Err(Error::Schema("live replacement changes persistent state"));
+        }
+        let replacement = prepare(&generation, mounted)?;
+        let (launch, marker) =
+            self.store
+                .begin_live(running, selected, self.schema_version, epoch)?;
+        self.marker.set(None);
+        self.marker = CrashMarkerSlot::default();
+        self.marker.set(Some(marker));
+        self.live_attempt = launch.boot_id;
+        self.launch = launch;
+        self.generation = Some(generation);
+        self.first_pixel_ms = None;
+        self.healthy = false;
+        Ok(std::mem::replace(mounted, replacement))
     }
 
     /// Phase 3 of streaming staging: promotes the fully staged release for the next launch.

@@ -335,3 +335,7 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     let build = exact_macos::build::compile_app_or_origin(&account_scratch.0).unwrap_err();
     assert_eq!(build, finding.message);
 }
+
+#[cfg(unix)]
+#[path = "sets.rs"]
+mod sets;
