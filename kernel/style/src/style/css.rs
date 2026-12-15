@@ -20,6 +20,7 @@ pub fn number_into(out: &mut String, n: f32) {
 pub fn dimension_into(out: &mut String, dimension: &Dimension) {
     match dimension {
         Dimension::Auto => out.push_str("auto"),
+        Dimension::Intrinsic(size) => out.push_str(size.name()),
         Dimension::Points(p) => {
             number_into(out, *p);
             out.push_str("px");

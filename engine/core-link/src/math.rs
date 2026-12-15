@@ -352,6 +352,7 @@ pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
     };
     match dim {
         Dimension::Auto => push(ops, Op::Auto),
+        Dimension::Intrinsic(_) => None,
         Dimension::Points(v) => push(ops, Op::Points(*v)),
         Dimension::Percent(p) => push(ops, Op::Percent(*p)),
         Dimension::Calc(p, v) => push(ops, Op::Calc(*p, *v)),

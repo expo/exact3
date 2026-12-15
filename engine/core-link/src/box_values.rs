@@ -67,6 +67,7 @@ pub(super) fn lower(
     Some(match patch.get(k) {
         RowValue::Dimension(d) => match d {
             Dimension::Auto => V::Auto,
+            Dimension::Intrinsic(size) => literal::value(p, literal::Literal::Str(size.name()))?,
             Dimension::Points(n) => units(n, 64.)
                 .map(V::Length)
                 .or_else(|| literal::fractional_points(p, n))?,

@@ -158,7 +158,7 @@ impl<'a> Reader<'a> {
     /// `env()` length at the top/right/bottom/left safe-area inset, 7 a
     /// `calc()` of a percent and points, 8–13 a viewport segment's
     /// width/height/top/left/bottom/right, 14–23 a viewport length, 24 a
-    /// calculation tree) then `f32` (the points added to an inset or a
+    /// calculation tree, 25 a region inset, 26–28 an intrinsic size) then `f32` (the points added to an inset or a
     /// segment length); a `calc()` carries its percent first and a second
     /// `f32`; a segment length carries its two index bytes, `x` then `y`,
     /// after the `f32` (LLP 1078 D3); a calculation tree the other forms do
@@ -169,6 +169,7 @@ impl<'a> Reader<'a> {
         style: StyleId,
         admits_auto: bool,
     ) -> Result<Dimension, DecodeError> {
+        use crate::style::IntrinsicSize;
         let kind = self.u8()?;
         let value = self.f32()?;
         let dim = match kind {
@@ -190,6 +191,9 @@ impl<'a> Reader<'a> {
             }
             14..=23 => {
                 Dimension::Viewport(crate::style::ViewportUnit::ALL[(kind - 14) as usize], value)
+            }
+            26..=28 if value.to_bits() == 0 && IntrinsicSize::admitted(style) => {
+                Dimension::Intrinsic(IntrinsicSize::ALL[usize::from(kind - 26)])
             }
             // A layout region's inset (LLP 1123 D10): its region and edge follow.
             25 => {
@@ -525,6 +529,10 @@ impl Writer {
                 self.u8(0);
                 self.f32(0.0);
             }
+            Dimension::Intrinsic(size) => {
+                self.u8(26 + size as u8);
+                self.f32(0.0);
+            }
             Dimension::Viewport(unit, v) => {
                 self.u8(14 + unit as u8);
                 self.f32(v);
@@ -735,7 +743,7 @@ mod tests {
         // schema. The literal makes an accidental removal of that coupling a
         // test failure whenever the byte snapshot above is intentionally moved.
         // Recomputed when the schema changes; the digest test prints the value.
-        assert_eq!(SCHEMA_DIGEST, 0xccf6a9552fd54d4c);
+        assert_eq!(SCHEMA_DIGEST, 0x2638ee4e2fcdc8b6);
     }
 
     #[test]
@@ -791,10 +799,10 @@ mod tests {
                 Ok(Dimension::Env(*edge, i as f32 * 1.5))
             );
         }
-        let mut r = Reader::new(&[26u8, 0, 0, 0, 0]);
+        let mut r = Reader::new(&[29u8, 0, 0, 0, 0]);
         assert_eq!(
             r.dimension(StyleId::Width, true),
-            Err(DecodeError::UnknownDimensionKind(26))
+            Err(DecodeError::UnknownDimensionKind(29))
         );
     }
 
@@ -1039,6 +1047,22 @@ mod tests {
 #[cfg(test)]
 mod viewport_tests {
     use super::*;
+    #[test]
+    fn intrinsic_sizes_round_trip_only_for_box_sizes() {
+        for size in crate::style::IntrinsicSize::ALL {
+            let value = Dimension::Intrinsic(size);
+            let mut writer = Writer::new();
+            writer.dimension(value.clone());
+            let bytes = writer.into_vec();
+            for row in [StyleId::Width, StyleId::Height, StyleId::FlexBasis] {
+                assert_eq!(Reader::new(&bytes).dimension(row, true), Ok(value.clone()));
+            }
+            assert!(Reader::new(&bytes)
+                .dimension(StyleId::PaddingLeft, false)
+                .is_err());
+        }
+    }
+
     #[test]
     fn viewport_dimensions_round_trip() {
         for unit in crate::ViewportUnit::ALL {
